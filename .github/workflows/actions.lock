@@ -7,6 +7,9 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'moonrepo/setup-toolchain@v0.6.4'
         - 'swatinem/rust-cache@v2.9.3'
+    '.github/workflows/image-smoke.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'moonrepo/setup-toolchain@v0.6.4'
     '.github/workflows/pull-request.yml':
         - 'actions/checkout@v7.0.1'
         - 'moonrepo/setup-toolchain@v0.6.4'

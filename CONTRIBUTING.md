@@ -93,6 +93,7 @@ root is `$HOME/.cache/lorebay/entity-tools-postgres`; its build directory is
 
 ## Pull requests
 
+- Run x86_64 and aarch64 image smokes by hand with the [Image Smoke](.github/workflows/image-smoke.yml) workflow.
 - The title and the issue line follow
   [contribution.md](playbook/core/contribution.md#pull-requests), and the
   template lays out the body.

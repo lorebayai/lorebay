@@ -1,0 +1,54 @@
+name: Image Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or SHA to smoke (defaults to the dispatching ref)
+        type: string
+        required: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  image-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-26.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-26.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    env:
+      RELEASE_TARGET: ${{ matrix.target }}
+      CI: ''
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.4
+        with:
+          moon-version: 2.6.5
+          auto-install: false
+          cache: false
+      - name: Install Rust Toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Install Build Tools
+        run: moon run lorebayd:release-setup
+      - name: Build Release Executables
+        run: moon run lorebayd:release-build cli:release-build
+      - name: Pack Release Archives
+        run: moon run lorebayd:release-package cli:release-package
+      - name: Build Server Image
+        run: moon run deploy:image-build
+      - name: Smoke Server Image
+        run: moon run deploy:image-smoke
