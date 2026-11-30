@@ -8,10 +8,10 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
-use futures_util::stream::BoxStream;
 use futures_util::{Stream, StreamExt};
 use lorebay_lib_core::{
-    DownloadRequest, DownloadSpec, FileStorage, StoredFile, UploadRequest, UploadSpec,
+    DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFile, StoredFilePage,
+    UploadRequest, UploadSpec,
 };
 use lorebay_lib_types::Secret;
 use tempfile::{Builder, TempPath};
@@ -271,23 +271,48 @@ impl FileStorage for LocalDirectory {
         })
     }
 
-    fn list(&self) -> BoxStream<'_, Result<StoredFile>> {
-        list_files(self.files.clone(), StoredFileKind::AgentFile)
-            .filter_map(async |entry| match entry {
-                Ok(file) => file
+    fn list<'a>(&'a self, page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
+        Box::pin(async move {
+            anyhow::ensure!(page.limit > 0, "File page limit must be positive");
+            let mut entries = list_files(self.files.clone(), StoredFileKind::AgentFile).boxed();
+            let mut files = BTreeMap::new();
+            let mut more = false;
+            while let Some(entry) = entries.next().await {
+                let file = entry?;
+                let Some(location) = file
                     .name
                     .into_string()
                     .ok()
                     .filter(|name| valid_location(name))
-                    .map(|location| {
-                        Ok(StoredFile {
-                            location,
-                            modified: file.modified,
-                        })
-                    }),
-                Err(error) => Some(Err(error)),
+                else {
+                    continue;
+                };
+                if page
+                    .cursor
+                    .is_some_and(|cursor| location.as_str() <= cursor)
+                {
+                    continue;
+                }
+                files.insert(
+                    location.clone(),
+                    StoredFile {
+                        location,
+                        modified: file.modified,
+                    },
+                );
+                if files.len() > page.limit {
+                    files.pop_last();
+                    more = true;
+                }
+            }
+            let next_cursor = more
+                .then(|| files.last_key_value().map(|(key, _)| key.clone()))
+                .flatten();
+            Ok(StoredFilePage {
+                files: files.into_values().collect(),
+                next_cursor,
             })
-            .boxed()
+        })
     }
 }
 

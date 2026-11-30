@@ -221,6 +221,10 @@ impl Server {
         database.close().await.unwrap();
     }
 
+    pub async fn wait_for_worker_event(&mut self, message: &str) -> worker_events::WorkerEvent {
+        self.task.wait_for_worker_event(message).await
+    }
+
     pub fn begin_shutdown(&mut self) {
         self.task.begin_shutdown();
     }
@@ -477,6 +481,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 mod fixtures;
 mod oauth;
 mod server;
+mod worker_events;
 
 async fn start_config(directory: &Path, users: &[(&str, &str)]) -> (Config, TcpListener) {
     let users_file = directory.join("users.json");

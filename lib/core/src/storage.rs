@@ -3,7 +3,6 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
-use futures_util::stream::BoxStream;
 use lorebay_lib_types::Secret;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
@@ -20,7 +19,22 @@ pub trait FileStorage: Send + Sync {
 
     fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<()>>;
 
-    fn list(&self) -> BoxStream<'_, Result<StoredFile>>;
+    /// Returns at most `limit` files and a durable continuation token, or none at the end.
+    fn list<'a>(&'a self, page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>>;
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct FilePage<'a> {
+    pub cursor: Option<&'a str>,
+    pub limit: usize,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct StoredFilePage {
+    pub files: Vec<StoredFile>,
+    pub next_cursor: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

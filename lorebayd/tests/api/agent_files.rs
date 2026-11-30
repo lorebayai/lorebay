@@ -25,6 +25,7 @@ use helpers::*;
 
 pub(crate) mod helpers;
 
+mod cleanups;
 mod deletion;
 mod download;
 

@@ -17,24 +17,23 @@ pub(crate) async fn remove_abandoned_agent_files(
         },
         || async {
             tracing::debug!("abandoned file cleanup started");
-            match remove_round(&state).await {
-                Ok(removed) => tracing::info!(removed, "abandoned file cleanup finished"),
-                Err(error) => tracing::error!(%error, "abandoned file cleanup failed"),
+            let mut removed = 0;
+            loop {
+                match library::remove_abandoned_agent_files(&state).await {
+                    Ok(result) => {
+                        removed += result.removed;
+                        if !result.work_left {
+                            tracing::info!(removed, "abandoned file cleanup finished");
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "abandoned file cleanup failed");
+                        break;
+                    }
+                }
             }
         },
     )
     .await;
-}
-
-async fn remove_round(state: &LibraryState) -> Result<u64, library::AgentFileCleanupError> {
-    let mut removed = 0;
-    loop {
-        let batch = state
-            .run_write(async |write| library::remove_abandoned_agent_files(write).await)
-            .await?;
-        removed += batch;
-        if batch < library::AGENT_FILE_CLEANUP_BATCH_SIZE as u64 {
-            return Ok(removed);
-        }
-    }
 }

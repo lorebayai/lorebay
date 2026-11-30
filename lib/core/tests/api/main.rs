@@ -19,6 +19,7 @@ use helpers::{
     spawn_completion, target, wait_until_after, with_postgres,
 };
 
+mod cleanups;
 #[expect(
     clippy::expect_used,
     clippy::panic,
@@ -54,7 +55,10 @@ async fn complete_agent_file_refuses_registration_after_oversize_report() {
         wait_until_after(now_millis() + 2).await;
         assert_eq!(remove_abandoned_agent_files(&cleaner).await.unwrap(), 0);
         fixture.storage.age();
-        assert_eq!(remove_orphaned_files(&fixture.state).await.unwrap(), 1);
+        assert_eq!(
+            remove_orphaned_files(&fixture.state).await.unwrap().removed,
+            1
+        );
         assert!(!fixture.storage.contains(&location, &[0; 101]));
         fixture.storage.upload(&item, b"retry");
         let error = complete_agent_file(&fixture.state, &fixture.agent, target(&task), &item.key)
@@ -359,6 +363,7 @@ async fn remove_abandoned_agent_files_keeps_agent_file_when_completed_concurrent
             true,
         );
         let cleanup = tokio::spawn(async move { remove_abandoned_agent_files(&cleaner).await });
+        next_pid(&mut pid).await;
         fixture.wait_for_lock(next_pid(&mut pid).await).await;
         complete_pause.release();
         complete.await.unwrap().unwrap();
