@@ -31,8 +31,9 @@ repository pins. Use the releases of the public dependencies that the
 library architecture names.
 
 Implement the five interfaces and construct a `LibraryState`. Apply the
-library's `Migrator` before any product migration and before running any
-operation. Product transactions own commit and rollback.
+library's `Migrator::up_in_transaction` inside the product's locked startup
+transaction before any product migration and before running any operation.
+Product transactions own commit and rollback.
 
 The four crates share one version, and [CHANGELOG.md](CHANGELOG.md) lists
 what changed. Once a release is tagged `lib-v<version>`, pin that tag with

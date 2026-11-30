@@ -50,7 +50,12 @@ bash <(curl -fsSL https://moonrepo.dev/install/moon.sh)
 
 moon installs the Node.js and pnpm releases that `.moon/toolchains.yml` pins
 the first time a task needs them. Start the Postgres service for the library
-integration tests. The tests use the fixed loopback address below.
+integration tests. The tests use the fixed loopback address below. Entity
+generation also needs Postgres 18.7. Both generation scripts use the empty
+`public` schema of the database in `DATABASE_URL`, and remove the schema they
+created when finished. Use a disposable database, never an application database.
+Without `DATABASE_URL`, each script starts and removes its own container from
+the pinned image below. Linux `flock` serializes generators sharing one URL.
 
 ```bash
 docker run --rm -d --name lorebay-test-postgres \
@@ -62,9 +67,16 @@ docker exec lorebay-test-postgres pg_isready -h 127.0.0.1 -U lorebay_test -d pos
 Once Postgres is ready, run every check from the repo root:
 
 ```bash
-moon ci
+DATABASE_URL=postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres moon ci
 docker stop lorebay-test-postgres
 ```
+
+`moon ci` regenerates both entity sets on Postgres and compares them with the
+committed files. It also checks the library's `space` / `space_` table prefix
+and permits only TEXT and 64-bit INTEGER application columns. Both backends
+use these entity files. Run `moon run :generate-entities` to update them.
+The scripts build `sea-orm-cli` at the workspace's SeaORM version with
+`sqlx-postgres`; CI caches the executable and its build directory.
 
 ## Making a change
 

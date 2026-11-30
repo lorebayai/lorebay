@@ -43,9 +43,14 @@ jobs:
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v2
+          shared-key: ci-linux-tests-lib-v3
+          cache-directories: |
+            target/entity-tools-postgres
+            target/entity-tools-postgres-build
           save-if: 'false'
       - name: Run Moon CI
+        env:
+          DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
         run: moon ci
       - name: Install Lock Extension
         env:

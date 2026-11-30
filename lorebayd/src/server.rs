@@ -215,10 +215,7 @@ async fn open_database(directory: &Path) -> Result<DatabaseConnection> {
         .await
         .context("could not begin database migration transaction")?;
     reject_earlier_data_directory(&transaction, directory).await?;
-    LibraryMigrator::up(&transaction, None)
-        .await
-        .with_context(|| format!("could not migrate library database {}", path.display()))?;
-    ProductMigrator::up(&transaction, None)
+    ProductMigrator::up_in_transaction(&transaction)
         .await
         .with_context(|| format!("could not migrate database {}", path.display()))?;
     transaction

@@ -5,10 +5,16 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_task")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
+    #[sea_orm(
+        primary_key,
+        auto_increment = false,
+        column_type = "Text",
+        unique_key = "space_task_id_space"
+    )]
     pub id: String,
-    #[sea_orm(column_type = "Text")]
+    #[sea_orm(column_type = "Text", unique_key = "space_task_id_space")]
     pub space_id: String,
+    #[sea_orm(unique_key = "space_task_space_number")]
     pub number: i64,
     #[sea_orm(column_type = "Text", unique)]
     pub random_id: String,

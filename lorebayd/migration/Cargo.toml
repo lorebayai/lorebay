@@ -13,13 +13,23 @@ entity-generation = ["dep:anyhow", "dep:tokio", "lorebay-lib-migration/entity-ge
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
-lorebay-lib-migration = { workspace = true, optional = true }
+lorebay-lib-migration.workspace = true
 sea-orm-migration = { workspace = true, features = ["sqlx-sqlite"] }
 tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
 
 [[bin]]
 name = "prepare-lorebay-entity-database"
 path = "src/bin/prepare-lorebay-entity-database.rs"
+required-features = ["entity-generation"]
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["process", "time"] }
+uuid.workspace = true
+
+[[test]]
+name = "api"
+path = "tests/api/main.rs"
 required-features = ["entity-generation"]
 
 [lints]

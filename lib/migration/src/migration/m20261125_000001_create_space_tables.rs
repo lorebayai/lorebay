@@ -90,12 +90,14 @@ fn task() -> TableCreateStatement {
         .col(big_integer(SpaceTask::LastActivityAt))
         .index(
             Index::create()
+                .name("space_task_space_number")
                 .unique()
                 .col(SpaceTask::SpaceId)
                 .col(SpaceTask::Number),
         )
         .index(
             Index::create()
+                .name("space_task_id_space")
                 .unique()
                 .col(SpaceTask::Id)
                 .col(SpaceTask::SpaceId),
@@ -162,6 +164,7 @@ fn task_result() -> TableCreateStatement {
         .col(big_integer(SpaceTaskResult::CreatedAt))
         .index(
             Index::create()
+                .name("space_task_result_task_version")
                 .unique()
                 .col(SpaceTaskResult::TaskId)
                 .col(SpaceTaskResult::Version),
@@ -192,6 +195,7 @@ fn agent_file() -> TableCreateStatement {
         .col(big_integer_null(SpaceAgentFile::RefusedAt))
         .index(
             Index::create()
+                .name("space_agent_file_space_number")
                 .unique()
                 .col(SpaceAgentFile::SpaceId)
                 .col(SpaceAgentFile::Number),
@@ -241,12 +245,14 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
         .col(big_integer(SpaceKnowledge::UpdatedAt))
         .index(
             Index::create()
+                .name("space_knowledge_space_number")
                 .unique()
                 .col(SpaceKnowledge::SpaceId)
                 .col(SpaceKnowledge::Number),
         )
         .index(
             Index::create()
+                .name("space_knowledge_space_name_key")
                 .unique()
                 .col(SpaceKnowledge::SpaceId)
                 .col(SpaceKnowledge::NameKey),
@@ -286,6 +292,7 @@ fn person_request() -> TableCreateStatement {
         .col(big_integer(SpacePersonRequest::CreatedAt))
         .index(
             Index::create()
+                .name("space_person_request_space_number")
                 .unique()
                 .col(SpacePersonRequest::SpaceId)
                 .col(SpacePersonRequest::Number),
@@ -394,6 +401,7 @@ fn knowledge_version() -> TableCreateStatement {
         .col(big_integer(SpaceKnowledgeVersion::CreatedAt))
         .index(
             Index::create()
+                .name("space_knowledge_version_knowledge_version")
                 .unique()
                 .col(SpaceKnowledgeVersion::KnowledgeId)
                 .col(SpaceKnowledgeVersion::Version),

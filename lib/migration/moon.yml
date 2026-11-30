@@ -19,3 +19,22 @@ tasks:
       cache: false
       runInCI: false
       runFromWorkspaceRoot: true
+  entities-check:
+    command: 'bash lib/migration/scripts/generate-entities.sh --check'
+    inputs:
+      - '/lib/migration/**/*'
+      - '/lib/core/src/entity/**/*'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+    options:
+      cache: false
+      runFromWorkspaceRoot: true
+  entity-generator:
+    script: |
+      set -euo pipefail
+      source lib/migration/scripts/entity-generation.sh
+      entity_generator "$PWD/target/entity-tools-postgres"
+    options:
+      cache: false
+      runInCI: false
+      runFromWorkspaceRoot: true

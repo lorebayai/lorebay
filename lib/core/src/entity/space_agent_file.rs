@@ -7,12 +7,13 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub id: String,
-    #[sea_orm(column_type = "Text")]
+    #[sea_orm(column_type = "Text", unique_key = "space_agent_file_space_number")]
     pub space_id: String,
     #[sea_orm(column_type = "Text")]
     pub task_id: String,
     #[sea_orm(column_type = "Text")]
     pub agent_name: String,
+    #[sea_orm(unique_key = "space_agent_file_space_number")]
     pub number: i64,
     #[sea_orm(column_type = "Text")]
     pub file_name: String,

@@ -50,7 +50,16 @@ It does not cover:
 - **One database holds the library's tables and Lorebay's.** On SQLite,
   `lorebayd` holds one connection to it. It turns on the library's backend
   that matches its database, and hands the library the transactions it
-  opens.
+  opens. At startup it acquires SQLite's immediate write lock, then calls
+  the composed product migrator inside that transaction: the library group
+  first and Lorebay's second, each with its own history. A failure in either
+  group rolls back both schemas and histories. The product alone commits.
+  The same composition is checked on Postgres through the migration CLI;
+  configuring the server to run on Postgres remains outside this behavior.
+- **Entities come from Postgres.** Both backends use the same generated files.
+  Generation preserves `member_one_owner`; SeaORM's Postgres generator excludes
+  partial unique indexes from unconditional uniqueness inference, so the
+  `space` relation keeps multiple members. CI regenerates and checks the diff.
 - **A deployment runs on one host.** Every backend assumes a single
   `lorebayd` process.
 - **Backups of the data directory need the service stopped.** Copy it only

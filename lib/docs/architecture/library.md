@@ -159,9 +159,10 @@ in its own subfolder and named `lorebay-lib-<subfolder>`:
   keyword search, the data layer picks the form from the connection's
   backend at run time, and one build with both features on serves both.
 - **Entity generation has its own feature.** The migration crate's
-  `entity-generation` feature turns on `sqlite` and builds the entity
-  generation helper and binary, which open a disposable SQLite file in
-  development. A product that selects `sqlite` builds neither.
+  `entity-generation` feature turns on `postgres` and `sqlite` and builds the
+  development helpers and binary. Generation uses Postgres; SQLite remains
+  available for the composed-migration CLI scenarios. A product that selects
+  only a driver builds neither helper nor binary.
 - **Versions are declared once,** in the root `[workspace.dependencies]`,
   which declares SeaORM and its migration crate with no driver feature. Its
   entries carry only the features every crate that inherits them needs,
@@ -206,9 +207,9 @@ and its implementations, and nothing more:
     another tenant as not found, and returns the space's ID and number
     ([section 7.1](#71-run-one-write)).
 - `lorebay-lib-migration`: the library's `Migrator`, which products import
-  directly to apply the library schema, and `open_entity_database` with the
-  `entity-generation` feature for the disposable database used in entity
-  generation
+  directly to apply the library schema through `up_in_transaction`. The
+  `entity-generation` feature adds disposable database helpers and schema
+  validation for the generation binary
   ([section 12](#12-data)).
 - `lorebay-lib-mcp`: one function that returns the router a product
   mounts at the root of its origin.
@@ -640,22 +641,31 @@ to a product's table.
 - **The tenant ID** of a space is text with no foreign key.
 - **Two groups of migrations share one database.** The library's migrator
   records its history in its own table, `space_migration`, and a product's
-  migrator keeps SeaORM's default table. At startup Lorebay imports the
-  library's migrator from `lorebay-lib-migration` and its own from
-  `lorebayd-migration`. It applies the library group first and its own
-  second in one transaction, before serving.
+  migrator keeps SeaORM's default table. The product opens a startup
+  transaction under its own lock, calls the library's
+  `Migrator::up_in_transaction`, and applies its own migrations afterward.
+  The library never commits the supplied transaction. The product commits
+  both groups and both histories together or rolls back all of them on any
+  failure, before serving, on SQLite and Postgres.
 - **A product's table may refer to a library table,** as Lorebay's
   memberships refer to `space`. The foreign key is declared in the
   product's migration.
 - **Each group generates its own entities.** Each migration crate has its own
-  entity generation entry. The library builds a disposable SQLite database
-  from only its migrations. Lorebay applies both groups and selects only its
-  own tables. Generating library entities alongside Lorebay's would duplicate
+  entity generation entry. Both generate from Postgres, using an empty
+  database supplied in `DATABASE_URL` or starting a disposable Postgres 18.7
+  container when it is unset. The library applies only its migrations; a
+  product applies both groups and selects only its own tables. SQLite uses
+  the same entity files. Columns are TEXT or 64-bit INTEGER; IDs are UUID
+  text and timestamps are millisecond integers. Multi-column unique indexes
+  have fixed names. CI regenerates and compares the files, rejects any other
+  application column type, and checks every library table is `space` or starts
+  with `space_`, including the `space_migration` history table. Generating library entities
+  alongside Lorebay's would duplicate
   the library's models and require hand-editing generated code to remove the
   duplicates. Generated relations stay within their group. A product joins
   its rows to a space through the space ID the library returns. The
   [SeaORM rules](../../../playbook/topics/seaorm.md#entities) describe the
-  generation commands and the projection.
+  generation commands.
 
 ## 13. Concurrent writers
 
@@ -719,7 +729,7 @@ The Knowledge and request writes follow the same rules.
   credential, and no code branches for one product. Three exceptions name
   a database backend. They are the `sqlite` and `postgres` features, the
   code that picks a statement's form by the connection's backend, and the
-  disposable SQLite database used for entity generation
+  disposable databases used by the entity generation tooling
   ([section 4.1](#41-database-backends-and-dependencies)).
 - **Lorebay uses the same interfaces as any other product.** It has no
   shortcut into the library's internals.

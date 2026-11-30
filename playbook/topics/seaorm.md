@@ -60,22 +60,27 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
 - `down` reverses `up` and runs only against disposable databases.
 - `run` applies the library migrations first and the product migrations
   second in one transaction before it serves any request. Each group
-  records its own history. A failed migration stops startup. A deployment runs one `lorebayd`
-  ([Storage](../../docs/architecture/storage.md#3-layers)), so no lock
-  guards the migration and no two releases share a schema.
+  records its own history. The product opens and locks the startup
+  transaction: SQLite uses its immediate write lock, and a Postgres caller
+  uses a transaction-scoped advisory lock. It calls the library's
+  `Migrator::up_in_transaction` before its own migrations and alone owns
+  commit and rollback. A failed migration rolls back both groups and stops
+  startup.
 
 ## Entities
 
 - Each migration crate runs `sea-orm-cli generate entity` on a disposable
-  SQLite projection for its own tables. The library applies only its
+  Postgres database for its own tables. The library applies only its
   migrations and generates `lib/core/src/entity/`. Lorebay applies both
   groups and selects only its tables for `lorebayd/src/entity/`. Generated
   relations stay within each group.
-- The generator drops the explicitly listed partial unique indexes from
-  the projection because it reads them as unconditional uniqueness.
-  Serving and schema validation use the migrated schema with its indexes.
-  Commit the generated entities with the migration and never edit them
-  by hand.
+- Both backends use the same generated entity files. `DATABASE_URL` selects
+  an empty disposable database; when unset, the script starts a disposable
+  Postgres container. The Postgres generator ignores partial unique indexes
+  when inferring unconditional uniqueness, so generation keeps those indexes.
+  Multi-column unique indexes must have fixed names. `moon ci` regenerates
+  and checks the diff, column types and library table prefix. Commit the
+  generated entities with the migration and never edit them by hand.
 - Generated entities are exempt from the
   [data struct rule](../languages/rust.md#errors-and-data-structures), because
   `sea-orm-cli` owns their definitions.

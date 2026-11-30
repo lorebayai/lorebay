@@ -10,7 +10,7 @@ publish = true
 
 [features]
 default = []
-entity-generation = ["sqlite", "dep:anyhow", "dep:tokio"]
+entity-generation = ["sqlite", "postgres", "dep:anyhow", "dep:tokio"]
 postgres = ["sea-orm-migration/sqlx-postgres"]
 sqlite = ["sea-orm-migration/sqlx-sqlite"]
 
