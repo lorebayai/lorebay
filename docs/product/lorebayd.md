@@ -8,7 +8,7 @@
   [Access control](../contracts/access-control.md)
 
 > `lorebayd` is the self-hosted Lorebay server: one deployment gives a team
-> the library's spaces, with its own sign-in, web pages and skill.
+> the library's spaces, with its own sign-in and web pages.
 >
 > Anyone who can sign in may create a space.
 

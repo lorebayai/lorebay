@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Level:** Contract
-- **Parent:** [System architecture](../architecture/system.md)
+- **Parent:** [Lorebay](../product/lorebay.md)
 - **Related:** [Access control](access-control.md),
   [Identity](../architecture/identity.md),
   [Library access control](../../lib/docs/contracts/access-control.md)

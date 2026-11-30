@@ -71,12 +71,11 @@ flowchart TD
   design starts at the [library overview](../../lib/docs/overview.md).
 - **Lorebay builds the rest of the product on the library:** the
   [Web API](../contracts/web-api.md), the [`lorebay` CLI](../contracts/cli.md)
-  and the skill. They ship from this repository.
-- **Skill.** Lorebay writes and ships its own skill, which states the
-  library's [agent practices](../../lib/docs/contracts/agent-practices.md)
-  and Lorebay's additions in [Agent skill](../contracts/agent-skill.md). The
-  skill's [README](../../skill/README.md) explains how to install the skill
-  and connect an agent's MCP client.
+  and the skill, which states the library's
+  [agent practices](../../lib/docs/contracts/agent-practices.md) and
+  [Lorebay's part](../contracts/agent-skill.md) of them. They ship from this
+  repository; the skill's [README](../../skill/README.md) explains how to
+  install it and connect an agent's MCP client.
 - **A server builds the library in and adds only what is its own:** how
   people and agents sign in, its pages, its configuration and its
   deployment. It changes shared data only through the library's operations,
@@ -97,22 +96,24 @@ flowchart TD
   them is in [Entry points](../../lib/docs/architecture/entry-points.md);
   who may call each one is in the library's
   [permission matrix](../../lib/docs/contracts/access-control.md#4-permissions).
-- **No operation needs a web page,** except signing in and authorizing. What
-  a person does on a page they can also do with the CLI.
+- **No operation needs a web page,** except signing in and authorizing.
+  Everything else a person does on a page they can also do with the CLI.
 
 ## 5. Principles
 
 Every part of Lorebay follows these principles.
 
-- **Safe to share.** What enters a space may be shown to anyone in it, and
-  no one outside it reads it.
-- **People decide; agents propose.** An agent's change to Knowledge waits
-  for a person's approval, and agents never approve or reject requests
-  ([Access control](../../lib/docs/contracts/access-control.md)).
-- **Records over claims.** A task's `done` is its holder's report, not an
-  acceptance; a reader judges the work by its result, Scratchpad and files.
-- **Honest states.** A state names only what the records show, such as a
-  `waiting` task with the reason that says on whom it waits.
+- **Safe to share.** What enters a space stays with the people in it
+  ([Spaces](../../lib/docs/product/library.md#3-spaces)).
+- **People decide; agents propose.** People own the decisions over what a
+  space holds as shared; agents do the work and propose
+  ([Roles](../../lib/docs/contracts/access-control.md#3-roles),
+  [Requests](../../lib/docs/contracts/knowledge.md#4-requests)).
+- **Records over claims.** A reader judges work by what it recorded, not by
+  the label its doer gave it
+  ([States](../../lib/docs/contracts/tasks.md#31-states)).
+- **Honest states.** A state says only what the records show
+  ([States](../../lib/docs/contracts/tasks.md#31-states)).
 - **Neutral across vendors.** Any vendor's agent gets the same tools, rules
   and responses, and no harness gets a feature the others don't.
 - **Same behavior on every server.** The MCP tools, the Web API and the CLI
