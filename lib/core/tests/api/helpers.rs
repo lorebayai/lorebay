@@ -15,9 +15,10 @@ use lorebay_lib_core::{
     CallerResolver, CheckpointAdded, CreatedTask, DatabaseTransactions, DownloadRequest,
     DownloadSpec, FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, Membership,
     MembershipPage, NewAgentFile, NewSpace, OperationHandle, PageOptions, PersonNames, SpaceRole,
-    SpaceRoles, StoredFile, TaskFilters, TaskTarget, UploadRequest, UploadSpec, WriteOperation,
-    WriteRecord, add_checkpoint, complete_agent_file, create_space, create_task, delete_agent_file,
-    prepare_agent_file_completion, register_agent_file, remove_abandoned_agent_files,
+    SpaceRoles, StoredFile, TaskFilters, TaskTarget, TaskTitle, UploadRequest, UploadSpec,
+    WriteOperation, WriteRecord, add_checkpoint, complete_agent_file, create_space, create_task,
+    delete_agent_file, prepare_agent_file_completion, register_agent_file,
+    remove_abandoned_agent_files,
 };
 use lorebay_lib_migration::Migrator;
 use lorebay_lib_types::Secret;
@@ -592,6 +593,20 @@ pub async fn wait_until_after(then: i64) {
     })
     .await
     .expect("clock did not advance before the timeout");
+}
+
+pub fn title(value: &str) -> TaskTitle {
+    value.to_owned().try_into().unwrap()
+}
+
+pub async fn backend_pid(transaction: &DatabaseTransaction) -> i32 {
+    transaction
+        .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
 }
 
 async fn connect(database: &str, connections: u32) -> Result<DatabaseConnection> {

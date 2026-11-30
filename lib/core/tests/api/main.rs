@@ -30,6 +30,7 @@ mod helpers;
 mod knowledge;
 mod person_requests;
 mod task_claims;
+mod transactions;
 
 #[tokio::test]
 async fn complete_agent_file_refuses_registration_after_oversize_report() {

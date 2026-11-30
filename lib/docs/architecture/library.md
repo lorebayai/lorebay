@@ -422,8 +422,11 @@ the network or disk work behind it.
 
 ### 7.1 Run one write
 
-Every library write runs through one entry on the library state, and both
-the MCP layer and a product's entry point call operations through it:
+The library state has two write entries. `run_write` opens a transaction
+through the database interface, runs one operation through
+`run_write_in_transaction` with `WriteScope::Operation`, commits with its
+record and deletes freed files. The MCP layer and existing product entry
+points use it:
 
 ```mermaid
 sequenceDiagram
@@ -446,7 +449,7 @@ sequenceDiagram
 
 - **Every write operation has one shape.** It takes the write the entry
   hands it, names its own caller and space for the write record, and
-  returns its result. The entry takes no caller of its own, and one write
+  returns its result. The entry takes no caller of its own. `run_write`
   runs exactly one library operation, so a product can compose any of them, file
   registration, completion and the abandoned-registration round included,
   with its own rows.
@@ -476,8 +479,28 @@ sequenceDiagram
   | Remove abandoned registrations | | Delete the rows neither completed nor refused | Delete their files |
   | Remove orphaned files | List the files, read which have records | | Delete the files without records |
 
-- **A product may compose its own write** through the same entry, adding
-  its rows inside, as it does when it creates a space with its owner's
+- **A product may hand its own transaction to `run_write_in_transaction`.**
+  It opens the transaction, selects `WriteScope::Transaction` before any
+  library operation, and runs several operations in the supplied closure.
+  It can add its own rows through `Write::transaction()`. The entry neither
+  opens, commits nor rolls back that transaction; on any operation error,
+  the product rolls back the whole transaction. An error caught inside the
+  closure still leaves the write incomplete and cannot produce a successful
+  outcome. An operation scope permits exactly one operation; a transaction
+  scope permits one or more.
+- **The outcome separates database work from file deletion.** `WriteOutcome`
+  holds the closure's value, an ordered `OperationWriteRecord` for each
+  operation that records a change, and `PendingFileDeletions`. Each record
+  owns its caller and space; `as_record` borrows it in the existing commit
+  record format. A repeated completed-upload report contributes no record.
+  The product handles all records with its own rows at commit, and only
+  after a successful commit calls `delete_committed_files`. A rollback, a
+  failed commit or dropping the pending deletions removes no content. A
+  missed deletion or storage failure leaves content for orphan cleanup.
+  Upload URLs and completion outcomes are likewise resolved only after
+  commit ([section 9](#9-files)).
+- **A product may compose its own rows with one operation** through
+  `run_write`, as it does when it creates a space with its owner's
   membership ([section 8](#8-tenant-and-space-numbers)).
 - **A product's writes that write no library table** run in transactions
   it opens itself. Lorebay's sign-in, agent sign-in and membership
@@ -675,10 +698,25 @@ first statement, so writes run one at a time; on Postgres a write locks
 each row it reads and then writes, in the read. Code that runs on both does
 both.
 
-- **Locks are taken in one order:** a product's locks, through the roles
-  interface, then a task, a request, a knowledge entry, a space, and a
-  file. No write locks an earlier kind after a later one, so two writes
-  never wait on each other in a cycle.
+- **Every Postgres write takes its entry lock before library row locks.**
+  The entry locks the `space` table in `ROW EXCLUSIVE` mode for an operation
+  scope and `SHARE ROW EXCLUSIVE` mode for a transaction scope. These locks
+  last until the product commits or rolls back. Operation scopes coexist;
+  a transaction scope serializes with every library write, including writes
+  in other spaces. This costs concurrency during composition but prevents
+  a later operation's row locks from forming a cycle with another writer.
+  Row locks alone would preserve order within each operation while allowing
+  inversions across operations. SQLite's immediate write transaction already
+  serializes these writes.
+- **Within each operation, row locks follow one order:** a product's locks,
+  through the roles interface, then a task, a request, a knowledge entry, a
+  space, and a file. A product enters before taking locks that conflict with
+  other library writers, then takes all its own row locks at the start of
+  the closure, before the first library operation. Taking a conflicting
+  product lock before the table lock could deadlock with a writer already
+  inside the entry. The role implementation preserves the product's row-lock
+  order across all operations. A product never upgrades an operation scope
+  to a transaction scope in the same transaction.
 - **A counter is taken in one statement** that adds one to the space's
   counter and returns the value, so concurrent takers queue on the space
   row and none reuses a number.
@@ -749,6 +787,15 @@ agents claim the same `planned` task at once; exactly one wins, and the other
 gets `task.held` naming the winner. Other task lifecycle scenarios drive the
 product through HTTP and MCP.
 
+**Product-owned transactions** have named library scenarios: rolling back
+two successful operations leaves neither; rolling back after a failed second
+operation leaves neither; each changed operation returns its own record;
+freed file content survives until post-commit deletion and survives a
+rollback; omitted deletion is recovered by orphan cleanup; and two handed
+transactions with opposite task/counter operation order both finish without
+a deadlock. These scenarios need a product-held transaction that no product
+surface exposes. Repeated completed-upload reports still return no record.
+
 The tests follow the
 [testing rules](../../../playbook/topics/testing.md#black-box) as they stand:
 
@@ -774,5 +821,5 @@ The tests follow the
   Protected Resource Metadata, including the well-known path derived from
   the resource's path.
 - [PostgreSQL: explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html):
-  row locks taken by `FOR UPDATE` and how read committed transactions wait
-  on them.
+  table lock compatibility, row locks taken by `FOR UPDATE`, and how
+  transactions wait on them.
