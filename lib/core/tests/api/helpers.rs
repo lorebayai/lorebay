@@ -29,7 +29,7 @@ use sea_orm::{
 };
 use sea_orm_migration::MigratorTrait;
 use tempfile::tempdir;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
@@ -122,7 +122,11 @@ impl Fixture {
     }
 }
 
+// Each fixture can open seven connections against a shared 100-connection service.
+static DATABASE_SLOTS: Semaphore = Semaphore::const_new(4);
+
 pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
+    let _database_slot = DATABASE_SLOTS.acquire().await.unwrap();
     let admin = connect("postgres", 1).await.unwrap_or_else(|error| {
         panic!(
             "Postgres is required at 127.0.0.1:55432. Start it with: {START_POSTGRES}\n{error:#}"

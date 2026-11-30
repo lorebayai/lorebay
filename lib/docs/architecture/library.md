@@ -414,7 +414,7 @@ Every implementation:
   been deleted. A completed scan returns no token. Files added behind a
   cursor may wait for the next scan. A page must bound traversal work as
   well as its result size. The local directory resumes Linux directory seek
-  cookies, tied to the directory's device and inode. It reads at most the
+  cookies, tied to the directory's device and inode. It consumes at most the
   page limit in directory entries and stats only valid locations in that
   page, so a scan is linear. A replaced directory starts a new walk.
 
@@ -595,7 +595,7 @@ Both operations are safe to run again.
   Cleanup operations use the database interface themselves; a product does
   not wrap them in `run_write`.
 - **Each call has a 20-second budget, including contention and storage.**
-  It examines at most 100 candidates or listed files, or finishes a pending
+  It examines at most 100 candidates or listed files, or processes a pending
   deletion batch of that size. The limits are production constants. When
   the deadline cancels an await, the result conservatively reports work
   left. An exact full candidate batch can also need an empty final call.
@@ -620,9 +620,10 @@ Both operations are safe to run again.
   successful storage calls, including a retry of an already absent file.
 - **A refused deletion cannot block later work.** Its location and cause
   are logged, and its pending row is acknowledged without incrementing
-  `removed`. The file remains available to a later orphan scan once old
-  enough; a refusal during an orphan scan is retried in the next scan.
-  The operator can find persistent refusals in the warning log. Database
+  `removed`. A regular file listed by storage is retried by a later orphan
+  scan once old enough; a refusal during an orphan scan is retried in the
+  next scan. Unlisted obstructions, such as directories at file locations,
+  require operator intervention and are reported in the warning log. Database
   failures still abort the call and retain unacknowledged work.
 - **Write records describe content changes.** Initialization, reads and
   checkpoint/queue bookkeeping pass no write record. Removing registrations

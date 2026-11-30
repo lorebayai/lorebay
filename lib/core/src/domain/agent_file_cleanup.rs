@@ -125,7 +125,7 @@ async fn cleanup_batch(
                 true
             }
             Err(cause) => {
-                tracing::warn!(%cause, location = %file.storage_key, "could not delete stored file; a later orphan scan will retry");
+                tracing::warn!(%cause, location = %file.storage_key, "could not delete stored file; inspect this location if it remains after later orphan scans");
                 false
             }
         };
