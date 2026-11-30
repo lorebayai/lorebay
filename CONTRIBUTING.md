@@ -55,7 +55,8 @@ generation also needs Postgres 18.7. Both generation scripts use the empty
 `public` schema of the database in `DATABASE_URL`, and remove the schema they
 created when finished. Use a disposable database, never an application database.
 Without `DATABASE_URL`, each script starts and removes its own container from
-the pinned image below. Linux `flock` serializes generators sharing one URL.
+the pinned image below. Entity generation, and therefore `moon ci`, requires
+Linux with `flock` and `sha256sum`; `flock` serializes generators sharing one URL.
 
 ```bash
 docker run --rm -d --name lorebay-test-postgres \
@@ -76,7 +77,9 @@ committed files. It also checks the library's `space` / `space_` table prefix
 and permits only TEXT and 64-bit INTEGER application columns. Both backends
 use these entity files. Run `moon run :generate-entities` to update them.
 The scripts build `sea-orm-cli` at the workspace's SeaORM version with
-`sqlx-postgres`; CI caches the executable and its build directory.
+`sqlx-postgres`; CI caches the executable and its build directory. The install
+root is `$HOME/.cache/lorebay/entity-tools-postgres`; its build directory is
+`$HOME/.cache/lorebay/entity-tools-postgres-build`.
 
 ## Making a change
 

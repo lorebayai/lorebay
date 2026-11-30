@@ -7,6 +7,10 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
+- **Breaking:** `m20261125_000001_create_space_tables` now names its
+  multi-column unique indexes. Postgres databases migrated with an earlier
+  version must be recreated.
+
 - `Migrator::up_in_transaction` applies the library's pending schema and
   history inside a product-owned startup transaction without committing it.
   Products compose their migrations afterward and commit or roll back both

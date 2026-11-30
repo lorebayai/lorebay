@@ -78,9 +78,11 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
   an empty disposable database; when unset, the script starts a disposable
   Postgres container. The Postgres generator ignores partial unique indexes
   when inferring unconditional uniqueness, so generation keeps those indexes.
-  Multi-column unique indexes must have fixed names. `moon ci` regenerates
-  and checks the diff, column types and library table prefix. Commit the
-  generated entities with the migration and never edit them by hand.
+  Multi-column unique indexes must have fixed names; migrations define the
+  indexes, and generated entities' `unique_key` attributes are not a schema
+  source. `moon ci` regenerates and checks the diff, column types and library
+  table prefix. Commit the generated entities with the migration and never
+  edit them by hand.
 - Generated entities are exempt from the
   [data struct rule](../languages/rust.md#errors-and-data-structures), because
   `sea-orm-cli` owns their definitions.

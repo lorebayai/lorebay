@@ -1,5 +1,5 @@
 entity_generator() {
-  local tools="$1" version cli
+  local tools="$HOME/.cache/lorebay/entity-tools-postgres" version cli
   mkdir -p "$tools"
   (
     flock 9
@@ -69,8 +69,7 @@ entity_generation() (
   trap 'cleanup_entity_generation $?' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM
-  mkdir -p target
-  cli="$(entity_generator "$PWD/target/entity-tools-postgres")"
+  cli="$(entity_generator)"
   cargo build -p "$package" --locked --features entity-generation --bin "$binary"
   start_entity_postgres
   local lock_key

@@ -54,12 +54,9 @@ It does not cover:
   the composed product migrator inside that transaction: the library group
   first and Lorebay's second, each with its own history. A failure in either
   group rolls back both schemas and histories. The product alone commits.
-  Startup scenarios cover a first start, a clean restart and a conflict in
-  either group's tables on SQLite. The server has no Postgres setting.
+  The server has no Postgres setting.
 - **Entities come from Postgres.** Both backends use the same generated files.
-  Generation preserves `member_one_owner`; SeaORM's Postgres generator excludes
-  partial unique indexes from unconditional uniqueness inference, so the
-  `space` relation keeps multiple members. CI regenerates and checks the diff.
+  CI regenerates and checks the diff.
 - **A deployment runs on one host.** Every backend assumes a single
   `lorebayd` process.
 - **Backups of the data directory need the service stopped.** Copy it only

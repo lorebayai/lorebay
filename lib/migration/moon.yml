@@ -33,7 +33,7 @@ tasks:
     script: |
       set -euo pipefail
       source lib/migration/scripts/entity-generation.sh
-      entity_generator "$PWD/target/entity-tools-postgres"
+      entity_generator
     options:
       cache: false
       runInCI: false
