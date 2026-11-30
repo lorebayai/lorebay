@@ -36,6 +36,8 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Cache Entity Generator
+        env:
+          CI: ""
         run: moon run lib/migration:entity-generator
       - name: Run Cargo Warmup
         if: steps.cargo-cache.outputs.cache-hit != 'true'
