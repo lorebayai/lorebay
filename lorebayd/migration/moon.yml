@@ -25,3 +25,15 @@ tasks:
       cache: false
       runInCI: false
       runFromWorkspaceRoot: true
+  entities-check:
+    command: 'bash lorebayd/migration/scripts/generate-entities.sh --check'
+    inputs:
+      - '/lib/migration/**/*'
+      - '/lorebayd/migration/**/*'
+      - '/lib/core/src/entity/**/*'
+      - '/lorebayd/src/entity/**/*'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+    options:
+      cache: false
+      runFromWorkspaceRoot: true

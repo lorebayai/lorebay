@@ -52,30 +52,37 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
   or database default, as
   [Data model](../../lib/docs/architecture/data-model.md#3-conventions)
   requires.
-- `v0.1.3` is the first release whose data must be kept. A migration
-  merged before its tag may still be rewritten instead of followed by a new
-  one; a database made by an earlier release or build is refused, not upgraded.
-  A migration in `v0.1.3` or merged after it is never edited, renamed or
-  reordered, and a schema change is a new migration.
+- Until the team's first fixed deployment, migrations may be edited in
+  place and no upgrade path is written. Changes that leave older databases
+  or data directories unusable must say so in the affected artifact's
+  CHANGELOG. After that deployment, applied migrations must never be
+  edited, renamed or reordered; a schema change must use a new migration.
 - `down` reverses `up` and runs only against disposable databases.
 - `run` applies the library migrations first and the product migrations
   second in one transaction before it serves any request. Each group
-  records its own history. A failed migration stops startup. A deployment runs one `lorebayd`
-  ([Storage](../../docs/architecture/storage.md#3-layers)), so no lock
-  guards the migration and no two releases share a schema.
+  records its own history. The product opens and locks the startup
+  transaction: SQLite uses its immediate write lock, and a Postgres caller
+  uses a transaction-scoped advisory lock. It calls the library's
+  `Migrator::up_in_transaction` before its own migrations and alone owns
+  commit and rollback. A failed migration rolls back both groups and stops
+  startup.
 
 ## Entities
 
 - Each migration crate runs `sea-orm-cli generate entity` on a disposable
-  SQLite projection for its own tables. The library applies only its
+  Postgres database for its own tables. The library applies only its
   migrations and generates `lib/core/src/entity/`. Lorebay applies both
   groups and selects only its tables for `lorebayd/src/entity/`. Generated
   relations stay within each group.
-- The generator drops the explicitly listed partial unique indexes from
-  the projection because it reads them as unconditional uniqueness.
-  Serving and schema validation use the migrated schema with its indexes.
-  Commit the generated entities with the migration and never edit them
-  by hand.
+- Both backends use the same generated entity files. `DATABASE_URL` selects
+  an empty disposable database; when unset, the script starts a disposable
+  Postgres container. The Postgres generator ignores partial unique indexes
+  when inferring unconditional uniqueness, so generation keeps those indexes.
+  Multi-column unique indexes must have fixed names; migrations define the
+  indexes, and generated entities' `unique_key` attributes are not a schema
+  source. `moon ci` regenerates and checks the diff, column types and library
+  table prefix. Commit the generated entities with the migration and never
+  edit them by hand.
 - Generated entities are exempt from the
   [data struct rule](../languages/rust.md#errors-and-data-structures), because
   `sea-orm-cli` owns their definitions.

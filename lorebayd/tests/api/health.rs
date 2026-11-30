@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
-use sea_orm::sea_query::{Alias, ColumnDef, Query, Table};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Query, Table};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -199,6 +199,7 @@ async fn startup_creates_data_directory_private_to_its_user() {
             assert_eq!(mode, expected, "{}", path.display());
         }
         stop_executable(&mut child).await;
+        assert_migration_histories(&database).await;
         let written =
             ["signing.key", "file-url-signing.key"].map(|name| fs::read(data.join(name)).unwrap());
         if let Some(previous) = &keys {
@@ -206,6 +207,16 @@ async fn startup_creates_data_directory_private_to_its_user() {
         }
         keys = Some(written);
     }
+}
+
+#[tokio::test]
+async fn startup_refuses_library_table_conflict_without_changing_database() {
+    assert_migration_conflict_unchanged("space_task").await;
+}
+
+#[tokio::test]
+async fn startup_refuses_product_table_conflict_without_changing_database() {
+    assert_migration_conflict_unchanged("oauth_client").await;
 }
 
 #[tokio::test]
@@ -248,6 +259,119 @@ async fn startup_refuses_data_directory_from_earlier_release() {
         .unwrap();
     database.close().await.unwrap();
     assert_refused_directory_unchanged(directory.path()).await;
+}
+
+async fn assert_migration_conflict_unchanged(table: &str) {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    fs::create_dir(&data).unwrap();
+    let path = data.join("lorebay.sqlite3");
+    write_conflicting_table(&path, table).await;
+    let before = directory_contents(&data);
+    let config = executable_config(directory.path(), &data).await;
+    let output = timeout(
+        TEST_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("--config")
+            .arg(&config)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(error.contains(table), "{error}");
+    assert!(error.contains("already exists"), "{error}");
+    assert!(error.contains(path.to_str().unwrap()), "{error}");
+    assert_eq!(directory_contents(&data), before);
+    let database = connect_without_foreign_keys(&path).await;
+    let tables = database
+        .query_all(
+            Query::select()
+                .column(Alias::new("name"))
+                .from(Alias::new("sqlite_master"))
+                .and_where(Expr::col(Alias::new("type")).eq("table")),
+        )
+        .await
+        .unwrap();
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].try_get::<String>("", "name").unwrap(), table);
+    let rows = database
+        .query_all(
+            Query::select()
+                .column(Alias::new("marker"))
+                .from(Alias::new(table)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].try_get::<String>("", "marker").unwrap(),
+        "preserved"
+    );
+    database.close().await.unwrap();
+}
+
+async fn write_conflicting_table(path: &Path, table: &str) {
+    let filename = path.to_path_buf();
+    let mut options = ConnectOptions::new("sqlite://");
+    options.map_sqlx_sqlite_opts(move |sqlite| sqlite.filename(&filename).create_if_missing(true));
+    let database = Database::connect(options).await.unwrap();
+    database
+        .execute(
+            Table::create()
+                .table(Alias::new(table))
+                .col(ColumnDef::new(Alias::new("marker")).text()),
+        )
+        .await
+        .unwrap();
+    database
+        .execute(
+            Query::insert()
+                .into_table(Alias::new(table))
+                .columns([Alias::new("marker")])
+                .values_panic(["preserved".into()]),
+        )
+        .await
+        .unwrap();
+    database.close().await.unwrap();
+}
+
+async fn assert_migration_histories(path: &Path) {
+    let database = connect_without_foreign_keys(path).await;
+    for (table, version) in [
+        ("space_migration", "m20261125_000001_create_space_tables"),
+        ("seaql_migrations", "m20261125_000001_create_product_tables"),
+    ] {
+        let rows = database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("version"))
+                    .from(Alias::new(table)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].try_get::<String>("", "version").unwrap(), version);
+    }
+    for table in ["space", "account"] {
+        let rows = database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("name"))
+                    .from(Alias::new("sqlite_master"))
+                    .and_where(Expr::col(Alias::new("type")).eq("table"))
+                    .and_where(Expr::col(Alias::new("name")).eq(table)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+    }
+    database.close().await.unwrap();
 }
 
 async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)]) {

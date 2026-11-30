@@ -75,29 +75,28 @@ pub async fn run(
         )
     })?;
     let database = open_database(&config.data_directory).await?;
-    account::sync(&database, users.as_ref(), now_millis()?).await?;
-    let identity = Arc::new(identity(config.clone(), users)?);
-    let settings = library::settings(&config);
-    let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);
-    let library = library::state(settings, &database, identity.clone(), storage.clone())?;
-    let state = ServerState::builder()
-        .library(library)
-        .storage(storage)
-        .oauth(OAuthState::new(
-            &config,
-            database.clone(),
-            identity.clone(),
-        )?)
-        .identity(identity)
-        .database(database)
-        .ready(Arc::new(AtomicBool::new(true)))
-        .build();
-    let result = serve_until_shutdown(listener, state.clone(), shutdown).await;
-    state
-        .database
-        .close()
-        .await
-        .context("could not close database")?;
+    let result = async {
+        account::sync(&database, users.as_ref(), now_millis()?).await?;
+        let identity = Arc::new(identity(config.clone(), users)?);
+        let settings = library::settings(&config);
+        let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);
+        let library = library::state(settings, &database, identity.clone(), storage.clone())?;
+        let state = ServerState::builder()
+            .library(library)
+            .storage(storage)
+            .oauth(OAuthState::new(
+                &config,
+                database.clone(),
+                identity.clone(),
+            )?)
+            .identity(identity)
+            .database(database.clone())
+            .ready(Arc::new(AtomicBool::new(true)))
+            .build();
+        serve_until_shutdown(listener, state, shutdown).await
+    }
+    .await;
+    database.close().await.context("could not close database")?;
     result
 }
 
@@ -207,6 +206,17 @@ async fn open_database(directory: &Path) -> Result<DatabaseConnection> {
     let database = Database::connect(options)
         .await
         .with_context(|| format!("could not open database {}", path.display()))?;
+    if let Err(error) = migrate_database(&database, directory).await {
+        database.close().await.with_context(|| {
+            format!("could not close database after startup failure: {error:#}")
+        })?;
+        return Err(error);
+    }
+    Ok(database)
+}
+
+async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Result<()> {
+    let path = directory.join(DATABASE_FILE);
     let transaction = database
         .begin_with_options(TransactionOptions {
             sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
@@ -214,18 +224,24 @@ async fn open_database(directory: &Path) -> Result<DatabaseConnection> {
         })
         .await
         .context("could not begin database migration transaction")?;
-    reject_earlier_data_directory(&transaction, directory).await?;
-    LibraryMigrator::up(&transaction, None)
-        .await
-        .with_context(|| format!("could not migrate library database {}", path.display()))?;
-    ProductMigrator::up(&transaction, None)
-        .await
-        .with_context(|| format!("could not migrate database {}", path.display()))?;
+    let result = async {
+        reject_earlier_data_directory(&transaction, directory).await?;
+        ProductMigrator::up_in_transaction(&transaction)
+            .await
+            .with_context(|| format!("could not migrate database {}", path.display()))
+    }
+    .await;
+    if let Err(error) = result {
+        // SQLx queues rollback on drop, so startup failure must await it before process exit.
+        transaction.rollback().await.with_context(|| {
+            format!("could not roll back database after startup failure: {error:#}")
+        })?;
+        return Err(error);
+    }
     transaction
         .commit()
         .await
-        .context("could not commit database migrations")?;
-    Ok(database)
+        .context("could not commit database migrations")
 }
 
 async fn reject_earlier_data_directory(

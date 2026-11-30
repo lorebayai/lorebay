@@ -13,6 +13,8 @@ skill, tagged `v<version>`. The library's changes are in
 
 ### Changed
 
+- Image smokes for x86_64 and aarch64 run by hand in the `Image Smoke`
+  workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and
   refuses earlier Ubuntu releases.
 

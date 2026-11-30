@@ -7,6 +7,22 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
+- **Breaking:** `m20261125_000001_create_space_tables` now names its
+  multi-column unique indexes. Postgres databases migrated with an earlier
+  version must be recreated.
+
+- `Migrator::up_in_transaction` applies the library's pending schema and
+  history inside a product-owned startup transaction without committing it.
+  Products compose their migrations afterward and commit or roll back both
+  groups together on SQLite and Postgres.
+- Both entity sets are generated from Postgres and shared with SQLite.
+  Multi-column unique indexes have fixed names. CI compares regenerated
+  entities, checks INTEGER/TEXT application columns and enforces the library's
+  `space` / `space_` table prefix. Generation uses an empty `DATABASE_URL`
+  database or a disposable Postgres container; no existing-data upgrade is added.
+- **Breaking:** The `entity-generation` feature selects Postgres only and
+  removes the SQLite-only `open_entity_database` helper.
+
 - The MCP layer serves a read-only request card for `create_request`,
   `get_request` and `revise_request`. The tools add `space_key` and
   `space_name` to their structured results. Products can supply the card's

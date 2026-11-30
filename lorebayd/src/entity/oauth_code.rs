@@ -42,7 +42,7 @@ pub enum Relation {
     Account,
     #[sea_orm(
         belongs_to = "super::agent_sign_in::Entity",
-        from = "Column::ReplacesSignInId",
+        from = "Column::AgentSignInId",
         to = "super::agent_sign_in::Column::Id",
         on_update = "NoAction",
         on_delete = "SetNull"
@@ -50,7 +50,7 @@ pub enum Relation {
     AgentSignIn2,
     #[sea_orm(
         belongs_to = "super::agent_sign_in::Entity",
-        from = "Column::AgentSignInId",
+        from = "Column::ReplacesSignInId",
         to = "super::agent_sign_in::Column::Id",
         on_update = "NoAction",
         on_delete = "SetNull"

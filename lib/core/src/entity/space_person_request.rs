@@ -7,8 +7,9 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub id: String,
-    #[sea_orm(column_type = "Text")]
+    #[sea_orm(column_type = "Text", unique_key = "space_person_request_space_number")]
     pub space_id: String,
+    #[sea_orm(unique_key = "space_person_request_space_number")]
     pub number: i64,
     #[sea_orm(column_type = "Text")]
     pub action: String,

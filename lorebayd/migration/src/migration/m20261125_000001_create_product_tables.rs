@@ -79,6 +79,7 @@ fn agent_sign_in() -> TableCreateStatement {
         .col(big_integer(AgentSignIn::CreatedAt))
         .index(
             Index::create()
+                .name("agent_sign_in_account_name")
                 .unique()
                 .col(AgentSignIn::AccountId)
                 .col(AgentSignIn::Name),
@@ -172,12 +173,14 @@ fn member() -> TableCreateStatement {
         .col(big_integer(Member::UpdatedAt))
         .index(
             Index::create()
+                .name("member_space_account")
                 .unique()
                 .col(Member::SpaceId)
                 .col(Member::AccountId),
         )
         .index(
             Index::create()
+                .name("member_account_space_number")
                 .unique()
                 .col(Member::AccountId)
                 .col(Member::SpaceNumber),
