@@ -416,7 +416,10 @@ Every implementation:
   well as its result size. The local directory resumes Linux directory seek
   cookies, tied to the directory's device and inode. It consumes at most the
   page limit in directory entries and stats only valid locations in that
-  page, so a scan is linear. A replaced directory starts a new walk.
+  page, so a scan is linear. After four seconds of page work it returns the
+  processed prefix and its cookie, leaving time for reference checks and a
+  checkpoint within the cleanup budget. A single stalled storage request
+  can still exhaust that budget. A replaced directory starts a new walk.
 
 At startup the product gives its storage backend the same upload size limit
 it supplies to the library. The backend enforces it when receiving uploads,

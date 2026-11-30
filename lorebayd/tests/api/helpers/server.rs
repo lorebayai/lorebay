@@ -80,9 +80,7 @@ impl ServerTask {
         }
     }
 
-    pub fn traced(config: &Path, trace: &Path) -> Self {
-        let config = config.to_owned();
-        let trace = trace.to_owned();
+    pub fn traced(spec: traced::TraceSpec) -> Self {
         let (shutdown, stopped) = oneshot::channel();
         let (abort, aborted) = oneshot::channel();
         let (events, logs) = mpsc::unbounded_channel();
@@ -90,7 +88,7 @@ impl ServerTask {
             Builder::new_current_thread()
                 .enable_all()
                 .build()?
-                .block_on(traced::serve(config, trace, aborted, stopped, events))
+                .block_on(traced::serve(spec, aborted, stopped, events))
         });
         Self {
             abort: Some(abort),

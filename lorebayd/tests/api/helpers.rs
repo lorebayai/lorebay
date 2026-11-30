@@ -21,6 +21,7 @@ use server::ServerTask;
 
 pub use fixtures::write_users;
 pub use oauth::*;
+pub use traced::TraceMode;
 
 pub const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
@@ -103,7 +104,7 @@ impl Server {
         server
     }
 
-    pub async fn traced_restart(directory: TempDir) -> Self {
+    pub async fn traced_restart(directory: TempDir, mode: TraceMode) -> Self {
         let (mut config, listener) =
             start_config(directory.path(), &[(TEST_USERNAME, TEST_PASSWORD)]).await;
         let address = listener.local_addr().unwrap();
@@ -113,7 +114,11 @@ impl Server {
         let public_url = config.public_url.clone();
         let config_path = directory.path().join("traced.json");
         fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
-        let task = ServerTask::traced(&config_path, &directory.path().join("syscalls.log"));
+        let task = ServerTask::traced(traced::TraceSpec {
+            config: config_path,
+            trace: directory.path().join("syscalls.log"),
+            mode,
+        });
         let mut server = Self {
             client: Client::builder()
                 .timeout(TEST_TIMEOUT)

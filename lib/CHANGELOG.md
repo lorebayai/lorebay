@@ -21,7 +21,8 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
   a deadline, and log refusals while allowing later work to continue. Each
   cleanup kind has its own mutex; bookkeeping emits no content write record.
 - The local directory resumes bounded pages with native directory cookies
-  instead of walking and stat-ing the whole directory for every page.
+  instead of walking and stat-ing the whole directory for every page,
+  returning a processed prefix when metadata reads consume its work window.
 - **Breaking:** Both cleanup operations take `&LibraryState` and return
   `CleanupResult { removed, work_left }`. Each call processes at most 100
   entries within 20 seconds, persists its cursor and pending deletions,
