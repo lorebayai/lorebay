@@ -15,7 +15,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
 use tracing::subscriber::with_default;
 
-use super::{POLL_INTERVAL, traced};
+use super::POLL_INTERVAL;
 
 pub struct ServerTask {
     abort: Option<oneshot::Sender<()>>,
@@ -76,25 +76,6 @@ impl ServerTask {
             shutdown: Some(shutdown),
             thread: Some(thread),
             logs: None,
-            buffered: VecDeque::new(),
-        }
-    }
-
-    pub fn traced(spec: traced::TraceSpec) -> Self {
-        let (shutdown, stopped) = oneshot::channel();
-        let (abort, aborted) = oneshot::channel();
-        let (events, logs) = mpsc::unbounded_channel();
-        let thread = thread::spawn(move || {
-            Builder::new_current_thread()
-                .enable_all()
-                .build()?
-                .block_on(traced::serve(spec, aborted, stopped, events))
-        });
-        Self {
-            abort: Some(abort),
-            shutdown: Some(shutdown),
-            thread: Some(thread),
-            logs: Some(logs),
             buffered: VecDeque::new(),
         }
     }

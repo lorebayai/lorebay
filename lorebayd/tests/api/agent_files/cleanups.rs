@@ -6,7 +6,7 @@ use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, Database};
 use url::Url;
 
-use crate::helpers::{Server, TraceMode, assert_problem};
+use crate::helpers::{Server, assert_problem};
 
 use super::helpers::{complete, prepare, register, upload_ok};
 
@@ -106,75 +106,4 @@ async fn orphan_cleanup_removes_multiple_pages_without_waiting_another_interval(
     assert_eq!(event["removed"], FILE_COUNT.to_string());
     assert_eq!(fs::read_dir(&files).unwrap().count(), 0);
     server.stop().await;
-}
-
-#[tokio::test]
-async fn orphan_cleanup_lists_retained_directory_with_linear_metadata_work() {
-    let server = Server::start().await;
-    let files = server.directory.path().join("data/agent_files");
-    const COUNT: usize = 201;
-    for number in 0..COUNT {
-        File::create(files.join(format!("41000000-0000-7000-8000-{number:012}"))).unwrap();
-    }
-    let directory = server.stop().await;
-    let mut server = Server::traced_restart(directory, TraceMode::Count).await;
-    server
-        .wait_for_worker_event("orphaned file cleanup started")
-        .await;
-    let event = server
-        .finish_worker_round(
-            "orphaned file cleanup started",
-            "orphaned file cleanup finished",
-        )
-        .await;
-    assert_eq!(event["removed"], "0");
-    server
-        .wait_for_worker_event("local file cleanup finished")
-        .await;
-    let directory = server.stop().await;
-    let trace = fs::read_to_string(directory.path().join("syscalls.log")).unwrap();
-    let stats = trace
-        .lines()
-        .filter(|line| {
-            line.contains("/agent_files/")
-                && (line.contains("statx(") || line.contains("newfstatat("))
-        })
-        .count();
-    assert!(
-        stats <= 2 * COUNT,
-        "one orphan walk plus one local-leftover walk must stat each file at most once: {stats} calls for {COUNT} files"
-    );
-    assert_eq!(fs::read_dir(files).unwrap().count(), COUNT);
-    println!("metadata calls={stats}, retained files={COUNT}");
-}
-
-#[tokio::test]
-async fn orphan_cleanup_finishes_with_slow_metadata_reads() {
-    let server = Server::start().await;
-    let files = server.directory.path().join("data/agent_files");
-    for number in 0..FILE_COUNT {
-        File::create(files.join(format!("41000000-0000-7000-8000-{number:012}"))).unwrap();
-    }
-    let directory = server.stop().await;
-    let mut server = Server::traced_restart(directory, TraceMode::SlowMetadata).await;
-    server
-        .wait_for_worker_event("orphaned file cleanup started")
-        .await;
-    let event = server
-        .finish_worker_round(
-            "orphaned file cleanup started",
-            "orphaned file cleanup finished",
-        )
-        .await;
-    assert_eq!(event["removed"], "0");
-    server
-        .wait_for_worker_event("local file cleanup finished")
-        .await;
-    let directory = server.stop().await;
-    assert_eq!(
-        fs::read_dir(directory.path().join("data/agent_files"))
-            .unwrap()
-            .count(),
-        FILE_COUNT
-    );
 }

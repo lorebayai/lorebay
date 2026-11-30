@@ -32,9 +32,6 @@ Install [rustup](https://rustup.rs), then install the Rust release that
 rustup toolchain install
 ```
 
-Install `strace` for the server integration scenario that counts filesystem
-calls from its own server process.
-
 Install Python 3.11 or later for the library boundary check, entity generation
 and deployment syntax checks. Deployment checks cover every `deploy/` subfolder
 and need OpenSSL and Docker;
