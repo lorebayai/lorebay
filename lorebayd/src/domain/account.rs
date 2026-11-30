@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, Set, SqliteTransactionMode, TransactionOptions,
     TransactionTrait,
@@ -29,9 +29,23 @@ pub(crate) async fn sync(
             ..Default::default()
         })
         .await?;
-    let repository = AccountRepository::builder()
-        .connection(&transaction)
-        .build();
+    if let Err(error) = sync_accounts(&transaction, &usernames, now).await {
+        transaction
+            .rollback()
+            .await
+            .with_context(|| format!("{error:#}; could not roll back account synchronization"))?;
+        return Err(error);
+    }
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn sync_accounts(
+    transaction: &DatabaseTransaction,
+    usernames: &BTreeSet<String>,
+    now: i64,
+) -> Result<()> {
+    let repository = AccountRepository::builder().connection(transaction).build();
     let accounts = repository.all().await?;
     let removed: Vec<_> = accounts
         .iter()
@@ -60,9 +74,7 @@ pub(crate) async fn sync(
     repository.insert_many(new).await?;
     repository.set_deleted_at(&restored, None).await?;
     repository.set_deleted_at(&removed, Some(now)).await?;
-    remove_credentials(&transaction, &removed).await?;
-    transaction.commit().await?;
-    Ok(())
+    remove_credentials(transaction, &removed).await
 }
 
 async fn remove_credentials(transaction: &DatabaseTransaction, ids: &[String]) -> Result<()> {

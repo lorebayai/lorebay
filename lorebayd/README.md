@@ -20,12 +20,12 @@ lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.en
 ```
 
 The second command regenerates Lorebay's entities. Startup applies the
-library's migrations, then Lorebay's. Data directories from `v0.1.3` or later
-are upgraded in place; those from before `v0.1.3` are refused: delete them
-and start empty, and the users file recreates the accounts. Open the
-metadata's `/oauth/authorize` endpoint with the client's authorization
-parameters to sign in and consent. The CLI's client ID is `lorebay-cli`; it
-accepts loopback redirects on any port and takes no agent name.
+library's migrations, then Lorebay's. Until the first fixed deployment,
+schema changes may require recreating the data directory; the affected
+artifact's CHANGELOG says when this is needed. The users file recreates the
+accounts. Open the metadata's `/oauth/authorize` endpoint with the client's
+authorization parameters to sign in and consent. The CLI's client ID is
+`lorebay-cli`; it accepts loopback redirects on any port and takes no agent name.
 
 `readiness` uses both flags and probes HTTP `/readyz` on the configured port
 (loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts nothing.

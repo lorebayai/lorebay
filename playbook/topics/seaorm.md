@@ -52,11 +52,11 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
   or database default, as
   [Data model](../../lib/docs/architecture/data-model.md#3-conventions)
   requires.
-- `v0.1.3` is the first release whose data must be kept. A migration
-  merged before its tag may still be rewritten instead of followed by a new
-  one; a database made by an earlier release or build is refused, not upgraded.
-  A migration in `v0.1.3` or merged after it is never edited, renamed or
-  reordered, and a schema change is a new migration.
+- Until the team's first fixed deployment, migrations may be edited in
+  place and no upgrade path is written. Changes that leave older databases
+  or data directories unusable must say so in the affected artifact's
+  CHANGELOG. After that deployment, applied migrations must never be
+  edited, renamed or reordered; a schema change must use a new migration.
 - `down` reverses `up` and runs only against disposable databases.
 - `run` applies the library migrations first and the product migrations
   second in one transaction before it serves any request. Each group
