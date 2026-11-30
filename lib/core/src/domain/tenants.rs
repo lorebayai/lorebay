@@ -1,0 +1,284 @@
+use std::collections::{HashMap, HashSet};
+use std::slice::from_ref;
+
+use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+
+use crate::entity::space_tenant;
+use crate::repository::{TenantRepository, TenantSlugRepository};
+use crate::{Caller, CallerError, Write, WriteOperation};
+
+use super::tenant_input::{TENANT_SLUG_MAX_BYTES, TenantDetails, TenantInputError, TenantSlug};
+use super::time::now_millis;
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum TenantError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error("Tenant ID is already in use")]
+    IdTaken,
+    #[error(transparent)]
+    Input(#[from] TenantInputError),
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Tenant not found")]
+    NotFound,
+    #[error("Tenant slug is already in use; try {suggestion}")]
+    SlugTaken { suggestion: String },
+}
+
+impl TenantError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Caller(error) => error.code(),
+            Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::IdTaken => "tenant.id_taken",
+            Self::Input(_) => "request.invalid_body",
+            Self::NotFound => "tenant.not_found",
+            Self::SlugTaken { .. } => "tenant.slug_taken",
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Tenant {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+    pub creator_person_id: String,
+    pub created_at: i64,
+}
+
+impl From<space_tenant::Model> for Tenant {
+    fn from(model: space_tenant::Model) -> Self {
+        Self {
+            id: model.id,
+            name: model.name,
+            slug: model.slug,
+            creator_person_id: model.creator_person_id,
+            created_at: model.created_at,
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct TenantSlugAvailability {
+    pub available: bool,
+    pub suggestion: Option<String>,
+}
+
+/// The product authorizes creation and supplies the new tenant ID in the caller.
+pub async fn create_tenant(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: TenantDetails,
+) -> Result<Tenant, TenantError> {
+    write.begin_operation(Some(caller))?;
+    write.require_first_operation()?;
+    caller.person()?;
+    let now = now_millis()?;
+    let repository = TenantRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let model = space_tenant::Model {
+        id: caller.tenant_id.clone(),
+        name: input.name,
+        slug: input.slug.0,
+        creator_person_id: caller.person_id.clone(),
+        created_at: now,
+        next_space_number: 1,
+    };
+    if repository.insert(model.clone().into_active_model()).await? == 0 {
+        return Err(TenantError::IdTaken);
+    }
+    claim_slug(write.transaction(), &model.slug, &model.id).await?;
+    write.created_tenant(&model.id);
+    write.record(WriteOperation::CreateTenant, None);
+    Ok(model.into())
+}
+
+/// The product authorizes renaming the caller's tenant before entering the library.
+pub async fn rename_tenant(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: TenantDetails,
+) -> Result<Tenant, TenantError> {
+    write.begin_operation(Some(caller))?;
+    caller.person()?;
+    let repository = TenantRepository::builder()
+        .connection(write.transaction())
+        .build();
+    repository
+        .by_id(&caller.tenant_id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    write.require_first_operation()?;
+    let tenant = repository
+        .lock_by_id(&caller.tenant_id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    if tenant.slug != input.slug.0 {
+        // Claim first: a refused current slug must not wait while holding another slug's lock.
+        claim_slug(write.transaction(), &input.slug.0, &tenant.id).await?;
+        TenantSlugRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .retire(&tenant.slug, &tenant.id, now_millis()?)
+            .await?;
+    }
+    let mut model = tenant.into_active_model();
+    model.name = Set(input.name);
+    model.slug = Set(input.slug.0);
+    let tenant = repository.update(model).await?;
+    write.record(WriteOperation::RenameTenant, None);
+    Ok(tenant.into())
+}
+
+/// Missing IDs are omitted; the product controls which tenant metadata the caller may see.
+pub async fn tenants_by_id(
+    transaction: &DatabaseTransaction,
+    ids: &[String],
+) -> Result<HashMap<String, Tenant>, TenantError> {
+    let ids: Vec<_> = ids
+        .iter()
+        .cloned()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    Ok(TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_ids(&ids)
+        .await?
+        .into_iter()
+        .map(|model| (model.id.clone(), model.into()))
+        .collect())
+}
+
+/// Keys are the requested slugs, including retained aliases; missing slugs are omitted.
+pub async fn tenants_by_slug(
+    transaction: &DatabaseTransaction,
+    slugs: &[String],
+) -> Result<HashMap<String, Tenant>, TenantError> {
+    let slugs: Vec<_> = slugs
+        .iter()
+        .cloned()
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let mappings = TenantSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_slugs(&slugs)
+        .await?;
+    let ids: Vec<_> = mappings
+        .iter()
+        .map(|mapping| mapping.tenant_id.clone())
+        .collect();
+    let tenants = tenants_by_id(transaction, &ids).await?;
+    Ok(mappings
+        .into_iter()
+        .filter_map(|mapping| {
+            tenants
+                .get(&mapping.tenant_id)
+                .cloned()
+                .map(|tenant| (mapping.slug, tenant))
+        })
+        .collect())
+}
+
+pub async fn resolve_tenant_slug(
+    transaction: &DatabaseTransaction,
+    slug: &str,
+) -> Result<Tenant, TenantError> {
+    tenants_by_slug(transaction, &[slug.to_owned()])
+        .await?
+        .remove(slug)
+        .ok_or(TenantError::NotFound)
+}
+
+/// A suggestion is free at this read's snapshot and is not reserved.
+pub async fn tenant_slug_availability(
+    transaction: &DatabaseTransaction,
+    slug: &TenantSlug,
+) -> Result<TenantSlugAvailability, TenantError> {
+    let repository = TenantSlugRepository::builder()
+        .connection(transaction)
+        .build();
+    let taken = repository
+        .by_slugs(from_ref(&slug.0))
+        .await?
+        .into_iter()
+        .any(|mapping| mapping.retired_at.is_none());
+    Ok(TenantSlugAvailability {
+        available: !taken,
+        suggestion: if taken {
+            Some(suggest_slug(transaction, &slug.0).await?)
+        } else {
+            None
+        },
+    })
+}
+
+async fn claim_slug(
+    transaction: &DatabaseTransaction,
+    slug: &str,
+    tenant: &str,
+) -> Result<(), TenantError> {
+    if TenantSlugRepository::builder()
+        .connection(transaction)
+        .build()
+        .claim(slug, tenant)
+        .await?
+        == 0
+    {
+        return Err(TenantError::SlugTaken {
+            suggestion: suggest_slug(transaction, slug).await?,
+        });
+    }
+    Ok(())
+}
+
+async fn suggest_slug(
+    transaction: &DatabaseTransaction,
+    slug: &str,
+) -> Result<String, TenantError> {
+    let repository = TenantSlugRepository::builder()
+        .connection(transaction)
+        .build();
+    let mut start = 2_u64;
+    loop {
+        let end = start
+            .checked_add(SUGGESTION_BATCH)
+            .ok_or_else(|| anyhow::anyhow!("Tenant slug suggestions exhausted"))?;
+        let candidates: Vec<_> = (start..end)
+            .map(|number| {
+                let suffix = format!("-{number}");
+                let stem = &slug[..slug.len().min(TENANT_SLUG_MAX_BYTES - suffix.len())];
+                format!("{}{suffix}", stem.trim_end_matches('-'))
+            })
+            .collect();
+        let taken: HashSet<_> = repository
+            .by_slugs(&candidates)
+            .await?
+            .into_iter()
+            .filter(|mapping| mapping.retired_at.is_none())
+            .map(|mapping| mapping.slug)
+            .collect();
+        if let Some(candidate) = candidates
+            .into_iter()
+            .find(|candidate| !taken.contains(candidate))
+        {
+            return Ok(candidate);
+        }
+        start = end;
+    }
+}
+
+const SUGGESTION_BATCH: u64 = 32;

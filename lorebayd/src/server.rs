@@ -36,6 +36,7 @@ use typed_builder::TypedBuilder;
 use crate::Config;
 use crate::api::{self, ApiError, Envelope};
 use crate::domain::account;
+use crate::domain::initialize_tenant;
 use crate::domain::person_sign_in::Identity;
 use crate::domain::token::TokenSigner;
 use crate::domain::user_store::UserStore;
@@ -81,6 +82,7 @@ pub async fn run(
         let settings = library::settings(&config);
         let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);
         let library = library::state(settings, &database, identity.clone(), storage.clone())?;
+        initialize_tenant(&library, &database).await?;
         let state = ServerState::builder()
             .library(library)
             .storage(storage)

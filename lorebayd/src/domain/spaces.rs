@@ -1,17 +1,55 @@
 use lorebay_lib_core::{
-    LibraryState, NewSpace, Space, SpaceError, SpaceRole, create_space as insert_space,
-    highest_space_number,
+    Caller, LibraryState, NewSpace, Space, SpaceError, SpaceRole, TenantDetails, TenantError,
+    create_space as insert_space, create_tenant, tenants_by_id,
 };
 use sea_orm::sea_query::{Alias, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Set};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Set,
+    TransactionTrait,
+};
 
 use crate::entity::member;
+use crate::repository::account::AccountRepository;
 use crate::repository::member::MemberRepository;
 
 use crate::time::now_millis;
 
+use super::TENANT_ID;
 use super::caller::VerifiedCaller;
 use super::primary_key;
+
+pub(crate) async fn initialize_tenant(
+    state: &LibraryState,
+    database: &DatabaseConnection,
+) -> anyhow::Result<()> {
+    let transaction = database.begin().await?;
+    let existing = tenants_by_id(&transaction, &[TENANT_ID.to_owned()]).await?;
+    let creator = AccountRepository::builder()
+        .connection(&transaction)
+        .build()
+        .list_active(None, 1)
+        .await?;
+    transaction.commit().await?;
+    if existing.contains_key(TENANT_ID) {
+        return Ok(());
+    }
+    let Some(creator) = creator.into_iter().next() else {
+        return Ok(());
+    };
+    let caller = Caller {
+        person_id: creator.id,
+        agent_name: None,
+        tenant_id: TENANT_ID.to_owned(),
+    };
+    let input = TenantDetails::new("Lorebay".to_owned(), "lorebay".to_owned().try_into()?)?;
+    match state
+        .run_write(async |write| create_tenant(write, &caller, input).await)
+        .await
+    {
+        Ok(_) | Err(TenantError::IdTaken) => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
 
 pub(crate) async fn create_space(
     state: &LibraryState,
@@ -23,13 +61,8 @@ pub(crate) async fn create_space(
     state
         .run_write(async |write| {
             lock_numbers(write.transaction()).await?;
-            let number = highest_space_number(write.transaction())
-                .await?
-                .unwrap_or(0)
-                .checked_add(1)
-                .ok_or_else(|| DbErr::Type("Space numbers exhausted".into()))?;
             let role = SpaceRole::Owner;
-            let (space, reference) = insert_space(write, &caller, number, role, input).await?;
+            let (space, reference) = insert_space(write, &caller, role, input).await?;
             let now = now_millis()?;
             MemberRepository::builder()
                 .connection(write.transaction())

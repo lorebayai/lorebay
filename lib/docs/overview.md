@@ -1,7 +1,7 @@
 # Library Docs Overview
 
 Designs for the library that holds the features every product shares:
-spaces, tasks, checkpoints, files, Knowledge, requests and the MCP tools.
+tenants, spaces, tasks, checkpoints, files, Knowledge, requests and the MCP tools.
 Lorebay is the first product built on it. Terms follow the
 [glossary](../CONTEXT.md).
 
@@ -24,6 +24,9 @@ Lorebay is the first product built on it. Terms follow the
   constraints and rules, and their DDL on SQLite.
 
 ## Contracts
+
+- [Tenants](contracts/tenants.md): creation, names, current and retained slugs,
+  batch reads and tenant-scoped space numbers.
 
 - [Access control](contracts/access-control.md): roles, the permission of
   every library operation, and the space and task checks.

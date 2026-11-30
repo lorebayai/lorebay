@@ -153,7 +153,7 @@ impl LibraryState {
     }
 
     /// The product owns commit/rollback and must roll back on error.
-    /// Call once per transaction; later operations may target only spaces created by this call.
+    /// Call once per transaction; later operations target only tenants or spaces created here.
     pub async fn run_write_in_transaction<T, E: From<anyhow::Error>>(
         &self,
         transaction: &DatabaseTransaction,
@@ -164,6 +164,7 @@ impl LibraryState {
             transaction,
             operations: 0,
             created_spaces: HashSet::new(),
+            created_tenants: HashSet::new(),
             progress: WriteProgress::Empty,
             caller: None,
             records: Vec::new(),
@@ -332,6 +333,7 @@ pub struct Write<'a> {
     transaction: &'a DatabaseTransaction,
     operations: usize,
     created_spaces: HashSet<String>,
+    created_tenants: HashSet<String>,
     progress: WriteProgress,
     records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
@@ -376,6 +378,18 @@ impl Write<'_> {
         Ok(())
     }
 
+    pub(crate) fn created_tenant(&mut self, tenant_id: &str) {
+        self.created_tenants.insert(tenant_id.to_owned());
+    }
+
+    pub(crate) fn check_tenant(&self, tenant_id: &str) -> InterfaceResult<()> {
+        anyhow::ensure!(
+            self.operations <= 1 || self.created_tenants.contains(tenant_id),
+            "A later library operation must target a tenant created by this transaction"
+        );
+        Ok(())
+    }
+
     pub(crate) fn handle(&self) -> OperationHandle<'_> {
         OperationHandle::Write(self.transaction)
     }
@@ -390,8 +404,13 @@ impl Write<'_> {
 
     fn check_space(&self, space_id: &str) -> InterfaceResult<()> {
         anyhow::ensure!(
-            self.operations <= 1 || self.created_spaces.contains(space_id),
-            "A later library operation must target a space created by this transaction"
+            self.operations <= 1
+                || self.created_spaces.contains(space_id)
+                || self
+                    .caller
+                    .as_ref()
+                    .is_some_and(|caller| self.created_tenants.contains(&caller.tenant_id)),
+            "A later library operation must target a space created by this transaction or a tenant created by it"
         );
         Ok(())
     }
@@ -410,6 +429,7 @@ pub enum WriteOperation {
     CreateKnowledgeEntry,
     CreateSpace,
     CreateTask,
+    CreateTenant,
     DeleteAgentFile,
     DeleteCheckpoint,
     DeleteKnowledgeEntry,
@@ -420,6 +440,7 @@ pub enum WriteOperation {
     ReleaseTask,
     RemoveAbandonedAgentFiles,
     RemoveOrphanedFiles,
+    RenameTenant,
     RevisePersonRequest,
     RollBackKnowledgeEntry,
     SubmitPersonRequest,

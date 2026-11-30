@@ -22,7 +22,8 @@ the rules they keep, and the SQL that creates them.
 
 ## 2. Scope
 
-This doc covers the library's ten tables: `space`, `space_task`,
+This doc covers the library's twelve tables: `space_tenant`, `space_tenant_slug`,
+`space`, `space_task`,
 `space_task_result`,
 `space_checkpoint`, `space_agent_file`, `space_knowledge`,
 `space_knowledge_version`, `space_person_request`, `space_cleanup` and
@@ -53,7 +54,8 @@ It does not cover:
   It is a UUIDv7 stored as canonical lowercase, hyphenated text: 36
   characters with hexadecimal groups of 8, 4, 4, 4 and 12 digits, version 7
   and the RFC variant. Every primary key is NOT NULL and has no database
-  generation or default.
+  generation or default. Tenant IDs are opaque product IDs instead of
+  UUIDv7s; a slug mapping uses its validated slug as its natural primary key.
 - **Primary keys identify internal rows and break ordering ties.** They
   never define the business order and never reach a caller; a product
   receives a space's ID only to refer to the space in its own rows. Calls use
@@ -78,13 +80,13 @@ It does not cover:
   using SQLite enables checks on every connection it supplies, as required
   by the [database interface](library.md#64-database). Each table's section
   says what a delete cascades to or clears.
-- **Person IDs and the tenant ID have no foreign key.** The columns that hold a
+- **Person IDs have no foreign key.** The columns that hold a
   person, `space_task.person_id`, `space_task.planner_person_id`,
   `space_task.state_changed_by`, `space_task_result.person_id`,
   `space_person_request.requested_by` and `decided_by`, and
-  `space_knowledge_version.applied_by`, and `space.tenant_id` hold the product's
-  IDs as text. The library has no table of people or tenants, and removing or
-  deleting a person writes nothing here.
+  `space_knowledge_version.applied_by`, and `space_tenant.creator_person_id`
+  hold the product's IDs as text. The library has no table of people, and
+  removing or deleting a person writes nothing here.
 - **The waiting request reference is logical.** `space_task.waiting_request_id`
   has no foreign key because the task and request tables reference each other.
   Submission and decisions check the link under the task lock.
@@ -98,6 +100,8 @@ It does not cover:
 
 ```mermaid
 erDiagram
+    space_tenant ||--o{ space : "owns"
+    space_tenant ||--|{ space_tenant_slug : "resolves through"
     space ||--o{ space_task : "holds"
     space ||--o{ space_knowledge : "holds"
     space ||--o{ space_person_request : "holds"
@@ -117,15 +121,15 @@ checkpoints and files belong to a task; each knowledge entry's history is in
 the library reads it through the
 [space roles interface](library.md#63-space-roles).
 
-## 5. Spaces, tasks, checkpoints and files
+## 5. Tenants, spaces, tasks, checkpoints and files
 
 ### 5.1 `space`
 
 | Column | Type | Constraints | Meaning |
 | --- | --- | --- | --- |
 | `id` | TEXT | Primary key, not null | Internal UUIDv7 |
-| `number` | INTEGER | Not null, unique | The number in `SPACE-1`; never reused |
-| `tenant_id` | TEXT | Not null | The product's tenant ID, matched against the caller's |
+| `number` | INTEGER | Not null; `(tenant_id, number)` is unique | The number in `SPACE-1`; counts from 1 per tenant and is never reused |
+| `tenant_id` | TEXT | Not null, foreign key to `space_tenant` | The tenant, matched against the caller's |
 | `name` | TEXT | Not null | Need not be unique |
 | `summary` | TEXT | Not null | |
 | `next_task_number` | INTEGER | Not null, default 1 | The next `TK` number |
@@ -145,9 +149,10 @@ the library reads it through the
   inside the same transaction, and uses the value before the increment.
   Taking the current maximum plus one would reuse the keys of deleted
   records.
-- **The product gives each space its number.** The unique constraint
-  refuses a number already taken, and the library derives the key from it.
-  The primary key is generated independently of the number.
+- **The tenant counter gives each space its number.** The atomic increment
+  of `space_tenant.next_space_number` and the insert share a transaction;
+  concurrent creates get distinct numbers. Every number lookup filters on
+  both tenant and number. The primary key is independent of the number.
 - **Spaces are never deleted**, as
   [Library architecture](library.md#2-scope) states, so this table has no
   delete.
@@ -286,6 +291,40 @@ the library reads it through the
   CHECK allows `size` only once the upload is complete, and another forbids
   a registration from being both completed and refused.
 - **Index:** `space_agent_file_task`, on `task_id`.
+
+### 5.6 `space_tenant`
+
+| Column | Type | Constraints | Meaning |
+| --- | --- | --- | --- |
+| `id` | TEXT | Primary key, not null | The product-supplied tenant ID |
+| `name` | TEXT | Not null | The tenant's name; need not be unique |
+| `slug` | TEXT | Not null | Current slug, claimed in `space_tenant_slug` |
+| `creator_person_id` | TEXT | Not null, no foreign key | The creator's product person ID |
+| `created_at` | INTEGER | Not null | |
+| `next_space_number` | INTEGER | Not null, default 1 | Next `SPACE` number in this tenant |
+
+- **The tenant row serializes space allocation and renames.** The counter
+  increments and returns its value in one statement. A rename locks the row
+  before touching slug mappings. The counter, creator and creation time do
+  not change on rename. Tenants are never deleted.
+
+### 5.7 `space_tenant_slug`
+
+| Column | Type | Constraints | Meaning |
+| --- | --- | --- | --- |
+| `slug` | TEXT | Primary key, not null | One globally resolvable slug |
+| `tenant_id` | TEXT | Not null, foreign key to `space_tenant` | The tenant it resolves to |
+| `retired_at` | INTEGER | Nullable | Empty for a current slug; otherwise when it became retained |
+
+- **Claiming is conditional and atomic.** An insert on the slug primary key
+  updates an existing mapping only if its `retired_at` is set. A current slug
+  returns no affected row and the operation returns a suggestion. The tenant
+  insert and claim share one transaction, so refusal leaves no tenant row.
+- **A rename claims the new slug before retiring the old one.** It updates
+  the tenant's name and current slug in that transaction. A retained mapping
+  keeps its tenant until a later claim replaces the tenant ID and clears
+  `retired_at`. Resolution batches mappings, then tenants, returning current
+  tenant metadata for both current and retained slugs.
 
 ## 6. Knowledge and requests
 
@@ -453,10 +492,25 @@ the SQLite backend. A table comes after the tables it references:
 `space_person_request` before `space_knowledge_version`.
 
 ```sql
+CREATE TABLE space_tenant (
+  id                TEXT    NOT NULL PRIMARY KEY,
+  name              TEXT    NOT NULL,
+  slug              TEXT    NOT NULL,
+  creator_person_id TEXT    NOT NULL,
+  created_at        INTEGER NOT NULL,
+  next_space_number INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE space_tenant_slug (
+  slug       TEXT    NOT NULL PRIMARY KEY,
+  tenant_id  TEXT    NOT NULL REFERENCES space_tenant (id),
+  retired_at INTEGER
+);
+
 CREATE TABLE space (
   id                     TEXT    NOT NULL PRIMARY KEY,
-  number                 INTEGER NOT NULL UNIQUE,
-  tenant_id              TEXT    NOT NULL,
+  number                 INTEGER NOT NULL,
+  tenant_id              TEXT    NOT NULL REFERENCES space_tenant (id),
   name                   TEXT    NOT NULL,
   summary                TEXT    NOT NULL,
   next_task_number       INTEGER NOT NULL DEFAULT 1,
@@ -464,7 +518,8 @@ CREATE TABLE space (
   next_agent_file_number INTEGER NOT NULL DEFAULT 1,
   next_person_request_number   INTEGER NOT NULL DEFAULT 1,
   created_at             INTEGER NOT NULL,
-  updated_at             INTEGER NOT NULL
+  updated_at             INTEGER NOT NULL,
+  UNIQUE (tenant_id, number)
 );
 
 CREATE TABLE space_task (

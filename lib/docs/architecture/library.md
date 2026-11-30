@@ -78,8 +78,8 @@ flowchart TD
 
 ### 3.1 What the library holds
 
-- **Data:** spaces, tasks, checkpoints, the Scratchpad, files, Knowledge and
-  requests, and the keys of each.
+- **Data:** tenants, their current and retained slugs, spaces, tasks,
+  checkpoints, the Scratchpad, files, Knowledge and requests, and their keys.
 - **Rules:** the four roles, owner, admin, contributor and viewer; what each
   may do; the agent's cap at contributor; and the space and task checks
   every operation runs.
@@ -97,7 +97,8 @@ flowchart TD
 - people and how they sign in, the credentials it issues, its
   authorization server and the agents people authorize;
 - who belongs to which space with which role, and how memberships change;
-- who may create a space, and who owns it afterward;
+- who may create or rename a tenant, read tenant metadata or create a space,
+  and who owns a space afterward;
 - its own entry points: its API router with its response and error formats,
   its pages and its command-line tools;
 - the file storage backend, and the file URLs it serves;
@@ -199,8 +200,8 @@ and its implementations, and nothing more:
     storage ([section 7.1](#71-run-one-write));
   - the two cleanup operations, and the read that checks a download against its
     record;
-  - the read of the highest space number
-    ([section 8](#8-tenant-and-space-numbers));
+  - tenant creation and renaming, slug availability and resolution, and batch
+    tenant reads by ID and slug ([section 8](#8-tenant-and-space-numbers));
   - the read that resolves a space key for a caller, inside the transaction
     it is handed: it checks the tenant, answers a missing space or one of
     another tenant as not found, and returns the space's ID and number
@@ -315,8 +316,8 @@ database type is the transaction the operation handle carries.
   for the role before it locks any of its own rows
   ([section 13](#13-concurrent-writers)), so the product's locks always come
   first.
-- **Memberships come in space-number order.** The product gives every space
-  its number ([section 8](#8-tenant-and-space-numbers)) and a number never
+- **Memberships come in space-number order.** The library gives every space
+  its number within its tenant ([section 8](#8-tenant-and-space-numbers)) and a number never
   changes, so the product can keep it with each membership and answer in
   that order. Listing one page of spaces takes two steps: the library asks
   for one more membership than the page size, after the cursor's number,
@@ -494,14 +495,16 @@ sequenceDiagram
 - **A product hands a transaction to the entry exactly once.**
   `run_write_in_transaction(transaction, write)` runs one or more operations
   in its closure. The first operation may act on existing data. Every later
-  operation may act only in a space that this transaction created through a
-  library operation. Creating a space must be the first operation. Unscoped
-  cleanup writes run as first operations in their own transactions
-  ([section 7.4](#74-cleanup-operations)); products do not compose cleanup
-  operations through the handed entry.
+  operation may act only on a tenant or inside a space that this entry call
+  created through a library operation. Creating or renaming a tenant, and an
+  unscoped operation such as abandoned-registration cleanup, must be the first
+  operation. Creating a space may follow creation of its tenant, so one call
+  can create a tenant and its optional first space.
+  Unscoped cleanup writes use separate write entries; products do not compose
+  them through the handed entry.
 - **Resolution enforces the boundary before any lock.** The write keeps the
-  IDs of the spaces its create operations inserted. The existing plain reads
-  that resolve a space or a task check that set before asking the product for
+  IDs of the tenants and spaces its create operations inserted. The plain reads
+  that resolve a tenant, space or task check those sets before asking the product for
   a role or locking a row. A later operation outside it returns an internal
   error; a not-found answer from resolution keeps precedence. The set lookup
   adds no statement. `run_write` still permits exactly one operation and
@@ -642,27 +645,26 @@ Both operations are safe to run again.
 
 ## 8. Tenant and space numbers
 
-- **A space carries a tenant ID** from the product, with no foreign key.
-  Creating a space takes it from the tenant of the caller the product
-  passes. Lorebay gives every caller one fixed value.
-- **The caller carries its tenant**, a tenant ID, from the caller
-  interface or from the product's own entry point. Every operation loads
-  the space, directly or through the task, compares the space's tenant ID
-  with the caller's tenant ID, and answers a space of another tenant, and
-  anything in it, as not found, before it asks for the role. Listing spaces
-  passes the tenant to the memberships method and returns only spaces of
-  that tenant.
-- **A product gives each new space its number.** The library refuses a
-  number that is not positive as invalid input (`request.invalid_body`,
-  field `number`) and a number already used with `space.number_taken`, and
-  derives the key in the fixed format, such as `SPACE-1`. The product
-  keeps numbers unique and never reuses one.
-- **Creating a space is a step a product composes.** It runs inside a write
-  the product runs through the entry, because its number, its tenant and the
-  owner's membership are the product's. The product authorizes creation,
-  supplies the creator's role for the result and adds the membership in
-  the same transaction. Lorebay uses the owner role for both the result
-  and membership.
+- **The library holds tenants.** A tenant row keeps the product-supplied ID,
+  name, current slug, creator's person ID, creation time and next space number.
+  A space refers to it by foreign key. Tenant operations and slug resolution
+  follow [Tenants](../contracts/tenants.md); products authorize them.
+  Lorebay creates its fixed tenant at startup when an active account exists,
+  recording the first account in username order as creator.
+- **The caller carries its tenant**, from the caller interface or the
+  product's entry point. Every space-number query filters on both the tenant
+  and number. Operations reached through a task check its space's tenant
+  before asking for the role. Membership listing passes the same tenant to
+  the product and returns only its spaces.
+- **Each tenant allocates its own space numbers from 1.** One atomic update
+  increments the tenant row's counter and returns the number before the
+  increment. `(tenant_id, number)` is unique; no highest-number read remains.
+  A rollback rolls back the counter too. Keys such as `SPACE-1` resolve only
+  inside the caller's tenant.
+- **Creating a space is a step a product composes.** The product authorizes
+  creation, supplies the creator's role for the result and adds the membership
+  in the same transaction. The library takes the tenant from the caller and
+  allocates the number. Lorebay uses the owner role for result and membership.
 
 ## 9. Files
 
@@ -729,8 +731,8 @@ state:
 | The age after which an incomplete registration is abandoned | The abandoned-registration round |
 | The age after which a file without a record is orphaned | The orphaned-file round |
 
-- **Two values come with the call instead:** the number of each new space,
-  and its tenant ID, from the caller's tenant.
+- **The tenant comes with the call**, from the caller; space numbers come
+  from that tenant's counter.
 - **The library checks its settings** when the state is built: both
   cleanup ages must exceed the upload URL lifetime, or a round could remove
   an upload still in flight.
@@ -740,7 +742,8 @@ state:
 
 ## 12. Data
 
-The library has ten tables: `space`, `space_task`, `space_task_result`,
+The library has twelve tables: `space_tenant`, `space_tenant_slug`, `space`,
+`space_task`, `space_task_result`,
 `space_checkpoint`, `space_agent_file`, `space_knowledge`,
 `space_knowledge_version`, `space_person_request`, `space_cleanup` and
 `space_cleanup_file`. No library table refers
@@ -751,7 +754,8 @@ to a product's table.
   planner and state changer, a result version's writer, a request's requester
   and last reviser and decider, and the person who applied a Knowledge version.
   Removing or deleting a person writes nothing in the library.
-- **The tenant ID** of a space is text with no foreign key.
+- **The tenant ID** of a space refers to `space_tenant`; retained slugs
+  refer to the same tenant through `space_tenant_slug`.
 - **Two groups of migrations share one database.** The library's migrator
   records its history in its own table, `space_migration`, and a product's
   migrator keeps SeaORM's default table. The product opens a startup
@@ -790,17 +794,21 @@ each row it reads and then writes, in the read. Code that runs on both does
 both.
 
 - **Locks are taken in one order:** a product's locks, through the roles
-  interface, then a task, a request, a knowledge entry, a space, and a file.
+  interface, then a tenant, a task, a request, a knowledge entry, a space,
+  and a file. Tenant slug claims follow the tenant lock and precede any
+  space work. A rename claims the new slug before retiring the old one;
+  a refused current slug returns immediately, without taking a second slug
+  lock. No operation holds a retired slug while claiming a current one.
   No operation locks an earlier kind after a later one.
 - **Only the first operation can contend on existing data.** A handed
   transaction follows [section 7.1](#71-run-one-write): its later operations
-  touch only data inside a space it created. Other transactions
+  touch only a tenant or data inside a space it created. Other transactions
   cannot see or lock that data, so a later operation cannot close a wait-for
   cycle. Holding the first operation's locks until the product commits can
   delay another writer without reversing this order.
 - **A counter is taken in one statement** that adds one to the space's
-  counter and returns the value, so concurrent takers queue on the space
-  row and none reuses a number.
+  counter for content, or the tenant's counter for spaces, and returns the
+  value. Concurrent takers queue on that row and none reuses a number.
 - **A state and holder check follows the lock.** A write that needs a task in a
   given state or held by its caller, or a request to be `pending`, checks after
   locking that row.
@@ -811,7 +819,9 @@ both.
 
 | Write | Locks, in order | Stays correct because |
 | --- | --- | --- |
-| Create a space | None | The unique number refuses a second space with the same number |
+| Create a tenant | New tenant, then slug claim | The slug primary key and conditional claim admit only one current owner |
+| Rename a tenant | Tenant, then new slug claim, then old slug | A current slug cannot be taken; a retired mapping can be claimed atomically |
+| Create a space | Tenant counter | Concurrent creations in a tenant get distinct numbers; tenants have independent counters |
 | Change a space | Space, by its update | Each change sets only its own fields |
 | Create a task, started or planned | Space counter | Concurrent creations take distinct, consecutive numbers |
 | Claim a task | Task | State and holder are checked again under the lock; competing planned claims see the winning holder |
@@ -860,9 +870,14 @@ The Knowledge and request writes follow the same rules.
 The library's direct scenarios run on Postgres, with one SQLite exception
 for the handed-transaction precondition. What only Postgres can show, such
 as two writers racing, and what no Lorebay entry point can reach (a write the product abandons, another
-tenant's space, a space number that is not positive) is tested against
+tenant's space) is tested against
 Postgres through the public API of `lorebay-lib-core`, with test
 implementations of the interfaces the tested operations call.
+
+**Tenant and space creation have named Postgres races.** Two tenant creates
+claim one slug: one commits, the other is refused with a free suggestion and
+leaves no tenant row. Two spaces created in one tenant both commit with
+distinct numbers, and each reads back by its tenant-scoped key.
 
 **Concurrent claims of one planned task** is a named library scenario: two
 agents claim the same `planned` task at once; exactly one wins, and the other

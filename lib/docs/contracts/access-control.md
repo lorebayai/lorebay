@@ -93,6 +93,10 @@ except where the table says otherwise.
   checkpoints and files.
 - **Knowledge belongs to the whole space**, not to one person; see
   [Knowledge](knowledge.md).
+- **Tenant access is the product's rule.** The product authorizes creating
+  and renaming tenants and reading their metadata before calling the library.
+  Tenant creation and renaming require a person caller; no space role applies.
+  The tenant operations have no MCP tool.
 - **Creating a space is the product's rule.** The library inserts the space
   inside the product's write; see
   [Library architecture](../architecture/library.md#8-tenant-and-space-numbers).

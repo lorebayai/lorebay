@@ -6,8 +6,8 @@ other terms are written in lowercase in running text.
 
 ## Library
 
-**Library**: The features every product shares: spaces, tasks, checkpoints,
-files, Knowledge, requests and the MCP tools, built into a product's
+**Library**: The features every product shares: tenants, spaces, tasks,
+checkpoints, files, Knowledge, requests and the MCP tools, built into a product's
 process as the `lorebay-lib-*` crates.
 
 **Product**: A program built on the library. It holds people, how they sign
@@ -31,12 +31,17 @@ tools, inside the product's process.
 **Actor**: The identity that performs an operation: a person, or an agent
 acting for its sponsor.
 
-**Tenant**: The unit that owns data. The product passes its tenant on every
-call, and an operation answers a space of another tenant, and anything in
-it, as not found.
+**Tenant**: The unit that owns data, held by the library with its name, slug,
+creator and creation time. The product passes its tenant on every call, and
+an operation answers a space of another tenant, and anything in it, as not
+found.
 
 **Tenant ID**: The product's ID of the tenant a space belongs to, stored on
-the space. It is the tenant, not a role.
+the space and referring to the library's tenant record. It is the tenant, not
+a role.
+
+**Tenant slug**: A lowercase ASCII name used to resolve a tenant. A renamed
+tenant keeps answering at its old slug until another tenant claims it.
 
 ## Spaces and roles
 

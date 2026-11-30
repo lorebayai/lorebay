@@ -9,6 +9,8 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         for table in [
+            tenant(),
+            tenant_slug(),
             space(),
             task(),
             task_result(),
@@ -40,6 +42,8 @@ impl MigrationTrait for Migration {
             SpaceTaskResult::Table.into_iden(),
             SpaceTask::Table.into_iden(),
             Space::Table.into_iden(),
+            SpaceTenantSlug::Table.into_iden(),
+            SpaceTenant::Table.into_iden(),
         ] {
             manager
                 .drop_table(Table::drop().table(table).to_owned())
@@ -74,6 +78,32 @@ fn cleanup_file() -> TableCreateStatement {
         .to_owned()
 }
 
+fn tenant() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceTenant::Table)
+        .col(text(SpaceTenant::Id).primary_key())
+        .col(text(SpaceTenant::Name))
+        .col(text(SpaceTenant::Slug))
+        .col(text(SpaceTenant::CreatorPersonId))
+        .col(big_integer(SpaceTenant::CreatedAt))
+        .col(big_integer(SpaceTenant::NextSpaceNumber).default(1))
+        .to_owned()
+}
+
+fn tenant_slug() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceTenantSlug::Table)
+        .col(text(SpaceTenantSlug::Slug).primary_key())
+        .col(text(SpaceTenantSlug::TenantId))
+        .col(big_integer_null(SpaceTenantSlug::RetiredAt))
+        .foreign_key(
+            ForeignKey::create()
+                .from(SpaceTenantSlug::Table, SpaceTenantSlug::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}
+
 #[derive(DeriveIden)]
 enum SpaceCleanup {
     Cursor,
@@ -95,7 +125,7 @@ fn space() -> TableCreateStatement {
     Table::create()
         .table(Space::Table)
         .col(text(Space::Id).primary_key())
-        .col(big_integer(Space::Number).unique_key())
+        .col(big_integer(Space::Number))
         .col(text(Space::TenantId))
         .col(text(Space::Name))
         .col(text(Space::Summary))
@@ -105,6 +135,18 @@ fn space() -> TableCreateStatement {
         .col(big_integer(Space::NextPersonRequestNumber).default(1))
         .col(big_integer(Space::CreatedAt))
         .col(big_integer(Space::UpdatedAt))
+        .index(
+            Index::create()
+                .name("space_tenant_number")
+                .unique()
+                .col(Space::TenantId)
+                .col(Space::Number),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .from(Space::Table, Space::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
         .to_owned()
 }
 
@@ -641,6 +683,25 @@ enum Space {
     Table,
     TenantId,
     UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum SpaceTenant {
+    CreatedAt,
+    CreatorPersonId,
+    Id,
+    Name,
+    NextSpaceNumber,
+    Slug,
+    Table,
+}
+
+#[derive(DeriveIden)]
+enum SpaceTenantSlug {
+    RetiredAt,
+    Slug,
+    Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
