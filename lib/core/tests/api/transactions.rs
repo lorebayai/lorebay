@@ -208,7 +208,10 @@ async fn run_write_in_transaction_preserves_files_until_product_commits() {
         assert_eq!(fixture.storage.deletes(), 0);
         assert_eq!(fixture.read(&task).await.files.len(), 1);
         fixture.storage.age();
-        assert_eq!(remove_orphaned_files(&fixture.state).await.unwrap(), 0);
+        assert_eq!(
+            remove_orphaned_files(&fixture.state).await.unwrap().removed,
+            0
+        );
         assert!(fixture.storage.contains(&location, b"result"));
         let transaction = fixture.database.begin().await.unwrap();
         let outcome = fixture
@@ -255,7 +258,10 @@ async fn run_write_in_transaction_keeps_files_when_post_commit_deletion_is_omitt
         assert!(fixture.storage.contains(&location, b"result"));
         assert_eq!(fixture.storage.deletes(), 0);
         fixture.storage.age();
-        assert_eq!(remove_orphaned_files(&fixture.state).await.unwrap(), 1);
+        assert_eq!(
+            remove_orphaned_files(&fixture.state).await.unwrap().removed,
+            1
+        );
         assert!(!fixture.storage.contains(&location, b"result"));
     })
     .await;

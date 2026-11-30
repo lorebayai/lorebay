@@ -10,9 +10,9 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 - `LibraryState::run_write_in_transaction` takes a transaction
   and a closure, returning ordered change records and pending file deletions.
   Its first operation may act on existing data; later operations may act
-  only inside a space created by the same transaction. Space creation
-  and unscoped cleanup are first-operation-only. The product
-  calls the entry once per transaction, owns commit/rollback and calls
+  only inside a space created by the same transaction. Space creation is
+  first-operation-only; cleanup operations use separate write entries. The
+  product calls the entry once per transaction, owns commit/rollback and calls
   `delete_committed_files` after commit. SQLite callers begin immediate and
   make no nested call that opens its own transaction. `run_write` retains
   its signature and exactly-one-operation behavior, with no extra statement.

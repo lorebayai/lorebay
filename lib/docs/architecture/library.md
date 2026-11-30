@@ -495,8 +495,10 @@ sequenceDiagram
   `run_write_in_transaction(transaction, write)` runs one or more operations
   in its closure. The first operation may act on existing data. Every later
   operation may act only in a space that this transaction created through a
-  library operation. Creating a space and an operation with no space, such
-  as abandoned-registration cleanup, must be the first operation.
+  library operation. Creating a space must be the first operation. Unscoped
+  cleanup writes run as first operations in their own transactions
+  ([section 7.4](#74-cleanup-operations)); products do not compose cleanup
+  operations through the handed entry.
 - **Resolution enforces the boundary before any lock.** The write keeps the
   IDs of the spaces its create operations inserted. The existing plain reads
   that resolve a space or a task check that set before asking the product for
@@ -631,7 +633,8 @@ Both operations are safe to run again.
 - **Write records describe content changes.** Initialization, reads and
   checkpoint/queue bookkeeping pass no write record. Removing registrations
   and acknowledging a successful storage deletion record the matching
-  cleanup operation with no caller.
+  cleanup operation with no caller. Each internal write is the first and
+  only operation in its transaction and uses the same `Write` record path.
 - **Calls of the same kind in one state serialize.** Each kind has its own
   asynchronous mutex, including its storage calls. An orphan scan does not
   hold back abandoned cleanup. Waiting consumes the same 20-second budget.
