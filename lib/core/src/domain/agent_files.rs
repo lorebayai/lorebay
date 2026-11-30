@@ -222,6 +222,7 @@ pub async fn register_agent_file(
     target: TaskTarget<'_>,
     input: NewAgentFile,
 ) -> Result<AgentFileRegistration, AgentFileError> {
+    write.begin_operation(Some(caller))?;
     caller.agent()?;
     let (number, location, task_title) = insert_registration(write, caller, target, input).await?;
     Ok(AgentFileRegistration::builder()
@@ -343,7 +344,6 @@ async fn insert_registration(
     target: TaskTarget<'_>,
     input: NewAgentFile,
 ) -> Result<(i64, String, String), AgentFileError> {
-    write.begin_operation(Some(caller))?;
     let task = check_task(
         write.access(),
         caller,

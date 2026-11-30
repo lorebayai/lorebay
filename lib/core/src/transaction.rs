@@ -10,8 +10,7 @@ pub struct OperationWriteRecord {
     pub space_id: Option<String>,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
+#[derive(Clone, Debug)]
 pub struct PendingFileDeletions {
     pub(crate) locations: Vec<String>,
 }

@@ -482,11 +482,9 @@ sequenceDiagram
 - **A product hands a transaction to the entry exactly once.**
   `run_write_in_transaction(transaction, write)` runs one or more operations
   in its closure. The first operation may act on existing data. Every later
-  operation may act only on a tenant or space that this transaction created
-  through a library operation; it must not create or rename a tenant, whose
-  slug keys are global. Creating a space in an existing tenant and an
-  operation with no tenant or space, such as abandoned-registration cleanup,
-  must be the first operation.
+  operation may act only in a space that this transaction created through a
+  library operation. Creating a space and an operation with no space, such
+  as abandoned-registration cleanup, must be the first operation.
 - **Resolution enforces the boundary before any lock.** The write keeps the
   IDs of the spaces its create operations inserted. The existing plain reads
   that resolve a space or a task check that set before asking the product for
@@ -729,7 +727,7 @@ both.
   No operation locks an earlier kind after a later one.
 - **Only the first operation can contend on existing data.** A handed
   transaction follows [section 7.1](#71-run-one-write): its later operations
-  touch only data inside a tenant or space it created. Other transactions
+  touch only data inside a space it created. Other transactions
   cannot see or lock that data, so a later operation cannot close a wait-for
   cycle. Holding the first operation's locks until the product commits can
   delay another writer without reversing this order.

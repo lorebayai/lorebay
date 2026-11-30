@@ -3,7 +3,7 @@ use lorebay_lib_core::{
     list_tasks, plan_task, prepare_agent_file_completion, read_space, register_agent_file,
     remove_orphaned_files,
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use sea_orm::{SqliteTransactionMode, TransactionOptions, TransactionTrait};
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -13,6 +13,8 @@ use super::helpers::{
     Gates, SPACE, TIMEOUT, agent_file_input, backend_pid, complete, filters, finish_registration,
     new_space, page, register, target, title, with_postgres, with_sqlite,
 };
+
+const BEGIN_BLOCKED: Duration = Duration::from_millis(200);
 
 #[tokio::test]
 async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
@@ -79,6 +81,44 @@ async fn run_write_in_transaction_leaves_no_writes_when_second_operation_fails()
         .unwrap();
         assert!(tasks.items.is_empty());
         assert_eq!(fixture.task("After failure").await.key, "TK-1");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn run_write_in_transaction_rejects_caught_registration_error() {
+    with_postgres(async |fixture| {
+        fixture.space().await;
+        let task = fixture.task("Existing task").await;
+        let transaction = fixture.database.begin().await.unwrap();
+        let outcome = fixture
+            .state
+            .run_write_in_transaction(&transaction, async |write| {
+                new_space(write, &fixture.person, 2).await?;
+                let error =
+                    register_agent_file(write, &fixture.person, target(&task), agent_file_input())
+                        .await
+                        .unwrap_err();
+                assert_eq!(error.code(), "auth.agent_required");
+                Ok::<_, anyhow::Error>(())
+            })
+            .await;
+        assert!(
+            outcome
+                .unwrap_err()
+                .to_string()
+                .contains("complete every library operation")
+        );
+        transaction.rollback().await.unwrap();
+        assert_eq!(
+            read_space(&fixture.state, &fixture.person, "SPACE-2")
+                .await
+                .unwrap_err()
+                .code(),
+            "space.not_found"
+        );
+        assert!(fixture.read(&task).await.files.is_empty());
+        assert_eq!(fixture.task("After refusal").await.key, "TK-2");
     })
     .await;
 }
@@ -459,17 +499,20 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
             false,
         );
         let agent = other.agent.clone();
+        let (begun, mut begin_finished) = oneshot::channel();
         let concurrent = tokio::spawn(async move {
             state
                 .run_write(async |write| {
+                    begun.send(()).unwrap();
                     create_task(write, &agent, SPACE, title("Existing space work")).await
                 })
                 .await
                 .unwrap()
         });
         timeout(TIMEOUT, begin_started.notified()).await.unwrap();
-        assert!(!concurrent.is_finished());
+        assert!(timeout(BEGIN_BLOCKED, &mut begin_finished).await.is_err());
         transaction.commit().await.unwrap();
+        timeout(TIMEOUT, begin_finished).await.unwrap().unwrap();
         let concurrent = timeout(TIMEOUT, concurrent).await.unwrap().unwrap();
         let created = fixture.read_in_space("SPACE-2", &outcome.value).await;
         assert_eq!(created.task.title, "New space work");
