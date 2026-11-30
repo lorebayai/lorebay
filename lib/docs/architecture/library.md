@@ -159,9 +159,8 @@ in its own subfolder and named `lorebay-lib-<subfolder>`:
   keyword search, the data layer picks the form from the connection's
   backend at run time, and one build with both features on serves both.
 - **Entity generation has its own feature.** The migration crate's
-  `entity-generation` feature turns on `postgres` and `sqlite` and builds the
-  development helpers and binary. Generation uses Postgres; SQLite remains
-  available for the composed-migration CLI scenarios. A product that selects
+  `entity-generation` feature turns on `postgres` and builds the development
+  helpers and binary for Postgres schema generation. A product that selects
   only a driver builds neither helper nor binary.
 - **Versions are declared once,** in the root `[workspace.dependencies]`,
   which declares SeaORM and its migration crate with no driver feature. Its

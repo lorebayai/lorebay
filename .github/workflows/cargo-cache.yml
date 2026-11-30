@@ -42,4 +42,4 @@ jobs:
         run: moon run base:lint cli:lint lorebayd:lint lib/types:lint lib/core:lint lib/mcp:lint lib/migration:lint lorebayd/migration:lint base:build cli:build lorebayd:build lib/types:build lib/core:build lib/mcp:build lib/migration:build lorebayd/migration:build
       - name: Build Test Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run base:test cli:test lorebayd:test lib/types:test lib/core:test lib/mcp:test lib/migration:test lorebayd/migration:test cli:integration lorebayd:integration lib/core:integration lorebayd/migration:integration -- --no-run
+        run: moon run base:test cli:test lorebayd:test lib/types:test lib/core:test lib/mcp:test lib/migration:test lorebayd/migration:test cli:integration lorebayd:integration lib/core:integration -- --no-run

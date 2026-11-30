@@ -9,9 +9,7 @@ use lorebayd_migration::Migrator as ProductMigrator;
 use sea_orm_migration::sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm_migration::{
     MigratorTrait,
-    sea_orm::{
-        ConnectionTrait, DbBackend, SqliteTransactionMode, TransactionOptions, TransactionTrait,
-    },
+    sea_orm::{ConnectionTrait, TransactionTrait},
 };
 
 const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
@@ -25,19 +23,12 @@ async fn main() -> Result<()> {
     let mode = arguments.next();
     anyhow::ensure!(
         arguments.next().is_none()
-            && matches!(mode.as_deref(), None | Some("--clean" | "--require-empty")),
-        "Expected <database-url> [--clean | --require-empty]"
+            && matches!(mode.as_deref(), Some("--clean" | "--require-empty")),
+        "Expected <database-url> <--clean | --require-empty>"
     );
     let database = connect_entity_database(&url).await?;
-    let transaction = database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
-    if transaction.get_database_backend() == DbBackend::Postgres {
-        lock_startup(&transaction).await?;
-    }
+    let transaction = database.begin().await?;
+    lock_startup(&transaction).await?;
     if mode.as_deref() == Some("--require-empty") {
         require_empty_entity_database(&transaction).await?;
     }

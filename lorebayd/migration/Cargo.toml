@@ -22,15 +22,5 @@ name = "prepare-lorebay-entity-database"
 path = "src/bin/prepare-lorebay-entity-database.rs"
 required-features = ["entity-generation"]
 
-[dev-dependencies]
-tempfile.workspace = true
-tokio = { workspace = true, features = ["process", "time"] }
-uuid.workspace = true
-
-[[test]]
-name = "api"
-path = "tests/api/main.rs"
-required-features = ["entity-generation"]
-
 [lints]
 workspace = true

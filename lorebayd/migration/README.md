@@ -13,8 +13,8 @@ to regenerate Lorebay's entities from Postgres. `DATABASE_URL` selects an empty,
 disposable Postgres database; without it the script starts and removes a
 Postgres 18.7 container. SQLite uses the same generated files.
 Run `moon run lorebayd/migration:entities-check` to check column types and the
-generated diff. Run `moon run lorebayd/migration:integration` for the composed
-migration CLI scenarios on SQLite and the documented Postgres test service.
+generated diff. Run `moon run lorebayd:integration` for the server's startup
+scenarios on SQLite.
 
 ## Docs
 

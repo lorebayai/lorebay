@@ -16,6 +16,8 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
   entities, checks INTEGER/TEXT application columns and enforces the library's
   `space` / `space_` table prefix. Generation uses an empty `DATABASE_URL`
   database or a disposable Postgres container; no existing-data upgrade is added.
+- **Breaking:** The `entity-generation` feature selects Postgres only and
+  removes the SQLite-only `open_entity_database` helper.
 
 - The MCP layer serves a read-only request card for `create_request`,
   `get_request` and `revise_request`. The tools add `space_key` and

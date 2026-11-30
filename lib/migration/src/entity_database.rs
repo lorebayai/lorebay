@@ -1,13 +1,13 @@
-use std::path::Path;
-
 use anyhow::{Context, Result};
 use sea_orm_migration::sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm_migration::sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
-};
+use sea_orm_migration::sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 
 /// Opens a disposable database URL with one connection and the public Postgres schema.
 pub async fn connect_entity_database(url: &str) -> Result<DatabaseConnection> {
+    anyhow::ensure!(
+        url.starts_with("postgres://") || url.starts_with("postgresql://"),
+        "Entity generation requires a Postgres database URL"
+    );
     let mut options = ConnectOptions::new(url);
     options
         .max_connections(1)
@@ -20,10 +20,6 @@ pub async fn connect_entity_database(url: &str) -> Result<DatabaseConnection> {
 
 /// Refuses a nonempty database before a generation script takes ownership of its schema.
 pub async fn require_empty_entity_database<C: ConnectionTrait>(database: &C) -> Result<()> {
-    anyhow::ensure!(
-        database.get_database_backend() == DbBackend::Postgres,
-        "Entity generation requires Postgres"
-    );
     let rows = database
         .query_all(
             Query::select()
@@ -44,9 +40,6 @@ pub async fn check_entity_schema<C: ConnectionTrait>(
     database: &C,
     prefix: Option<&str>,
 ) -> Result<()> {
-    if database.get_database_backend() != DbBackend::Postgres {
-        return Ok(());
-    }
     if let Some(prefix) = prefix {
         check_entity_tables(database, prefix).await?;
     }
@@ -74,28 +67,6 @@ pub async fn check_entity_schema<C: ConnectionTrait>(
         }
     }
     Ok(())
-}
-
-/// Creates an empty SQLite database for entity generation with foreign keys enabled.
-pub async fn open_entity_database(path: &Path) -> Result<DatabaseConnection> {
-    anyhow::ensure!(
-        !path.exists(),
-        "Schema output already exists: {}",
-        path.display()
-    );
-    let filename = path.to_path_buf();
-    let mut options = ConnectOptions::new("sqlite://");
-    options
-        .max_connections(1)
-        .map_sqlx_sqlite_opts(move |options| {
-            options
-                .filename(&filename)
-                .create_if_missing(true)
-                .foreign_keys(true)
-        });
-    Database::connect(options)
-        .await
-        .with_context(|| format!("Could not open {}", path.display()))
 }
 
 async fn check_entity_tables<C: ConnectionTrait>(database: &C, prefix: &str) -> Result<()> {
