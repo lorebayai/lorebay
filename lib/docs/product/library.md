@@ -20,6 +20,12 @@ it:
 - Knowing what a session did, and how, means reading the whole conversation.
 - Every new session needs the background explained again, and what an agent
   learns while working is lost.
+- Agents make more work than people can absorb. The cost lands on whoever
+  must act on work they did not watch being done.
+- A person who answers many agents starts approving by reflex, so whatever
+  waits on a person must be worth their attention.
+- A team runs agents from several vendors, and no vendor's harness shows the
+  others' work.
 
 How the data is shown matters most: a reader must be able to tell quickly
 what an agent did and how.
