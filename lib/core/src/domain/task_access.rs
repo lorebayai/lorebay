@@ -1,9 +1,10 @@
-use sea_orm::DbErr;
+use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 
 use crate::entity::space_task::Model;
+use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, TaskRepository};
-use crate::{Caller, LibraryState, OperationHandle};
+use crate::{Caller, OperationHandle};
 
 use super::space_access::{SpaceAccessError, SpaceRole, role_in_space, tenant_space};
 
@@ -79,27 +80,26 @@ pub(super) struct TaskCheck<'a> {
 }
 
 pub(super) async fn check_task(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
+    access: OperationAccess<'_>,
     caller: &Caller,
     check: TaskCheck<'_>,
 ) -> Result<Model, TaskAccessError> {
+    let handle = access.handle();
+    let state = access.state();
     let connection = handle.transaction();
     let tasks = TaskRepository::builder().connection(connection).build();
     let path = match check.path_space {
         Some(key) => Some(tenant_space(connection, caller, key).await?),
         None => None,
     };
-    let task = tasks.by_random_id(check.task_id).await?;
+    let task = tenant_task(connection, caller, check.task_id)
+        .await?
+        .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id));
+    if access.is_later_write() && task.is_none() {
+        return Err(TaskAccessError::NotFound);
+    }
     if let Some(task) = task.as_ref() {
-        let space = SpaceRepository::builder()
-            .connection(connection)
-            .build()
-            .by_id(&task.space_id)
-            .await?;
-        if space.is_none_or(|space| space.tenant_id != caller.tenant_id) {
-            return Err(TaskAccessError::NotFound);
-        }
+        access.check_space(&task.space_id)?;
     }
     let path_role = match path.as_ref() {
         Some(space) => Some(
@@ -109,9 +109,7 @@ pub(super) async fn check_task(
         ),
         None => None,
     };
-    let task = task
-        .filter(|task| path.as_ref().is_none_or(|space| task.space_id == space.id))
-        .ok_or(TaskAccessError::NotFound)?;
+    let task = task.ok_or(TaskAccessError::NotFound)?;
     let role = match path_role {
         Some(role) => role,
         None => role_in_space(state, handle, caller, &task.space_id)
@@ -138,6 +136,29 @@ pub(super) async fn check_task(
         return Err(TaskAccessError::PermissionRequired);
     }
     check_task_state(&task, caller, check.action)?;
+    Ok(task)
+}
+
+async fn tenant_task(
+    transaction: &DatabaseTransaction,
+    caller: &Caller,
+    task_id: &str,
+) -> Result<Option<Model>, TaskAccessError> {
+    let task = TaskRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_random_id(task_id)
+        .await?;
+    if let Some(task) = task.as_ref() {
+        let space = SpaceRepository::builder()
+            .connection(transaction)
+            .build()
+            .by_id(&task.space_id)
+            .await?;
+        if space.is_none_or(|space| space.tenant_id != caller.tenant_id) {
+            return Err(TaskAccessError::NotFound);
+        }
+    }
     Ok(task)
 }
 

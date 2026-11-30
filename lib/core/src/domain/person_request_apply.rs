@@ -82,7 +82,7 @@ async fn decision_person_request(
     space: &str,
     key: &str,
 ) -> Result<(person_request::Model, SpaceRole), PersonRequestError> {
-    let space = check_space(write.state(), write.handle(), caller, space, READ_ROLES).await?;
+    let space = check_space(write.access(), caller, space, READ_ROLES).await?;
     caller.person()?;
     if space.role == SpaceRole::Viewer {
         return Err(SpaceAccessError::PermissionRequired.into());

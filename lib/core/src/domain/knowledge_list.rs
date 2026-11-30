@@ -2,6 +2,7 @@ use lorebay_lib_types::{decode_cursor, encode_cursor, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository};
 use crate::{Caller, LibraryState};
 
@@ -71,7 +72,8 @@ pub async fn list_knowledge(
         .transpose()?;
     state
         .run_read(async |handle| {
-            let space = check_space(state, handle, caller, space, READ_ROLES).await?;
+            let access = OperationAccess::Read(state, handle);
+            let space = check_space(access, caller, space, READ_ROLES).await?;
             let mut rows = KnowledgeRepository::builder()
                 .connection(handle.transaction())
                 .build()

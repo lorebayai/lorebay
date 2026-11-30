@@ -8,6 +8,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::space;
+use crate::operation::OperationAccess;
 use crate::repository::SpaceRepository;
 use crate::{Caller, LibraryState, MembershipPage, OperationHandle, Write, WriteOperation};
 
@@ -163,6 +164,7 @@ pub async fn create_space(
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     write.begin_operation(Some(caller))?;
+    write.require_first_operation()?;
     if number <= 0 {
         return Err(SpaceInputError::InvalidNumber.into());
     }
@@ -283,7 +285,8 @@ pub async fn read_space(
 ) -> Result<Space, SpaceError> {
     state
         .run_read(async |handle| {
-            let authorized = check_space(state, handle, caller, key, READ_ROLES).await?;
+            let access = OperationAccess::Read(state, handle);
+            let authorized = check_space(access, caller, key, READ_ROLES).await?;
             let caller_person = name_for(state, handle, caller).await?;
             Ok((authorized, caller_person).into())
         })
@@ -298,7 +301,7 @@ pub async fn change_space(
 ) -> Result<Space, SpaceError> {
     write.begin_operation(Some(caller))?;
     caller.person()?;
-    let authorized = check_space(write.state(), write.handle(), caller, key, CHANGE_ROLES).await?;
+    let authorized = check_space(write.access(), caller, key, CHANGE_ROLES).await?;
     let caller_person = name_for(write.state(), write.handle(), caller).await?;
     let mut model = authorized.space.into_active_model();
     if let Some(name) = changes.name {

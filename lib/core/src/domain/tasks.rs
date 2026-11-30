@@ -10,6 +10,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
+use crate::operation::OperationAccess;
 use crate::repository::{
     AgentFileRepository, CheckpointRepository, SpaceRepository, TaskAfter, TaskListFilter,
     TaskRepository,
@@ -283,8 +284,7 @@ pub async fn add_checkpoint(
     write.begin_operation(Some(caller))?;
     caller.agent()?;
     let task = check_task(
-        write.state(),
-        write.handle(),
+        write.access(),
         caller,
         target.check(TaskAction::AppendCheckpoint),
     )
@@ -346,7 +346,7 @@ pub async fn change_task(
         TaskAction::Change
     };
     let handle = write.handle();
-    let task = check_task(write.state(), handle, caller, target.check(action)).await?;
+    let task = check_task(write.access(), caller, target.check(action)).await?;
     let has_result = changes.result.is_some();
     let task = changed_task(task, changes, caller)?;
     if has_result {
@@ -370,13 +370,7 @@ pub async fn delete_task(
 ) -> Result<(), TaskError> {
     write.begin_operation(Some(caller))?;
     caller.person()?;
-    let task = check_task(
-        write.state(),
-        write.handle(),
-        caller,
-        target.check(TaskAction::Delete),
-    )
-    .await?;
+    let task = check_task(write.access(), caller, target.check(TaskAction::Delete)).await?;
     let transaction = write.transaction();
     let locations = AgentFileRepository::builder()
         .connection(transaction)
@@ -402,8 +396,7 @@ pub async fn delete_checkpoint(
     write.begin_operation(Some(caller))?;
     caller.person()?;
     let task = check_task(
-        write.state(),
-        write.handle(),
+        write.access(),
         caller,
         target.check(TaskAction::DeleteCheckpoint),
     )
@@ -436,7 +429,8 @@ pub async fn list_tasks(
             } else {
                 READ_ROLES
             };
-            let authorized = check_space(state, handle, caller, space, roles).await?;
+            let authorized =
+                check_space(OperationAccess::Read(state, handle), caller, space, roles).await?;
             let version = filters.cursor_version(space).map_err(anyhow::Error::from)?;
             let after = task_position(&options, &version, caller.person_id())?;
             let person_id = match filters.person.as_deref() {
@@ -560,7 +554,7 @@ async fn create_new_task(
     } else {
         Some(caller.agent()?.to_owned())
     };
-    let authorized = check_space(write.state(), write.handle(), caller, space, WRITE_ROLES).await?;
+    let authorized = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let transaction = write.transaction();
     let space_id = authorized.space.id;
     let number = SpaceRepository::builder()
@@ -728,7 +722,8 @@ pub(super) async fn task_by_key(
     space: &str,
     key: &str,
 ) -> Result<task::Model, TaskError> {
-    let authorized = check_space(state, handle, caller, space, READ_ROLES).await?;
+    let access = OperationAccess::Read(state, handle);
+    let authorized = check_space(access, caller, space, READ_ROLES).await?;
     let number = parse_key("TK", key).ok_or(TaskError::NotFound)?;
     TaskRepository::builder()
         .connection(handle.transaction())

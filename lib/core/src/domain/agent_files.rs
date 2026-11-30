@@ -4,6 +4,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
+use crate::operation::OperationAccess;
 use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
 use crate::{
     Caller, DownloadPresentation, DownloadRequest, DownloadSpec, LibraryState, OperationHandle,
@@ -194,7 +195,8 @@ pub async fn get_agent_file_download_url(
 ) -> Result<DownloadRequest, AgentFileError> {
     let agent_file = state
         .run_read(async |handle| {
-            let space = check_space(state, handle, caller, space, READ_ROLES).await?;
+            let access = OperationAccess::Read(state, handle);
+            let space = check_space(access, caller, space, READ_ROLES).await?;
             let number = agent_file_number(key)?;
             AgentFileRepository::builder()
                 .connection(handle.transaction())
@@ -238,7 +240,9 @@ pub async fn prepare_agent_file_completion(
 ) -> Result<PreparedAgentFileCompletion, AgentFileError> {
     caller.agent()?;
     let (_, agent_file) = state
-        .run_read(async |handle| checked_agent_file(state, handle, caller, target, key).await)
+        .run_read(async |handle| {
+            checked_agent_file(OperationAccess::Read(state, handle), caller, target, key).await
+        })
         .await?;
     if agent_file.refused_at.is_some() {
         return Err(AgentFileError::Refused);
@@ -265,8 +269,7 @@ pub async fn delete_agent_file(
     write.begin_operation(Some(caller))?;
     caller.person()?;
     let task = check_task(
-        write.state(),
-        write.handle(),
+        write.access(),
         caller,
         target.check(TaskAction::DeleteAgentFile),
     )
@@ -291,14 +294,8 @@ pub async fn complete_agent_file(
 ) -> Result<AgentFileCompletion, AgentFileError> {
     write.begin_operation(Some(caller))?;
     caller.agent()?;
-    let (task, current) = checked_agent_file(
-        write.state(),
-        write.handle(),
-        caller,
-        target,
-        &completion.key,
-    )
-    .await?;
+    let (task, current) =
+        checked_agent_file(write.access(), caller, target, &completion.key).await?;
     if current.id != completion.agent_file_id {
         return Err(AgentFileError::NotFound);
     }
@@ -348,8 +345,7 @@ async fn insert_registration(
 ) -> Result<(i64, String, String), AgentFileError> {
     write.begin_operation(Some(caller))?;
     let task = check_task(
-        write.state(),
-        write.handle(),
+        write.access(),
         caller,
         target.check(TaskAction::RegisterAgentFile),
     )
@@ -421,19 +417,13 @@ async fn stored_size(state: &LibraryState, location: &str) -> Result<u64, AgentF
 }
 
 async fn checked_agent_file(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
+    access: OperationAccess<'_>,
     caller: &Caller,
     target: TaskTarget<'_>,
     key: &str,
 ) -> Result<(task::Model, agent_file::Model), AgentFileError> {
-    let task = check_task(
-        state,
-        handle,
-        caller,
-        target.check(TaskAction::CompleteAgentFile),
-    )
-    .await?;
+    let handle = access.handle();
+    let task = check_task(access, caller, target.check(TaskAction::CompleteAgentFile)).await?;
     let number = agent_file_number(key)?;
     let agent_file = AgentFileRepository::builder()
         .connection(handle.transaction())
