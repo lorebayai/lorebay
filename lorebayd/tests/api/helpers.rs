@@ -8,7 +8,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use lorebayd::Config;
 use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, Database};
+use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -19,6 +19,7 @@ use url::Url;
 
 use server::ServerTask;
 
+pub use database::{Directory, sqlite_database, wait_for_postgres_locks};
 pub use fixtures::write_users;
 pub use oauth::*;
 
@@ -45,7 +46,7 @@ pub struct Server {
     pub address: SocketAddr,
     pub public_url: String,
     task: ServerTask,
-    pub directory: TempDir,
+    pub directory: Directory,
 }
 
 impl Default for Settings {
@@ -64,7 +65,7 @@ impl Server {
     }
 
     pub async fn executable_with_umask(umask: Option<u32>) -> Self {
-        let directory = TempDir::new().unwrap();
+        let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
         let users = directory.path().join("users.json");
         write_users(
             &users,
@@ -80,7 +81,8 @@ impl Server {
             &config,
             serde_json::to_vec(&json!({
                 "listen_address":address.to_string(), "public_url":public_url,
-                "users_file":users, "data_directory":directory.path().join("data")
+                "users_file":users, "data_directory":directory.path().join("data"),
+                "database_url": directory.database_url()
             }))
             .unwrap(),
         )
@@ -103,18 +105,21 @@ impl Server {
         server
     }
 
-    pub async fn restart(directory: TempDir) -> Self {
+    pub async fn restart(directory: impl Into<Directory>) -> Self {
         Self::restart_with_users(directory, &[(TEST_USERNAME, TEST_PASSWORD)]).await
     }
 
     pub async fn restart_configured(
-        directory: TempDir,
+        directory: impl Into<Directory>,
         configure: impl FnOnce(&mut Config),
     ) -> Self {
         Self::start_with(directory, &[(TEST_USERNAME, TEST_PASSWORD)], configure).await
     }
 
-    pub async fn restart_with_users(directory: TempDir, users: &[(&str, &str)]) -> Self {
+    pub async fn restart_with_users(
+        directory: impl Into<Directory>,
+        users: &[(&str, &str)],
+    ) -> Self {
         Self::start_with(directory, users, |_| {}).await
     }
 
@@ -209,10 +214,7 @@ impl Server {
     }
 
     pub async fn expire_person_sign_ins(&self) {
-        let path = self.directory.path().join("data/lorebay.sqlite3");
-        let database = Database::connect(format!("sqlite://{}", path.display()))
-            .await
-            .unwrap();
+        let database = self.open_database().await;
         let statement = Query::update()
             .table(Alias::new("person_sign_in"))
             .value(Alias::new("expires_at"), Expr::value(0_i64))
@@ -231,6 +233,10 @@ impl Server {
         finished: &str,
     ) -> worker_events::WorkerEvent {
         self.task.finish_worker_round(started, finished).await
+    }
+
+    pub async fn open_database(&self) -> DatabaseConnection {
+        self.directory.open_database().await
     }
 
     pub fn begin_shutdown(&mut self) {
@@ -257,7 +263,7 @@ impl Server {
         self.task.assert_running();
     }
 
-    pub async fn stop(mut self) -> TempDir {
+    pub async fn stop(mut self) -> Directory {
         self.begin_shutdown();
         self.finish_shutdown().await;
         self.directory
@@ -276,17 +282,22 @@ impl Server {
     }
 
     async fn start_with(
-        directory: TempDir,
+        directory: impl Into<Directory>,
         users: &[(&str, &str)],
         configure: impl FnOnce(&mut Config),
     ) -> Self {
+        let directory = directory.into().prepare().await;
         let (mut config, listener) = start_config(directory.path(), users).await;
+        config.database_url = directory.database_url();
         let address = listener.local_addr().unwrap();
         let public_url_file = directory.path().join("public-url");
         configure(&mut config);
         fs::write(public_url_file, &config.public_url).unwrap();
         let public_url = config.public_url.clone();
-        let task = ServerTask::start(config, listener);
+        let config_file = directory.path().join("server.json");
+        fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
+        drop(listener);
+        let task = ServerTask::executable(&config_file, None);
         let mut server = Self {
             client: Client::builder()
                 .timeout(TEST_TIMEOUT)
@@ -486,6 +497,7 @@ pub async fn walk(
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+mod database;
 mod fixtures;
 mod oauth;
 mod server;

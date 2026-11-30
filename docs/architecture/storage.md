@@ -6,9 +6,8 @@
 - **Related:** [Data model](data-model.md),
   [Library storage](../../lib/docs/architecture/storage.md)
 
-> `v0.1.4` runs SQLite and a local directory only, both in one data
-> directory, with no external services. The Postgres and S3 backends this
-> doc describes are designed but not built, and no setting chooses them.
+> SQLite and Postgres are available for the database. Files use a local
+> directory; the S3 backend below is proposed.
 >
 > Storage backends are chosen at deployment and never change afterward.
 
@@ -47,14 +46,19 @@ It does not cover:
   startup**, by the migrations it lacks. One from before `v0.1.3` is
   refused: delete it and start with an empty one; the users file recreates
   the accounts.
-- **One database holds the library's tables and Lorebay's.** On SQLite,
-  `lorebayd` holds one connection to it. It turns on the library's backend
-  that matches its database, and hands the library the transactions it
-  opens. At startup it acquires SQLite's immediate write lock, then calls
+- **`database_url` chooses Postgres; leaving it unset chooses SQLite.** Set
+  `LOREBAYD__DATABASE_URL` or the JSON key to a `postgres://` or
+  `postgresql://` connection URL. SQLite uses `lorebay.sqlite3` in the data
+  directory. With either database, the data directory holds local file
+  content and signing keys; preserve it across restarts.
+- **One database holds the library's tables and Lorebay's.** `lorebayd`
+  holds one connection pool, limited to one connection on SQLite. It turns
+  on the library's backend that matches its database, and hands the library
+  the transactions it opens. At startup it acquires SQLite's immediate write lock or Postgres's
+  transaction-scoped advisory lock, then calls
   the composed product migrator inside that transaction: the library group
   first and Lorebay's second, each with its own history. A failure in either
   group rolls back both schemas and histories. The product alone commits.
-  The server has no Postgres setting.
 - **Entities come from Postgres.** Both backends use the same generated files.
   CI regenerates and checks the diff.
 - **A deployment runs on one host.** Every backend assumes a single
@@ -62,6 +66,8 @@ It does not cover:
 - **Backups of the data directory need the service stopped.** Copy it only
   while `lorebayd` is stopped; a copy taken while it runs may hold a corrupt
   SQLite file.
+  With Postgres, back up the database and data directory while the server
+  is stopped so records, files and signing keys belong to the same snapshot.
 
 ## 4. File storage
 

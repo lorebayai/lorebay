@@ -20,9 +20,9 @@ use lorebay_base::{RateLimiter, SystemClock};
 use lorebay_lib_core::LibraryState;
 use lorebay_lib_migration::Migrator as LibraryMigrator;
 use lorebayd_migration::Migrator as ProductMigrator;
-use sea_orm::sea_query::{DynIden, Expr, ExprTrait, Query};
+use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
@@ -74,7 +74,7 @@ pub async fn run(
             config.data_directory.display()
         )
     })?;
-    let database = open_database(&config.data_directory).await?;
+    let database = open_database(&config).await?;
     let result = async {
         account::sync(&database, users.as_ref(), now_millis()?).await?;
         let identity = Arc::new(identity(config.clone(), users)?);
@@ -118,6 +118,9 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
 ];
 const EARLIER_FILE_TABLE: &str = "space_artifact";
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
+const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const POSTGRES_MAX_CONNECTIONS: u32 = 5;
 
 fn identity(config: Config, users: Arc<dyn UserStore>) -> Result<Identity> {
     let limit =
@@ -186,7 +189,7 @@ async fn create_database(path: &Path) -> IoResult<()> {
     }
 }
 
-async fn open_database(directory: &Path) -> Result<DatabaseConnection> {
+async fn sqlite_options(directory: &Path) -> Result<ConnectOptions> {
     let path = directory.join(DATABASE_FILE);
     create_database(&path)
         .await
@@ -203,10 +206,32 @@ async fn open_database(directory: &Path) -> Result<DatabaseConnection> {
                 .foreign_keys(true)
                 .busy_timeout(SQLITE_BUSY_TIMEOUT)
         });
-    let database = Database::connect(options)
-        .await
-        .with_context(|| format!("could not open database {}", path.display()))?;
-    if let Err(error) = migrate_database(&database, directory).await {
+    Ok(options)
+}
+
+async fn open_database(config: &Config) -> Result<DatabaseConnection> {
+    let options = if let Some(url) = &config.database_url {
+        let mut options = ConnectOptions::new(url);
+        options
+            .max_connections(POSTGRES_MAX_CONNECTIONS)
+            .sqlx_logging(false)
+            .connect_timeout(DATABASE_CONNECT_TIMEOUT)
+            .acquire_timeout(DATABASE_CONNECT_TIMEOUT);
+        options
+    } else {
+        sqlite_options(&config.data_directory).await?
+    };
+    let database = Database::connect(options).await.with_context(|| {
+        if config.database_url.is_some() {
+            "could not open database selected by database_url".to_owned()
+        } else {
+            format!(
+                "could not open database {}",
+                config.data_directory.join(DATABASE_FILE).display()
+            )
+        }
+    })?;
+    if let Err(error) = migrate_database(&database, &config.data_directory).await {
         database.close().await.with_context(|| {
             format!("could not close database after startup failure: {error:#}")
         })?;
@@ -216,7 +241,6 @@ async fn open_database(directory: &Path) -> Result<DatabaseConnection> {
 }
 
 async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Result<()> {
-    let path = directory.join(DATABASE_FILE);
     let transaction = database
         .begin_with_options(TransactionOptions {
             sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
@@ -225,10 +249,29 @@ async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Re
         .await
         .context("could not begin database migration transaction")?;
     let result = async {
-        reject_earlier_data_directory(&transaction, directory).await?;
+        if database.get_database_backend() == DbBackend::Postgres {
+            transaction
+                .query_one(
+                    Query::select()
+                        .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(MIGRATION_LOCK)),
+                )
+                .await
+                .context("could not acquire database_url startup lock")?;
+        } else {
+            reject_earlier_data_directory(&transaction, directory).await?;
+        }
         ProductMigrator::up_in_transaction(&transaction)
             .await
-            .with_context(|| format!("could not migrate database {}", path.display()))
+            .with_context(|| {
+                if database.get_database_backend() == DbBackend::Postgres {
+                    "could not migrate database selected by database_url".to_owned()
+                } else {
+                    format!(
+                        "could not migrate database {}",
+                        directory.join(DATABASE_FILE).display()
+                    )
+                }
+            })
     }
     .await;
     if let Err(error) = result {

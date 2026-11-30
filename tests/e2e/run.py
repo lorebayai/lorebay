@@ -28,6 +28,7 @@ def arguments():
     parser = argparse.ArgumentParser(description="Run team journeys against a fresh checkout-built server")
     parser.add_argument("--server", type=Path, default=WORKSPACE / "target/debug/lorebayd")
     parser.add_argument("--cli", type=Path, default=WORKSPACE / "target/debug/lorebay")
+    parser.add_argument("--database-url", help="Postgres connection URL; omitted uses fresh SQLite")
     parser.add_argument("--chromium", help="Chromium executable; otherwise use Playwright's installed Chromium")
     parser.add_argument("--journey", type=int, choices=JOURNEYS, action="append",
                         help="Run only these journeys, in order")
@@ -65,6 +66,7 @@ def serve(server, root, users, numbers, credentials, options):
     write_private(root / "config.json", json.dumps({
         "listen_address": f"127.0.0.1:{port}", "public_url": origin,
         "data_directory": str(root / "data"), "users_file": str(root / "users.json"),
+        "database_url": options.database_url,
         "login_rate_limit": 200, "registration_rate_limit": 100, "device_poll_interval_seconds": 1,
         "logging": {"level": "warn"},
     }))
@@ -118,6 +120,11 @@ def main():
     options = arguments()
     numbers = list(dict.fromkeys(options.journey or JOURNEYS))
     credentials = []
+    if options.database_url:
+        credentials.append(options.database_url)
+        password = urllib.parse.urlsplit(options.database_url).password
+        if password:
+            credentials.append(urllib.parse.unquote(password))
     created = []
     started = time.monotonic()
     handlers = {}

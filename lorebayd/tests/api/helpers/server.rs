@@ -1,19 +1,15 @@
 use std::collections::VecDeque;
-use std::net::TcpListener as BoundListener;
 use std::path::Path;
 use std::process::Stdio;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::process::Command;
 
-use super::worker_events::{WorkerEvent, WorkerEvents};
+use super::worker_events::{WorkerEvent, read_worker_events};
 use anyhow::Result;
-use lorebayd::{Config, run};
-use tokio::net::TcpListener;
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{Instant, sleep, timeout};
-use tracing::subscriber::with_default;
 
 use super::POLL_INTERVAL;
 
@@ -26,25 +22,11 @@ pub struct ServerTask {
 }
 
 impl ServerTask {
-    pub fn start(config: Config, listener: BoundListener) -> Self {
-        listener.set_nonblocking(true).unwrap();
-        let (shutdown, stopped) = oneshot::channel();
-        let (abort, aborted) = oneshot::channel();
-        let (events, logs) = mpsc::unbounded_channel();
-        let thread = thread::spawn(move || serve(config, listener, stopped, aborted, events));
-        Self {
-            abort: Some(abort),
-            shutdown: Some(shutdown),
-            thread: Some(thread),
-            logs: Some(logs),
-            buffered: VecDeque::new(),
-        }
-    }
-
     pub fn executable(config: &Path, umask: Option<u32>) -> Self {
         let config = config.to_owned();
         let (shutdown, stopped) = oneshot::channel();
         let (abort, aborted) = oneshot::channel();
+        let (events, logs) = mpsc::unbounded_channel();
         let thread = thread::spawn(move || {
             Builder::new_current_thread().enable_all().build()?.block_on(async {
                 let mut command = Command::new(env!("CARGO_BIN_EXE_lorebayd"));
@@ -56,8 +38,10 @@ impl ServerTask {
                     command.arg("--config").arg(&config);
                 }
                 let mut child = command
-                    .stdout(Stdio::null()).stderr(Stdio::null())
+                    .env_clear().env("TOKIO_WORKER_THREADS", "2")
+                    .stdout(Stdio::null()).stderr(Stdio::piped())
                     .kill_on_drop(true).spawn()?;
+                let _logs = tokio::spawn(read_worker_events(child.stderr.take().unwrap(), events));
                 tokio::select! {
                     _ = aborted => { child.kill().await?; }
                     _ = stopped => {
@@ -75,7 +59,7 @@ impl ServerTask {
             abort: Some(abort),
             shutdown: Some(shutdown),
             thread: Some(thread),
-            logs: None,
+            logs: Some(logs),
             buffered: VecDeque::new(),
         }
     }
@@ -173,24 +157,4 @@ impl Drop for ServerTask {
             let _ = thread.join();
         }
     }
-}
-
-fn serve(
-    config: Config,
-    listener: BoundListener,
-    stopped: oneshot::Receiver<()>,
-    aborted: oneshot::Receiver<()>,
-    events: mpsc::UnboundedSender<WorkerEvent>,
-) -> Result<()> {
-    let runtime = Builder::new_current_thread().enable_all().build()?;
-    with_default(WorkerEvents(events), || {
-        runtime.block_on(async {
-            let listener = TcpListener::from_std(listener)?;
-            tokio::select! {
-                biased;
-                _ = aborted => Ok(()),
-                result = run(config, listener, async { let _ = stopped.await; }) => result,
-            }
-        })
-    })
 }

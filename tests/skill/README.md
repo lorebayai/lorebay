@@ -15,9 +15,8 @@ Codex for the owner, and Codex for the other person. Authorize each once
 through the external home scripts. Only the person signs in to a model.
 The suite receives no password, reads no credential file and never logs in.
 
-Copy `example.json` outside the checkout and replace every placeholder.
-Trust the configured authority in each process; never disable verification.
-Run from the repository root:
+Copy `example.json` outside the checkout and replace every placeholder. Trust the configured
+authority in each process; never disable verification. Run from the repo root:
 
 ```bash
 moon run tests/skill:check
@@ -25,14 +24,18 @@ moon run tests/skill:skill -- /path/to/config.json
 ```
 
 The direct equivalent is `python3 -B tests/skill/run.py CONFIG.json`.
+Add `--start-server SERVER.json` to manage a local server; its users file, data directory and
+`public_url` must match the authorized homes and suite origin. SQLite is the default;
+`--database-url POSTGRES_URL` chooses a provisioned Postgres database. `--server PATH` selects
+the executable (default `target/debug/lorebayd`). Server data and sign-ins persist.
 People use the compiled CLI with their persistent `LOREBAY_HOME`. Script
 agents use the configured external command over JSON; that program owns its
 OAuth tokens and refreshes. CLI, output parsing, file transfer and MCP call
 shapes reuse the shared callers. The browser/password OAuth path belongs to
 the E2E and deployment suites, rather than this runner.
 
-A run reserves every configured home with its shared lock before doing work.
-CLI commands, script-agent commands and harness processes inherit their home
+A run reserves every configured home with its shared lock. CLI commands, script-agent
+commands and harness processes inherit their home
 lock through `LOREBAY_TEST_HOME_LOCK_FD`, including refreshes. A busy home
 refuses the run. Parallel runs need different homes. Authorizing, resetting
 and interactive harness sessions must use the same locks. Locks live beside
@@ -71,10 +74,9 @@ only `skill/README.md` to install stays entirely by hand, outside this suite.
 
 ## Configuration
 
-The external JSON file is the only input. Paths are absolute. Home, lock,
+Paths in the suite JSON and server JSON are absolute. Home, lock,
 installed skill and output paths stay outside the checkout. CLI and authority
-paths may point at an installation or checkout. Values below are placeholders.
-Each harness home must name its Lorebay MCP server `lorebay`.
+paths may point at an installation or checkout. Each harness home names its MCP server `lorebay`.
 
 | Key | Value |
 | --- | --- |
@@ -91,9 +93,8 @@ external commands must honor that lock and validate inherited ownership.
 Each script-agent command reads one MCP JSON-RPC request on stdin and writes
 its response on stdout, holds the inherited lock and refuses an origin other than
 `LOREBAY_TEST_EXPECTED_ORIGIN`.
-The configured installed `SKILL.md` must match this checkout. The suite reads
-only that public file from a home; credential files stay opaque to it.
+The installed `SKILL.md` must match this checkout; the suite reads only that public file from a home.
 
 ## Docs
 
-See the [testing conventions](../../playbook/topics/testing.md).
+See [testing conventions](../../playbook/topics/testing.md).

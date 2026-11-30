@@ -3,7 +3,7 @@ use std::time::UNIX_EPOCH;
 
 use reqwest::StatusCode;
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, Database};
+use sea_orm::ConnectionTrait;
 use url::Url;
 
 use crate::helpers::{Server, assert_problem};
@@ -24,16 +24,7 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
         let url = Url::parse(registration["upload_url"].as_str().unwrap()).unwrap();
         locations.push(url.path_segments().unwrap().next_back().unwrap().to_owned());
     }
-    let database = Database::connect(format!(
-        "sqlite://{}",
-        server
-            .directory
-            .path()
-            .join("data/lorebay.sqlite3")
-            .display()
-    ))
-    .await
-    .unwrap();
+    let database = server.open_database().await;
     database
         .execute(
             Query::update()
