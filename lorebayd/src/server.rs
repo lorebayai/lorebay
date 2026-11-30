@@ -18,7 +18,7 @@ use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
 use lorebay_base::{RateLimiter, SystemClock};
 use lorebay_lib_core::LibraryState;
-use lorebay_lib_migration::Migrator as LibraryMigrator;
+use lorebay_lib_migration::{MIGRATION_LOCK, Migrator as LibraryMigrator};
 use lorebayd_migration::Migrator as ProductMigrator;
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{
@@ -118,7 +118,6 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
 ];
 const EARLIER_FILE_TABLE: &str = "space_artifact";
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
 const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const POSTGRES_MAX_CONNECTIONS: u32 = 5;
 

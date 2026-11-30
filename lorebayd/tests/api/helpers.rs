@@ -1,6 +1,5 @@
 use std::fs;
-use std::net::{SocketAddr, TcpListener};
-use std::path::Path;
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use argon2::password_hash::PasswordHasher;
@@ -44,6 +43,7 @@ pub struct Settings {
 pub struct Server {
     pub client: Client,
     pub address: SocketAddr,
+    listener_address: SocketAddr,
     pub public_url: String,
     task: ServerTask,
     pub directory: Directory,
@@ -72,22 +72,21 @@ impl Server {
             &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
         )
         .await;
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
-        let public_url = format!("http://{address}");
+        let public_url = directory.public_url();
         let config = directory.path().join("server.json");
         fs::write(
             &config,
             serde_json::to_vec(&json!({
-                "listen_address":address.to_string(), "public_url":public_url,
+                "listen_address":"127.0.0.1:0", "public_url":public_url,
                 "users_file":users, "data_directory":directory.path().join("data"),
                 "database_url": directory.database_url()
             }))
             .unwrap(),
         )
         .unwrap();
-        let task = ServerTask::executable(&config, umask);
+        let (task, listener_address) =
+            ServerTask::executable(&config, directory.listener(), umask).await;
+        let address = directory.address();
         let mut server = Self {
             client: Client::builder()
                 .timeout(TEST_TIMEOUT)
@@ -95,6 +94,7 @@ impl Server {
                 .build()
                 .unwrap(),
             address,
+            listener_address,
             public_url,
             directory,
             task,
@@ -254,7 +254,7 @@ impl Server {
 
     pub async fn wait_for_listener_to_close(&mut self) {
         timeout(TEST_TIMEOUT, async {
-            while TcpStream::connect(self.address).await.is_ok() {
+            while TcpStream::connect(self.listener_address).await.is_ok() {
                 sleep(POLL_INTERVAL).await;
             }
         })
@@ -287,17 +287,17 @@ impl Server {
         configure: impl FnOnce(&mut Config),
     ) -> Self {
         let directory = directory.into().prepare().await;
-        let (mut config, listener) = start_config(directory.path(), users).await;
+        let mut config = start_config(&directory, users).await;
         config.database_url = directory.database_url();
-        let address = listener.local_addr().unwrap();
         let public_url_file = directory.path().join("public-url");
         configure(&mut config);
         fs::write(public_url_file, &config.public_url).unwrap();
         let public_url = config.public_url.clone();
         let config_file = directory.path().join("server.json");
         fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
-        drop(listener);
-        let task = ServerTask::executable(&config_file, None);
+        let (task, listener_address) =
+            ServerTask::executable(&config_file, directory.listener(), None).await;
+        let address = directory.address();
         let mut server = Self {
             client: Client::builder()
                 .timeout(TEST_TIMEOUT)
@@ -305,6 +305,7 @@ impl Server {
                 .build()
                 .unwrap(),
             address,
+            listener_address,
             public_url,
             directory,
             task,
@@ -503,22 +504,19 @@ mod oauth;
 mod server;
 mod worker_events;
 
-async fn start_config(directory: &Path, users: &[(&str, &str)]) -> (Config, TcpListener) {
-    let users_file = directory.join("users.json");
+async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Config {
+    let users_file = directory.path().join("users.json");
     fixtures::write_users(&users_file, users).await;
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    let public_url_file = directory.join("public-url");
+    let public_url_file = directory.path().join("public-url");
     let public_url = if public_url_file.exists() {
         fs::read_to_string(&public_url_file).unwrap()
     } else {
-        format!("http://{address}")
+        directory.public_url()
     };
-    let config = Config::builder()
-        .listen_address(address)
-        .data_directory(directory.join("data"))
+    Config::builder()
+        .listen_address(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .data_directory(directory.path().join("data"))
         .users_file(Some(users_file))
         .public_url(public_url)
-        .build();
-    (config, listener)
+        .build()
 }

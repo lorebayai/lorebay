@@ -307,8 +307,9 @@ computer; see [Identity](identity.md#5-sign-in).
 - **Lorebay numbers its spaces by the highest number plus one,** read
   through the library inside the write that creates the space; see
   [Library architecture](../../lib/docs/architecture/library.md#8-tenant-and-space-numbers).
-  Lorebay's write transaction holds the database's write lock, so two
-  creations cannot take one number. Highest-plus-one would reuse the number
+  Lorebay's write transaction holds SQLite's immediate write lock or a
+  Postgres advisory lock for global numbering, so two creations cannot take
+  one number. Highest-plus-one would reuse the number
   of a deleted space; no space can be deleted, so a counter, which would
   need a ninth table of Lorebay's, buys nothing.
 - **`(account_id, space_number)` is unique.** A person has one row per

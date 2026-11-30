@@ -1,5 +1,6 @@
 import json
 import os
+import ssl
 import subprocess
 import tempfile
 import threading
@@ -11,7 +12,7 @@ from pathlib import Path
 
 
 @contextmanager
-def managed_server(options, origin):
+def managed_server(options, origin, authority):
     if options.start_server is None:
         yield
         return
@@ -31,7 +32,7 @@ def managed_server(options, origin):
         for reader in readers:
             reader.start()
         try:
-            wait_ready(child, origin)
+            wait_ready(child, origin, authority)
             yield
         finally:
             if child.poll() is None:
@@ -54,11 +55,12 @@ def drain(stream):
         pass
 
 
-def wait_ready(child, origin):
+def wait_ready(child, origin, authority):
+    context = ssl.create_default_context(cafile=authority) if authority else ssl.create_default_context()
     deadline = time.monotonic() + 30
     while child.poll() is None:
         try:
-            with urllib.request.urlopen(origin.rstrip("/") + "/readyz", timeout=1) as response:
+            with urllib.request.urlopen(origin.rstrip("/") + "/readyz", timeout=1, context=context) as response:
                 if response.status == 200:
                     return
         except (OSError, urllib.error.URLError):

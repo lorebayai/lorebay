@@ -1,67 +1,76 @@
 use std::collections::VecDeque;
-use std::path::Path;
+use std::net::{SocketAddr, TcpListener as BoundListener};
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
-use tokio::process::Command;
 
-use super::worker_events::{WorkerEvent, read_worker_events};
-use anyhow::Result;
+use anyhow::{Context, Result};
+use serde_json::Value;
+use tokio::io::{AsyncBufReadExt, BufReader, Lines, copy_bidirectional};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::process::{Child, ChildStderr, Command};
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
 
-use super::POLL_INTERVAL;
+use super::worker_events::{WorkerEvent, record_worker_event};
+use super::{POLL_INTERVAL, STARTUP_TIMEOUT};
 
 pub struct ServerTask {
     abort: Option<oneshot::Sender<()>>,
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<Result<()>>>,
-    logs: Option<mpsc::UnboundedReceiver<WorkerEvent>>,
+    logs: mpsc::UnboundedReceiver<WorkerEvent>,
     buffered: VecDeque<WorkerEvent>,
 }
 
+struct Control {
+    abort: oneshot::Receiver<()>,
+    shutdown: oneshot::Receiver<()>,
+    started: oneshot::Sender<SocketAddr>,
+    events: mpsc::UnboundedSender<WorkerEvent>,
+}
+
 impl ServerTask {
-    pub fn executable(config: &Path, umask: Option<u32>) -> Self {
+    pub async fn executable(
+        config: &Path,
+        listener: BoundListener,
+        umask: Option<u32>,
+    ) -> (Self, SocketAddr) {
         let config = config.to_owned();
         let (shutdown, stopped) = oneshot::channel();
         let (abort, aborted) = oneshot::channel();
+        let (started, listening) = oneshot::channel();
         let (events, logs) = mpsc::unbounded_channel();
+        let control = Control {
+            abort: aborted,
+            shutdown: stopped,
+            started,
+            events,
+        };
         let thread = thread::spawn(move || {
-            Builder::new_current_thread().enable_all().build()?.block_on(async {
-                let mut command = Command::new(env!("CARGO_BIN_EXE_lorebayd"));
-                if let Some(umask) = umask {
-                    command = Command::new("/bin/sh");
-                    command.args(["-c", "umask \"$2\"; exec \"$0\" --config \"$1\""])
-                        .arg(env!("CARGO_BIN_EXE_lorebayd")).arg(&config).arg(format!("{umask:03o}"));
-                } else {
-                    command.arg("--config").arg(&config);
-                }
-                let mut child = command
-                    .env_clear().env("TOKIO_WORKER_THREADS", "2")
-                    .stdout(Stdio::null()).stderr(Stdio::piped())
-                    .kill_on_drop(true).spawn()?;
-                let _logs = tokio::spawn(read_worker_events(child.stderr.take().unwrap(), events));
-                tokio::select! {
-                    _ = aborted => { child.kill().await?; }
-                    _ = stopped => {
-                        let pid = child.id().ok_or_else(|| anyhow::anyhow!("Server has no process ID"))?;
-                        let status = Command::new("kill").args(["-TERM", &pid.to_string()]).status().await?;
-                        anyhow::ensure!(status.success(), "Server signal failed");
-                        anyhow::ensure!(child.wait().await?.success(), "Server shutdown failed");
-                    }
-                    status = child.wait() => { anyhow::ensure!(status?.success(), "Server exited early"); }
-                }
-                Ok(())
-            })
+            Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(serve(config, listener, umask, control))
         });
-        Self {
+        let mut task = Self {
             abort: Some(abort),
             shutdown: Some(shutdown),
             thread: Some(thread),
-            logs: Some(logs),
+            logs,
             buffered: VecDeque::new(),
-        }
+        };
+        let address = timeout(STARTUP_TIMEOUT, listening)
+            .await
+            .unwrap()
+            .unwrap_or_else(|_| {
+                let result = task.join();
+                panic!("Server exited before startup: {result:?}");
+            });
+        (task, address)
     }
 
     pub async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
@@ -128,18 +137,13 @@ impl ServerTask {
     fn join(&mut self) -> Result<()> {
         self.thread.take().unwrap().join().unwrap()
     }
+
     async fn take_worker_event(&mut self, matches: impl Fn(&WorkerEvent) -> bool) -> WorkerEvent {
         if let Some(position) = self.buffered.iter().position(&matches) {
             return self.buffered.remove(position).unwrap();
         }
         loop {
-            let event = self
-                .logs
-                .as_mut()
-                .unwrap()
-                .recv()
-                .await
-                .expect("server log stream closed");
+            let event = self.logs.recv().await.expect("server log stream closed");
             if matches(&event) {
                 return event;
             }
@@ -155,6 +159,103 @@ impl Drop for ServerTask {
         }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
+        }
+    }
+}
+
+async fn serve(
+    config: PathBuf,
+    listener: BoundListener,
+    umask: Option<u32>,
+    control: Control,
+) -> Result<()> {
+    let mut child = command(&config, umask)
+        .env_clear()
+        .env("TOKIO_WORKER_THREADS", "2")
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let mut lines =
+        BufReader::new(child.stderr.take().context("Server stderr is missing")?).lines();
+    let address = timeout(STARTUP_TIMEOUT, read_address(&mut lines, &control.events)).await??;
+    let _ = control.started.send(address);
+    let drain = async move {
+        while let Ok(Some(line)) = lines.next_line().await {
+            record_worker_event(&line, &control.events);
+        }
+    };
+    let _logs = tokio::spawn(drain);
+    // Readiness must accept new connections while the child drains in-flight requests.
+    let mut forwarding = tokio::spawn(forward(listener, address));
+    tokio::select! {
+        _ = control.abort => { child.kill().await?; }
+        _ = control.shutdown => { stop(&mut child).await?; }
+        status = child.wait() => { anyhow::ensure!(status?.success(), "Server exited early"); }
+        result = &mut forwarding => { result??; }
+    }
+    forwarding.abort();
+    let _ = forwarding.await;
+    Ok(())
+}
+
+fn command(config: &Path, umask: Option<u32>) -> Command {
+    if let Some(umask) = umask {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "umask \"$2\"; exec \"$0\" --config \"$1\""])
+            .arg(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg(config)
+            .arg(format!("{umask:03o}"));
+        command
+    } else {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lorebayd"));
+        command.arg("--config").arg(config);
+        command
+    }
+}
+
+async fn read_address(
+    lines: &mut Lines<BufReader<ChildStderr>>,
+    events: &mpsc::UnboundedSender<WorkerEvent>,
+) -> Result<SocketAddr> {
+    while let Some(line) = lines.next_line().await? {
+        record_worker_event(&line, events);
+        if let Ok(entry) = serde_json::from_str::<Value>(&line)
+            && let Some(address) = entry["fields"]["listen_address"].as_str()
+        {
+            return Ok(address.parse()?);
+        }
+    }
+    anyhow::bail!("Server stopped before logging listen_address")
+}
+
+async fn stop(child: &mut Child) -> Result<()> {
+    let pid = child.id().context("Server has no process ID")?;
+    let status = Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .await?;
+    anyhow::ensure!(status.success(), "Server signal failed");
+    anyhow::ensure!(child.wait().await?.success(), "Server shutdown failed");
+    Ok(())
+}
+
+async fn forward(listener: BoundListener, address: SocketAddr) -> Result<()> {
+    listener.set_nonblocking(true)?;
+    let listener = TcpListener::from_std(listener)?;
+    let mut connections = JoinSet::new();
+    loop {
+        tokio::select! {
+            accepted = listener.accept() => {
+                let (mut client, _) = accepted?;
+                connections.spawn(async move {
+                    if let Ok(mut server) = TcpStream::connect(address).await {
+                        let _ = copy_bidirectional(&mut client, &mut server).await;
+                    }
+                });
+            }
+            Some(_) = connections.join_next() => {}
         }
     }
 }

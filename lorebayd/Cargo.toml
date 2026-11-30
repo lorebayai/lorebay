@@ -35,6 +35,8 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
+# Select the system trust store for SeaORM's SQLx TLS connections.
+sqlx = { workspace = true, features = ["tls-rustls-ring-native-roots"] }
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt-multi-thread", "signal", "sync", "time"] }

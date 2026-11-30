@@ -192,7 +192,7 @@ def main():
         except (TypeError, AttributeError, ValueError):
             print("FAIL Invalid configuration value or format")
             return 1
-        with managed_server(options, config["origin"]):
+        with managed_server(options, config["origin"], config["authority"]):
             return run(config)
     except HomeInUse as error:
         print("FAIL " + str(error))

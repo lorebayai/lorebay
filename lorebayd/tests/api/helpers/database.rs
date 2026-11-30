@@ -1,4 +1,5 @@
 use std::env;
+use std::net::{SocketAddr, TcpListener};
 use std::ops::Deref;
 use std::path::Path;
 use std::thread;
@@ -17,6 +18,7 @@ const POSTGRES: &str = "postgres://lorebay_test:lorebay_test@127.0.0.1:55432";
 
 pub struct Directory {
     directory: TempDir,
+    listener: TcpListener,
     postgres: Option<String>,
 }
 
@@ -24,6 +26,7 @@ impl From<TempDir> for Directory {
     fn from(directory: TempDir) -> Self {
         Self {
             directory,
+            listener: TcpListener::bind("127.0.0.1:0").unwrap(),
             postgres: None,
         }
     }
@@ -38,6 +41,18 @@ impl Deref for Directory {
 }
 
 impl Directory {
+    pub fn listener(&self) -> TcpListener {
+        self.listener.try_clone().unwrap()
+    }
+
+    pub fn public_url(&self) -> String {
+        format!("http://{}", self.address())
+    }
+
+    pub fn address(&self) -> SocketAddr {
+        self.listener.local_addr().unwrap()
+    }
+
     pub async fn prepare(mut self) -> Self {
         if self.postgres.is_none() && env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres")
         {

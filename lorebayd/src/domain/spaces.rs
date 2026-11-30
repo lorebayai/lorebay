@@ -2,7 +2,8 @@ use lorebay_lib_core::{
     LibraryState, NewSpace, Space, SpaceError, SpaceRole, create_space as insert_space,
     highest_space_number,
 };
-use sea_orm::{DbErr, Set};
+use sea_orm::sea_query::{Alias, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Set};
 
 use crate::entity::member;
 use crate::repository::member::MemberRepository;
@@ -21,6 +22,7 @@ pub(crate) async fn create_space(
     caller.person()?;
     state
         .run_write(async |write| {
+            lock_numbers(write.transaction()).await?;
             let number = highest_space_number(write.transaction())
                 .await?
                 .unwrap_or(0)
@@ -45,4 +47,18 @@ pub(crate) async fn create_space(
             Ok(space)
         })
         .await
+}
+
+const SPACE_NUMBER_LOCK: i64 = 0x7370616365;
+
+async fn lock_numbers(transaction: &DatabaseTransaction) -> Result<(), DbErr> {
+    if transaction.get_database_backend() == DbBackend::Postgres {
+        transaction
+            .query_one(
+                Query::select()
+                    .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(SPACE_NUMBER_LOCK)),
+            )
+            .await?;
+    }
+    Ok(())
 }

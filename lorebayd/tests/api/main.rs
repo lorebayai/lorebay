@@ -12,6 +12,7 @@ mod oauth;
 mod oauth_token;
 mod person_requests;
 mod person_sign_in;
+mod postgres_writes;
 mod space_members;
 mod spaces;
 mod tasks;

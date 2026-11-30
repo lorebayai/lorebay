@@ -5,11 +5,13 @@ use sea_orm::{
     TransactionTrait,
 };
 
+use crate::repository::begin_read;
+
 pub(super) struct Transactions(pub DatabaseConnection);
 
 impl DatabaseTransactions for Transactions {
     fn begin_read(&self) -> BoxFuture<'_, anyhow::Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(self.0.begin().await?) })
+        Box::pin(async { Ok(begin_read(&self.0).await?) })
     }
 
     fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, anyhow::Result<()>> {

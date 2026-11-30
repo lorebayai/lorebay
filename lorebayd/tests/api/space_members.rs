@@ -6,7 +6,7 @@ use super::helpers::{
 };
 use helpers::*;
 
-mod helpers;
+pub(super) mod helpers;
 
 #[tokio::test]
 async fn add_space_member_fails_when_caller_is_agent() {

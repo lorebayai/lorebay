@@ -54,9 +54,9 @@ It does not cover:
 - **One database holds the library's tables and Lorebay's.** `lorebayd`
   holds one connection pool, limited to one connection on SQLite. It turns
   on the library's backend that matches its database, and hands the library
-  the transactions it opens. At startup it acquires SQLite's immediate write lock or Postgres's
-  transaction-scoped advisory lock, then calls
-  the composed product migrator inside that transaction: the library group
+  the transactions it opens. At startup it acquires SQLite's immediate
+  write lock or Postgres's transaction-scoped advisory lock, then calls the
+  composed product migrator inside that transaction: the library group
   first and Lorebay's second, each with its own history. A failure in either
   group rolls back both schemas and histories. The product alone commits.
 - **Entities come from Postgres.** Both backends use the same generated files.

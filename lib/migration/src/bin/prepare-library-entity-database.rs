@@ -2,7 +2,7 @@ use std::env::args;
 
 use anyhow::Result;
 use lorebay_lib_migration::{
-    Migrator as LibraryMigrator, check_entity_schema, connect_entity_database,
+    MIGRATION_LOCK, Migrator as LibraryMigrator, check_entity_schema, connect_entity_database,
     require_empty_entity_database,
 };
 use sea_orm_migration::sea_orm::sea_query::{Alias, Func, Query};
@@ -10,8 +10,6 @@ use sea_orm_migration::{
     MigratorTrait,
     sea_orm::{ConnectionTrait, TransactionTrait},
 };
-
-const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
 
 #[tokio::main]
 async fn main() -> Result<()> {

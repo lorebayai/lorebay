@@ -1,6 +1,8 @@
 use std::fs;
 use std::net::TcpListener;
 
+use lorebay_lib_migration::MIGRATION_LOCK;
+
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use serde_json::json;
@@ -90,7 +92,7 @@ async fn startup_waits_for_postgres_transaction_lock_before_migrations() {
     transaction
         .query_one(
             Query::select()
-                .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(0x6c6f7265626179_i64)),
+                .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(MIGRATION_LOCK)),
         )
         .await
         .unwrap();

@@ -1,5 +1,8 @@
-use sea_orm::sea_query::{Expr, Query};
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use sea_orm::sea_query::{Condition, Expr, Query};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QuerySelect,
+};
 use typed_builder::TypedBuilder;
 
 use crate::entity::oauth_client::{ActiveModel, Column, Entity, Model};
@@ -27,6 +30,17 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
             .await
     }
 
+    pub(crate) async fn lock_client_id(&self, client_id: &str) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            Entity::find()
+                .filter(Column::ClientId.eq(client_id))
+                .lock_exclusive()
+                .one(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub(crate) async fn mark_authorized(&self, client_id: &str, now: i64) -> Result<(), DbErr> {
         Entity::update_many()
             .col_expr(Column::FirstAuthorizedAt, Expr::value(now))
@@ -44,12 +58,21 @@ impl<'a, C: ConnectionTrait> OAuthClientRepository<'a, C> {
             .and_where(oauth_code::Column::ExpiresAt.gt(now))
             .and_where(oauth_code::Column::ExchangedAt.is_null())
             .to_owned();
-        Ok(Entity::delete_many()
-            .filter(Column::FirstAuthorizedAt.is_null())
-            .filter(Column::CreatedAt.lt(created_before))
-            .filter(Column::ClientId.not_in_subquery(pending_clients))
-            .exec(self.connection)
-            .await?
-            .rows_affected)
+        let unused = Condition::all()
+            .add(Column::FirstAuthorizedAt.is_null())
+            .add(Column::CreatedAt.lt(created_before))
+            .add(Column::ClientId.not_in_subquery(pending_clients));
+        let mut deletion = Entity::delete_many().filter(unused.clone());
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            let candidates = Entity::find()
+                .filter(unused)
+                .lock_exclusive()
+                .all(self.connection)
+                .await?;
+            // A consent may commit while the locking read waits; recheck with a fresh snapshot.
+            deletion =
+                deletion.filter(Column::Id.is_in(candidates.into_iter().map(|client| client.id)));
+        }
+        Ok(deletion.exec(self.connection).await?.rows_affected)
     }
 }
