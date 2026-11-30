@@ -90,7 +90,8 @@ pub struct LibraryState {
     names: Arc<dyn PersonNames>,
     roles: Arc<dyn SpaceRoles>,
     pub(crate) storage: Arc<dyn FileStorage>,
-    pub(crate) cleanup: Arc<Mutex<()>>,
+    pub(crate) abandoned_cleanup: Arc<Mutex<()>>,
+    pub(crate) orphaned_cleanup: Arc<Mutex<()>>,
 }
 
 impl LibraryState {
@@ -107,7 +108,8 @@ impl LibraryState {
             names: interfaces.names,
             roles: interfaces.roles,
             storage: interfaces.storage,
-            cleanup: Arc::new(Mutex::new(())),
+            abandoned_cleanup: Arc::new(Mutex::new(())),
+            orphaned_cleanup: Arc::new(Mutex::new(())),
         })
     }
 

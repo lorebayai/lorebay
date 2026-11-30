@@ -440,14 +440,15 @@ One row per knowledge entry; its content is in `space_knowledge_version`.
 | `storage_key` | TEXT | Not null, unique | Committed location awaiting deletion |
 
 - **Pending deletions outlive interrupted calls.** A cleanup acknowledges
-  the batch only after all storage deletes succeed. Its locations do not
+  each completed attempt before deleting the next location. Refusals are
+  logged and left for a later orphan scan. Its locations do not
   refer to registration rows, which may already have been deleted.
 - **The `(cleanup_id, id)` index supports batch recovery.** A cleanup drains
   its pending batch before queuing another, so each holds at most 100 rows.
 
 ## 8. DDL on SQLite
 
-The tables of sections 5 and 6, as the library's migrations build them on
+The tables of sections 5, 6 and 7, as the library's migrations build them on
 the SQLite backend. A table comes after the tables it references:
 `space_person_request` before `space_knowledge_version`.
 

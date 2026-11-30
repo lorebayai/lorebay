@@ -264,15 +264,39 @@ pub type Records = Arc<Mutex<Vec<Option<RecordedWrite>>>>;
 #[derive(Default)]
 pub struct Files {
     files: Mutex<HashMap<String, Vec<u8>>>,
-    delete_gate: Mutex<Option<Arc<Gate>>>,
+    delete_gate: Mutex<Option<(usize, Arc<Gate>)>>,
     fail_delete: AtomicBool,
     old_files: AtomicBool,
     deletes: AtomicUsize,
+    delete_locations: Mutex<Vec<String>>,
+    refused: Mutex<Option<String>>,
+    list_gate: Mutex<Option<Arc<Gate>>>,
 }
 
 impl Files {
     pub fn pause_delete(&self, gate: Arc<Gate>) {
-        *self.delete_gate.lock().unwrap() = Some(gate);
+        self.pause_delete_number(1, gate);
+    }
+
+    pub fn pause_delete_number(&self, number: usize, gate: Arc<Gate>) {
+        *self.delete_gate.lock().unwrap() = Some((self.deletes() + number, gate));
+    }
+
+    pub fn refuse(&self, location: &str) {
+        *self.refused.lock().unwrap() = Some(location.to_owned());
+    }
+
+    pub fn attempts(&self, location: &str) -> usize {
+        self.delete_locations
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|item| item.as_str() == location)
+            .count()
+    }
+
+    pub fn pause_list(&self, gate: Arc<Gate>) {
+        *self.list_gate.lock().unwrap() = Some(gate);
     }
 
     pub fn fail_next_delete(&self) {
@@ -358,13 +382,28 @@ impl FileStorage for Files {
 
     fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.deletes.fetch_add(1, Ordering::Relaxed);
-            let gate = self.delete_gate.lock().unwrap().take();
+            let number = self.deletes.fetch_add(1, Ordering::Relaxed) + 1;
+            self.delete_locations
+                .lock()
+                .unwrap()
+                .push(location.to_owned());
+            let gate = {
+                let mut gate = self.delete_gate.lock().unwrap();
+                if gate
+                    .as_ref()
+                    .is_some_and(|(expected, _)| *expected == number)
+                {
+                    gate.take().map(|(_, gate)| gate)
+                } else {
+                    None
+                }
+            };
             if let Some(gate) = gate {
                 gate.hold().await?;
             }
             anyhow::ensure!(
-                !self.fail_delete.swap(false, Ordering::Relaxed),
+                !self.fail_delete.swap(false, Ordering::Relaxed)
+                    && self.refused.lock().unwrap().as_deref() != Some(location),
                 "storage deletion failed"
             );
             self.files.lock().unwrap().remove(location);
@@ -374,6 +413,10 @@ impl FileStorage for Files {
 
     fn list<'a>(&'a self, page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
         Box::pin(async move {
+            let gate = self.list_gate.lock().unwrap().take();
+            if let Some(gate) = gate {
+                gate.hold().await?;
+            }
             let mut locations = self
                 .files
                 .lock()

@@ -16,19 +16,24 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
   `delete_committed_files` after commit. SQLite callers begin immediate and
   make no nested call that opens its own transaction. `run_write` retains
   its signature and exactly-one-operation behavior, with no extra statement.
-
+- **Breaking:** The cleanup batch-size constant is private to the crate.
+- Cleanups acknowledge each completed deletion attempt, retain progress at
+  a deadline, and log refusals while allowing later work to continue. Each
+  cleanup kind has its own mutex; bookkeeping emits no content write record.
+- The local directory resumes bounded pages with native directory cookies
+  instead of walking and stat-ing the whole directory for every page.
 - **Breaking:** Both cleanup operations take `&LibraryState` and return
   `CleanupResult { removed, work_left }`. Each call processes at most 100
   entries within 20 seconds, persists its cursor and pending deletions,
   resumes after cancellation or a new state, and serializes overlapping
-  calls sharing a state. Products call again immediately while work remains.
+  calls of the same kind sharing a state. Products call again immediately
+  while work remains.
 - **Breaking:** `FileStorage::list` takes a bounded `FilePage` and returns
   `StoredFilePage` with a durable continuation token. Storage implementations
   must support continuation after earlier files have been deleted.
 - **Breaking:** The initial migration adds `space_cleanup` and
   `space_cleanup_file`; recreate databases that applied its earlier schema.
   `WriteOperation::RemoveOrphanedFiles` labels orphan cleanup writes.
-
 - **Breaking:** `m20261125_000001_create_space_tables` now names its
   multi-column unique indexes. Postgres databases migrated with an earlier
   version must be recreated.

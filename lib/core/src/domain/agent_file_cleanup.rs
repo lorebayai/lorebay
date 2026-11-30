@@ -3,16 +3,17 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
+use tokio::sync::Mutex;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
 use crate::entity::{space_cleanup, space_cleanup_file};
 use crate::repository::{AgentFileRepository, CleanupFileRepository, CleanupRepository};
-use crate::{FilePage, LibraryState, StoredFilePage, WriteOperation};
+use crate::{FilePage, LibraryState, StoredFilePage, Write, WriteOperation};
 
 use super::time::now_millis;
 
-pub const AGENT_FILE_CLEANUP_BATCH_SIZE: usize = 100;
+pub(crate) const AGENT_FILE_CLEANUP_BATCH_SIZE: usize = 100;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -59,6 +60,13 @@ enum CleanupKind {
 }
 
 impl CleanupKind {
+    fn mutex(self, state: &LibraryState) -> &Mutex<()> {
+        match self {
+            Self::Abandoned => &state.abandoned_cleanup,
+            Self::Orphaned => &state.orphaned_cleanup,
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Abandoned => "abandoned_agent_files",
@@ -87,7 +95,7 @@ async fn cleanup(
 ) -> Result<CleanupResult, AgentFileCleanupError> {
     let mut removed = 0;
     let work_left = match timeout(CLEANUP_TIMEOUT, async {
-        let _guard = state.cleanup.lock().await;
+        let _guard = kind.mutex(state).lock().await;
         cleanup_batch(state, kind, &mut removed).await
     })
     .await
@@ -107,20 +115,30 @@ async fn cleanup_batch(
     if pending.is_empty() {
         (progress, pending) = match kind {
             CleanupKind::Abandoned => abandoned_batch(state, kind, progress).await?,
-            CleanupKind::Orphaned => orphaned_batch(state, kind, progress).await?,
+            CleanupKind::Orphaned => orphaned_batch(state, progress).await?,
         };
     }
-    for file in &pending {
-        state.storage.delete(&file.storage_key).await?;
-        *removed += 1;
-    }
-    if !pending.is_empty() {
-        run_write(state, kind, async |transaction| {
+    for file in pending {
+        let deleted = match state.storage.delete(&file.storage_key).await {
+            Ok(()) => {
+                *removed += 1;
+                true
+            }
+            Err(cause) => {
+                tracing::warn!(%cause, location = %file.storage_key, "could not delete stored file; a later orphan scan will retry");
+                false
+            }
+        };
+        // Each completed attempt must be durable before a deadline can interrupt the next one.
+        run_write(state, async |write| {
             CleanupFileRepository::builder()
-                .connection(transaction)
+                .connection(write.transaction())
                 .build()
-                .acknowledge(pending.into_iter().map(|file| file.id).collect())
+                .acknowledge(&file.id)
                 .await?;
+            if deleted {
+                write.record(kind.operation(), None);
+            }
             Ok(())
         })
         .await?;
@@ -132,7 +150,8 @@ async fn load(
     state: &LibraryState,
     kind: CleanupKind,
 ) -> Result<(space_cleanup::Model, Vec<space_cleanup_file::Model>), AgentFileCleanupError> {
-    run_write(state, kind, async |transaction| {
+    run_write(state, async |write| {
+        let transaction = write.transaction();
         let repository = CleanupRepository::builder().connection(transaction).build();
         let mut progress = repository.load(kind.name()).await?;
         let pending = CleanupFileRepository::builder()
@@ -156,7 +175,8 @@ async fn abandoned_batch(
     kind: CleanupKind,
     mut progress: space_cleanup::Model,
 ) -> Result<(space_cleanup::Model, Vec<space_cleanup_file::Model>), AgentFileCleanupError> {
-    run_write(state, kind, async |transaction| {
+    run_write(state, async |write| {
+        let transaction = write.transaction();
         let repository = AgentFileRepository::builder()
             .connection(transaction)
             .build();
@@ -177,14 +197,18 @@ async fn abandoned_batch(
         let locations = repository
             .delete_abandoned(candidates.into_iter().map(|file| file.id).collect())
             .await?;
-        save_batch(transaction, progress, locations).await
+        let changed = !locations.is_empty();
+        let result = save_batch(transaction, progress, locations).await?;
+        if changed {
+            write.record(kind.operation(), None);
+        }
+        Ok(result)
     })
     .await
 }
 
 async fn orphaned_batch(
     state: &LibraryState,
-    kind: CleanupKind,
     mut progress: space_cleanup::Model,
 ) -> Result<(space_cleanup::Model, Vec<space_cleanup_file::Model>), AgentFileCleanupError> {
     let page = state
@@ -195,7 +219,8 @@ async fn orphaned_batch(
         })
         .await?;
     let locations = scan_page(page, &mut progress)?;
-    run_write(state, kind, async |transaction| {
+    run_write(state, async |write| {
+        let transaction = write.transaction();
         let referenced: HashSet<_> = AgentFileRepository::builder()
             .connection(transaction)
             .build()
@@ -267,16 +292,14 @@ async fn save_batch(
 
 async fn run_write<T>(
     state: &LibraryState,
-    kind: CleanupKind,
-    operation: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, AgentFileCleanupError>,
+    operation: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, AgentFileCleanupError>,
 ) -> Result<T, AgentFileCleanupError> {
     state
         .run_write(async |write| {
             write.begin_operation(None)?;
             write.require_first_operation()?;
-            let result = operation(write.transaction()).await?;
-            write.record(kind.operation(), None);
-            Ok(result)
+            write.finish_without_record();
+            operation(write).await
         })
         .await
 }

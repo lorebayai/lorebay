@@ -10,8 +10,7 @@ use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 use futures_util::{Stream, StreamExt};
 use lorebay_lib_core::{
-    DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFile, StoredFilePage,
-    UploadRequest, UploadSpec,
+    DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFilePage, UploadRequest, UploadSpec,
 };
 use lorebay_lib_types::Secret;
 use tempfile::{Builder, TempPath};
@@ -271,48 +270,8 @@ impl FileStorage for LocalDirectory {
         })
     }
 
-    fn list<'a>(&'a self, page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
-        Box::pin(async move {
-            anyhow::ensure!(page.limit > 0, "File page limit must be positive");
-            let mut entries = list_files(self.files.clone(), StoredFileKind::AgentFile).boxed();
-            let mut files = BTreeMap::new();
-            let mut more = false;
-            while let Some(entry) = entries.next().await {
-                let file = entry?;
-                let Some(location) = file
-                    .name
-                    .into_string()
-                    .ok()
-                    .filter(|name| valid_location(name))
-                else {
-                    continue;
-                };
-                if page
-                    .cursor
-                    .is_some_and(|cursor| location.as_str() <= cursor)
-                {
-                    continue;
-                }
-                files.insert(
-                    location.clone(),
-                    StoredFile {
-                        location,
-                        modified: file.modified,
-                    },
-                );
-                if files.len() > page.limit {
-                    files.pop_last();
-                    more = true;
-                }
-            }
-            let next_cursor = more
-                .then(|| files.last_key_value().map(|(key, _)| key.clone()))
-                .flatten();
-            Ok(StoredFilePage {
-                files: files.into_values().collect(),
-                next_cursor,
-            })
-        })
+    fn list<'a>(&'a self, request: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
+        Box::pin(page::list(self.files.clone(), request))
     }
 }
 
@@ -387,3 +346,5 @@ fn valid_location(location: &str) -> bool {
     Uuid::parse_str(location)
         .is_ok_and(|id| id.get_version_num() == 7 && id.to_string() == location)
 }
+
+mod page;

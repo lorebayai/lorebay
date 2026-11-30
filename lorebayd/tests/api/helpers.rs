@@ -103,6 +103,34 @@ impl Server {
         server
     }
 
+    pub async fn traced_restart(directory: TempDir) -> Self {
+        let (mut config, listener) =
+            start_config(directory.path(), &[(TEST_USERNAME, TEST_PASSWORD)]).await;
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        config.file_cleanup_interval_seconds = 5;
+        config.logging.level = "debug".to_owned();
+        let public_url = config.public_url.clone();
+        let config_path = directory.path().join("traced.json");
+        fs::write(&config_path, serde_json::to_vec(&config).unwrap()).unwrap();
+        let task = ServerTask::traced(&config_path, &directory.path().join("syscalls.log"));
+        let mut server = Self {
+            client: Client::builder()
+                .timeout(TEST_TIMEOUT)
+                .no_proxy()
+                .build()
+                .unwrap(),
+            address,
+            public_url,
+            task,
+            directory,
+        };
+        server
+            .wait_for_status_with_budget("/readyz", StatusCode::OK, STARTUP_TIMEOUT)
+            .await;
+        server
+    }
+
     pub async fn restart(directory: TempDir) -> Self {
         Self::restart_with_users(directory, &[(TEST_USERNAME, TEST_PASSWORD)]).await
     }
@@ -223,6 +251,14 @@ impl Server {
 
     pub async fn wait_for_worker_event(&mut self, message: &str) -> worker_events::WorkerEvent {
         self.task.wait_for_worker_event(message).await
+    }
+
+    pub async fn finish_worker_round(
+        &mut self,
+        started: &str,
+        finished: &str,
+    ) -> worker_events::WorkerEvent {
+        self.task.finish_worker_round(started, finished).await
     }
 
     pub fn begin_shutdown(&mut self) {
@@ -481,6 +517,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 mod fixtures;
 mod oauth;
 mod server;
+mod traced;
 mod worker_events;
 
 async fn start_config(directory: &Path, users: &[(&str, &str)]) -> (Config, TcpListener) {

@@ -48,6 +48,10 @@ jobs:
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: 'false'
+      - name: Install Integration Test Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends strace
       - name: Run Moon CI
         env:
           DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres

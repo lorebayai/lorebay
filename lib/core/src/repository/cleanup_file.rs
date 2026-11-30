@@ -41,9 +41,9 @@ impl<C: ConnectionTrait> CleanupFileRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn acknowledge(&self, ids: Vec<String>) -> Result<(), DbErr> {
+    pub async fn acknowledge(&self, id: &str) -> Result<(), DbErr> {
         Entity::delete_many()
-            .filter(Column::Id.is_in(ids))
+            .filter(Column::Id.eq(id))
             .exec(self.connection)
             .await?;
         Ok(())

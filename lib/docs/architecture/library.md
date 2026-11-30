@@ -90,7 +90,7 @@ flowchart TD
 - **Agent practices:** what an agent follows so that the records it writes
   through the tools make sense, with each practice's backstop, in
   [Agent practices](../contracts/agent-practices.md).
-- **Eight tables**, listed in [section 12](#12-data).
+- **Ten tables**, listed in [section 12](#12-data).
 
 ### 3.2 What a product holds
 
@@ -109,7 +109,7 @@ flowchart TD
 - the process, the scheduling of background jobs, and the deployment.
 
 For Lorebay this is everything outside the library's folder, with Lorebay's
-ten tables.
+eight tables.
 
 ## 4. Crates
 
@@ -412,9 +412,11 @@ Every implementation:
   returns `StoredFilePage` with at most that many files. A continuation token
   advances past the returned page, even when files from earlier pages have
   been deleted. A completed scan returns no token. Files added behind a
-  cursor may wait for the next scan. The local directory orders locations
-  lexically, scans the directory for the next page and keeps only one page
-  in memory; its cursor is the last location, not a directory offset.
+  cursor may wait for the next scan. A page must bound traversal work as
+  well as its result size. The local directory resumes Linux directory seek
+  cookies, tied to the directory's device and inode. It reads at most the
+  page limit in directory entries and stats only valid locations in that
+  page, so a scan is linear. A replaced directory starts a new walk.
 
 At startup the product gives its storage backend the same upload size limit
 it supplies to the library. The backend enforces it when receiving uploads,
@@ -458,14 +460,12 @@ sequenceDiagram
 
 - **Every write operation has one shape.** It takes the write the entry
   hands it, names its own caller and space for the write record, and
-  returns its result. The entry takes no caller of its own. `run_write`
-  runs exactly one library operation, so a product can compose any of them, file
-  registration, completion and the abandoned-registration round included,
-  with its own rows.
+  returns its result. The entry takes no caller of its own, and `run_write`
+  runs exactly one library operation, so a product can compose file
+  registration or completion with its own rows.
 - **Inside, the permission check comes first.** The first statement of
   every write is the check of [section 8](#8-tenant-and-space-numbers) and
-  the role. Only the abandoned-registration round, which has no caller, and
-  creating a space, whose rule is the product's, start otherwise.
+  the role. Creating a space, whose rule is the product's, starts otherwise.
 - **After-commit work is handed back.** The inside part returns its result
   together with the files to delete. The entry deletes them only after the
   product's commit succeeds, and drops them after a rollback or a failed
@@ -573,17 +573,17 @@ A write's rows and a product's rows commit together or not at all. Between
 the commit and the after-commit work:
 
 - a crash after registering a file leaves a registration nobody can
-  complete, which the abandoned-registration round removes;
+  complete, which the abandoned-registration operation removes;
 - a crash after deleting a task or a file leaves its content, which the
   orphaned-file operation removes;
 - a crash during cleanup leaves its committed pending deletions for the
   [next call](#74-cleanup-operations);
 - a crash after an oversize refusal and before its deletion leaves the
   file with its refused registration, which no longer holds it; the
-  orphaned-file round removes the file, and every later report answers that
+  orphaned-file operation removes the file, and every later report answers that
   the registration was refused.
 
-Both rounds are safe to run again.
+Both operations are safe to run again.
 
 ### 7.4 Cleanup operations
 
@@ -612,19 +612,26 @@ Both rounds are safe to run again.
   one write transaction. An orphan page checks references, queues only old
   unreferenced locations and advances its checkpoint in one transaction.
   Cancellation before commit drops the transaction and rolls it back.
-- **Storage stays outside write transactions.** The operation drains its
-  persisted deletion batch before scanning another page, then acknowledges
-  the whole batch in one write. Cancellation or failure after commit leaves
-  pending locations for the next call; already deleted content is safe to
-  delete again because missing files succeed and locations are never reused.
-  Completed earlier batches stay committed. `removed` counts successful
-  storage deletions in this call; recovery may include a location already
-  absent after an interrupted acknowledgement, so it is not an audit count.
-- **Overlapping calls in one state serialize.** A shared asynchronous mutex
-  covers both cleanups, including their storage calls, so clones of the
-  product's one long-lived `LibraryState` do not delete the same pending
-  location concurrently. Waiting consumes the same 20-second budget. The
-  mutex is not a database lease or coordination between processes.
+- **Storage stays outside write transactions.** Each successful deletion is
+  acknowledged in its own write before another storage await, so the next
+  call resumes after the acknowledged prefix. A cancellation between a
+  storage delete and its acknowledgement can repeat that one location;
+  missing files succeed and locations are never reused. `removed` counts
+  successful storage calls, including a retry of an already absent file.
+- **A refused deletion cannot block later work.** Its location and cause
+  are logged, and its pending row is acknowledged without incrementing
+  `removed`. The file remains available to a later orphan scan once old
+  enough; a refusal during an orphan scan is retried in the next scan.
+  The operator can find persistent refusals in the warning log. Database
+  failures still abort the call and retain unacknowledged work.
+- **Write records describe content changes.** Initialization, reads and
+  checkpoint/queue bookkeeping pass no write record. Removing registrations
+  and acknowledging a successful storage deletion record the matching
+  cleanup operation with no caller.
+- **Calls of the same kind in one state serialize.** Each kind has its own
+  asynchronous mutex, including its storage calls. An orphan scan does not
+  hold back abandoned cleanup. Waiting consumes the same 20-second budget.
+  These mutexes coordinate the product's shared state, not several processes.
 
 ## 8. Tenant and space numbers
 
@@ -810,7 +817,7 @@ both.
 | Report an upload complete | Task, then file | A second report of a completed registration returns the existing result and records no change. The first report to refuse an oversized file commits the refusal; a report that read the size before then finds the refusal under the lock and answers `agent_file.refused`, so one deletion is queued. The task's last activity becomes the later of its current value and the completion. |
 | Delete a file | None | One statement deletes the row only if complete and returns its location |
 | Remove abandoned registrations | Each candidate file | Candidates are locked and rechecked before deletion; pending locations and the scan checkpoint commit together |
-| Remove orphaned files | Cleanup mutex | A record commits before any URL for its location exists, and locations are never reused, so an old unreferenced file cannot gain a reference; the checkpoint and pending deletions commit together |
+| Remove orphaned files | Its cleanup mutex | A record commits before any URL for its location exists, and locations are never reused, so an old unreferenced file cannot gain a reference; the checkpoint and pending deletions commit together |
 | Change, delete or roll back Knowledge directly | Entry; space counter for creation | The replaced version is checked on the locked row before applying anything; the next version comes from that row and the unique name guards creation |
 | Submit a request | Task, when it names one; then space counter | The source cannot disappear; an optional wait is stored under that task lock in the same commit |
 | Revise a request | Request, then target entry when present | The requesting party and pending status are checked under the request lock; replacement fields, current target version and name, revision number and copied writer attribution update together |
@@ -866,15 +873,9 @@ refused; a task-scope refusal happens before a task lock while a competing
 writer finishes after rollback. These scenarios need a product-held transaction that no product
 surface exposes. Repeated completed-upload reports still return no record.
 
-**Cleanup cancellation, overlap and continuation** are library scenarios on
-Postgres for both operations. Interface doubles under `tests/` pause a
-transaction before commit or storage deletion; cancellation rolls back the
-pending batch, and a new state finishes it. An overlapping call waits for
-the active call and removes no item twice. Continuation creates 101 files,
-uses the production 100-file limit and resumes from the saved cursor in a
-new state. Product scenarios start Lorebay, observe its real worker events
-and verify removal of 101 files before another configured interval, leaving
-its existing abandoned-file and orphan-file scenarios unchanged.
+**Cleanup cancellation, overlap and continuation** are named Postgres
+scenarios for both operations, including slow and refused deletions and
+independent progress while the other kind is blocked.
 
 The tests follow the
 [testing rules](../../../playbook/topics/testing.md#black-box) as they stand:
@@ -909,3 +910,6 @@ The tests follow the
   the resource's path.
 - [PostgreSQL: explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html):
   row locks taken by `FOR UPDATE`, wait-for cycles and deadlock detection.
+
+- [Rustix directory cookies](https://docs.rs/rustix/1.1.6/rustix/fs/struct.RawDirEntry.html#method.next_entry_cookie):
+  the local backend resumes bounded directory pages with the next-entry seek cookie.
