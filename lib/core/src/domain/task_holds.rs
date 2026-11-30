@@ -16,13 +16,7 @@ pub async fn claim_task(
 ) -> Result<TaskRead, TaskError> {
     write.begin_operation(Some(caller))?;
     let agent = caller.agent()?.to_owned();
-    let task = check_task(
-        write.state(),
-        write.handle(),
-        caller,
-        target.check(TaskAction::Claim),
-    )
-    .await?;
+    let task = check_task(write.access(), caller, target.check(TaskAction::Claim)).await?;
     let mut task = task;
     match task.state.as_str() {
         "planned" => {
@@ -47,13 +41,7 @@ pub async fn release_task(
 ) -> Result<TaskRead, TaskError> {
     write.begin_operation(Some(caller))?;
     caller.agent()?;
-    let mut task = check_task(
-        write.state(),
-        write.handle(),
-        caller,
-        target.check(TaskAction::Release),
-    )
-    .await?;
+    let mut task = check_task(write.access(), caller, target.check(TaskAction::Release)).await?;
     if task.work_recorded != 0 {
         return Err(TaskError::HasWork);
     }

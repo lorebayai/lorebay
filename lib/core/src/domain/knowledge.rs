@@ -5,6 +5,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
+use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository};
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
@@ -127,7 +128,8 @@ pub async fn read_knowledge_entry(
 ) -> Result<KnowledgeEntry, KnowledgeError> {
     state
         .run_read(async |handle| {
-            let space = check_space(state, handle, caller, space, READ_ROLES).await?;
+            let access = OperationAccess::Read(state, handle);
+            let space = check_space(access, caller, space, READ_ROLES).await?;
             let entry = KnowledgeRepository::builder()
                 .connection(handle.transaction())
                 .build()
@@ -362,7 +364,7 @@ async fn direct_space(
     caller: &Caller,
     space: &str,
 ) -> Result<String, KnowledgeError> {
-    let authorized = check_space(write.state(), write.handle(), caller, space, READ_ROLES).await?;
+    let authorized = check_space(write.access(), caller, space, READ_ROLES).await?;
     caller.person()?;
     if !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin) {
         return Err(super::SpaceAccessError::PermissionRequired.into());

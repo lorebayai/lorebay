@@ -28,10 +28,11 @@ typed-builder.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-lorebay-lib-migration = { workspace = true, features = ["postgres"] }
+lorebay-lib-migration = { workspace = true, features = ["postgres", "sqlite"] }
 sea-orm-migration.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
-lorebay-lib-core = { path = ".", features = ["postgres"] }
+lorebay-lib-core = { path = ".", features = ["postgres", "sqlite"] }
 
 [[test]]
 name = "api"

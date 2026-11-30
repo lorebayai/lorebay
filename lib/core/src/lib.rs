@@ -2,6 +2,7 @@
 
 pub use operation::*;
 pub use storage::*;
+pub use transaction::*;
 
 mod domain;
 #[expect(
@@ -16,5 +17,6 @@ mod entity;
 mod operation;
 mod repository;
 mod storage;
+mod transaction;
 
 pub use domain::*;

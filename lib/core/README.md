@@ -5,7 +5,7 @@ Core operations, authorization rules, and interfaces for shared spaces and their
 ## Usage
 
 Run `moon run lib/core:format lib/core:lint lib/core:build` from the workspace root.
-Run the Postgres scenarios with `moon run lib/core:integration`. They need
+Run the Postgres and SQLite scenarios with `moon run lib/core:integration`. They need
 Postgres on `127.0.0.1:55432`; without it the tests fail and print the
 command that starts it.
 Run `moon run lib/migration:generate-entities` to regenerate the core entities

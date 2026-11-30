@@ -7,6 +7,16 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
+- `LibraryState::run_write_in_transaction` takes a transaction
+  and a closure, returning ordered change records and pending file deletions.
+  Its first operation may act on existing data; later operations may act
+  only inside a space created by the same transaction. Space creation
+  and unscoped cleanup are first-operation-only. The product
+  calls the entry once per transaction, owns commit/rollback and calls
+  `delete_committed_files` after commit. SQLite callers begin immediate and
+  make no nested call that opens its own transaction. `run_write` retains
+  its signature and exactly-one-operation behavior, with no extra statement.
+
 - **Breaking:** `m20261125_000001_create_space_tables` now names its
   multi-column unique indexes. Postgres databases migrated with an earlier
   version must be recreated.

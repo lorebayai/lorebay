@@ -31,6 +31,7 @@ pub async fn remove_abandoned_agent_files(
     write: &mut Write<'_>,
 ) -> Result<u64, AgentFileCleanupError> {
     write.begin_operation(None)?;
+    write.require_first_operation()?;
     let age = i64::try_from(
         write
             .state()

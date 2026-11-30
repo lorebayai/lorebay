@@ -11,22 +11,25 @@ use futures_util::stream::{self, BoxStream};
 use futures_util::{FutureExt, StreamExt};
 use http::HeaderMap;
 use lorebay_lib_core::{
-    AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered, Caller,
-    CallerResolver, CheckpointAdded, CreatedTask, DatabaseTransactions, DownloadRequest,
-    DownloadSpec, FileStorage, LibraryInterfaces, LibrarySettings, LibraryState, Membership,
-    MembershipPage, NewAgentFile, NewSpace, OperationHandle, PageOptions, PersonNames, SpaceRole,
-    SpaceRoles, StoredFile, TaskFilters, TaskTarget, UploadRequest, UploadSpec, WriteOperation,
-    WriteRecord, add_checkpoint, complete_agent_file, create_space, create_task, delete_agent_file,
-    prepare_agent_file_completion, register_agent_file, remove_abandoned_agent_files,
+    AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
+    AgentFileRegistration, Caller, CallerResolver, CheckpointAdded, CreatedTask,
+    DatabaseTransactions, DownloadRequest, DownloadSpec, FileStorage, LibraryInterfaces,
+    LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace,
+    OperationHandle, PageOptions, PersonNames, Space, SpaceError, SpaceReference, SpaceRole,
+    SpaceRoles, StoredFile, TaskFilters, TaskTarget, TaskTitle, UploadRequest, UploadSpec, Write,
+    WriteOperation, WriteRecord, add_checkpoint, complete_agent_file, create_space, create_task,
+    delete_agent_file, prepare_agent_file_completion, register_agent_file,
+    remove_abandoned_agent_files,
 };
 use lorebay_lib_migration::Migrator;
 use lorebay_lib_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
-    IsolationLevel, Statement, TransactionOptions, TransactionTrait,
+    IsolationLevel, SqliteTransactionMode, Statement, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
+use tempfile::tempdir;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
@@ -70,10 +73,14 @@ impl Fixture {
     }
 
     pub async fn read(&self, task: &CreatedTask) -> TaskRead {
+        self.read_in_space(SPACE, task).await
+    }
+
+    pub async fn read_in_space(&self, space: &str, task: &CreatedTask) -> TaskRead {
         read_task(
             &self.state,
             &self.person,
-            SPACE,
+            space,
             &task.key,
             Some(TaskInclude::Scratchpad(page())),
         )
@@ -155,8 +162,48 @@ pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
     closed.unwrap();
 }
 
+pub async fn with_sqlite(run: impl AsyncFnOnce(&Fixture, &Fixture)) {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("library.sqlite");
+    let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", path.display()));
+    options
+        .max_connections(1)
+        .map_sqlx_sqlite_opts(|options| options.foreign_keys(true).busy_timeout(TIMEOUT));
+    let database = Database::connect(options.clone()).await.unwrap();
+    let other = Database::connect(options).await.unwrap();
+    Migrator::up(&database, None).await.unwrap();
+    let result = AssertUnwindSafe(async {
+        run(&fixture(database.clone()), &fixture(other.clone())).await;
+    })
+    .catch_unwind()
+    .await;
+    let closed = database.close().await;
+    let other_closed = other.close().await;
+    if let Err(cause) = result {
+        resume_unwind(cause);
+    }
+    closed.unwrap();
+    other_closed.unwrap();
+}
+
+pub async fn new_space(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    number: i64,
+) -> Result<(Space, SpaceReference), SpaceError> {
+    create_space(
+        write,
+        caller,
+        number,
+        SpaceRole::Owner,
+        NewSpace::new("Team".to_owned(), "Shared work".to_owned()).unwrap(),
+    )
+    .await
+}
+
 #[derive(Default)]
 pub struct Gates {
+    pub begin_started: Option<Arc<Notify>>,
     pub before_begin: Option<Arc<Gate>>,
     pub before_commit: Option<Arc<Gate>>,
     pub report_pid: Option<mpsc::UnboundedSender<i32>>,
@@ -408,7 +455,16 @@ impl DatabaseTransactions for Transactions {
             if let Some(gate) = &self.gates.before_begin {
                 gate.hold().await?;
             }
-            let transaction = self.database.begin().await?;
+            if let Some(started) = &self.gates.begin_started {
+                started.notify_one();
+            }
+            let transaction = self
+                .database
+                .begin_with_options(TransactionOptions {
+                    sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                    ..Default::default()
+                })
+                .await?;
             if let Some(report) = &self.gates.report_pid {
                 let row = transaction
                     .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
@@ -479,6 +535,19 @@ pub async fn register(
         .issue_upload(state)
         .await
         .unwrap()
+}
+
+pub async fn finish_registration(
+    fixture: &Fixture,
+    task: &CreatedTask,
+    registration: AgentFileRegistration,
+) -> AgentFileRegistered {
+    let file = registration.issue_upload(&fixture.state).await.unwrap();
+    fixture.storage.upload(&file, b"result");
+    complete(&fixture.state, &fixture.agent, target(task), &file.key)
+        .await
+        .unwrap();
+    file
 }
 
 pub async fn complete(
@@ -592,6 +661,20 @@ pub async fn wait_until_after(then: i64) {
     })
     .await
     .expect("clock did not advance before the timeout");
+}
+
+pub fn title(value: &str) -> TaskTitle {
+    value.to_owned().try_into().unwrap()
+}
+
+pub async fn backend_pid(transaction: &DatabaseTransaction) -> i32 {
+    transaction
+        .query_one(Query::select().expr(Func::cust(Alias::new("pg_backend_pid"))))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index(0)
+        .unwrap()
 }
 
 async fn connect(database: &str, connections: u32) -> Result<DatabaseConnection> {

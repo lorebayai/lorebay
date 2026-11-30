@@ -5,6 +5,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::entity::space_knowledge;
+use crate::operation::OperationAccess;
 use crate::repository::{
     DeletedKnowledgeRow, KnowledgeRepository, KnowledgeVersionRepository, KnowledgeVersionRow,
 };
@@ -144,7 +145,8 @@ async fn history_space(
     caller: &Caller,
     space: &str,
 ) -> Result<String, KnowledgeError> {
-    let space = check_space(state, handle, caller, space, READ_ROLES).await?;
+    let access = OperationAccess::Read(state, handle);
+    let space = check_space(access, caller, space, READ_ROLES).await?;
     caller.person()?;
     Ok(space.space.id)
 }

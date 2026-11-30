@@ -41,7 +41,7 @@ pub async fn revise_person_request_with_space(
     changes: Option<KnowledgeChanges>,
 ) -> Result<(RevisedPersonRequest, PersonRequestSpace), PersonRequestError> {
     write.begin_operation(Some(caller))?;
-    let space = check_space(write.state(), write.handle(), caller, space, WRITE_ROLES).await?;
+    let space = check_space(write.access(), caller, space, WRITE_ROLES).await?;
     let number = parse_key("RQ", key).ok_or(PersonRequestError::NotFound)?;
     let requests = PersonRequestRepository::builder()
         .connection(write.transaction())

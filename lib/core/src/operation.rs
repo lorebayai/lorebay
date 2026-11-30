@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::result::Result;
 use std::sync::Arc;
@@ -10,7 +10,9 @@ use http::HeaderMap;
 use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 
-use crate::{CallerError, FileStorage, SpaceRole};
+use crate::{
+    CallerError, FileStorage, OperationWriteRecord, PendingFileDeletions, SpaceRole, WriteOutcome,
+};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -119,37 +121,19 @@ impl LibraryState {
         write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
     ) -> Result<T, E> {
         let transaction = self.database.begin_write().await?;
-        let mut context = Write {
-            state: self,
-            transaction: &transaction,
-            progress: WriteProgress::Empty,
-            caller: None,
-            delete: Vec::new(),
-        };
-        let result = write(&mut context).await;
-        let Write {
-            progress,
-            caller,
-            delete,
-            ..
-        } = context;
-        let result = result.and_then(|value| match progress {
-            WriteProgress::Recorded {
-                operation,
-                space_id,
-            } => Ok((
-                value,
-                Some(WriteRecord {
-                    operation,
-                    caller: caller.as_ref(),
-                    space_id,
-                }),
-            )),
-            WriteProgress::Unchanged => Ok((value, None)),
-            _ => Err(anyhow::anyhow!("A write must complete one library operation").into()),
-        });
-        let (value, record) = match result {
-            Ok(result) => result,
+        let result = self
+            .run_write_in_transaction(&transaction, async |context| {
+                let value = write(context).await?;
+                if context.operations != 1 {
+                    return Err(
+                        anyhow::anyhow!("A write must run exactly one library operation").into(),
+                    );
+                }
+                Ok(value)
+            })
+            .await;
+        let outcome = match result {
+            Ok(outcome) => outcome,
             Err(error) => {
                 if let Err(cause) = self.database.abandon_write(transaction).await {
                     tracing::error!(%cause, "could not abandon write");
@@ -157,13 +141,49 @@ impl LibraryState {
                 return Err(error);
             }
         };
+        let record = outcome.records.first().map(OperationWriteRecord::as_record);
         self.database.commit_write(transaction, record).await?;
-        for location in delete {
+        self.delete_committed_files(outcome.pending_deletions).await;
+        Ok(outcome.value)
+    }
+
+    /// The product owns commit/rollback and must roll back on error.
+    /// Call once per transaction; later operations may target only spaces created by this call.
+    pub async fn run_write_in_transaction<T, E: From<anyhow::Error>>(
+        &self,
+        transaction: &DatabaseTransaction,
+        write: impl AsyncFnOnce(&mut Write<'_>) -> Result<T, E>,
+    ) -> Result<WriteOutcome<T>, E> {
+        let mut context = Write {
+            state: self,
+            transaction,
+            operations: 0,
+            created_spaces: HashSet::new(),
+            progress: WriteProgress::Empty,
+            caller: None,
+            records: Vec::new(),
+            delete: Vec::new(),
+        };
+        let value = write(&mut context).await?;
+        if !matches!(context.progress, WriteProgress::Completed) {
+            return Err(anyhow::anyhow!("A write must complete every library operation").into());
+        }
+        Ok(WriteOutcome {
+            value,
+            records: context.records,
+            pending_deletions: PendingFileDeletions {
+                locations: context.delete,
+            },
+        })
+    }
+
+    /// Call only after commit; dropping pending deletions leaves files for orphan cleanup.
+    pub async fn delete_committed_files(&self, pending: PendingFileDeletions) {
+        for location in pending.locations {
             if let Err(cause) = self.storage.delete(&location).await {
                 tracing::warn!(%cause, %location, "could not delete stored file");
             }
         }
-        Ok(value)
     }
 
     pub(crate) async fn run_read<T, E: From<anyhow::Error>>(
@@ -207,6 +227,39 @@ pub struct LibraryInterfaces {
     pub names: Arc<dyn PersonNames>,
     pub roles: Arc<dyn SpaceRoles>,
     pub storage: Arc<dyn FileStorage>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum OperationAccess<'a> {
+    Read(&'a LibraryState, OperationHandle<'a>),
+    Write(&'a Write<'a>),
+}
+
+impl<'a> OperationAccess<'a> {
+    pub(crate) fn state(self) -> &'a LibraryState {
+        match self {
+            Self::Read(state, _) => state,
+            Self::Write(write) => write.state(),
+        }
+    }
+
+    pub(crate) fn handle(self) -> OperationHandle<'a> {
+        match self {
+            Self::Read(_, handle) => handle,
+            Self::Write(write) => write.handle(),
+        }
+    }
+
+    pub(crate) fn is_later_write(self) -> bool {
+        matches!(self, Self::Write(write) if write.operations > 1)
+    }
+
+    pub(crate) fn check_space(self, space_id: &str) -> InterfaceResult<()> {
+        if let Self::Write(write) = self {
+            write.check_space(space_id)?;
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -272,7 +325,10 @@ pub struct MembershipPage<'a> {
 pub struct Write<'a> {
     state: &'a LibraryState,
     transaction: &'a DatabaseTransaction,
+    operations: usize,
+    created_spaces: HashSet<String>,
     progress: WriteProgress,
+    records: Vec<OperationWriteRecord>,
     caller: Option<Caller>,
     pub(crate) delete: Vec<String>,
 }
@@ -283,20 +339,36 @@ impl Write<'_> {
     }
 
     pub(crate) fn begin_operation(&mut self, caller: Option<&Caller>) -> InterfaceResult<()> {
-        anyhow::ensure!(
-            matches!(self.progress, WriteProgress::Empty),
-            "A write can run only one library operation"
-        );
+        let can_begin = !matches!(self.progress, WriteProgress::Pending);
         self.progress = WriteProgress::Pending;
+        anyhow::ensure!(can_begin, "A write cannot start another library operation");
+        self.operations += 1;
         self.caller = caller.cloned();
         Ok(())
     }
 
     pub(crate) fn record(&mut self, operation: WriteOperation, space_id: Option<String>) {
-        self.progress = WriteProgress::Recorded {
+        if let (WriteOperation::CreateSpace, Some(id)) = (operation, space_id.as_ref()) {
+            self.created_spaces.insert(id.clone());
+        }
+        self.records.push(OperationWriteRecord {
             operation,
+            caller: self.caller.take(),
             space_id,
-        };
+        });
+        self.progress = WriteProgress::Completed;
+    }
+
+    pub(crate) fn access(&self) -> OperationAccess<'_> {
+        OperationAccess::Write(self)
+    }
+
+    pub(crate) fn require_first_operation(&self) -> InterfaceResult<()> {
+        anyhow::ensure!(
+            self.operations == 1,
+            "This operation must be the first library operation in the transaction"
+        );
+        Ok(())
     }
 
     pub(crate) fn handle(&self) -> OperationHandle<'_> {
@@ -304,11 +376,19 @@ impl Write<'_> {
     }
 
     pub(crate) fn finish_without_record(&mut self) {
-        self.progress = WriteProgress::Unchanged;
+        self.progress = WriteProgress::Completed;
     }
 
     pub(crate) fn state(&self) -> &LibraryState {
         self.state
+    }
+
+    fn check_space(&self, space_id: &str) -> InterfaceResult<()> {
+        anyhow::ensure!(
+            self.operations <= 1 || self.created_spaces.contains(space_id),
+            "A later library operation must target a space created by this transaction"
+        );
+        Ok(())
     }
 }
 
@@ -348,11 +428,7 @@ pub struct WriteRecord<'a> {
 }
 
 enum WriteProgress {
+    Completed,
     Empty,
     Pending,
-    Recorded {
-        operation: WriteOperation,
-        space_id: Option<String>,
-    },
-    Unchanged,
 }

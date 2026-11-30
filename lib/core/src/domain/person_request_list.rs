@@ -5,6 +5,7 @@ use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::operation::OperationAccess;
 use crate::repository::{
     KnowledgeRepository, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
     PersonRequestRow,
@@ -72,7 +73,8 @@ pub async fn list_person_requests(
         .transpose()?;
     state
         .run_read(async |handle| {
-            let space = check_space(state, handle, caller, space, READ_ROLES).await?;
+            let access = OperationAccess::Read(state, handle);
+            let space = check_space(access, caller, space, READ_ROLES).await?;
             let mut rows = PersonRequestRepository::builder()
                 .connection(handle.transaction())
                 .build()

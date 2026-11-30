@@ -422,8 +422,11 @@ the network or disk work behind it.
 
 ### 7.1 Run one write
 
-Every library write runs through one entry on the library state, and both
-the MCP layer and a product's entry point call operations through it:
+The library state has two write entries. `run_write` opens a transaction
+through the database interface, runs one operation through
+`run_write_in_transaction`, commits with its
+record and deletes freed files. The MCP layer and existing product entry
+points use it:
 
 ```mermaid
 sequenceDiagram
@@ -446,7 +449,7 @@ sequenceDiagram
 
 - **Every write operation has one shape.** It takes the write the entry
   hands it, names its own caller and space for the write record, and
-  returns its result. The entry takes no caller of its own, and one write
+  returns its result. The entry takes no caller of its own. `run_write`
   runs exactly one library operation, so a product can compose any of them, file
   registration, completion and the abandoned-registration round included,
   with its own rows.
@@ -476,8 +479,52 @@ sequenceDiagram
   | Remove abandoned registrations | | Delete the rows neither completed nor refused | Delete their files |
   | Remove orphaned files | List the files, read which have records | | Delete the files without records |
 
-- **A product may compose its own write** through the same entry, adding
-  its rows inside, as it does when it creates a space with its owner's
+- **A product hands a transaction to the entry exactly once.**
+  `run_write_in_transaction(transaction, write)` runs one or more operations
+  in its closure. The first operation may act on existing data. Every later
+  operation may act only in a space that this transaction created through a
+  library operation. Creating a space and an operation with no space, such
+  as abandoned-registration cleanup, must be the first operation.
+- **Resolution enforces the boundary before any lock.** The write keeps the
+  IDs of the spaces its create operations inserted. The existing plain reads
+  that resolve a space or a task check that set before asking the product for
+  a role or locking a row. A later operation outside it returns an internal
+  error; a not-found answer from resolution keeps precedence. The set lookup
+  adds no statement. `run_write` still permits exactly one operation and
+  adds no statement of its own.
+- **The product owns the whole transaction.** The handed entry neither
+  opens, commits nor rolls back it. On any operation error the product rolls
+  back. A product uses `Write::transaction()` for its own rows. An error
+  caught inside the closure still leaves the write incomplete
+  and cannot produce a successful outcome. Product locks come before the
+  first library operation. Afterwards, product rows it writes must be rows
+  it created or rows no library writer locks.
+- **One entry call is a caller precondition.** A second call with the same
+  transaction starts a new in-memory boundary, so the library cannot enforce
+  the rule across calls. If misuse creates a cycle on Postgres, deadlock
+  detection aborts one transaction with `40P01`; the product rolls it back.
+  No transaction-local database setting or additional statement enforces
+  this precondition.
+- **A handed SQLite transaction starts in immediate mode.** The product
+  opens it with `begin_with_options` and `SqliteTransactionMode::Immediate`,
+  taking the writer lock before any read. Inside the closure it calls only
+  library operations accepting the `Write`: no `run_write`, `run_read` or other call
+  that opens its own transaction. Such a call waits for the held connection
+  in a one-connection pool. A deferred transaction can instead fail with
+  `SQLITE_BUSY` or `SQLITE_BUSY_SNAPSHOT` when it upgrades its read snapshot.
+- **The outcome separates database work from file deletion.** `WriteOutcome`
+  holds the closure's value, an ordered `OperationWriteRecord` for each
+  operation that records a change, and `PendingFileDeletions`. Each record
+  owns its caller and space; `as_record` borrows it in the existing commit
+  record format. A repeated completed-upload report contributes no record.
+  The product handles all records with its own rows at commit, and only
+  after a successful commit calls `delete_committed_files`. A rollback, a
+  failed commit or dropping the pending deletions removes no content. A
+  missed deletion or storage failure leaves content for orphan cleanup.
+  Upload URLs and completion outcomes are likewise resolved only after
+  commit ([section 9](#9-files)).
+- **A product may compose its own rows with one operation** through
+  `run_write`, as it does when it creates a space with its owner's
   membership ([section 8](#8-tenant-and-space-numbers)).
 - **A product's writes that write no library table** run in transactions
   it opens itself. Lorebay's sign-in, agent sign-in and membership
@@ -676,9 +723,14 @@ each row it reads and then writes, in the read. Code that runs on both does
 both.
 
 - **Locks are taken in one order:** a product's locks, through the roles
-  interface, then a task, a request, a knowledge entry, a space, and a
-  file. No write locks an earlier kind after a later one, so two writes
-  never wait on each other in a cycle.
+  interface, then a task, a request, a knowledge entry, a space, and a file.
+  No operation locks an earlier kind after a later one.
+- **Only the first operation can contend on existing data.** A handed
+  transaction follows [section 7.1](#71-run-one-write): its later operations
+  touch only data inside a space it created. Other transactions
+  cannot see or lock that data, so a later operation cannot close a wait-for
+  cycle. Holding the first operation's locks until the product commits can
+  delay another writer without reversing this order.
 - **A counter is taken in one statement** that adds one to the space's
   counter and returns the value, so concurrent takers queue on the space
   row and none reuses a number.
@@ -738,8 +790,9 @@ The Knowledge and request writes follow the same rules.
 
 ## 15. Tests on Postgres
 
-What only Postgres can show, such as two writers racing, and what no
-Lorebay entry point can reach (a write the product abandons, another
+The library's direct scenarios run on Postgres, with one SQLite exception
+for the handed-transaction precondition. What only Postgres can show, such
+as two writers racing, and what no Lorebay entry point can reach (a write the product abandons, another
 tenant's space, a space number that is not positive) is tested against
 Postgres through the public API of `lorebay-lib-core`, with test
 implementations of the interfaces the tested operations call.
@@ -749,6 +802,17 @@ agents claim the same `planned` task at once; exactly one wins, and the other
 gets `task.held` naming the winner. Other task lifecycle scenarios drive the
 product through HTTP and MCP.
 
+**Product-owned transactions** have named library scenarios: rolling back
+two successful operations leaves neither; rolling back after a failed second
+operation leaves neither; each changed operation returns its own record;
+freed file content survives until post-commit deletion and survives a
+rollback; omitted deletion is recovered by orphan cleanup; and two handed
+transactions race in their first operations in one existing space and
+finish with distinct numbers. A later operation on an existing space is
+refused; a task-scope refusal happens before a task lock while a competing
+writer finishes after rollback. These scenarios need a product-held transaction that no product
+surface exposes. Repeated completed-upload reports still return no record.
+
 The tests follow the
 [testing rules](../../../playbook/topics/testing.md#black-box) as they stand:
 
@@ -756,14 +820,21 @@ The tests follow the
   and port that the test helper names in code. It is not Postgres's default
   port, so a developer's own Postgres does not answer the tests. No test
   reads an environment variable.
-- **Each test creates its own database** and drops it, so tests stand alone
-  and run in parallel.
+- **Each Postgres test creates its own database** and drops it, so tests
+  stand alone and run in parallel.
 - **No Postgres fails the tests.** The helper fails with a message that
   says how to start one; no test is skipped.
 - **Pull request CI** starts Postgres as a service container of the
   workflow, its image pinned by full version, and the root
   `CONTRIBUTING.md` names the same image for developers.
-- **The test build alone turns on `postgres`**, through a dev-dependency.
+- **One SQLite scenario checks a product-owned immediate transaction.**
+  Two connections use one temporary SQLite file. The handed transaction
+  creates a space and a task in it and returns both records in order. A
+  `run_write` on the other connection waits at its immediate begin, then
+  creates a task in an existing space after the product commits. Both
+  commits are read back. Its fixtures and doubles live only in `tests/`.
+- **The test build turns on `postgres` and `sqlite`**, through
+  dev-dependencies; production consumers still choose their driver.
 
 ## 16. References
 
@@ -774,5 +845,4 @@ The tests follow the
   Protected Resource Metadata, including the well-known path derived from
   the resource's path.
 - [PostgreSQL: explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html):
-  row locks taken by `FOR UPDATE` and how read committed transactions wait
-  on them.
+  row locks taken by `FOR UPDATE`, wait-for cycles and deadlock detection.

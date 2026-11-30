@@ -5,6 +5,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 
 use crate::entity::{space, space_person_request as person_request};
+use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepository};
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
@@ -99,7 +100,8 @@ pub async fn read_person_request_with_space(
 ) -> Result<(PersonRequest, PersonRequestSpace), PersonRequestError> {
     state
         .run_read(async |handle| {
-            let space = check_space(state, handle, caller, space, READ_ROLES).await?;
+            let access = OperationAccess::Read(state, handle);
+            let space = check_space(access, caller, space, READ_ROLES).await?;
             let number = parse_key("RQ", key).ok_or(PersonRequestError::NotFound)?;
             let request = person_request_result(state, handle, &space.space.id, number).await?;
             Ok((request, space.space.into()))
@@ -205,16 +207,14 @@ async fn submission_space(
 ) -> Result<(String, Option<(String, String)>), PersonRequestError> {
     match source {
         PersonRequestSource::Space(key) => {
-            let space =
-                check_space(write.state(), write.handle(), caller, key, WRITE_ROLES).await?;
+            let space = check_space(write.access(), caller, key, WRITE_ROLES).await?;
             caller.person()?;
             Ok((space.space.id, None))
         }
         PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
             caller.agent()?;
             let task = check_task(
-                write.state(),
-                write.handle(),
+                write.access(),
                 caller,
                 target.check(TaskAction::SubmitPersonRequest),
             )

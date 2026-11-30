@@ -4,6 +4,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::space::Model;
+use crate::operation::OperationAccess;
 use crate::repository::SpaceRepository;
 use crate::{Caller, LibraryState, OperationHandle};
 
@@ -137,14 +138,15 @@ pub(super) async fn tenant_space(
 }
 
 pub(super) async fn check_space(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
+    access: OperationAccess<'_>,
     caller: &Caller,
     key: &str,
     allowed_roles: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
+    let handle = access.handle();
     let space = tenant_space(handle.transaction(), caller, key).await?;
-    let role = role_in_space(state, handle, caller, &space.id)
+    access.check_space(&space.id)?;
+    let role = role_in_space(access.state(), handle, caller, &space.id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {
