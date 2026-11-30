@@ -2,7 +2,7 @@
 
 - **Status:** Proposed
 - **Level:** Contract
-- **Parent:** [System architecture](../architecture/system.md)
+- **Parent:** [Lorebay](../product/lorebay.md)
 - **Related:** [Web API](web-api.md), [Access control](access-control.md),
   [Identity](../architecture/identity.md),
   [Keys and references](../../lib/docs/contracts/keys-and-references.md)
@@ -23,7 +23,7 @@ A person in a terminal reads a space's content and performs the operations
 that need a person, through the same Web API as the pages. Where a library
 contract says a person does something, Lorebay offers it in the CLI, subject
 to the scope below, and on the web pages once they are built
-([Lorebay](../product/lorebay.md#3-what-a-deployment-carries)).
+([lorebayd](../product/lorebayd.md#3-what-a-deployment-carries)).
 
 ## 2. Scope
 

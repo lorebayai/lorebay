@@ -2,13 +2,13 @@
 
 - **Status:** Proposed
 - **Level:** System
-- **Parent:** [Lorebay](../product/lorebay.md)
+- **Parent:** [lorebayd](../product/lorebayd.md)
 - **Related:** [Storage](storage.md), [Identity](identity.md),
   [Web API](../contracts/web-api.md),
   [Entry points](../../lib/docs/architecture/entry-points.md)
 
-> Lorebay is one `lorebayd` process, holding the library and Lorebay's own
-> entry points, identity and jobs.
+> A `lorebayd` deployment is one process, holding the library and Lorebay's
+> own entry points, identity and jobs.
 
 ## 1. Purpose
 

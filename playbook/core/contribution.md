@@ -5,21 +5,23 @@ reviews, landing, cleanup and releases. Applies to every change in the repo.
 
 ## Issues
 
-- Work is tracked in GitHub Issues on `lorebayai/lorebay` and planned in the
-  organization's [Lorebay project](https://github.com/orgs/lorebayai/projects/2),
-  number 2. The organization's other projects, such as Genesis, plan other
-  repositories; a Lorebay issue never goes into them.
-- Add each new issue to the Lorebay project:
+- Each issue lives in the repository whose code it changes and is planned only in
+  the organization's [project 1](https://github.com/orgs/lorebayai/projects/1), with
+  the issues of every repository that builds on the library.
+- Add each new issue to project 1, then set its repository's release milestone,
+  `v0`, `v1` or `v2`, and the project's single-select field "Step", such as `M9.1`;
+  the project's "M9" view lists the current steps' issues:
 
   ```bash
-  gh project item-add 2 --owner lorebayai --url <issue-url>
+  gh project item-add 1 --owner lorebayai --url <issue-url>
+  gh issue edit <issue-url> --milestone v0
+  gh project item-edit 1 --owner lorebayai --url <issue-url> --field Step --value M9.1
   ```
 
 - Each issue has a type: bug, feature or task. Split large work into
   sub-issues, and record ordering with blocked-by relationships.
 - Before starting an issue, read its asks, acceptance criteria and
-  dependencies, assign it, and set its status in the Lorebay project to
-  In Progress.
+  dependencies, assign it, and set its status in project 1 to In Progress.
 
 ## Worktrees
 
@@ -72,15 +74,13 @@ reviews, landing, cleanup and releases. Applies to every change in the repo.
 - On a failure, read and classify it before rerunning. Rerun unchanged code
   at most once, and only the failed job; any further run needs a fix or new
   evidence. A passing rerun does not erase the failure.
-- Secrets stay out of logs, comments and commands, including while
-  debugging CI.
+- Secrets stay out of logs, comments and commands, including while debugging CI.
 
 ## Reviews
 
 - Codex reviews a PR when it is opened ready for review. A 👍 reaction with
   no new comments on the latest commit is its clean pass.
-- Watch CI, Codex and human reviews until the PR lands, or the user parks
-  it.
+- Watch CI, Codex and human reviews until the PR lands, or the user parks it.
 - Before each follow-up push, read every new comment and the latest CI run,
   and fold the fixes you accept into that push.
 - Verify a reviewer's claim before acting on it. Every comment ends in a

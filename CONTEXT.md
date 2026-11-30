@@ -9,11 +9,13 @@ Terms are written in lowercase in running text.
 
 ## Product
 
-**Lorebay**: The product, and one deployment of it: a single `lorebayd`
-process with its data, its web pages, its Web API and its MCP server. One
-deployment is one tenant.
+**Lorebay**: The product: the library and the Web API, MCP server,
+`lorebay` CLI and skill built on it. Every server that builds the library
+in serves it.
 
-**`lorebayd`**: The Lorebay server process.
+**`lorebayd`**: The self-hosted Lorebay server, and one deployment of it: a
+single process with its data, its web pages, its Web API and its MCP server.
+One deployment is one tenant.
 
 **Users file**: The file of usernames and password hashes that `lorebayd`
 reads at startup. It defines who can sign in.
