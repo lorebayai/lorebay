@@ -557,8 +557,6 @@ is called outside it, never another connection:
   whose database has one connection, as Lorebay's has, an implementation
   that took another while a transaction is open would wait until it timed
   out.
-- **Names are looked up in batches:** one call for the people of a page,
-  never one per row.
 
 ### 7.3 Crashes
 

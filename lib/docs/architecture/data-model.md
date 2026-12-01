@@ -327,9 +327,7 @@ the library reads it through the
 
 A tenant's person record supplied by its product.
 
-Products may join `space_person` read-only on `id`, `tenant_id`, `username`
-and `removed_at`; these columns are part of the contract, and changing them
-is breaking.
+Products may join this table read-only; see [Data](library.md#12-data).
 
 | Column | Type | Constraints | Meaning |
 | --- | --- | --- | --- |
