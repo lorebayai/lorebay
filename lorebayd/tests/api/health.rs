@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
-use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Query, Table};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Order, Query, Table};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -241,7 +241,7 @@ async fn startup_refuses_earlier_data_directory_without_changing_database() {
         &[("seaql_migrations", "m20261116_000001_create_tables")],
     )
     .await;
-    assert_refused_directory_unchanged(directory.path()).await;
+    assert_refused_directory_unchanged(directory.path(), None).await;
 }
 
 #[tokio::test]
@@ -253,29 +253,33 @@ async fn startup_refuses_v01_data_directory_without_changing_database() {
     for recorded in [&histories[..], &histories[..1], &histories[1..]] {
         let directory = TempDir::new().unwrap();
         write_migration_histories(directory.path(), recorded).await;
-        assert_refused_directory_unchanged(directory.path()).await;
+        assert_refused_directory_unchanged(directory.path(), None).await;
     }
 }
 
 #[tokio::test]
 async fn startup_refuses_data_directory_from_earlier_release() {
-    let directory = Server::configured(|config| config.database_url = None)
-        .await
-        .stop()
-        .await;
-    let data = directory.path().join("data");
-    let path = data.join("lorebay.sqlite3");
-    let database = connect_without_foreign_keys(&path).await;
-    database
-        .execute(
-            &Table::rename()
-                .table(Alias::new("space_agent_file"), Alias::new("space_artifact"))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
-    assert_refused_directory_unchanged(directory.path()).await;
+    for (table, earlier) in [
+        ("space_tenant", "earlier_space_tenant"),
+        ("space_agent_file", "space_artifact"),
+    ] {
+        let directory = Server::start().await.stop().await;
+        let database = directory.open_database().await;
+        database
+            .execute(
+                &Table::rename()
+                    .table(Alias::new(table), Alias::new(earlier))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        let tables = table_names(&database).await;
+        database.close().await.unwrap();
+        assert_refused_directory_unchanged(directory.path(), directory.database_url()).await;
+        let database = directory.open_database().await;
+        assert_eq!(table_names(&database).await, tables);
+        database.close().await.unwrap();
+    }
 }
 
 async fn assert_migration_conflict_unchanged(table: &str) {
@@ -352,7 +356,8 @@ async fn table_names(database: &DatabaseConnection) -> Vec<String> {
             Query::select()
                 .column(Alias::new(column))
                 .from(source)
-                .and_where(Expr::col(Alias::new(filter)).eq(value)),
+                .and_where(Expr::col(Alias::new(filter)).eq(value))
+                .order_by(Alias::new(column), Order::Asc),
         )
         .await
         .unwrap()
@@ -452,10 +457,10 @@ async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)])
     database.close().await.unwrap();
 }
 
-async fn assert_refused_directory_unchanged(directory: &Path) {
+async fn assert_refused_directory_unchanged(directory: &Path, database_url: Option<String>) {
     let data = directory.join("data");
     let before = directory_contents(&data);
-    let config = executable_config(directory, &data, None).await;
+    let config = executable_config(directory, &data, database_url).await;
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))

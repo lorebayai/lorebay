@@ -301,17 +301,11 @@ computer; see [Identity](identity.md#5-sign-in).
   for every space.
 - **`space_number` is set when the row is inserted** and never changes,
   because a space's number never does. Creating a space sets it to the
-  number Lorebay gives the space; adding a space member sets it to the number
+  number the library returns; adding a space member sets it to the number
   the library returns when it resolves the space key. No foreign key ties
   it to `space.number`: both insert paths take the number from the library.
-- **Lorebay numbers its spaces by the highest number plus one,** read
-  through the library inside the write that creates the space; see
+- **The library allocates each space's number from its tenant's counter.** See
   [Library architecture](../../lib/docs/architecture/library.md#8-tenant-and-space-numbers).
-  Lorebay's write transaction holds SQLite's immediate write lock or a
-  Postgres advisory lock for global numbering, so two creations cannot take
-  one number. Highest-plus-one would reuse the number
-  of a deleted space; no space can be deleted, so a counter, which would
-  need a ninth table of Lorebay's, buys nothing.
 - **`(account_id, space_number)` is unique.** A person has one row per
   space, and its index lists a person's memberships after a given space
   number in increasing space number, so Lorebay answers the

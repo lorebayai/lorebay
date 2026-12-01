@@ -317,16 +317,16 @@ database type is the transaction the operation handle carries.
   ([section 13](#13-concurrent-writers)), so the product's locks always come
   first.
 - **Memberships come in space-number order.** The library gives every space
-  its number within its tenant ([section 8](#8-tenant-and-space-numbers)) and a number never
-  changes, so the product can keep it with each membership and answer in
-  that order. Listing one page of spaces takes two steps: the library asks
-  for one more membership than the page size, after the cursor's number,
-  then loads those spaces in one statement and drops any that is missing or
-  belongs to another tenant. One more membership than the page tells whether
-  another page follows; the next cursor is the number of the last membership
-  on the page. A page therefore reads at most one page of memberships and
-  one page of spaces, however many spaces the person is in. A dropped
-  membership makes a page short, never wrong.
+  its number within its tenant ([section 8](#8-tenant-and-space-numbers)). A
+  number never changes, so the product can keep it with each membership and
+  answer in that order. Listing one page of spaces takes two steps: the
+  library asks for one more membership than the page size, after the cursor's
+  number, then loads those spaces in one statement and drops any that is
+  missing or belongs to another tenant. One more membership than the page
+  tells whether another page follows; the next cursor is the number of the
+  last membership on the page. A page therefore reads at most one page of
+  memberships and one page of spaces, however many spaces the person is in. A
+  dropped membership makes a page short, never wrong.
 - **Every implementation** answers memberships only inside the tenant, in
   strictly increasing space number, and never more than the limit. It
   answers a role and the memberships from the same record, so a space
@@ -503,12 +503,12 @@ sequenceDiagram
   Unscoped cleanup writes use separate write entries; products do not compose
   them through the handed entry.
 - **Resolution enforces the boundary before any lock.** The write keeps the
-  IDs of the tenants and spaces its create operations inserted. The plain reads
-  that resolve a tenant, space or task check those sets before asking the product for
-  a role or locking a row. A later operation outside it returns an internal
-  error; a not-found answer from resolution keeps precedence. The set lookup
-  adds no statement. `run_write` still permits exactly one operation and
-  adds no statement of its own.
+  IDs of the tenants and spaces its create operations inserted. The plain
+  reads that resolve a tenant, space or task check those sets before asking
+  the product for a role or locking a row. A later operation outside it
+  returns an internal error; a not-found answer from resolution keeps
+  precedence. The set lookup adds no statement. `run_write` still permits
+  exactly one operation and adds no statement of its own.
 - **The product owns the whole transaction.** The handed entry neither
   opens, commits nor rolls back it. On any operation error the product rolls
   back. A product uses `Write::transaction()` for its own rows. An error
@@ -658,7 +658,7 @@ Both operations are safe to run again.
   the product and returns only its spaces.
 - **Each tenant allocates its own space numbers from 1.** One atomic update
   increments the tenant row's counter and returns the number before the
-  increment. `(tenant_id, number)` is unique; no highest-number read remains.
+  increment. `(tenant_id, number)` is unique.
   A rollback rolls back the counter too. Keys such as `SPACE-1` resolve only
   inside the caller's tenant.
 - **Creating a space is a step a product composes.** The product authorizes

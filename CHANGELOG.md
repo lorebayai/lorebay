@@ -13,6 +13,9 @@ skill, tagged `v<version>`. The library's changes are in
 
 ### Changed
 
+- Data directories and Postgres databases written by earlier releases are
+  refused at startup. Start with an empty one; the users file recreates the
+  accounts.
 - Image smokes for x86_64 and aarch64 run by hand in the `Image Smoke`
   workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and

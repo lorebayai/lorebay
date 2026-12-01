@@ -119,6 +119,7 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
     "m20261118_000001_create_product_tables",
 ];
 const EARLIER_FILE_TABLE: &str = "space_artifact";
+const TENANT_TABLE: &str = "space_tenant";
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const POSTGRES_MAX_CONNECTIONS: u32 = 5;
@@ -258,9 +259,8 @@ async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Re
                 )
                 .await
                 .context("could not acquire database_url startup lock")?;
-        } else {
-            reject_earlier_data_directory(&transaction, directory).await?;
         }
+        reject_earlier_data_directory(&transaction, directory).await?;
         ProductMigrator::up_in_transaction(&transaction)
             .await
             .with_context(|| {
@@ -292,6 +292,7 @@ async fn reject_earlier_data_directory(
     transaction: &DatabaseTransaction,
     directory: &Path,
 ) -> Result<()> {
+    let manager = SchemaManager::new(transaction);
     if has_earlier_schema_migration(
         transaction,
         LibraryMigrator::migration_table_name(),
@@ -304,9 +305,11 @@ async fn reject_earlier_data_directory(
             EARLIER_PRODUCT_MIGRATIONS,
         )
         .await?
-        || SchemaManager::new(transaction)
-            .has_table(EARLIER_FILE_TABLE)
+        || manager.has_table(EARLIER_FILE_TABLE).await?
+        || (manager
+            .has_table(LibraryMigrator::migration_table_name().to_string())
             .await?
+            && !manager.has_table(TENANT_TABLE).await?)
     {
         anyhow::bail!(
             "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",

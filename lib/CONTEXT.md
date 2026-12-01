@@ -7,8 +7,8 @@ other terms are written in lowercase in running text.
 ## Library
 
 **Library**: The features every product shares: tenants, spaces, tasks,
-checkpoints, files, Knowledge, requests and the MCP tools, built into a product's
-process as the `lorebay-lib-*` crates.
+checkpoints, files, Knowledge, requests and the MCP tools, built into a
+product's process as the `lorebay-lib-*` crates.
 
 **Product**: A program built on the library. It holds people, how they sign
 in, who belongs to which space, its own entry points and its deployment.

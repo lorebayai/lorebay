@@ -42,10 +42,10 @@ It does not cover:
 
 - **No external dependencies by default.** `lorebayd` starts with a data
   directory that holds the SQLite file and the file content.
-- **A data directory from `v0.1.3` or later is upgraded in place at
-  startup**, by the migrations it lacks. One from before `v0.1.3` is
-  refused: delete it and start with an empty one; the users file recreates
-  the accounts.
+- **A data directory or Postgres database written by an earlier release is
+  refused at startup.** Replace it with an empty one; the users file
+  recreates the accounts. There is no in-place upgrade until the fixed
+  daily-use deployment exists.
 - **`database_url` chooses Postgres; leaving it unset chooses SQLite.** Set
   `LOREBAYD__DATABASE_URL` or the JSON key to a `postgres://` or
   `postgresql://` connection URL. SQLite uses `lorebay.sqlite3` in the data

@@ -22,15 +22,13 @@ the rules they keep, and the SQL that creates them.
 
 ## 2. Scope
 
-This doc covers the library's twelve tables: `space_tenant`, `space_tenant_slug`,
-`space`, `space_task`,
-`space_task_result`,
+This doc covers the library's twelve tables: `space_tenant`,
+`space_tenant_slug`, `space`, `space_task`, `space_task_result`,
 `space_checkpoint`, `space_agent_file`, `space_knowledge`,
 `space_knowledge_version`, `space_person_request`, `space_cleanup` and
-`space_cleanup_file`. Behavior observable through
-the public API is in the contract docs, and how the library's migrations
-sit beside a product's is in
-[Library architecture](library.md#12-data).
+`space_cleanup_file`. Behavior observable through the public API is in the
+contract docs. [Library architecture](library.md#12-data) describes how the
+library's migrations sit beside a product's.
 
 It does not cover:
 

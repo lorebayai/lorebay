@@ -9,10 +9,10 @@ pub enum TenantInputError {
     #[error("Must not be empty.")]
     EmptyName,
     #[error(
-        "Use 1 to 63 lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
+        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
     )]
     InvalidSlug,
-    #[error("Must be at most 256 UTF-8 bytes.")]
+    #[error("Must be at most {TENANT_NAME_MAX_BYTES} UTF-8 bytes.")]
     NameTooLong,
 }
 
