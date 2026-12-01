@@ -35,14 +35,11 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 - **Breaking:** The initial migration adds `space_cleanup` and
   `space_cleanup_file`; recreate databases that applied its earlier schema.
   `WriteOperation::RemoveOrphanedFiles` labels orphan cleanup writes.
-
-- `lorebay-lib-migration::MIGRATION_LOCK` exposes the shared Postgres
-  advisory key for product startup and entity generation.
-
 - **Breaking:** `m20261125_000001_create_space_tables` now names its
   multi-column unique indexes. Postgres databases migrated with an earlier
   version must be recreated.
-
+- `lorebay-lib-migration::MIGRATION_LOCK` exposes the shared Postgres
+  advisory key for product startup and entity generation.
 - `Migrator::up_in_transaction` applies the library's pending schema and
   history inside a product-owned startup transaction without committing it.
   Products compose their migrations afterward and commit or roll back both

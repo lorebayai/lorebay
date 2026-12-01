@@ -51,9 +51,24 @@ and interruption. Before a set of real sessions, reset each harness home
 with the checkout's plugin while keeping its authorization and model sign-in.
 After a server wipe, the external authorizer restores all ended sign-ins.
 
-Automation exits 1 on failure or 2 pending the person's verdict. Follow
-[completing acceptance](acceptance.md) to inspect transcripts, apply the retry
-rules and record the person's answers.
+Every expectation prints pass or fail. Sessions compare tools with the server's
+paginated catalog and record the installed skill path and SHA-256. A successful
+read or Claude Skill invocation proves loading; installation alone does not.
+Claude's init and Codex's read-only app-server inventory list tools without model
+turns; transcripts are private and sanitized.
+Failed automation retries once with fresh state and the same turns, keeping both
+attempts; success says `pass on rerun`. Interruption stops without retrying;
+timeout keeps partial events and retries once. Automation exits 1 on failure or
+2 pending the person's verdict. Read each `transcript.json`, answer every
+`verdict.json` question with JSON `true` or `false`, then run:
+
+```bash
+python3 -B tests/skill/verdict.py /path/to/evidence/run-directory
+```
+
+The verdict exits 0 only when automation and all answers pass, keeping `pass on rerun`.
+Questions cover plan order, actual Knowledge use and delegation,
+intent and complete results. Newcomer installation from `skill/README.md` stays by hand.
 
 ## Configuration
 

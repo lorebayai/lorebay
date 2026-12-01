@@ -219,15 +219,21 @@ async fn read_address(
     lines: &mut Lines<BufReader<ChildStderr>>,
     events: &mpsc::UnboundedSender<WorkerEvent>,
 ) -> Result<SocketAddr> {
+    let mut startup_logs = Vec::new();
     while let Some(line) = lines.next_line().await? {
-        record_worker_event(&line, events);
+        if !record_worker_event(&line, events) {
+            startup_logs.push(line.clone());
+        }
         if let Ok(entry) = serde_json::from_str::<Value>(&line)
             && let Some(address) = entry["fields"]["listen_address"].as_str()
         {
             return Ok(address.parse()?);
         }
     }
-    anyhow::bail!("Server stopped before logging listen_address")
+    anyhow::bail!(
+        "Server stopped before logging listen_address:\n{}",
+        startup_logs.join("\n")
+    )
 }
 
 async fn stop(child: &mut Child) -> Result<()> {

@@ -1,16 +1,20 @@
 # lorebayd
 
-The Lorebay server serves the web pages, Web API and MCP. Product identity and
-delivery live here; the embedded library owns space content and MCP tools.
+The Lorebay server: one executable that serves the web pages, the Web API and
+the MCP server. Product identity and delivery live in this crate. The embedded
+library owns space content and serves the MCP tools.
 
 ## Usage
 
-Run moon and Cargo from the repo root; moon builds the web files before Cargo:
+Run moon and Cargo from the repo root. Cargo needs the web files that
+`moon run web:build` builds; the moon tasks run it first. Release usage:
 
 ```bash
 moon run lorebayd:format lorebayd:lint lorebayd:build lorebayd:test \
   lorebayd:integration lorebayd:integration-postgres
 moon run lorebayd/migration:generate-entities
+cargo run -p lorebayd -- hash-password < /path/to/password.txt
+cargo run -p lorebayd -- --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd hash-password < /path/to/password.txt
 lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd readiness --config /path/to/lorebayd.json \
@@ -26,28 +30,19 @@ in and consent. The CLI's client ID is `lorebay-cli`; it accepts loopback
 redirects on any port and takes no agent name.
 
 `readiness` uses both flags and probes HTTP `/readyz` on the configured port
-(loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts
-nothing. `hash-password` reads a password from standard input, removes one final
-line ending and prints an Argon2id PHC hash; it starts no server and accepts no
-password argument. Both flags are optional; `users_file` is required in
-configuration. The users file is a YAML list or JSON array; each hash is the
-command's complete output. Usernames must be unique, nonempty, with no leading
-or trailing whitespace. All hashes in a file must share Argon2 parameters.
-Restart after editing the file. Changing a hash does not end existing sign-ins
-or agent sign-ins; to end them, remove the username, restart, add it back and
-restart.
+(loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts nothing.
 
-```yaml
-- username: alice
-  password_hash: '$argon2id$v=19$m=19456,t=2,p=1$...'
-```
+For `hash-password` and the users-file format, see the
+[deployment guide](../deploy/README.md#usage). Both flags are optional;
+`users_file` is required in configuration.
 
 ## Configuration
 
-Values load from defaults, `--config` JSON, `--dotenv`, then the process.
-Only `LOREBAYD__` variables apply; `__` separates nested keys. Dotenv changes
-no process variables and expands earlier assignments before the configuration
-environment. Relative paths resolve against the working directory.
+Values load from defaults, the `--config` JSON file, the `--dotenv` file and the
+process environment, in that order; later values win. Only `LOREBAYD__` process
+variables are read, and nested keys use `__`. Dotenv does not change the process
+environment; its substitutions use earlier assignments, then the supplied
+configuration environment. Relative paths resolve against the working directory.
 
 | JSON key | Environment variable | Default | Values |
 | --- | --- | --- | --- |

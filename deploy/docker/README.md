@@ -25,7 +25,7 @@ cp deploy/docker/example.env /srv/lorebay.env
 ```
 
 Edit that file using the table below, with users formatted as
-[documented](../../lorebayd/README.md#usage) via `lorebayd hash-password` and an empty
+[documented](../README.md#usage) via `lorebayd hash-password` and an empty
 local data path. Before first start, check ownership, readability and running writers:
 
 ```bash
