@@ -77,7 +77,7 @@ POST /api/v1/spaces/{space}/requests/{key}/approve
   library's error code, such as `task.not_found`, with an HTTP status Lorebay
   chooses in one place; `task.state_invalid`, `task.held`, `task.not_holder`,
   `task.has_work`, `task.result_changed`, `agent_file.not_uploaded`,
-  `agent_file.refused`, `agent_file.too_large`, `space.number_taken`,
+  `agent_file.refused`, `agent_file.too_large`,
   `knowledge.name_taken`, `knowledge.version_changed`, `person_request.decided`,
   `person_request.outdated` and `person_request.revision_changed` answer 409.
 - **Body conversion errors return `request.invalid_body` with HTTP 400.**

@@ -7,6 +7,9 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
+- **Breaking:** Space creation no longer reports a number-conflict error.
+  Unexpected insert failures propagate as database errors; the tenant's atomic
+  counter allocates space numbers.
 - Tenants have names, current and retained slugs, creators and creation times.
   Core exposes creation, renaming, slug availability with suggestions, slug
   resolution and batch reads by ID and slug. The product supplies the tenant ID

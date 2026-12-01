@@ -334,7 +334,7 @@ The tables of sections 5 and 6, after all migrations. A table comes after
 the tables it references: `oauth_client` before `agent_sign_in`, and
 `member` last. The library's `space` exists before Lorebay's
 migrations run; it is in
-[Library data model](../../lib/docs/architecture/data-model.md#7-ddl-on-sqlite).
+[Library data model](../../lib/docs/architecture/data-model.md#8-ddl-on-sqlite).
 
 ```sql
 -- Every connection turns on foreign key checks: PRAGMA foreign_keys = ON;

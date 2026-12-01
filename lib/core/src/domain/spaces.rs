@@ -42,8 +42,6 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Space number is already in use")]
-    NumberTaken,
     #[error(transparent)]
     Tenant(#[from] TenantError),
 }
@@ -56,7 +54,6 @@ impl SpaceError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Input(_) => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
-            Self::NumberTaken => "space.number_taken",
             Self::Tenant(error) => error.code(),
         }
     }
@@ -167,7 +164,7 @@ pub async fn create_space(
     let repository = SpaceRepository::builder()
         .connection(write.transaction())
         .build();
-    let result = repository
+    let space = repository
         .insert(space::ActiveModel {
             id: Set(primary_key()),
             number: Set(number),
@@ -181,18 +178,7 @@ pub async fn create_space(
             created_at: Set(now),
             updated_at: Set(now),
         })
-        .await;
-    let space = match result {
-        Err(error)
-            if matches!(
-                error.sql_err(),
-                Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
-            ) =>
-        {
-            return Err(SpaceError::NumberTaken);
-        }
-        result => result?,
-    };
+        .await?;
     let reference = SpaceReference {
         id: space.id.clone(),
         number,

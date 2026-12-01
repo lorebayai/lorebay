@@ -90,7 +90,7 @@ flowchart TD
 - **Agent practices:** what an agent follows so that the records it writes
   through the tools make sense, with each practice's backstop, in
   [Agent practices](../contracts/agent-practices.md).
-- **Ten tables**, listed in [section 12](#12-data).
+- **Twelve tables**, listed in [section 12](#12-data).
 
 ### 3.2 What a product holds
 
