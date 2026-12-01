@@ -311,6 +311,16 @@ async fn reject_earlier_data_directory(
             .await?
             && !manager.has_table(TENANT_TABLE).await?)
     {
+        if transaction.get_database_backend() == DbBackend::Postgres {
+            let database: String = transaction
+                .query_one(Query::select().expr(Func::cust(Alias::new("current_database"))))
+                .await?
+                .context("Postgres did not return its current database")?
+                .try_get_by_index(0)?;
+            anyhow::bail!(
+                "Postgres database {database} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."
+            );
+        }
         anyhow::bail!(
             "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
             directory.display()
