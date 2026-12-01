@@ -13,7 +13,7 @@ use sea_orm::TransactionTrait;
 use tokio::sync::{Barrier, mpsc};
 
 use helpers::{
-    Gates, Pause, Records, SPACE, agent_file_input, append,
+    Gates, POSTGRES_CONNECTIONS, Pause, Records, SPACE, agent_file_input, append,
     cleanup as remove_abandoned_agent_files, complete as complete_agent_file,
     delete as remove_agent_file, filters, new_task, next_pid, now_millis, page, register,
     spawn_completion, target, wait_until_after, with_postgres,
@@ -99,8 +99,8 @@ async fn create_space_refuses_nonpositive_numbers() {
 async fn create_task_assigns_distinct_keys_when_created_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
-        let barrier = Barrier::new(50);
-        let tasks = join_all((0..50).map(|number| {
+        let barrier = Barrier::new(POSTGRES_CONNECTIONS);
+        let tasks = join_all((0..POSTGRES_CONNECTIONS).map(|number| {
             let barrier = &barrier;
             async move {
                 barrier.wait().await;
@@ -132,8 +132,8 @@ async fn create_agent_file_assigns_distinct_keys_when_registered_concurrently() 
             (0..5).map(|number| async move { fixture.task(&format!("Task {number}")).await }),
         )
         .await;
-        let barrier = Barrier::new(50);
-        let registrations = join_all((0..50).map(|number| {
+        let barrier = Barrier::new(POSTGRES_CONNECTIONS);
+        let registrations = join_all((0..POSTGRES_CONNECTIONS).map(|number| {
             let task = &tasks[number % tasks.len()];
             let barrier = &barrier;
             async move {
@@ -166,8 +166,8 @@ async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
     with_postgres(async |fixture| {
         fixture.space().await;
         let task = fixture.task("Append concurrently").await;
-        let barrier = Barrier::new(50);
-        let checkpoints = join_all((0..50).map(|number| {
+        let barrier = Barrier::new(POSTGRES_CONNECTIONS);
+        let checkpoints = join_all((0..POSTGRES_CONNECTIONS).map(|number| {
             let barrier = &barrier;
             let task = &task;
             async move {
@@ -182,6 +182,7 @@ async fn add_checkpoint_keeps_times_increasing_when_appended_concurrently() {
             }
         }))
         .await;
+        assert_eq!(checkpoints.len(), POSTGRES_CONNECTIONS);
         let mut times: Vec<i64> = checkpoints
             .iter()
             .map(|checkpoint| checkpoint.time)
@@ -858,8 +859,8 @@ async fn run_write_preserves_registration_and_refusal_atomicity_when_product_aba
 
 fn assert_consecutive(keys: impl IntoIterator<Item = String>, prefix: &str) {
     let keys: Vec<_> = keys.into_iter().collect();
-    assert_eq!(keys.len(), 50);
-    let expected: BTreeSet<_> = (1..=50)
+    assert_eq!(keys.len(), POSTGRES_CONNECTIONS);
+    let expected: BTreeSet<_> = (1..=POSTGRES_CONNECTIONS)
         .map(|number| format!("{prefix}-{number}"))
         .collect();
     assert_eq!(keys.into_iter().collect::<BTreeSet<_>>(), expected);

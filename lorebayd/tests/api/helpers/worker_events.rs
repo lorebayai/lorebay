@@ -5,7 +5,7 @@ use tokio::sync::mpsc;
 
 pub type WorkerEvent = HashMap<String, String>;
 
-pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEvent>) {
+pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEvent>) -> bool {
     if let Ok(entry) = serde_json::from_str::<Value>(line)
         && entry["target"]
             .as_str()
@@ -22,5 +22,7 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
             })
             .collect();
         let _ = events.send(fields);
+        return true;
     }
+    false
 }

@@ -24,6 +24,7 @@ jobs:
         ports:
           - 127.0.0.1:55432:5432
         options: >-
+          --tmpfs /var/lib/postgresql
           --health-cmd "pg_isready -h 127.0.0.1 -U lorebay_test -d postgres"
           --health-interval 2s
           --health-timeout 3s
@@ -40,6 +41,8 @@ jobs:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
+      - name: Configure Test Postgres
+        run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:

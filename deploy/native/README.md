@@ -27,7 +27,7 @@ mkdir release && tar -xzf "$ARCHIVE" -C release lorebayd
 ```
 
 Create `/srv/inputs/users.yaml` with that hash using the
-[users-file format](../../lorebayd/README.md#usage); hashing needs no users file or server.
+[users-file format](../README.md#usage); hashing needs no users file or server.
 Remove the password input. Obtain the domain's certificate and unencrypted key:
 
 ```bash

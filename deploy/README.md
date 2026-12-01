@@ -9,6 +9,20 @@ Follow the [native installation guide](native/README.md) for a systemd service
 behind nginx on a supported Linux host, or the [Docker Compose guide](docker/README.md)
 for the container deployment.
 
+`hash-password` reads a password from standard input, removes one final line
+ending and prints an Argon2id PHC hash; it starts no server and accepts no
+password argument. The users file is a YAML list or JSON array; each hash is
+the command's complete output. Usernames must be unique, nonempty, with no
+leading or trailing whitespace.
+All hashes in a file must share Argon2 parameters. Restart after editing the file.
+Changing a hash does not end existing sign-ins or agent sign-ins; to end them,
+remove the username, restart, add it back and restart.
+
+```yaml
+- username: alice
+  password_hash: '$argon2id$v=19$m=19456,t=2,p=1$...'
+```
+
 The shared [nginx policy](common/nginx.conf.in),
 [certificate replacement script](common/replace-certificate.py) and
 [Python helpers](common/helpers.py) serve the installation and certificate

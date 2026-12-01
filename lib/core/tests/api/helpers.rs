@@ -37,9 +37,10 @@ use uuid::Uuid;
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 pub const SPACE: &str = "SPACE-1";
+pub const POSTGRES_CONNECTIONS: usize = 6;
 
 const CONNECTION: &str = "postgres://lorebay_test:lorebay_test@127.0.0.1:55432";
-const START_POSTGRES: &str = "docker run --rm -d --name lorebay-test-postgres -e POSTGRES_USER=lorebay_test -e POSTGRES_PASSWORD=lorebay_test -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc";
+const START_POSTGRES: &str = "docker run --rm -d --name lorebay-test-postgres --tmpfs /var/lib/postgresql -e POSTGRES_USER=lorebay_test -e POSTGRES_PASSWORD=lorebay_test -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc -c fsync=off -c synchronous_commit=off -c full_page_writes=off";
 
 pub struct Fixture {
     pub database: DatabaseConnection,
@@ -137,7 +138,9 @@ pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
         .await
         .unwrap();
     let test = AssertUnwindSafe(async {
-        let database = connect(&name, 6).await.unwrap();
+        let database = connect(&name, POSTGRES_CONNECTIONS.try_into().unwrap())
+            .await
+            .unwrap();
         let result = AssertUnwindSafe(async {
             Migrator::up(&database, None).await.unwrap();
             run(&fixture(database.clone())).await;

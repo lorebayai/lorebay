@@ -61,10 +61,15 @@ Linux with `flock` and `sha256sum`; `flock` serializes generators sharing one UR
 
 ```bash
 docker run --rm -d --name lorebay-test-postgres \
+  --tmpfs /var/lib/postgresql \
   -e POSTGRES_USER=lorebay_test -e POSTGRES_PASSWORD=lorebay_test \
-  -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+  -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off
 docker exec lorebay-test-postgres pg_isready -h 127.0.0.1 -U lorebay_test -d postgres
 ```
+
+This disposable service keeps its data in memory and disables durability so
+per-scenario database drops do not wait for disk synchronization.
 
 Once Postgres is ready, run every check from the repo root:
 
