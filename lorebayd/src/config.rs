@@ -15,6 +15,8 @@ pub struct Config {
     pub listen_address: SocketAddr,
     #[builder(default = PathBuf::from(DEFAULT_DATA_DIRECTORY))]
     pub data_directory: PathBuf,
+    #[builder(default = None)]
+    pub database_url: Option<String>,
     #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]
     pub public_url: String,
     #[builder(default = DEFAULT_REGISTRATION_RATE_LIMIT)]
@@ -99,6 +101,7 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        self.validate_database_url()?;
         if self.data_directory.as_os_str().is_empty() {
             return Err(ConfigError::invalid("data_directory", "must not be empty"));
         }
@@ -310,6 +313,21 @@ impl Config {
         ] {
             if value == 0 {
                 return Err(ConfigError::invalid(key, "must be positive"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_database_url(&self) -> Result<(), ConfigError> {
+        if let Some(value) = &self.database_url {
+            let valid = Url::parse(value).is_ok_and(|url| {
+                matches!(url.scheme(), "postgres" | "postgresql") && url.has_host()
+            });
+            if !valid {
+                return Err(ConfigError::invalid(
+                    "database_url",
+                    "expected a postgres:// or postgresql:// connection URL with a host",
+                ));
             }
         }
         Ok(())

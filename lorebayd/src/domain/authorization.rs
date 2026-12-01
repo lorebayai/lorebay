@@ -94,6 +94,11 @@ pub(crate) async fn decide_authorization(
             ..Default::default()
         })
         .await?;
+    if input.client_id != CLI_CLIENT_ID {
+        OAuthClientRepository::new(&transaction)
+            .lock_client_id(&input.client_id)
+            .await?;
+    }
     let details = client_details(&transaction, &input).await?;
     let response = match decision {
         AuthorizationDecision::Approve {

@@ -39,9 +39,8 @@ The four crates share one version, and [CHANGELOG.md](CHANGELOG.md) lists
 what changed. Once a release is tagged `lib-v<version>`, pin that tag with
 `tag` instead of `rev`.
 
-Run `moon run lib:boundary lib:package` from the workspace root to check
-that the library depends on nothing outside `lib/` and that each crate
-builds from its own package.
+Run `moon run lib:boundary` from the workspace root to check that the
+library depends on nothing outside `lib/`.
 
 ## Docs
 

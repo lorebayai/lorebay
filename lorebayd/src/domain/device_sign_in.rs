@@ -85,9 +85,6 @@ pub(crate) async fn request_device_code(
     identity.device_limiter.check(address)?;
     require_cli(client_id)?;
     let transaction = begin_write(database).await?;
-    let repository = DeviceSignInRequestRepository::builder()
-        .connection(&transaction)
-        .build();
     let now = now_millis()?;
     for _ in 0..CODE_ALLOCATION_ATTEMPTS {
         let codes = DeviceCodes::builder()
@@ -107,12 +104,20 @@ pub(crate) async fn request_device_code(
             poll_interval_seconds: Set(identity.config.device_poll_interval_seconds as i64),
             last_polled_at: Set(None),
         };
-        match repository.insert(model).await {
+        let attempt = transaction.begin().await?;
+        let inserted = DeviceSignInRequestRepository::builder()
+            .connection(&attempt)
+            .build()
+            .insert(model)
+            .await;
+        match inserted {
             Ok(_) => {
+                attempt.commit().await?;
                 transaction.commit().await?;
                 return Ok(codes);
             }
             Err(error) if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
+                attempt.rollback().await?;
             }
             Err(error) => return Err(error.into()),
         }

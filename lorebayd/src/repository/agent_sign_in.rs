@@ -1,6 +1,6 @@
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 
@@ -64,10 +64,13 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
     }
 
     pub async fn by_refresh_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::RefreshTokenHash.eq(hash))
-            .one(self.connection)
-            .await
+        let query = Entity::find().filter(Column::RefreshTokenHash.eq(hash));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {

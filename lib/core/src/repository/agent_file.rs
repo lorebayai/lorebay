@@ -1,7 +1,7 @@
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect,
+    QueryOrder, QuerySelect, QueryTrait,
 };
 use typed_builder::TypedBuilder;
 
@@ -14,22 +14,33 @@ pub(crate) struct AgentFileRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
-    pub async fn delete_abandoned(&self, before: i64, limit: u64) -> Result<Vec<String>, DbErr> {
-        let candidates = Query::select()
-            .column(Column::Id)
-            .from(Entity)
-            .and_where(Column::CompletedAt.is_null())
-            .and_where(Column::RefusedAt.is_null())
-            .and_where(Column::CreatedAt.lt(before))
-            .order_by(Column::Id, sea_orm::Order::Asc)
-            .limit(limit)
-            .to_owned();
+    pub async fn abandoned(
+        &self,
+        before: i64,
+        after: Option<&str>,
+        limit: u64,
+    ) -> Result<Vec<Model>, DbErr> {
+        let query = Entity::find()
+            .filter(Column::CompletedAt.is_null())
+            .filter(Column::RefusedAt.is_null())
+            .filter(Column::CreatedAt.lt(before))
+            .apply_if(after, |query, after| query.filter(Column::Id.gt(after)))
+            .order_by_asc(Column::Id)
+            .limit(limit);
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.all(self.connection).await
+    }
+
+    pub async fn delete_abandoned(&self, ids: Vec<String>) -> Result<Vec<String>, DbErr> {
         self.delete_returning(
             Expr::col(Column::Id)
-                .in_subquery(candidates)
+                .is_in(ids)
                 .and(Column::CompletedAt.is_null())
-                .and(Column::RefusedAt.is_null())
-                .and(Column::CreatedAt.lt(before)),
+                .and(Column::RefusedAt.is_null()),
         )
         .await
     }

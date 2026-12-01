@@ -54,3 +54,19 @@ tasks:
     deps: ['web:build']
   integration:
     deps: ['web:build']
+    env:
+      LOREBAY_TEST_DATABASE: sqlite
+      RUST_TEST_THREADS: '4'
+    options:
+      cache: false
+  integration-postgres:
+    command: 'cargo test --test api --locked'
+    deps: ['web:build']
+    env:
+      LOREBAY_TEST_DATABASE: postgres
+      RUST_TEST_THREADS: '4'
+    inputs:
+      - '@group(rust)'
+      - '@group(rust-tests)'
+    options:
+      cache: false

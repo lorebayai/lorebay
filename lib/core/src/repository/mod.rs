@@ -1,5 +1,7 @@
 pub(crate) use agent_file::AgentFileRepository;
 pub(crate) use checkpoint::CheckpointRepository;
+pub(crate) use cleanup::CleanupRepository;
+pub(crate) use cleanup_file::CleanupFileRepository;
 pub(crate) use knowledge::{
     DeletedKnowledgeRow, KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository,
 };
@@ -13,6 +15,8 @@ pub(crate) use task_result::TaskResultRepository;
 
 mod agent_file;
 mod checkpoint;
+mod cleanup;
+mod cleanup_file;
 mod knowledge;
 mod knowledge_version;
 mod person_request;

@@ -17,9 +17,21 @@ pub(crate) async fn remove_orphaned_files(
         },
         || async {
             tracing::debug!("orphaned file cleanup started");
-            match library::remove_orphaned_files(&state).await {
-                Ok(removed) => tracing::info!(removed, "orphaned file cleanup finished"),
-                Err(error) => tracing::error!(%error, "orphaned file cleanup failed"),
+            let mut removed = 0;
+            loop {
+                match library::remove_orphaned_files(&state).await {
+                    Ok(result) => {
+                        removed += result.removed;
+                        if !result.work_left {
+                            tracing::info!(removed, "orphaned file cleanup finished");
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        tracing::error!(%error, "orphaned file cleanup failed");
+                        break;
+                    }
+                }
             }
         },
     )

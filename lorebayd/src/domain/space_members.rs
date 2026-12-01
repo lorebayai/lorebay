@@ -1,7 +1,7 @@
 use lorebay_lib_core::{SpaceAccessError, SpaceReference, SpaceRole, resolve_space};
 use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
+    SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -9,6 +9,7 @@ use typed_builder::TypedBuilder;
 
 use crate::entity::member;
 use crate::repository::account::AccountRepository;
+use crate::repository::begin_read;
 use crate::repository::member::{MemberRecord, MemberRepository, RosterAfter};
 
 use crate::time::now_millis;
@@ -114,7 +115,7 @@ pub(crate) async fn list_space_members(
     key: &str,
     options: PageOptions,
 ) -> Result<Page<SpaceMember>, SpaceMemberError> {
-    let transaction = database.begin().await?;
+    let transaction = begin_read(database).await?;
     let authorized = check_space(&transaction, caller, key, READ_ROLES).await?;
     let version = format!("members-v2:{key}");
     let after = options
@@ -165,7 +166,7 @@ pub(crate) async fn add_space_member(
 ) -> Result<SpaceMember, SpaceMemberError> {
     caller.person()?;
     let transaction = write_transaction(database).await?;
-    let authorized = check_space(&transaction, caller, key, MANAGE_ROLES).await?;
+    let authorized = check_space_for_write(&transaction, caller, key).await?;
     if !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
@@ -195,7 +196,11 @@ pub(crate) async fn add_space_member(
             created_at: Set(now),
             updated_at: Set(now),
         })
-        .await?;
+        .await
+        .map_err(|error| match error.sql_err() {
+            Some(SqlErr::UniqueConstraintViolation(_)) => SpaceMemberError::AlreadyExists,
+            _ => SpaceMemberError::Database(error),
+        })?;
     transaction.commit().await?;
     Ok(SpaceMember::builder()
         .username(username)
@@ -293,7 +298,7 @@ async fn mutation_target(
     username: &str,
     role: Option<SpaceRole>,
 ) -> Result<member::Model, SpaceMemberError> {
-    let authorized = check_space(transaction, caller, key, MANAGE_ROLES).await?;
+    let authorized = check_space_for_write(transaction, caller, key).await?;
     let account = AccountRepository::builder()
         .connection(transaction)
         .build()
@@ -340,6 +345,29 @@ async fn check_space(
     allowed: &[SpaceRole],
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
     let space = resolve_space(transaction, &caller.library_caller(), key).await?;
+    check_role(transaction, caller, space, allowed).await
+}
+
+async fn check_space_for_write(
+    transaction: &DatabaseTransaction,
+    caller: &VerifiedCaller,
+    key: &str,
+) -> Result<AuthorizedSpace, SpaceAccessError> {
+    let space = resolve_space(transaction, &caller.library_caller(), key).await?;
+    MemberRepository::builder()
+        .connection(transaction)
+        .build()
+        .lock_space(&space.id)
+        .await?;
+    check_role(transaction, caller, space, MANAGE_ROLES).await
+}
+
+async fn check_role(
+    transaction: &DatabaseTransaction,
+    caller: &VerifiedCaller,
+    space: SpaceReference,
+    allowed: &[SpaceRole],
+) -> Result<AuthorizedSpace, SpaceAccessError> {
     let role = read_role(transaction, caller.account_id(), &space.id)
         .await?
         .ok_or(SpaceAccessError::NotFound)?;

@@ -1,5 +1,5 @@
 use reqwest::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, Database};
+use sea_orm::{ConnectionTrait, DbBackend};
 use serde_json::{Value, json};
 
 use crate::helpers::{
@@ -377,13 +377,23 @@ async fn create_space_returns_conflict_when_number_is_taken() {
 
 #[expect(
     clippy::disallowed_methods,
-    reason = "SeaQuery has no builder for the SQLite trigger needed to force a number collision"
+    reason = "SeaQuery has no trigger or PL/pgSQL builder to force a number collision"
 )]
 async fn force_space_number_conflict(server: &Server) {
-    let path = server.directory.path().join("data/lorebay.sqlite3");
-    let database = Database::connect(format!("sqlite://{}", path.display()))
-        .await
-        .unwrap();
+    let database = server.open_database().await;
+    if database.get_database_backend() == DbBackend::Postgres {
+        database
+            .execute_unprepared(
+                "CREATE FUNCTION force_taken_number() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN NEW.number = 1; RETURN NEW; END $$;
+             CREATE TRIGGER force_taken_number BEFORE INSERT ON space
+             FOR EACH ROW EXECUTE FUNCTION force_taken_number()",
+            )
+            .await
+            .unwrap();
+        database.close().await.unwrap();
+        return;
+    }
     database
         .execute_unprepared(
             "CREATE TRIGGER force_taken_number AFTER INSERT ON space

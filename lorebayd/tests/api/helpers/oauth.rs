@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, Response, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DeriveIden, ExprTrait};
+use sea_orm::{ConnectionTrait, DeriveIden, ExprTrait};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use typed_builder::TypedBuilder;
@@ -199,13 +199,6 @@ impl Server {
         let result = database.execute(&statement).await.unwrap();
         assert_eq!(result.rows_affected(), 1);
         database.close().await.unwrap();
-    }
-
-    async fn open_database(&self) -> DatabaseConnection {
-        let path = self.directory.path().join("data/lorebay.sqlite3");
-        Database::connect(format!("sqlite://{}", path.display()))
-            .await
-            .unwrap()
     }
 }
 

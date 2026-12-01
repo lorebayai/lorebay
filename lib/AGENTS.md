@@ -32,7 +32,3 @@ Follow these playbook fragments:
   and in the root `[workspace.dependencies]`. When the release commit is
   tagged `lib-v<version>`, its entries move under `## <version> - <date>`,
   and the manifest example in [README.md](README.md#usage) pins that tag.
-- The library crates set their own `version` and `publish = true`, so that
-  `moon run lib:package` can verify them together. Nobody runs
-  `cargo publish`; publishing to a registry is out of
-  [scope](docs/architecture/library.md#2-scope).

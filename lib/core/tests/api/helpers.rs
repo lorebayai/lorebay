@@ -6,20 +6,19 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
-use futures_util::stream::{self, BoxStream};
-use futures_util::{FutureExt, StreamExt};
 use http::HeaderMap;
 use lorebay_lib_core::{
     AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
     AgentFileRegistration, Caller, CallerResolver, CheckpointAdded, CreatedTask,
-    DatabaseTransactions, DownloadRequest, DownloadSpec, FileStorage, LibraryInterfaces,
+    DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage, LibraryInterfaces,
     LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace,
     OperationHandle, PageOptions, PersonNames, Space, SpaceError, SpaceReference, SpaceRole,
-    SpaceRoles, StoredFile, TaskFilters, TaskTarget, TaskTitle, UploadRequest, UploadSpec, Write,
-    WriteOperation, WriteRecord, add_checkpoint, complete_agent_file, create_space, create_task,
-    delete_agent_file, prepare_agent_file_completion, register_agent_file,
-    remove_abandoned_agent_files,
+    SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget, TaskTitle, UploadRequest,
+    UploadSpec, Write, WriteOperation, WriteRecord, add_checkpoint, complete_agent_file,
+    create_space, create_task, delete_agent_file, prepare_agent_file_completion,
+    register_agent_file, remove_abandoned_agent_files,
 };
 use lorebay_lib_migration::Migrator;
 use lorebay_lib_types::Secret;
@@ -30,7 +29,7 @@ use sea_orm::{
 };
 use sea_orm_migration::MigratorTrait;
 use tempfile::tempdir;
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
@@ -123,7 +122,11 @@ impl Fixture {
     }
 }
 
+// Each fixture can open seven connections against a shared 100-connection service.
+static DATABASE_SLOTS: Semaphore = Semaphore::const_new(4);
+
 pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
+    let _database_slot = DATABASE_SLOTS.acquire().await.unwrap();
     let admin = connect("postgres", 1).await.unwrap_or_else(|error| {
         panic!(
             "Postgres is required at 127.0.0.1:55432. Start it with: {START_POSTGRES}\n{error:#}"
@@ -206,6 +209,7 @@ pub struct Gates {
     pub begin_started: Option<Arc<Notify>>,
     pub before_begin: Option<Arc<Gate>>,
     pub before_commit: Option<Arc<Gate>>,
+    pub before_commit_number: Option<(usize, Arc<Gate>)>,
     pub report_pid: Option<mpsc::UnboundedSender<i32>>,
     pub records: Option<Records>,
 }
@@ -244,7 +248,8 @@ pub struct Gate {
 impl Gate {
     async fn hold(&self) -> Result<()> {
         self.reached.notify_one();
-        timeout(TIMEOUT, self.release.notified())
+        // The gate must outlast the cleanup's production deadline so only that deadline cancels it.
+        timeout(TIMEOUT * 2, self.release.notified())
             .await
             .context("transaction gate timed out")
     }
@@ -263,15 +268,39 @@ pub type Records = Arc<Mutex<Vec<Option<RecordedWrite>>>>;
 #[derive(Default)]
 pub struct Files {
     files: Mutex<HashMap<String, Vec<u8>>>,
-    delete_gate: Mutex<Option<Arc<Gate>>>,
+    delete_gate: Mutex<Option<(usize, Arc<Gate>)>>,
     fail_delete: AtomicBool,
     old_files: AtomicBool,
     deletes: AtomicUsize,
+    delete_locations: Mutex<Vec<String>>,
+    refused: Mutex<Option<String>>,
+    list_gate: Mutex<Option<Arc<Gate>>>,
 }
 
 impl Files {
     pub fn pause_delete(&self, gate: Arc<Gate>) {
-        *self.delete_gate.lock().unwrap() = Some(gate);
+        self.pause_delete_number(1, gate);
+    }
+
+    pub fn pause_delete_number(&self, number: usize, gate: Arc<Gate>) {
+        *self.delete_gate.lock().unwrap() = Some((self.deletes() + number, gate));
+    }
+
+    pub fn refuse(&self, location: &str) {
+        *self.refused.lock().unwrap() = Some(location.to_owned());
+    }
+
+    pub fn attempts(&self, location: &str) -> usize {
+        self.delete_locations
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|item| item.as_str() == location)
+            .count()
+    }
+
+    pub fn pause_list(&self, gate: Arc<Gate>) {
+        *self.list_gate.lock().unwrap() = Some(gate);
     }
 
     pub fn fail_next_delete(&self) {
@@ -295,6 +324,20 @@ impl Files {
             .insert(location.clone(), bytes.to_vec());
         assert!(old.is_none());
         location
+    }
+
+    pub fn orphaned(&self, count: usize) -> Vec<String> {
+        let locations = (0..count)
+            .map(|_| Uuid::now_v7().to_string())
+            .collect::<Vec<_>>();
+        self.files.lock().unwrap().extend(
+            locations
+                .iter()
+                .cloned()
+                .map(|location| (location, b"orphan".to_vec())),
+        );
+        self.age();
+        locations
     }
 
     pub fn contains(&self, location: &str, bytes: &[u8]) -> bool {
@@ -343,13 +386,28 @@ impl FileStorage for Files {
 
     fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            self.deletes.fetch_add(1, Ordering::Relaxed);
-            let gate = self.delete_gate.lock().unwrap().take();
+            let number = self.deletes.fetch_add(1, Ordering::Relaxed) + 1;
+            self.delete_locations
+                .lock()
+                .unwrap()
+                .push(location.to_owned());
+            let gate = {
+                let mut gate = self.delete_gate.lock().unwrap();
+                if gate
+                    .as_ref()
+                    .is_some_and(|(expected, _)| *expected == number)
+                {
+                    gate.take().map(|(_, gate)| gate)
+                } else {
+                    None
+                }
+            };
             if let Some(gate) = gate {
                 gate.hold().await?;
             }
             anyhow::ensure!(
-                !self.fail_delete.swap(false, Ordering::Relaxed),
+                !self.fail_delete.swap(false, Ordering::Relaxed)
+                    && self.refused.lock().unwrap().as_deref() != Some(location),
                 "storage deletion failed"
             );
             self.files.lock().unwrap().remove(location);
@@ -357,25 +415,37 @@ impl FileStorage for Files {
         })
     }
 
-    fn list(&self) -> BoxStream<'_, Result<StoredFile>> {
-        let files = self
-            .files
-            .lock()
-            .unwrap()
-            .keys()
-            .cloned()
-            .map(|location| {
-                Ok(StoredFile {
-                    location,
-                    modified: if self.old_files.load(Ordering::Relaxed) {
-                        SystemTime::now() - Duration::from_secs(3600)
-                    } else {
-                        SystemTime::now()
-                    },
-                })
+    fn list<'a>(&'a self, page: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
+        Box::pin(async move {
+            let gate = self.list_gate.lock().unwrap().take();
+            if let Some(gate) = gate {
+                gate.hold().await?;
+            }
+            let mut locations = self
+                .files
+                .lock()
+                .unwrap()
+                .keys()
+                .filter(|location| page.cursor.is_none_or(|cursor| location.as_str() > cursor))
+                .cloned()
+                .collect::<Vec<_>>();
+            locations.sort();
+            let more = locations.len() > page.limit;
+            locations.truncate(page.limit);
+            let next_cursor = more.then(|| locations.last().cloned()).flatten();
+            let modified = if self.old_files.load(Ordering::Relaxed) {
+                SystemTime::UNIX_EPOCH
+            } else {
+                SystemTime::now()
+            };
+            Ok(StoredFilePage {
+                files: locations
+                    .into_iter()
+                    .map(|location| StoredFile { location, modified })
+                    .collect(),
+                next_cursor,
             })
-            .collect::<Vec<_>>();
-        stream::iter(files).boxed()
+        })
     }
 }
 
@@ -431,6 +501,7 @@ impl SpaceRoles for Identity {
 struct Transactions {
     database: DatabaseConnection,
     gates: Gates,
+    commits: AtomicUsize,
 }
 
 impl DatabaseTransactions for Transactions {
@@ -483,6 +554,12 @@ impl DatabaseTransactions for Transactions {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             if let Some(gate) = &self.gates.before_commit {
+                gate.hold().await?;
+            }
+            let number = self.commits.fetch_add(1, Ordering::Relaxed) + 1;
+            if let Some((expected, gate)) = &self.gates.before_commit_number
+                && number == *expected
+            {
                 gate.hold().await?;
             }
             transaction.commit().await?;
@@ -594,9 +671,7 @@ pub async fn delete(
 }
 
 pub async fn cleanup(state: &LibraryState) -> Result<u64, AgentFileCleanupError> {
-    state
-        .run_write(async |write| remove_abandoned_agent_files(write).await)
-        .await
+    Ok(remove_abandoned_agent_files(state).await?.removed)
 }
 
 pub fn target(task: &CreatedTask) -> TaskTarget<'_> {
@@ -753,7 +828,11 @@ fn state(
             .build(),
         LibraryInterfaces::builder()
             .caller(roles.clone())
-            .database(Arc::new(Transactions { database, gates }))
+            .database(Arc::new(Transactions {
+                database,
+                gates,
+                commits: AtomicUsize::new(0),
+            }))
             .names(roles.clone())
             .roles(roles)
             .storage(storage)

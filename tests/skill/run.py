@@ -1,3 +1,4 @@
+import argparse
 import json
 import os
 import signal
@@ -8,6 +9,7 @@ from pathlib import Path
 
 from configuration import ConfigurationError, RunInterrupted, load_configuration, load_scenarios
 from harness import Harness, sanitize, scrub
+from server import managed_server
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
@@ -170,12 +172,17 @@ def main():
 
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, interrupt)
-    if len(sys.argv) != 2:
-        print("Usage: python3 -B tests/skill/run.py CONFIG.json")
-        return 1
+    parser = argparse.ArgumentParser(description="Run skill acceptance against an existing or managed server")
+    parser.add_argument("configuration", type=Path)
+    parser.add_argument("--start-server", type=Path, help="Operator JSON configuration for a local server")
+    parser.add_argument("--server", type=Path, default=Path(__file__).resolve().parents[2] / "target/debug/lorebayd")
+    parser.add_argument("--database-url", help="Postgres connection URL; managed servers otherwise use SQLite")
+    options = parser.parse_args()
+    if options.database_url and not options.start_server:
+        parser.error("--database-url requires --start-server")
     try:
         try:
-            config = load_configuration(sys.argv[1])
+            config = load_configuration(options.configuration)
         except ConfigurationError as error:
             print("FAIL " + str(error))
             return 1
@@ -185,7 +192,8 @@ def main():
         except (TypeError, AttributeError, ValueError):
             print("FAIL Invalid configuration value or format")
             return 1
-        return run(config)
+        with managed_server(options, config["origin"], config["authority"]):
+            return run(config)
     except HomeInUse as error:
         print("FAIL " + str(error))
         return 1

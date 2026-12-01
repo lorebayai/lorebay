@@ -17,6 +17,8 @@ impl MigrationTrait for Migration {
             knowledge(manager.get_database_backend()),
             person_request(),
             knowledge_version(),
+            cleanup(),
+            cleanup_file(),
         ] {
             manager.create_table(table).await?;
         }
@@ -28,6 +30,8 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         for table in [
+            SpaceCleanupFile::Table.into_iden(),
+            SpaceCleanup::Table.into_iden(),
             SpaceKnowledgeVersion::Table.into_iden(),
             SpacePersonRequest::Table.into_iden(),
             SpaceKnowledge::Table.into_iden(),
@@ -43,6 +47,48 @@ impl MigrationTrait for Migration {
         }
         Ok(())
     }
+}
+
+fn cleanup() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceCleanup::Table)
+        .col(text(SpaceCleanup::Id).primary_key())
+        .col(text_uniq(SpaceCleanup::Name))
+        .col(text_null(SpaceCleanup::Cursor))
+        .col(big_integer_null(SpaceCleanup::CutoffAt))
+        .check(Expr::col(SpaceCleanup::Name).is_in(["abandoned_agent_files", "orphaned_files"]))
+        .to_owned()
+}
+
+fn cleanup_file() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceCleanupFile::Table)
+        .col(text(SpaceCleanupFile::Id).primary_key())
+        .col(text(SpaceCleanupFile::CleanupId))
+        .col(text_uniq(SpaceCleanupFile::StorageKey))
+        .foreign_key(
+            ForeignKey::create()
+                .from(SpaceCleanupFile::Table, SpaceCleanupFile::CleanupId)
+                .to(SpaceCleanup::Table, SpaceCleanup::Id),
+        )
+        .to_owned()
+}
+
+#[derive(DeriveIden)]
+enum SpaceCleanup {
+    Cursor,
+    CutoffAt,
+    Id,
+    Name,
+    Table,
+}
+
+#[derive(DeriveIden)]
+enum SpaceCleanupFile {
+    CleanupId,
+    Id,
+    StorageKey,
+    Table,
 }
 
 fn space() -> TableCreateStatement {
@@ -441,8 +487,14 @@ fn knowledge_version() -> TableCreateStatement {
         .to_owned()
 }
 
-fn indexes() -> [IndexCreateStatement; 6] {
+fn indexes() -> [IndexCreateStatement; 7] {
     [
+        Index::create()
+            .name("space_cleanup_file_cleanup_id")
+            .table(SpaceCleanupFile::Table)
+            .col(SpaceCleanupFile::CleanupId)
+            .col(SpaceCleanupFile::Id)
+            .to_owned(),
         index(
             "space_task_space_activity",
             SpaceTask::Table,
