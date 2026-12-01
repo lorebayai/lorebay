@@ -43,7 +43,8 @@ pub async fn approve_person_request(
         .build()
         .update(model)
         .await?;
-    let result = person_request_result(write.state(), write.handle(), &space_id, number).await?;
+    let result =
+        person_request_result(&caller.tenant_id, write.handle(), &space_id, number).await?;
     write.record(WriteOperation::ApprovePersonRequest, Some(space_id));
     Ok(result)
 }
@@ -71,7 +72,8 @@ pub async fn reject_person_request(
         .build()
         .update(model)
         .await?;
-    let result = person_request_result(write.state(), write.handle(), &space_id, number).await?;
+    let result =
+        person_request_result(&caller.tenant_id, write.handle(), &space_id, number).await?;
     write.record(WriteOperation::RejectPersonRequest, Some(space_id));
     Ok(result)
 }

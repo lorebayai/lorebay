@@ -42,7 +42,6 @@ use crate::domain::user_store::UserStore;
 use crate::domain::users::FileUserStore;
 use crate::oauth::{self, OAuthState};
 use crate::storage::LocalDirectory;
-use crate::time::now_millis;
 use crate::{files, library, worker};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -63,11 +62,6 @@ pub async fn run(
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<()> {
     config.validate()?;
-    let users_path = config
-        .users_file
-        .as_deref()
-        .context("users_file path is required")?;
-    let users: Arc<dyn UserStore> = Arc::new(FileUserStore::load(users_path).await?);
     create_data_directory(&config.data_directory).with_context(|| {
         format!(
             "could not create data_directory {}",
@@ -76,11 +70,16 @@ pub async fn run(
     })?;
     let database = open_database(&config).await?;
     let result = async {
-        account::sync(&database, users.as_ref(), now_millis()?).await?;
-        let identity = Arc::new(identity(config.clone(), users)?);
+        let users_path = config
+            .users_file
+            .as_deref()
+            .context("users_file path is required")?;
+        let users: Arc<dyn UserStore> = Arc::new(FileUserStore::load(users_path).await?);
+        let identity = Arc::new(identity(config.clone(), users.clone())?);
         let settings = library::settings(&config);
         let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);
         let library = library::state(settings, &database, identity.clone(), storage.clone())?;
+        account::sync(&library, &database, users.as_ref(), &config.tenant_slug).await?;
         let state = ServerState::builder()
             .library(library)
             .storage(storage)
@@ -117,6 +116,7 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
     "m20261118_000001_create_product_tables",
 ];
 const EARLIER_FILE_TABLE: &str = "space_artifact";
+const TENANT_TABLE: &str = "space_tenant";
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const POSTGRES_MAX_CONNECTIONS: u32 = 5;
@@ -256,9 +256,8 @@ async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Re
                 )
                 .await
                 .context("could not acquire database_url startup lock")?;
-        } else {
-            reject_earlier_data_directory(&transaction, directory).await?;
         }
+        reject_earlier_data_directory(&transaction, directory).await?;
         ProductMigrator::up_in_transaction(&transaction)
             .await
             .with_context(|| {
@@ -290,6 +289,7 @@ async fn reject_earlier_data_directory(
     transaction: &DatabaseTransaction,
     directory: &Path,
 ) -> Result<()> {
+    let manager = SchemaManager::new(transaction);
     if has_earlier_schema_migration(
         transaction,
         LibraryMigrator::migration_table_name(),
@@ -302,10 +302,22 @@ async fn reject_earlier_data_directory(
             EARLIER_PRODUCT_MIGRATIONS,
         )
         .await?
-        || SchemaManager::new(transaction)
-            .has_table(EARLIER_FILE_TABLE)
+        || manager.has_table(EARLIER_FILE_TABLE).await?
+        || (manager
+            .has_table(LibraryMigrator::migration_table_name().to_string())
             .await?
+            && !manager.has_table(TENANT_TABLE).await?)
     {
+        if transaction.get_database_backend() == DbBackend::Postgres {
+            let database: String = transaction
+                .query_one(Query::select().expr(Func::cust(Alias::new("current_database"))))
+                .await?
+                .context("Postgres did not return its current database")?
+                .try_get_by_index(0)?;
+            anyhow::bail!(
+                "Postgres database {database} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."
+            );
+        }
         anyhow::bail!(
             "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
             directory.display()

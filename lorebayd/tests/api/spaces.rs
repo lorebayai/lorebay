@@ -1,5 +1,4 @@
 use reqwest::{Method, StatusCode};
-use sea_orm::{ConnectionTrait, DbBackend};
 use serde_json::{Value, json};
 
 use crate::helpers::{
@@ -349,57 +348,4 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
         )
         .await;
     }
-}
-
-#[tokio::test]
-async fn create_space_returns_conflict_when_number_is_taken() {
-    let server = Server::start().await;
-    let person = server.tokens().await;
-    let original = create_space(&server, &person, "Existing", "Shared work").await;
-    force_space_number_conflict(&server).await;
-    let refusal = assert_problem(
-        request(
-            &server,
-            &person,
-            Method::POST,
-            SPACES_PATH,
-            json!({"name": "Conflicting space", "summary": "Shared work"}),
-        )
-        .await,
-        StatusCode::CONFLICT,
-        "space.number_taken",
-    )
-    .await;
-    assert_eq!(refusal["title"], "Space number is already in use");
-    assert_eq!(read(&server, &person, "SPACE-1").await, original);
-    server.stop().await;
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "SeaQuery has no trigger or PL/pgSQL builder to force a number collision"
-)]
-async fn force_space_number_conflict(server: &Server) {
-    let database = server.open_database().await;
-    if database.get_database_backend() == DbBackend::Postgres {
-        database
-            .execute_unprepared(
-                "CREATE FUNCTION force_taken_number() RETURNS trigger LANGUAGE plpgsql AS $$
-             BEGIN NEW.number = 1; RETURN NEW; END $$;
-             CREATE TRIGGER force_taken_number BEFORE INSERT ON space
-             FOR EACH ROW EXECUTE FUNCTION force_taken_number()",
-            )
-            .await
-            .unwrap();
-        database.close().await.unwrap();
-        return;
-    }
-    database
-        .execute_unprepared(
-            "CREATE TRIGGER force_taken_number AFTER INSERT ON space
-             BEGIN UPDATE space SET number = 1 WHERE id = NEW.id; END",
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
 }

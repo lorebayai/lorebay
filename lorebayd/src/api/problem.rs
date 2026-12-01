@@ -246,7 +246,6 @@ impl From<SpaceError> for ApiError {
             SpaceError::InvalidPageSize(_) => {
                 return invalid_query(PageSizeError::FIELD).with_library_code(code);
             }
-            SpaceError::NumberTaken => StatusCode::CONFLICT,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Self::library(status, code, error)

@@ -10,7 +10,7 @@
 > Space member rows hold only people. An agent's spaces and role are derived
 > from its sponsor on every request, never stored.
 >
-> Lorebay's tables refer to the library's only through `space`; no library
+> Lorebay's tables refer to the library's `space` and `space_person`; no library
 > table refers to Lorebay's.
 
 ## 1. Purpose
@@ -22,7 +22,7 @@ which share Lorebay's database, are in
 
 ## 2. Scope
 
-This doc covers Lorebay's eight tables: `account` and `member`, and the
+This doc covers Lorebay's seven tables: `member`, and the
 six tables only the authorization implementation uses,
 `agent_sign_in`, `person_sign_in`, `oauth_code`, `oauth_client`,
 `refresh_token_history` and `device_sign_in_request`. Behavior observable
@@ -39,14 +39,13 @@ It does not cover:
   [conventions](../../lib/docs/architecture/data-model.md#3-conventions)**
   for names, types, times, primary keys, statuses and case-insensitive
   uniqueness, without its two exceptions: their names carry no prefix, and
-  every reference between tables is a declared foreign key, the one from
-  `member` to the library's `space` included. `oauth_code.client_id`
+  references are declared foreign keys, including product references to the
+  library's `space` and `space_person`. `oauth_code.client_id`
   is the one exception ([section 5.4](#54-oauth_code)).
-- **Table names avoid SQL reserved words.** `account` avoids `user`, which
-  is reserved in Postgres. `agent_sign_in` and `person_sign_in` tell an
-  agent's credential apart from a person's.
-- **A person's ID is `account.id`.** It is the person ID Lorebay gives the
-  library, which stores it with no foreign key.
+- **Table names avoid SQL reserved words.** `agent_sign_in` and
+  `person_sign_in` tell an agent's credential apart from a person's.
+- **A person's ID is the library's `space_person.id`.** Lorebay generates
+  it on the first users-file sync and keeps it when that username returns.
 - **Random IDs remain separate from primary keys.** The sign-in and
   agent sign-in keep their 128-random-bit `random_id` columns, which
   name them in access tokens; a primary key never appears in a token.
@@ -63,40 +62,31 @@ It does not cover:
 
 ```mermaid
 erDiagram
-    account ||--o{ agent_sign_in : "authorizes"
+    space_person ||--o{ agent_sign_in : "authorizes"
     oauth_client ||--o{ agent_sign_in : "is the client of"
-    account |o--o{ device_sign_in_request : "approves"
-    account ||--o{ member : "joins as"
+    space_person |o--o{ device_sign_in_request : "approves"
+    space_person ||--o{ member : "joins as"
     space ||--o{ member : "has"
 ```
 
-`space` is the library's table; every other table here is Lorebay's.
-Space members belong to a space; the seven account and authorization tables
+`space` and `space_person` are library tables; every other table here is
+Lorebay's.
+Space members belong to a space; the six authorization tables
 belong to no space.
 
 ## 5. Accounts and authorization
 
-### 5.1 `account`
+### 5.1 People
 
-A mirror of the users file, synced at startup.
-
-| Column | Type | Constraints | Meaning |
-| --- | --- | --- | --- |
-| `id` | TEXT | Primary key, not null | |
-| `username` | TEXT | Not null, unique | The username in the users file |
-| `deleted_at` | INTEGER | Nullable | When the username was removed from the file; empty while it is there |
-| `created_at` | INTEGER | Not null | When the first sync added it |
-
-- **Password hashes stay out of the database**, only in the users file.
-- **Startup sync.** A username in the file but not in the table gets a row.
-  A row whose username left the file gets `deleted_at`, and its
-  `member`, `agent_sign_in` and `person_sign_in` rows and its
-  `oauth_code` rows are deleted. A deleted row whose username is
-  back in the file gets `deleted_at` cleared: it is the same person. What
-  that means for the person is in [Identity](identity.md#3-accounts).
-- **Rows are never deleted**, so Lorebay's person names interface still
-  answers for a removed username, and tasks and requests still show whose
-  they were.
+The library's
+[person records](../../lib/docs/architecture/data-model.md#58-space_person)
+hold the users-file mirror. Lorebay supplies username as both username and name;
+it never renames a person. Each person addition or removal and that person's
+product effects share one handed transaction. Removal deletes memberships,
+approved device requests, authorization codes and person/agent sign-ins;
+credential deletion cascades to refresh history. Re-adding a username uses
+the same person ID without restoring those product rows. Password hashes
+remain exclusively in the nonempty users file.
 
 ### 5.2 `agent_sign_in`
 
@@ -105,7 +95,7 @@ One row per agent; see [Identity](identity.md#6-agent-sign-in).
 | Column | Type | Constraints | Meaning |
 | --- | --- | --- | --- |
 | `id` | TEXT | Primary key, not null | |
-| `account_id` | TEXT | Not null, foreign key to `account` | The person who authorized |
+| `account_id` | TEXT | Not null, foreign key to the library's `space_person` | The person who authorized |
 | `client_id` | TEXT | Not null, foreign key to `oauth_client` | The registered client |
 | `name` | TEXT | Not null | The agent name; defaults to the client name, and the person may change it when consenting |
 | `random_id` | TEXT | Not null, unique | Names the sign-in in its access tokens: 128 random bits, encoded as a string |
@@ -142,7 +132,7 @@ A person's sign-in, from the web pages or the `lorebay` CLI.
 | Column | Type | Constraints | Meaning |
 | --- | --- | --- | --- |
 | `id` | TEXT | Primary key, not null | |
-| `account_id` | TEXT | Not null, foreign key to `account` | The person signed in |
+| `account_id` | TEXT | Not null, foreign key to the library's `space_person` | The person signed in |
 | `random_id` | TEXT | Not null, unique | Names the sign-in in its access tokens: 128 random bits, encoded as a string |
 | `refresh_token_hash` | TEXT | Not null, unique | |
 | `created_at` | INTEGER | Not null | |
@@ -165,7 +155,7 @@ An authorization code, usable once and retained until its expiry after exchange.
 | --- | --- | --- | --- |
 | `id` | TEXT | Primary key, not null | |
 | `code_hash` | TEXT | Not null, unique | |
-| `account_id` | TEXT | Not null, foreign key to `account` | The person who signed in and consented |
+| `account_id` | TEXT | Not null, foreign key to the library's `space_person` | The person who signed in and consented |
 | `client_id` | TEXT | Not null | The registered client, or the built-in `lorebay` CLI client |
 | `redirect_uri` | TEXT | Not null | Must match when the code is exchanged |
 | `code_challenge` | TEXT | Not null | The PKCE S256 challenge |
@@ -258,7 +248,7 @@ computer; see [Identity](identity.md#5-sign-in).
 | `device_code_hash` | TEXT | Not null, unique | Hash of the secret device code |
 | `user_code_hash` | TEXT | Not null, unique | Hash of the uppercase user code without its separator |
 | `status` | TEXT | Not null | `pending`, `approved` or `declined` |
-| `account_id` | TEXT | Nullable, foreign key to `account` | Set only when the person approves |
+| `account_id` | TEXT | Nullable, foreign key to the library's `space_person` | Set only when the person approves |
 | `created_at` | INTEGER | Not null | When the request was made |
 | `expires_at` | INTEGER | Not null | Original expiry; a decision never extends it |
 | `poll_interval_seconds` | INTEGER | Not null | Minimum polling interval; each premature poll adds five seconds |
@@ -284,7 +274,7 @@ computer; see [Identity](identity.md#5-sign-in).
 | --- | --- | --- | --- |
 | `id` | TEXT | Primary key, not null | |
 | `space_id` | TEXT | Not null, foreign key to the library's `space` | |
-| `account_id` | TEXT | Not null, foreign key to `account` | |
+| `account_id` | TEXT | Not null, foreign key to the library's `space_person` | |
 | `space_number` | INTEGER | Not null | The number of the member's space, the 1 in `SPACE-1` |
 | `role` | TEXT | Not null | `owner`, `admin`, `contributor` or `viewer` |
 | `created_at` | INTEGER | Not null | When the person joined |
@@ -301,21 +291,15 @@ computer; see [Identity](identity.md#5-sign-in).
   for every space.
 - **`space_number` is set when the row is inserted** and never changes,
   because a space's number never does. Creating a space sets it to the
-  number Lorebay gives the space; adding a space member sets it to the number
+  number the library returns; adding a space member sets it to the number
   the library returns when it resolves the space key. No foreign key ties
   it to `space.number`: both insert paths take the number from the library.
-- **Lorebay numbers its spaces by the highest number plus one,** read
-  through the library inside the write that creates the space; see
+- **The library allocates each space's number from its tenant's counter.** See
   [Library architecture](../../lib/docs/architecture/library.md#8-tenant-and-space-numbers).
-  Lorebay's write transaction holds SQLite's immediate write lock or a
-  Postgres advisory lock for global numbering, so two creations cannot take
-  one number. Highest-plus-one would reuse the number
-  of a deleted space; no space can be deleted, so a counter, which would
-  need a ninth table of Lorebay's, buys nothing.
 - **`(account_id, space_number)` is unique.** A person has one row per
   space, and its index lists a person's memberships after a given space
   number in increasing space number, so Lorebay answers the
-  [memberships method](../../lib/docs/architecture/library.md#63-space-roles)
+  [memberships method](../../lib/docs/architecture/library.md#62-space-roles)
   without reading the library's tables.
 - **Only people are stored.** An agent's spaces and role are computed from
   its sponsor on every request: the agents of owners and admins are
@@ -323,8 +307,8 @@ computer; see [Identity](identity.md#5-sign-in).
   [Access control](../contracts/access-control.md#3-space-members).
   "An agent follows its sponsor" thus needs no sync.
 - **Removing a space member deletes the row**, and so does deleting the
-  account; see [section 5.1](#51-account). Nothing in the library's tables
-  changes.
+  person; see [section 5.1](#51-people). The library person is marked removed;
+  space content stays unchanged.
 - **The foreign key to `space` is declared in Lorebay's migration**, which
   runs after the library's.
 
@@ -332,19 +316,12 @@ computer; see [Identity](identity.md#5-sign-in).
 
 The tables of sections 5 and 6, after all migrations. A table comes after
 the tables it references: `oauth_client` before `agent_sign_in`, and
-`member` last. The library's `space` exists before Lorebay's
+`member` last. The library's `space` and `space_person` exist before Lorebay's
 migrations run; it is in
-[Library data model](../../lib/docs/architecture/data-model.md#7-ddl-on-sqlite).
+[Library data model](../../lib/docs/architecture/data-model.md#8-ddl-on-sqlite).
 
 ```sql
 -- Every connection turns on foreign key checks: PRAGMA foreign_keys = ON;
-
-CREATE TABLE account (
-  id          TEXT NOT NULL PRIMARY KEY,
-  username    TEXT    NOT NULL UNIQUE,
-  deleted_at  INTEGER,
-  created_at  INTEGER NOT NULL
-);
 
 CREATE TABLE oauth_client (
   id                   TEXT NOT NULL PRIMARY KEY,
@@ -357,7 +334,7 @@ CREATE TABLE oauth_client (
 
 CREATE TABLE agent_sign_in (
   id                  TEXT NOT NULL PRIMARY KEY,
-  account_id          TEXT NOT NULL REFERENCES account (id),
+  account_id          TEXT NOT NULL REFERENCES space_person (id),
   client_id           TEXT    NOT NULL REFERENCES oauth_client (client_id),
   name                TEXT    NOT NULL,
   random_id           TEXT    NOT NULL UNIQUE,
@@ -369,7 +346,7 @@ CREATE TABLE agent_sign_in (
 
 CREATE TABLE person_sign_in (
   id                  TEXT NOT NULL PRIMARY KEY,
-  account_id          TEXT NOT NULL REFERENCES account (id),
+  account_id          TEXT NOT NULL REFERENCES space_person (id),
   random_id           TEXT    NOT NULL UNIQUE,
   refresh_token_hash  TEXT    NOT NULL UNIQUE,
   created_at          INTEGER NOT NULL,
@@ -391,7 +368,7 @@ CREATE INDEX refresh_token_history_expiry ON refresh_token_history (expires_at);
 CREATE TABLE oauth_code (
   id                      TEXT NOT NULL PRIMARY KEY,
   code_hash               TEXT NOT NULL UNIQUE,
-  account_id              TEXT NOT NULL REFERENCES account (id),
+  account_id              TEXT NOT NULL REFERENCES space_person (id),
   client_id               TEXT NOT NULL,
   redirect_uri            TEXT NOT NULL,
   code_challenge          TEXT NOT NULL,
@@ -410,7 +387,7 @@ CREATE TABLE device_sign_in_request (
   device_code_hash       TEXT NOT NULL UNIQUE,
   user_code_hash         TEXT NOT NULL UNIQUE,
   status                 TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'declined')),
-  account_id             TEXT REFERENCES account (id),
+  account_id             TEXT REFERENCES space_person (id),
   created_at             INTEGER NOT NULL,
   expires_at             INTEGER NOT NULL,
   poll_interval_seconds  INTEGER NOT NULL,
@@ -420,7 +397,7 @@ CREATE TABLE device_sign_in_request (
 CREATE TABLE member (
   id            TEXT    NOT NULL PRIMARY KEY,
   space_id      TEXT    NOT NULL REFERENCES space (id),
-  account_id    TEXT    NOT NULL REFERENCES account (id),
+  account_id    TEXT    NOT NULL REFERENCES space_person (id),
   space_number  INTEGER NOT NULL,
   role          TEXT    NOT NULL CHECK (role IN ('owner', 'admin', 'contributor', 'viewer')),
   created_at    INTEGER NOT NULL,

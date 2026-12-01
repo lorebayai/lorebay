@@ -14,15 +14,16 @@ use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 
 use crate::Config;
-use crate::entity::account::Model as Account;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
-use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
+use lorebay_lib_core::Person as Account;
 
 use crate::time::now_millis;
+
+use super::People;
 
 use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
@@ -96,12 +97,12 @@ pub(crate) async fn log_in(
         return Err(LoginError::Unauthorized);
     }
     let transaction = begin_write(database).await?;
-    let account = AccountRepository::builder()
+    let account = People::builder()
         .connection(&transaction)
         .build()
         .by_username(&username)
         .await?
-        .filter(|account| account.deleted_at.is_none())
+        .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;
     let (_, tokens) = create_sign_in(identity, &transaction, account).await?;
     transaction.commit().await?;
@@ -326,12 +327,12 @@ async fn active_username<C: ConnectionTrait>(
     if sign_in.expires_at <= now {
         return Err(LoginError::Unauthorized);
     }
-    let account = AccountRepository::builder()
+    let account = People::builder()
         .connection(connection)
         .build()
         .by_id(&sign_in.account_id)
         .await?
-        .filter(|account| account.deleted_at.is_none())
+        .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;
     Ok(account.username)
 }

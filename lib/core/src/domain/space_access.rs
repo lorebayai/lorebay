@@ -131,9 +131,8 @@ pub(super) async fn tenant_space(
     SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .by_number(number)
+        .by_number(&caller.tenant_id, number)
         .await?
-        .filter(|space| space.tenant_id == caller.tenant_id)
         .ok_or(SpaceAccessError::NotFound)
 }
 

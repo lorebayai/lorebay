@@ -10,7 +10,7 @@
 
 > The library holds the features every product shares. A product holds
 > identity, teams, its entry points and its deployment, and reaches the
-> library only through the library's public API and five interfaces.
+> library only through the library's public API and four interfaces.
 >
 > The library never commits or rolls back the transaction it is handed; it
 > never issues or verifies a credential, and names nothing of one product.
@@ -24,13 +24,13 @@ Rust crates it builds into its own process, on its own database and file
 storage, inside its own transactions and with its own sign-in.
 
 Lorebay is the first product built on the library. It uses the same public
-API and the same five interfaces as any other product, so what Lorebay
+API and the same four interfaces as any other product, so what Lorebay
 proves about the boundary holds for a second product.
 
 ## 2. Scope
 
 This doc covers what the library holds and what a product holds, the crates,
-the public API, the five interfaces a product implements, how writes run and
+the public API, the four interfaces a product implements, how writes run and
 commit, the settings, the tables, how every write stays correct with
 concurrent writers, and how the library is tested on Postgres.
 
@@ -67,7 +67,7 @@ flowchart TD
     entry -- "verified caller" --> ops
     mcp -- "ask who is calling" --> impls
     mcp --> ops
-    jobs -- "cleanup operations" --> ops
+    jobs -- "cleanup rounds" --> ops
     ops --> rules
     rules -- "roles, names, transactions, URLs" --> impls
     rules --> data
@@ -78,26 +78,27 @@ flowchart TD
 
 ### 3.1 What the library holds
 
-- **Data:** spaces, tasks, checkpoints, the Scratchpad, files, Knowledge and
-  requests, and the keys of each.
+- **Data:** tenants, their current and retained slugs, their people, spaces,
+  tasks, checkpoints, the Scratchpad, files, Knowledge, requests and their keys.
 - **Rules:** the four roles, owner, admin, contributor and viewer; what each
   may do; the agent's cap at contributor; and the space and task checks
   every operation runs.
 - **Operations:** the domain operations on that data, one per row of the
-  permission matrix the library owns, and the two cleanup operations for
+  permission matrix the library owns, and the two cleanup rounds for
   file content.
 - **The MCP layer** and its tools, which call the operations.
 - **Agent practices:** what an agent follows so that the records it writes
   through the tools make sense, with each practice's backstop, in
   [Agent practices](../contracts/agent-practices.md).
-- **Ten tables**, listed in [section 12](#12-data).
+- **Thirteen tables**, listed in [section 12](#12-data).
 
 ### 3.2 What a product holds
 
-- people and how they sign in, the credentials it issues, its
+- the source of people and how they sign in, the credentials it issues, its
   authorization server and the agents people authorize;
 - who belongs to which space with which role, and how memberships change;
-- who may create a space, and who owns it afterward;
+- who may create or rename a tenant, read tenant metadata or create a space,
+  and who owns a space afterward;
 - its own entry points: its API router with its response and error formats,
   its pages and its command-line tools;
 - the file storage backend, and the file URLs it serves;
@@ -109,7 +110,7 @@ flowchart TD
 - the process, the scheduling of background jobs, and the deployment.
 
 For Lorebay this is everything outside the library's folder, with Lorebay's
-eight tables.
+seven tables.
 
 ## 4. Crates
 
@@ -191,16 +192,16 @@ and its implementations, and nothing more:
   from a caller-supplied `SystemTime` to Unix milliseconds.
 - `lorebay-lib-core`:
   - the library state and its settings ([section 11](#11-settings));
-  - the five interfaces and the types they exchange
+  - the four interfaces and the types they exchange
     ([section 6](#6-interfaces));
   - the write entry ([section 7](#7-writes-and-transactions));
   - one function per operation, with its input, result and error types,
     and the steps before and after the write of the operations that call
     storage ([section 7.1](#71-run-one-write));
-  - the two cleanup operations, and the read that checks a download against its
+  - the two cleanup rounds, and the read that checks a download against its
     record;
-  - the read of the highest space number
-    ([section 8](#8-tenant-and-space-numbers));
+  - tenant creation and renaming, slug availability and resolution, and batch
+    tenant reads by ID and slug ([section 8](#8-tenant-and-space-numbers));
   - the read that resolves a space key for a caller, inside the transaction
     it is handed: it checks the tenant, answers a missing space or one of
     another tenant as not found, and returns the space's ID and number
@@ -213,8 +214,9 @@ and its implementations, and nothing more:
 - `lorebay-lib-mcp`: one function that returns the router a product
   mounts at the root of its origin.
 
-Entities, repositories and the role checks stay private, so a product
-reaches data only through the operations and the reads above.
+Entities, repositories and the role checks stay private. Products reach data
+through the operations and reads above, apart from the read-only join contract
+in [section 12](#12-data).
 
 - **Results are shared, not duplicated.** The operations' result types,
   such as a task with its files or one page of spaces, live in
@@ -244,8 +246,8 @@ reaches data only through the operations and the reads above.
 
 ## 6. Interfaces
 
-The library defines five interfaces, and the product implements each. All
-five are trait objects held in the library state, so the state, the
+The library defines four interfaces, and the product implements each. All
+four are trait objects held in the library state, so the state, the
 operations and the MCP layer have one concrete type and no generic
 parameter. Each method that waits returns a boxed future. An interface whose
 implementations fail in unrelated ways reports failure as one opaque error.
@@ -276,21 +278,7 @@ The library issues and verifies no credential. A product's own entry point
 verifies its callers in its own way, builds the caller type and calls the
 operations; only the MCP layer asks this interface.
 
-### 6.2 Person names
-
-**Names for a batch of person IDs, and the ID for a name.** The library
-stores people only as IDs and asks for names when it shows a task or a
-request, and for an ID when a caller filters by a person's name. When it
-returns spaces, it also asks once for the name of the caller's person.
-
-Every implementation:
-
-- gives a name to one person at a time and never to another;
-- answers in both directions after the person is removed from a space or
-  deleted, so their tasks still show their name and are still found by it;
-- answers "none" for an unknown name, not an error.
-
-### 6.3 Space roles
+### 6.2 Space roles
 
 **A person's role in a space, and the person's memberships in a tenant.**
 The product keeps memberships wherever it likes: in the library's database,
@@ -311,21 +299,20 @@ database type is the transaction the operation handle carries.
   takes another connection; one that keeps them elsewhere ignores it.
 - **The library caps an agent's role** at contributor itself.
 - **On a write the implementation may lock** what it reads and hold the
-  lock until the commit, through the handle's transaction. The library asks
-  for the role before it locks any of its own rows
-  ([section 13](#13-concurrent-writers)), so the product's locks always come
-  first.
-- **Memberships come in space-number order.** The product gives every space
-  its number ([section 8](#8-tenant-and-space-numbers)) and a number never
-  changes, so the product can keep it with each membership and answer in
-  that order. Listing one page of spaces takes two steps: the library asks
-  for one more membership than the page size, after the cursor's number,
-  then loads those spaces in one statement and drops any that is missing or
-  belongs to another tenant. One more membership than the page tells whether
-  another page follows; the next cursor is the number of the last membership
-  on the page. A page therefore reads at most one page of memberships and
-  one page of spaces, however many spaces the person is in. A dropped
-  membership makes a page short, never wrong.
+  lock until the commit, through the handle's transaction. Content operations
+  ask for the role before locking content rows; person-removal ordering
+  follows [section 13](#13-concurrent-writers).
+- **Memberships come in space-number order.** The library gives every space
+  its number within its tenant ([section 8](#8-tenant-and-space-numbers)). A
+  number never changes, so the product can keep it with each membership and
+  answer in that order. Listing one page of spaces takes two steps: the
+  library asks for one more membership than the page size, after the cursor's
+  number, then loads those spaces in one statement and drops any that is
+  missing or belongs to another tenant. One more membership than the page
+  tells whether another page follows; the next cursor is the number of the
+  last membership on the page. A page therefore reads at most one page of
+  memberships and one page of spaces, however many spaces the person is in. A
+  dropped membership makes a page short, never wrong.
 - **Every implementation** answers memberships only inside the tenant, in
   strictly increasing space number, and never more than the limit. It
   answers a role and the memberships from the same record, so a space
@@ -342,7 +329,7 @@ roles for
 batches of the library's spaces instead was rejected: a person in few of
 many spaces would make one page scan them all.
 
-### 6.4 Database
+### 6.3 Database
 
 **The transaction of each read and of each write.** The interface has five
 methods:
@@ -363,7 +350,7 @@ methods:
   to its checkpoints and on clearing the source task from requests.
 - **The operation supplies the write label, its caller and its space.** The
   write entry passes the write record to the commit hook; the
-  cleanup operations' write records have no caller. A repeated
+  cleanup rounds' write records have no caller. A repeated
   report of a completed upload changes nothing and passes no write record,
   so a product never records it as a second change. A product can use the
   write record to add its own rows, such as an audit record, for writes
@@ -382,7 +369,7 @@ methods:
   transaction, so every statement sees the snapshot of the first. A write
   never commits between two statements of one read.
 
-### 6.5 File storage
+### 6.4 File storage
 
 **Issues upload and download URLs, reports a file's size, deletes, and
 lists.** The library generates each location as a UUIDv7 in the canonical
@@ -406,20 +393,14 @@ Every implementation:
 - lists only the library's files: the orphaned-file round deletes every
   listed file old enough that no record holds; a refused registration
   holds none ([section 9](#9-files)).
-
 - **List cursors survive a dropped call and a new state.** `FileStorage::list`
   takes `FilePage` with a positive limit and an optional backend cursor, and
   returns `StoredFilePage` with at most that many files. A continuation token
   advances past the returned page, even when files from earlier pages have
   been deleted. A completed scan returns no token. Files added behind a
   cursor may wait for the next scan. A page must bound traversal work as
-  well as its result size. The local directory resumes Linux directory seek
-  cookies, tied to the directory's device and inode. It consumes at most the
-  page limit in directory entries and stats only valid locations in that
-  page, so a scan is linear. After four seconds of page work it returns the
-  processed prefix and its cookie, leaving time for reference checks and a
-  checkpoint within the cleanup budget. A single stalled storage request
-  can still exhaust that budget. A replaced directory starts a new walk.
+  well as its result size. A single stalled storage request can still
+  exhaust the cleanup budget.
 
 At startup the product gives its storage backend the same upload size limit
 it supplies to the library. The backend enforces it when receiving uploads,
@@ -494,18 +475,21 @@ sequenceDiagram
 - **A product hands a transaction to the entry exactly once.**
   `run_write_in_transaction(transaction, write)` runs one or more operations
   in its closure. The first operation may act on existing data. Every later
-  operation may act only in a space that this transaction created through a
-  library operation. Creating a space must be the first operation. Unscoped
-  cleanup writes run as first operations in their own transactions
-  ([section 7.4](#74-cleanup-operations)); products do not compose cleanup
-  operations through the handed entry.
+  operation may act only on a tenant or inside a space that this entry call
+  created through a library operation. Creating or renaming a tenant, and an
+  unscoped operation such as abandoned-registration cleanup, must be the first
+  operation. Creating a space may follow creation of its tenant, so one call
+  can create a tenant and its optional first space.
+  Unscoped cleanup writes use separate write entries
+  ([section 7.4](#74-cleanup-rounds)); products do not compose cleanup rounds
+  through the handed entry.
 - **Resolution enforces the boundary before any lock.** The write keeps the
-  IDs of the spaces its create operations inserted. The existing plain reads
-  that resolve a space or a task check that set before asking the product for
-  a role or locking a row. A later operation outside it returns an internal
-  error; a not-found answer from resolution keeps precedence. The set lookup
-  adds no statement. `run_write` still permits exactly one operation and
-  adds no statement of its own.
+  IDs of the tenants and spaces its create operations inserted. The plain
+  reads that resolve a tenant, space or task check those sets before asking
+  the product for a role or locking a row. A later operation outside it
+  returns an internal error; a not-found answer from resolution keeps
+  precedence. The set lookup adds no statement. `run_write` still permits
+  exactly one operation and adds no statement of its own.
 - **The product owns the whole transaction.** The handed entry neither
   opens, commits nor rolls back it. On any operation error the product rolls
   back. A product uses `Write::transaction()` for its own rows. An error
@@ -561,7 +545,6 @@ is called outside it, never another connection:
 | --- | --- | --- |
 | Caller | Before the operation | The request's headers |
 | Space roles | In the permission check, and when listing spaces | The operation handle: the write's or the read's transaction |
-| Person names | When a result shows people, or a filter names one | The write's or the read's transaction |
 | Database | To begin and end a read, and to begin, commit or abandon a write | |
 | File storage | Before or after the transaction | |
 
@@ -569,8 +552,6 @@ is called outside it, never another connection:
   whose database has one connection, as Lorebay's has, an implementation
   that took another while a transaction is open would wait until it timed
   out.
-- **Names are looked up in batches:** one call for the people of a page,
-  never one per row.
 
 ### 7.3 Crashes
 
@@ -578,26 +559,26 @@ A write's rows and a product's rows commit together or not at all. Between
 the commit and the after-commit work:
 
 - a crash after registering a file leaves a registration nobody can
-  complete, which the abandoned-registration operation removes;
+  complete, which the abandoned-registration round removes;
 - a crash after deleting a task or a file leaves its content, which the
-  orphaned-file operation removes;
+  orphaned-file round removes;
 - a crash during cleanup leaves its committed pending deletions for the
-  [next call](#74-cleanup-operations);
+  [next call](#74-cleanup-rounds);
 - a crash after an oversize refusal and before its deletion leaves the
   file with its refused registration, which no longer holds it; the
-  orphaned-file operation removes the file, and every later report answers that
+  orphaned-file round removes the file, and every later report answers that
   the registration was refused.
 
-Both operations are safe to run again.
+Both rounds are safe to run again.
 
-### 7.4 Cleanup operations
+### 7.4 Cleanup rounds
 
 - **The product owns the schedule.** It calls
   `remove_abandoned_agent_files(&LibraryState)` and
   `remove_orphaned_files(&LibraryState)`, each returning `CleanupResult`.
   It calls again immediately while `work_left` is true, then waits for its
   next interval. Lorebay uses `file_cleanup_interval_seconds` for both jobs.
-  Cleanup operations use the database interface themselves; a product does
+  Cleanup rounds use the database interface themselves; a product does
   not wrap them in `run_write`.
 - **Each call has a 20-second budget, including contention and storage.**
   It examines at most 100 candidates or listed files, or processes a pending
@@ -617,9 +598,9 @@ Both operations are safe to run again.
   one write transaction. An orphan page checks references, queues only old
   unreferenced locations and advances its checkpoint in one transaction.
   Cancellation before commit drops the transaction and rolls it back.
-- **Storage stays outside write transactions.** Each successful deletion is
-  acknowledged in its own write before another storage await, so the next
-  call resumes after the acknowledged prefix. A cancellation between a
+- **Storage stays outside write transactions.** Each completed deletion
+  attempt is acknowledged in its own write before another storage await, so
+  the next call resumes after the acknowledged prefix. A cancellation between a
   storage delete and its acknowledgement can repeat that one location;
   missing files succeed and locations are never reused. `removed` counts
   successful storage calls, including a retry of an already absent file.
@@ -633,7 +614,7 @@ Both operations are safe to run again.
 - **Write records describe content changes.** Initialization, reads and
   checkpoint/queue bookkeeping pass no write record. Removing registrations
   and acknowledging a successful storage deletion record the matching
-  cleanup operation with no caller. Each internal write is the first and
+  cleanup round with no caller. Each internal write is the first and
   only operation in its transaction and uses the same `Write` record path.
 - **Calls of the same kind in one state serialize.** Each kind has its own
   asynchronous mutex, including its storage calls. An orphan scan does not
@@ -642,27 +623,27 @@ Both operations are safe to run again.
 
 ## 8. Tenant and space numbers
 
-- **A space carries a tenant ID** from the product, with no foreign key.
-  Creating a space takes it from the tenant of the caller the product
-  passes. Lorebay gives every caller one fixed value.
-- **The caller carries its tenant**, a tenant ID, from the caller
-  interface or from the product's own entry point. Every operation loads
-  the space, directly or through the task, compares the space's tenant ID
-  with the caller's tenant ID, and answers a space of another tenant, and
-  anything in it, as not found, before it asks for the role. Listing spaces
-  passes the tenant to the memberships method and returns only spaces of
-  that tenant.
-- **A product gives each new space its number.** The library refuses a
-  number that is not positive as invalid input (`request.invalid_body`,
-  field `number`) and a number already used with `space.number_taken`, and
-  derives the key in the fixed format, such as `SPACE-1`. The product
-  keeps numbers unique and never reuses one.
-- **Creating a space is a step a product composes.** It runs inside a write
-  the product runs through the entry, because its number, its tenant and the
-  owner's membership are the product's. The product authorizes creation,
-  supplies the creator's role for the result and adds the membership in
-  the same transaction. Lorebay uses the owner role for both the result
-  and membership.
+- **The library holds tenants.** A tenant row keeps the product-supplied ID,
+  name, current slug, creator's person ID, creation time and next space number.
+  A space refers to it by foreign key. Tenant operations and slug resolution
+  follow [Tenants](../contracts/tenants.md); products authorize them.
+  Lorebay creates its fixed tenant at startup from its `tenant_slug` setting,
+  recording the first user in username order as creator. It refuses an empty
+  users file. A changed setting renames that same tenant.
+- **The caller carries its tenant**, from the caller interface or the
+  product's entry point. Every space-number query filters on both the tenant
+  and number. Operations reached through a task check its space's tenant
+  before asking for the role. Membership listing passes the same tenant to
+  the product and returns only its spaces.
+- **Each tenant allocates its own space numbers from 1.** One atomic update
+  increments the tenant row's counter and returns the number before the
+  increment. `(tenant_id, number)` is unique.
+  A rollback rolls back the counter too. Keys such as `SPACE-1` resolve only
+  inside the caller's tenant.
+- **Creating a space is a step a product composes.** The product authorizes
+  creation, supplies the creator's role for the result and adds the membership
+  in the same transaction. The library takes the tenant from the caller and
+  allocates the number. Lorebay uses the owner role for result and membership.
 
 ## 9. Files
 
@@ -729,8 +710,8 @@ state:
 | The age after which an incomplete registration is abandoned | The abandoned-registration round |
 | The age after which a file without a record is orphaned | The orphaned-file round |
 
-- **Two values come with the call instead:** the number of each new space,
-  and its tenant ID, from the caller's tenant.
+- **The tenant comes with the call**, from the caller; space numbers come
+  from that tenant's counter.
 - **The library checks its settings** when the state is built: both
   cleanup ages must exceed the upload URL lifetime, or a round could remove
   an upload still in flight.
@@ -740,18 +721,25 @@ state:
 
 ## 12. Data
 
-The library has ten tables: `space`, `space_task`, `space_task_result`,
-`space_checkpoint`, `space_agent_file`, `space_knowledge`,
+The library has thirteen tables: `space_tenant`, `space_tenant_slug`,
+`space_person`, `space`, `space_task`, `space_task_result`, `space_checkpoint`,
+`space_agent_file`, `space_knowledge`,
 `space_knowledge_version`, `space_person_request`, `space_cleanup` and
-`space_cleanup_file`. No library table refers
-to a product's table.
+`space_cleanup_file`. No library table refers to a product's table.
 
-- **People are IDs.** The library has no table of people. It stores a
-  person only as the product's ID, without foreign keys: a task's person,
-  planner and state changer, a result version's writer, a request's requester
-  and last reviser and decider, and the person who applied a Knowledge version.
-  Removing or deleting a person writes nothing in the library.
-- **The tenant ID** of a space is text with no foreign key.
+- **People belong to tenants.** `space_person` keeps the product's stable
+  person ID, username, name, first-addition time and nullable removal time.
+  The product's credentials stay outside the library. Space content still
+  stores product person IDs without foreign keys: removal changes no task,
+  history, file or request attribution.
+- **Each person change uses a handed transaction.** The product calls the
+  entry once for that person's add, rename or removal and adds its own
+  effects before committing. Removal locks the person before any affected
+  product row. A failed operation or product effect rolls back both.
+  Products check that the person is active when verifying each caller;
+  the library issues no credential.
+- **The tenant ID** of a space refers to `space_tenant`; retained slugs
+  refer to the same tenant through `space_tenant_slug`.
 - **Two groups of migrations share one database.** The library's migrator
   records its history in its own table, `space_migration`, and a product's
   migrator keeps SeaORM's default table. The product opens a startup
@@ -763,6 +751,9 @@ to a product's table.
 - **A product's table may refer to a library table,** as Lorebay's
   memberships refer to `space`. The foreign key is declared in the
   product's migration.
+- **Products may join `space_person` read-only** on `id`, `tenant_id`,
+  `username` and `removed_at`; these columns are part of the public contract,
+  and changing them is breaking.
 - **Each group generates its own entities.** Each migration crate has its own
   entity generation entry. Both generate from Postgres, using an empty
   database supplied in `DATABASE_URL` or starting a disposable Postgres 18.7
@@ -780,6 +771,18 @@ to a product's table.
   [SeaORM rules](../../../playbook/topics/seaorm.md#entities) describe the
   generation commands.
 
+### 12.1 Person names
+
+The library reads names from its tenant-scoped person records, in the
+operation's transaction. Products feed people through add, rename and remove
+operations in handed transactions;
+[People](../contracts/people.md) defines those operations and reads.
+
+Names are read in batches for a page of tasks, requests or history. Reads
+include removed people so their historical work keeps its attribution.
+Person filters resolve a username within the caller's tenant and return no
+matches for an unknown username.
+
 ## 13. Concurrent writers
 
 Every library write stays correct on SQLite and on Postgres by the locking
@@ -789,18 +792,26 @@ first statement, so writes run one at a time; on Postgres a write locks
 each row it reads and then writes, in the read. Code that runs on both does
 both.
 
-- **Locks are taken in one order:** a product's locks, through the roles
-  interface, then a task, a request, a knowledge entry, a space, and a file.
+- **Library rows are locked in one order:** tenant, person, task, request,
+  knowledge entry, space and file. Content writes take product role locks
+  before their library locks. Person removal locks the person before the
+  product rows its cleanup deletes; product paths that lock their own rows
+  first must not lock the person afterwards. Products adding person gates to
+  credential or membership paths take those gates before their own row locks.
+  Tenant slug claims follow the tenant lock and precede any space work.
+  A rename claims the new slug before retiring the old one;
+  a refused current slug returns immediately, without taking a second slug
+  lock. No operation holds a retired slug while claiming a current one.
   No operation locks an earlier kind after a later one.
 - **Only the first operation can contend on existing data.** A handed
   transaction follows [section 7.1](#71-run-one-write): its later operations
-  touch only data inside a space it created. Other transactions
+  touch only a tenant or data inside a space it created. Other transactions
   cannot see or lock that data, so a later operation cannot close a wait-for
   cycle. Holding the first operation's locks until the product commits can
   delay another writer without reversing this order.
 - **A counter is taken in one statement** that adds one to the space's
-  counter and returns the value, so concurrent takers queue on the space
-  row and none reuses a number.
+  counter for content, or the tenant's counter for spaces, and returns the
+  value. Concurrent takers queue on that row and none reuses a number.
 - **A state and holder check follows the lock.** A write that needs a task in a
   given state or held by its caller, or a request to be `pending`, checks after
   locking that row.
@@ -811,7 +822,10 @@ both.
 
 | Write | Locks, in order | Stays correct because |
 | --- | --- | --- |
-| Create a space | None | The unique number refuses a second space with the same number |
+| Create a tenant | New tenant, then slug claim | The slug primary key and conditional claim admit only one current owner |
+| Rename a tenant | Tenant, then new slug claim, then old slug | A current slug cannot be taken; a retired mapping can be claimed atomically |
+| Add, rename or remove a person | Existing person with `FOR NO KEY UPDATE`, then any product removal rows | Person changes serialize; removal permits foreign-key key-share checks and retains names and the first-addition time |
+| Create a space | Tenant counter | Concurrent creations in a tenant get distinct numbers; tenants have independent counters |
 | Change a space | Space, by its update | Each change sets only its own fields |
 | Create a task, started or planned | Space counter | Concurrent creations take distinct, consecutive numbers |
 | Claim a task | Task | State and holder are checked again under the lock; competing planned claims see the winning holder |
@@ -843,7 +857,7 @@ The Knowledge and request writes follow the same rules.
 
 - **The library names nothing of one product.** No identifier in the
   library names a database engine, a storage backend or its temporary
-  files, a product's record of people or of memberships, or a kind of
+  files, a product's source of people or record of memberships, or a kind of
   credential, and no code branches for one product. Three exceptions name
   a database backend. They are the `sqlite` and `postgres` features, the
   code that picks a statement's form by the connection's backend, and the
@@ -860,9 +874,14 @@ The Knowledge and request writes follow the same rules.
 The library's direct scenarios run on Postgres, with one SQLite exception
 for the handed-transaction precondition. What only Postgres can show, such
 as two writers racing, and what no Lorebay entry point can reach (a write the product abandons, another
-tenant's space, a space number that is not positive) is tested against
+tenant's space) is tested against
 Postgres through the public API of `lorebay-lib-core`, with test
 implementations of the interfaces the tested operations call.
+
+**Tenant and space creation have named Postgres races.** Two tenant creates
+claim one slug: one commits, the other is refused with a free suggestion and
+leaves no tenant row. Two spaces created in one tenant both commit with
+distinct numbers, and each reads back by its tenant-scoped key.
 
 **Concurrent claims of one planned task** is a named library scenario: two
 agents claim the same `planned` task at once; exactly one wins, and the other
@@ -917,6 +936,3 @@ The tests follow the
   the resource's path.
 - [PostgreSQL: explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html):
   row locks taken by `FOR UPDATE`, wait-for cycles and deadlock detection.
-
-- [Rustix directory cookies](https://docs.rs/rustix/1.1.6/rustix/fs/struct.RawDirEntry.html#method.next_entry_cookie):
-  the local backend resumes bounded directory pages with the next-entry seek cookie.

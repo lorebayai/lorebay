@@ -25,7 +25,7 @@ This doc covers the four space roles, what each may do in every library
 operation, and the checks that decide which space a call acts on. Who
 belongs to a space with which space role, and how that changes, is the
 product's record, which the library reads through the
-[space roles interface](../architecture/library.md#63-space-roles); how a
+[space roles interface](../architecture/library.md#62-space-roles); how a
 caller is verified is the product's too.
 
 It does not cover how a product maps roles of its own to the library's
@@ -53,6 +53,7 @@ except where the table says otherwise.
 
 | Resource | Operation | Person | Agent |
 | --- | --- | --- | --- |
+| Person | List active people in the caller's tenant | Yes | No |
 | Space | List own spaces, read one | Yes | Yes |
 | Space | Change name and summary | Owner, admin | No |
 | Task | List, read one, read its Scratchpad and result history | Yes | Yes |
@@ -93,6 +94,13 @@ except where the table says otherwise.
   checkpoints and files.
 - **Knowledge belongs to the whole space**, not to one person; see
   [Knowledge](knowledge.md).
+- **Person feeds are the product's rule.** Products authorize adding, renaming
+  and removing their tenant people before calling the handed operations.
+  These operations have no MCP tool and require no space role.
+- **Tenant access is the product's rule.** The product authorizes creating
+  and renaming tenants and reading their metadata before calling the library.
+  Tenant creation and renaming require a person caller; no space role applies.
+  The tenant operations have no MCP tool.
 - **Creating a space is the product's rule.** The library inserts the space
   inside the product's write; see
   [Library architecture](../architecture/library.md#8-tenant-and-space-numbers).

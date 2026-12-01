@@ -7,28 +7,66 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
+- Tenant people have product-supplied records through `Person`, checked
+  `PersonDetails` and handed `add_person`, `rename_person` and `remove_person`
+  operations. Products add their own removal effects in the handed transaction.
+  Writes record `WriteOperation::AddPerson`, `WriteOperation::RenamePerson`
+  or `WriteOperation::RemovePerson`. `people_in_tenant`, `person_by_id` and
+  `person_by_username` include removed records; `list_people` pages the active
+  directory. `PersonError` exposes `person.id_taken`, `person.username_taken`,
+  `person.not_found`, `request.invalid_body`, `request.invalid_query` and
+  `server.internal` codes, plus caller and tenant errors.
+- **Breaking:** `PersonNames` and `LibraryInterfaces.names` are removed.
+  Names and username filters read tenant person records, including historical
+  names after removal. Person rows follow tenants and precede tasks in the
+  library lock order; removal takes the person before product cleanup rows.
+  Existing person rows are read with `FOR NO KEY UPDATE` on Postgres;
+  removal permits foreign-key key-share checks while excluding other changes
+  to the same person.
+- **Breaking:** Tenant slugs reject the shared reserved list and every
+  one- and two-character value. `TenantInputError::ReservedSlug` reports this
+  refusal; `TENANT_SLUG_MIN_BYTES` exposes the minimum accepted length.
+- **Breaking:** The create migration adds `space_person`
+  in place; existing databases must be recreated, with no upgrade step.
+- Products may join `space_person` read-only on `id`, `tenant_id`, `username`
+  and `removed_at`; changing these contract columns is breaking.
+- Tenants have names, current and retained slugs, creators and creation times.
+  Core exposes creation, renaming, slug availability with suggestions, slug
+  resolution and batch reads by ID and slug. The product supplies the tenant ID
+  in the caller and authorizes these operations. Tenant writes record
+  `WriteOperation::CreateTenant` or `WriteOperation::RenameTenant`.
+- **Breaking:** `create_space` allocates its number from the tenant's atomic
+  counter instead of accepting a number; `highest_space_number`,
+  `SpaceInputError::InvalidNumber`, `SpaceError::NumberTaken` and its
+  `space.number_taken` code are removed. Unexpected insert failures propagate
+  as database errors. `SpaceError::Tenant` wraps tenant errors; `create_space`
+  returns `tenant.not_found` when the caller's tenant has no record. Products
+  must create their tenant before creating its first space.
+  Space numbers and keys are unique within a tenant. The create migration adds
+  `space_tenant` and `space_tenant_slug`, a tenant foreign key and the unique
+  `(tenant_id, number)` index in place. Existing databases must be recreated;
+  there is no upgrade migration.
 - `LibraryState::run_write_in_transaction` takes a transaction
   and a closure, returning ordered change records and pending file deletions.
   Its first operation may act on existing data; later operations may act
-  only inside a space created by the same transaction. Space creation is
-  first-operation-only; cleanup operations use separate write entries. The
-  product calls the entry once per transaction, owns commit/rollback and calls
+  only on a tenant or inside a space created by the same entry call. Tenant
+  creation, tenant renaming and unscoped cleanup are first-operation-only.
+  Creating a space after the first operation requires a newly created tenant,
+  so one entry call may create a tenant and its optional first space. Tenant
+  rows precede all other library row kinds in the lock order. The product
+  calls the entry once per transaction, owns commit/rollback and calls
   `delete_committed_files` after commit. SQLite callers begin immediate and
   make no nested call that opens its own transaction. `run_write` retains
   its signature and exactly-one-operation behavior, with no extra statement.
 - **Breaking:** The cleanup batch-size constant is private to the crate.
-- Cleanups acknowledge each completed deletion attempt, retain progress at
-  a deadline, and log refusals while allowing later work to continue. Each
-  cleanup kind has its own mutex; bookkeeping emits no content write record.
-- The local directory resumes bounded pages with native directory cookies
-  instead of walking and stat-ing the whole directory for every page,
-  returning a processed prefix when metadata reads consume its work window.
-- **Breaking:** Both cleanup operations take `&LibraryState` and return
+- **Breaking:** Both cleanup rounds take `&LibraryState` and return
   `CleanupResult { removed, work_left }`. Each call processes at most 100
   entries within 20 seconds, persists its cursor and pending deletions,
   resumes after cancellation or a new state, and serializes overlapping
-  calls of the same kind sharing a state. Products call again immediately
-  while work remains.
+  calls of the same kind sharing a state. The kinds advance independently.
+  Products call again immediately while work remains. Each completed deletion
+  attempt is acknowledged; refusals are logged while later work continues,
+  and bookkeeping emits no content write record.
 - **Breaking:** `FileStorage::list` takes a bounded `FilePage` and returns
   `StoredFilePage` with a durable continuation token. Storage implementations
   must support continuation after earlier files have been deleted.

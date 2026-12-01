@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 use url::Url;
 
-use crate::helpers::{Server, create_space, request, wait_for_postgres_locks};
+use crate::helpers::{Server, TEST_PASSWORD, create_space, request, wait_for_postgres_locks};
 
 const CLI_CLIENT: &str = "lorebay-cli";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -426,4 +426,31 @@ async fn contended_exchange(server: &Server, codes: &Value) -> (Response, Respon
     observer.close().await.unwrap();
     database.close().await.unwrap();
     responses
+}
+
+#[tokio::test]
+async fn exchange_codes_fails_when_person_was_removed_from_users_file() {
+    let server = Server::start().await;
+    let person = server.tokens().await;
+    let agent_client = server.register_client("Pending agent").await;
+    let agent_code = server
+        .approve_code(&agent_client, Some("Pending agent"))
+        .await;
+    let cli_code = server.approve_code(CLI_CLIENT, None).await;
+    let device = codes(&server).await;
+    assert_decision(decide(&server, &device, &person, "approve").await).await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
+    for (client, code) in [
+        (&agent_client[..], &agent_code[..]),
+        (CLI_CLIENT, &cli_code[..]),
+    ] {
+        assert_error(server.exchange_code(client, code).await, "invalid_grant").await;
+    }
+    assert_error(
+        exchange(&server, CLI_CLIENT, &device).await,
+        "invalid_grant",
+    )
+    .await;
+    server.stop().await;
 }

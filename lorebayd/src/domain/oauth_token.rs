@@ -9,19 +9,19 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::entity::account::Model as Account;
 use crate::entity::agent_sign_in::ActiveModel;
 use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_code, refresh_token_history};
 use crate::repository::OAuthClientRepository;
-use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
+use lorebay_lib_core::Person as Account;
 
 use crate::time::now_millis;
 
+use super::People;
 use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::person_sign_in::{
@@ -296,12 +296,12 @@ async fn active_account<C: ConnectionTrait>(
     connection: &C,
     id: &str,
 ) -> Result<Account, TokenError> {
-    AccountRepository::builder()
+    People::builder()
         .connection(connection)
         .build()
         .by_id(id)
         .await?
-        .filter(|account| account.deleted_at.is_none())
+        .filter(|account| account.removed_at.is_none())
         .ok_or(TokenError::InvalidGrant)
 }
 

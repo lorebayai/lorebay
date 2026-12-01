@@ -1,3 +1,4 @@
+use super::people::people_names;
 use std::collections::{HashMap, HashSet};
 
 use lorebay_lib_types::{decode_cursor, encode_cursor, sha256_hex};
@@ -104,7 +105,7 @@ pub async fn list_person_requests(
                     .flatten()
                 })
                 .collect::<Vec<_>>();
-            let names = state.names().names(handle, &ids).await?;
+            let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
             Ok(Page {
                 items: named_items(&rows, &names, handle.transaction()).await?,
                 next_cursor,

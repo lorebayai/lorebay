@@ -49,7 +49,9 @@ POST /api/v1/spaces/{space}/requests/{key}/approve
 - **OAuth endpoints are outside `/api/v1`**, at the standard locations:
   metadata, registration, authorize, device authorization and token. The
   authorization server metadata names the device authorization endpoint and
-  its grant; device sign-in follows
+  its grant. Clients open the metadata's authorization endpoint,
+  `/oauth/authorize`, with their authorization parameters for sign-in and
+  consent; device sign-in follows
   [Identity](../architecture/identity.md#5-sign-in).
 - **File content URLs are outside `/api/v1`.** They are short-lived URLs
   that point at `lorebayd` with a local directory, and at S3 with S3, a
@@ -77,7 +79,7 @@ POST /api/v1/spaces/{space}/requests/{key}/approve
   library's error code, such as `task.not_found`, with an HTTP status Lorebay
   chooses in one place; `task.state_invalid`, `task.held`, `task.not_holder`,
   `task.has_work`, `task.result_changed`, `agent_file.not_uploaded`,
-  `agent_file.refused`, `agent_file.too_large`, `space.number_taken`,
+  `agent_file.refused`, `agent_file.too_large`,
   `knowledge.name_taken`, `knowledge.version_changed`, `person_request.decided`,
   `person_request.outdated` and `person_request.revision_changed` answer 409.
 - **Body conversion errors return `request.invalid_body` with HTTP 400.**
@@ -115,7 +117,10 @@ POST /api/v1/spaces/{space}/requests/{key}/approve
   parameters; the two flags cannot both be true.
 
 - **Listing users** exists for adding space members. Everyone signed in may
-  call it and sees every username.
+  call it and sees every active username from the library's person records,
+  in ascending username order. `GET /api/v1/users` uses caller-bound cursor
+  paging (default 20, maximum 100); removed people remain named on old work
+  but are omitted here.
 - **Revoking an absent agent returns `agent.not_found` with HTTP 404.**
   `DELETE /api/v1/agents/{name}` returns `agent.not_found` with a `name`
   field error (`not_found`) naming `{name}` and pointing to

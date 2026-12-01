@@ -42,10 +42,13 @@ It does not cover:
 
 - **No external dependencies by default.** `lorebayd` starts with a data
   directory that holds the SQLite file and the file content.
-- **A data directory from `v0.1.3` or later is upgraded in place at
-  startup**, by the migrations it lacks. One from before `v0.1.3` is
-  refused: delete it and start with an empty one; the users file recreates
-  the accounts.
+- **A data directory or Postgres database written by an earlier release is
+  refused at startup.** Replace it with an empty one; the users file
+  recreates the accounts. There is no in-place upgrade until the fixed
+  daily-use deployment exists. Database compatibility is checked before
+  reading the users file, so an invalid or missing users file does not hide
+  the earlier-release refusal. A fresh database may be initialized before
+  users-file validation refuses startup.
 - **`database_url` chooses Postgres; leaving it unset chooses SQLite.** Set
   `LOREBAYD__DATABASE_URL` or the JSON key to a `postgres://` or
   `postgresql://` connection URL. SQLite uses `lorebay.sqlite3` in the data
@@ -81,6 +84,14 @@ It does not cover:
   stored content in regular files with names outside the library's location format.
   It rechecks file type and modification time before deleting. See
   [System architecture](system.md#6-background-jobs).
+- **Local listing resumes Linux directory seek cookies** through
+  [Rustix](https://docs.rs/rustix/1.1.6/rustix/fs/struct.RawDirEntry.html#method.next_entry_cookie).
+  Its cursor records the directory's device and inode; a replaced directory
+  starts a new walk. Each page consumes at most the requested limit in
+  directory entries and stats only valid locations in that page, so a scan
+  is linear. After four seconds of page work it returns the processed prefix
+  and its cookie, leaving time for reference checks and a checkpoint within
+  the cleanup budget.
 - **Every download is checked against its record.** The file URLs
   `lorebayd` serves ask the library whether the file is still recorded,
   so a URL stops working once its file is deleted.

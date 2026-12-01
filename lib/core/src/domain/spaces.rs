@@ -1,15 +1,16 @@
+use super::people::people_names;
 use std::collections::HashMap;
 use std::slice::from_ref;
 
 use lorebay_lib_types::{decode_cursor, encode_cursor};
-use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
+use sea_orm::{DbErr, IntoActiveModel, Set};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::space;
 use crate::operation::OperationAccess;
-use crate::repository::SpaceRepository;
+use crate::repository::{SpaceRepository, TenantRepository};
 use crate::{Caller, LibraryState, MembershipPage, OperationHandle, Write, WriteOperation};
 
 use super::CallerError;
@@ -19,6 +20,7 @@ use super::pagination::{Page, PageOptions, PageSizeError};
 use super::space_access::{
     AuthorizedSpace, READ_ROLES, SpaceAccessError, SpaceReference, SpaceRole, check_space,
 };
+use super::tenants::TenantError;
 use super::time::now_millis;
 
 pub const SPACE_NAME_MAX_BYTES: usize = 256;
@@ -41,8 +43,8 @@ pub enum SpaceError {
     InvalidCursor,
     #[error(transparent)]
     InvalidPageSize(#[from] PageSizeError),
-    #[error("Space number is already in use")]
-    NumberTaken,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
 }
 
 impl SpaceError {
@@ -53,7 +55,7 @@ impl SpaceError {
             Self::Database(_) | Self::Internal(_) => "server.internal",
             Self::Input(_) => "request.invalid_body",
             Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
-            Self::NumberTaken => "space.number_taken",
+            Self::Tenant(error) => error.code(),
         }
     }
 }
@@ -63,8 +65,6 @@ impl SpaceError {
 pub enum SpaceInputError {
     #[error("Must not be empty.")]
     Empty(&'static str),
-    #[error("Must be positive.")]
-    InvalidNumber,
     #[error("Provide a name or summary.")]
     NoChanges,
     #[error("Must be at most {1} UTF-8 bytes.")]
@@ -75,7 +75,6 @@ impl SpaceInputError {
     pub const fn field(&self) -> &'static str {
         match self {
             Self::Empty(field) | Self::TooLong(field, _) => field,
-            Self::InvalidNumber => "number",
             Self::NoChanges => "body",
         }
     }
@@ -83,7 +82,6 @@ impl SpaceInputError {
     pub const fn field_code(&self) -> &'static str {
         match self {
             Self::Empty(_) | Self::NoChanges => "required",
-            Self::InvalidNumber => "invalid",
             Self::TooLong(_, _) => "too_long",
         }
     }
@@ -146,34 +144,28 @@ impl SpaceChanges {
     }
 }
 
-pub async fn highest_space_number(
-    transaction: &DatabaseTransaction,
-) -> Result<Option<i64>, SpaceError> {
-    Ok(SpaceRepository::builder()
-        .connection(transaction)
-        .build()
-        .highest_number()
-        .await?)
-}
-
 pub async fn create_space(
     write: &mut Write<'_>,
     caller: &Caller,
-    number: i64,
     creator_role: SpaceRole,
     input: NewSpace,
 ) -> Result<(Space, SpaceReference), SpaceError> {
     write.begin_operation(Some(caller))?;
-    write.require_first_operation()?;
-    if number <= 0 {
-        return Err(SpaceInputError::InvalidNumber.into());
-    }
-    let caller_person = name_for(write.state(), write.handle(), caller).await?;
+    let tenants = TenantRepository::builder()
+        .connection(write.transaction())
+        .build();
+    tenants
+        .by_id(&caller.tenant_id)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    write.check_tenant(&caller.tenant_id)?;
+    let caller_person = name_for(write.handle(), caller).await?;
     let now = now_millis()?;
+    let number = tenants.take_space_number(&caller.tenant_id).await?;
     let repository = SpaceRepository::builder()
         .connection(write.transaction())
         .build();
-    let result = repository
+    let space = repository
         .insert(space::ActiveModel {
             id: Set(primary_key()),
             number: Set(number),
@@ -187,18 +179,7 @@ pub async fn create_space(
             created_at: Set(now),
             updated_at: Set(now),
         })
-        .await;
-    let space = match result {
-        Err(error)
-            if matches!(
-                error.sql_err(),
-                Some(sea_orm::SqlErr::UniqueConstraintViolation(_))
-            ) =>
-        {
-            return Err(SpaceError::NumberTaken);
-        }
-        result => result?,
-    };
+        .await?;
     let reference = SpaceReference {
         id: space.id.clone(),
         number,
@@ -226,7 +207,7 @@ pub async fn list_spaces(
     let after_number = space_position(caller, &options)?;
     state
         .run_read(async |handle| {
-            let caller_person = name_for(state, handle, caller).await?;
+            let caller_person = name_for(handle, caller).await?;
             let request = MembershipPage {
                 person_id: caller.person_id(),
                 tenant_id: &caller.tenant_id,
@@ -287,7 +268,7 @@ pub async fn read_space(
         .run_read(async |handle| {
             let access = OperationAccess::Read(state, handle);
             let authorized = check_space(access, caller, key, READ_ROLES).await?;
-            let caller_person = name_for(state, handle, caller).await?;
+            let caller_person = name_for(handle, caller).await?;
             Ok((authorized, caller_person).into())
         })
         .await
@@ -302,7 +283,7 @@ pub async fn change_space(
     write.begin_operation(Some(caller))?;
     caller.person()?;
     let authorized = check_space(write.access(), caller, key, CHANGE_ROLES).await?;
-    let caller_person = name_for(write.state(), write.handle(), caller).await?;
+    let caller_person = name_for(write.handle(), caller).await?;
     let mut model = authorized.space.into_active_model();
     if let Some(name) = changes.name {
         model.name = Set(name);
@@ -330,18 +311,16 @@ pub async fn change_space(
 const CURSOR_VERSION: &str = "spaces-v1";
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
-async fn name_for(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-) -> Result<String, SpaceError> {
+async fn name_for(handle: OperationHandle<'_>, caller: &Caller) -> Result<String, SpaceError> {
     let person_id = caller.person_id().to_owned();
-    state
-        .names()
-        .names(handle, from_ref(&person_id))
-        .await?
-        .remove(&person_id)
-        .ok_or_else(|| DbErr::Type("Missing caller person name".into()).into())
+    people_names(
+        handle.transaction(),
+        &caller.tenant_id,
+        from_ref(&person_id),
+    )
+    .await?
+    .remove(&person_id)
+    .ok_or_else(|| DbErr::Type("Missing caller person name".into()).into())
 }
 
 fn space_position(caller: &Caller, options: &PageOptions) -> Result<i64, SpaceError> {

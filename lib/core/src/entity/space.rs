@@ -7,9 +7,9 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub id: String,
-    #[sea_orm(unique)]
+    #[sea_orm(unique_key = "space_tenant_number")]
     pub number: i64,
-    #[sea_orm(column_type = "Text")]
+    #[sea_orm(column_type = "Text", unique_key = "space_tenant_number")]
     pub tenant_id: String,
     #[sea_orm(column_type = "Text")]
     pub name: String,
@@ -33,6 +33,14 @@ pub enum Relation {
     SpacePersonRequest,
     #[sea_orm(has_many = "super::space_task::Entity")]
     SpaceTask,
+    #[sea_orm(
+        belongs_to = "super::space_tenant::Entity",
+        from = "Column::TenantId",
+        to = "super::space_tenant::Column::Id",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    SpaceTenant,
 }
 
 impl Related<super::space_agent_file::Entity> for Entity {
@@ -56,6 +64,12 @@ impl Related<super::space_person_request::Entity> for Entity {
 impl Related<super::space_task::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpaceTask.def()
+    }
+}
+
+impl Related<super::space_tenant::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpaceTenant.def()
     }
 }
 

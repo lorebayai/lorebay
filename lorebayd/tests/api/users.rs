@@ -1,9 +1,12 @@
+use crate::mcp::tools::call;
+use crate::tasks::helpers::{SPACE, TASKS, create, read, space_member};
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::helpers::{
-    Server, TEST_PASSWORD, assert_problem, create_space, list, list_response, login, walk,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list, list_page,
+    list_response, login, request, walk,
 };
 
 #[tokio::test]
@@ -130,4 +133,103 @@ async fn assert_user_cursors(server: &Server, owner: &Value) {
         "auth.unauthorized",
     )
     .await;
+}
+
+#[tokio::test]
+async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team", "Shared work").await;
+    let directory = server.stop().await;
+    let users = [("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)];
+    let server = Server::restart_with_users(directory, &users).await;
+    let owner = server.tokens().await;
+    assert_eq!(
+        walk(&server, &owner, USERS_PATH, "1", 99).await,
+        vec![json!({"username":"alice"}), json!({"username":"bob"})]
+    );
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let bob = login(&server, "bob").await;
+    let agent = authorize_for(&server, &bob, "Bob agent").await;
+    let task = create(&server, &agent, SPACE, "Historical work").await;
+    let result = call(
+        &server,
+        &agent,
+        "update_task",
+        json!({"task_id":task["task_id"],"result":"Retained result"}),
+    )
+    .await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users(directory, &users[..1]).await;
+    let owner = server.tokens().await;
+    let historical = read(&server, &owner, "TK-1").await;
+    assert_eq!(historical["person"], "bob");
+    assert_eq!(historical["agent_name"], "Bob agent");
+    assert_eq!(historical["result"], "Retained result");
+    assert_eq!(historical["task_id"], task["task_id"]);
+    assert_eq!(historical["result_version"], result["result_version"]);
+    assert_historical_task(&server, &owner, &task).await;
+    let directory = server.stop().await;
+    let server = Server::restart_with_users(directory, &users).await;
+    let owner = server.tokens().await;
+    let bob = login(&server, "bob").await;
+    assert_eq!(list(&server, &bob, "/api/v1/spaces").await, json!([]));
+    space_member(&server, &owner, Method::POST, "contributor").await;
+    let canceled = request(
+        &server,
+        &bob,
+        Method::PATCH,
+        &format!("{TASKS}/{}", task["task_id"].as_str().unwrap()),
+        json!({"state":"canceled","state_reason":"Finished elsewhere"}),
+    )
+    .await;
+    assert_eq!(canceled.status(), StatusCode::OK);
+    assert_eq!(
+        canceled.json::<Value>().await.unwrap()["data"]["person"],
+        "bob"
+    );
+    assert_eq!(walk(&server, &owner, USERS_PATH, "1", 99).await.len(), 2);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn startup_keeps_spaces_when_tenant_slug_changes() {
+    let server = Server::start().await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team", "Shared work").await;
+    let mut directory = server.stop().await;
+    for slug in ["abc", "login-team", "lorebay"] {
+        let server =
+            Server::restart_configured(directory, |config| config.tenant_slug = slug.to_owned())
+                .await;
+        let owner = server.tokens().await;
+        assert_eq!(
+            list(&server, &owner, "/api/v1/spaces").await[0]["name"],
+            "Team"
+        );
+        directory = server.stop().await;
+    }
+    let server = Server::restart(directory).await;
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Next", "Next space").await;
+    assert_eq!(
+        list(&server, &owner, "/api/v1/spaces").await[1]["key"],
+        "SPACE-2"
+    );
+    server.stop().await;
+}
+
+async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {
+    let viewer = server.authorize_agent("History reader").await;
+    let fetched = call(
+        server,
+        &viewer.tokens,
+        "get_task",
+        json!({"space":SPACE,"key":"TK-1","include_results":true}),
+    )
+    .await;
+    assert_eq!(fetched["person"], "bob");
+    assert_eq!(fetched["results"]["data"][0]["person"], "bob");
+    let filtered = list_page(server, owner, TASKS, &[("person", "bob")]).await;
+    assert_eq!(filtered["data"][0]["task_id"], task["task_id"]);
 }

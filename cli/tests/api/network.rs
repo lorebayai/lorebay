@@ -221,13 +221,18 @@ async fn login_device_waits_at_slower_pace_when_server_requests_slow_down() {
     proxy.server.decide_device(&login, "approve").await;
     assert_success(&login.finish().await);
     let requests = proxy.requests.lock().await;
-    assert_eq!(requests.len(), 3);
-    assert!(requests[0]["elapsed_ms"].as_u64().unwrap() >= 1000);
+    assert!(requests.len() >= 2);
     assert_eq!(requests[0]["status"], 400);
-    assert_eq!(requests[1]["status"], 400);
-    assert_eq!(requests[2]["status"], 200);
-    assert!(requests[1]["elapsed_ms"].as_u64().unwrap() >= 6000);
-    assert!(requests[2]["elapsed_ms"].as_u64().unwrap() >= 6000);
+    assert_eq!(requests[0]["error"], "slow_down");
+    for request in &requests[1..requests.len() - 1] {
+        assert_eq!(request["status"], 400);
+        assert_eq!(request["error"], "authorization_pending");
+    }
+    let last = requests.last().unwrap();
+    assert_eq!(last["status"], 200);
+    assert!(last["error"].is_null());
+    assert_minimum_spacing(&requests[..1], 1000);
+    assert_minimum_spacing(&requests[1..], 6000);
     assert_success(&proxy.server.run(&["agent", "list"]).await);
 }
 
@@ -597,11 +602,16 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
             .split_whitespace()
             .nth(1)
             .and_then(|value| value.parse::<u16>().ok());
+        let error = response
+            .windows(4)
+            .position(|bytes| bytes == b"\r\n\r\n")
+            .and_then(|start| serde_json::from_slice::<Value>(&response[start + 4..]).ok())
+            .map(|body| body["error"].clone());
         state
             .requests
             .lock()
             .await
-            .push(json!({"status": status, "elapsed_ms": elapsed}));
+            .push(json!({"status": status, "error": error, "elapsed_ms": elapsed}));
     }
     if refresh && take_fault(&state.fault, LOSE_REFRESH) {
         return Ok(());
@@ -626,16 +636,19 @@ async fn device_response(
     body: &[u8],
     response: Vec<u8>,
 ) -> io::Result<Vec<u8>> {
-    if take_fault(&state.fault, DEVICE_SLOW_DOWN)
-        || state
-            .fault
-            .compare_exchange(
-                DEVICE_SLOW_DOWN_OUTAGE,
-                DEVICE_OUTAGE_ONCE,
-                Ordering::SeqCst,
-                Ordering::SeqCst,
-            )
-            .is_ok()
+    if take_fault(&state.fault, DEVICE_SLOW_DOWN) {
+        let body = json!({"error": "slow_down"}).to_string();
+        return Ok(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
+    }
+    if state
+        .fault
+        .compare_exchange(
+            DEVICE_SLOW_DOWN_OUTAGE,
+            DEVICE_OUTAGE_ONCE,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        )
+        .is_ok()
     {
         return upstream(&state.upstream, request, body).await;
     }

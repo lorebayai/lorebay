@@ -31,7 +31,7 @@ pub async fn claim_task(
     }
     task.holder = Some(agent.clone());
     task.agent_name = Some(agent);
-    save_hold(write, task, WriteOperation::ClaimTask).await
+    save_hold(write, &caller.tenant_id, task, WriteOperation::ClaimTask).await
 }
 
 pub async fn release_task(
@@ -58,11 +58,12 @@ pub async fn release_task(
     if let Some(planner) = &task.planner_person_id {
         task.person_id = planner.clone();
     }
-    save_hold(write, task, WriteOperation::ReleaseTask).await
+    save_hold(write, &caller.tenant_id, task, WriteOperation::ReleaseTask).await
 }
 
 async fn save_hold(
     write: &mut Write<'_>,
+    tenant: &str,
     task: space_task::Model,
     operation: WriteOperation,
 ) -> Result<TaskRead, TaskError> {
@@ -72,7 +73,7 @@ async fn save_hold(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
-    let result = full_task(write.state(), write.handle(), task, None).await?;
+    let result = full_task(tenant, write.handle(), task, None).await?;
     write.record(operation, Some(space));
     Ok(result)
 }

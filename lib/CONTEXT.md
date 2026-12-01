@@ -6,19 +6,19 @@ other terms are written in lowercase in running text.
 
 ## Library
 
-**Library**: The features every product shares: spaces, tasks, checkpoints,
-files, Knowledge, requests and the MCP tools, built into a product's
-process as the `lorebay-lib-*` crates.
+**Library**: The features every product shares: tenants, spaces, tasks,
+checkpoints, files, Knowledge, requests and the MCP tools, built into a
+product's process as the `lorebay-lib-*` crates.
 
-**Product**: A program built on the library. It holds people, how they sign
-in, who belongs to which space, its own entry points and its deployment.
-Lorebay is the first product.
+**Product**: A program built on the library. It supplies people to the library
+and holds how they sign in, who belongs to which space, its own entry points
+and its deployment. Lorebay is the first product.
 
 **Operation**: One thing the library does for a caller, such as creating a
 task, run as one read or one write.
 
-**Interface**: One of the five traits a product implements for the library:
-caller, person names, space roles, database and file storage.
+**Interface**: One of the four traits a product implements for the library:
+caller, space roles, database and file storage.
 
 **Entry point**: A way callers reach the library's operations, such as the
 MCP layer or a product's own Web API.
@@ -31,12 +31,17 @@ tools, inside the product's process.
 **Actor**: The identity that performs an operation: a person, or an agent
 acting for its sponsor.
 
-**Tenant**: The unit that owns data. The product passes its tenant on every
-call, and an operation answers a space of another tenant, and anything in
-it, as not found.
+**Tenant**: The unit that owns data, held by the library with its name, slug,
+creator and creation time. The product passes its tenant on every call, and
+an operation answers a space of another tenant, and anything in it, as not
+found.
 
 **Tenant ID**: The product's ID of the tenant a space belongs to, stored on
-the space. It is the tenant, not a role.
+the space and referring to the library's tenant record. It is the tenant, not
+a role.
+
+**Tenant slug**: A lowercase ASCII name used to resolve a tenant. A renamed
+tenant keeps answering at its old slug until another tenant claims it.
 
 ## Spaces and roles
 
@@ -54,8 +59,8 @@ to space.
 
 ## People and agents
 
-**Person**: Someone a product signs in, known to the library only by the
-product's ID.
+**Person**: Someone a product signs in, held in a tenant by the library under
+the product's stable ID, with a username, name and addition/removal times.
 
 **Agent**: A program that acts for its sponsor, such as a harness, with a
 name unique among its sponsor's agents; a sponsor can have several. Its

@@ -13,6 +13,16 @@ skill, tagged `v<version>`. The library's changes are in
 
 ### Changed
 
+- Data directories and Postgres databases written by earlier releases are
+  refused at startup. Start with an empty one; the users file recreates the
+  accounts. This refusal takes precedence over users-file errors.
+- `lorebayd` feeds people into the library instead of keeping an account
+  table. Username remains the name; removal retains historical attribution,
+  and a re-added username retains its person ID without old credentials or
+  memberships. Existing databases must be recreated; there is no upgrade step.
+- `tenant_slug` defaults to `lorebay` and renames the same tenant on restart;
+  reserved slugs refuse startup. An empty users file also refuses startup
+  with a configuration error naming `users_file`.
 - Image smokes for x86_64 and aarch64 run by hand in the `Image Smoke`
   workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and

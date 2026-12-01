@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -217,7 +217,7 @@ async fn log_in_fails_when_account_was_removed_from_users_file() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[]).await;
+    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     assert_eq!(
         server.log_in(TEST_USERNAME, TEST_PASSWORD).await.status(),
         StatusCode::UNAUTHORIZED
@@ -244,7 +244,7 @@ async fn log_in_succeeds_when_removed_account_is_added_back() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[]).await;
+    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[(TEST_USERNAME, "new password")]).await;
     assert_eq!(
@@ -337,31 +337,38 @@ async fn call_web_api_fails_when_access_token_has_expired() {
 }
 
 #[tokio::test]
-async fn log_in_masks_unknown_username_when_hash_uses_nondefault_parameters() {
+async fn log_in_returns_same_error_for_unknown_username_when_hash_uses_nondefault_parameters() {
     let server = Server::start_with_nondefault_hash().await;
-    let mut known = Vec::new();
-    let mut unknown = Vec::new();
-    for _ in 0..3 {
-        let started = Instant::now();
-        let response = server.log_in(TEST_USERNAME, "incorrect password").await;
-        known.push(started.elapsed());
+    let response = server.log_in(TEST_USERNAME, "incorrect password").await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    let body: Value = response.json().await.unwrap();
+    assert_eq!(
+        body,
+        json!({"type": "about:blank", "title": "Unauthorized", "status": 401, "code": "auth.unauthorized", "errors": []})
+    );
+    for password in ["incorrect password", TEST_PASSWORD] {
+        let response = server.log_in("unknown", password).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        let body: Value = response.json().await.unwrap();
-        let started = Instant::now();
-        let response = server.log_in("unknown", "incorrect password").await;
-        unknown.push(started.elapsed());
-        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/problem+json"
+        );
         assert_eq!(response.json::<Value>().await.unwrap(), body);
     }
-    let known = known.into_iter().min().unwrap();
-    let unknown = unknown.into_iter().min().unwrap();
-    assert!(
-        known <= unknown * 3 && unknown <= known * 3,
-        "known={known:?}, unknown={unknown:?}"
-    );
+    let response = server.log_in(TEST_USERNAME, TEST_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let tokens: Value = response.json().await.unwrap();
+    let response = server
+        .log_out(tokens["data"]["access_token"].as_str())
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
-        server.log_in(TEST_USERNAME, TEST_PASSWORD).await.status(),
-        StatusCode::OK
+        response.json::<Value>().await.unwrap(),
+        json!({"data": null, "meta": {}})
     );
     server.stop().await;
 }

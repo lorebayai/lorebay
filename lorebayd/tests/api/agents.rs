@@ -6,7 +6,7 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 
 use crate::helpers::{
-    AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_TIMEOUT, assert_problem,
+    AuthorizedAgent, REDIRECT_URI, Server, Settings, TEST_PASSWORD, TEST_TIMEOUT, assert_problem,
     authorize_for_client, list_page, list_response, login, two_people, walk,
 };
 
@@ -395,7 +395,7 @@ async fn call_web_api_fails_when_agent_account_was_removed() {
     let agent = server.authorize_agent("Build agent").await;
     assert_person_required(list_response(AGENTS_PATH, &server, &agent.tokens, &[]).await).await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[]).await;
+    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     assert_problem(
         list_response(AGENTS_PATH, &server, &agent.tokens, &[]).await,
         StatusCode::UNAUTHORIZED,

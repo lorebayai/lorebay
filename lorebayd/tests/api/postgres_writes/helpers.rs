@@ -70,7 +70,7 @@ impl Gate {
                         Expr::col(Alias::new("account_id")).in_subquery(
                             Query::select()
                                 .column(Alias::new("id"))
-                                .from(Alias::new("account"))
+                                .from(Alias::new("space_person"))
                                 .and_where(
                                     Expr::col(Alias::new("username")).is_in(users.iter().copied()),
                                 )

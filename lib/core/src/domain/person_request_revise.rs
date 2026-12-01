@@ -76,7 +76,7 @@ pub async fn revise_person_request_with_space(
         .update(model.into_active_model().reset_all())
         .await?;
     let result =
-        person_request_result(write.state(), write.handle(), &space.space.id, number).await?;
+        person_request_result(&caller.tenant_id, write.handle(), &space.space.id, number).await?;
     write.record(
         WriteOperation::RevisePersonRequest,
         Some(space.space.id.clone()),

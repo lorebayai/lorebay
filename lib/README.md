@@ -1,7 +1,7 @@
 # Lorebay library
 
-The library holds the features every product shares: spaces, tasks, checkpoints,
-files, Knowledge, requests and the MCP tools. Lorebay is the first
+The library holds the features every product shares: tenants, spaces, tasks,
+checkpoints, files, Knowledge, requests and the MCP tools. Lorebay is the first
 product built on it, and a project in another repository depends on the
 crates it needs.
 
@@ -30,7 +30,9 @@ Use `sqlite` for SQLite. Build with Rust 1.100 or later, the release this
 repository pins. Use the releases of the public dependencies that the
 library architecture names.
 
-Implement the five interfaces and construct a `LibraryState`. Apply the
+Implement the four interfaces and construct a `LibraryState`. Feed tenant people
+through its handed-transaction operations; usernames and names come from these
+records. Apply the
 library's `Migrator::up_in_transaction` inside the product's locked startup
 transaction before any product migration and before running any operation.
 Product transactions own commit and rollback.

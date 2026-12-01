@@ -1,3 +1,4 @@
+use super::people::people_names;
 use lorebay_lib_types::{decode_cursor, encode_cursor, sha256_hex};
 use sea_orm::{DatabaseTransaction, Set};
 use serde::Serialize;
@@ -31,7 +32,7 @@ pub async fn read_task_results(
     state
         .run_read(async |handle| {
             let task = task_by_key(state, handle, caller, space, key).await?;
-            result_page(state, handle, caller, &task, options).await
+            result_page(handle, caller, &task, options).await
         })
         .await
 }
@@ -58,7 +59,6 @@ pub(super) async fn record_result(
 }
 
 pub(super) async fn result_page(
-    state: &LibraryState,
     handle: OperationHandle<'_>,
     caller: &Caller,
     task: &space_task::Model,
@@ -90,7 +90,7 @@ pub(super) async fn result_page(
     let mut ids: Vec<_> = rows.iter().map(|row| row.person_id.clone()).collect();
     ids.sort_unstable();
     ids.dedup();
-    let names = state.names().names(handle, &ids).await?;
+    let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
     let items = rows
         .into_iter()
         .map(|row| {

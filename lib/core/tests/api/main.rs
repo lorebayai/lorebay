@@ -3,11 +3,10 @@ use std::sync::atomic::Ordering;
 
 use futures_util::future::join_all;
 use lorebay_lib_core::{
-    Caller, CheckpointContent, NewSpace, SpaceError, SpaceInputError, SpaceRole, TaskChanges,
-    TaskInclude, TaskState, WriteOperation, add_checkpoint, change_task,
-    complete_agent_file as record_completion, create_space, delete_task,
-    get_agent_file_download_url, highest_space_number, list_tasks, prepare_agent_file_completion,
-    read_task, register_agent_file, remove_orphaned_files, resolve_space,
+    Caller, CheckpointContent, TaskChanges, TaskInclude, TaskState, WriteOperation, add_checkpoint,
+    change_task, complete_agent_file as record_completion, delete_task,
+    get_agent_file_download_url, list_tasks, prepare_agent_file_completion, read_task,
+    register_agent_file, remove_orphaned_files, resolve_space,
 };
 use sea_orm::TransactionTrait;
 use tokio::sync::{Barrier, mpsc};
@@ -31,6 +30,7 @@ mod helpers;
 mod knowledge;
 mod person_requests;
 mod task_claims;
+mod tenants;
 mod transactions;
 
 #[tokio::test]
@@ -66,31 +66,6 @@ async fn complete_agent_file_refuses_registration_after_oversize_report() {
             .unwrap_err();
         assert_eq!(error.code(), "agent_file.refused");
         assert!(fixture.storage.contains(&location, b"retry"));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn create_space_refuses_nonpositive_numbers() {
-    with_postgres(async |fixture| {
-        for number in [0, -1] {
-            let input = NewSpace::new("Research".to_owned(), "Shared work".to_owned()).unwrap();
-            let error = fixture
-                .state
-                .run_write(async |write| {
-                    create_space(write, &fixture.person, number, SpaceRole::Owner, input).await
-                })
-                .await
-                .unwrap_err();
-            assert!(matches!(
-                error,
-                SpaceError::Input(SpaceInputError::InvalidNumber)
-            ));
-            assert_eq!(error.code(), "request.invalid_body");
-        }
-        let transaction = fixture.database.begin().await.unwrap();
-        assert_eq!(highest_space_number(&transaction).await.unwrap(), None);
-        transaction.commit().await.unwrap();
     })
     .await;
 }

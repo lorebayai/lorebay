@@ -29,7 +29,7 @@ pub enum ConfigError {
     #[error("could not parse env file {path} at line {line}")]
     EnvParse { path: PathBuf, line: usize },
     #[error("invalid configuration key {key}: {reason}")]
-    Invalid { key: String, reason: &'static str },
+    Invalid { key: String, reason: String },
     #[error("could not parse JSON file {path} at line {line}, column {column}")]
     JsonParse {
         path: PathBuf,
@@ -43,10 +43,10 @@ pub enum ConfigError {
 }
 
 impl ConfigError {
-    pub fn invalid(key: impl Into<String>, reason: &'static str) -> Self {
+    pub fn invalid(key: impl Into<String>, reason: impl Into<String>) -> Self {
         Self::Invalid {
             key: key.into(),
-            reason,
+            reason: reason.into(),
         }
     }
 }
