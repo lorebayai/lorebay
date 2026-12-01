@@ -23,6 +23,8 @@ pub use task_input::*;
 pub use task_results::*;
 pub use task_state::*;
 pub use tasks::*;
+pub use tenant_input::*;
+pub use tenants::*;
 
 use thiserror::Error;
 
@@ -69,4 +71,6 @@ mod task_input;
 mod task_results;
 mod task_state;
 mod tasks;
+mod tenant_input;
+mod tenants;
 mod time;

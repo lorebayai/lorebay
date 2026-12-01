@@ -36,6 +36,7 @@ use typed_builder::TypedBuilder;
 use crate::Config;
 use crate::api::{self, ApiError, Envelope};
 use crate::domain::account;
+use crate::domain::initialize_tenant;
 use crate::domain::person_sign_in::Identity;
 use crate::domain::token::TokenSigner;
 use crate::domain::user_store::UserStore;
@@ -81,6 +82,7 @@ pub async fn run(
         let settings = library::settings(&config);
         let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);
         let library = library::state(settings, &database, identity.clone(), storage.clone())?;
+        initialize_tenant(&library, &database).await?;
         let state = ServerState::builder()
             .library(library)
             .storage(storage)
@@ -117,6 +119,7 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
     "m20261118_000001_create_product_tables",
 ];
 const EARLIER_FILE_TABLE: &str = "space_artifact";
+const TENANT_TABLE: &str = "space_tenant";
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const POSTGRES_MAX_CONNECTIONS: u32 = 5;
@@ -256,9 +259,8 @@ async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Re
                 )
                 .await
                 .context("could not acquire database_url startup lock")?;
-        } else {
-            reject_earlier_data_directory(&transaction, directory).await?;
         }
+        reject_earlier_data_directory(&transaction, directory).await?;
         ProductMigrator::up_in_transaction(&transaction)
             .await
             .with_context(|| {
@@ -290,6 +292,7 @@ async fn reject_earlier_data_directory(
     transaction: &DatabaseTransaction,
     directory: &Path,
 ) -> Result<()> {
+    let manager = SchemaManager::new(transaction);
     if has_earlier_schema_migration(
         transaction,
         LibraryMigrator::migration_table_name(),
@@ -302,10 +305,22 @@ async fn reject_earlier_data_directory(
             EARLIER_PRODUCT_MIGRATIONS,
         )
         .await?
-        || SchemaManager::new(transaction)
-            .has_table(EARLIER_FILE_TABLE)
+        || manager.has_table(EARLIER_FILE_TABLE).await?
+        || (manager
+            .has_table(LibraryMigrator::migration_table_name().to_string())
             .await?
+            && !manager.has_table(TENANT_TABLE).await?)
     {
+        if transaction.get_database_backend() == DbBackend::Postgres {
+            let database: String = transaction
+                .query_one(Query::select().expr(Func::cust(Alias::new("current_database"))))
+                .await?
+                .context("Postgres did not return its current database")?
+                .try_get_by_index(0)?;
+            anyhow::bail!(
+                "Postgres database {database} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."
+            );
+        }
         anyhow::bail!(
             "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
             directory.display()

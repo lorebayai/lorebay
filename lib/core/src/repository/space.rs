@@ -1,8 +1,5 @@
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect,
-};
+use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
 
 use crate::entity::space::{ActiveModel, Column, Entity, Model};
@@ -14,22 +11,13 @@ pub(crate) struct SpaceRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> SpaceRepository<'_, C> {
-    pub async fn highest_number(&self) -> Result<Option<i64>, DbErr> {
-        Entity::find()
-            .select_only()
-            .column(Column::Number)
-            .order_by_desc(Column::Number)
-            .into_tuple()
-            .one(self.connection)
-            .await
-    }
-
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find_by_id(id).one(self.connection).await
     }
 
-    pub async fn by_number(&self, number: i64) -> Result<Option<Model>, DbErr> {
+    pub async fn by_number(&self, tenant: &str, number: i64) -> Result<Option<Model>, DbErr> {
         Entity::find()
+            .filter(Column::TenantId.eq(tenant))
             .filter(Column::Number.eq(number))
             .one(self.connection)
             .await

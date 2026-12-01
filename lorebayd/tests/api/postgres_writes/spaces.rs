@@ -8,7 +8,7 @@ use crate::helpers::{Server, list};
 use super::helpers::{Gate, postgres, responses, send, wait};
 
 #[tokio::test]
-async fn create_space_assigns_distinct_global_numbers_when_requests_contend() {
+async fn create_space_assigns_distinct_numbers_when_requests_contend_in_tenant() {
     if !postgres() {
         return;
     }

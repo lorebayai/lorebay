@@ -23,7 +23,7 @@ async fn run_write_in_transaction_leaves_no_writes_when_product_rolls_back() {
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person, 1).await.unwrap();
+                new_space(write, &fixture.person).await.unwrap();
                 create_task(write, &fixture.agent, SPACE, title("New space work")).await
             })
             .await
@@ -94,7 +94,7 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person, 2).await?;
+                new_space(write, &fixture.person).await?;
                 let error =
                     register_agent_file(write, &fixture.person, target(&task), agent_file_input())
                         .await
@@ -130,7 +130,7 @@ async fn run_write_in_transaction_returns_records_for_each_operation() {
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                let (_, space) = new_space(write, &fixture.person, 1).await?;
+                let (_, space) = new_space(write, &fixture.person).await?;
                 let planned = plan_task(write, &fixture.person, SPACE, title("Planned")).await?;
                 let started = create_task(write, &fixture.agent, SPACE, title("Started")).await?;
                 Ok::<_, anyhow::Error>((space, planned, started))
@@ -429,7 +429,7 @@ async fn run_write_in_transaction_refuses_existing_space_after_create() {
         let result = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person, 2).await.unwrap();
+                new_space(write, &fixture.person).await.unwrap();
                 create_task(write, &fixture.agent, SPACE, title("Existing space")).await
             })
             .await;
@@ -481,7 +481,7 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
         let outcome = fixture
             .state
             .run_write_in_transaction(&transaction, async |write| {
-                new_space(write, &fixture.person, 2).await?;
+                new_space(write, &fixture.person).await?;
                 let task =
                     create_task(write, &fixture.agent, "SPACE-2", title("New space work")).await?;
                 Ok::<_, anyhow::Error>(task)

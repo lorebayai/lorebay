@@ -7,12 +7,31 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
+- Tenants have names, current and retained slugs, creators and creation times.
+  Core exposes creation, renaming, slug availability with suggestions, slug
+  resolution and batch reads by ID and slug. The product supplies the tenant ID
+  in the caller and authorizes these operations. Tenant writes record
+  `WriteOperation::CreateTenant` or `WriteOperation::RenameTenant`.
+- **Breaking:** `create_space` allocates its number from the tenant's atomic
+  counter instead of accepting a number; `highest_space_number`,
+  `SpaceInputError::InvalidNumber`, `SpaceError::NumberTaken` and its
+  `space.number_taken` code are removed. Unexpected insert failures propagate
+  as database errors. `SpaceError::Tenant` wraps tenant errors; `create_space`
+  returns `tenant.not_found` when the caller's tenant has no record. Products
+  must create their tenant before creating its first space.
+  Space numbers and keys are unique within a tenant. The create migration adds
+  `space_tenant` and `space_tenant_slug`, a tenant foreign key and the unique
+  `(tenant_id, number)` index in place. Existing databases must be recreated;
+  there is no upgrade migration.
 - `LibraryState::run_write_in_transaction` takes a transaction
   and a closure, returning ordered change records and pending file deletions.
   Its first operation may act on existing data; later operations may act
-  only inside a space created by the same transaction. Space creation is
-  first-operation-only; cleanup operations use separate write entries. The
-  product calls the entry once per transaction, owns commit/rollback and calls
+  only on a tenant or inside a space created by the same entry call. Tenant
+  creation, tenant renaming and unscoped cleanup are first-operation-only.
+  Creating a space after the first operation requires a newly created tenant,
+  so one entry call may create a tenant and its optional first space. Tenant
+  rows precede all other library row kinds in the lock order. The product
+  calls the entry once per transaction, owns commit/rollback and calls
   `delete_committed_files` after commit. SQLite callers begin immediate and
   make no nested call that opens its own transaction. `run_write` retains
   its signature and exactly-one-operation behavior, with no extra statement.

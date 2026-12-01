@@ -28,9 +28,11 @@ It does not cover showing an object which other objects reference it.
   and a number that counts up, such as `TK-1`, `KN-1`, `FL-1` and `RQ-1`.
   Each space counts from 1, and a deleted key is never reused. Products
   show keys.
-- **A space's key**, such as `SPACE-1`, carries the number the product
-  supplies when it creates the space. The library refuses a number already
-  taken and derives the key from it; the product never reuses a number. See
+- **A space's key**, such as `SPACE-1`, carries the number the library
+  allocates within its tenant when it creates the space. Each tenant counts
+  from 1, so several tenants may each hold `SPACE-1`. Every key or address
+  carrying a space key resolves within the caller's tenant; numbers never repeat
+  inside that tenant. See
   [Library architecture](../architecture/library.md#8-tenant-and-space-numbers).
   The number is separate from the internal primary key. The key never
   changes or gets reused, even when the space is renamed.

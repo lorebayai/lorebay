@@ -1,8 +1,8 @@
 # Library Docs Overview
 
 Designs for the library that holds the features every product shares:
-spaces, tasks, checkpoints, files, Knowledge, requests and the MCP tools.
-Lorebay is the first product built on it. Terms follow the
+tenants, spaces, tasks, checkpoints, files, Knowledge, requests and the MCP
+tools. Lorebay is the first product built on it. Terms follow the
 [glossary](../CONTEXT.md).
 
 ## Product
@@ -20,11 +20,13 @@ Lorebay is the first product built on it. Terms follow the
   reaches the same operations, and how files travel beside them.
 - [Storage](architecture/storage.md): the file storage interface, the rules
   every file follows, the data layer, transactions and search.
-- [Data model](architecture/data-model.md): the ten tables, their columns,
+- [Data model](architecture/data-model.md): the twelve tables, their columns,
   constraints and rules, and their DDL on SQLite.
 
 ## Contracts
 
+- [Tenants](contracts/tenants.md): creation, names, current and retained slugs,
+  batch reads and tenant-scoped space numbers.
 - [Access control](contracts/access-control.md): roles, the permission of
   every library operation, and the space and task checks.
 - [Tasks](contracts/tasks.md): tasks, result versions, Scratchpads,

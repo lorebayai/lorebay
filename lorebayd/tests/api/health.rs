@@ -6,13 +6,14 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
-use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Query, Table};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Order, Query, Table};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::time::timeout;
+use url::Url;
 
 use crate::helpers::{
     Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
@@ -241,7 +242,7 @@ async fn startup_refuses_earlier_data_directory_without_changing_database() {
         &[("seaql_migrations", "m20261116_000001_create_tables")],
     )
     .await;
-    assert_refused_directory_unchanged(directory.path()).await;
+    assert_refused_directory_unchanged(directory.path(), None).await;
 }
 
 #[tokio::test]
@@ -253,29 +254,33 @@ async fn startup_refuses_v01_data_directory_without_changing_database() {
     for recorded in [&histories[..], &histories[..1], &histories[1..]] {
         let directory = TempDir::new().unwrap();
         write_migration_histories(directory.path(), recorded).await;
-        assert_refused_directory_unchanged(directory.path()).await;
+        assert_refused_directory_unchanged(directory.path(), None).await;
     }
 }
 
 #[tokio::test]
 async fn startup_refuses_data_directory_from_earlier_release() {
-    let directory = Server::configured(|config| config.database_url = None)
-        .await
-        .stop()
-        .await;
-    let data = directory.path().join("data");
-    let path = data.join("lorebay.sqlite3");
-    let database = connect_without_foreign_keys(&path).await;
-    database
-        .execute(
-            &Table::rename()
-                .table(Alias::new("space_agent_file"), Alias::new("space_artifact"))
-                .to_owned(),
-        )
-        .await
-        .unwrap();
-    database.close().await.unwrap();
-    assert_refused_directory_unchanged(directory.path()).await;
+    for (table, earlier) in [
+        ("space_tenant", "earlier_space_tenant"),
+        ("space_agent_file", "space_artifact"),
+    ] {
+        let directory = Server::start().await.stop().await;
+        let database = directory.open_database().await;
+        database
+            .execute(
+                &Table::rename()
+                    .table(Alias::new(table), Alias::new(earlier))
+                    .to_owned(),
+            )
+            .await
+            .unwrap();
+        let tables = table_names(&database).await;
+        database.close().await.unwrap();
+        assert_refused_directory_unchanged(directory.path(), directory.database_url()).await;
+        let database = directory.open_database().await;
+        assert_eq!(table_names(&database).await, tables);
+        database.close().await.unwrap();
+    }
 }
 
 async fn assert_migration_conflict_unchanged(table: &str) {
@@ -352,7 +357,8 @@ async fn table_names(database: &DatabaseConnection) -> Vec<String> {
             Query::select()
                 .column(Alias::new(column))
                 .from(source)
-                .and_where(Expr::col(Alias::new(filter)).eq(value)),
+                .and_where(Expr::col(Alias::new(filter)).eq(value))
+                .order_by(Alias::new(column), Order::Asc),
         )
         .await
         .unwrap()
@@ -452,10 +458,10 @@ async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)])
     database.close().await.unwrap();
 }
 
-async fn assert_refused_directory_unchanged(directory: &Path) {
+async fn assert_refused_directory_unchanged(directory: &Path, database_url: Option<String>) {
     let data = directory.join("data");
     let before = directory_contents(&data);
-    let config = executable_config(directory, &data, None).await;
+    let config = executable_config(directory, &data, database_url.clone()).await;
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
@@ -471,15 +477,7 @@ async fn assert_refused_directory_unchanged(directory: &Path) {
     .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let error = String::from_utf8(output.stderr).unwrap();
-    assert!(error.contains(data.to_str().unwrap()), "{error}");
-    assert!(
-        error.contains("was written by an earlier release"),
-        "{error}"
-    );
-    assert!(
-        error.contains("Delete it and restart with an empty data directory; the users file recreates the accounts"),
-        "{error}"
-    );
+    assert_earlier_release_message(&error, &data, database_url.as_deref());
     let after = directory_contents(&data);
     assert_eq!(
         after.keys().collect::<Vec<_>>(),
@@ -488,6 +486,36 @@ async fn assert_refused_directory_unchanged(directory: &Path) {
     for (path, bytes) in before {
         assert!(after[&path] == bytes, "{} changed", path.display());
     }
+}
+
+fn assert_earlier_release_message(error: &str, data: &Path, database_url: Option<&str>) {
+    let expected = if let Some(database_url) = database_url {
+        let url = Url::parse(database_url).unwrap();
+        let password = url
+            .password()
+            .expect("test database URL must contain a password");
+        assert!(
+            !error.contains(password),
+            "Startup error exposes the database password"
+        );
+        assert!(
+            !error.contains(database_url),
+            "Startup error exposes the database URL"
+        );
+        format!(
+            "Postgres database {} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts.",
+            url.path().trim_start_matches('/')
+        )
+    } else {
+        format!(
+            "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
+            data.display()
+        )
+    };
+    assert!(
+        error.contains(&expected),
+        "Startup refusal must identify the earlier database and its empty replacement"
+    );
 }
 
 fn directory_contents(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
