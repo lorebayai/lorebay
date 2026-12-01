@@ -67,7 +67,7 @@ flowchart TD
     entry -- "verified caller" --> ops
     mcp -- "ask who is calling" --> impls
     mcp --> ops
-    jobs -- "cleanup operations" --> ops
+    jobs -- "cleanup rounds" --> ops
     ops --> rules
     rules -- "roles, names, transactions, URLs" --> impls
     rules --> data
@@ -84,7 +84,7 @@ flowchart TD
   may do; the agent's cap at contributor; and the space and task checks
   every operation runs.
 - **Operations:** the domain operations on that data, one per row of the
-  permission matrix the library owns, and the two cleanup operations for
+  permission matrix the library owns, and the two cleanup rounds for
   file content.
 - **The MCP layer** and its tools, which call the operations.
 - **Agent practices:** what an agent follows so that the records it writes
@@ -198,7 +198,7 @@ and its implementations, and nothing more:
   - one function per operation, with its input, result and error types,
     and the steps before and after the write of the operations that call
     storage ([section 7.1](#71-run-one-write));
-  - the two cleanup operations, and the read that checks a download against its
+  - the two cleanup rounds, and the read that checks a download against its
     record;
   - tenant creation and renaming, slug availability and resolution, and batch
     tenant reads by ID and slug ([section 8](#8-tenant-and-space-numbers));
@@ -350,7 +350,7 @@ methods:
   to its checkpoints and on clearing the source task from requests.
 - **The operation supplies the write label, its caller and its space.** The
   write entry passes the write record to the commit hook; the
-  cleanup operations' write records have no caller. A repeated
+  cleanup rounds' write records have no caller. A repeated
   report of a completed upload changes nothing and passes no write record,
   so a product never records it as a second change. A product can use the
   write record to add its own rows, such as an audit record, for writes
@@ -393,20 +393,14 @@ Every implementation:
 - lists only the library's files: the orphaned-file round deletes every
   listed file old enough that no record holds; a refused registration
   holds none ([section 9](#9-files)).
-
 - **List cursors survive a dropped call and a new state.** `FileStorage::list`
   takes `FilePage` with a positive limit and an optional backend cursor, and
   returns `StoredFilePage` with at most that many files. A continuation token
   advances past the returned page, even when files from earlier pages have
   been deleted. A completed scan returns no token. Files added behind a
   cursor may wait for the next scan. A page must bound traversal work as
-  well as its result size. The local directory resumes Linux directory seek
-  cookies, tied to the directory's device and inode. It consumes at most the
-  page limit in directory entries and stats only valid locations in that
-  page, so a scan is linear. After four seconds of page work it returns the
-  processed prefix and its cookie, leaving time for reference checks and a
-  checkpoint within the cleanup budget. A single stalled storage request
-  can still exhaust that budget. A replaced directory starts a new walk.
+  well as its result size. A single stalled storage request can still
+  exhaust the cleanup budget.
 
 At startup the product gives its storage backend the same upload size limit
 it supplies to the library. The backend enforces it when receiving uploads,
@@ -486,8 +480,9 @@ sequenceDiagram
   unscoped operation such as abandoned-registration cleanup, must be the first
   operation. Creating a space may follow creation of its tenant, so one call
   can create a tenant and its optional first space.
-  Unscoped cleanup writes use separate write entries; products do not compose
-  them through the handed entry.
+  Unscoped cleanup writes use separate write entries
+  ([section 7.4](#74-cleanup-rounds)); products do not compose cleanup rounds
+  through the handed entry.
 - **Resolution enforces the boundary before any lock.** The write keeps the
   IDs of the tenants and spaces its create operations inserted. The plain
   reads that resolve a tenant, space or task check those sets before asking
@@ -564,26 +559,26 @@ A write's rows and a product's rows commit together or not at all. Between
 the commit and the after-commit work:
 
 - a crash after registering a file leaves a registration nobody can
-  complete, which the abandoned-registration operation removes;
+  complete, which the abandoned-registration round removes;
 - a crash after deleting a task or a file leaves its content, which the
-  orphaned-file operation removes;
+  orphaned-file round removes;
 - a crash during cleanup leaves its committed pending deletions for the
-  [next call](#74-cleanup-operations);
+  [next call](#74-cleanup-rounds);
 - a crash after an oversize refusal and before its deletion leaves the
   file with its refused registration, which no longer holds it; the
-  orphaned-file operation removes the file, and every later report answers that
+  orphaned-file round removes the file, and every later report answers that
   the registration was refused.
 
-Both operations are safe to run again.
+Both rounds are safe to run again.
 
-### 7.4 Cleanup operations
+### 7.4 Cleanup rounds
 
 - **The product owns the schedule.** It calls
   `remove_abandoned_agent_files(&LibraryState)` and
   `remove_orphaned_files(&LibraryState)`, each returning `CleanupResult`.
   It calls again immediately while `work_left` is true, then waits for its
   next interval. Lorebay uses `file_cleanup_interval_seconds` for both jobs.
-  Cleanup operations use the database interface themselves; a product does
+  Cleanup rounds use the database interface themselves; a product does
   not wrap them in `run_write`.
 - **Each call has a 20-second budget, including contention and storage.**
   It examines at most 100 candidates or listed files, or processes a pending
@@ -603,9 +598,9 @@ Both operations are safe to run again.
   one write transaction. An orphan page checks references, queues only old
   unreferenced locations and advances its checkpoint in one transaction.
   Cancellation before commit drops the transaction and rolls it back.
-- **Storage stays outside write transactions.** Each successful deletion is
-  acknowledged in its own write before another storage await, so the next
-  call resumes after the acknowledged prefix. A cancellation between a
+- **Storage stays outside write transactions.** Each completed deletion
+  attempt is acknowledged in its own write before another storage await, so
+  the next call resumes after the acknowledged prefix. A cancellation between a
   storage delete and its acknowledgement can repeat that one location;
   missing files succeed and locations are never reused. `removed` counts
   successful storage calls, including a retry of an already absent file.
@@ -619,7 +614,7 @@ Both operations are safe to run again.
 - **Write records describe content changes.** Initialization, reads and
   checkpoint/queue bookkeeping pass no write record. Removing registrations
   and acknowledging a successful storage deletion record the matching
-  cleanup operation with no caller. Each internal write is the first and
+  cleanup round with no caller. Each internal write is the first and
   only operation in its transaction and uses the same `Write` record path.
 - **Calls of the same kind in one state serialize.** Each kind has its own
   asynchronous mutex, including its storage calls. An orphan scan does not
@@ -941,6 +936,3 @@ The tests follow the
   the resource's path.
 - [PostgreSQL: explicit locking](https://www.postgresql.org/docs/current/explicit-locking.html):
   row locks taken by `FOR UPDATE`, wait-for cycles and deadlock detection.
-
-- [Rustix directory cookies](https://docs.rs/rustix/1.1.6/rustix/fs/struct.RawDirEntry.html#method.next_entry_cookie):
-  the local backend resumes bounded directory pages with the next-entry seek cookie.

@@ -487,7 +487,7 @@ One row per knowledge entry; its content is in `space_knowledge_version`.
 - **One row per cleanup retains its scan position.** The row is created by
   the first call. The checkpoint advances in the same transaction as the
   batch's pending deletions, as
-  [the cleanup contract](library.md#74-cleanup-operations) describes.
+  [the cleanup contract](library.md#74-cleanup-rounds) describes.
 
 ### 7.2 `space_cleanup_file`
 

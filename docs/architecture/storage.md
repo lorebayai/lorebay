@@ -84,6 +84,14 @@ It does not cover:
   stored content in regular files with names outside the library's location format.
   It rechecks file type and modification time before deleting. See
   [System architecture](system.md#6-background-jobs).
+- **Local listing resumes Linux directory seek cookies** through
+  [Rustix](https://docs.rs/rustix/1.1.6/rustix/fs/struct.RawDirEntry.html#method.next_entry_cookie).
+  Its cursor records the directory's device and inode; a replaced directory
+  starts a new walk. Each page consumes at most the requested limit in
+  directory entries and stats only valid locations in that page, so a scan
+  is linear. After four seconds of page work it returns the processed prefix
+  and its cookie, leaving time for reference checks and a checkpoint within
+  the cleanup budget.
 - **Every download is checked against its record.** The file URLs
   `lorebayd` serves ask the library whether the file is still recorded,
   so a URL stops working once its file is deleted.
