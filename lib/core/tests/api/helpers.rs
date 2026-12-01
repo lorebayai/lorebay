@@ -14,10 +14,10 @@ use lorebay_lib_core::{
     AgentFileRegistration, Caller, CallerResolver, CheckpointAdded, CreatedTask,
     DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage, LibraryInterfaces,
     LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace,
-    OperationHandle, PageOptions, PersonNames, Space, SpaceError, SpaceReference, SpaceRole,
+    OperationHandle, PageOptions, PersonDetails, Space, SpaceError, SpaceReference, SpaceRole,
     SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget, TaskTitle, Tenant,
     TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteOperation, WriteRecord,
-    add_checkpoint, complete_agent_file, create_space, create_task, create_tenant,
+    add_checkpoint, add_person, complete_agent_file, create_space, create_task, create_tenant,
     delete_agent_file, prepare_agent_file_completion, register_agent_file,
     remove_abandoned_agent_files,
 };
@@ -223,13 +223,35 @@ pub fn spawn_tenant(
 }
 
 async fn initialize_tenant(fixture: &Fixture) {
+    let transaction = fixture
+        .database
+        .begin_with_options(TransactionOptions {
+            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
     let input =
         TenantDetails::new("Team".to_owned(), "team".to_owned().try_into().unwrap()).unwrap();
     fixture
         .state
-        .run_write(async |write| create_tenant(write, &fixture.person, input).await)
+        .run_write_in_transaction(&transaction, async |write| {
+            create_tenant(write, &fixture.person, input).await?;
+            add_person(
+                write,
+                &fixture.person.tenant_id,
+                &fixture.person.person_id,
+                PersonDetails::new(
+                    fixture.person.person_id.clone(),
+                    fixture.person.person_id.clone(),
+                )?,
+            )
+            .await?;
+            Ok::<_, anyhow::Error>(())
+        })
         .await
         .unwrap();
+    transaction.commit().await.unwrap();
 }
 
 #[derive(Default)]
@@ -483,24 +505,6 @@ pub struct Identity(pub AtomicUsize);
 impl CallerResolver for Identity {
     fn resolve<'a>(&'a self, _headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<Caller>>> {
         Box::pin(async { Ok(None) })
-    }
-}
-
-impl PersonNames for Identity {
-    fn names<'a>(
-        &'a self,
-        _handle: OperationHandle<'a>,
-        ids: &'a [String],
-    ) -> BoxFuture<'a, Result<HashMap<String, String>>> {
-        Box::pin(async { Ok(ids.iter().map(|id| (id.clone(), id.clone())).collect()) })
-    }
-
-    fn person_id<'a>(
-        &'a self,
-        _handle: OperationHandle<'a>,
-        name: &'a str,
-    ) -> BoxFuture<'a, Result<Option<String>>> {
-        Box::pin(async { Ok(Some(name.to_owned())) })
     }
 }
 
@@ -861,7 +865,6 @@ fn state(
                 gates,
                 commits: AtomicUsize::new(0),
             }))
-            .names(roles.clone())
             .roles(roles)
             .storage(storage)
             .build(),

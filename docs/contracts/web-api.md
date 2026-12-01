@@ -115,7 +115,11 @@ POST /api/v1/spaces/{space}/requests/{key}/approve
   parameters; the two flags cannot both be true.
 
 - **Listing users** exists for adding space members. Everyone signed in may
-  call it and sees every username.
+  call it and sees every active username from the library's person records,
+  in ascending username order. `GET /api/v1/users` keeps caller-bound cursor
+  paging (default 20, maximum 100); removed people remain named on old work
+  but are omitted here. Empty users files refuse startup with a `users_file`
+  configuration error.
 - **Revoking an absent agent returns `agent.not_found` with HTTP 404.**
   `DELETE /api/v1/agents/{name}` returns `agent.not_found` with a `name`
   field error (`not_found`) naming `{name}` and pointing to

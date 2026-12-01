@@ -7,6 +7,15 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
+- **Breaking:** Tenant people are library records, fed through handed add,
+  rename and removal operations. `PersonNames` and `LibraryInterfaces.names`
+  are removed. Person names, username filters and the active people directory
+  read these records, including historical names after removal. Person rows
+  follow tenants and precede tasks in the lock order. Products retain their
+  credential/membership removal effects in that same transaction.
+- **Breaking:** Tenant slugs reject the shared reserved list and every
+  one- and two-character value. The create migration adds `space_person`
+  in place; existing databases must be recreated, with no upgrade step.
 - Tenants have names, current and retained slugs, creators and creation times.
   Core exposes creation, renaming, slug availability with suggestions, slug
   resolution and batch reads by ID and slug. The product supplies the tenant ID

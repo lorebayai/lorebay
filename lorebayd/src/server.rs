@@ -36,14 +36,12 @@ use typed_builder::TypedBuilder;
 use crate::Config;
 use crate::api::{self, ApiError, Envelope};
 use crate::domain::account;
-use crate::domain::initialize_tenant;
 use crate::domain::person_sign_in::Identity;
 use crate::domain::token::TokenSigner;
 use crate::domain::user_store::UserStore;
 use crate::domain::users::FileUserStore;
 use crate::oauth::{self, OAuthState};
 use crate::storage::LocalDirectory;
-use crate::time::now_millis;
 use crate::{files, library, worker};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -77,12 +75,11 @@ pub async fn run(
     })?;
     let database = open_database(&config).await?;
     let result = async {
-        account::sync(&database, users.as_ref(), now_millis()?).await?;
-        let identity = Arc::new(identity(config.clone(), users)?);
+        let identity = Arc::new(identity(config.clone(), users.clone())?);
         let settings = library::settings(&config);
         let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);
         let library = library::state(settings, &database, identity.clone(), storage.clone())?;
-        initialize_tenant(&library, &database).await?;
+        account::sync(&library, &database, users.as_ref(), &config.tenant_slug).await?;
         let state = ServerState::builder()
             .library(library)
             .storage(storage)

@@ -1,80 +1,120 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 
 use anyhow::{Context, Result};
+use lorebay_lib_core::{LibraryState, PersonDetails, add_person, people_in_tenant, remove_person};
 use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, Set, SqliteTransactionMode, TransactionOptions,
+    DatabaseConnection, DatabaseTransaction, SqliteTransactionMode, TransactionOptions,
     TransactionTrait,
 };
 
-use crate::entity::account::ActiveModel;
-use crate::repository::account::AccountRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::member::MemberRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 
-use super::primary_key;
 use super::user_store::UserStore;
+use super::{TENANT_ID, initialize_tenant, primary_key};
 
 pub(crate) async fn sync(
+    state: &LibraryState,
     database: &DatabaseConnection,
     users: &dyn UserStore,
-    now: i64,
+    slug: &str,
 ) -> Result<()> {
     let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
-    let transaction = database
+    let transaction = database.begin().await?;
+    let mut people: BTreeMap<_, _> = people_in_tenant(&transaction, TENANT_ID)
+        .await?
+        .into_iter()
+        .map(|person| (person.username.clone(), person))
+        .collect();
+    transaction.commit().await?;
+    let first = usernames
+        .first()
+        .context("users_file must contain at least one user")?;
+    let creator = people
+        .get(first)
+        .map_or_else(primary_key, |person| person.id.clone());
+    initialize_tenant(state, database, slug, &creator).await?;
+    // Each person change and its product effects require their own handed transaction.
+    for username in &usernames {
+        let existing = people.remove(username);
+        if existing
+            .as_ref()
+            .is_some_and(|person| person.removed_at.is_none())
+        {
+            continue;
+        }
+        let id = existing.map_or_else(
+            || {
+                if username == first {
+                    creator.clone()
+                } else {
+                    primary_key()
+                }
+            },
+            |person| person.id,
+        );
+        add_user(state, database, &id, username).await?;
+    }
+    for person in people
+        .into_values()
+        .filter(|person| person.removed_at.is_none())
+    {
+        let transaction = begin_change(database).await?;
+        let result = state
+            .run_write_in_transaction(&transaction, async |write| {
+                remove_person(write, TENANT_ID, &person.id).await?;
+                remove_credentials(write.transaction(), from_ref(&person.id)).await?;
+                Ok::<_, anyhow::Error>(())
+            })
+            .await;
+        finish_change(transaction, result.map(|_| ())).await?;
+    }
+    Ok(())
+}
+
+async fn add_user(
+    state: &LibraryState,
+    database: &DatabaseConnection,
+    id: &str,
+    username: &str,
+) -> Result<()> {
+    let input = PersonDetails::new(username.to_owned(), username.to_owned())?;
+    let transaction = begin_change(database).await?;
+    let result = state
+        .run_write_in_transaction(&transaction, async |write| {
+            add_person(write, TENANT_ID, id, input).await
+        })
+        .await;
+    finish_change(transaction, result.map(|_| ())).await
+}
+
+async fn begin_change(database: &DatabaseConnection) -> Result<DatabaseTransaction> {
+    Ok(database
         .begin_with_options(TransactionOptions {
             sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
             ..Default::default()
         })
-        .await?;
-    if let Err(error) = sync_accounts(&transaction, &usernames, now).await {
+        .await?)
+}
+
+async fn finish_change<E: Into<anyhow::Error>>(
+    transaction: DatabaseTransaction,
+    result: Result<(), E>,
+) -> Result<()> {
+    if let Err(error) = result {
+        let error = error.into();
         transaction
             .rollback()
             .await
-            .with_context(|| format!("{error:#}; could not roll back account synchronization"))?;
+            .with_context(|| format!("{error:#}; could not roll back person synchronization"))?;
         return Err(error);
     }
     transaction.commit().await?;
     Ok(())
-}
-
-async fn sync_accounts(
-    transaction: &DatabaseTransaction,
-    usernames: &BTreeSet<String>,
-    now: i64,
-) -> Result<()> {
-    let repository = AccountRepository::builder().connection(transaction).build();
-    let accounts = repository.all().await?;
-    let removed: Vec<_> = accounts
-        .iter()
-        .filter(|account| account.deleted_at.is_none() && !usernames.contains(&account.username))
-        .map(|account| account.id.clone())
-        .collect();
-    let restored: Vec<_> = accounts
-        .iter()
-        .filter(|account| account.deleted_at.is_some() && usernames.contains(&account.username))
-        .map(|account| account.id.clone())
-        .collect();
-    let new = usernames
-        .iter()
-        .filter(|username| {
-            !accounts
-                .iter()
-                .any(|account| &account.username == *username)
-        })
-        .map(|username| ActiveModel {
-            id: Set(primary_key()),
-            username: Set(username.clone()),
-            deleted_at: Set(None),
-            created_at: Set(now),
-        })
-        .collect();
-    repository.insert_many(new).await?;
-    repository.set_deleted_at(&restored, None).await?;
-    repository.set_deleted_at(&removed, Some(now)).await?;
-    remove_credentials(transaction, &removed).await
 }
 
 async fn remove_credentials(transaction: &DatabaseTransaction, ids: &[String]) -> Result<()> {

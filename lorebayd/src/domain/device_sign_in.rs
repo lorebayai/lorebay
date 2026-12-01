@@ -11,7 +11,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
-use crate::repository::account::AccountRepository;
+use crate::library::People;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 
 use crate::time::now_millis;
@@ -279,12 +279,12 @@ async fn complete_device_request(
     row: &Model,
 ) -> Result<Tokens, DeviceError> {
     let account_id = row.account_id.as_deref().ok_or(DeviceError::InvalidGrant)?;
-    let account = AccountRepository::builder()
+    let account = People::builder()
         .connection(transaction)
         .build()
         .by_id(account_id)
         .await?
-        .filter(|account| account.deleted_at.is_none())
+        .filter(|account| account.removed_at.is_none())
         .ok_or(DeviceError::InvalidGrant)?;
     let (_, tokens) = create_sign_in(identity, transaction, account).await?;
     Ok(tokens)

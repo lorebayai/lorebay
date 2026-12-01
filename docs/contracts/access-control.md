@@ -47,8 +47,8 @@ It does not cover:
 - **The creator of a space is its space owner.** The space owner appoints
   space admins.
 - **Adding a space member.** A space owner or space admin picks a person
-  from all people in the users file and makes them a space contributor or a
-  space viewer. Space owners and space admins may change that space role
+  from all active people in the library directory and makes them a space
+  contributor or a space viewer. Space owners and space admins may change that space role
   later.
 - **Removing a space member.** A removed person cannot enter the space, and
   their agents leave it with them. What happens to their work is in the
@@ -75,7 +75,6 @@ whichever credential the caller holds.
 | Authorization | Read an authorization request, submit the decision on it | Yes | No |
 | Agent sign-in | List own agents, revoke one | Yes | No |
 | Device sign-in request | Read a request, submit the decision on it | Yes | No |
-| User | List the users in the users file | Yes | No |
 | Space | Create | Yes | No |
 | Space member | List | Yes | Yes |
 | Space member | Add, change role, remove | Owner, admin; only the owner when an admin is involved | No |

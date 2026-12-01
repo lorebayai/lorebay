@@ -1,11 +1,10 @@
 use lorebay_lib_core::{
     Caller, LibraryState, NewSpace, Space, SpaceError, SpaceRole, TenantDetails, TenantError,
-    create_space as insert_space, create_tenant, tenants_by_id,
+    create_space as insert_space, create_tenant, rename_tenant, tenants_by_id,
 };
 use sea_orm::{DatabaseConnection, Set, TransactionTrait};
 
 use crate::entity::member;
-use crate::repository::account::AccountRepository;
 use crate::repository::member::MemberRepository;
 
 use crate::time::now_millis;
@@ -17,27 +16,26 @@ use super::primary_key;
 pub(crate) async fn initialize_tenant(
     state: &LibraryState,
     database: &DatabaseConnection,
+    slug: &str,
+    creator: &str,
 ) -> anyhow::Result<()> {
     let transaction = database.begin().await?;
-    let existing = tenants_by_id(&transaction, &[TENANT_ID.to_owned()]).await?;
-    let creator = AccountRepository::builder()
-        .connection(&transaction)
-        .build()
-        .list_active(None, 1)
-        .await?;
+    let mut existing = tenants_by_id(&transaction, &[TENANT_ID.to_owned()]).await?;
     transaction.commit().await?;
-    if existing.contains_key(TENANT_ID) {
-        return Ok(());
-    }
-    let Some(creator) = creator.into_iter().next() else {
-        return Ok(());
-    };
     let caller = Caller {
-        person_id: creator.id,
+        person_id: creator.to_owned(),
         agent_name: None,
         tenant_id: TENANT_ID.to_owned(),
     };
-    let input = TenantDetails::new("Lorebay".to_owned(), "lorebay".to_owned().try_into()?)?;
+    let input = TenantDetails::new("Lorebay".to_owned(), slug.to_owned().try_into()?)?;
+    if let Some(tenant) = existing.remove(TENANT_ID) {
+        if tenant.slug != slug {
+            state
+                .run_write(async |write| rename_tenant(write, &caller, input).await)
+                .await?;
+        }
+        return Ok(());
+    }
     match state
         .run_write(async |write| create_tenant(write, &caller, input).await)
         .await

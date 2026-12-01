@@ -1,3 +1,4 @@
+pub(crate) use people::People;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,7 +51,6 @@ pub(crate) fn state(
                 identity,
             }))
             .database(Arc::new(database::Transactions(database.clone())))
-            .names(Arc::new(person_names::Names))
             .roles(Arc::new(space_roles::Roles))
             .storage(storage)
             .build(),
@@ -59,5 +59,6 @@ pub(crate) fn state(
 
 mod caller;
 mod database;
-mod person_names;
 mod space_roles;
+
+mod people;

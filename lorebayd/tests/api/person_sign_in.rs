@@ -217,7 +217,7 @@ async fn log_in_fails_when_account_was_removed_from_users_file() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[]).await;
+    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     assert_eq!(
         server.log_in(TEST_USERNAME, TEST_PASSWORD).await.status(),
         StatusCode::UNAUTHORIZED
@@ -244,7 +244,7 @@ async fn log_in_succeeds_when_removed_account_is_added_back() {
     let server = Server::start().await;
     let tokens = server.tokens().await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[]).await;
+    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, &[(TEST_USERNAME, "new password")]).await;
     assert_eq!(

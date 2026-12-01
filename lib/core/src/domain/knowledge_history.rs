@@ -1,3 +1,4 @@
+use super::people::people_names;
 use std::collections::HashMap;
 
 use lorebay_lib_types::{decode_cursor, encode_cursor, sha256_hex};
@@ -62,7 +63,7 @@ pub async fn list_knowledge_versions(
                 .filter(|_| has_more)
                 .map(|row| encode_cursor(&version, caller.person_id(), &row.version.to_string()));
             let names = person_names(
-                state,
+                &caller.tenant_id,
                 handle,
                 rows.iter().map(|row| row.applied_by.clone()).collect(),
             )
@@ -94,7 +95,7 @@ pub async fn read_knowledge_version(
                 .find_by_number(&entry.id, version)
                 .await?
                 .ok_or(KnowledgeError::VersionNotFound)?;
-            named_entry(state, handle, entry, version).await
+            named_entry(&caller.tenant_id, handle, entry, version).await
         })
         .await
 }
@@ -123,7 +124,7 @@ pub async fn list_deleted_knowledge(
                 .filter(|_| has_more)
                 .map(|row| encode_cursor(&version, caller.person_id(), &row.number.to_string()));
             let names = person_names(
-                state,
+                &caller.tenant_id,
                 handle,
                 rows.iter().map(|row| row.applied_by.clone()).collect(),
             )
@@ -168,13 +169,13 @@ async fn history_entry(
 }
 
 async fn person_names(
-    state: &LibraryState,
+    tenant: &str,
     handle: OperationHandle<'_>,
     mut people: Vec<String>,
 ) -> Result<HashMap<String, String>, KnowledgeError> {
     people.sort();
     people.dedup();
-    Ok(state.names().names(handle, &people).await?)
+    Ok(people_names(handle.transaction(), tenant, &people).await?)
 }
 
 fn cursor_number(

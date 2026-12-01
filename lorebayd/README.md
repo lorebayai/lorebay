@@ -24,13 +24,14 @@ lorebayd readiness --config /path/to/lorebayd.json \
 The second command regenerates Lorebay's entities. Startup applies the library's
 migrations, then Lorebay's. Until the first fixed deployment, schema changes may
 require recreating the data directory; the affected artifact's CHANGELOG says
-when this is needed. The users file recreates the accounts. Open the metadata's
+when this is needed. The users file recreates the library person records. Open the metadata's
 `/oauth/authorize` endpoint with the client's authorization parameters to sign
 in and consent. The CLI's client ID is `lorebay-cli`; it accepts loopback
 redirects on any port and takes no agent name.
 
 `readiness` uses both flags and probes HTTP `/readyz` on the configured port
-(loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts nothing.
+(loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts
+nothing.
 
 For `hash-password` and the users-file format, see the
 [deployment guide](../deploy/README.md#usage). Both flags are optional;
@@ -49,6 +50,7 @@ configuration environment. Relative paths resolve against the working directory.
 | `listen_address` | `LOREBAYD__LISTEN_ADDRESS` | `127.0.0.1:8080` | IP address and port; 0 selects a free port |
 | `data_directory` | `LOREBAYD__DATA_DIRECTORY` | `data` | Nonempty directory path; created at startup |
 | `database_url` | `LOREBAYD__DATABASE_URL` | Unset (SQLite at `data_directory/lorebay.sqlite3`) | `postgres://` or `postgresql://` connection URL; data directory still holds files and signing keys |
+| `tenant_slug` | `LOREBAYD__TENANT_SLUG` | `lorebay` | Nonreserved library tenant slug; changing it renames the same tenant on restart |
 | `users_file` | `LOREBAYD__USERS_FILE` | Required | Nonempty YAML or JSON file path |
 | `public_url` | `LOREBAYD__PUBLIC_URL` | `http://127.0.0.1:8080` | Canonical HTTP(S) origin, optional trailing `/`; no credentials, path, query or fragment |
 | `access_token_lifetime_seconds` | `LOREBAYD__ACCESS_TOKEN_LIFETIME_SECONDS` | `900` | 1..315360000 seconds |

@@ -14,6 +14,8 @@ pub enum TenantInputError {
     InvalidSlug,
     #[error("Must be at most {TENANT_NAME_MAX_BYTES} UTF-8 bytes.")]
     NameTooLong,
+    #[error("This tenant slug is reserved.")]
+    ReservedSlug,
 }
 
 #[derive(Clone, Debug)]
@@ -49,6 +51,32 @@ impl TryFrom<String> for TenantSlug {
         {
             return Err(TenantInputError::InvalidSlug);
         }
+        if value.len() < 3 || RESERVED_TENANT_SLUGS.contains(&value.as_str()) {
+            return Err(TenantInputError::ReservedSlug);
+        }
         Ok(Self(value))
     }
 }
+
+const RESERVED_TENANT_SLUGS: &[&str] = &[
+    "home",
+    "inbox",
+    "feed",
+    "agents",
+    "settings",
+    "login",
+    "api",
+    "pricing",
+    "account",
+    "account-deleted",
+    "invitations",
+    "notifications",
+    "sign-in",
+    "sign-up",
+    "forgot-password",
+    "auth",
+    "privacy",
+    "terms",
+    "healthz",
+    "readyz",
+];

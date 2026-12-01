@@ -1,3 +1,4 @@
+use super::people::people_names;
 use std::slice::from_ref;
 
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
@@ -103,7 +104,8 @@ pub async fn read_person_request_with_space(
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let number = parse_key("RQ", key).ok_or(PersonRequestError::NotFound)?;
-            let request = person_request_result(state, handle, &space.space.id, number).await?;
+            let request =
+                person_request_result(&caller.tenant_id, handle, &space.space.id, number).await?;
             Ok((request, space.space.into()))
         })
         .await
@@ -134,7 +136,8 @@ async fn submit_request(
         .build()
         .insert(model.into_active_model())
         .await?;
-    let result = person_request_result(write.state(), write.handle(), &space_id, number).await?;
+    let result =
+        person_request_result(&caller.tenant_id, write.handle(), &space_id, number).await?;
     write.record(WriteOperation::SubmitPersonRequest, Some(space_id.clone()));
     Ok((
         SubmittedPersonRequest {
@@ -146,7 +149,7 @@ async fn submit_request(
 }
 
 pub(super) async fn person_request_result(
-    state: &LibraryState,
+    tenant: &str,
     handle: OperationHandle<'_>,
     space: &str,
     number: i64,
@@ -157,20 +160,19 @@ pub(super) async fn person_request_result(
         .read(space, number)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    let names = state
-        .names()
-        .names(
-            handle,
-            &[
-                Some(row.model.requested_by.clone()),
-                row.model.decided_by.clone(),
-                row.model.revised_by.clone(),
-            ]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>(),
-        )
-        .await?;
+    let names = people_names(
+        handle.transaction(),
+        tenant,
+        &[
+            Some(row.model.requested_by.clone()),
+            row.model.decided_by.clone(),
+            row.model.revised_by.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>(),
+    )
+    .await?;
     let details = named_items(from_ref(&row), &names, handle.transaction())
         .await?
         .pop()

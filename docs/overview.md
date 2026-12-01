@@ -39,7 +39,7 @@ Every server that builds the library in behaves as these docs say.
   directory, file serving and backups.
 - [Identity](architecture/identity.md): accounts, sign-in, agent sign-in and
   tokens.
-- [Data model](architecture/data-model.md): Lorebay's eight tables, their
+- [Data model](architecture/data-model.md): Lorebay's seven tables, their
   columns, constraints and rules, and the SQLite DDL.
 
 ### Contracts

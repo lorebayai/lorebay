@@ -1,54 +1,20 @@
-use sea_orm::{DatabaseConnection, DbErr};
-use thiserror::Error;
+use lorebay_lib_core::{LibraryState, PersonError, list_people};
 
-use crate::repository::account::AccountRepository;
-
-use super::caller::{PersonCallerError, VerifiedCaller};
-use super::pagination::{Page, PageOptions, decode_cursor, encode_cursor};
-
-#[derive(Debug, Error)]
-pub(crate) enum UserDirectoryError {
-    #[error(transparent)]
-    Caller(#[from] PersonCallerError),
-    #[error(transparent)]
-    Database(#[from] DbErr),
-    #[error("Invalid cursor")]
-    InvalidCursor,
-}
+use super::caller::VerifiedCaller;
+use super::pagination::{Page, PageOptions};
 
 pub(crate) async fn list_users(
-    database: &DatabaseConnection,
+    state: &LibraryState,
     caller: &VerifiedCaller,
     options: PageOptions,
-) -> Result<Page<String>, UserDirectoryError> {
-    caller.person()?;
-    let after = options
-        .cursor
-        .map(|cursor| {
-            decode_cursor(CURSOR_VERSION, caller.account_id(), &cursor)
-                .ok_or(UserDirectoryError::InvalidCursor)
-        })
-        .transpose()?;
-    let mut records = AccountRepository::builder()
-        .connection(database)
-        .build()
-        .list_active(after.as_deref(), options.page_size + 1)
-        .await?;
-    let has_more = records.len() as u64 > options.page_size;
-    records.truncate(options.page_size as usize);
-    let next_cursor = records
-        .last()
-        .filter(|_| has_more)
-        .map(|record| encode_cursor(CURSOR_VERSION, caller.account_id(), &record.username));
-    Ok(Page::builder()
-        .items(
-            records
-                .into_iter()
-                .map(|record| record.username)
-                .collect::<Vec<_>>(),
-        )
-        .next_cursor(next_cursor)
-        .build())
+) -> Result<Page<String>, PersonError> {
+    let page = list_people(state, &caller.library_caller(), options).await?;
+    Ok(Page {
+        items: page
+            .items
+            .into_iter()
+            .map(|person| person.username)
+            .collect(),
+        next_cursor: page.next_cursor,
+    })
 }
-
-const CURSOR_VERSION: &str = "users-v1";

@@ -2,7 +2,7 @@ use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::repository::account::AccountRepository;
+use crate::library::People;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
 use crate::time::now_millis;
@@ -50,12 +50,12 @@ pub(crate) async fn verify_agent(
         .await?
         .filter(|sign_in| sign_in.refresh_expires_at > now)
         .ok_or(AccessError::Unauthorized)?;
-    AccountRepository::builder()
+    People::builder()
         .connection(&transaction)
         .build()
         .by_id(&sign_in.account_id)
         .await?
-        .filter(|account| account.deleted_at.is_none() && account.username == claims.sub)
+        .filter(|account| account.removed_at.is_none() && account.username == claims.sub)
         .ok_or(AccessError::Unauthorized)?;
     transaction.commit().await?;
     Ok(AgentCaller::builder()

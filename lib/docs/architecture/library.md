@@ -10,7 +10,7 @@
 
 > The library holds the features every product shares. A product holds
 > identity, teams, its entry points and its deployment, and reaches the
-> library only through the library's public API and five interfaces.
+> library only through the library's public API and four interfaces.
 >
 > The library never commits or rolls back the transaction it is handed; it
 > never issues or verifies a credential, and names nothing of one product.
@@ -24,13 +24,13 @@ Rust crates it builds into its own process, on its own database and file
 storage, inside its own transactions and with its own sign-in.
 
 Lorebay is the first product built on the library. It uses the same public
-API and the same five interfaces as any other product, so what Lorebay
+API and the same four interfaces as any other product, so what Lorebay
 proves about the boundary holds for a second product.
 
 ## 2. Scope
 
 This doc covers what the library holds and what a product holds, the crates,
-the public API, the five interfaces a product implements, how writes run and
+the public API, the four interfaces a product implements, how writes run and
 commit, the settings, the tables, how every write stays correct with
 concurrent writers, and how the library is tested on Postgres.
 
@@ -78,7 +78,7 @@ flowchart TD
 
 ### 3.1 What the library holds
 
-- **Data:** tenants, their current and retained slugs, spaces, tasks,
+- **Data:** tenants, their current and retained slugs, their people, spaces, tasks,
   checkpoints, the Scratchpad, files, Knowledge and requests, and their keys.
 - **Rules:** the four roles, owner, admin, contributor and viewer; what each
   may do; the agent's cap at contributor; and the space and task checks
@@ -90,11 +90,11 @@ flowchart TD
 - **Agent practices:** what an agent follows so that the records it writes
   through the tools make sense, with each practice's backstop, in
   [Agent practices](../contracts/agent-practices.md).
-- **Twelve tables**, listed in [section 12](#12-data).
+- **Thirteen tables**, listed in [section 12](#12-data).
 
 ### 3.2 What a product holds
 
-- people and how they sign in, the credentials it issues, its
+- the source of people and how they sign in, the credentials it issues, its
   authorization server and the agents people authorize;
 - who belongs to which space with which role, and how memberships change;
 - who may create or rename a tenant, read tenant metadata or create a space,
@@ -110,7 +110,7 @@ flowchart TD
 - the process, the scheduling of background jobs, and the deployment.
 
 For Lorebay this is everything outside the library's folder, with Lorebay's
-eight tables.
+seven tables.
 
 ## 4. Crates
 
@@ -192,7 +192,7 @@ and its implementations, and nothing more:
   from a caller-supplied `SystemTime` to Unix milliseconds.
 - `lorebay-lib-core`:
   - the library state and its settings ([section 11](#11-settings));
-  - the five interfaces and the types they exchange
+  - the four interfaces and the types they exchange
     ([section 6](#6-interfaces));
   - the write entry ([section 7](#7-writes-and-transactions));
   - one function per operation, with its input, result and error types,
@@ -245,8 +245,8 @@ reaches data only through the operations and the reads above.
 
 ## 6. Interfaces
 
-The library defines five interfaces, and the product implements each. All
-five are trait objects held in the library state, so the state, the
+The library defines four interfaces, and the product implements each. All
+four are trait objects held in the library state, so the state, the
 operations and the MCP layer have one concrete type and no generic
 parameter. Each method that waits returns a boxed future. An interface whose
 implementations fail in unrelated ways reports failure as one opaque error.
@@ -279,17 +279,15 @@ operations; only the MCP layer asks this interface.
 
 ### 6.2 Person names
 
-**Names for a batch of person IDs, and the ID for a name.** The library
-stores people only as IDs and asks for names when it shows a task or a
-request, and for an ID when a caller filters by a person's name. When it
-returns spaces, it also asks once for the name of the caller's person.
+The library reads names from its tenant-scoped person records, in the
+operation's transaction. Products implement no names interface. They feed
+people through add, rename and remove operations in handed transactions;
+[People](../contracts/people.md) defines those operations and reads.
 
-Every implementation:
-
-- gives a name to one person at a time and never to another;
-- answers in both directions after the person is removed from a space or
-  deleted, so their tasks still show their name and are still found by it;
-- answers "none" for an unknown name, not an error.
+Names are read in batches for a page of tasks, requests or history. Reads
+include removed people so their historical work keeps its attribution.
+Person filters resolve a username within the caller's tenant and return no
+matches for an unknown username.
 
 ### 6.3 Space roles
 
@@ -564,7 +562,6 @@ is called outside it, never another connection:
 | --- | --- | --- |
 | Caller | Before the operation | The request's headers |
 | Space roles | In the permission check, and when listing spaces | The operation handle: the write's or the read's transaction |
-| Person names | When a result shows people, or a filter names one | The write's or the read's transaction |
 | Database | To begin and end a read, and to begin, commit or abandon a write | |
 | File storage | Before or after the transaction | |
 
@@ -649,8 +646,9 @@ Both operations are safe to run again.
   name, current slug, creator's person ID, creation time and next space number.
   A space refers to it by foreign key. Tenant operations and slug resolution
   follow [Tenants](../contracts/tenants.md); products authorize them.
-  Lorebay creates its fixed tenant at startup when an active account exists,
-  recording the first account in username order as creator.
+  Lorebay creates its fixed tenant at startup from its `tenant_slug` setting,
+  recording the first user in username order as creator. It refuses an empty
+  users file. A changed setting renames that same tenant.
 - **The caller carries its tenant**, from the caller interface or the
   product's entry point. Every space-number query filters on both the tenant
   and number. Operations reached through a task check its space's tenant
@@ -742,18 +740,25 @@ state:
 
 ## 12. Data
 
-The library has twelve tables: `space_tenant`, `space_tenant_slug`, `space`,
+The library has thirteen tables: `space_tenant`, `space_tenant_slug`,
+`space_person`, `space`,
 `space_task`, `space_task_result`,
 `space_checkpoint`, `space_agent_file`, `space_knowledge`,
 `space_knowledge_version`, `space_person_request`, `space_cleanup` and
 `space_cleanup_file`. No library table refers
 to a product's table.
 
-- **People are IDs.** The library has no table of people. It stores a
-  person only as the product's ID, without foreign keys: a task's person,
-  planner and state changer, a result version's writer, a request's requester
-  and last reviser and decider, and the person who applied a Knowledge version.
-  Removing or deleting a person writes nothing in the library.
+- **People belong to tenants.** `space_person` keeps the product's stable
+  person ID, username, name, first-addition time and nullable removal time.
+  The product's credentials stay outside the library. Space content still
+  stores product person IDs without foreign keys: removal changes no task,
+  history, file or request attribution.
+- **Each person change uses a handed transaction.** The product calls the
+  entry once for that person's add, rename or removal and adds its own
+  effects before committing. Removal locks the person before any affected
+  product row. A failed operation or product effect rolls back both.
+  Products check that the person is active when verifying each caller;
+  the library issues no credential.
 - **The tenant ID** of a space refers to `space_tenant`; retained slugs
   refer to the same tenant through `space_tenant_slug`.
 - **Two groups of migrations share one database.** The library's migrator
@@ -794,8 +799,8 @@ each row it reads and then writes, in the read. Code that runs on both does
 both.
 
 - **Locks are taken in one order:** a product's locks, through the roles
-  interface, then a tenant, a task, a request, a knowledge entry, a space,
-  and a file. Tenant slug claims follow the tenant lock and precede any
+  interface, then a tenant, a person, a task, a request, a knowledge entry,
+  a space, and a file. Tenant slug claims follow the tenant lock and precede any
   space work. A rename claims the new slug before retiring the old one;
   a refused current slug returns immediately, without taking a second slug
   lock. No operation holds a retired slug while claiming a current one.
@@ -821,6 +826,7 @@ both.
 | --- | --- | --- |
 | Create a tenant | New tenant, then slug claim | The slug primary key and conditional claim admit only one current owner |
 | Rename a tenant | Tenant, then new slug claim, then old slug | A current slug cannot be taken; a retired mapping can be claimed atomically |
+| Add, rename or remove a person | Person, when it exists | The ID and username are checked under the row lock; removal retains names and the first-addition time |
 | Create a space | Tenant counter | Concurrent creations in a tenant get distinct numbers; tenants have independent counters |
 | Change a space | Space, by its update | Each change sets only its own fields |
 | Create a task, started or planned | Space counter | Concurrent creations take distinct, consecutive numbers |
@@ -853,7 +859,7 @@ The Knowledge and request writes follow the same rules.
 
 - **The library names nothing of one product.** No identifier in the
   library names a database engine, a storage backend or its temporary
-  files, a product's record of people or of memberships, or a kind of
+  files, a product's source of people or record of memberships, or a kind of
   credential, and no code branches for one product. Three exceptions name
   a database backend. They are the `sqlite` and `postgres` features, the
   code that picks a statement's form by the connection's backend, and the

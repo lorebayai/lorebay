@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
+use lorebay_base::ConfigError;
 use lorebay_lib_types::Secret;
 use serde::Deserialize;
 use serde_path_to_error::{Error as PathError, Segment};
@@ -9,7 +10,7 @@ use serde_yaml_ng::{Deserializer, Value};
 use tokio::fs;
 use typed_builder::TypedBuilder;
 
-use super::password::{hash_password, validate_hash, verify_password};
+use super::password::{validate_hash, verify_password};
 use super::user_store::UserStore;
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -63,13 +64,17 @@ impl FileUserStore {
                 bail!("{context}: username repeats in users_file");
             }
         }
+        if hashes.is_empty() {
+            return Err(
+                ConfigError::invalid("users_file", "must contain at least one user").into(),
+            );
+        }
         // A stored hash keeps unknown-user work identical when library defaults change.
-        let dummy_hash = match hashes.values().next() {
-            Some(hash) => hash.clone(),
-            None => hash_password("unknown account password").context(
-                "entry and username unavailable: could not prepare password verification",
-            )?,
-        };
+        let dummy_hash = hashes
+            .values()
+            .next()
+            .cloned()
+            .context("users_file must contain at least one user")?;
         Ok(Self { hashes, dummy_hash })
     }
 }

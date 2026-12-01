@@ -618,3 +618,92 @@ async fn connect_without_foreign_keys(path: &Path) -> DatabaseConnection {
 }
 
 mod database;
+
+#[tokio::test]
+async fn startup_refuses_empty_users_file() {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
+    fs::write(directory.path().join("users.json"), "[]").unwrap();
+    let output = timeout(
+        TEST_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("--config")
+            .arg(config)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("invalid configuration key users_file"),
+        "{error}"
+    );
+    assert!(error.contains("at least one user"), "{error}");
+    assert!(!error.contains("lorebayd ready"), "{error}");
+    assert!(!data.exists());
+}
+
+#[tokio::test]
+async fn startup_refuses_reserved_tenant_slug() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    for (index, slug) in [
+        "a",
+        "ab",
+        "home",
+        "inbox",
+        "feed",
+        "agents",
+        "settings",
+        "login",
+        "api",
+        "pricing",
+        "account",
+        "account-deleted",
+        "invitations",
+        "notifications",
+        "sign-in",
+        "sign-up",
+        "forgot-password",
+        "auth",
+        "privacy",
+        "terms",
+        "healthz",
+        "readyz",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        if index % 2 == 0 {
+            settings["tenant_slug"] = json!(slug);
+        } else {
+            settings.as_object_mut().unwrap().remove("tenant_slug");
+        }
+        fs::write(&config, settings.to_string()).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lorebayd"));
+        command
+            .arg("--config")
+            .arg(&config)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2");
+        if index % 2 != 0 {
+            command.env("LOREBAYD__TENANT_SLUG", slug);
+        }
+        let output = timeout(TEST_TIMEOUT, command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{slug}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("tenant_slug"), "{slug}: {error}");
+        assert!(!error.contains("lorebayd ready"), "{slug}: {error}");
+    }
+    assert!(!data.exists());
+}
