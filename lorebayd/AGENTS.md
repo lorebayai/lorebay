@@ -8,11 +8,11 @@ Follow these playbook fragments:
 
 ### Crate
 
-- `lorebayd` is a library crate with a thin `src/main.rs`, so the start
-  helper of its integration tests builds it through the same entry point as
-  `main` ([testing.md](../playbook/topics/testing.md#black-box)).
-- The server crate exposes only what `main.rs` and the start helper use: the
-  `Config` type, the entry point `run`, and the function that hashes a
+- `lorebayd` is a library crate with a thin `src/main.rs`. Integration tests
+  start its compiled executable and drive HTTP
+  ([testing.md](../playbook/topics/testing.md#black-box)).
+- The server crate exposes only what `main.rs` and the test configuration
+  use: `Config`, `run`, and the function that hashes a
   password for the users file, and the HTTP readiness probe. Every other item
   is `pub(crate)`.
 - `main.rs` also runs `hash-password`, using sign-in's hash function
@@ -113,8 +113,8 @@ calls the database layer.
 
 1. `main` loads `Config`, starts logging, binds the listen address, and
    calls `run` with a shutdown future that resolves on SIGINT or SIGTERM.
-2. `run` reads the users file, opens the database in the data directory and
-   applies the library then the product migration groups
+2. `run` reads the users file, opens the configured Postgres database or the
+   SQLite file in the data directory, and applies both migration groups
    ([seaorm.md](../playbook/topics/seaorm.md#migrations)).
 3. `run` builds the server state and the routers, starts its workers, and
    serves until the shutdown future resolves.
@@ -124,8 +124,10 @@ calls the database layer.
 
 - `run` takes the listener and the shutdown future as parameters. It never
   binds a port, reads environment variables or listens for process signals.
-- The start helper calls `run` with test configuration, a listener bound to
-  `127.0.0.1:0` and a shutdown future it controls.
+- Only `main` calls `run`. The test start helper runs the executable on
+  `127.0.0.1:0`, reads its bound address from the startup log and sends
+  SIGTERM for shutdown. Its test-only forwarder retains the canonical origin
+  across restarts without releasing and rebinding the port.
 - The server state holds the long-lived handles, such as the database
   connection, the file storage backend, the identity state and the embedded
   library state.

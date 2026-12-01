@@ -50,7 +50,8 @@ bash <(curl -fsSL https://moonrepo.dev/install/moon.sh)
 
 moon installs the Node.js and pnpm releases that `.moon/toolchains.yml` pins
 the first time a task needs them. Start the Postgres service for the library
-integration tests. The tests use the fixed loopback address below. Entity
+and server integration tests. The tests use the fixed loopback address below
+and create and drop one isolated database per scenario. Entity
 generation also needs Postgres 18.7. Both generation scripts use the empty
 `public` schema of the database in `DATABASE_URL`, and remove the schema they
 created when finished. Use a disposable database, never an application database.
@@ -72,7 +73,9 @@ DATABASE_URL=postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres moon 
 docker stop lorebay-test-postgres
 ```
 
-`moon ci` regenerates both entity sets on Postgres and compares them with the
+`moon ci` runs the server functional scenarios on SQLite and Postgres through
+`lorebayd:integration` and `lorebayd:integration-postgres`. It regenerates both
+entity sets on Postgres and compares them with the
 committed files. It also checks the library's `space` / `space_` table prefix
 and permits only TEXT and 64-bit INTEGER application columns. Both backends
 use these entity files. Run `moon run :generate-entities` to update them.

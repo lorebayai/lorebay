@@ -2,8 +2,8 @@ use std::fs::{self, File, FileTimes};
 use std::time::UNIX_EPOCH;
 
 use reqwest::StatusCode;
+use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query};
-use sea_orm::{ConnectionTrait, Database};
 use url::Url;
 
 use crate::helpers::{Server, assert_problem};
@@ -24,16 +24,7 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
         let url = Url::parse(registration["upload_url"].as_str().unwrap()).unwrap();
         locations.push(url.path_segments().unwrap().next_back().unwrap().to_owned());
     }
-    let database = Database::connect(format!(
-        "sqlite://{}",
-        server
-            .directory
-            .path()
-            .join("data/lorebay.sqlite3")
-            .display()
-    ))
-    .await
-    .unwrap();
+    let database = server.open_database().await;
     database
         .execute(
             Query::update()
@@ -46,6 +37,7 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
         config.file_cleanup_interval_seconds = INTERVAL_SECONDS;
+        config.logging.level = "debug".to_owned();
     })
     .await;
     let files = server.directory.path().join("data/agent_files");
@@ -91,6 +83,7 @@ async fn orphan_cleanup_removes_multiple_pages_without_waiting_another_interval(
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
         config.file_cleanup_interval_seconds = INTERVAL_SECONDS;
+        config.logging.level = "debug".to_owned();
     })
     .await;
     assert_eq!(fs::read_dir(&files).unwrap().count(), FILE_COUNT);

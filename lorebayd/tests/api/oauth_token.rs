@@ -9,6 +9,8 @@ use url::Url;
 
 use crate::helpers::{PKCE_VERIFIER, REDIRECT_URI, Server, Settings, assert_taken};
 
+mod postgres;
+
 const AGENT_NAME: &str = "Build agent";
 const DECISION_PATH: &str = "/api/v1/authorization-decision";
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";

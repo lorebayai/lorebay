@@ -21,20 +21,22 @@ hyper-util.workspace = true
 hyper.workspace = true
 jsonwebtoken.workspace = true
 lorebay-base.workspace = true
-lorebay-lib-core = { workspace = true, features = ["sqlite"] }
-lorebay-lib-mcp = { workspace = true, features = ["sqlite"] }
-lorebay-lib-migration = { workspace = true, features = ["sqlite"] }
+lorebay-lib-core = { workspace = true, features = ["sqlite", "postgres"] }
+lorebay-lib-mcp = { workspace = true, features = ["sqlite", "postgres"] }
+lorebay-lib-migration = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-lib-types.workspace = true
 lorebayd-migration.workspace = true
 reqwest.workspace = true
 rustix.workspace = true
 sea-orm-migration.workspace = true
-sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
+sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 serde_yaml_ng.workspace = true
 sha2.workspace = true
+# Select the system trust store for SeaORM's SQLx TLS connections.
+sqlx = { workspace = true, features = ["tls-rustls-ring-native-roots"] }
 tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt-multi-thread", "signal", "sync", "time"] }

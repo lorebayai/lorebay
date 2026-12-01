@@ -33,6 +33,7 @@ After building, the direct equivalent is:
 ```bash
 python3 -B tests/e2e/run.py
 python3 -B tests/e2e/run.py --journey 9 --journey 1
+python3 -B tests/e2e/run.py --database-url postgres://user:password@localhost/fresh_database
 moon run tests/e2e:check tests/deploy:check
 ```
 
@@ -51,6 +52,7 @@ refusals of a viewer's claim and another party's writes into a claimed task.
 | --- | --- | --- |
 | `--server` | `target/debug/lorebayd` | Checkout-built server executable |
 | `--cli` | `target/debug/lorebay` | Checkout-built CLI executable |
+| `--database-url` | Unset (SQLite) | Postgres URL for a fresh disposable database; the caller creates and drops it |
 | `--chromium` | Playwright's Chromium | Installed Chromium executable |
 | `--journey` | All journeys | Journey number; repeat to choose order |
 

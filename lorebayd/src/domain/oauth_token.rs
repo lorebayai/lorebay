@@ -258,6 +258,7 @@ async fn refresh_tokens(
 ) -> Result<Tokens, TokenError> {
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(input.refresh_token.expose()));
+    person_sign_in::lock_refresh(&transaction, &hash).await?;
     let now = now_millis()?;
     let history = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)

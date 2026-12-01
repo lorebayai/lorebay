@@ -8,6 +8,7 @@ Enable the `sqlite` or `postgres` feature for the database your product uses.
 Open and lock the product's startup transaction, then call
 `Migrator::up_in_transaction` before applying any product migrations. The
 product commits or rolls back the transaction.
+For Postgres, use `MIGRATION_LOCK` as the transaction-scoped advisory key.
 Enable `entity-generation` only for the disposable database helper and its binary.
 
 Run `moon run lib/migration:format lib/migration:lint lib/migration:build`

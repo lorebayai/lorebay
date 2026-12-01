@@ -6,7 +6,7 @@ use anyhow::anyhow;
 use lorebay_base::{RateLimitError, RateLimiter, SystemClock};
 use lorebay_lib_types::{Secret, sha256_hex};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, Set, SqliteTransactionMode,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
 };
 use thiserror::Error;
@@ -115,6 +115,7 @@ pub(crate) async fn refresh(
 ) -> Result<Tokens, LoginError> {
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(token));
+    lock_refresh(&transaction, &hash).await?;
     let history = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)
         .build()
@@ -141,6 +142,24 @@ pub(crate) async fn refresh(
     let tokens = rotate_refresh(identity, &transaction, &hash).await?;
     transaction.commit().await?;
     Ok(tokens)
+}
+
+pub(crate) async fn lock_refresh(
+    transaction: &DatabaseTransaction,
+    hash: &Secret<String>,
+) -> Result<(), DbErr> {
+    // Concurrent rotations must finish before their replay history is read.
+    PersonSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_refresh_hash(hash.expose())
+        .await?;
+    AgentSignInRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_refresh_hash(hash.expose())
+        .await?;
+    Ok(())
 }
 
 pub(crate) async fn rotate_refresh(

@@ -1,4 +1,7 @@
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QuerySelect,
+};
 use typed_builder::TypedBuilder;
 
 use crate::entity::oauth_code::{ActiveModel, Column, Entity, Model};
@@ -11,10 +14,13 @@ pub(crate) struct OauthCodeRepository<'a, C> {
 
 impl<C: ConnectionTrait> OauthCodeRepository<'_, C> {
     pub async fn by_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::CodeHash.eq(hash))
-            .one(self.connection)
-            .await
+        let query = Entity::find().filter(Column::CodeHash.eq(hash));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
     }
 
     pub async fn update(&self, model: ActiveModel) -> Result<(), DbErr> {

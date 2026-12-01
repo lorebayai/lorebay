@@ -1,4 +1,7 @@
-use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
+use sea_orm::{
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
+    QuerySelect,
+};
 use typed_builder::TypedBuilder;
 
 use crate::entity::device_sign_in_request::{ActiveModel, Column, Entity, Model};
@@ -11,17 +14,23 @@ pub(crate) struct DeviceSignInRequestRepository<'a, C> {
 
 impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
     pub async fn by_device_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::DeviceCodeHash.eq(hash))
-            .one(self.connection)
-            .await
+        let query = Entity::find().filter(Column::DeviceCodeHash.eq(hash));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
     }
 
     pub async fn by_user_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
-        Entity::find()
-            .filter(Column::UserCodeHash.eq(hash))
-            .one(self.connection)
-            .await
+        let query = Entity::find().filter(Column::UserCodeHash.eq(hash));
+        let query = if self.connection.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            query
+        };
+        query.one(self.connection).await
     }
 
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {

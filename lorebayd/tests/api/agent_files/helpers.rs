@@ -1,6 +1,6 @@
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, Database};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -153,16 +153,7 @@ pub async fn held_upload(server: &Server, registered: &Value) -> TcpStream {
 }
 
 pub async fn age_registration(server: &Server, key: &str) {
-    let database = Database::connect(format!(
-        "sqlite://{}",
-        server
-            .directory
-            .path()
-            .join("data/lorebay.sqlite3")
-            .display()
-    ))
-    .await
-    .unwrap();
+    let database = server.open_database().await;
     let number = key.strip_prefix("FL-").unwrap().parse::<i64>().unwrap();
     let statement = Query::update()
         .table(Alias::new("space_agent_file"))

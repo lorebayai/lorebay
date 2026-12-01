@@ -1,42 +1,41 @@
 # lorebayd
 
-The Lorebay server: one executable that serves the web pages, the Web API and
-the MCP server. Product identity and delivery live in this crate. The embedded
-library owns space content and serves the MCP tools.
+The Lorebay server serves the web pages, Web API and MCP. Product identity and
+delivery live here; the embedded library owns space content and MCP tools.
 
 ## Usage
 
-Run moon and Cargo from the repo root. Cargo needs the web files that
-`moon run web:build` builds; the moon tasks run it first. Release usage:
+Run moon and Cargo from the repo root; moon builds the web files before Cargo:
 
 ```bash
-moon run lorebayd:format lorebayd:lint lorebayd:build lorebayd:test lorebayd:integration
+moon run lorebayd:format lorebayd:lint lorebayd:build lorebayd:test \
+  lorebayd:integration lorebayd:integration-postgres
 moon run lorebayd/migration:generate-entities
-cargo run -p lorebayd -- hash-password < /path/to/password.txt
-cargo run -p lorebayd -- --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd hash-password < /path/to/password.txt
 lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
-lorebayd readiness --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
+lorebayd readiness --config /path/to/lorebayd.json \
+  --dotenv /path/to/lorebayd.env
 ```
 
-The second command regenerates Lorebay's entities. Startup applies the
-library's migrations, then Lorebay's. Until the first fixed deployment,
-schema changes may require recreating the data directory; the affected
-artifact's CHANGELOG says when this is needed. The users file recreates the
-accounts. Open the metadata's `/oauth/authorize` endpoint with the client's
-authorization parameters to sign in and consent. The CLI's client ID is
-`lorebay-cli`; it accepts loopback redirects on any port and takes no agent name.
+The second command regenerates Lorebay's entities. Startup applies the library's
+migrations, then Lorebay's. Until the first fixed deployment, schema changes may
+require recreating the data directory; the affected artifact's CHANGELOG says
+when this is needed. The users file recreates the accounts. Open the metadata's
+`/oauth/authorize` endpoint with the client's authorization parameters to sign
+in and consent. The CLI's client ID is `lorebay-cli`; it accepts loopback
+redirects on any port and takes no agent name.
 
 `readiness` uses both flags and probes HTTP `/readyz` on the configured port
-(loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts nothing.
-`hash-password` reads a password from standard input, removes one final line
-ending and prints an Argon2id PHC hash; it starts no server and accepts no
-password argument. Both flags are optional; `users_file` is required in configuration.
-The users file is a YAML list or JSON array; each hash is the command's complete
-output. Usernames must be unique, nonempty, with no leading or trailing whitespace.
-All hashes in a file must share Argon2 parameters. Restart after editing the file.
-Changing a hash does not end existing sign-ins or agent sign-ins; to end them,
-remove the username, restart, add it back and restart.
+(loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts
+nothing. `hash-password` reads a password from standard input, removes one final
+line ending and prints an Argon2id PHC hash; it starts no server and accepts no
+password argument. Both flags are optional; `users_file` is required in
+configuration. The users file is a YAML list or JSON array; each hash is the
+command's complete output. Usernames must be unique, nonempty, with no leading
+or trailing whitespace. All hashes in a file must share Argon2 parameters.
+Restart after editing the file. Changing a hash does not end existing sign-ins
+or agent sign-ins; to end them, remove the username, restart, add it back and
+restart.
 
 ```yaml
 - username: alice
@@ -45,16 +44,16 @@ remove the username, restart, add it back and restart.
 
 ## Configuration
 
-Values load from defaults, the `--config` JSON file, the `--dotenv` file and the
-process environment, in that order; later values win. Only `LOREBAYD__` process
-variables are read, and nested keys use `__`. Dotenv does not change the process
-environment; its substitutions use earlier assignments, then the supplied
-configuration environment. Relative paths resolve against the working directory.
+Values load from defaults, `--config` JSON, `--dotenv`, then the process.
+Only `LOREBAYD__` variables apply; `__` separates nested keys. Dotenv changes
+no process variables and expands earlier assignments before the configuration
+environment. Relative paths resolve against the working directory.
 
 | JSON key | Environment variable | Default | Values |
 | --- | --- | --- | --- |
 | `listen_address` | `LOREBAYD__LISTEN_ADDRESS` | `127.0.0.1:8080` | IP address and port; 0 selects a free port |
 | `data_directory` | `LOREBAYD__DATA_DIRECTORY` | `data` | Nonempty directory path; created at startup |
+| `database_url` | `LOREBAYD__DATABASE_URL` | Unset (SQLite at `data_directory/lorebay.sqlite3`) | `postgres://` or `postgresql://` connection URL; data directory still holds files and signing keys |
 | `users_file` | `LOREBAYD__USERS_FILE` | Required | Nonempty YAML or JSON file path |
 | `public_url` | `LOREBAYD__PUBLIC_URL` | `http://127.0.0.1:8080` | Canonical HTTP(S) origin, optional trailing `/`; no credentials, path, query or fragment |
 | `access_token_lifetime_seconds` | `LOREBAYD__ACCESS_TOKEN_LIFETIME_SECONDS` | `900` | 1..315360000 seconds |
@@ -90,10 +89,11 @@ limits group peers by IPv4 address or IPv6 /64. Behind a reverse proxy every
 caller shares one rate limit; limits per caller belong on the proxy. Logs are
 JSON on stderr and exclude configuration dumps and credentials. Startup creates
 the data directory and, in it, `uploads/` and `agent_files/` with mode `0700`
-and `lorebay.sqlite3` with mode `0600`; existing modes are unchanged. Its keys,
-`signing.key` for tokens and `file-url-signing.key` for file URLs, use mode
-`0600`. Losing them ends every sign-in, agent sign-in and file URL; anyone who
-reads them can forge those. Back up the data directory only while stopped.
+and, on SQLite, `lorebay.sqlite3` with mode `0600`; existing modes are
+unchanged. Its keys, `signing.key` for tokens and `file-url-signing.key` for
+file URLs, use mode `0600`. Losing them ends every sign-in, agent sign-in and
+file URL; anyone who reads them can forge those. Back up the data directory only
+while stopped.
 
 ## Docs
 

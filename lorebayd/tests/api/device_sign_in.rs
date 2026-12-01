@@ -1,11 +1,13 @@
 use std::time::Duration;
 
 use reqwest::{Method, Response, StatusCode};
+use sea_orm::sea_query::{Alias, LockType, Query};
+use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 use url::Url;
 
-use crate::helpers::{Server, create_space, request};
+use crate::helpers::{Server, create_space, request, wait_for_postgres_locks};
 
 const CLI_CLIENT: &str = "lorebay-cli";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
@@ -125,10 +127,7 @@ async fn exchange_device_code_returns_person_sign_in_when_person_approved() {
         StatusCode::OK
     );
     sleep(Duration::from_millis(1100)).await;
-    let (first, second) = tokio::join!(
-        exchange(&server, CLI_CLIENT, &codes),
-        exchange(&server, CLI_CLIENT, &codes)
-    );
+    let (first, second) = contended_exchange(&server, &codes).await;
     let (accepted, refused) = if first.status().is_success() {
         (first, second)
     } else {
@@ -391,4 +390,40 @@ async fn assert_decision(response: Response) {
         response.json::<Value>().await.unwrap(),
         json!({"data": null, "meta": {}})
     );
+}
+
+async fn contended_exchange(server: &Server, codes: &Value) -> (Response, Response) {
+    let database = server.open_database().await;
+    let blocked = if database.get_database_backend() == DbBackend::Postgres {
+        let transaction = database.begin().await.unwrap();
+        transaction
+            .query_one(
+                Query::select()
+                    .column(Alias::new("id"))
+                    .from(Alias::new("device_sign_in_request"))
+                    .lock(LockType::Update),
+            )
+            .await
+            .unwrap();
+        Some(transaction)
+    } else {
+        None
+    };
+    let observer = server.open_database().await;
+    let requests = async {
+        tokio::join!(
+            exchange(server, CLI_CLIENT, codes),
+            exchange(server, CLI_CLIENT, codes)
+        )
+    };
+    let release = async {
+        if let Some(transaction) = blocked {
+            wait_for_postgres_locks(&observer, 2).await;
+            transaction.commit().await.unwrap();
+        }
+    };
+    let (responses, ()) = tokio::join!(requests, release);
+    observer.close().await.unwrap();
+    database.close().await.unwrap();
+    responses
 }

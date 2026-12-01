@@ -1,6 +1,6 @@
 use sea_orm::sea_query::{Cond, Expr, ExprTrait, Order, Query, SelectStatement, UnionType};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, DeriveIden, EntityTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, DeriveIden, EntityTrait,
     FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
@@ -32,6 +32,19 @@ pub(crate) struct RosterAfter {
 }
 
 impl<C: ConnectionTrait> MemberRepository<'_, C> {
+    pub async fn lock_space(&self, space_id: &str) -> Result<(), DbErr> {
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            // The immutable owner row serializes writes when a new target has no membership yet.
+            Entity::find()
+                .filter(Column::SpaceId.eq(space_id))
+                .order_by_asc(Column::Id)
+                .lock_exclusive()
+                .all(self.connection)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn list(
         &self,
         space_id: &str,

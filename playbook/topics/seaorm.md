@@ -160,9 +160,9 @@ Queries use the first of these that can express them:
 
 ## Tests
 
-- Integration scenarios run each test against a fresh SQLite file in its own
-  data directory ([testing.md](testing.md#black-box)). The start helper
-  applies migrations through `run`, as production does.
+- Server integration scenarios must run on both SQLite and Postgres, with a
+  fresh database per scenario ([testing.md](testing.md#black-box)). The start
+  helper must apply migrations through server startup, as production does.
 - The library's scenarios run on Postgres: each creates its own database
   and applies the library's `Migrator`, as
   [Library architecture](../../lib/docs/architecture/library.md#15-tests-on-postgres)

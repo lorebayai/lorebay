@@ -6,8 +6,8 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
-use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Query, Table};
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, IntoTableRef, Query, Table};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -15,7 +15,8 @@ use tokio::process::{Child, Command};
 use tokio::time::timeout;
 
 use crate::helpers::{
-    STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, write_users,
+    Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
+    list, sqlite_database, write_users,
 };
 
 #[tokio::test]
@@ -67,7 +68,7 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
 }
 
 #[tokio::test]
-async fn check_health_succeeds_when_server_is_running() {
+async fn restart_preserves_spaces_and_sign_ins() {
     let server = Server::start().await;
     for path in ["/healthz", "/readyz"] {
         let response = server.get(path).await;
@@ -77,8 +78,21 @@ async fn check_health_succeeds_when_server_is_running() {
             json!({"data": "ok", "meta": {}})
         );
     }
+    let person = server.tokens().await;
+    let space = create_space(&server, &person, "Persistent space", "Across a restart").await;
     let directory = server.stop().await;
     let restarted = Server::restart(directory).await;
+    assert_eq!(
+        list(&restarted, &person, "/api/v1/spaces").await,
+        json!([space])
+    );
+    assert_eq!(
+        restarted
+            .refresh(person["refresh_token"].as_str().unwrap())
+            .await
+            .status(),
+        StatusCode::OK
+    );
     assert_eq!(restarted.get("/readyz").await.status(), StatusCode::OK);
     restarted.stop().await;
 }
@@ -180,7 +194,7 @@ async fn startup_creates_data_directory_private_to_its_user() {
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("missing-parent/data");
     let database = data.join("lorebay.sqlite3");
-    let config = executable_config(directory.path(), &data).await;
+    let config = executable_config(directory.path(), &data, None).await;
     let mut keys = None;
     assert!(!data.exists());
     for (directory_mode, database_mode) in [(0o700, 0o600), (0o755, 0o644)] {
@@ -245,7 +259,10 @@ async fn startup_refuses_v01_data_directory_without_changing_database() {
 
 #[tokio::test]
 async fn startup_refuses_data_directory_from_earlier_release() {
-    let directory = Server::start().await.stop().await;
+    let directory = Server::configured(|config| config.database_url = None)
+        .await
+        .stop()
+        .await;
     let data = directory.path().join("data");
     let path = data.join("lorebay.sqlite3");
     let database = connect_without_foreign_keys(&path).await;
@@ -262,13 +279,14 @@ async fn startup_refuses_data_directory_from_earlier_release() {
 }
 
 async fn assert_migration_conflict_unchanged(table: &str) {
-    let directory = TempDir::new().unwrap();
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
     let data = directory.path().join("data");
     fs::create_dir(&data).unwrap();
-    let path = data.join("lorebay.sqlite3");
-    write_conflicting_table(&path, table).await;
+    let database = directory.open_database().await;
+    write_conflicting_table(&database, table).await;
+    database.close().await.unwrap();
     let before = directory_contents(&data);
-    let config = executable_config(directory.path(), &data).await;
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
@@ -286,20 +304,17 @@ async fn assert_migration_conflict_unchanged(table: &str) {
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.contains(table), "{error}");
     assert!(error.contains("already exists"), "{error}");
-    assert!(error.contains(path.to_str().unwrap()), "{error}");
+    let setting = if directory.database_url().is_some() {
+        "database_url".to_owned()
+    } else {
+        data.join("lorebay.sqlite3").display().to_string()
+    };
+    assert!(error.contains(&setting), "{error}");
     assert_eq!(directory_contents(&data), before);
-    let database = connect_without_foreign_keys(&path).await;
-    let tables = database
-        .query_all(
-            Query::select()
-                .column(Alias::new("name"))
-                .from(Alias::new("sqlite_master"))
-                .and_where(Expr::col(Alias::new("type")).eq("table")),
-        )
-        .await
-        .unwrap();
+    let database = directory.open_database().await;
+    let tables = table_names(&database).await;
     assert_eq!(tables.len(), 1);
-    assert_eq!(tables[0].try_get::<String>("", "name").unwrap(), table);
+    assert_eq!(tables[0], table);
     let rows = database
         .query_all(
             Query::select()
@@ -316,11 +331,37 @@ async fn assert_migration_conflict_unchanged(table: &str) {
     database.close().await.unwrap();
 }
 
-async fn write_conflicting_table(path: &Path, table: &str) {
-    let filename = path.to_path_buf();
-    let mut options = ConnectOptions::new("sqlite://");
-    options.map_sqlx_sqlite_opts(move |sqlite| sqlite.filename(&filename).create_if_missing(true));
-    let database = Database::connect(options).await.unwrap();
+async fn table_names(database: &DatabaseConnection) -> Vec<String> {
+    let (table, column, filter, value) = if database.get_database_backend() == DbBackend::Postgres {
+        (
+            "information_schema.tables",
+            "table_name",
+            "table_schema",
+            "public",
+        )
+    } else {
+        ("sqlite_master", "name", "type", "table")
+    };
+    let source = if database.get_database_backend() == DbBackend::Postgres {
+        (Alias::new("information_schema"), Alias::new("tables")).into_table_ref()
+    } else {
+        Alias::new(table).into_table_ref()
+    };
+    database
+        .query_all(
+            Query::select()
+                .column(Alias::new(column))
+                .from(source)
+                .and_where(Expr::col(Alias::new(filter)).eq(value)),
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.try_get("", column).unwrap())
+        .collect()
+}
+
+async fn write_conflicting_table(database: &DatabaseConnection, table: &str) {
     database
         .execute(
             Table::create()
@@ -338,7 +379,6 @@ async fn write_conflicting_table(path: &Path, table: &str) {
         )
         .await
         .unwrap();
-    database.close().await.unwrap();
 }
 
 async fn assert_migration_histories(path: &Path) {
@@ -378,9 +418,7 @@ async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)])
     let data = directory.join("data");
     fs::create_dir(&data).unwrap();
     let filename = data.join("lorebay.sqlite3");
-    let mut options = ConnectOptions::new("sqlite://");
-    options.map_sqlx_sqlite_opts(move |sqlite| sqlite.filename(&filename).create_if_missing(true));
-    let database = Database::connect(options).await.unwrap();
+    let database = sqlite_database(&filename).await;
     for (history, migration) in histories {
         let history = Alias::new(*history);
         let version = Alias::new("version");
@@ -417,7 +455,7 @@ async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)])
 async fn assert_refused_directory_unchanged(directory: &Path) {
     let data = directory.join("data");
     let before = directory_contents(&data);
-    let config = executable_config(directory, &data).await;
+    let config = executable_config(directory, &data, None).await;
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
@@ -469,7 +507,7 @@ fn directory_contents(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     contents
 }
 
-async fn executable_config(directory: &Path, data: &Path) -> PathBuf {
+async fn executable_config(directory: &Path, data: &Path, database_url: Option<String>) -> PathBuf {
     let users = directory.join("users.json");
     write_users(&users, &[(TEST_USERNAME, TEST_PASSWORD)]).await;
     let config = directory.join("server.json");
@@ -480,6 +518,7 @@ async fn executable_config(directory: &Path, data: &Path) -> PathBuf {
             "public_url": "http://127.0.0.1:8080",
             "users_file": users,
             "data_directory": data,
+            "database_url": database_url,
         })
         .to_string(),
     )
@@ -547,8 +586,7 @@ async fn stop_executable(child: &mut Child) {
 }
 
 async fn connect_without_foreign_keys(path: &Path) -> DatabaseConnection {
-    let filename = path.to_path_buf();
-    let mut options = ConnectOptions::new("sqlite://");
-    options.map_sqlx_sqlite_opts(move |sqlite| sqlite.filename(&filename).foreign_keys(false));
-    Database::connect(options).await.unwrap()
+    sqlite_database(path).await
 }
+
+mod database;
