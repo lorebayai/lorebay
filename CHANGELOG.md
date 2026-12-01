@@ -15,7 +15,7 @@ skill, tagged `v<version>`. The library's changes are in
 
 - Data directories and Postgres databases written by earlier releases are
   refused at startup. Start with an empty one; the users file recreates the
-  accounts.
+  accounts. This refusal takes precedence over users-file errors.
 - `lorebayd` feeds people into the library instead of keeping an account
   table. Username remains the name; removal retains historical attribution,
   and a re-added username retains its person ID without old credentials or

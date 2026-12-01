@@ -404,7 +404,7 @@ async fn assert_migration_histories(path: &Path) {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].try_get::<String>("", "version").unwrap(), version);
     }
-    for table in ["space", "account"] {
+    for table in ["space", "space_person"] {
         let rows = database
             .query_all(
                 Query::select()
@@ -460,13 +460,31 @@ async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)])
 
 async fn assert_refused_directory_unchanged(directory: &Path, database_url: Option<String>) {
     let data = directory.join("data");
-    let before = directory_contents(&data);
     let config = executable_config(directory, &data, database_url.clone()).await;
+    let users = directory.join("users.json");
+    let valid_users = fs::read(&users).unwrap();
+    for contents in [
+        Some(valid_users.as_slice()),
+        Some(b"[]".as_slice()),
+        Some(b"[invalid JSON".as_slice()),
+        None,
+    ] {
+        if let Some(contents) = contents {
+            fs::write(&users, contents).unwrap();
+        } else {
+            fs::remove_file(&users).unwrap();
+        }
+        assert_earlier_release_refusal(&config, &data, database_url.as_deref()).await;
+    }
+}
+
+async fn assert_earlier_release_refusal(config: &Path, data: &Path, database_url: Option<&str>) {
+    let before = directory_contents(data);
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
             .arg("--config")
-            .arg(&config)
+            .arg(config)
             .env_clear()
             .env("TOKIO_WORKER_THREADS", "2")
             .kill_on_drop(true)
@@ -477,8 +495,9 @@ async fn assert_refused_directory_unchanged(directory: &Path, database_url: Opti
     .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let error = String::from_utf8(output.stderr).unwrap();
-    assert_earlier_release_message(&error, &data, database_url.as_deref());
-    let after = directory_contents(&data);
+    assert_earlier_release_message(&error, data, database_url);
+    assert!(!error.contains("lorebayd ready"), "{error}");
+    let after = directory_contents(data);
     assert_eq!(
         after.keys().collect::<Vec<_>>(),
         before.keys().collect::<Vec<_>>()
@@ -645,7 +664,8 @@ async fn startup_refuses_empty_users_file() {
     );
     assert!(error.contains("at least one user"), "{error}");
     assert!(!error.contains("lorebayd ready"), "{error}");
-    assert!(!data.exists());
+    assert!(!data.join("signing.key").exists());
+    assert!(!data.join("file-url-signing.key").exists());
 }
 
 #[tokio::test]

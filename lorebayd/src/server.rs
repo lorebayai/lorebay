@@ -62,11 +62,6 @@ pub async fn run(
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<()> {
     config.validate()?;
-    let users_path = config
-        .users_file
-        .as_deref()
-        .context("users_file path is required")?;
-    let users: Arc<dyn UserStore> = Arc::new(FileUserStore::load(users_path).await?);
     create_data_directory(&config.data_directory).with_context(|| {
         format!(
             "could not create data_directory {}",
@@ -75,6 +70,11 @@ pub async fn run(
     })?;
     let database = open_database(&config).await?;
     let result = async {
+        let users_path = config
+            .users_file
+            .as_deref()
+            .context("users_file path is required")?;
+        let users: Arc<dyn UserStore> = Arc::new(FileUserStore::load(users_path).await?);
         let identity = Arc::new(identity(config.clone(), users.clone())?);
         let settings = library::settings(&config);
         let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);

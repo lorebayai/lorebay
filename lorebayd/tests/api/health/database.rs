@@ -112,7 +112,7 @@ async fn startup_waits_for_postgres_transaction_lock_before_migrations() {
         table_names(&observer)
             .await
             .iter()
-            .any(|table| table == "account")
+            .any(|table| table == "space_person")
     );
     stop_executable(&mut child).await;
     observer.close().await.unwrap();
