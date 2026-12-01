@@ -45,7 +45,10 @@ It does not cover:
 - **A data directory or Postgres database written by an earlier release is
   refused at startup.** Replace it with an empty one; the users file
   recreates the accounts. There is no in-place upgrade until the fixed
-  daily-use deployment exists.
+  daily-use deployment exists. Database compatibility is checked before
+  reading the users file, so an invalid or missing users file does not hide
+  the earlier-release refusal. A fresh database may be initialized before
+  users-file validation refuses startup.
 - **`database_url` chooses Postgres; leaving it unset chooses SQLite.** Set
   `LOREBAYD__DATABASE_URL` or the JSON key to a `postgres://` or
   `postgresql://` connection URL. SQLite uses `lorebay.sqlite3` in the data

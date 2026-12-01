@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::fmt;
 use std::result::Result;
 use std::sync::Arc;
@@ -87,7 +87,6 @@ pub struct LibraryState {
     settings: Arc<LibrarySettings>,
     caller: Arc<dyn CallerResolver>,
     database: Arc<dyn DatabaseTransactions>,
-    names: Arc<dyn PersonNames>,
     roles: Arc<dyn SpaceRoles>,
     pub(crate) storage: Arc<dyn FileStorage>,
     pub(crate) abandoned_cleanup: Arc<Mutex<()>>,
@@ -105,7 +104,6 @@ impl LibraryState {
             settings: Arc::new(settings),
             caller: interfaces.caller,
             database: interfaces.database,
-            names: interfaces.names,
             roles: interfaces.roles,
             storage: interfaces.storage,
             abandoned_cleanup: Arc::new(Mutex::new(())),
@@ -208,10 +206,6 @@ impl LibraryState {
         }
     }
 
-    pub(crate) fn names(&self) -> &dyn PersonNames {
-        self.names.as_ref()
-    }
-
     pub(crate) fn roles(&self) -> &dyn SpaceRoles {
         self.roles.as_ref()
     }
@@ -230,7 +224,6 @@ impl fmt::Debug for LibraryState {
 pub struct LibraryInterfaces {
     pub caller: Arc<dyn CallerResolver>,
     pub database: Arc<dyn DatabaseTransactions>,
-    pub names: Arc<dyn PersonNames>,
     pub roles: Arc<dyn SpaceRoles>,
     pub storage: Arc<dyn FileStorage>,
 }
@@ -280,20 +273,6 @@ impl<'a> OperationHandle<'a> {
             Self::Read(transaction) | Self::Write(transaction) => transaction,
         }
     }
-}
-
-pub trait PersonNames: Send + Sync {
-    fn names<'a>(
-        &'a self,
-        handle: OperationHandle<'a>,
-        people: &'a [String],
-    ) -> BoxFuture<'a, InterfaceResult<HashMap<String, String>>>;
-
-    fn person_id<'a>(
-        &'a self,
-        handle: OperationHandle<'a>,
-        name: &'a str,
-    ) -> BoxFuture<'a, InterfaceResult<Option<String>>>;
 }
 
 pub trait SpaceRoles: Send + Sync {
@@ -420,6 +399,7 @@ impl Write<'_> {
 #[non_exhaustive]
 pub enum WriteOperation {
     AddCheckpoint,
+    AddPerson,
     ApprovePersonRequest,
     ChangeKnowledgeEntry,
     ChangeSpace,
@@ -440,6 +420,8 @@ pub enum WriteOperation {
     ReleaseTask,
     RemoveAbandonedAgentFiles,
     RemoveOrphanedFiles,
+    RemovePerson,
+    RenamePerson,
     RenameTenant,
     RevisePersonRequest,
     RollBackKnowledgeEntry,

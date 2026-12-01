@@ -11,6 +11,7 @@ impl MigrationTrait for Migration {
         for table in [
             tenant(),
             tenant_slug(),
+            person(),
             space(),
             task(),
             task_result(),
@@ -42,6 +43,7 @@ impl MigrationTrait for Migration {
             SpaceTaskResult::Table.into_iden(),
             SpaceTask::Table.into_iden(),
             Space::Table.into_iden(),
+            SpacePerson::Table.into_iden(),
             SpaceTenantSlug::Table.into_iden(),
             SpaceTenant::Table.into_iden(),
         ] {
@@ -76,6 +78,41 @@ fn cleanup_file() -> TableCreateStatement {
                 .to(SpaceCleanup::Table, SpaceCleanup::Id),
         )
         .to_owned()
+}
+
+fn person() -> TableCreateStatement {
+    Table::create()
+        .table(SpacePerson::Table)
+        .col(text(SpacePerson::Id).primary_key())
+        .col(text(SpacePerson::TenantId))
+        .col(text(SpacePerson::Username))
+        .col(text(SpacePerson::Name))
+        .col(big_integer(SpacePerson::CreatedAt))
+        .col(big_integer_null(SpacePerson::RemovedAt))
+        .index(
+            Index::create()
+                .name("space_person_tenant_username")
+                .unique()
+                .col(SpacePerson::TenantId)
+                .col(SpacePerson::Username),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .from(SpacePerson::Table, SpacePerson::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}
+
+#[derive(DeriveIden)]
+enum SpacePerson {
+    CreatedAt,
+    Id,
+    Name,
+    RemovedAt,
+    Table,
+    TenantId,
+    Username,
 }
 
 fn tenant() -> TableCreateStatement {

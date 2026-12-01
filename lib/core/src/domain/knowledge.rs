@@ -1,3 +1,4 @@
+use super::people::people_names;
 use std::slice::from_ref;
 
 use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
@@ -68,7 +69,7 @@ pub async fn create_knowledge_entry(
         None,
     )
     .await?;
-    let result = named_entry(write.state(), write.handle(), entry, version).await?;
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
     write.record(WriteOperation::CreateKnowledgeEntry, Some(space_id));
     Ok(result)
 }
@@ -89,7 +90,7 @@ pub async fn change_knowledge_entry(
     }
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
-    let result = named_entry(write.state(), write.handle(), entry, version).await?;
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
     write.record(WriteOperation::ChangeKnowledgeEntry, Some(space_id));
     Ok(result)
 }
@@ -115,7 +116,7 @@ pub async fn delete_knowledge_entry(
         .update(model)
         .await?;
     let version = append_version(write.transaction(), caller, &entry, None, None).await?;
-    let result = named_entry(write.state(), write.handle(), entry, version).await?;
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
     write.record(WriteOperation::DeleteKnowledgeEntry, Some(space_id));
     Ok(result)
 }
@@ -140,7 +141,7 @@ pub async fn read_knowledge_entry(
                 return Err(KnowledgeError::NotFound);
             }
             let version = latest(handle.transaction(), &entry).await?;
-            named_entry(state, handle, entry, version).await
+            named_entry(&caller.tenant_id, handle, entry, version).await
         })
         .await
 }
@@ -171,21 +172,18 @@ pub async fn roll_back_knowledge_entry(
     let changes = KnowledgeChanges::new(None, source.summary, source.content)?;
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
-    let result = named_entry(write.state(), write.handle(), entry, version).await?;
+    let result = named_entry(&caller.tenant_id, write.handle(), entry, version).await?;
     write.record(WriteOperation::RollBackKnowledgeEntry, Some(space_id));
     Ok(result)
 }
 
 pub(super) async fn named_entry(
-    state: &LibraryState,
+    tenant: &str,
     handle: OperationHandle<'_>,
     entry: entry::Model,
     version: version::Model,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let names = state
-        .names()
-        .names(handle, from_ref(&version.applied_by))
-        .await?;
+    let names = people_names(handle.transaction(), tenant, from_ref(&version.applied_by)).await?;
     let applied_by = names
         .get(&version.applied_by)
         .cloned()

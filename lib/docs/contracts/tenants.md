@@ -44,6 +44,13 @@ It does not cover deleting tenants, a tenant's people or product addresses.
 - **A slug has 1 to 63 lowercase ASCII letters, digits or hyphens**, starting
   and ending with a letter or digit. `TenantSlug` validates this shape;
   invalid names or slugs return `request.invalid_body`.
+- **Reserved slugs are identical on every server.** Every one- and
+  two-character slug is reserved, along with `home`, `inbox`, `feed`, `agents`,
+  `settings`, `login`, `api`, `pricing`, `account`, `account-deleted`,
+  `invitations`, `notifications`, `sign-in`, `sign-up`, `forgot-password`,
+  `auth`, `privacy`, `terms`, `healthz` and `readyz`. `TenantSlug` rejects them
+  for creation, rename and availability inputs; products use the same
+  validation for configuration. A reserved slug returns `request.invalid_body`.
 - **Availability concerns current slugs.** `tenant_slug_availability` returns
   whether the requested slug can be claimed. A taken one includes a free
   suggestion, adding a numeric suffix and shortening the stem as needed.

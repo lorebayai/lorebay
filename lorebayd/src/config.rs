@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use lorebay_base::{ConfigError, ConfigSources, LoggingConfig, load_config};
+use lorebay_lib_core::{TENANT_SLUG_MAX_BYTES, TENANT_SLUG_MIN_BYTES, TenantSlug};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -17,6 +18,8 @@ pub struct Config {
     pub data_directory: PathBuf,
     #[builder(default = None)]
     pub database_url: Option<String>,
+    #[builder(default = DEFAULT_TENANT_SLUG.to_owned())]
+    pub tenant_slug: String,
     #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]
     pub public_url: String,
     #[builder(default = DEFAULT_REGISTRATION_RATE_LIMIT)]
@@ -101,6 +104,14 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
+        TenantSlug::try_from(self.tenant_slug.clone()).map_err(|_| {
+            ConfigError::invalid(
+                "tenant_slug",
+                format!(
+                    "use a nonreserved slug of {TENANT_SLUG_MIN_BYTES} to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
+                ),
+            )
+        })?;
         self.validate_database_url()?;
         if self.data_directory.as_os_str().is_empty() {
             return Err(ConfigError::invalid("data_directory", "must not be empty"));
@@ -388,3 +399,5 @@ const DEFAULT_UPLOAD_CONCURRENCY_LIMIT: u32 = 4;
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS: u64 = 30;
 const DEFAULT_AGENT_FILE_CLEANUP_INTERVAL_SECONDS: u64 = 3600;
 const DEFAULT_AGENT_FILE_LIFETIME_SECONDS: u64 = 86_400;
+
+const DEFAULT_TENANT_SLUG: &str = "lorebay";

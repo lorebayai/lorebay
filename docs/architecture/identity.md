@@ -9,9 +9,9 @@
 > There are exactly two credentials, both bearer tokens: a sign-in for
 > a person, and an agent sign-in for one of a person's agents.
 >
-> Every request checks the token, the account and the sign-in record, and
-> the library asks for the person's role, so a removal or revocation takes
-> effect on the next request.
+> Every request checks the token, the library person record and the sign-in
+> record, and the library asks for the person's role, so a removal or
+> revocation takes effect on the next request.
 
 ## 1. Purpose
 
@@ -41,6 +41,16 @@ It does not cover:
   password. `lorebayd` provides a command that produces the hash of a
   password.
 - **Adding or removing a user means editing the file and restarting.**
+  The file must contain at least one user; otherwise startup refuses it as
+  invalid `users_file` configuration. The username is also the person's name;
+  the file has no separate name field and `lorebayd` never renames a person.
+- **The library holds person records in `lorebayd`'s one tenant.** `lorebayd`
+  feeds the users file at every start, with one handed transaction per person
+  change and its product effects. Password hashes remain in the file.
+- **`tenant_slug` names that tenant**, defaulting to `lorebay`. Changing it
+  renames the existing tenant at the next start, retaining its ID and creator.
+  The setting follows the library's
+  [reserved slug policy](../../lib/docs/contracts/tenants.md#4-slugs-and-renames).
 - **Everyone in the file can sign in**, create spaces, and be added to other
   people's spaces.
 - **Deleting an account removes the person from every space.** They can no
@@ -68,7 +78,7 @@ It does not cover:
 - **External programs are agents.** A program that calls the Web API
   authorizes through OAuth like an agent, is recorded as one of a person's
   agents, and gets an agent's permissions. There is no third credential.
-- **Every caller carries Lorebay's one tenant ID.** Lorebay
+- **Every caller carries `lorebayd`'s one tenant ID.** `lorebayd`
   gives every space the same tenant ID, so the library's tenant check never
   hides a space from a Lorebay caller; see
   [Library architecture](../../lib/docs/architecture/library.md#8-tenant-and-space-numbers).
@@ -88,10 +98,11 @@ It does not cover:
 - **Sign-in is rate limited by address.** Too many attempts from one address
   in a short time are refused, which slows password guessing.
 - **The `lorebay` CLI signs in through the browser.** The CLI uses a client
-  built into `lorebayd`. It starts an authorization code flow with PKCE and a
-  redirect to a port on the same computer; the person signs in on the page
-  and confirms, and the CLI receives a CLI sign-in for that person. The CLI
-  never sees the password. What the terminal shows is in
+  built into `lorebayd`, `lorebay-cli`, which takes no agent name. It starts
+  an authorization code flow with PKCE and a redirect to a port on the same
+  computer; the person signs in on the page and confirms, and the CLI receives
+  a CLI sign-in for that person. The CLI never sees the password. What the
+  terminal shows is in
   [CLI](../contracts/cli.md#4-sign-in-and-credentials).
 - **Device sign-in works when the browser is on another computer.** The
   CLI's second sign-in method is the OAuth 2.0 Device Authorization Grant
@@ -181,7 +192,7 @@ It does not cover:
   belongs to, and carries its expiry, so a forged or expired token is
   rejected before any lookup.
 - **Every request still loads the record the token names.** A token whose
-  sign-in was deleted, or whose account was deleted,
+  sign-in was deleted, or whose library person was removed,
   is rejected, although its signature is valid and it has not expired. The
   library then asks Lorebay for the caller's role, which a removed person no
   longer has.
@@ -189,8 +200,8 @@ It does not cover:
   interface requires that a revoked sign-in, a removed member and a
   deleted person take effect on the next request; see
   [Library architecture](../../lib/docs/architecture/library.md#61-caller).
-  Checking the token, the record and the account on every request, and
-  answering roles from `member`, meets it.
+  Checking the token, sign-in record and active library person on every
+  request, and answering roles from `member`, meets it.
 - **Access tokens expire soon.** A client exchanges its refresh token for a
   new access token.
 - **Refresh tokens are random strings**, stored only as hashes. Each

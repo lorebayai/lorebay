@@ -5,8 +5,9 @@ use typed_builder::TypedBuilder;
 
 use crate::api::{ApiError, Envelope, ListQuery, Meta, invalid_query};
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::{UserDirectoryError, list_users};
+use crate::domain::list_users;
 use crate::server::ServerState;
+use lorebay_lib_core::PersonError;
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -14,12 +15,13 @@ pub(crate) struct UserResponse {
     username: String,
 }
 
-impl From<UserDirectoryError> for ApiError {
-    fn from(error: UserDirectoryError) -> Self {
+impl From<PersonError> for ApiError {
+    fn from(error: PersonError) -> Self {
         match error {
-            UserDirectoryError::Caller(error) => error.into(),
-            UserDirectoryError::InvalidCursor => invalid_query("cursor"),
-            error @ UserDirectoryError::Database(_) => {
+            PersonError::Caller(error) => error.into(),
+            PersonError::InvalidCursor => invalid_query("cursor"),
+            PersonError::InvalidPageSize(_) => invalid_query("page_size"),
+            error => {
                 tracing::error!(%error, "user list failed");
                 Self::Internal
             }
@@ -33,7 +35,7 @@ pub(crate) async fn list(
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Envelope<Vec<UserResponse>>, ApiError> {
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_users(&state.database, &caller, query.try_into()?).await?;
+    let page = list_users(&state.library, &caller, query.try_into()?).await?;
     Ok(Envelope::builder()
         .data(
             page.items

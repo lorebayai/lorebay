@@ -4,7 +4,7 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::helpers::{Server, Settings};
+use crate::helpers::{Server, Settings, TEST_PASSWORD};
 
 pub(crate) mod tools;
 
@@ -267,7 +267,7 @@ async fn call_mcp_fails_when_account_was_removed_from_users_file() {
     )
     .await;
     let directory = server.stop().await;
-    let server = Server::restart_with_users(directory, &[]).await;
+    let server = Server::restart_with_users(directory, &[("survivor", TEST_PASSWORD)]).await;
     assert_challenge(
         mcp_call(&server, "tools/list", NEWEST_VERSION, token).await,
         &server,

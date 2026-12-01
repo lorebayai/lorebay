@@ -1,3 +1,4 @@
+use super::people::people_names;
 use std::collections::HashMap;
 use std::slice::from_ref;
 
@@ -158,7 +159,7 @@ pub async fn create_space(
         .await?
         .ok_or(TenantError::NotFound)?;
     write.check_tenant(&caller.tenant_id)?;
-    let caller_person = name_for(write.state(), write.handle(), caller).await?;
+    let caller_person = name_for(write.handle(), caller).await?;
     let now = now_millis()?;
     let number = tenants.take_space_number(&caller.tenant_id).await?;
     let repository = SpaceRepository::builder()
@@ -206,7 +207,7 @@ pub async fn list_spaces(
     let after_number = space_position(caller, &options)?;
     state
         .run_read(async |handle| {
-            let caller_person = name_for(state, handle, caller).await?;
+            let caller_person = name_for(handle, caller).await?;
             let request = MembershipPage {
                 person_id: caller.person_id(),
                 tenant_id: &caller.tenant_id,
@@ -267,7 +268,7 @@ pub async fn read_space(
         .run_read(async |handle| {
             let access = OperationAccess::Read(state, handle);
             let authorized = check_space(access, caller, key, READ_ROLES).await?;
-            let caller_person = name_for(state, handle, caller).await?;
+            let caller_person = name_for(handle, caller).await?;
             Ok((authorized, caller_person).into())
         })
         .await
@@ -282,7 +283,7 @@ pub async fn change_space(
     write.begin_operation(Some(caller))?;
     caller.person()?;
     let authorized = check_space(write.access(), caller, key, CHANGE_ROLES).await?;
-    let caller_person = name_for(write.state(), write.handle(), caller).await?;
+    let caller_person = name_for(write.handle(), caller).await?;
     let mut model = authorized.space.into_active_model();
     if let Some(name) = changes.name {
         model.name = Set(name);
@@ -310,18 +311,16 @@ pub async fn change_space(
 const CURSOR_VERSION: &str = "spaces-v1";
 const CHANGE_ROLES: &[SpaceRole] = &[SpaceRole::Owner, SpaceRole::Admin];
 
-async fn name_for(
-    state: &LibraryState,
-    handle: OperationHandle<'_>,
-    caller: &Caller,
-) -> Result<String, SpaceError> {
+async fn name_for(handle: OperationHandle<'_>, caller: &Caller) -> Result<String, SpaceError> {
     let person_id = caller.person_id().to_owned();
-    state
-        .names()
-        .names(handle, from_ref(&person_id))
-        .await?
-        .remove(&person_id)
-        .ok_or_else(|| DbErr::Type("Missing caller person name".into()).into())
+    people_names(
+        handle.transaction(),
+        &caller.tenant_id,
+        from_ref(&person_id),
+    )
+    .await?
+    .remove(&person_id)
+    .ok_or_else(|| DbErr::Type("Missing caller person name".into()).into())
 }
 
 fn space_position(caller: &Caller, options: &PageOptions) -> Result<i64, SpaceError> {

@@ -8,7 +8,6 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         for table in [
-            account(),
             oauth_client(),
             agent_sign_in(),
             person_sign_in(),
@@ -34,7 +33,6 @@ impl MigrationTrait for Migration {
             PersonSignIn::Table.into_iden(),
             AgentSignIn::Table.into_iden(),
             OauthClient::Table.into_iden(),
-            Account::Table.into_iden(),
         ] {
             manager
                 .drop_table(Table::drop().table(table).to_owned())
@@ -42,16 +40,6 @@ impl MigrationTrait for Migration {
         }
         Ok(())
     }
-}
-
-fn account() -> TableCreateStatement {
-    Table::create()
-        .table(Account::Table)
-        .col(text(Account::Id).primary_key())
-        .col(text_uniq(Account::Username))
-        .col(big_integer_null(Account::DeletedAt))
-        .col(big_integer(Account::CreatedAt))
-        .to_owned()
 }
 
 fn oauth_client() -> TableCreateStatement {
@@ -87,7 +75,7 @@ fn agent_sign_in() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(AgentSignIn::Table, AgentSignIn::AccountId)
-                .to(Account::Table, Account::Id),
+                .to(SpacePerson::Table, SpacePerson::Id),
         )
         .foreign_key(
             ForeignKey::create()
@@ -109,7 +97,7 @@ fn person_sign_in() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(PersonSignIn::Table, PersonSignIn::AccountId)
-                .to(Account::Table, Account::Id),
+                .to(SpacePerson::Table, SpacePerson::Id),
         )
         .to_owned()
 }
@@ -150,7 +138,7 @@ fn oauth_code() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(OauthCode::Table, OauthCode::AccountId)
-                .to(Account::Table, Account::Id),
+                .to(SpacePerson::Table, SpacePerson::Id),
         )
         .foreign_key(
             ForeignKey::create()
@@ -194,7 +182,7 @@ fn member() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(Member::Table, Member::AccountId)
-                .to(Account::Table, Account::Id),
+                .to(SpacePerson::Table, SpacePerson::Id),
         )
         .to_owned()
 }
@@ -249,7 +237,7 @@ fn device_sign_in_request() -> TableCreateStatement {
         .foreign_key(
             ForeignKey::create()
                 .from(DeviceSignInRequest::Table, DeviceSignInRequest::AccountId)
-                .to(Account::Table, Account::Id),
+                .to(SpacePerson::Table, SpacePerson::Id),
         )
         .to_owned()
 }
@@ -292,12 +280,9 @@ fn index<T: IntoIden>(
 }
 
 #[derive(DeriveIden)]
-enum Account {
-    CreatedAt,
-    DeletedAt,
+enum SpacePerson {
     Id,
     Table,
-    Username,
 }
 
 #[derive(DeriveIden)]

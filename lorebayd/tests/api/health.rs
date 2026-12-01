@@ -404,7 +404,7 @@ async fn assert_migration_histories(path: &Path) {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].try_get::<String>("", "version").unwrap(), version);
     }
-    for table in ["space", "account"] {
+    for table in ["space", "space_person"] {
         let rows = database
             .query_all(
                 Query::select()
@@ -460,13 +460,31 @@ async fn write_migration_histories(directory: &Path, histories: &[(&str, &str)])
 
 async fn assert_refused_directory_unchanged(directory: &Path, database_url: Option<String>) {
     let data = directory.join("data");
-    let before = directory_contents(&data);
     let config = executable_config(directory, &data, database_url.clone()).await;
+    let users = directory.join("users.json");
+    let valid_users = fs::read(&users).unwrap();
+    for contents in [
+        Some(valid_users.as_slice()),
+        Some(b"[]".as_slice()),
+        Some(b"[invalid JSON".as_slice()),
+        None,
+    ] {
+        if let Some(contents) = contents {
+            fs::write(&users, contents).unwrap();
+        } else {
+            fs::remove_file(&users).unwrap();
+        }
+        assert_earlier_release_refusal(&config, &data, database_url.as_deref()).await;
+    }
+}
+
+async fn assert_earlier_release_refusal(config: &Path, data: &Path, database_url: Option<&str>) {
+    let before = directory_contents(data);
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
             .arg("--config")
-            .arg(&config)
+            .arg(config)
             .env_clear()
             .env("TOKIO_WORKER_THREADS", "2")
             .kill_on_drop(true)
@@ -477,8 +495,9 @@ async fn assert_refused_directory_unchanged(directory: &Path, database_url: Opti
     .unwrap();
     assert_eq!(output.status.code(), Some(1));
     let error = String::from_utf8(output.stderr).unwrap();
-    assert_earlier_release_message(&error, &data, database_url.as_deref());
-    let after = directory_contents(&data);
+    assert_earlier_release_message(&error, data, database_url);
+    assert!(!error.contains("lorebayd ready"), "{error}");
+    let after = directory_contents(data);
     assert_eq!(
         after.keys().collect::<Vec<_>>(),
         before.keys().collect::<Vec<_>>()
@@ -618,3 +637,93 @@ async fn connect_without_foreign_keys(path: &Path) -> DatabaseConnection {
 }
 
 mod database;
+
+#[tokio::test]
+async fn startup_refuses_empty_users_file() {
+    let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, directory.database_url()).await;
+    fs::write(directory.path().join("users.json"), "[]").unwrap();
+    let output = timeout(
+        TEST_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("--config")
+            .arg(config)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("invalid configuration key users_file"),
+        "{error}"
+    );
+    assert!(error.contains("at least one user"), "{error}");
+    assert!(!error.contains("lorebayd ready"), "{error}");
+    assert!(!data.join("signing.key").exists());
+    assert!(!data.join("file-url-signing.key").exists());
+}
+
+#[tokio::test]
+async fn startup_refuses_reserved_tenant_slug() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    for (index, slug) in [
+        "a",
+        "ab",
+        "home",
+        "inbox",
+        "feed",
+        "agents",
+        "settings",
+        "login",
+        "api",
+        "pricing",
+        "account",
+        "account-deleted",
+        "invitations",
+        "notifications",
+        "sign-in",
+        "sign-up",
+        "forgot-password",
+        "auth",
+        "privacy",
+        "terms",
+        "healthz",
+        "readyz",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        if index % 2 == 0 {
+            settings["tenant_slug"] = json!(slug);
+        } else {
+            settings.as_object_mut().unwrap().remove("tenant_slug");
+        }
+        fs::write(&config, settings.to_string()).unwrap();
+        let mut command = Command::new(env!("CARGO_BIN_EXE_lorebayd"));
+        command
+            .arg("--config")
+            .arg(&config)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2");
+        if index % 2 != 0 {
+            command.env("LOREBAYD__TENANT_SLUG", slug);
+        }
+        let output = timeout(TEST_TIMEOUT, command.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{slug}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert!(error.contains("tenant_slug"), "{slug}: {error}");
+        assert!(!error.contains("lorebayd ready"), "{slug}: {error}");
+    }
+    assert!(!data.exists());
+}

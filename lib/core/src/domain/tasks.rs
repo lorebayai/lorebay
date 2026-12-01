@@ -1,3 +1,5 @@
+use super::people::people_names;
+use super::people::person_by_username;
 use std::collections::HashMap;
 use std::iter::{empty, once};
 use std::slice::from_ref;
@@ -358,7 +360,7 @@ pub async fn change_task(
         .update(task.into_active_model().reset_all())
         .await?;
     let space_id = task.space_id.clone();
-    let result = full_task(write.state(), handle, task, None).await?;
+    let result = full_task(&caller.tenant_id, handle, task, None).await?;
     write.record(WriteOperation::ChangeTask, Some(space_id));
     Ok(result)
 }
@@ -434,12 +436,17 @@ pub async fn list_tasks(
             let version = filters.cursor_version(space).map_err(anyhow::Error::from)?;
             let after = task_position(&options, &version, caller.person_id())?;
             let person_id = match filters.person.as_deref() {
-                Some(name) => match state.names().person_id(handle, name).await? {
-                    Some(id) => Some(id),
-                    None => {
-                        return Ok(Page::builder().items(Vec::new()).next_cursor(None).build());
+                Some(name) => {
+                    match person_by_username(handle.transaction(), &caller.tenant_id, name)
+                        .await?
+                        .map(|person| person.id)
+                    {
+                        Some(id) => Some(id),
+                        None => {
+                            return Ok(Page::builder().items(Vec::new()).next_cursor(None).build());
+                        }
                     }
-                },
+                }
                 None => filters.own_open.then(|| caller.person_id.clone()),
             };
             let filter = listing_filter(&filters, person_id.as_deref());
@@ -462,7 +469,7 @@ pub async fn list_tasks(
                     &format!("{}:{}", task.last_activity_at, task.number),
                 )
             });
-            let people = names_for(state, handle, &records, empty()).await?;
+            let people = names_for(&caller.tenant_id, handle, &records, empty()).await?;
             let items = records
                 .into_iter()
                 .map(|task| named_task(task, &people).map(TaskSummary::from))
@@ -491,11 +498,11 @@ pub async fn read_task(
             };
             let results = match include {
                 Some(TaskInclude::Results(options)) => {
-                    Some(result_page(state, handle, caller, &task, options).await?)
+                    Some(result_page(handle, caller, &task, options).await?)
                 }
                 _ => None,
             };
-            let mut read = full_task(state, handle, task, checkpoints).await?;
+            let mut read = full_task(&caller.tenant_id, handle, task, checkpoints).await?;
             read.results = results;
             Ok(read)
         })
@@ -649,7 +656,7 @@ fn changed_task(
 }
 
 async fn names_for(
-    state: &LibraryState,
+    tenant: &str,
     handle: OperationHandle<'_>,
     tasks: &[task::Model],
     state_changers: impl Iterator<Item = String>,
@@ -665,7 +672,7 @@ async fn names_for(
     if ids.is_empty() {
         return Ok(HashMap::new());
     }
-    state.names().names(handle, &ids).await
+    Ok(people_names(handle.transaction(), tenant, &ids).await?)
 }
 
 fn named_task(task: task::Model, names: &HashMap<String, String>) -> Result<Task, DbErr> {
@@ -689,13 +696,13 @@ fn named_task(task: task::Model, names: &HashMap<String, String>) -> Result<Task
 }
 
 pub(super) async fn full_task(
-    state: &LibraryState,
+    tenant: &str,
     handle: OperationHandle<'_>,
     task: task::Model,
     checkpoints: Option<Page<Checkpoint>>,
 ) -> Result<TaskRead, TaskError> {
     let names = names_for(
-        state,
+        tenant,
         handle,
         from_ref(&task),
         once(task.state_changed_by.clone()),

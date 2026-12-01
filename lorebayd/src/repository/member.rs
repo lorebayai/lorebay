@@ -5,8 +5,8 @@ use sea_orm::{
 };
 use typed_builder::TypedBuilder;
 
+use crate::entity::agent_sign_in;
 use crate::entity::member::{ActiveModel, Column, Entity, Model};
-use crate::entity::{account, agent_sign_in};
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -47,6 +47,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
 
     pub async fn list(
         &self,
+        tenant: &str,
         space_id: &str,
         after: Option<&RosterAfter>,
         limit: u64,
@@ -59,7 +60,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 Roster::AgentName,
                 Roster::Kind,
             ])
-            .from_subquery(roster_query(space_id), Roster::Table);
+            .from_subquery(roster_query(tenant, space_id), Roster::Table);
         if let Some(position) = after {
             query.cond_where(
                 Cond::any()
@@ -145,23 +146,24 @@ enum Roster {
     Username,
 }
 
-fn roster_query(space_id: &str) -> SelectStatement {
+fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
     let mut people = Query::select();
     people
-        .column((account::Entity, account::Column::Username))
+        .column((SpacePerson::Table, SpacePerson::Username))
         .column((Entity, Column::Role))
         .expr_as(Expr::val(Option::<String>::None), Roster::AgentName)
         .expr_as(Expr::val("human"), Roster::Kind)
         .from(Entity)
         .inner_join(
-            account::Entity,
-            Expr::col((Entity, Column::AccountId)).equals((account::Entity, account::Column::Id)),
+            SpacePerson::Table,
+            Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(space_id))
-        .and_where(Expr::col((account::Entity, account::Column::DeletedAt)).is_null());
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(tenant));
     let mut agents = Query::select();
     agents
-        .column((account::Entity, account::Column::Username))
+        .column((SpacePerson::Table, SpacePerson::Username))
         .column((Entity, Column::Role))
         .expr_as(
             Expr::col((agent_sign_in::Entity, agent_sign_in::Column::Name)),
@@ -170,8 +172,8 @@ fn roster_query(space_id: &str) -> SelectStatement {
         .expr_as(Expr::val("agent"), Roster::Kind)
         .from(Entity)
         .inner_join(
-            account::Entity,
-            Expr::col((Entity, Column::AccountId)).equals((account::Entity, account::Column::Id)),
+            SpacePerson::Table,
+            Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
         )
         .inner_join(
             agent_sign_in::Entity,
@@ -179,6 +181,16 @@ fn roster_query(space_id: &str) -> SelectStatement {
                 .equals((agent_sign_in::Entity, agent_sign_in::Column::AccountId)),
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(space_id))
-        .and_where(Expr::col((account::Entity, account::Column::DeletedAt)).is_null());
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(tenant));
     people.union(UnionType::All, agents).to_owned()
+}
+
+#[derive(DeriveIden)]
+enum SpacePerson {
+    Id,
+    RemovedAt,
+    Table,
+    TenantId,
+    Username,
 }
