@@ -27,6 +27,7 @@ lorebay-lib-migration = { workspace = true, features = ["sqlite"] }
 lorebay-lib-types.workspace = true
 lorebayd-migration.workspace = true
 reqwest.workspace = true
+rustix.workspace = true
 sea-orm-migration.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-sqlite"] }
 serde.workspace = true

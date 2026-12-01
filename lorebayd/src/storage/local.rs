@@ -8,10 +8,9 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
-use futures_util::stream::BoxStream;
 use futures_util::{Stream, StreamExt};
 use lorebay_lib_core::{
-    DownloadRequest, DownloadSpec, FileStorage, StoredFile, UploadRequest, UploadSpec,
+    DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFilePage, UploadRequest, UploadSpec,
 };
 use lorebay_lib_types::Secret;
 use tempfile::{Builder, TempPath};
@@ -271,23 +270,8 @@ impl FileStorage for LocalDirectory {
         })
     }
 
-    fn list(&self) -> BoxStream<'_, Result<StoredFile>> {
-        list_files(self.files.clone(), StoredFileKind::AgentFile)
-            .filter_map(async |entry| match entry {
-                Ok(file) => file
-                    .name
-                    .into_string()
-                    .ok()
-                    .filter(|name| valid_location(name))
-                    .map(|location| {
-                        Ok(StoredFile {
-                            location,
-                            modified: file.modified,
-                        })
-                    }),
-                Err(error) => Some(Err(error)),
-            })
-            .boxed()
+    fn list<'a>(&'a self, request: FilePage<'a>) -> BoxFuture<'a, Result<StoredFilePage>> {
+        Box::pin(page::list(self.files.clone(), request))
     }
 }
 
@@ -362,3 +346,5 @@ fn valid_location(location: &str) -> bool {
     Uuid::parse_str(location)
         .is_ok_and(|id| id.get_version_num() == 7 && id.to_string() == location)
 }
+
+mod page;

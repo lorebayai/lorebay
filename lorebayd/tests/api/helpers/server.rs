@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::net::TcpListener as BoundListener;
 use std::path::Path;
 use std::process::Stdio;
@@ -5,12 +6,14 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 use tokio::process::Command;
 
+use super::worker_events::{WorkerEvent, WorkerEvents};
 use anyhow::Result;
 use lorebayd::{Config, run};
 use tokio::net::TcpListener;
 use tokio::runtime::Builder;
-use tokio::sync::oneshot;
-use tokio::time::{Instant, sleep};
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, sleep, timeout};
+use tracing::subscriber::with_default;
 
 use super::POLL_INTERVAL;
 
@@ -18,6 +21,8 @@ pub struct ServerTask {
     abort: Option<oneshot::Sender<()>>,
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<Result<()>>>,
+    logs: Option<mpsc::UnboundedReceiver<WorkerEvent>>,
+    buffered: VecDeque<WorkerEvent>,
 }
 
 impl ServerTask {
@@ -25,11 +30,14 @@ impl ServerTask {
         listener.set_nonblocking(true).unwrap();
         let (shutdown, stopped) = oneshot::channel();
         let (abort, aborted) = oneshot::channel();
-        let thread = thread::spawn(move || serve(config, listener, stopped, aborted));
+        let (events, logs) = mpsc::unbounded_channel();
+        let thread = thread::spawn(move || serve(config, listener, stopped, aborted, events));
         Self {
             abort: Some(abort),
             shutdown: Some(shutdown),
             thread: Some(thread),
+            logs: Some(logs),
+            buffered: VecDeque::new(),
         }
     }
 
@@ -67,7 +75,38 @@ impl ServerTask {
             abort: Some(abort),
             shutdown: Some(shutdown),
             thread: Some(thread),
+            logs: None,
+            buffered: VecDeque::new(),
         }
+    }
+
+    pub async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
+        timeout(
+            super::TEST_TIMEOUT,
+            self.take_worker_event(|event| {
+                event.get("message").is_some_and(|value| value == message)
+            }),
+        )
+        .await
+        .expect("expected worker event before the deadline")
+    }
+
+    pub async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
+        let event = timeout(
+            super::STARTUP_TIMEOUT,
+            self.take_worker_event(|event| {
+                event
+                    .get("message")
+                    .is_some_and(|value| value == started || value == finished)
+            }),
+        )
+        .await
+        .expect("worker round did not finish");
+        assert_eq!(
+            event["message"], finished,
+            "a second interval started before all work finished"
+        );
+        event
     }
 
     pub fn assert_running(&mut self) {
@@ -105,6 +144,24 @@ impl ServerTask {
     fn join(&mut self) -> Result<()> {
         self.thread.take().unwrap().join().unwrap()
     }
+    async fn take_worker_event(&mut self, matches: impl Fn(&WorkerEvent) -> bool) -> WorkerEvent {
+        if let Some(position) = self.buffered.iter().position(&matches) {
+            return self.buffered.remove(position).unwrap();
+        }
+        loop {
+            let event = self
+                .logs
+                .as_mut()
+                .unwrap()
+                .recv()
+                .await
+                .expect("server log stream closed");
+            if matches(&event) {
+                return event;
+            }
+            self.buffered.push_back(event);
+        }
+    }
 }
 
 impl Drop for ServerTask {
@@ -123,14 +180,17 @@ fn serve(
     listener: BoundListener,
     stopped: oneshot::Receiver<()>,
     aborted: oneshot::Receiver<()>,
+    events: mpsc::UnboundedSender<WorkerEvent>,
 ) -> Result<()> {
     let runtime = Builder::new_current_thread().enable_all().build()?;
-    runtime.block_on(async {
-        let listener = TcpListener::from_std(listener)?;
-        tokio::select! {
-            biased;
-            _ = aborted => Ok(()),
-            result = run(config, listener, async { let _ = stopped.await; }) => result,
-        }
+    with_default(WorkerEvents(events), || {
+        runtime.block_on(async {
+            let listener = TcpListener::from_std(listener)?;
+            tokio::select! {
+                biased;
+                _ = aborted => Ok(()),
+                result = run(config, listener, async { let _ = stopped.await; }) => result,
+            }
+        })
     })
 }

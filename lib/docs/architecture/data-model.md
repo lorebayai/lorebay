@@ -22,10 +22,11 @@ the rules they keep, and the SQL that creates them.
 
 ## 2. Scope
 
-This doc covers the library's eight tables: `space`, `space_task`,
+This doc covers the library's ten tables: `space`, `space_task`,
 `space_task_result`,
 `space_checkpoint`, `space_agent_file`, `space_knowledge`,
-`space_knowledge_version` and `space_person_request`. Behavior observable through
+`space_knowledge_version`, `space_person_request`, `space_cleanup` and
+`space_cleanup_file`. Behavior observable through
 the public API is in the contract docs, and how the library's migrations
 sit beside a product's is in
 [Library architecture](library.md#12-data).
@@ -107,6 +108,7 @@ erDiagram
     space_person_request |o--o{ space_task : "holds waiting (logical)"
     space_knowledge ||--|{ space_knowledge_version : "has"
     space_knowledge |o--o{ space_person_request : "is the target of"
+    space_cleanup ||--o{ space_cleanup_file : "keeps pending deletions"
 ```
 
 Tasks, knowledge entries and requests belong to a space; result versions,
@@ -413,9 +415,40 @@ One row per knowledge entry; its content is in `space_knowledge_version`.
   `space_person_request_knowledge`, on `knowledge_id`, to find the requests on
   one entry.
 
-## 7. DDL on SQLite
+## 7. Cleanup progress
 
-The tables of sections 5 and 6, as the library's migrations build them on
+### 7.1 `space_cleanup`
+
+| Column | Type | Constraints | Meaning |
+| --- | --- | --- | --- |
+| `id` | TEXT | Primary key, not null | Internal UUIDv7 |
+| `name` | TEXT | Not null, unique; checked values | `abandoned_agent_files` or `orphaned_files` |
+| `cursor` | TEXT | Nullable | Last examined registration ID, or the storage continuation token |
+| `cutoff_at` | INTEGER | Nullable | Fixed age cutoff for an active scan; empty when finished |
+
+- **One row per cleanup retains its scan position.** The row is created by
+  the first call. The checkpoint advances in the same transaction as the
+  batch's pending deletions, as
+  [the cleanup contract](library.md#74-cleanup-operations) describes.
+
+### 7.2 `space_cleanup_file`
+
+| Column | Type | Constraints | Meaning |
+| --- | --- | --- | --- |
+| `id` | TEXT | Primary key, not null | Internal UUIDv7 |
+| `cleanup_id` | TEXT | Not null, foreign key to `space_cleanup` | Cleanup that drains this batch |
+| `storage_key` | TEXT | Not null, unique | Committed location awaiting deletion |
+
+- **Pending deletions outlive interrupted calls.** A cleanup acknowledges
+  each completed attempt before deleting the next location. Refusals are
+  logged and left for a later orphan scan. Its locations do not
+  refer to registration rows, which may already have been deleted.
+- **The `(cleanup_id, id)` index supports batch recovery.** A cleanup drains
+  its pending batch before queuing another, so each holds at most 100 rows.
+
+## 8. DDL on SQLite
+
+The tables of sections 5, 6 and 7, as the library's migrations build them on
 the SQLite backend. A table comes after the tables it references:
 `space_person_request` before `space_knowledge_version`.
 
@@ -580,4 +613,18 @@ CREATE TABLE space_knowledge_version (
     OR (kind = 'deletion' AND content IS NULL AND summary IS NULL)
   )
 );
+
+CREATE TABLE space_cleanup (
+  id         TEXT    NOT NULL PRIMARY KEY,
+  name       TEXT    NOT NULL UNIQUE CHECK (name IN ('abandoned_agent_files', 'orphaned_files')),
+  cursor     TEXT,
+  cutoff_at  INTEGER
+);
+
+CREATE TABLE space_cleanup_file (
+  id           TEXT NOT NULL PRIMARY KEY,
+  cleanup_id   TEXT NOT NULL REFERENCES space_cleanup (id),
+  storage_key  TEXT NOT NULL UNIQUE
+);
+CREATE INDEX space_cleanup_file_cleanup_id ON space_cleanup_file (cleanup_id, id);
 ```

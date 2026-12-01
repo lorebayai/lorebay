@@ -10,13 +10,31 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 - `LibraryState::run_write_in_transaction` takes a transaction
   and a closure, returning ordered change records and pending file deletions.
   Its first operation may act on existing data; later operations may act
-  only inside a space created by the same transaction. Space creation
-  and unscoped cleanup are first-operation-only. The product
-  calls the entry once per transaction, owns commit/rollback and calls
+  only inside a space created by the same transaction. Space creation is
+  first-operation-only; cleanup operations use separate write entries. The
+  product calls the entry once per transaction, owns commit/rollback and calls
   `delete_committed_files` after commit. SQLite callers begin immediate and
   make no nested call that opens its own transaction. `run_write` retains
   its signature and exactly-one-operation behavior, with no extra statement.
-
+- **Breaking:** The cleanup batch-size constant is private to the crate.
+- Cleanups acknowledge each completed deletion attempt, retain progress at
+  a deadline, and log refusals while allowing later work to continue. Each
+  cleanup kind has its own mutex; bookkeeping emits no content write record.
+- The local directory resumes bounded pages with native directory cookies
+  instead of walking and stat-ing the whole directory for every page,
+  returning a processed prefix when metadata reads consume its work window.
+- **Breaking:** Both cleanup operations take `&LibraryState` and return
+  `CleanupResult { removed, work_left }`. Each call processes at most 100
+  entries within 20 seconds, persists its cursor and pending deletions,
+  resumes after cancellation or a new state, and serializes overlapping
+  calls of the same kind sharing a state. Products call again immediately
+  while work remains.
+- **Breaking:** `FileStorage::list` takes a bounded `FilePage` and returns
+  `StoredFilePage` with a durable continuation token. Storage implementations
+  must support continuation after earlier files have been deleted.
+- **Breaking:** The initial migration adds `space_cleanup` and
+  `space_cleanup_file`; recreate databases that applied its earlier schema.
+  `WriteOperation::RemoveOrphanedFiles` labels orphan cleanup writes.
 - **Breaking:** `m20261125_000001_create_space_tables` now names its
   multi-column unique indexes. Postgres databases migrated with an earlier
   version must be recreated.
