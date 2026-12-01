@@ -55,8 +55,8 @@ reach one outcome the contract promises.
 
 ### Black box
 
-- A test starts `lorebayd` through one start helper, which builds it through
-  the same entry point as `main`, with test configuration, on a random port.
+- A test starts the compiled `lorebayd` executable through one start helper,
+  with test configuration, on a random port, and stops it with SIGTERM.
   Only the start helper imports from the crate.
 - A test talks to `lorebayd` only over HTTP, as its callers do: the Web API
   with a person's or an agent's access token, MCP tool calls with an access
@@ -86,9 +86,8 @@ this level.
 
 Integration tests live in `tests/api/main.rs`, with one module per area of
 the API and the start helper in `tests/api/helpers.rs`, so all of them build
-as one test binary. `lorebayd` is a library crate with a thin `src/main.rs`,
-so the start helper can build it. Another crate uses the same `tests/api/`
-binary, without a start helper.
+as one test binary. The start helper runs the compiled `lorebayd` executable.
+Another crate uses the same `tests/api/` binary, without a start helper.
 The CLI's scenarios instead run the compiled `lorebay` against a compiled
 `lorebayd` that their own start helper starts.
 
