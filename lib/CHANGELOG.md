@@ -59,18 +59,14 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
   make no nested call that opens its own transaction. `run_write` retains
   its signature and exactly-one-operation behavior, with no extra statement.
 - **Breaking:** The cleanup batch-size constant is private to the crate.
-- Cleanups acknowledge each completed deletion attempt, retain progress at
-  a deadline, and log refusals while allowing later work to continue. Each
-  cleanup kind has its own mutex; bookkeeping emits no content write record.
-- The local directory resumes bounded pages with native directory cookies
-  instead of walking and stat-ing the whole directory for every page,
-  returning a processed prefix when metadata reads consume its work window.
-- **Breaking:** Both cleanup operations take `&LibraryState` and return
+- **Breaking:** Both cleanup rounds take `&LibraryState` and return
   `CleanupResult { removed, work_left }`. Each call processes at most 100
   entries within 20 seconds, persists its cursor and pending deletions,
   resumes after cancellation or a new state, and serializes overlapping
-  calls of the same kind sharing a state. Products call again immediately
-  while work remains.
+  calls of the same kind sharing a state. The kinds advance independently.
+  Products call again immediately while work remains. Each completed deletion
+  attempt is acknowledged; refusals are logged while later work continues,
+  and bookkeeping emits no content write record.
 - **Breaking:** `FileStorage::list` takes a bounded `FilePage` and returns
   `StoredFilePage` with a durable continuation token. Storage implementations
   must support continuation after earlier files have been deleted.

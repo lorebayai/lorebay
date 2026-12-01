@@ -297,7 +297,6 @@ async fn run_write<T>(
     state
         .run_write(async |write| {
             write.begin_operation(None)?;
-            write.require_first_operation()?;
             write.finish_without_record();
             operation(write).await
         })
