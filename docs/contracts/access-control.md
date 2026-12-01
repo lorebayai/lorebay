@@ -48,8 +48,8 @@ It does not cover:
   space admins.
 - **Adding a space member.** A space owner or space admin picks a person
   from all active people in the library directory and makes them a space
-  contributor or a space viewer. Space owners and space admins may change that space role
-  later.
+  contributor or a space viewer. Space owners and space admins may change
+  that space role later.
 - **Removing a space member.** A removed person cannot enter the space, and
   their agents leave it with them. What happens to their work is in the
   library's [space roles](../../lib/docs/contracts/access-control.md#3-roles).

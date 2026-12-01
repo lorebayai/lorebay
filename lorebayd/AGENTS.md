@@ -113,11 +113,13 @@ calls the database layer.
 
 1. `main` loads `Config`, starts logging, binds the listen address, and
    calls `run` with a shutdown future that resolves on SIGINT or SIGTERM.
-2. `run` reads the users file, opens the configured Postgres database or the
-   SQLite file in the data directory, and applies both migration groups
-   ([seaorm.md](../playbook/topics/seaorm.md#migrations)).
-3. `run` builds the server state and the routers, starts its workers, and
-   serves until the shutdown future resolves.
+2. `run` opens the configured Postgres database or the SQLite file in the data
+   directory, refuses earlier-release data and applies both migration groups
+   ([seaorm.md](../playbook/topics/seaorm.md#migrations)). It then reads the
+   users file, builds identity, storage and library state, and syncs the tenant
+   and people.
+3. `run` builds the server state and routers, starts its workers, and serves
+   until the shutdown future resolves.
 4. On shutdown, `run` stops accepting connections and waits for in-flight
    requests, and the workers finish the job they hold. `run` then closes the
    database and returns.

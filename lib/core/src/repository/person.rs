@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use sea_orm::sea_query::OnConflict;
+use sea_orm::sea_query::{LockType, OnConflict};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -69,7 +69,7 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
     pub async fn lock_by_id(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
         let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant));
         if self.connection.get_database_backend() == DbBackend::Postgres {
-            query = query.lock_exclusive();
+            query = query.lock(LockType::NoKeyUpdate);
         }
         query.one(self.connection).await
     }

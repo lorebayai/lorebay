@@ -11,7 +11,6 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
-use crate::library::People;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 
 use crate::time::now_millis;
@@ -19,7 +18,7 @@ use crate::time::now_millis;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{Identity, LoginError, Tokens, create_sign_in, new_refresh_token};
-use super::primary_key;
+use super::{People, primary_key};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DeviceDecision {

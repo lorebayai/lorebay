@@ -12,7 +12,6 @@ use typed_builder::TypedBuilder;
 use crate::entity::agent_sign_in::ActiveModel;
 use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_code, refresh_token_history};
-use crate::library::People;
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
@@ -22,6 +21,7 @@ use lorebay_lib_core::Person as Account;
 
 use crate::time::now_millis;
 
+use super::People;
 use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::person_sign_in::{

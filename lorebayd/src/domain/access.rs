@@ -2,11 +2,11 @@ use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::library::People;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
 use crate::time::now_millis;
 
+use super::People;
 use super::token::{Claims, TokenKind};
 
 #[derive(Debug, Error)]

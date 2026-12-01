@@ -2,7 +2,7 @@ use lorebay_lib_core::{Person, person_by_id, person_by_username};
 use sea_orm::{ConnectionTrait, DbErr};
 use typed_builder::TypedBuilder;
 
-use crate::domain::TENANT_ID;
+use super::TENANT_ID;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

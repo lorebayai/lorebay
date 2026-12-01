@@ -1,4 +1,3 @@
-pub(crate) use people::People;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -60,5 +59,3 @@ pub(crate) fn state(
 mod caller;
 mod database;
 mod space_roles;
-
-mod people;

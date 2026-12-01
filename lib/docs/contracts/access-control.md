@@ -25,7 +25,7 @@ This doc covers the four space roles, what each may do in every library
 operation, and the checks that decide which space a call acts on. Who
 belongs to a space with which space role, and how that changes, is the
 product's record, which the library reads through the
-[space roles interface](../architecture/library.md#63-space-roles); how a
+[space roles interface](../architecture/library.md#62-space-roles); how a
 caller is verified is the product's too.
 
 It does not cover how a product maps roles of its own to the library's

@@ -1,7 +1,7 @@
 # lorebay-lib-core
 
-Core operations, authorization rules, and interfaces for tenants, their people, spaces and
-their content.
+Core operations, authorization rules, and interfaces for tenants, their
+people, spaces and their content.
 
 ## Usage
 

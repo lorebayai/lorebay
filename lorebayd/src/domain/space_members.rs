@@ -8,7 +8,6 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::member;
-use crate::library::People;
 use crate::repository::begin_read;
 use crate::repository::member::{MemberRecord, MemberRepository, RosterAfter};
 
@@ -16,7 +15,7 @@ use crate::time::now_millis;
 
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::pagination::{Page, PageOptions, decode_cursor, encode_cursor};
-use super::primary_key;
+use super::{People, TENANT_ID, primary_key};
 
 #[derive(Debug, Error)]
 pub(crate) enum SpaceMemberError {
@@ -137,7 +136,12 @@ pub(crate) async fn list_space_members(
     let mut records = MemberRepository::builder()
         .connection(&transaction)
         .build()
-        .list(&authorized.space.id, after.as_ref(), options.page_size + 1)
+        .list(
+            TENANT_ID,
+            &authorized.space.id,
+            after.as_ref(),
+            options.page_size + 1,
+        )
         .await?;
     let has_more = records.len() as u64 > options.page_size;
     records.truncate(options.page_size as usize);

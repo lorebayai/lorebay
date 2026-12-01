@@ -33,7 +33,7 @@ pub(crate) async fn sync(
     transaction.commit().await?;
     let first = usernames
         .first()
-        .context("users_file must contain at least one user")?;
+        .context("user store returned no usernames")?;
     let creator = people
         .get(first)
         .map_or_else(primary_key, |person| person.id.clone());

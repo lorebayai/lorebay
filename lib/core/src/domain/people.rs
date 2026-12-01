@@ -235,22 +235,6 @@ pub async fn people_in_tenant<C: ConnectionTrait>(
         .collect())
 }
 
-/// Includes removed people; missing IDs are omitted.
-pub async fn people_by_id<C: ConnectionTrait>(
-    connection: &C,
-    tenant: &str,
-    ids: &[String],
-) -> Result<HashMap<String, Person>, DbErr> {
-    Ok(PersonRepository::builder()
-        .connection(connection)
-        .build()
-        .by_ids(tenant, ids)
-        .await?
-        .into_iter()
-        .map(|model| (model.id.clone(), model.into()))
-        .collect())
-}
-
 /// Includes removed people for historical attribution and the product's active-person check.
 pub async fn person_by_id<C: ConnectionTrait>(
     connection: &C,
@@ -320,9 +304,12 @@ pub(super) async fn people_names<C: ConnectionTrait>(
     tenant: &str,
     ids: &[String],
 ) -> Result<HashMap<String, String>, DbErr> {
-    Ok(people_by_id(connection, tenant, ids)
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .by_ids(tenant, ids)
         .await?
         .into_iter()
-        .map(|(id, person)| (id, person.name))
+        .map(|person| (person.id, person.name))
         .collect())
 }

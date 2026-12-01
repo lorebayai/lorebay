@@ -11,8 +11,8 @@ checkpoints, files, Knowledge, requests and the MCP tools, built into a
 product's process as the `lorebay-lib-*` crates.
 
 **Product**: A program built on the library. It supplies people to the library
-and holds how they sign in, who belongs to which space, its own entry points and its deployment.
-Lorebay is the first product.
+and holds how they sign in, who belongs to which space, its own entry points
+and its deployment. Lorebay is the first product.
 
 **Operation**: One thing the library does for a caller, such as creating a
 task, run as one read or one write.
@@ -59,8 +59,8 @@ to space.
 
 ## People and agents
 
-**Person**: Someone a product signs in, held in a tenant by the library under the
-product's stable ID, with a username, name and addition/removal times.
+**Person**: Someone a product signs in, held in a tenant by the library under
+the product's stable ID, with a username, name and addition/removal times.
 
 **Agent**: A program that acts for its sponsor, such as a harness, with a
 name unique among its sponsor's agents; a sponsor can have several. Its

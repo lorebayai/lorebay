@@ -2,6 +2,7 @@ use thiserror::Error;
 
 pub const TENANT_NAME_MAX_BYTES: usize = 256;
 pub const TENANT_SLUG_MAX_BYTES: usize = 63;
+pub const TENANT_SLUG_MIN_BYTES: usize = 3;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -9,7 +10,7 @@ pub enum TenantInputError {
     #[error("Must not be empty.")]
     EmptyName,
     #[error(
-        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
+        "Use {TENANT_SLUG_MIN_BYTES} to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
     )]
     InvalidSlug,
     #[error("Must be at most {TENANT_NAME_MAX_BYTES} UTF-8 bytes.")]
@@ -51,7 +52,7 @@ impl TryFrom<String> for TenantSlug {
         {
             return Err(TenantInputError::InvalidSlug);
         }
-        if value.len() < 3 || RESERVED_TENANT_SLUGS.contains(&value.as_str()) {
+        if value.len() < TENANT_SLUG_MIN_BYTES || RESERVED_TENANT_SLUGS.contains(&value.as_str()) {
             return Err(TenantInputError::ReservedSlug);
         }
         Ok(Self(value))

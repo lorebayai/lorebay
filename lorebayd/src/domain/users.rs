@@ -64,17 +64,12 @@ impl FileUserStore {
                 bail!("{context}: username repeats in users_file");
             }
         }
-        if hashes.is_empty() {
+        // A stored hash keeps unknown-user work identical when library defaults change.
+        let Some(dummy_hash) = hashes.values().next().cloned() else {
             return Err(
                 ConfigError::invalid("users_file", "must contain at least one user").into(),
             );
-        }
-        // A stored hash keeps unknown-user work identical when library defaults change.
-        let dummy_hash = hashes
-            .values()
-            .next()
-            .cloned()
-            .context("users_file must contain at least one user")?;
+        };
         Ok(Self { hashes, dummy_hash })
     }
 }

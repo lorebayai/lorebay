@@ -16,13 +16,14 @@ use typed_builder::TypedBuilder;
 use crate::Config;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
-use crate::library::People;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use lorebay_lib_core::Person as Account;
 
 use crate::time::now_millis;
+
+use super::People;
 
 use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};

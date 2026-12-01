@@ -69,7 +69,8 @@ erDiagram
     space ||--o{ member : "has"
 ```
 
-`space` and `space_person` are library tables; every other table here is Lorebay's.
+`space` and `space_person` are library tables; every other table here is
+Lorebay's.
 Space members belong to a space; the six authorization tables
 belong to no space.
 
@@ -77,7 +78,8 @@ belong to no space.
 
 ### 5.1 People
 
-The library's [person records](../../lib/docs/architecture/data-model.md#58-space_person)
+The library's
+[person records](../../lib/docs/architecture/data-model.md#58-space_person)
 hold the users-file mirror. Lorebay supplies username as both username and name;
 it never renames a person. Each person addition or removal and that person's
 product effects share one handed transaction. Removal deletes memberships,
@@ -297,7 +299,7 @@ computer; see [Identity](identity.md#5-sign-in).
 - **`(account_id, space_number)` is unique.** A person has one row per
   space, and its index lists a person's memberships after a given space
   number in increasing space number, so Lorebay answers the
-  [memberships method](../../lib/docs/architecture/library.md#63-space-roles)
+  [memberships method](../../lib/docs/architecture/library.md#62-space-roles)
   without reading the library's tables.
 - **Only people are stored.** An agent's spaces and role are computed from
   its sponsor on every request: the agents of owners and admins are

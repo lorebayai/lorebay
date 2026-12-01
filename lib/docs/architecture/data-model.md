@@ -76,7 +76,7 @@ It does not cover:
   agree and Chinese text is unaffected.
 - **Foreign keys are declared** between the library's tables. A product
   using SQLite enables checks on every connection it supplies, as required
-  by the [database interface](library.md#64-database). Each table's section
+  by the [database interface](library.md#63-database). Each table's section
   says what a delete cascades to or clears.
 - **Content person IDs have no foreign key.** Task holders, planners,
   state changers, result writers, request writers/deciders and Knowledge
@@ -116,7 +116,7 @@ Tasks, knowledge entries and requests belong to a space; result versions,
 checkpoints and files belong to a task; each knowledge entry's history is in
 `space_knowledge_version`. Who belongs to a space is the product's record;
 the library reads it through the
-[space roles interface](library.md#63-space-roles).
+[space roles interface](library.md#62-space-roles).
 
 ## 5. Tenants, spaces, tasks, checkpoints and files
 
@@ -202,9 +202,9 @@ the library reads it through the
   authorized again under the same name is filtered together with its
   earlier tasks.
 - **A person stays an ID.** Showing a task asks the
-  [person records](library.md#62-person-names) for the name, and a
-  person filter resolves its username to the ID, so a removed or deleted person's tasks
-  still show their name and are still found by it.
+  [person records](library.md#121-person-names) for the name, and a person
+  filter resolves its username to the ID, so a removed or deleted person's
+  tasks still show their name and are still found by it.
 - **Planner and state changer names use the same person records.**
   The state attribution columns are written with the state, on the locked
   task row.
@@ -326,6 +326,10 @@ the library reads it through the
 ### 5.8 `space_person`
 
 A tenant's person record supplied by its product.
+
+Products may join `space_person` read-only on `id`, `tenant_id`, `username`
+and `removed_at`; these columns are part of the contract, and changing them
+is breaking.
 
 | Column | Type | Constraints | Meaning |
 | --- | --- | --- | --- |

@@ -10,8 +10,8 @@
 > a person, and an agent sign-in for one of a person's agents.
 >
 > Every request checks the token, the library person record and the sign-in
-> record, and the library asks for the person's role, so a removal or revocation takes
-> effect on the next request.
+> record, and the library asks for the person's role, so a removal or
+> revocation takes effect on the next request.
 
 ## 1. Purpose
 
@@ -49,7 +49,8 @@ It does not cover:
   change and its product effects. Password hashes remain in the file.
 - **`tenant_slug` names that tenant**, defaulting to `lorebay`. Changing it
   renames the existing tenant at the next start, retaining its ID and creator.
-  The setting follows the library's [reserved slug policy](../../lib/docs/contracts/tenants.md#4-slugs-and-renames).
+  The setting follows the library's
+  [reserved slug policy](../../lib/docs/contracts/tenants.md#4-slugs-and-renames).
 - **Everyone in the file can sign in**, create spaces, and be added to other
   people's spaces.
 - **Deleting an account removes the person from every space.** They can no
@@ -97,10 +98,11 @@ It does not cover:
 - **Sign-in is rate limited by address.** Too many attempts from one address
   in a short time are refused, which slows password guessing.
 - **The `lorebay` CLI signs in through the browser.** The CLI uses a client
-  built into `lorebayd`. It starts an authorization code flow with PKCE and a
-  redirect to a port on the same computer; the person signs in on the page
-  and confirms, and the CLI receives a CLI sign-in for that person. The CLI
-  never sees the password. What the terminal shows is in
+  built into `lorebayd`, `lorebay-cli`, which takes no agent name. It starts
+  an authorization code flow with PKCE and a redirect to a port on the same
+  computer; the person signs in on the page and confirms, and the CLI receives
+  a CLI sign-in for that person. The CLI never sees the password. What the
+  terminal shows is in
   [CLI](../contracts/cli.md#4-sign-in-and-credentials).
 - **Device sign-in works when the browser is on another computer.** The
   CLI's second sign-in method is the OAuth 2.0 Device Authorization Grant

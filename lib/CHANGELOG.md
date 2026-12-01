@@ -7,15 +7,29 @@ crates `lorebay-lib-types`, `lorebay-lib-core`, `lorebay-lib-migration` and
 
 ## Unreleased
 
-- **Breaking:** Tenant people are library records, fed through handed add,
-  rename and removal operations. `PersonNames` and `LibraryInterfaces.names`
-  are removed. Person names, username filters and the active people directory
-  read these records, including historical names after removal. Person rows
-  follow tenants and precede tasks in the lock order. Products retain their
-  credential/membership removal effects in that same transaction.
+- Tenant people have product-supplied records through `Person`, checked
+  `PersonDetails` and handed `add_person`, `rename_person` and `remove_person`
+  operations. Products add their own removal effects in the handed transaction.
+  Writes record `WriteOperation::AddPerson`, `WriteOperation::RenamePerson`
+  or `WriteOperation::RemovePerson`. `people_in_tenant`, `person_by_id` and
+  `person_by_username` include removed records; `list_people` pages the active
+  directory. `PersonError` exposes `person.id_taken`, `person.username_taken`,
+  `person.not_found`, `request.invalid_body`, `request.invalid_query` and
+  `server.internal` codes, plus caller and tenant errors.
+- **Breaking:** `PersonNames` and `LibraryInterfaces.names` are removed.
+  Names and username filters read tenant person records, including historical
+  names after removal. Person rows follow tenants and precede tasks in the
+  library lock order; removal takes the person before product cleanup rows.
+  Existing person rows are read with `FOR NO KEY UPDATE` on Postgres;
+  removal permits foreign-key key-share checks while excluding other changes
+  to the same person.
 - **Breaking:** Tenant slugs reject the shared reserved list and every
-  one- and two-character value. The create migration adds `space_person`
+  one- and two-character value. `TenantInputError::ReservedSlug` reports this
+  refusal; `TENANT_SLUG_MIN_BYTES` exposes the minimum accepted length.
+- **Breaking:** The create migration adds `space_person`
   in place; existing databases must be recreated, with no upgrade step.
+- Products may join `space_person` read-only on `id`, `tenant_id`, `username`
+  and `removed_at`; changing these contract columns is breaking.
 - Tenants have names, current and retained slugs, creators and creation times.
   Core exposes creation, renaming, slug availability with suggestions, slug
   resolution and batch reads by ID and slug. The product supplies the tenant ID

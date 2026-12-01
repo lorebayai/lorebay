@@ -5,7 +5,6 @@ use sea_orm::{
 };
 use typed_builder::TypedBuilder;
 
-use crate::domain::TENANT_ID;
 use crate::entity::agent_sign_in;
 use crate::entity::member::{ActiveModel, Column, Entity, Model};
 
@@ -48,6 +47,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
 
     pub async fn list(
         &self,
+        tenant: &str,
         space_id: &str,
         after: Option<&RosterAfter>,
         limit: u64,
@@ -60,7 +60,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
                 Roster::AgentName,
                 Roster::Kind,
             ])
-            .from_subquery(roster_query(space_id), Roster::Table);
+            .from_subquery(roster_query(tenant, space_id), Roster::Table);
         if let Some(position) = after {
             query.cond_where(
                 Cond::any()
@@ -146,7 +146,7 @@ enum Roster {
     Username,
 }
 
-fn roster_query(space_id: &str) -> SelectStatement {
+fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
     let mut people = Query::select();
     people
         .column((SpacePerson::Table, SpacePerson::Username))
@@ -160,7 +160,7 @@ fn roster_query(space_id: &str) -> SelectStatement {
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(space_id))
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
-        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(TENANT_ID));
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(tenant));
     let mut agents = Query::select();
     agents
         .column((SpacePerson::Table, SpacePerson::Username))
@@ -182,7 +182,7 @@ fn roster_query(space_id: &str) -> SelectStatement {
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(space_id))
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
-        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(TENANT_ID));
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(tenant));
     people.union(UnionType::All, agents).to_owned()
 }
 

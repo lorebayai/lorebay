@@ -27,7 +27,6 @@ and the MCP tools. Lorebay is the first product built on it. Terms follow the
 
 - [People](contracts/people.md): product-fed records, names, removal and the
   tenant-scoped directory.
-
 - [Tenants](contracts/tenants.md): creation, names, current and retained slugs,
   batch reads and tenant-scoped space numbers.
 - [Access control](contracts/access-control.md): roles, the permission of

@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use lorebay_base::{ConfigError, ConfigSources, LoggingConfig, load_config};
-use lorebay_lib_core::TenantSlug;
+use lorebay_lib_core::{TENANT_SLUG_MAX_BYTES, TENANT_SLUG_MIN_BYTES, TenantSlug};
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -107,7 +107,9 @@ impl Config {
         TenantSlug::try_from(self.tenant_slug.clone()).map_err(|_| {
             ConfigError::invalid(
                 "tenant_slug",
-                "use a nonreserved slug of 3 to 63 lowercase ASCII letters, digits or hyphens",
+                format!(
+                    "use a nonreserved slug of {TENANT_SLUG_MIN_BYTES} to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
+                ),
             )
         })?;
         self.validate_database_url()?;

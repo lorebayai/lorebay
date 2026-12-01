@@ -78,8 +78,8 @@ flowchart TD
 
 ### 3.1 What the library holds
 
-- **Data:** tenants, their current and retained slugs, their people, spaces, tasks,
-  checkpoints, the Scratchpad, files, Knowledge and requests, and their keys.
+- **Data:** tenants, their current and retained slugs, their people, spaces,
+  tasks, checkpoints, the Scratchpad, files, Knowledge, requests and their keys.
 - **Rules:** the four roles, owner, admin, contributor and viewer; what each
   may do; the agent's cap at contributor; and the space and task checks
   every operation runs.
@@ -214,8 +214,9 @@ and its implementations, and nothing more:
 - `lorebay-lib-mcp`: one function that returns the router a product
   mounts at the root of its origin.
 
-Entities, repositories and the role checks stay private, so a product
-reaches data only through the operations and the reads above.
+Entities, repositories and the role checks stay private. Products reach data
+through the operations and reads above, apart from the read-only join contract
+in [section 12](#12-data).
 
 - **Results are shared, not duplicated.** The operations' result types,
   such as a task with its files or one page of spaces, live in
@@ -277,19 +278,7 @@ The library issues and verifies no credential. A product's own entry point
 verifies its callers in its own way, builds the caller type and calls the
 operations; only the MCP layer asks this interface.
 
-### 6.2 Person names
-
-The library reads names from its tenant-scoped person records, in the
-operation's transaction. Products implement no names interface. They feed
-people through add, rename and remove operations in handed transactions;
-[People](../contracts/people.md) defines those operations and reads.
-
-Names are read in batches for a page of tasks, requests or history. Reads
-include removed people so their historical work keeps its attribution.
-Person filters resolve a username within the caller's tenant and return no
-matches for an unknown username.
-
-### 6.3 Space roles
+### 6.2 Space roles
 
 **A person's role in a space, and the person's memberships in a tenant.**
 The product keeps memberships wherever it likes: in the library's database,
@@ -310,10 +299,9 @@ database type is the transaction the operation handle carries.
   takes another connection; one that keeps them elsewhere ignores it.
 - **The library caps an agent's role** at contributor itself.
 - **On a write the implementation may lock** what it reads and hold the
-  lock until the commit, through the handle's transaction. The library asks
-  for the role before it locks any of its own rows
-  ([section 13](#13-concurrent-writers)), so the product's locks always come
-  first.
+  lock until the commit, through the handle's transaction. Content operations
+  ask for the role before locking content rows; person-removal ordering
+  follows [section 13](#13-concurrent-writers).
 - **Memberships come in space-number order.** The library gives every space
   its number within its tenant ([section 8](#8-tenant-and-space-numbers)). A
   number never changes, so the product can keep it with each membership and
@@ -341,7 +329,7 @@ roles for
 batches of the library's spaces instead was rejected: a person in few of
 many spaces would make one page scan them all.
 
-### 6.4 Database
+### 6.3 Database
 
 **The transaction of each read and of each write.** The interface has five
 methods:
@@ -381,7 +369,7 @@ methods:
   transaction, so every statement sees the snapshot of the first. A write
   never commits between two statements of one read.
 
-### 6.5 File storage
+### 6.4 File storage
 
 **Issues upload and download URLs, reports a file's size, deletes, and
 lists.** The library generates each location as a UUIDv7 in the canonical
@@ -741,12 +729,10 @@ state:
 ## 12. Data
 
 The library has thirteen tables: `space_tenant`, `space_tenant_slug`,
-`space_person`, `space`,
-`space_task`, `space_task_result`,
-`space_checkpoint`, `space_agent_file`, `space_knowledge`,
+`space_person`, `space`, `space_task`, `space_task_result`, `space_checkpoint`,
+`space_agent_file`, `space_knowledge`,
 `space_knowledge_version`, `space_person_request`, `space_cleanup` and
-`space_cleanup_file`. No library table refers
-to a product's table.
+`space_cleanup_file`. No library table refers to a product's table.
 
 - **People belong to tenants.** `space_person` keeps the product's stable
   person ID, username, name, first-addition time and nullable removal time.
@@ -772,6 +758,9 @@ to a product's table.
 - **A product's table may refer to a library table,** as Lorebay's
   memberships refer to `space`. The foreign key is declared in the
   product's migration.
+- **Products may join `space_person` read-only** on `id`, `tenant_id`,
+  `username` and `removed_at`; these columns are part of the public contract,
+  and changing them is breaking.
 - **Each group generates its own entities.** Each migration crate has its own
   entity generation entry. Both generate from Postgres, using an empty
   database supplied in `DATABASE_URL` or starting a disposable Postgres 18.7
@@ -789,6 +778,18 @@ to a product's table.
   [SeaORM rules](../../../playbook/topics/seaorm.md#entities) describe the
   generation commands.
 
+### 12.1 Person names
+
+The library reads names from its tenant-scoped person records, in the
+operation's transaction. Products feed people through add, rename and remove
+operations in handed transactions;
+[People](../contracts/people.md) defines those operations and reads.
+
+Names are read in batches for a page of tasks, requests or history. Reads
+include removed people so their historical work keeps its attribution.
+Person filters resolve a username within the caller's tenant and return no
+matches for an unknown username.
+
 ## 13. Concurrent writers
 
 Every library write stays correct on SQLite and on Postgres by the locking
@@ -798,10 +799,14 @@ first statement, so writes run one at a time; on Postgres a write locks
 each row it reads and then writes, in the read. Code that runs on both does
 both.
 
-- **Locks are taken in one order:** a product's locks, through the roles
-  interface, then a tenant, a person, a task, a request, a knowledge entry,
-  a space, and a file. Tenant slug claims follow the tenant lock and precede any
-  space work. A rename claims the new slug before retiring the old one;
+- **Library rows are locked in one order:** tenant, person, task, request,
+  knowledge entry, space and file. Content writes take product role locks
+  before their library locks. Person removal locks the person before the
+  product rows its cleanup deletes; product paths that lock their own rows
+  first must not lock the person afterwards. Products adding person gates to
+  credential or membership paths take those gates before their own row locks.
+  Tenant slug claims follow the tenant lock and precede any space work.
+  A rename claims the new slug before retiring the old one;
   a refused current slug returns immediately, without taking a second slug
   lock. No operation holds a retired slug while claiming a current one.
   No operation locks an earlier kind after a later one.
@@ -826,7 +831,7 @@ both.
 | --- | --- | --- |
 | Create a tenant | New tenant, then slug claim | The slug primary key and conditional claim admit only one current owner |
 | Rename a tenant | Tenant, then new slug claim, then old slug | A current slug cannot be taken; a retired mapping can be claimed atomically |
-| Add, rename or remove a person | Person, when it exists | The ID and username are checked under the row lock; removal retains names and the first-addition time |
+| Add, rename or remove a person | Existing person with `FOR NO KEY UPDATE`, then any product removal rows | Person changes serialize; removal permits foreign-key key-share checks and retains names and the first-addition time |
 | Create a space | Tenant counter | Concurrent creations in a tenant get distinct numbers; tenants have independent counters |
 | Change a space | Space, by its update | Each change sets only its own fields |
 | Create a task, started or planned | Space counter | Concurrent creations take distinct, consecutive numbers |
