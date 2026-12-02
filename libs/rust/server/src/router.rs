@@ -1,0 +1,24 @@
+use axum::Router;
+
+use crate::{AppState, HostRoute, Listener};
+
+pub(crate) fn router(state: AppState, host_routes: Vec<HostRoute>) -> Router {
+    host_routes
+        .into_iter()
+        // TODO(#347): serve `WebHost` routes on the web-host listener.
+        .filter(|route| route.listener == Listener::Public)
+        .fold(oss_routes(), |router, route| {
+            router.nest(route.path, route.router)
+        })
+        .with_state(state)
+}
+
+fn oss_routes() -> Router<AppState> {
+    Router::new()
+        .merge(lorebay_auth::routes())
+        .merge(lorebay_web_api::routes())
+        .merge(lorebay_mcp::routes())
+        .merge(lorebay_live::routes())
+        .merge(lorebay_notifications::routes())
+        .merge(lorebay_renderer::routes())
+}
