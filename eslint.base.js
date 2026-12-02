@@ -1,4 +1,4 @@
-import { defineConfig } from "eslint/config";
+import { defineConfig, globalIgnores } from "eslint/config";
 import tseslint from "typescript-eslint";
 
 export function restrictedImports(patterns = []) {
@@ -18,6 +18,7 @@ export function restrictedImports(patterns = []) {
 
 export function typescriptConfig(tsconfigRootDir) {
   return defineConfig([
+    globalIgnores([".next/", "out/"]),
     tseslint.configs.strictTypeChecked,
     {
       languageOptions: {
