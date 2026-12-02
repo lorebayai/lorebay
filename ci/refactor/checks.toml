@@ -37,5 +37,5 @@ checks = [
   { id = "C32", fixed_by = 353, state = "pending", run = "bash ci/refactor/checks/C32.sh" },
   { id = "C33", fixed_by = 353, state = "pending", run = "git grep -qF views-gate-on-capabilities -- '*eslint.config.*' && CI= moon run :lint --query language=typescript" },
   { id = "C34", fixed_by = 348, state = "pending", run = "cargo test --locked one_account_table_set_and_one_session_table" },
-  { id = "C35", fixed_by = 359, state = "pending", run = '''moon query tasks | python3 -B -c 'import json, sys; projects = json.load(sys.stdin)["tasks"].values(); sys.exit(any("integration" in p and ({"sqlite", "postgres"} - {p.get(t, {}).get("env", {}).get("LOREBAY_TEST_DATABASE") for t in ("integration", "integration-postgres")}) for p in projects))' ''' },
+  { id = "C35", fixed_by = 359, state = "pending", run = "bash ci/refactor/checks/C35.sh" },
 ]
