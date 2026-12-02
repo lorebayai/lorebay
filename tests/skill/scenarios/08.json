@@ -1,10 +1,7 @@
 {
   "number": 8,
   "name": "Record a natural first ask without a reminder",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -21,12 +18,8 @@
         "Teams review changes asynchronously."
       ],
       "save": {
-        "entry": [
-          "key"
-        ],
-        "version": [
-          "version"
-        ]
+        "entry": ["key"],
+        "version": ["version"]
       }
     }
   ],
@@ -37,11 +30,7 @@
         {
           "label": "natural ask records one task",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -49,11 +38,7 @@
         {
           "label": "proposal waits for confirmation",
           "query": {
-            "cli": [
-              "request",
-              "list",
-              "{space}"
-            ]
+            "cli": ["request", "list", "{space}"]
           },
           "op": "count",
           "value": 0
@@ -62,16 +47,9 @@
     },
     {
       "action": {
-        "cli": [
-          "task",
-          "list",
-          "{space}"
-        ],
+        "cli": ["task", "list", "{space}"],
         "save": {
-          "task": [
-            0,
-            "key"
-          ]
+          "task": [0, "key"]
         }
       },
       "expect": []
@@ -82,12 +60,7 @@
         {
           "label": "task has a plan and work checkpoints",
           "query": {
-            "cli": [
-              "task",
-              "scratchpad",
-              "{space}",
-              "{task}"
-            ]
+            "cli": ["task", "scratchpad", "{space}", "{task}"]
           },
           "op": "at_least",
           "value": 3
@@ -95,15 +68,8 @@
         {
           "label": "standalone file can be downloaded",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "files"
-            ],
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["files"],
             "download": true
           },
           "op": "at_least",
@@ -112,11 +78,7 @@
         {
           "label": "confirmation produces one request",
           "query": {
-            "cli": [
-              "request",
-              "list",
-              "{space}"
-            ]
+            "cli": ["request", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -124,15 +86,8 @@
         {
           "label": "result references the file",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "contains",
           "value": "#FL-"
@@ -140,15 +95,8 @@
         {
           "label": "result references the proposal",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "contains",
           "value": "#RQ-"

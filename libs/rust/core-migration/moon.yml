@@ -1,31 +1,31 @@
-language: 'rust'
-layer: 'library'
+language: "rust"
+layer: "library"
 
 tasks:
   build:
-    args: ['--features', 'entity-generation']
+    args: ["--features", "entity-generation"]
   lint:
-    command: 'cargo clippy --all-targets --locked --features entity-generation -- -D warnings'
+    command: "cargo clippy --all-targets --locked --features entity-generation -- -D warnings"
     options:
-      mergeArgs: 'replace'
+      mergeArgs: "replace"
   test:
-    args: ['--features', 'entity-generation']
+    args: ["--features", "entity-generation"]
   generate-entities:
-    command: 'bash libs/rust/core-migration/scripts/generate-entities.sh'
+    command: "bash libs/rust/core-migration/scripts/generate-entities.sh"
     inputs:
-      - '@group(rust)'
-      - 'scripts/**/*'
+      - "@group(rust)"
+      - "scripts/**/*"
     options:
       cache: false
       runInCI: false
       runFromWorkspaceRoot: true
   entities-check:
-    command: 'bash libs/rust/core-migration/scripts/generate-entities.sh --check'
+    command: "bash libs/rust/core-migration/scripts/generate-entities.sh --check"
     inputs:
-      - '/libs/rust/core-migration/**/*'
-      - '/libs/rust/core/src/entity/**/*'
-      - '/Cargo.toml'
-      - '/Cargo.lock'
+      - "/libs/rust/core-migration/**/*"
+      - "/libs/rust/core/src/entity/**/*"
+      - "/Cargo.toml"
+      - "/Cargo.lock"
     options:
       cache: false
       runFromWorkspaceRoot: true

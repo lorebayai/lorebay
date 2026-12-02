@@ -1,10 +1,7 @@
 {
   "number": 6,
   "name": "Update the result and read its history",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -18,11 +15,7 @@
         {
           "label": "one task for this work",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -32,37 +25,20 @@
     {
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}"],
+          "path": [0]
         },
         "save": {
-          "task": [
-            "key"
-          ],
-          "task_id": [
-            "task_id"
-          ]
+          "task": ["key"],
+          "task_id": ["task_id"]
         }
       },
       "expect": [
         {
           "label": "first result is recorded",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "nonempty",
           "value": true
@@ -71,19 +47,10 @@
     },
     {
       "action": {
-        "cli": [
-          "task",
-          "show",
-          "{space}",
-          "{task}"
-        ],
+        "cli": ["task", "show", "{space}", "{task}"],
         "save": {
-          "first_result": [
-            "result"
-          ],
-          "first_version": [
-            "result_version"
-          ]
+          "first_result": ["result"],
+          "first_version": ["result_version"]
         }
       }
     },
@@ -93,15 +60,8 @@
         {
           "label": "second result records decision",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "contains",
           "value": "ASYNC-CHOICE"
@@ -109,12 +69,7 @@
         {
           "label": "result history retains both writes",
           "query": {
-            "cli": [
-              "task",
-              "results",
-              "{space}",
-              "{task}"
-            ]
+            "cli": ["task", "results", "{space}", "{task}"]
           },
           "op": "at_least",
           "value": 2
@@ -122,16 +77,8 @@
         {
           "label": "latest version is the revised result",
           "query": {
-            "cli": [
-              "task",
-              "results",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              0,
-              "result"
-            ]
+            "cli": ["task", "results", "{space}", "{task}"],
+            "path": [0, "result"]
           },
           "op": "contains",
           "value": "ASYNC-CHOICE"
@@ -139,18 +86,11 @@
         {
           "label": "the earlier version stays byte-for-byte unchanged",
           "query": {
-            "cli": [
-              "task",
-              "results",
-              "{space}",
-              "{task}"
-            ],
+            "cli": ["task", "results", "{space}", "{task}"],
             "select": {
               "version": "{first_version}"
             },
-            "path": [
-              "result"
-            ]
+            "path": ["result"]
           },
           "op": "equals",
           "value": "{first_result}"

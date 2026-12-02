@@ -1,7 +1,7 @@
-language: 'rust'
-layer: 'library'
+language: "rust"
+layer: "library"
 
 fileGroups:
   rust:
-    - '/libs/rust/jobs/src/**/*'
-    - '/libs/rust/types/src/**/*'
+    - "/libs/rust/jobs/src/**/*"
+    - "/libs/rust/types/src/**/*"

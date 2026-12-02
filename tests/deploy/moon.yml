@@ -1,23 +1,23 @@
-language: 'python'
-layer: 'tool'
+language: "python"
+layer: "tool"
 
 tasks:
   check:
-    command: 'python3 -B tests/deploy/check.py'
+    command: "python3 -B tests/deploy/check.py"
     inputs:
-      - '**/*'
-      - '/tests/common/**/*'
-      - '/tests/e2e/journeys.py'
+      - "**/*"
+      - "/tests/common/**/*"
+      - "/tests/e2e/journeys.py"
     options:
       runFromWorkspaceRoot: true
   deploy:
-    command: 'python3 -B tests/deploy/run.py'
+    command: "python3 -B tests/deploy/run.py"
     options:
       cache: false
       runInCI: false
       runFromWorkspaceRoot: true
   local-files:
-    command: 'python3 -B tests/deploy/local_files.py'
+    command: "python3 -B tests/deploy/local_files.py"
     options:
       cache: false
       runInCI: false

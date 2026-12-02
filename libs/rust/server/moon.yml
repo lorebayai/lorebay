@@ -1,19 +1,19 @@
-language: 'rust'
-layer: 'library'
+language: "rust"
+layer: "library"
 
 fileGroups:
   rust:
-    - '/libs/rust/audit/src/**/*'
-    - '/libs/rust/auth/src/**/*'
-    - '/libs/rust/base/src/**/*'
-    - '/libs/rust/core/src/**/*'
-    - '/libs/rust/core-migration/src/**/*'
-    - '/libs/rust/http/src/**/*'
-    - '/libs/rust/jobs/src/**/*'
-    - '/libs/rust/live/src/**/*'
-    - '/libs/rust/mcp/src/**/*'
-    - '/libs/rust/notifications/src/**/*'
-    - '/libs/rust/renderer/src/**/*'
-    - '/libs/rust/storage/src/**/*'
-    - '/libs/rust/types/src/**/*'
-    - '/libs/rust/web-api/src/**/*'
+    - "/libs/rust/audit/src/**/*"
+    - "/libs/rust/auth/src/**/*"
+    - "/libs/rust/base/src/**/*"
+    - "/libs/rust/core/src/**/*"
+    - "/libs/rust/core-migration/src/**/*"
+    - "/libs/rust/http/src/**/*"
+    - "/libs/rust/jobs/src/**/*"
+    - "/libs/rust/live/src/**/*"
+    - "/libs/rust/mcp/src/**/*"
+    - "/libs/rust/notifications/src/**/*"
+    - "/libs/rust/renderer/src/**/*"
+    - "/libs/rust/storage/src/**/*"
+    - "/libs/rust/types/src/**/*"
+    - "/libs/rust/web-api/src/**/*"

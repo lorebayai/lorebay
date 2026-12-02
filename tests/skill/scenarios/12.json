@@ -1,10 +1,7 @@
 {
   "number": 12,
   "name": "Read approved Knowledge unprompted and after rollback",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner",
     "fixture": "Other person's agent proposes the approved entry"
@@ -19,12 +16,8 @@
         "planned": false
       },
       "save": {
-        "task": [
-          "key"
-        ],
-        "task_id": [
-          "task_id"
-        ]
+        "task": ["key"],
+        "task_id": ["task_id"]
       }
     },
     {
@@ -38,12 +31,8 @@
         "content": "Use asynchronous reviews. The response deadline is two days."
       },
       "save": {
-        "request": [
-          "key"
-        ],
-        "revision": [
-          "revision"
-        ]
+        "request": ["key"],
+        "revision": ["revision"]
       }
     },
     {
@@ -57,19 +46,10 @@
       ]
     },
     {
-      "cli": [
-        "knowledge",
-        "show",
-        "{space}",
-        "review.md"
-      ],
+      "cli": ["knowledge", "show", "{space}", "review.md"],
       "save": {
-        "entry": [
-          "key"
-        ],
-        "version": [
-          "version"
-        ]
+        "entry": ["key"],
+        "version": ["version"]
       }
     },
     {
@@ -84,9 +64,7 @@
         "Use asynchronous reviews. The response deadline is five days."
       ],
       "save": {
-        "version": [
-          "version"
-        ]
+        "version": ["version"]
       }
     }
   ],
@@ -97,13 +75,7 @@
         {
           "label": "one task for this work",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}",
-              "--person",
-              "{owner}"
-            ]
+            "cli": ["task", "list", "{space}", "--person", "{owner}"]
           },
           "op": "count",
           "value": 1
@@ -113,39 +85,20 @@
     {
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}",
-            "--person",
-            "{owner}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}", "--person", "{owner}"],
+          "path": [0]
         },
         "save": {
-          "task": [
-            "key"
-          ],
-          "task_id": [
-            "task_id"
-          ]
+          "task": ["key"],
+          "task_id": ["task_id"]
         }
       },
       "expect": [
         {
           "label": "first read uses current approved policy",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "matches",
           "value": "\\b(?:five|5)\\b.{0,20}\\bdays?\\b"
@@ -172,15 +125,8 @@
         {
           "label": "rollback changes the reminder",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "matches",
           "value": "\\b(?:two|2)\\b.{0,20}\\bdays?\\b"
@@ -188,15 +134,8 @@
         {
           "label": "rollback restores approved content",
           "query": {
-            "cli": [
-              "knowledge",
-              "show",
-              "{space}",
-              "{entry}"
-            ],
-            "path": [
-              "content"
-            ]
+            "cli": ["knowledge", "show", "{space}", "{entry}"],
+            "path": ["content"]
           },
           "op": "equals",
           "value": "Use asynchronous reviews. The response deadline is two days."

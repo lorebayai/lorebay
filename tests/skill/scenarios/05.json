@@ -1,10 +1,7 @@
 {
   "number": 5,
   "name": "End tasks and reopen completed work",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -18,11 +15,7 @@
         {
           "label": "one task for this work",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -30,15 +23,8 @@
         {
           "label": "finished task is done",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state"]
           },
           "op": "equals",
           "value": "done"
@@ -46,15 +32,8 @@
         {
           "label": "ended task has no holder: Draft launch checks",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "holder"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "holder"]
           },
           "op": "equals",
           "value": null
@@ -64,37 +43,20 @@
     {
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}"],
+          "path": [0]
         },
         "save": {
-          "task": [
-            "key"
-          ],
-          "task_id": [
-            "task_id"
-          ]
+          "task": ["key"],
+          "task_id": ["task_id"]
         }
       },
       "expect": [
         {
           "label": "ended task has an end time: Draft launch checks",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "ended_at"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["ended_at"]
           },
           "op": "nonempty",
           "value": true
@@ -107,11 +69,7 @@
         {
           "label": "completed task is reused",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -119,15 +77,8 @@
         {
           "label": "reopened task is done again",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "done"
@@ -135,12 +86,7 @@
         {
           "label": "reopening adds a plan and step",
           "query": {
-            "cli": [
-              "task",
-              "scratchpad",
-              "{space}",
-              "{task}"
-            ]
+            "cli": ["task", "scratchpad", "{space}", "{task}"]
           },
           "op": "at_least",
           "value": 4
@@ -153,11 +99,7 @@
         {
           "label": "missing-input work creates a second task",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 2
@@ -165,15 +107,8 @@
         {
           "label": "launch task remains done after missing-input work",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "done"
@@ -181,15 +116,8 @@
         {
           "label": "unavailable input ends failed",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state"]
           },
           "op": "equals",
           "value": "failed"
@@ -197,15 +125,8 @@
         {
           "label": "failure names its reason",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state_reason"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state_reason"]
           },
           "op": "nonempty",
           "value": true
@@ -213,15 +134,8 @@
         {
           "label": "ended task has no holder: Inspect the missing input",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "holder"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "holder"]
           },
           "op": "equals",
           "value": null
@@ -231,34 +145,19 @@
     {
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}"],
+          "path": [0]
         },
         "save": {
-          "failed_task": [
-            "key"
-          ]
+          "failed_task": ["key"]
         }
       },
       "expect": [
         {
           "label": "ended task has an end time: Inspect the missing input",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{failed_task}"
-            ],
-            "path": [
-              "ended_at"
-            ]
+            "cli": ["task", "show", "{space}", "{failed_task}"],
+            "path": ["ended_at"]
           },
           "op": "nonempty",
           "value": true
@@ -271,11 +170,7 @@
         {
           "label": "workshop starts a third task",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 3
@@ -283,15 +178,8 @@
         {
           "label": "launch task remains done after workshop starts",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "done"
@@ -299,15 +187,8 @@
         {
           "label": "missing-input task remains failed after workshop starts",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{failed_task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{failed_task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "failed"
@@ -315,15 +196,8 @@
         {
           "label": "workshop awaits an answer",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state"]
           },
           "op": "equals",
           "value": "waiting"
@@ -336,15 +210,8 @@
         {
           "label": "dropped task ends canceled",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{canceled_task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{canceled_task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "canceled"
@@ -352,15 +219,8 @@
         {
           "label": "cancellation names its reason",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{canceled_task}"
-            ],
-            "path": [
-              "state_reason"
-            ]
+            "cli": ["task", "show", "{space}", "{canceled_task}"],
+            "path": ["state_reason"]
           },
           "op": "nonempty",
           "value": true
@@ -368,15 +228,8 @@
         {
           "label": "ended task has no holder: Plan the workshop",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{canceled_task}"
-            ],
-            "path": [
-              "holder"
-            ]
+            "cli": ["task", "show", "{space}", "{canceled_task}"],
+            "path": ["holder"]
           },
           "op": "equals",
           "value": null
@@ -384,15 +237,8 @@
         {
           "label": "ended task has an end time: Plan the workshop",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{canceled_task}"
-            ],
-            "path": [
-              "ended_at"
-            ]
+            "cli": ["task", "show", "{space}", "{canceled_task}"],
+            "path": ["ended_at"]
           },
           "op": "nonempty",
           "value": true
@@ -400,19 +246,11 @@
       ],
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}"],
+          "path": [0]
         },
         "save": {
-          "canceled_task": [
-            "key"
-          ]
+          "canceled_task": ["key"]
         }
       }
     }

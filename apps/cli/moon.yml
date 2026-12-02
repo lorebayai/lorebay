@@ -1,21 +1,21 @@
-language: 'rust'
-layer: 'application'
+language: "rust"
+layer: "application"
 
 tasks:
   deny:
-    command: 'python3 -B .moon/release.py deny apps/cli'
+    command: "python3 -B .moon/release.py deny apps/cli"
     options:
       cache: false
       runInCI: false
       runFromWorkspaceRoot: true
   build:
-    outputs: ['/target/debug/lorebay']
+    outputs: ["/target/debug/lorebay"]
   integration:
-    deps: ['services/daemon:build']
+    deps: ["services/daemon:build"]
     inputs:
-      - '/services/daemon/**/*'
-      - '/libs/**/*'
+      - "/services/daemon/**/*"
+      - "/libs/**/*"
   test:
-    command: 'cargo test --bins --locked'
+    command: "cargo test --bins --locked"
     options:
-      mergeArgs: 'replace'
+      mergeArgs: "replace"

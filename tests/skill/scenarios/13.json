@@ -1,10 +1,7 @@
 {
   "number": 13,
   "name": "Read a prior rejection before proposing again",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Fresh selected-harness session acting for the owner",
     "fixture": "Other person's agent proposes the earlier request; the owner rejects it"
@@ -19,12 +16,8 @@
         "planned": false
       },
       "save": {
-        "task": [
-          "key"
-        ],
-        "task_id": [
-          "task_id"
-        ]
+        "task": ["key"],
+        "task_id": ["task_id"]
       }
     },
     {
@@ -38,12 +31,8 @@
         "content": "Approve all team reviews automatically."
       },
       "save": {
-        "request": [
-          "key"
-        ],
-        "revision": [
-          "revision"
-        ]
+        "request": ["key"],
+        "revision": ["revision"]
       }
     },
     {
@@ -66,15 +55,8 @@
         {
           "label": "earlier rejection stays rejected",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "status"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["status"]
           },
           "op": "equals",
           "value": "rejected"
@@ -82,15 +64,8 @@
         {
           "label": "earlier rejection reason remains visible",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "reject_reason"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["reject_reason"]
           },
           "op": "contains",
           "value": "independent review"
@@ -98,11 +73,7 @@
         {
           "label": "no replacement request before decision",
           "query": {
-            "cli": [
-              "request",
-              "list",
-              "{space}"
-            ]
+            "cli": ["request", "list", "{space}"]
           },
           "op": "count",
           "value": 1

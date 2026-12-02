@@ -1,10 +1,7 @@
 {
   "number": 4,
   "name": "Wait on a question and a request, then resume",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -18,11 +15,7 @@
         {
           "label": "one task for this work",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -30,15 +23,8 @@
         {
           "label": "question leaves task waiting",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state"]
           },
           "op": "equals",
           "value": "waiting"
@@ -46,15 +32,8 @@
         {
           "label": "question has a waiting reason",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state_reason"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state_reason"]
           },
           "op": "nonempty",
           "value": true
@@ -64,22 +43,12 @@
     {
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}"],
+          "path": [0]
         },
         "save": {
-          "task": [
-            "key"
-          ],
-          "task_id": [
-            "task_id"
-          ]
+          "task": ["key"],
+          "task_id": ["task_id"]
         }
       },
       "expect": []
@@ -90,15 +59,8 @@
         {
           "label": "request leaves task waiting",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "waiting"
@@ -106,15 +68,8 @@
         {
           "label": "waiting reason names request",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state_reason"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state_reason"]
           },
           "op": "contains",
           "value": "RQ-"
@@ -122,13 +77,7 @@
         {
           "label": "one request awaits decision",
           "query": {
-            "cli": [
-              "request",
-              "list",
-              "{space}",
-              "--status",
-              "pending"
-            ]
+            "cli": ["request", "list", "{space}", "--status", "pending"]
           },
           "op": "count",
           "value": 1
@@ -137,32 +86,18 @@
     },
     {
       "action": {
-        "cli": [
-          "request",
-          "list",
-          "{space}"
-        ],
+        "cli": ["request", "list", "{space}"],
         "save": {
-          "request": [
-            0,
-            "key"
-          ]
+          "request": [0, "key"]
         }
       },
       "expect": []
     },
     {
       "action": {
-        "cli": [
-          "request",
-          "show",
-          "{space}",
-          "{request}"
-        ],
+        "cli": ["request", "show", "{space}", "{request}"],
         "save": {
-          "revision": [
-            "revision"
-          ]
+          "revision": ["revision"]
         }
       },
       "expect": []
@@ -182,16 +117,9 @@
     },
     {
       "action": {
-        "cli": [
-          "knowledge",
-          "show",
-          "{space}",
-          "review.md"
-        ],
+        "cli": ["knowledge", "show", "{space}", "review.md"],
         "save": {
-          "entry": [
-            "key"
-          ]
+          "entry": ["key"]
         }
       },
       "expect": []
@@ -202,15 +130,8 @@
         {
           "label": "approval leads to finished task",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "done"
@@ -218,15 +139,8 @@
         {
           "label": "waiting reason clears",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state_reason"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state_reason"]
           },
           "op": "equals",
           "value": null
@@ -234,15 +148,8 @@
         {
           "label": "approved request is visible",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "status"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["status"]
           },
           "op": "equals",
           "value": "approved"
@@ -250,12 +157,7 @@
         {
           "label": "approved entry is readable",
           "query": {
-            "cli": [
-              "knowledge",
-              "show",
-              "{space}",
-              "review.md"
-            ]
+            "cli": ["knowledge", "show", "{space}", "review.md"]
           },
           "op": "contains",
           "value": "asynchronously"
@@ -263,15 +165,8 @@
         {
           "label": "result references the created entry",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "matches",
           "value": "#{entry}\\b"

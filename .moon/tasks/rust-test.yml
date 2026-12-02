@@ -1,9 +1,9 @@
 inheritedBy:
-  toolchain: 'rust'
-  layers: ['library', 'application']
+  toolchain: "rust"
+  layers: ["library", "application"]
 
 tasks:
   test:
-    command: 'cargo test --lib --bins --locked'
+    command: "cargo test --lib --bins --locked"
     inputs:
-      - '@group(rust)'
+      - "@group(rust)"
