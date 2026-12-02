@@ -1,7 +1,8 @@
 # lorebay-mcp
 
 MCP tools, the request card resource, the authorization challenge and
-protected resource metadata for the library.
+protected resource metadata for the library, and `McpTool`, a host's own
+tool registered through the server builder.
 
 ## Usage
 

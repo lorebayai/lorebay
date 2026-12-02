@@ -30,6 +30,7 @@ use arguments::Arguments;
 use catalog::catalog;
 use error::ToolError;
 
+pub use mcp_tool::*;
 pub use routes::*;
 pub use state::*;
 
@@ -254,6 +255,7 @@ fn challenge(state: &LibraryState) -> Response {
 mod arguments;
 mod catalog;
 mod error;
+mod mcp_tool;
 mod request_card;
 mod routes;
 mod state;

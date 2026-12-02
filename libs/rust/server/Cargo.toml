@@ -10,10 +10,34 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum = { workspace = true, features = ["http1", "tokio"] }
 futures-util.workspace = true
+lorebay-audit.workspace = true
+lorebay-auth.workspace = true
+lorebay-base.workspace = true
+lorebay-core.workspace = true
+lorebay-core-migration.workspace = true
+lorebay-http.workspace = true
+lorebay-jobs.workspace = true
+lorebay-live.workspace = true
+lorebay-mcp.workspace = true
+lorebay-notifications.workspace = true
+lorebay-renderer.workspace = true
+lorebay-storage.workspace = true
+lorebay-types.workspace = true
+lorebay-web-api.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
+tokio = { workspace = true, features = ["net"] }
 typed-builder.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt"] }
+tower = { workspace = true, features = ["util"] }
+
+[[test]]
+name = "api"
+path = "tests/api/main.rs"
 
 [lints]
 workspace = true

@@ -16,6 +16,7 @@ sqlite = ["lorebay-core/sqlite"]
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+futures-util.workspace = true
 lorebay-core.workspace = true
 lorebay-types.workspace = true
 rmcp.workspace = true
