@@ -1,0 +1,19 @@
+{
+  "name": "@lorebay/ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens": "./src/tokens/index.ts",
+    "./primitives": "./src/primitives/index.ts",
+    "./patterns": "./src/patterns/index.ts",
+    "./blocks": "./src/blocks/index.ts",
+    "./product": "./src/product/index.ts",
+    "./brand": "./src/brand/index.ts",
+    "./marketing": "./src/marketing/index.ts",
+    "./styles.css": "./src/styles.css"
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

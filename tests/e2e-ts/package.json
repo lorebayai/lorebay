@@ -1,0 +1,12 @@
+{
+  "name": "@lorebay/e2e",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@lorebay/web": "workspace:*",
+    "typescript": "catalog:"
+  }
+}

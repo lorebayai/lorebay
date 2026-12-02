@@ -1,0 +1,3 @@
+# TODO(#353): build and serve the Next.js web host.
+language: "typescript"
+layer: "application"
