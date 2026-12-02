@@ -58,7 +58,3 @@ environment map. They never read the ambient process environment.
 
 Log selected safe fields only. Never log a whole configuration, request,
 token or password. Configuration errors name keys without echoing values.
-
-## Docs
-
-Start at the [docs overview](../../../docs/overview.md).

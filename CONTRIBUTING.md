@@ -9,9 +9,8 @@ in [contribution.md](playbook/core/contribution.md).
 - Report a security problem privately, as [SECURITY.md](SECURITY.md)
   describes, never in an issue.
 - Open an issue before any change larger than a small fix, so we agree on
-  the approach first. Lorebay does only what its
-  [design docs](docs/overview.md) describe, so a new feature starts as a
-  change to those docs.
+  the approach first. A new feature starts as an issue that states the
+  behavior it adds.
 - Follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Set up the tools

@@ -41,8 +41,6 @@ Fragments:
   the pnpm catalog, checks, the embedded pages and Next.js.
 - [topics/brand.md](topics/brand.md): applying the design tokens and fonts
   in web host and UI library code.
-- [topics/design-docs.md](topics/design-docs.md): placing, shaping,
-  writing and reviewing design docs, in `docs/` and `lib/docs/`.
 - [topics/github-actions.md](topics/github-actions.md): writing and pinning
   GitHub Actions workflows.
 - [topics/rust-http.md](topics/rust-http.md): serving the Web API from a

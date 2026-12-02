@@ -11,9 +11,9 @@ Follow these playbook fragments:
 ### Crate
 
 - `lorebay-daemon` builds the `lorebayd` executable.
-- `main.rs` also runs `hash-password`, using sign-in's hash function
-  ([Identity](../../docs/architecture/identity.md#3-accounts)), and `readiness`,
-  which probes the configured HTTP `/readyz`. Neither command starts a server.
+- `main.rs` also runs `hash-password`, using sign-in's hash function, and
+  `readiness`, which probes the configured HTTP `/readyz`. Neither command
+  starts a server.
 - The `lorebay-daemon-migration` crate, in `libs/rust/daemon-migration/`, owns
   Lorebay's schema migrations.
 - Beside the folders of
@@ -33,35 +33,31 @@ calls the database layer.
 | Layer | Lives in | Owns |
 | --- | --- | --- |
 | Transport | `src/api/`, `src/oauth/`, `src/pages/`, `src/files/` | Converting a protocol's requests into domain inputs, and domain results back |
-| Worker | `src/worker/` | The [background jobs](../../docs/architecture/system.md#6-background-jobs), calling domain functions, the library's cleanup rounds, or the local directory's own cleanup |
+| Worker | `src/worker/` | The background jobs, calling domain functions, the library's cleanup rounds, or the local directory's own cleanup |
 | Adapter | `src/library/` | Lorebay's implementations of the library's interfaces. They call the domain, data and storage layers; the caller resolver reads the request's credential with the transport's header parsing |
 | Domain | `src/domain/` | Lorebay's own operations: permission checks, data rules and transactions |
 | Data | `src/repository/`, `src/entity/`, `lorebay-daemon-migration` | The database layer |
-| Storage | `src/storage/` | The [file storage layer](../../lib/docs/architecture/storage.md#3-file-storage) |
+| Storage | `src/storage/` | The file storage layer and its backends |
 
 - Web API operations on shared content call the same public core functions
   as MCP. The embedded MCP router comes from `lorebay-mcp`.
 - Web API handlers convert verified callers to the library's person ID,
   optional agent name and tenant ID before calling core.
 - Domain functions check permissions for the operations they own, using
-  the library's [permission matrix](../../lib/docs/contracts/access-control.md#4-permissions)
-  and [Lorebay's own rows](../../docs/contracts/access-control.md#4-permissions),
-  in the order of the
-  [space and task checks](../../lib/docs/contracts/access-control.md#6-space-and-task-checks).
+  the library's permission rules and Lorebay's own, in the library's order
+  of space and task checks.
 - Library writes and composed space creation use the library's write entry
   with Lorebay's transaction adapter.
 
 ### Transports
 
-- Web API paths follow [Web API](../../docs/contracts/web-api.md#3-paths).
 - The library's MCP layer converts its own errors.
 
 ### Configuration
 
 - `main` also reads an optional env file, named by the `--dotenv` flag,
   before the process environment, which wins. `Config` holds, among others,
-  the users file of [Identity](../../docs/architecture/identity.md#3-accounts)
-  and the data directory of [Storage](../../docs/architecture/storage.md#3-layers).
+  the users file and the data directory.
 
 ### Startup
 

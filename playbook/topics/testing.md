@@ -1,15 +1,15 @@
 # Testing
 
-How `lorebayd` and the product are tested: the test levels, what each
-one verifies, where its tests live, and how milestone acceptance checks are
-kept. Imported by the `AGENTS.md` of every Rust crate and test suite, of
+How Lorebay's crates, services and product are tested: the test levels,
+what each one verifies, where its tests live, and how milestone acceptance
+checks are kept. Imported by the `AGENTS.md` of every Rust crate and test suite, of
 `tests/common/`, of `skill/` and of `deploy/`.
 
 ## Levels
 
 | Level | Verifies | Lives in | Runs |
 | --- | --- | --- | --- |
-| Integration | `lorebayd`'s contract through the Web API, MCP and file URLs, or one crate's contract through its public API | The crate's `tests/` folder | Pull request CI, when the crate is affected |
+| Integration | The server's contract through the Web API, MCP and file URLs, or one crate's contract through its public API | The crate's `tests/` folder | Pull request CI, when the crate is affected |
 | E2E | Team goals across people, agents and parties through the CLI, web pages, MCP and file URLs | `tests/e2e/` | Milestone acceptance and before releases, outside pull request CI |
 | Deployment | Release installation, operation and removal, with the E2E journeys after each install | `tests/deploy/` | By hand, outside pull request CI; see [Deployment tests](#deployment-tests) |
 | Skill acceptance | The shipped skill's practices in real harnesses with real models | `tests/skill/` | Milestone acceptance, before releases and before skill changes land; outside CI |
@@ -29,8 +29,8 @@ kept. Imported by the `AGENTS.md` of every Rust crate and test suite, of
 
 ## Integration tests
 
-An integration test verifies `lorebayd` or a crate as a **black box**: the
-project is the unit, and its API is the only way in. For `lorebayd` that is
+An integration test verifies the server or a crate as a **black box**: the
+project is the unit, and its API is the only way in. For the server that is
 what its callers use: the Web API, the MCP tools, the OAuth endpoints and
 the file URLs. For a crate, it is its public API.
 
@@ -40,9 +40,7 @@ Each integration test is one **scenario**: the calls a real client makes to
 reach one outcome the contract promises.
 
 - A scenario verifies one promise of the contract: a success path, a
-  documented rejection, or a permission boundary from the library's
-  [permission matrix](../../lib/docs/contracts/access-control.md#4-permissions)
-  or Lorebay's [own rows](../../docs/contracts/access-control.md#4-permissions).
+  documented rejection, or a permission boundary between roles.
 - A scenario asserts the whole observable outcome: the response or returned
   value, and the state read back through the API.
 - Input validation gets one scenario per error the contract documents, not

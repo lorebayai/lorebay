@@ -94,7 +94,3 @@ Select the release explicitly with `--version`. Service keys are in
 The four application budgets are 1000; per-caller rate and connection limits are
 in [nginx.conf.in](../common/nginx.conf.in) and [helpers.py](../common/helpers.py). Match `/files/`
 `client_max_body_size` to `upload_size_limit_bytes`; run `nginx -t` before reload.
-
-## Docs
-
-Start at the [docs overview](../../docs/overview.md).

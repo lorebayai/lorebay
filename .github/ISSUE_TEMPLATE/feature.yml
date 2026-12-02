@@ -13,7 +13,7 @@ body:
     id: proposal
     attributes:
       label: Proposal
-      description: What Lorebay should do. Link the design doc it would change, if you know it.
+      description: What Lorebay should do, stated as the behavior people would see.
     validations:
       required: true
   - type: textarea

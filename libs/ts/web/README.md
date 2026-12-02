@@ -12,7 +12,3 @@ Run from the repository root:
 ```bash
 moon run libs/ts/web:format libs/ts/web:lint libs/ts/web:typecheck
 ```
-
-## Docs
-
-Start at the [docs overview](../../../docs/overview.md).

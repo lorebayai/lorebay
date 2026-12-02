@@ -18,7 +18,3 @@ disposable Postgres database; without it the script starts and removes a
 Postgres 18.7 container. Both SQLite and Postgres use the generated files.
 Run `moon run libs/rust/core-migration:entities-check` to check the table prefix, column
 types and generated diff.
-
-## Docs
-
-Start at the [library docs overview](../../../lib/docs/overview.md).
