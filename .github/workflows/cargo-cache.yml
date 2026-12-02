@@ -38,10 +38,10 @@ jobs:
       - name: Cache Entity Generator
         env:
           CI: ""
-        run: moon run lib/migration:entity-generator
+        run: moon run libs/rust/core-migration:entity-generator
       - name: Run Cargo Warmup
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run base:lint cli:lint lorebayd:lint lib/types:lint lib/core:lint lib/mcp:lint lib/migration:lint lorebayd/migration:lint base:build cli:build lorebayd:build lib/types:build lib/core:build lib/mcp:build lib/migration:build lorebayd/migration:build
+        run: moon run libs/rust/base:lint apps/cli:lint services/daemon:lint libs/rust/types:lint libs/rust/core:lint libs/rust/mcp:lint libs/rust/core-migration:lint libs/rust/daemon-migration:lint libs/rust/base:build apps/cli:build services/daemon:build libs/rust/types:build libs/rust/core:build libs/rust/mcp:build libs/rust/core-migration:build libs/rust/daemon-migration:build
       - name: Build Test Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run base:test cli:test lorebayd:test lib/types:test lib/core:test lib/mcp:test lib/migration:test lorebayd/migration:test cli:integration lorebayd:integration lib/core:integration -- --no-run
+        run: moon run libs/rust/base:test apps/cli:test services/daemon:test libs/rust/types:test libs/rust/core:test libs/rust/mcp:test libs/rust/core-migration:test libs/rust/daemon-migration:test apps/cli:integration services/daemon:integration libs/rust/core:integration -- --no-run

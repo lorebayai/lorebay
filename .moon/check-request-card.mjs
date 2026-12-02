@@ -11,7 +11,7 @@ import { typescriptConfig } from "../eslint.base.js";
 
 const require = createRequire(import.meta.url);
 const source = fileURLToPath(
-  new URL("../lib/mcp/src/request-card.html", import.meta.url),
+  new URL("../libs/rust/mcp/src/request-card.html", import.meta.url),
 );
 const checker = fileURLToPath(import.meta.url);
 const html = await readFile(source, "utf8");

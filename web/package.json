@@ -1,8 +1,0 @@
-{
-  "name": "@lorebay/web",
-  "private": true,
-  "type": "module",
-  "devDependencies": {
-    "typescript": "catalog:"
-  }
-}

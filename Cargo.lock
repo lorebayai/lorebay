@@ -1948,7 +1948,7 @@ dependencies = [
  "clap",
  "getrandom 0.4.3",
  "httpdate",
- "lorebay-lib-types",
+ "lorebay-types",
  "reqwest",
  "serde",
  "serde_json",
@@ -1962,16 +1962,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorebay-lib-core"
-version = "0.1.0"
+name = "lorebay-core"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "futures-util",
  "getrandom 0.4.3",
  "http",
- "lorebay-lib-core",
- "lorebay-lib-migration",
- "lorebay-lib-types",
+ "lorebay-core",
+ "lorebay-core-migration",
+ "lorebay-types",
  "sea-orm",
  "sea-orm-migration",
  "serde",
@@ -1985,23 +1985,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorebay-lib-mcp"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "lorebay-lib-core",
- "rmcp",
- "serde",
- "serde_json",
- "tracing",
- "typed-builder",
- "url",
-]
-
-[[package]]
-name = "lorebay-lib-migration"
-version = "0.1.0"
+name = "lorebay-core-migration"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "sea-orm-migration",
@@ -2009,18 +1994,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorebay-lib-types"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "serde",
- "sha2",
- "thiserror",
- "typed-builder",
-]
-
-[[package]]
-name = "lorebayd"
+name = "lorebay-daemon"
 version = "0.1.4"
 dependencies = [
  "anyhow",
@@ -2035,11 +2009,11 @@ dependencies = [
  "hyper-util",
  "jsonwebtoken",
  "lorebay-base",
- "lorebay-lib-core",
- "lorebay-lib-mcp",
- "lorebay-lib-migration",
- "lorebay-lib-types",
- "lorebayd-migration",
+ "lorebay-core",
+ "lorebay-core-migration",
+ "lorebay-daemon-migration",
+ "lorebay-mcp",
+ "lorebay-types",
  "reqwest",
  "rustix",
  "sea-orm",
@@ -2060,13 +2034,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorebayd-migration"
+name = "lorebay-daemon-migration"
 version = "0.1.4"
 dependencies = [
  "anyhow",
- "lorebay-lib-migration",
+ "lorebay-core-migration",
  "sea-orm-migration",
  "tokio",
+]
+
+[[package]]
+name = "lorebay-mcp"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "lorebay-core",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tracing",
+ "typed-builder",
+ "url",
+]
+
+[[package]]
+name = "lorebay-types"
+version = "0.1.4"
+dependencies = [
+ "base64 0.23.1",
+ "serde",
+ "sha2",
+ "thiserror",
+ "typed-builder",
 ]
 
 [[package]]

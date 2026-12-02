@@ -43,11 +43,11 @@ jobs:
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Install Build Tools
-        run: moon run lorebayd:release-setup
+        run: moon run services/daemon:release-setup
       - name: Build Release Executables
-        run: moon run lorebayd:release-build cli:release-build
+        run: moon run services/daemon:release-build apps/cli:release-build
       - name: Pack Release Archives
-        run: moon run lorebayd:release-package cli:release-package
+        run: moon run services/daemon:release-package apps/cli:release-package
       - name: Build Server Image
         run: moon run deploy:image-build
       - name: Smoke Server Image

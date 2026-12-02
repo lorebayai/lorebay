@@ -1,0 +1,39 @@
+language: 'rust'
+layer: 'library'
+
+fileGroups:
+  rust:
+    - '/libs/rust/core-migration/src/**/*'
+    - '/libs/rust/core-migration/Cargo.toml'
+
+tasks:
+  build:
+    args: ['--features', 'entity-generation']
+  lint:
+    command: 'cargo clippy --all-targets --locked --features entity-generation -- -D warnings'
+    options:
+      mergeArgs: 'replace'
+  test:
+    args: ['--features', 'entity-generation']
+  generate-entities:
+    command: 'bash libs/rust/daemon-migration/scripts/generate-entities.sh'
+    inputs:
+      - '@group(rust)'
+      - 'scripts/**/*'
+      - '/libs/rust/core-migration/scripts/entity-generation.sh'
+    options:
+      cache: false
+      runInCI: false
+      runFromWorkspaceRoot: true
+  entities-check:
+    command: 'bash libs/rust/daemon-migration/scripts/generate-entities.sh --check'
+    inputs:
+      - '/libs/rust/core-migration/**/*'
+      - '/libs/rust/daemon-migration/**/*'
+      - '/libs/rust/core/src/entity/**/*'
+      - '/services/daemon/src/entity/**/*'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+    options:
+      cache: false
+      runFromWorkspaceRoot: true

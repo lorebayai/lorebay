@@ -51,20 +51,22 @@ Run one locally with `moon run :<task>`, such as `moon run :lint`.
 
 ## Repository layout
 
-- `base/`: the Rust library for configuration, logging and clocks.
-- `cli/`: the Rust crate that builds the `lorebay` command-line client.
+- `apps/`: `cli/`, the Rust crate that builds the `lorebay` command-line
+  client.
 - `deploy/`: installation guides, shared nginx policy and certificate tools.
 - `docs/`: product and system design docs.
-- `lib/`: the library crates and design for features every product shares.
-- `lorebayd/`: the Rust crate that builds the `lorebayd` executable and
-  the home of its `migration/` crate.
+- `lib/`: the library's design docs and glossary.
+- `libs/`: the Rust crates in `rust/`, among them the library crates and the
+  migrations, and the TypeScript packages in `ts/`, among them the web pages
+  embedded by `lorebayd`.
 - `playbook/`: conventions for coding agents, imported from `AGENTS.md`
   files.
+- `services/`: `daemon/`, the Rust crate that builds the `lorebayd`
+  executable.
 - `skill/`: the agent skill Lorebay ships, which tells agents how to record
   their work in a space.
 - `tests/`: team journeys, deployment qualification and real-harness skill
   acceptance scenarios.
-- `web/`: the TypeScript web pages embedded by `lorebayd`.
 
 ## Docs
 
