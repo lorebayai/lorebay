@@ -15,7 +15,7 @@ from release_tools import install_tools
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGETS = tomllib.loads((ROOT / "deny.toml").read_text())["graph"]["targets"]
-EXECUTABLES = {"cli": "lorebay", "lorebayd": "lorebayd"}
+EXECUTABLES = {"apps/cli": "lorebay", "services/daemon": "lorebayd"}
 
 
 def run(*args, **kwargs):

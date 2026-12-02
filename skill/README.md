@@ -85,7 +85,7 @@ such as ``- Lorebay space: `SPACE-1` `` into the project's committed agent
 instructions files. The skill sends the person to `lorebay` commands, such as
 `lorebay space create` and `lorebay task delete`. Get the CLI and sign in with
 `lorebay login <url>`, as the [root README](../README.md#getting-started) shows;
-[cli/README.md](../cli/README.md) lists its commands.
+[apps/cli/README.md](../apps/cli/README.md) lists its commands.
 
 ## Configuration
 

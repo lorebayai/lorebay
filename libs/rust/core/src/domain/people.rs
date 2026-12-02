@@ -1,0 +1,315 @@
+use std::collections::HashMap;
+
+use lorebay_types::{decode_cursor, encode_cursor};
+use sea_orm::{ConnectionTrait, DbErr, IntoActiveModel, Set, SqlErr};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+
+use crate::entity::space_person;
+use crate::repository::{PersonRepository, TenantRepository};
+use crate::{Caller, CallerError, LibraryState, Write, WriteOperation};
+
+use super::pagination::{Page, PageOptions, PageSizeError};
+use super::tenants::TenantError;
+use super::time::now_millis;
+
+#[derive(Debug, Error)]
+#[non_exhaustive]
+pub enum PersonError {
+    #[error(transparent)]
+    Caller(#[from] CallerError),
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error("Person ID is already in use")]
+    IdTaken,
+    #[error(transparent)]
+    Internal(#[from] anyhow::Error),
+    #[error("Invalid cursor")]
+    InvalidCursor,
+    #[error("Username and name must be nonempty without leading or trailing whitespace")]
+    InvalidName,
+    #[error(transparent)]
+    InvalidPageSize(#[from] PageSizeError),
+    #[error("Person not found")]
+    NotFound,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
+    #[error("Username is already in use")]
+    UsernameTaken,
+}
+
+impl PersonError {
+    pub const fn code(&self) -> &'static str {
+        match self {
+            Self::Caller(error) => error.code(),
+            Self::Database(_) | Self::Internal(_) => "server.internal",
+            Self::IdTaken => "person.id_taken",
+            Self::InvalidName => "request.invalid_body",
+            Self::InvalidCursor | Self::InvalidPageSize(_) => "request.invalid_query",
+            Self::NotFound => "person.not_found",
+            Self::Tenant(error) => error.code(),
+            Self::UsernameTaken => "person.username_taken",
+        }
+    }
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Person {
+    pub id: String,
+    pub tenant_id: String,
+    pub username: String,
+    pub name: String,
+    pub created_at: i64,
+    pub removed_at: Option<i64>,
+}
+
+impl From<space_person::Model> for Person {
+    fn from(model: space_person::Model) -> Self {
+        Self {
+            id: model.id,
+            tenant_id: model.tenant_id,
+            username: model.username,
+            name: model.name,
+            created_at: model.created_at,
+            removed_at: model.removed_at,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct PersonDetails {
+    username: String,
+    name: String,
+}
+
+impl PersonDetails {
+    pub fn new(username: String, name: String) -> Result<Self, PersonError> {
+        if [&username, &name]
+            .into_iter()
+            .any(|value| value.is_empty() || value.trim() != value)
+        {
+            return Err(PersonError::InvalidName);
+        }
+        Ok(Self { username, name })
+    }
+}
+
+/// The product supplies a stable person ID; adding that same removed person restores only their record.
+pub async fn add_person(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    write.begin_operation(None)?;
+    TenantRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .by_id(tenant)
+        .await?
+        .ok_or(TenantError::NotFound)?;
+    write.check_tenant(tenant)?;
+    let repository = PersonRepository::builder()
+        .connection(write.transaction())
+        .build();
+    if let Some(existing) = repository.lock_by_id(tenant, id).await? {
+        if existing.username != input.username || existing.name != input.name {
+            return Err(PersonError::IdTaken);
+        }
+        if existing.removed_at.is_none() {
+            write.finish_without_record();
+            return Ok(existing.into());
+        }
+        let mut model = existing.into_active_model();
+        model.removed_at = Set(None);
+        let model = repository.update(model).await?;
+        write.record(WriteOperation::AddPerson, None);
+        return Ok(model.into());
+    }
+    if repository
+        .by_username(tenant, &input.username)
+        .await?
+        .is_some()
+    {
+        return Err(PersonError::UsernameTaken);
+    }
+    let model = space_person::Model {
+        id: id.to_owned(),
+        tenant_id: tenant.to_owned(),
+        username: input.username,
+        name: input.name,
+        created_at: now_millis()?,
+        removed_at: None,
+    };
+    if repository.insert(model.clone().into_active_model()).await? == 0 {
+        return Err(
+            if repository
+                .by_username(tenant, &model.username)
+                .await?
+                .is_some()
+            {
+                PersonError::UsernameTaken
+            } else {
+                PersonError::IdTaken
+            },
+        );
+    }
+    write.record(WriteOperation::AddPerson, None);
+    Ok(model.into())
+}
+
+/// Products authorize this feed operation and commit their own effects in the handed transaction.
+pub async fn rename_person(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+    input: PersonDetails,
+) -> Result<Person, PersonError> {
+    write.begin_operation(None)?;
+    write.check_tenant(tenant)?;
+    let repository = PersonRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let person = repository
+        .lock_by_id(tenant, id)
+        .await?
+        .ok_or(PersonError::NotFound)?;
+    if let Some(other) = repository.by_username(tenant, &input.username).await?
+        && other.id != id
+    {
+        return Err(PersonError::UsernameTaken);
+    }
+    let mut model = person.into_active_model();
+    model.username = Set(input.username);
+    model.name = Set(input.name);
+    let model = repository
+        .update(model)
+        .await
+        .map_err(|error| match error.sql_err() {
+            Some(SqlErr::UniqueConstraintViolation(_)) => PersonError::UsernameTaken,
+            _ => PersonError::Database(error),
+        })?;
+    write.record(WriteOperation::RenamePerson, None);
+    Ok(model.into())
+}
+
+/// Locks the person before any removal effects; the product removes its rows before committing.
+pub async fn remove_person(
+    write: &mut Write<'_>,
+    tenant: &str,
+    id: &str,
+) -> Result<Person, PersonError> {
+    write.begin_operation(None)?;
+    write.check_tenant(tenant)?;
+    let repository = PersonRepository::builder()
+        .connection(write.transaction())
+        .build();
+    let person = repository
+        .lock_by_id(tenant, id)
+        .await?
+        .ok_or(PersonError::NotFound)?;
+    if person.removed_at.is_some() {
+        write.finish_without_record();
+        return Ok(person.into());
+    }
+    let mut model = person.into_active_model();
+    model.removed_at = Set(Some(now_millis()?));
+    let model = repository.update(model).await?;
+    write.record(WriteOperation::RemovePerson, None);
+    Ok(model.into())
+}
+
+/// Includes removed people so a product can synchronize its source without losing identity.
+pub async fn people_in_tenant<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+) -> Result<Vec<Person>, DbErr> {
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .all(tenant)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+/// Includes removed people for historical attribution and the product's active-person check.
+pub async fn person_by_id<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    id: &str,
+) -> Result<Option<Person>, DbErr> {
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .by_id(tenant, id)
+        .await?
+        .map(Into::into))
+}
+
+/// Usernames compare exactly, including for removed people.
+pub async fn person_by_username<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    username: &str,
+) -> Result<Option<Person>, DbErr> {
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .by_username(tenant, username)
+        .await?
+        .map(Into::into))
+}
+
+pub async fn list_people(
+    state: &LibraryState,
+    caller: &Caller,
+    options: PageOptions,
+) -> Result<Page<Person>, PersonError> {
+    caller.person()?;
+    options.validate()?;
+    let version = format!("users-v1:{}", caller.tenant_id);
+    let after = options
+        .cursor
+        .as_ref()
+        .map(|cursor| {
+            decode_cursor(&version, caller.person_id(), cursor).ok_or(PersonError::InvalidCursor)
+        })
+        .transpose()?;
+    state
+        .run_read(async |handle| {
+            let mut rows = PersonRepository::builder()
+                .connection(handle.transaction())
+                .build()
+                .list_active(&caller.tenant_id, after.as_deref(), options.page_size + 1)
+                .await?;
+            let more = rows.len() as u64 > options.page_size;
+            rows.truncate(options.page_size as usize);
+            let next_cursor = rows
+                .last()
+                .filter(|_| more)
+                .map(|row| encode_cursor(&version, caller.person_id(), &row.username));
+            Ok(Page {
+                items: rows.into_iter().map(Into::into).collect(),
+                next_cursor,
+            })
+        })
+        .await
+}
+
+pub(super) async fn people_names<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    ids: &[String],
+) -> Result<HashMap<String, String>, DbErr> {
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .by_ids(tenant, ids)
+        .await?
+        .into_iter()
+        .map(|person| (person.id, person.name))
+        .collect())
+}

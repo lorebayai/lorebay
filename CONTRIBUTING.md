@@ -32,7 +32,7 @@ Install [rustup](https://rustup.rs), then install the Rust release that
 rustup toolchain install
 ```
 
-Install Python 3.11 or later for the library boundary check, entity generation
+Install Python 3.11 or later for the crate layer check, entity generation
 and deployment syntax checks. Deployment checks cover every `deploy/` subfolder
 and need OpenSSL and Docker;
 they run `nginx -t` in a pinned nginx image with a throwaway certificate.
@@ -79,7 +79,7 @@ docker stop lorebay-test-postgres
 ```
 
 `moon ci` runs the server functional scenarios on SQLite and Postgres through
-`lorebayd:integration` and `lorebayd:integration-postgres`. It regenerates both
+`services/daemon:integration` and `services/daemon:integration-postgres`. It regenerates both
 entity sets on Postgres and compares them with the
 committed files. It also checks the library's `space` / `space_` table prefix
 and permits only TEXT and 64-bit INTEGER application columns. Both backends

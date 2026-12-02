@@ -30,8 +30,8 @@ For a local native build, run these commands from the repository root:
 
 ```bash
 export RELEASE_TARGET="$(uname -m)-unknown-linux-musl"
-moon run lorebayd:release-build cli:release-build
-moon run lorebayd:release-package cli:release-package
+moon run services/daemon:release-build apps/cli:release-build
+moon run services/daemon:release-package apps/cli:release-package
 moon run deploy:image-build
 moon run tests/deploy:local-files
 ```

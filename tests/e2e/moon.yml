@@ -2,8 +2,8 @@ language: 'python'
 layer: 'automation'
 
 dependsOn:
-  - cli
-  - lorebayd
+  - apps/cli
+  - services/daemon
 
 tasks:
   check:
@@ -15,7 +15,7 @@ tasks:
       runFromWorkspaceRoot: true
   e2e:
     command: 'python3 -B tests/e2e/run.py'
-    deps: ['cli:build', 'lorebayd:build']
+    deps: ['apps/cli:build', 'services/daemon:build']
     options:
       cache: false
       runInCI: false

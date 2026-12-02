@@ -1,6 +1,5 @@
 packages:
-  - web
-  - lib/mcp
+  - libs/ts/*
 
 catalog:
   eslint: 10.15.0

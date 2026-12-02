@@ -1,0 +1,28 @@
+[package]
+name = "lorebay-core-migration"
+description = "Schema migrations for the library."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+entity-generation = ["postgres", "dep:anyhow", "dep:tokio"]
+postgres = ["sea-orm-migration/sqlx-postgres"]
+sqlite = ["sea-orm-migration/sqlx-sqlite"]
+
+[dependencies]
+anyhow = { workspace = true, optional = true }
+sea-orm-migration.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"], optional = true }
+
+[[bin]]
+name = "prepare-library-entity-database"
+path = "src/bin/prepare-library-entity-database.rs"
+required-features = ["entity-generation"]
+
+[lints]
+workspace = true

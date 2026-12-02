@@ -1,0 +1,21 @@
+# A crate's normal dependencies sit in lower layers only.
+[layers]
+lorebay-base = 1
+lorebay-types = 1
+lorebay-core = 3
+lorebay-core-migration = 3
+lorebay-mcp = 4
+lorebay-daemon-migration = 5
+lorebay-cli = 6
+lorebay-daemon = 6
+
+# The only same-layer dependencies allowed: crate = [the crates it may depend on].
+[same_layer]
+lorebay-core = ["lorebay-storage"]
+lorebay-http = ["lorebay-database"]
+lorebay-jobs = ["lorebay-database"]
+
+# Crates used only as dev-dependencies, and the highest layer their own dependencies may reach.
+[dev_only]
+crates = ["lorebay-testkit"]
+max_dependency_layer = 2

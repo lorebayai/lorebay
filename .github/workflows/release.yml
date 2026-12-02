@@ -26,14 +26,14 @@ jobs:
       - name: Check Release Version
         env:
           CI: ''
-        run: moon run lorebayd:release-version
+        run: moon run services/daemon:release-version
       - name: Install Rust Toolchain
         run: rustup toolchain install --no-self-update
       - name: Check Release Dependencies
         env:
           # moon refuses runInCI: false tasks while CI is set.
           CI: ''
-        run: moon run lorebayd:deny cli:deny
+        run: moon run services/daemon:deny apps/cli:deny
   build:
     needs: gate
     strategy:
@@ -61,15 +61,15 @@ jobs:
       - name: Install Build Tools
         env:
           CI: ''
-        run: moon run lorebayd:release-setup
+        run: moon run services/daemon:release-setup
       - name: Build Release Executables
         env:
           CI: ''
-        run: moon run lorebayd:release-build cli:release-build
+        run: moon run services/daemon:release-build apps/cli:release-build
       - name: Pack Release Archives
         env:
           CI: ''
-        run: moon run lorebayd:release-package cli:release-package
+        run: moon run services/daemon:release-package apps/cli:release-package
       - name: Build Server Image
         env:
           CI: ''
@@ -181,7 +181,7 @@ jobs:
       - name: Prepare Deployment Assets
         env:
           CI: ''
-        run: moon run lorebayd:release-assets
+        run: moon run services/daemon:release-assets
       - name: Upload Release Downloads
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -233,4 +233,4 @@ jobs:
         env:
           CI: ''
           GH_TOKEN: ${{ github.token }}
-        run: moon run lorebayd:release-publish
+        run: moon run services/daemon:release-publish

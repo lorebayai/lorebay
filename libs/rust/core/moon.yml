@@ -1,0 +1,22 @@
+language: 'rust'
+layer: 'library'
+
+fileGroups:
+  rust:
+    - '/libs/rust/types/src/**/*'
+
+tasks:
+  integration:
+    inputs:
+      - '/libs/rust/core-migration/**/*'
+    options:
+      cache: false
+  lint:
+    script: |
+      set -e
+      cargo clippy --all-targets --locked -- -D warnings
+      bash $workspaceRoot/.moon/check-layers.sh
+    inputs:
+      - '/.moon/check-layers.sh'
+      - '/.moon/layers.toml'
+      - '/**/Cargo.toml'
