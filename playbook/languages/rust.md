@@ -2,14 +2,18 @@
 
 ## Crates and dependencies
 
-- The root `Cargo.toml` lists every crate in its workspace `members`.
-  Crates live in top-level folders, in subfolders of `lib/`, or in a
-  subfolder of the product crate that owns them. See the
-  [repository layout](../../README.md#repository-layout).
-- The crate that builds the `lorebayd` executable is named `lorebayd`.
-  A crate in `lib/` is named `lorebay-lib-<subfolder>`. A product-owned
-  nested crate is named `<product>-<subfolder>`, such as
-  `lorebayd-migration`. Other top-level crates are named `lorebay-<folder>`.
+- Libraries live in `libs/rust/<name>/`, the server executable in
+  `services/<name>/` and command-line clients in `apps/<name>/`. The root
+  `Cargo.toml` workspace `members` lists `libs/rust/*` and each service and
+  app folder. See the [repository layout](../../README.md#repository-layout).
+- A crate is named `lorebay-<folder>`, such as `lorebay-core` for
+  `libs/rust/core/` and `lorebay-daemon` for `services/daemon/`. One crate
+  serves one kind of work; a crate's migrations live in their own crate,
+  `lorebay-<owner>-migration`, or in its `src/migration/`.
+- A crate's normal dependencies sit in lower layers only.
+  [.moon/layers.toml](../../.moon/layers.toml) gives every crate its layer
+  and the few same-layer dependencies allowed, and
+  `moon run libs/rust/core:lint` checks it. A new crate adds its line there.
 - A new crate gets a `moon.yml` and a `README.md` per
   [documentation.md](../core/documentation.md#readmes) in the change that
   creates it. It also gets an `AGENTS.md` importing this fragment, with
@@ -28,20 +32,19 @@
   An older pin may be used only when adaptation is impossible, with a
   one-line comment in the root `Cargo.toml` naming the cause.
 - Before adding or porting a dependency, its license must be on the allow
-  list in `deny.toml`, and `moon run lorebayd:deny cli:deny` must pass.
+  list in `deny.toml`, and `moon run services/daemon:deny apps/cli:deny` must
+  pass.
 - After changing workspace members or dependencies, its author must refresh
   `Cargo.lock` with `cargo update --workspace` before running locked checks.
   It adds missing entries without upgrading the ones already locked.
   `Cargo.lock` must be committed.
 - Crates must inherit package fields from `[workspace.package]` and lints
   with `[lints] workspace = true`; they must not define their own lint tables.
-  The library's crates set their own `version` and `publish`, as
-  [lib/AGENTS.md](../../lib/AGENTS.md) says.
 - `rust-toolchain.toml` pins one stable Rust release, and `rust-version` in
   `[workspace.package]` names the same release. A toolchain bump changes
-  both, and the minimum Rust release in [lib/README.md](../../lib/README.md),
-  with a breaking entry in [lib/CHANGELOG.md](../../lib/CHANGELOG.md), in one
-  pull request.
+  both, and the minimum Rust release in
+  [libs/rust/core/README.md](../../libs/rust/core/README.md), with a breaking
+  entry in [CHANGELOG.md](../../CHANGELOG.md), in one pull request.
 - A crate must not declare Cargo `[features]` unless a consumer must be able
   to omit a heavy optional dependency.
 - Rust projects must declare `language: rust` and their layer in `moon.yml`.

@@ -1,10 +1,7 @@
 {
   "number": 9,
   "name": "Keep subagent work on the parent task",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness with subagent support, acting for the owner",
     "subagent": "Harness-native child of the primary; no separate home or task"
@@ -19,11 +16,7 @@
         {
           "label": "subagent creates no second task",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -31,15 +24,8 @@
         {
           "label": "parent task completes",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state"]
           },
           "op": "equals",
           "value": "done"
@@ -49,45 +35,25 @@
     {
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}"],
+          "path": [0]
         },
         "save": {
-          "task": [
-            "key"
-          ],
-          "task_id": [
-            "task_id"
-          ]
+          "task": ["key"],
+          "task_id": ["task_id"]
         }
       },
       "expect": []
     },
     {
       "action": {
-        "cli": [
-          "task",
-          "show",
-          "{space}",
-          "{task}"
-        ]
+        "cli": ["task", "show", "{space}", "{task}"]
       },
       "expect": [
         {
           "label": "parent records delegated work",
           "query": {
-            "cli": [
-              "task",
-              "scratchpad",
-              "{space}",
-              "{task}"
-            ]
+            "cli": ["task", "scratchpad", "{space}", "{task}"]
           },
           "op": "at_least",
           "value": 3
@@ -95,15 +61,8 @@
         {
           "label": "combined result is present",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "result"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["result"]
           },
           "op": "nonempty",
           "value": true

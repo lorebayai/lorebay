@@ -10,7 +10,7 @@ updates:
       interval: weekly
     groups:
       cargo:
-        patterns: ['*']
+        patterns: ["*"]
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -19,7 +19,7 @@ updates:
       default-days: 1
     groups:
       npm:
-        patterns: ['*']
+        patterns: ["*"]
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:

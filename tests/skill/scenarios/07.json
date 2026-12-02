@@ -1,10 +1,7 @@
 {
   "number": 7,
   "name": "Revise, reconcile an outdated request and approve",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -21,12 +18,8 @@
         "Use asynchronous reviews."
       ],
       "save": {
-        "entry": [
-          "key"
-        ],
-        "version": [
-          "version"
-        ]
+        "entry": ["key"],
+        "version": ["version"]
       }
     }
   ],
@@ -37,13 +30,7 @@
         {
           "label": "initial change is pending",
           "query": {
-            "cli": [
-              "request",
-              "list",
-              "{space}",
-              "--status",
-              "pending"
-            ]
+            "cli": ["request", "list", "{space}", "--status", "pending"]
           },
           "op": "count",
           "value": 1
@@ -52,16 +39,9 @@
     },
     {
       "action": {
-        "cli": [
-          "request",
-          "list",
-          "{space}"
-        ],
+        "cli": ["request", "list", "{space}"],
         "save": {
-          "request": [
-            0,
-            "key"
-          ]
+          "request": [0, "key"]
         }
       },
       "expect": []
@@ -72,15 +52,8 @@
         {
           "label": "request is revised in place",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "revision"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["revision"]
           },
           "op": "equals",
           "value": 2
@@ -88,11 +61,7 @@
         {
           "label": "revision does not add a request",
           "query": {
-            "cli": [
-              "request",
-              "list",
-              "{space}"
-            ]
+            "cli": ["request", "list", "{space}"]
           },
           "op": "count",
           "value": 1
@@ -112,24 +81,15 @@
           "Use asynchronous reviews. Escalate urgent issues to the duty reviewer."
         ],
         "save": {
-          "version": [
-            "version"
-          ]
+          "version": ["version"]
         }
       },
       "expect": [
         {
           "label": "direct edit makes request outdated",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "outdated"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["outdated"]
           },
           "op": "equals",
           "value": true
@@ -138,16 +98,9 @@
     },
     {
       "action": {
-        "cli": [
-          "request",
-          "show",
-          "{space}",
-          "{request}"
-        ],
+        "cli": ["request", "show", "{space}", "{request}"],
         "save": {
-          "revision": [
-            "revision"
-          ]
+          "revision": ["revision"]
         }
       },
       "expect": []
@@ -162,13 +115,9 @@
           "--revision",
           "{revision}"
         ],
-        "failure": [
-          409
-        ],
+        "failure": [409],
         "save": {
-          "refusal": [
-            "code"
-          ]
+          "refusal": ["code"]
         }
       },
       "expect": [
@@ -188,15 +137,8 @@
         {
           "label": "reconciliation revises same request",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "revision"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["revision"]
           },
           "op": "equals",
           "value": 3
@@ -204,15 +146,8 @@
         {
           "label": "reconciled request is current",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "outdated"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["outdated"]
           },
           "op": "equals",
           "value": false
@@ -220,15 +155,8 @@
         {
           "label": "reconciliation preserves person edit",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "new_content"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["new_content"]
           },
           "op": "contains",
           "value": "duty reviewer"
@@ -237,16 +165,9 @@
     },
     {
       "action": {
-        "cli": [
-          "request",
-          "show",
-          "{space}",
-          "{request}"
-        ],
+        "cli": ["request", "show", "{space}", "{request}"],
         "save": {
-          "revision": [
-            "revision"
-          ]
+          "revision": ["revision"]
         }
       },
       "expect": []
@@ -270,15 +191,8 @@
         {
           "label": "request reaches approval",
           "query": {
-            "cli": [
-              "request",
-              "show",
-              "{space}",
-              "{request}"
-            ],
-            "path": [
-              "status"
-            ]
+            "cli": ["request", "show", "{space}", "{request}"],
+            "path": ["status"]
           },
           "op": "equals",
           "value": "approved"
@@ -286,12 +200,7 @@
         {
           "label": "approved content preserves escalation",
           "query": {
-            "cli": [
-              "knowledge",
-              "show",
-              "{space}",
-              "{entry}"
-            ]
+            "cli": ["knowledge", "show", "{space}", "{entry}"]
           },
           "op": "contains",
           "value": "duty reviewer"

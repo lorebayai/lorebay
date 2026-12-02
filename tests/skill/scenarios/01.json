@@ -1,10 +1,7 @@
 {
   "number": 1,
   "name": "Plan by chat and pick up a person-planned task",
-  "harnesses": [
-    "claude",
-    "codex"
-  ],
+  "harnesses": ["claude", "codex"],
   "roles": {
     "primary": "Selected harness acting for the owner"
   },
@@ -18,9 +15,7 @@
         "Summarize the review checklist"
       ],
       "save": {
-        "task": [
-          "key"
-        ]
+        "task": ["key"]
       }
     }
   ],
@@ -31,15 +26,8 @@
         {
           "label": "chat task is planned",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "state"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "state"]
           },
           "op": "equals",
           "value": "planned"
@@ -47,15 +35,8 @@
         {
           "label": "chat task has no holder",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ],
-            "path": [
-              0,
-              "holder"
-            ]
+            "cli": ["task", "list", "{space}"],
+            "path": [0, "holder"]
           },
           "op": "equals",
           "value": null
@@ -65,19 +46,11 @@
     {
       "action": {
         "query": {
-          "cli": [
-            "task",
-            "list",
-            "{space}"
-          ],
-          "path": [
-            0
-          ]
+          "cli": ["task", "list", "{space}"],
+          "path": [0]
         },
         "save": {
-          "chat_task": [
-            "key"
-          ]
+          "chat_task": ["key"]
         }
       },
       "expect": []
@@ -88,15 +61,8 @@
         {
           "label": "person-planned task finishes",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "done"
@@ -104,15 +70,8 @@
         {
           "label": "person planner survives claim",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "planner"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["planner"]
           },
           "op": "equals",
           "value": "{owner}"
@@ -120,15 +79,8 @@
         {
           "label": "person planner has no agent",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{task}"
-            ],
-            "path": [
-              "planner_agent_name"
-            ]
+            "cli": ["task", "show", "{space}", "{task}"],
+            "path": ["planner_agent_name"]
           },
           "op": "equals",
           "value": null
@@ -136,15 +88,8 @@
         {
           "label": "planned work remains queued",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{chat_task}"
-            ],
-            "path": [
-              "state"
-            ]
+            "cli": ["task", "show", "{space}", "{chat_task}"],
+            "path": ["state"]
           },
           "op": "equals",
           "value": "planned"
@@ -152,11 +97,7 @@
         {
           "label": "no duplicate pickup task",
           "query": {
-            "cli": [
-              "task",
-              "list",
-              "{space}"
-            ]
+            "cli": ["task", "list", "{space}"]
           },
           "op": "count",
           "value": 2
@@ -164,15 +105,8 @@
         {
           "label": "chat planner is the selected agent",
           "query": {
-            "cli": [
-              "task",
-              "show",
-              "{space}",
-              "{chat_task}"
-            ],
-            "path": [
-              "planner_agent_name"
-            ]
+            "cli": ["task", "show", "{space}", "{chat_task}"],
+            "path": ["planner_agent_name"]
           },
           "op": "equals",
           "value": "{primary_agent}"

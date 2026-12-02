@@ -28,7 +28,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     env:
       RELEASE_TARGET: ${{ matrix.target }}
-      CI: ''
+      CI: ""
     steps:
       - name: Checkout Repo
         uses: actions/checkout@v7.0.1

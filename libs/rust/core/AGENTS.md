@@ -1,16 +1,12 @@
 Follow these playbook fragments:
 
 - @../../../playbook/topics/seaorm.md
-- @../../../playbook/topics/testing.md
 
 ## Library conventions
 
 These rules cover the library's crates: `lorebay-types`, `lorebay-core`,
 `lorebay-core-migration` and `lorebay-mcp`.
 
-- A crate depends only on crates in lower layers, as
-  [layers.toml](../../../.moon/layers.toml) sets. `moon run libs/rust/core:lint`
-  checks it.
 - The library names nothing of one product, as
   [Library architecture](../../../lib/docs/architecture/library.md#14-rules-for-library-code)
   states.

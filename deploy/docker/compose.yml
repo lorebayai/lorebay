@@ -46,8 +46,8 @@ services:
       start_period: 10s
       retries: 6
     ports:
-      - '${HTTPS_PORT:-443}:443'
-    entrypoint: ['/bin/sh', '/etc/lorebay/start-nginx.sh']
+      - "${HTTPS_PORT:-443}:443"
+    entrypoint: ["/bin/sh", "/etc/lorebay/start-nginx.sh"]
     volumes:
       - type: bind
         source: ${CERTIFICATE_DIRECTORY:?Set CERTIFICATE_DIRECTORY}

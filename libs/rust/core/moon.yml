@@ -1,16 +1,16 @@
-language: 'rust'
-layer: 'library'
+language: "rust"
+layer: "library"
 
 fileGroups:
   rust:
-    - '/libs/rust/jobs/src/**/*'
-    - '/libs/rust/types/src/**/*'
+    - "/libs/rust/jobs/src/**/*"
+    - "/libs/rust/types/src/**/*"
 
 tasks:
   integration:
     inputs:
-      - '/libs/rust/core-migration/**/*'
-      - '/libs/rust/testkit/src/**/*'
+      - "/libs/rust/core-migration/**/*"
+      - "/libs/rust/testkit/src/**/*"
     options:
       cache: false
   lint:
@@ -19,6 +19,6 @@ tasks:
       cargo clippy --all-targets --locked -- -D warnings
       bash $workspaceRoot/.moon/check-layers.sh
     inputs:
-      - '/.moon/check-layers.sh'
-      - '/.moon/layers.toml'
-      - '/**/Cargo.toml'
+      - "/.moon/check-layers.sh"
+      - "/.moon/layers.toml"
+      - "/**/Cargo.toml"

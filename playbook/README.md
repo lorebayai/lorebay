@@ -15,8 +15,8 @@ Follow these playbook fragments:
 - @playbook/core/documentation.md
 ```
 
-From `lorebayd/AGENTS.md`, the same import is
-`@../playbook/core/documentation.md`. The full rules for `AGENTS.md` files
+From `services/daemon/AGENTS.md`, the same import is
+`@../../playbook/core/documentation.md`. The full rules for `AGENTS.md` files
 are in [documentation.md](core/documentation.md#agent-instructions).
 
 | Folder | Holds | Imported by |
@@ -29,18 +29,26 @@ Fragments:
 
 - [core/code-comments.md](core/code-comments.md): when code gets a comment,
   and how it reads.
-- [core/contribution.md](core/contribution.md): issues, worktrees, pull
-  requests, reviews, landing, cleanup and releases.
+- [core/contribution.md](core/contribution.md): worktrees, pull requests,
+  CI, reviews, landing, cleanup and releases.
 - [core/documentation.md](core/documentation.md): where docs live, READMEs,
   `AGENTS.md` files.
-- [languages/rust.md](languages/rust.md): Rust crates, dependencies, lints
-  and code rules.
+- [core/issues.md](core/issues.md): where an issue lives, its type, areas,
+  milestone and board Status.
+- [languages/rust.md](languages/rust.md): Rust crates, layers,
+  dependencies, lints and code rules.
 - [languages/typescript.md](languages/typescript.md): TypeScript packages,
-  the pnpm catalog, checks, and the statically exported Next.js pages.
+  the pnpm catalog, checks, the embedded pages and Next.js.
+- [topics/brand.md](topics/brand.md): applying the design tokens and fonts
+  in web host and UI library code.
 - [topics/design-docs.md](topics/design-docs.md): placing, shaping,
   writing and reviewing design docs, in `docs/` and `lib/docs/`.
 - [topics/github-actions.md](topics/github-actions.md): writing and pinning
   GitHub Actions workflows.
+- [topics/rust-http.md](topics/rust-http.md): serving the Web API from a
+  Rust service: layout, requests and responses, handlers and problems.
+- [topics/rust-services.md](topics/rust-services.md): a Rust service's
+  crate layout, layers, errors, configuration, startup and container image.
 - [topics/seaorm.md](topics/seaorm.md): storing data through SeaORM, on
   SQLite and, where it differs, on Postgres: migrations, generated entities,
   repositories, queries and transactions.
@@ -61,3 +69,5 @@ Fragments:
   and may. They hold no history.
 - Adding, renaming or deleting a fragment updates the list above and every
   `AGENTS.md` that imports it, in the same change.
+- Fragments are public text: they name no private repo and link only pages
+  anyone can open.

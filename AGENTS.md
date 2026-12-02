@@ -3,6 +3,7 @@ Follow these playbook fragments:
 - @playbook/core/code-comments.md
 - @playbook/core/contribution.md
 - @playbook/core/documentation.md
+- @playbook/core/issues.md
 
 Repository orientation:
 
