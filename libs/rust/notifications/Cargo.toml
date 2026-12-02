@@ -1,0 +1,22 @@
+[package]
+name = "lorebay-notifications"
+description = "Notifications, the Inbox and delivery."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+lorebay-core.workspace = true
+lorebay-jobs.workspace = true
+lorebay-types.workspace = true
+sea-orm-migration.workspace = true
+typed-builder.workspace = true
+
+[lints]
+workspace = true

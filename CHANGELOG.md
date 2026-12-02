@@ -42,6 +42,11 @@ that depends on the library crates, `lorebay-types`, `lorebay-core`,
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
+- `lorebay-types` adds `Parts`, a map holding one value per type, and the
+  `Unsupported` error. `lorebay-core` adds the `Entitlements` port with its
+  `Unlimited` default, the `ChangeConsumer` trait with `Event`, `Config`,
+  `jobs` and `migrations`. `lorebay-mcp` adds `McpState`, `state` and
+  `routes`, which serves nothing yet.
 - Tenant people have product-supplied records through `Person`, checked
   `PersonDetails` and handed `add_person`, `rename_person` and `remove_person`
   operations. Products add their own removal effects in the handed transaction.

@@ -1,0 +1,20 @@
+[package]
+name = "lorebay-storage"
+description = "Blob stores and the key provider."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+futures-util.workspace = true
+lorebay-jobs.workspace = true
+lorebay-types.workspace = true
+sea-orm-migration.workspace = true
+typed-builder.workspace = true
+
+[lints]
+workspace = true

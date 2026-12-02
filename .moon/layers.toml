@@ -1,11 +1,25 @@
 # A crate's normal dependencies sit in lower layers only.
 [layers]
 lorebay-base = 1
+lorebay-config = 1
+lorebay-problem = 1
+lorebay-telemetry = 1
 lorebay-types = 1
+lorebay-database = 2
+lorebay-http = 2
+lorebay-jobs = 2
 lorebay-core = 3
 lorebay-core-migration = 3
+lorebay-storage = 3
+lorebay-audit = 4
+lorebay-auth = 4
+lorebay-live = 4
 lorebay-mcp = 4
+lorebay-notifications = 4
+lorebay-renderer = 4
+lorebay-web-api = 4
 lorebay-daemon-migration = 5
+lorebay-server = 5
 lorebay-cli = 6
 lorebay-daemon = 6
 

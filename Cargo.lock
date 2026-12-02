@@ -1925,6 +1925,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "lorebay-audit"
+version = "0.1.4"
+dependencies = [
+ "lorebay-core",
+ "sea-orm-migration",
+]
+
+[[package]]
+name = "lorebay-auth"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "lorebay-jobs",
+ "lorebay-types",
+ "sea-orm-migration",
+ "typed-builder",
+]
+
+[[package]]
 name = "lorebay-base"
 version = "0.1.4"
 dependencies = [
@@ -1962,6 +1983,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "lorebay-config"
+version = "0.1.4"
+
+[[package]]
 name = "lorebay-core"
 version = "0.1.4"
 dependencies = [
@@ -1971,12 +1996,13 @@ dependencies = [
  "http",
  "lorebay-core",
  "lorebay-core-migration",
+ "lorebay-jobs",
+ "lorebay-testkit",
  "lorebay-types",
  "sea-orm",
  "sea-orm-migration",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -2013,6 +2039,7 @@ dependencies = [
  "lorebay-core-migration",
  "lorebay-daemon-migration",
  "lorebay-mcp",
+ "lorebay-testkit",
  "lorebay-types",
  "reqwest",
  "rustix",
@@ -2044,18 +2071,126 @@ dependencies = [
 ]
 
 [[package]]
+name = "lorebay-database"
+version = "0.1.4"
+
+[[package]]
+name = "lorebay-http"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "lorebay-types",
+ "sea-orm",
+ "sea-orm-migration",
+ "typed-builder",
+]
+
+[[package]]
+name = "lorebay-jobs"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "lorebay-types",
+ "sea-orm",
+ "sea-orm-migration",
+ "typed-builder",
+]
+
+[[package]]
+name = "lorebay-live"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "lorebay-core",
+ "lorebay-types",
+ "sea-orm-migration",
+ "typed-builder",
+]
+
+[[package]]
 name = "lorebay-mcp"
 version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
  "lorebay-core",
+ "lorebay-types",
  "rmcp",
  "serde",
  "serde_json",
  "tracing",
  "typed-builder",
  "url",
+]
+
+[[package]]
+name = "lorebay-notifications"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "lorebay-core",
+ "lorebay-jobs",
+ "lorebay-types",
+ "sea-orm-migration",
+ "typed-builder",
+]
+
+[[package]]
+name = "lorebay-problem"
+version = "0.1.4"
+
+[[package]]
+name = "lorebay-renderer"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures-util",
+ "lorebay-types",
+ "typed-builder",
+]
+
+[[package]]
+name = "lorebay-server"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "sea-orm",
+ "sea-orm-migration",
+ "typed-builder",
+]
+
+[[package]]
+name = "lorebay-storage"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "futures-util",
+ "lorebay-jobs",
+ "lorebay-types",
+ "sea-orm-migration",
+ "typed-builder",
+]
+
+[[package]]
+name = "lorebay-telemetry"
+version = "0.1.4"
+
+[[package]]
+name = "lorebay-testkit"
+version = "0.1.4"
+dependencies = [
+ "anyhow",
+ "sea-orm",
+ "tempfile",
+ "uuid",
 ]
 
 [[package]]
@@ -2067,6 +2202,14 @@ dependencies = [
  "sha2",
  "thiserror",
  "typed-builder",
+]
+
+[[package]]
+name = "lorebay-web-api"
+version = "0.1.4"
+dependencies = [
+ "axum",
+ "lorebay-types",
 ]
 
 [[package]]

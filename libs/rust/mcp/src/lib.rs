@@ -30,6 +30,9 @@ use arguments::Arguments;
 use catalog::catalog;
 use error::ToolError;
 
+pub use routes::*;
+pub use state::*;
+
 pub fn router(state: LibraryState) -> Result<Router> {
     let display_name = state.settings().server_name.clone();
     router_with_display_name(state, &display_name)
@@ -252,6 +255,8 @@ mod arguments;
 mod catalog;
 mod error;
 mod request_card;
+mod routes;
+mod state;
 mod tools;
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]

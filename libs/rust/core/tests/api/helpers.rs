@@ -22,14 +22,14 @@ use lorebay_core::{
     remove_abandoned_agent_files,
 };
 use lorebay_core_migration::Migrator;
+use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
-    IsolationLevel, SqliteTransactionMode, Statement, TransactionOptions, TransactionTrait,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
+    IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::MigratorTrait;
-use tempfile::tempdir;
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
@@ -39,9 +39,6 @@ use uuid::Uuid;
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 pub const SPACE: &str = "SPACE-1";
 pub const POSTGRES_CONNECTIONS: usize = 6;
-
-const CONNECTION: &str = "postgres://lorebay_test:lorebay_test@127.0.0.1:55432";
-const START_POSTGRES: &str = "docker run --rm -d --name lorebay-test-postgres --tmpfs /var/lib/postgresql -e POSTGRES_USER=lorebay_test -e POSTGRES_PASSWORD=lorebay_test -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc -c fsync=off -c synchronous_commit=off -c full_page_writes=off";
 
 pub struct Fixture {
     pub database: DatabaseConnection,
@@ -128,19 +125,14 @@ static DATABASE_SLOTS: Semaphore = Semaphore::const_new(4);
 
 pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
     let _database_slot = DATABASE_SLOTS.acquire().await.unwrap();
-    let admin = connect("postgres", 1).await.unwrap_or_else(|error| {
-        panic!(
-            "Postgres is required at 127.0.0.1:55432. Start it with: {START_POSTGRES}\n{error:#}"
+    let test_database = postgres().await.unwrap_or_else(|error| panic!("{error:#}"));
+    let test = AssertUnwindSafe(async {
+        let database = connect(
+            &test_database.url(),
+            POSTGRES_CONNECTIONS.try_into().unwrap(),
         )
-    });
-    let name = format!("lorebay_test_{}", Uuid::now_v7().simple());
-    database_command(&admin, format!("CREATE DATABASE {name}"))
         .await
         .unwrap();
-    let test = AssertUnwindSafe(async {
-        let database = connect(&name, POSTGRES_CONNECTIONS.try_into().unwrap())
-            .await
-            .unwrap();
         let result = AssertUnwindSafe(async {
             Migrator::up(&database, None).await.unwrap();
             let fixture = fixture(database.clone());
@@ -158,22 +150,19 @@ pub async fn with_postgres(run: impl AsyncFnOnce(&Fixture)) {
     .catch_unwind()
     .await;
 
-    let dropped = database_command(&admin, format!("DROP DATABASE {name} WITH (FORCE)")).await;
-    let closed = admin.close().await;
+    let removed = test_database.remove().await;
     if let Err(cause) = test {
-        if let Err(error) = dropped {
-            eprintln!("could not drop test database {name}: {error}");
+        if let Err(error) = removed {
+            eprintln!("{error:#}");
         }
         resume_unwind(cause);
     }
-    dropped.unwrap();
-    closed.unwrap();
+    removed.unwrap();
 }
 
 pub async fn with_sqlite(run: impl AsyncFnOnce(&Fixture, &Fixture)) {
-    let directory = tempdir().unwrap();
-    let path = directory.path().join("library.sqlite");
-    let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", path.display()));
+    let file = sqlite().unwrap();
+    let mut options = ConnectOptions::new(format!("sqlite://{}?mode=rwc", file.path().display()));
     options
         .max_connections(1)
         .map_sqlx_sqlite_opts(|options| options.foreign_keys(true).busy_timeout(TIMEOUT));
@@ -784,23 +773,12 @@ pub async fn backend_pid(transaction: &DatabaseTransaction) -> i32 {
         .unwrap()
 }
 
-async fn connect(database: &str, connections: u32) -> Result<DatabaseConnection> {
-    let mut options = ConnectOptions::new(format!("{CONNECTION}/{database}"));
+async fn connect(url: &str, connections: u32) -> Result<DatabaseConnection> {
+    let mut options = ConnectOptions::new(url);
     options
         .max_connections(connections)
         .connect_timeout(Duration::from_secs(3));
     Ok(Database::connect(options).await?)
-}
-
-#[expect(
-    clippy::disallowed_methods,
-    reason = "sea-query has no database lifecycle statements"
-)]
-async fn database_command(connection: &DatabaseConnection, sql: String) -> Result<()> {
-    connection
-        .execute_raw(Statement::from_string(DbBackend::Postgres, sql))
-        .await?;
-    Ok(())
 }
 
 fn fixture(database: DatabaseConnection) -> Fixture {

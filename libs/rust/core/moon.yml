@@ -3,12 +3,14 @@ layer: 'library'
 
 fileGroups:
   rust:
+    - '/libs/rust/jobs/src/**/*'
     - '/libs/rust/types/src/**/*'
 
 tasks:
   integration:
     inputs:
       - '/libs/rust/core-migration/**/*'
+      - '/libs/rust/testkit/src/**/*'
     options:
       cache: false
   lint:

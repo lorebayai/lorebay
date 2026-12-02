@@ -50,6 +50,7 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+lorebay-testkit.workspace = true
 tokio = { workspace = true, features = ["process"] }
 
 [[test]]
