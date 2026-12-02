@@ -34,7 +34,7 @@ Issues follow [issues.md](issues.md).
 
 - Title: `<type>(<scope>): <outcome>`, where `<type>` is a Conventional
   Commits type and the optional `<scope>` names the project or topic:
-  `docs(contracts): define file uploads`.
+  `docs(playbook): state the review rules`.
 - The title carries no issue number; the squash merge appends the PR number.
 - The body fills in the sections of the pull request template, and opens
   with one intent line per linked issue:

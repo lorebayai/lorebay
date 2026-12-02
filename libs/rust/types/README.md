@@ -20,7 +20,3 @@ cargo doc -p lorebay-types --no-deps --open
 
 Keep secrets in `Secret<T>` and reveal them only where their value is needed.
 Serialization preserves the value; never serialize a secret into a log.
-
-## Docs
-
-Start at the [library overview](../../../lib/docs/overview.md).

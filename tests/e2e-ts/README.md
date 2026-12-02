@@ -12,7 +12,3 @@ Run from the repository root:
 ```bash
 moon run tests/e2e-ts:format tests/e2e-ts:lint tests/e2e-ts:typecheck
 ```
-
-## Docs
-
-Start at the [docs overview](../../docs/overview.md).

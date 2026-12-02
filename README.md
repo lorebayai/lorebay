@@ -17,8 +17,7 @@ x86_64 Debian 12 and Ubuntu 26.04; Linux musl archives are also available for
 manual use on x86_64 and aarch64. Supply the users file, domain, certificate,
 key and a private local data path. The installer checks the selected archive
 against the release's `SHA256SUMS`.
-Back up the data directory only while stopped
-([Storage](docs/architecture/storage.md#3-layers)).
+Back up the data directory only while `lorebayd` is stopped.
 
 On each person's machine, get `lorebay` from the same release on Linux, using
 `lorebay-$(uname -m)-unknown-linux-musl.tar.gz`, check it against `SHA256SUMS`,
@@ -41,21 +40,20 @@ Install the skill and connect each person's agent as
 To change Lorebay, set up the tools as
 [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools) describes.
 
-Every pull request must pass these checks, each a moon run of the tasks it names:
+Every pull request must pass these jobs, each running `moon ci` on the tasks shown:
 
-- `format`, `lint`, `typecheck`: formatting, linters and repo checks, TypeScript types.
-- `build`, `unit`: every project builds and its unit tests pass.
-- `integration`, `integration-postgres`: the scenario suites on SQLite and on Postgres 18.
+- `format` `:format`; `typecheck` `:typecheck`; `build` `:build`, plus the action lockfile check; `unit` `:test`.
+- `lint` `:lint :card :check :entities-check :plugin`: linters and repo checks.
+- `integration` `:integration` and `integration-postgres` `:integration-postgres`: the scenario suites on SQLite and on Postgres 18.
 
-Run one locally with `moon run :<task>`, such as `moon run :lint`.
+Run a job locally as CI does with `moon ci <tasks> --downstream none`, such as `moon ci :test --downstream none`.
 
 ## Repository layout
 
 - `apps/`: `cli/`, the Rust crate that builds the `lorebay` command-line
-  client.
+  client, and `app/`, the web host package of the self-hosted server.
 - `deploy/`: installation guides, shared nginx policy and certificate tools.
-- `docs/`: product and system design docs.
-- `lib/`: the library's design docs and glossary.
+- `docs/`: the user manuals, listed in its README.
 - `libs/`: the Rust crates in `rust/`, among them the library crates and the
   migrations, and the TypeScript packages in `ts/`, among them the web pages
   embedded by `lorebayd`.
@@ -70,7 +68,7 @@ Run one locally with `moon run :<task>`, such as `moon run :lint`.
 
 ## Docs
 
-Start at the [docs overview](docs/overview.md).
+Start at the [manual index](docs/README.md).
 
 ## License
 

@@ -9,32 +9,22 @@ change in the repo.
 | --- | --- | --- |
 | `README.md` | The repo root and every project folder | Orientation: what it is, how to use it |
 | `AGENTS.md`, with a `CLAUDE.md` symlink | The repo root and folders with their own agent rules | Rules for agents working in that folder |
-| Design docs | `docs/` for Lorebay and `lib/docs/` for the library, by topic | The current product and system design |
-| Glossary | `CONTEXT.md` at the repo root for Lorebay, `lib/CONTEXT.md` for the library | Canonical domain terms |
+| Manuals | `docs/`, indexed by its `README.md` | How people install, run, administer, use and extend Lorebay |
 | `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | The repo root | How outside contributors propose changes, report vulnerabilities and behave |
 | Issue forms and the pull request template | `.github/` | What a new issue or pull request asks for |
 | Playbook fragments | `playbook/` | Conventions shared by several folders |
 | Drafts, plans, reviews | `docs/superpowers/` and `.superpowers/` (gitignored) | Local working files |
 
 A **project folder** has its own manifest (`Cargo.toml` or `package.json`).
-It can be a top-level folder, a crate under `lib/`, a product-owned nested
-crate such as `lorebayd/migration/`, or a test suite under `tests/`.
+It can be a crate or package under `libs/`, a service under `services/`, an
+app under `apps/`, or a test suite under `tests/`.
 
 - Each fact has one home. Link to it instead of copying it.
-- Write in American English, using the terms of the folder's glossary
-  exactly.
+- Write in American English, using the product's terms exactly.
 - Committed docs describe the current state. History lives in git and pull
   requests.
 - A change that makes a doc wrong fixes that doc in the same pull request.
 - Never commit, or link to, files in `docs/superpowers/` or `.superpowers/`.
-- Design docs follow [design-docs.md](../topics/design-docs.md) and the
-  `AGENTS.md` of their docs folder.
-
-### The library's folder
-
-`lib/` holds the library that Lorebay builds on, with its crates, its
-design docs and its glossary. It is a second home for design docs, under
-the same rules. Its own rules are in [lib/AGENTS.md](../../lib/AGENTS.md).
 
 ## READMEs
 
@@ -51,7 +41,7 @@ A project README has these sections, in this order, and no others:
 | `## Usage` | The commands to build, test and run it | Yes |
 | `## Configuration` | A table of env vars and config keys | When it reads config |
 | `## Invariants` | Rules contributors must follow that types, tests and lint don't enforce | When there are any |
-| `## Docs` | One link to its design home, or to the doc that covers it | When there is one |
+| `## Docs` | One link to the manual or playbook fragment that covers it | When there is one |
 
 The root README has `# <name>` and one paragraph, `## Getting started`,
 `## Repository layout` (one line per top-level folder), `## Docs` and
@@ -66,8 +56,7 @@ that apply.
 | --- | --- |
 | Change history: "now supports", "previously", "no longer", dates, versions | Git log, the PR description, `CHANGELOG.md` for released artifacts |
 | Issue keys and PR numbers | The PR or issue |
-| Design rationale, trade-offs, findings, benchmarks | A design doc |
-| Links to individual design docs | One link to the design home's `overview.md` |
+| Design rationale, trade-offs, findings, benchmarks | The issue or the pull request |
 | Why a particular line of code exists | A code comment |
 | Full API reference | Generated docs: rustdoc, typedoc |
 | Debugging notes and troubleshooting history | Nowhere |

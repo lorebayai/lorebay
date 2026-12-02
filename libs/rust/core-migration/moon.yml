@@ -1,3 +1,4 @@
+# TODO(#341): move these migrations into the crates that own their tables, then delete this package.
 language: "rust"
 layer: "library"
 

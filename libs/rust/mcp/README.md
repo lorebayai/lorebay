@@ -14,7 +14,3 @@ its own product display name.
 Run `moon run libs/rust/mcp:format libs/rust/mcp:lint libs/rust/mcp:build` from
 the workspace root. [`@lorebay/mcp`](../../ts/mcp/README.md) checks the
 request card's HTML.
-
-## Docs
-
-Start at the [library docs overview](../../../lib/docs/overview.md).

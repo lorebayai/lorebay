@@ -1,17 +1,8 @@
-Follow these playbook fragments:
-
-- @../playbook/topics/design-docs.md
-
 ## Docs conventions
 
-- `docs/` holds Lorebay's design. The design of the library Lorebay builds
-  on is in `lib/docs/`; Lorebay's docs link to it and repeat none of it.
-- The glossary is [CONTEXT.md](../CONTEXT.md).
-- Each topic folder's `AGENTS.md` adds the rules for that folder.
-- A doc stays at one of these levels:
-
-  | Level | Covers | Leaves out |
-  | --- | --- | --- |
-  | System | Goals, boundaries, components, technology choices | Wire formats, table layouts |
-  | Contract | Behavior observable from outside `lorebayd`: the web pages, the Web API, MCP tools, the `lorebay` CLI | Internal structure |
-  | Implementation | Tables, modules and the rules they keep | Behavior a contract owns |
+- `docs/` holds manuals only: pages for people who install, run, administer,
+  use or extend Lorebay. Design notes, plans and glossaries have no home here.
+- [README.md](README.md) is the manual index: one line per manual, linked
+  once the manual is written.
+- A manual describes what a reader can do and observe today, in the product's
+  words, and links rather than repeats another manual.

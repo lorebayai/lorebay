@@ -3,10 +3,8 @@
 How a Rust crate stores data through SeaORM: dependencies, migrations,
 generated entities, repositories, schema, queries and transactions. SQLite
 is the backend the rules are written for; a rule that differs on Postgres,
-the library's other backend
-([Library architecture](../../lib/docs/architecture/library.md#41-database-backends-and-dependencies)),
-says so. Imported
-by the `AGENTS.md` of every Rust project that uses SeaORM.
+the library's other backend, says so. Imported by the `AGENTS.md` of every
+Rust project that uses SeaORM.
 
 ## Dependencies
 
@@ -16,9 +14,8 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
   consumer enables `sqlx-postgres`. The library's core and migration
   crates each expose `sqlite` and `postgres` features for their SeaORM
   dependency. MCP forwards those features to core.
-- The tables hold only INTEGER and TEXT
-  ([Data model](../../lib/docs/architecture/data-model.md#3-conventions)), so no
-  `with-*` feature is needed until a column needs one.
+- The tables hold only INTEGER and TEXT columns, so no `with-*` feature is
+  needed until a column needs one.
 - `sea-orm-cli` runs at the version of the workspace's `sea-orm`.
 
 ## Layout
@@ -35,11 +32,7 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
 
 ## Migrations
 
-- The data model docs are the schema's home: the
-  [library's](../../lib/docs/architecture/data-model.md) for its migrations
-  and [Lorebay's](../../docs/architecture/data-model.md) for `lorebayd`'s.
-  The schema each group of migrations builds must match its doc's SQLite
-  DDL, and a schema change updates that doc in the same pull request.
+- The migrations are the schema's only definition; no doc repeats their DDL.
 - Migrations use SeaORM's schema builder: `DeriveIden` enums for table and
   column names, the `schema` helpers and `SchemaManager`. Partial indexes
   use the index builder's `and_where`, and CHECK constraints the table
@@ -49,9 +42,7 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
   Postgres and remain INTEGER on SQLite.
 - The application must generate every primary key before the insert.
   Migrations must declare TEXT NOT NULL primary keys with no auto-increment
-  or database default, as
-  [Data model](../../lib/docs/architecture/data-model.md#3-conventions)
-  requires.
+  or database default.
 - Until the team's first fixed deployment, migrations may be edited in
   place and no upgrade path is written. Changes that leave older databases
   or data directories unusable must say so in the affected artifact's
@@ -145,7 +136,7 @@ Queries use the first of these that can express them:
 ## Transactions
 
 - Keep file storage calls and outbound HTTP requests outside write
-  transactions. See the [operation order](../../lib/docs/architecture/library.md#71-run-one-write).
+  transactions, so a slow or failing call never holds the write lock.
 - On SQLite, a transaction that writes must begin with
   `begin_with_options` and `SqliteTransactionMode::Immediate`, taking the
   write lock before its first read. A deferred transaction that reads and
@@ -163,7 +154,5 @@ Queries use the first of these that can express them:
 - Server integration scenarios must run on both SQLite and Postgres, with a
   fresh database per scenario ([testing.md](testing.md#black-box)). The start
   helper must apply migrations through server startup, as production does.
-- The library's scenarios run on Postgres: each creates its own database
-  and applies the library's `Migrator`, as
-  [Library architecture](../../lib/docs/architecture/library.md#15-tests-on-postgres)
-  describes.
+- The library's scenarios run on both SQLite and Postgres: each creates its
+  own database and applies the library's `Migrator`.

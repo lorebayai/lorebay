@@ -78,7 +78,3 @@ cargo run -p lorebay-cli -- --help
 | `HOME` | Operating environment | Home directory when `LOREBAY_HOME` is unset |
 | `SSL_CERT_FILE` | System trust store | PEM certificate authorities; replaces system trust |
 | `BROWSER` | System browser | Browser opener preference on Linux |
-
-## Docs
-
-Start at the [docs overview](../../docs/overview.md).

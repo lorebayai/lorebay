@@ -29,8 +29,8 @@ lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>"
 ```
 
 Use `sqlite` for SQLite. Build with Rust 1.100 or later, the release this
-repository pins. Use the releases of the public dependencies that the
-library architecture names.
+repository pins. Use the releases of the public dependencies that the root
+[Cargo.toml](../../../Cargo.toml) pins under `[workspace.dependencies]`.
 
 Implement the four interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these
@@ -48,7 +48,3 @@ Postgres on `127.0.0.1:55432`; without it the tests fail and print the
 command that starts it.
 Run `moon run libs/rust/core-migration:generate-entities` to regenerate the
 core entities from a disposable database.
-
-## Docs
-
-Start at the [library docs overview](../../../lib/docs/overview.md).

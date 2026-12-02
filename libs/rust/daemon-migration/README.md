@@ -15,7 +15,3 @@ Postgres 18.7 container. SQLite uses the same generated files.
 Run `moon run libs/rust/daemon-migration:entities-check` to check column types and the
 generated diff. Run `moon run services/daemon:integration` for the server's startup
 scenarios on SQLite.
-
-## Docs
-
-Start at the [docs overview](../../../docs/overview.md).

@@ -25,8 +25,8 @@ it, and would not "fix" it wrongly, delete it.
 
 ## Form
 
-- One line by default, two at most. Rationale that needs more belongs in a
-  design doc; link to it.
+- One line by default, two at most. Rationale that needs more belongs in the
+  pull request.
 - Lead with the reason, in plain present tense. Cut filler such as "Note
   that", "This function", "We" and "In order to".
 - Put the comment on the line above the code it explains.
@@ -55,7 +55,7 @@ units, allowed values, error cases, side effects. One line by default.
 | Step labels such as `// Arrange`, `// Act`, `// Step 1` | Blank lines between the steps |
 | What changed: "now", "previously", "updated to", "fixed" | The commit message and the pull request |
 | Notes to the reviewer or the user | The pull request |
-| Design and trade-offs | A design doc |
+| Design and trade-offs | The issue or the pull request |
 | Code that is no longer used | Git history: delete the code |
 | Planned work | A GitHub issue, with a `TODO(#<number>):` comment pointing to it |
 | Section banners and dividers | A separate module or file |

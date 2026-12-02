@@ -35,7 +35,3 @@ from the repository root with Docker, OpenSSL and Python 3.11 or later:
 ```bash
 moon run deploy:check
 ```
-
-## Docs
-
-Start at the [docs overview](../docs/overview.md).

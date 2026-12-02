@@ -94,7 +94,3 @@ All supplied paths are absolute. Every bind refuses a missing source.
 The shipped config raises the four application budgets for shared proxy traffic; nginx
 owns per-caller policy. Match its `/files/` upload limit when changing
 `upload_size_limit_bytes` ([all keys](../../services/daemon/README.md#configuration)); run `moon run deploy:check`.
-
-## Docs
-
-Start at the [docs overview](../../docs/overview.md).

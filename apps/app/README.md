@@ -10,7 +10,3 @@ Run from the repository root:
 ```bash
 moon run apps/app:format apps/app:lint apps/app:typecheck
 ```
-
-## Docs
-
-Start at the [docs overview](../../docs/overview.md).

@@ -94,7 +94,3 @@ instructions files. The skill sends the person to `lorebay` commands, such as
 | `NODE_EXTRA_CA_CERTS` | Claude Code, on every run or in `env` of `~/.claude/settings.json` | Absolute path of `ca.crt` |
 | `CODEX_CA_CERTIFICATE` | Codex, on every run | Absolute path of `ca.crt` |
 | `SSL_CERT_FILE` | Both harnesses, for uploads from the agent's shell, and the `lorebay` CLI | Absolute path of `bundle.pem` |
-
-## Docs
-
-See Lorebay's [Agent skill](../docs/contracts/agent-skill.md) contract.

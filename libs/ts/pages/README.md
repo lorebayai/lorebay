@@ -15,7 +15,3 @@ moon run services/daemon:build
 `libs/ts/pages:build` compiles the page script with TypeScript and copies its HTML
 into `libs/ts/pages/out/`. The output is ignored by git. The server build and test
 tasks build these files first.
-
-## Docs
-
-Start at the [docs overview](../../../docs/overview.md).

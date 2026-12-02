@@ -88,7 +88,3 @@ unchanged. Its keys, `signing.key` for tokens and `file-url-signing.key` for
 file URLs, use mode `0600`. Losing them ends every sign-in, agent sign-in and
 file URL; anyone who reads them can forge those. Back up the data directory only
 while stopped.
-
-## Docs
-
-Start at the [docs overview](../../docs/overview.md).
