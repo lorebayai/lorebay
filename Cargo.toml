@@ -21,12 +21,27 @@ httpdate = "1.0.3"
 hyper = { version = "1.12.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["service", "tokio"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
+lorebay-audit = { path = "libs/rust/audit" }
+lorebay-auth = { path = "libs/rust/auth" }
 lorebay-base = { path = "libs/rust/base" }
+lorebay-config = { path = "libs/rust/config" }
 lorebay-core = { path = "libs/rust/core" }
 lorebay-core-migration = { path = "libs/rust/core-migration" }
 lorebay-daemon-migration = { path = "libs/rust/daemon-migration" }
+lorebay-database = { path = "libs/rust/database" }
+lorebay-http = { path = "libs/rust/http" }
+lorebay-jobs = { path = "libs/rust/jobs" }
+lorebay-live = { path = "libs/rust/live" }
 lorebay-mcp = { path = "libs/rust/mcp" }
+lorebay-notifications = { path = "libs/rust/notifications" }
+lorebay-problem = { path = "libs/rust/problem" }
+lorebay-renderer = { path = "libs/rust/renderer" }
+lorebay-server = { path = "libs/rust/server" }
+lorebay-storage = { path = "libs/rust/storage" }
+lorebay-telemetry = { path = "libs/rust/telemetry" }
+lorebay-testkit = { path = "libs/rust/testkit" }
 lorebay-types = { path = "libs/rust/types" }
+lorebay-web-api = { path = "libs/rust/web-api" }
 mise-dotenv = "2026.11.0"
 opentelemetry = "0.33.1"
 opentelemetry-otlp = "0.33.1"

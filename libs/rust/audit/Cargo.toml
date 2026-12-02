@@ -1,0 +1,16 @@
+[package]
+name = "lorebay-audit"
+description = "The audit log."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+lorebay-core.workspace = true
+sea-orm-migration.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+language: 'rust'
+layer: 'library'
+
+fileGroups:
+  rust:
+    - '/libs/rust/types/src/**/*'

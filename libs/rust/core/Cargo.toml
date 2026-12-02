@@ -18,8 +18,10 @@ anyhow.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 http.workspace = true
+lorebay-jobs.workspace = true
 lorebay-types.workspace = true
 sea-orm.workspace = true
+sea-orm-migration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -30,8 +32,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 lorebay-core-migration = { workspace = true, features = ["postgres", "sqlite"] }
-sea-orm-migration.workspace = true
-tempfile.workspace = true
+lorebay-testkit.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 lorebay-core = { path = ".", features = ["postgres", "sqlite"] }
 

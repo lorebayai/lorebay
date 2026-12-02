@@ -54,6 +54,8 @@ tasks:
     deps: ['libs/ts/pages:build']
   integration:
     deps: ['libs/ts/pages:build']
+    inputs:
+      - '/libs/rust/testkit/src/**/*'
     env:
       LOREBAY_TEST_DATABASE: sqlite
       RUST_TEST_THREADS: '4'
@@ -68,5 +70,6 @@ tasks:
     inputs:
       - '@group(rust)'
       - '@group(rust-tests)'
+      - '/libs/rust/testkit/src/**/*'
     options:
       cache: false
