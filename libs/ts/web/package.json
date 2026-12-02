@@ -1,0 +1,16 @@
+{
+  "name": "@lorebay/web",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./views": "./src/views/index.ts",
+    "./shell": "./src/shell/index.ts",
+    "./routes": "./src/routes/index.ts",
+    "./api": "./src/api/index.ts",
+    "./server": "./src/server/index.ts",
+    "./next": "./src/next/index.ts"
+  },
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

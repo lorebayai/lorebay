@@ -1,0 +1,8 @@
+{
+  "name": "@lorebay/app",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "typescript": "catalog:"
+  }
+}

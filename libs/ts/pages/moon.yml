@@ -1,3 +1,4 @@
+# TODO(#353): delete this package once @lorebay/app serves these pages.
 language: "typescript"
 layer: "library"
 

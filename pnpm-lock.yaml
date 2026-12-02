@@ -203,10 +203,37 @@ importers:
         specifier: 'catalog:'
         version: 8.73.0(eslint@10.15.0)(typescript@6.0.3)
 
+  apps/app:
+    devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
   libs/ts/mcp: {}
 
   libs/ts/pages:
     devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  libs/ts/ui:
+    devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  libs/ts/web:
+    devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+
+  tests/e2e-ts:
+    devDependencies:
+      '@lorebay/web':
+        specifier: workspace:*
+        version: link:../../libs/ts/web
       typescript:
         specifier: 'catalog:'
         version: 6.0.3

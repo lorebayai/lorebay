@@ -1,0 +1,3 @@
+# TODO(#357): rename this folder to tests/e2e once the Python journeys are deleted.
+language: "typescript"
+layer: "automation"
