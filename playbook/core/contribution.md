@@ -1,27 +1,8 @@
 # Contribution
 
-How a change lands and ships in Lorebay: issues, worktrees, pull requests,
+How a change lands and ships in Lorebay: worktrees, pull requests, CI,
 reviews, landing, cleanup and releases. Applies to every change in the repo.
-
-## Issues
-
-- Each issue lives in the repository whose code it changes and is planned only in
-  the organization's [project 1](https://github.com/orgs/lorebayai/projects/1), with
-  the issues of every repository that builds on the library.
-- Add each new issue to project 1, then set its repository's release milestone,
-  `v0`, `v1` or `v2`, and the project's single-select field "Step", such as `M9.1`;
-  the project's "M9" view lists the current steps' issues:
-
-  ```bash
-  gh project item-add 1 --owner lorebayai --url <issue-url>
-  gh issue edit <issue-url> --milestone v0
-  gh project item-edit 1 --owner lorebayai --url <issue-url> --field Step --value M9.1
-  ```
-
-- Each issue has a type: bug, feature or task. Split large work into
-  sub-issues, and record ordering with blocked-by relationships.
-- Before starting an issue, read its asks, acceptance criteria and
-  dependencies, assign it, and set its status in project 1 to In Progress.
+Issues follow [issues.md](issues.md).
 
 ## Worktrees
 
@@ -65,6 +46,8 @@ reviews, landing, cleanup and releases. Applies to every change in the repo.
   | `Related to #n` | Context only |
 
 - Open a PR ready for review, not as a draft.
+- Issue, PR and commit text is public. State the full behavior; link nothing
+  that a reader without access can't open.
 
 ## CI
 
@@ -143,8 +126,8 @@ git push origin --delete "$BRANCH" || true
 
 - The release PR sets the workspace version, README and skill tags, every
   version-bound deployment reference and `CHANGELOG.md`; it merges last.
-- A maintainer runs `moon run lorebayd:deny cli:deny` on `main`'s head, then tags
+- A maintainer runs `moon run services/daemon:deny apps/cli:deny` on `main`'s head, then tags
   and pushes `v<version>`. The workflow checks dependencies, smokes both images before
   any push, attests downloads and the manifest, and drafts a release. Each pre-release
   image push needs the user's word; a failure after any image push burns the version.
-  The user names the next version; never move or reuse tags. `lib-v` tags belong to the [library](../../lib/README.md#usage).
+  The user names the next version; never move or reuse tags.

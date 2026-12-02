@@ -2,21 +2,19 @@
 
 ## Packages and dependencies
 
-- The web pages are one Next.js project in `web/`, built into static files
-  that the `lorebayd` executable embeds
-  ([System architecture](../../docs/architecture/system.md#5-technology)).
-- Until the first designed page, `web/` holds plain TypeScript pages built
-  to static files.
-- A package must be named `@lorebay/<folder>`, and its `package.json` must
-  set `"private": true` and `"type": "module"`. Its folder is listed in the
-  `packages` of `pnpm-workspace.yaml`.
+- Libraries live in `libs/ts/<name>/`, web hosts in `apps/<name>/` and the
+  TypeScript journey suite in `tests/e2e-ts/`. Each folder is in the
+  `packages` of `pnpm-workspace.yaml`, which lists `libs/ts/*` once.
+- A package must be named `@lorebay/<name>`, and its `package.json` must
+  set `"private": true` and `"type": "module"`. A library's `exports` map
+  each public subpath to its TypeScript source, which consumers compile.
 - Every third-party dependency version must be declared once, as an exact
   version, in the `catalog` of `pnpm-workspace.yaml`. Packages must reference
   it with `"catalog:"` and must not declare a version; workspace packages
   depend on each other with `"workspace:*"`.
-- `web/package.json` must declare development dependencies only: the pages
-  ship no npm package at runtime. Shipping an npm package requires the
-  release check to cover npm licenses first.
+- Packages must declare development dependencies only: Lorebay ships no
+  npm package at runtime. Shipping one requires the release check to cover
+  npm licenses first.
 - Before adding a dependency, its author must run
   `npm view <package> dist-tags.latest` from outside the repo and use that
   release. An older pin may be used only when the latest cannot work, with a
@@ -47,20 +45,20 @@
   never a file-wide or block-wide disable.
 - Prettier formats every file in a project except Markdown, which keeps the
   repo's style from [documentation.md](../core/documentation.md).
+- `prettier --check .` and `eslint --max-warnings 0 .` must also pass from
+  the repo root, which covers the YAML, JSON and scripts outside the
+  projects. The root `.prettierignore` skips only Markdown and generated
+  files.
 - Comments must follow [code-comments.md](../core/code-comments.md).
 
-## Static export
+## Embedded pages
 
-- `next.config.ts` must set `output: "export"`. The build output is static
-  files only; no Node.js process runs beside `lorebayd`.
-- Code must not use features that need a Next.js server: Server Actions,
-  Route Handlers, middleware, `next/headers`, incremental static
-  regeneration, or the default `next/image` loader.
+- `@lorebay/pages` holds plain TypeScript pages. Its `build` task compiles
+  them with `tsc` into `out/` beside their HTML, and `lorebay-daemon` embeds
+  those files, so Cargo builds of the daemon need that task first.
 - Pages read and write data in the browser, through the Web API on the same
-  origin with the person's sign-in
-  ([Web API](../../docs/contracts/web-api.md#4-conventions)).
-- Code must not read `process.env`. `next build` must succeed with no
-  environment variables, and the built files hold no secret and no
+  origin with the person's sign-in.
+- Code must not read `process.env`. The built files hold no secret and no
   deployment's configuration.
 
 ## Next.js
@@ -71,3 +69,9 @@
   `AGENTS.md`.
 - `next dev` and `next build` must leave the git tree unchanged; files they
   generate, such as `next-env.d.ts`, stay gitignored.
+- `next build` must succeed with no environment variables: configuration is
+  read at server start and at request time, so a build holds no secret.
+- Environment variables must not start with `NEXT_PUBLIC_`, which Next.js
+  inlines into browser bundles.
+- Secrets and access tokens must not reach a Client Component, a prop or a
+  Server Action result.

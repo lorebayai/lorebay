@@ -23,10 +23,10 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
 
 ## Layout
 
-- The library owns `lib/migration/` and Lorebay owns `lorebayd/migration/`.
-  Each crate exports its `Migrator`. Its `src/migration/mod.rs` lists its
-  migrations in order. Each migration is one file named
-  `mYYYYMMDD_NNNNNN_<verb>_<table>.rs`, such as
+- The library owns `libs/rust/core-migration/` and Lorebay owns
+  `libs/rust/daemon-migration/`. Each crate exports its `Migrator`. Its
+  `src/migration/mod.rs` lists its migrations in order. Each migration is one
+  file named `mYYYYMMDD_NNNNNN_<verb>_<table>.rs`, such as
   `m20261125_000001_create_space_tables.rs`.
 - `src/entity/` holds the generated entities, one file per table.
 - `src/repository/<table>.rs` holds one table's repository, named for the
@@ -71,9 +71,9 @@ by the `AGENTS.md` of every Rust project that uses SeaORM.
 
 - Each migration crate runs `sea-orm-cli generate entity` on a disposable
   Postgres database for its own tables. The library applies only its
-  migrations and generates `lib/core/src/entity/`. Lorebay applies both
-  groups and selects only its tables for `lorebayd/src/entity/`. Generated
-  relations stay within each group.
+  migrations and generates `libs/rust/core/src/entity/`. Lorebay applies
+  both groups and selects only its tables for `services/daemon/src/entity/`.
+  Generated relations stay within each group.
 - Both backends use the same generated entity files. `DATABASE_URL` selects
   an empty disposable database; when unset, the script starts a disposable
   Postgres container. The Postgres generator ignores partial unique indexes
