@@ -1,6 +1,21 @@
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 
+export function restrictedImports(patterns = []) {
+  return [
+    "error",
+    {
+      patterns: [
+        {
+          group: ["@ui-sdk/*"],
+          message: "Import Lorebay components from @lorebay/ui instead.",
+        },
+        ...patterns,
+      ],
+    },
+  ];
+}
+
 export function typescriptConfig(tsconfigRootDir) {
   return defineConfig([
     tseslint.configs.strictTypeChecked,
@@ -11,6 +26,7 @@ export function typescriptConfig(tsconfigRootDir) {
           tsconfigRootDir,
         },
       },
+      rules: { "no-restricted-imports": restrictedImports() },
     },
     {
       files: ["eslint.config.js"],
