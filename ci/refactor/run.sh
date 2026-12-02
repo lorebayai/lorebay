@@ -14,10 +14,32 @@ read_toml() {
   python3 -B -c '
 import sys, tomllib
 with open(sys.argv[2], "rb") as source:
-    items = tomllib.load(source).get(sys.argv[1], [])
+    items = tomllib.load(source)[sys.argv[1]]
 for item in items:
     print("\t".join(str(item[key]) for key in sys.argv[3:]) if sys.argv[3:] else item)
 ' "$@"
+}
+
+validate_config() {
+  python3 -B -c '
+import sys, tomllib
+shapes = {
+    sys.argv[1]: {"issues": (), "allowed_top_level": (), "allowed_words": (), "checks": ("id", "fixed_by", "state", "run")},
+    sys.argv[2]: {"parked": ("crate", "module", "restored_by")},
+}
+for path, arrays in shapes.items():
+    try:
+        with open(path, "rb") as source:
+            data = tomllib.load(source)
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        sys.exit("{}: {}".format(path, error))
+    for name, keys in arrays.items():
+        if not isinstance(data.get(name), list):
+            sys.exit("{}: array {} is missing".format(path, name))
+        for item in data[name]:
+            if keys and not (isinstance(item, dict) and all(key in item for key in keys)):
+                sys.exit("{}: {} entry {!r} needs {}".format(path, name, item, ", ".join(keys)))
+' "$checks" "$parked"
 }
 
 absent() {
@@ -39,6 +61,23 @@ no_tests_ran() {
     awk '/^test result:/ { for (i = 2; i <= NF; i++) if ($i ~ /^(passed|failed);$/) total += $(i - 1) }
       END { exit total > 0 }' <<<"$1"
 }
+
+cargo() {
+  local output status
+  if [[ ${1:-} != test ]]; then
+    command cargo "$@"
+    return
+  fi
+  output=$(command cargo "$@" 2>&1)
+  status=$?
+  printf '%s\n' "$output"
+  ((status == 0)) || return "$status"
+  if no_tests_ran "$output"; then
+    printf 'cargo %s ran no tests\n' "$*"
+    return 1
+  fi
+}
+export -f cargo no_tests_ran
 
 report() {
   local verdict=$1 id=$2 state=$3 detail=${4:-}
@@ -179,6 +218,10 @@ run_fresh() {
   report "$verdict" fresh "$fresh_state" "$summary"
 }
 
+if ! problem=$(validate_config 2>&1); then
+  report FAIL config enforced "invalid refactor configuration"$'\n'"$problem"
+  exit 1
+fi
 run_checks
 run_parked
 run_fresh
