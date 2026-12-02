@@ -1,3 +1,4 @@
+use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -21,4 +22,15 @@ pub struct McpTool {
     pub input_schema: Value,
     #[builder(setter(!into))]
     pub handler: McpToolHandler,
+}
+
+impl Debug for McpTool {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("McpTool")
+            .field("name", &self.name)
+            .field("description", &self.description)
+            .field("input_schema", &self.input_schema)
+            .finish_non_exhaustive()
+    }
 }

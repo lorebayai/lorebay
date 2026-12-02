@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 
 use lorebay_core::Event;
@@ -19,4 +20,15 @@ pub struct NotificationType {
     pub recipients: Recipients,
     /// Each template's source, keyed by where it renders, such as `inbox` or `email`.
     pub templates: BTreeMap<String, String>,
+}
+
+impl Debug for NotificationType {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NotificationType")
+            .field("name", &self.name)
+            .field("from_events", &self.from_events)
+            .field("templates", &self.templates)
+            .finish_non_exhaustive()
+    }
 }
