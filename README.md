@@ -41,6 +41,14 @@ Install the skill and connect each person's agent as
 To change Lorebay, set up the tools as
 [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools) describes.
 
+Every pull request must pass these checks, each a moon run of the tasks it names:
+
+- `format`, `lint`, `typecheck`: formatting, linters and repo checks, TypeScript types.
+- `build`, `unit`: every project builds and its unit tests pass.
+- `integration`, `integration-postgres`: the scenario suites on SQLite and on Postgres 18.
+
+Run one locally with `moon run :<task>`, such as `moon run :lint`.
+
 ## Repository layout
 
 - `base/`: the Rust library for configuration, logging and clocks.

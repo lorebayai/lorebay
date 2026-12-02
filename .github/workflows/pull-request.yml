@@ -12,7 +12,24 @@ permissions:
   contents: read
 
 jobs:
-  ci:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.4
+        with:
+          moon-version: 2.6.5
+      - name: Install Rust Toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Check Formatting
+        run: moon ci :format
+
+  lint:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -50,11 +67,51 @@ jobs:
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
-          save-if: 'false'
-      - name: Run Moon CI
+          save-if: "false"
+      - name: Run Lint Checks
         env:
           DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
-        run: moon ci
+        run: moon ci :lint :boundary :card :check :entities-check :plugin
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.4
+        with:
+          moon-version: 2.6.5
+      - name: Check Types
+        run: moon ci :typecheck
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.4
+        with:
+          moon-version: 2.6.5
+      - name: Install Rust Toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ci-linux-tests-lib-v3
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
+      - name: Build Projects
+        run: moon ci :build
       - name: Install Lock Extension
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,3 +120,116 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh actions-lock --verify
+
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.4
+        with:
+          moon-version: 2.6.5
+      - name: Install Rust Toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ci-linux-tests-lib-v3
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
+      - name: Run Unit Tests
+        run: moon ci :test
+
+  integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+        env:
+          POSTGRES_USER: lorebay_test
+          POSTGRES_PASSWORD: lorebay_test
+          POSTGRES_DB: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -h 127.0.0.1 -U lorebay_test -d postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.4
+        with:
+          moon-version: 2.6.5
+      - name: Install Rust Toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Configure Test Postgres
+        run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ci-linux-tests-lib-v3
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
+      - name: Run Integration Tests
+        env:
+          DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
+        run: moon ci :integration
+
+  integration-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc
+        env:
+          POSTGRES_USER: lorebay_test
+          POSTGRES_PASSWORD: lorebay_test
+          POSTGRES_DB: postgres
+        ports:
+          - 127.0.0.1:55432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql
+          --health-cmd "pg_isready -h 127.0.0.1 -U lorebay_test -d postgres"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    steps:
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Setup Moon
+        uses: moonrepo/setup-toolchain@v0.6.4
+        with:
+          moon-version: 2.6.5
+      - name: Install Rust Toolchain
+        run: rustup toolchain install --no-self-update
+      - name: Configure Test Postgres
+        run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
+      - name: Restore Cargo Cache
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: ci-linux-tests-lib-v3
+          cache-directories: |
+            ~/.cache/lorebay/entity-tools-postgres
+            ~/.cache/lorebay/entity-tools-postgres-build
+          save-if: "false"
+      - name: Run Postgres Tests
+        env:
+          DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
+        run: moon ci :integration-postgres
