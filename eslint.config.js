@@ -3,7 +3,13 @@ import tseslint from "typescript-eslint";
 import { restrictedImports } from "./eslint.base.js";
 
 export default defineConfig([
-  globalIgnores(["target/"]),
+  globalIgnores([
+    ".moon/cache/",
+    ".worktrees/",
+    "target/",
+    "**/.next/",
+    "**/out/",
+  ]),
   tseslint.configs.strict,
   {
     languageOptions: {

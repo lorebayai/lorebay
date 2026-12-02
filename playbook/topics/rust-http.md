@@ -20,8 +20,9 @@ How a Rust service serves the Web API over HTTP with axum. Imported by the
 
 - Request and response types are data structs per
   [rust.md](../languages/rust.md#errors-and-data-structures). Requests
-  derive `Deserialize`, with `#[serde(deny_unknown_fields)]` on JSON bodies;
-  responses derive `Serialize`.
+  derive `Deserialize`, with `#[serde(deny_unknown_fields)]` on JSON bodies,
+  except a body with a `#[serde(flatten)]` field, which serde can't combine
+  with it. Responses derive `Serialize`.
 - JSON members are snake_case, the Rust field names serde writes by
   default.
 - Every success body is an `Envelope`: the result under `data`, and
