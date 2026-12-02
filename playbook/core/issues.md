@@ -16,7 +16,7 @@ How work is filed, labeled and planned in Lorebay. Applies to every issue.
 | Carrier | Carries |
 | --- | --- |
 | Repo | Where the code or docs change |
-| Type | Bug: built behavior differs from its design. Feature: new behavior. Task: no behavior change, such as a refactor, docs, CI or a decision |
+| Type | Bug: built behavior differs from its intended behavior. Feature: new behavior. Task: no behavior change, such as a refactor, docs, CI or a decision |
 | `area:` labels | The product areas it builds |
 | Milestone | The release it ships in: `Refactor`, `v0`, `v1` or `v2`. Each milestone's description on GitHub says what it holds |
 | Board Status | `Todo`, `In Progress` or `Done` |

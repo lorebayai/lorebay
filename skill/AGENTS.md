@@ -25,11 +25,10 @@ Follow these playbook fragments:
   their bare names, as the server's tool list gives them.
 - `SKILL.md` is the home of the agent practices: a change to a practice is a
   change to `SKILL.md`.
-- The skill's own words are only its `name` and `description`. The
-  description says the skill applies to every session in which Lorebay's MCP
-  server is registered in the harness, as `lorebay`, reachable or not and
-  whatever the first ask, so a harness loads it without the person naming
-  Lorebay.
+- The `description` says the skill applies to every session in which
+  Lorebay's MCP server is registered in the harness, as `lorebay`, reachable
+  or not and whatever the first ask, so a harness loads it without the person
+  naming Lorebay.
 - `SKILL.md` states the content practice first, in its own sentence, then
   the 13 practices in session order. It states every requirement of a
   practice without a backstop, since only the skill enforces those practices.

@@ -43,7 +43,7 @@ reach one outcome the contract promises.
   documented rejection, or a permission boundary between roles.
 - A scenario asserts the whole observable outcome: the response or returned
   value, and the state read back through the API.
-- Input validation gets one scenario per error the contract documents, not
+- Input validation gets one scenario per error code the API returns, not
   one per field or rule.
 - Before adding a scenario, look for one that already passes through the
   behavior, and extend its assertions instead.

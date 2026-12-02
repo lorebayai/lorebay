@@ -29,8 +29,8 @@ lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>"
 ```
 
 Use `sqlite` for SQLite. Build with Rust 1.100 or later, the release this
-repository pins. Use the releases of the public dependencies that the
-library architecture names.
+repository pins. Use the releases of the public dependencies that
+`libs/rust/core/Cargo.toml` names.
 
 Implement the four interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these

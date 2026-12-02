@@ -41,7 +41,7 @@ A project README has these sections, in this order, and no others:
 | `## Usage` | The commands to build, test and run it | Yes |
 | `## Configuration` | A table of env vars and config keys | When it reads config |
 | `## Invariants` | Rules contributors must follow that types, tests and lint don't enforce | When there are any |
-| `## Docs` | One link to the manual that covers it | When there is one |
+| `## Docs` | One link to the manual or playbook fragment that covers it | When there is one |
 
 The root README has `# <name>` and one paragraph, `## Getting started`,
 `## Repository layout` (one line per top-level folder), `## Docs` and
