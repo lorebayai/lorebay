@@ -154,5 +154,5 @@ Queries use the first of these that can express them:
 - Server integration scenarios must run on both SQLite and Postgres, with a
   fresh database per scenario ([testing.md](testing.md#black-box)). The start
   helper must apply migrations through server startup, as production does.
-- The library's scenarios run on Postgres: each creates its own database
-  and applies the library's `Migrator`.
+- The library's scenarios run on both SQLite and Postgres: each creates its
+  own database and applies the library's `Migrator`.

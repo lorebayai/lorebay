@@ -40,18 +40,18 @@ Install the skill and connect each person's agent as
 To change Lorebay, set up the tools as
 [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools) describes.
 
-Every pull request must pass these checks, each a moon run of the tasks it names:
+Every pull request must pass these jobs, each running `moon ci` on the tasks shown:
 
-- `format`, `lint`, `typecheck`: formatting, linters and repo checks, TypeScript types.
-- `build`, `unit`: every project builds and its unit tests pass.
-- `integration`, `integration-postgres`: the scenario suites on SQLite and on Postgres 18.
+- `format` `:format`; `typecheck` `:typecheck`; `build` `:build`, plus the action lockfile check; `unit` `:test`.
+- `lint` `:lint :card :check :entities-check :plugin`: linters and repo checks.
+- `integration` `:integration` and `integration-postgres` `:integration-postgres`: the scenario suites on SQLite and on Postgres 18.
 
-Run one locally with `moon run :<task>`, such as `moon run :lint`.
+Run a job locally as CI does with `moon ci <tasks> --downstream none`, such as `moon ci :test --downstream none`.
 
 ## Repository layout
 
 - `apps/`: `cli/`, the Rust crate that builds the `lorebay` command-line
-  client.
+  client, and `app/`, the web host package of the self-hosted server.
 - `deploy/`: installation guides, shared nginx policy and certificate tools.
 - `docs/`: the user manuals, listed in its README.
 - `libs/`: the Rust crates in `rust/`, among them the library crates and the

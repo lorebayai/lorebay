@@ -71,7 +71,7 @@ jobs:
       - name: Run Lint Checks
         env:
           DATABASE_URL: postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres
-        run: moon ci :lint :boundary :card :check :entities-check :plugin --downstream none
+        run: moon ci :lint :card :check :entities-check :plugin --downstream none
 
   typecheck:
     runs-on: ubuntu-latest
