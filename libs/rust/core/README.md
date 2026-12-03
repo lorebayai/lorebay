@@ -3,18 +3,18 @@
 Core operations, authorization rules, and interfaces for tenants, their
 people, spaces and their content. With `lorebay-types`,
 `lorebay-core-migration` and `lorebay-mcp` it forms the library: the features
-every product shares, namely tenants, spaces, tasks, checkpoints, files,
-Knowledge, requests and the MCP tools. Lorebay is the first product built on
-it, and a project in another repository depends on the crates it needs.
+every Host shares, namely tenants, spaces, tasks, checkpoints, files,
+Knowledge, requests and the MCP tools. `lorebayd` is the first Host built on
+it, and a Host in another repository depends on the crates it needs.
 
 ## Usage
 
 | Crate | Holds | Depend on it when |
 | --- | --- | --- |
 | `lorebay-types` | The secret type, SHA-256 hashing, the cursor codec and time conversion; no database, MCP or async dependency | You need only these, as a command-line client that keeps a token secret does |
-| `lorebay-core` | The operations, their rules, the interfaces a product implements and the data layer | You build a product that serves spaces and their content |
-| `lorebay-core-migration` | The library's schema migrations and its `Migrator` | You depend on core: the product applies the library's schema |
-| `lorebay-mcp` | The MCP tools and the router a product mounts | Your product also serves agents over MCP; a product without MCP depends on core and migration only |
+| `lorebay-core` | The operations, their rules, the interfaces a Host implements and the data layer | You build a Host that serves spaces and their content |
+| `lorebay-core-migration` | The library's schema migrations and its `Migrator` | You depend on core: the Host applies the library's schema |
+| `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP; a Host without MCP depends on core and migration only |
 
 Core brings in types. Pin every library crate you use to the same full
 commit SHA with `rev`, and enable the database feature you need on the
@@ -35,9 +35,9 @@ repository pins. Use the releases of the public dependencies that the root
 Implement the four interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these
 records. Apply the
-library's `Migrator::up_in_transaction` inside the product's locked startup
-transaction before any product migration and before running any operation.
-Product transactions own commit and rollback.
+library's `Migrator::up_in_transaction` inside the Host's locked startup
+transaction before any Host migration and before running any operation.
+Host transactions own commit and rollback.
 The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`

@@ -1,9 +1,8 @@
 # Changelog
 
 Lorebay's releases: the `lorebayd` server, the `lorebay` CLI and the agent
-skill, tagged `v<version>`. The Library sections list the changes a product
-that depends on the library crates, `lorebay-types`, `lorebay-core`,
-`lorebay-core-migration` and `lorebay-mcp`, can observe.
+skill, tagged `v<version>`. The Library sections list the changes a Host
+that depends on a crate under `libs/rust/` can observe.
 
 ## Unreleased
 

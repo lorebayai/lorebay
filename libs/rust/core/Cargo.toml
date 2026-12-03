@@ -1,6 +1,6 @@
 [package]
 name = "lorebay-core"
-description = "Spaces, tasks, and file operations for a product."
+description = "Core records and rules every Lorebay Host builds in: tenants, people, spaces and their content."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
