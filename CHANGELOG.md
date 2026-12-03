@@ -88,6 +88,8 @@ that depends on a crate under `libs/rust/` can observe.
 - `lorebay-http` adds `PageQuery` and `Page` for list limits and caller-bound
   cursors, and `ApiTime` for RFC 3339 timestamps in UTC with milliseconds
   and a `Z` suffix.
+- `lorebay-http` adds `apply_limits` and `RouteLimits` for request media
+  types, body size, body read deadlines, and route timeouts after the body ends.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
