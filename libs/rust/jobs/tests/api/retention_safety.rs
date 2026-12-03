@@ -4,7 +4,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_database::{Backend, RetentionChild, RetentionRule};
+use lorebay_database::{Backend, RetentionChild, RetentionRule, is_database_timeout};
 use lorebay_jobs::{
     InProcessLeases, Job, JobContext, JobRunner, ProcessRole, RETENTION_BATCH, RunMode, jobs,
 };
@@ -616,19 +616,20 @@ async fn retention_advances_dense_batches_with_different_key_collations() -> Res
     )
     .await?;
     let after_two_batches = i64::from(CHILD_COUNT) - 2 * i64::try_from(RETENTION_BATCH)?;
-    let child_progress = timeout(Duration::from_secs(20), async {
-        while row_count(&fixture.admin, CHILD).await? > after_two_batches {
-            sleep(Duration::from_millis(20)).await;
-        }
-        Ok::<(), anyhow::Error>(())
-    })
+    let child_progress = timeout(
+        Duration::from_secs(20),
+        wait_for_rows_at_most(
+            &fixture.admin,
+            CHILD,
+            after_two_batches,
+            Duration::from_millis(20),
+        ),
+    )
     .await;
-    let parent_progress = timeout(Duration::from_secs(180), async {
-        while row_count(&fixture.admin, PARENT).await? > 1 {
-            sleep(Duration::from_millis(100)).await;
-        }
-        Ok::<(), anyhow::Error>(())
-    })
+    let parent_progress = timeout(
+        Duration::from_secs(180),
+        wait_for_rows_at_most(&fixture.admin, PARENT, 1, Duration::from_millis(100)),
+    )
     .await;
     runner.stop().await;
 
@@ -1104,6 +1105,22 @@ async fn prepare_sparse_indexes(admin: &DatabaseConnection) -> Result<(), DbErr>
         ))
         .await?;
     Ok(())
+}
+
+async fn wait_for_rows_at_most(
+    connection: &DatabaseConnection,
+    table: &str,
+    rows: i64,
+    interval: Duration,
+) -> Result<()> {
+    loop {
+        match row_count(connection, table).await {
+            Ok(count) if count <= rows => return Ok(()),
+            // SQLite can refuse another connection's read for a whole busy timeout while retention commits back to back.
+            Err(error) if !is_database_timeout(error.as_ref()) => return Err(error),
+            _ => sleep(interval).await,
+        }
+    }
 }
 
 async fn row_count(connection: &DatabaseConnection, table: &str) -> Result<i64> {
