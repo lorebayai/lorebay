@@ -15,7 +15,7 @@ Follow these playbook fragments:
 - @playbook/core/documentation.md
 ```
 
-From `services/daemon/AGENTS.md`, the same import is
+From `services/<name>/AGENTS.md`, the same import is
 `@../../playbook/core/documentation.md`. The full rules for `AGENTS.md` files
 are in [documentation.md](core/documentation.md#agent-instructions).
 
@@ -30,36 +30,36 @@ Fragments:
 - [core/code-comments.md](core/code-comments.md): when code gets a comment,
   and how it reads.
 - [core/contribution.md](core/contribution.md): worktrees, pull requests,
-  CI, reviews, landing, cleanup and releases.
+  CI, reviews, landing and cleanup.
 - [core/documentation.md](core/documentation.md): where docs live, READMEs,
-  `AGENTS.md` files.
+  `AGENTS.md` files and the planning rule.
 - [core/issues.md](core/issues.md): where an issue lives, its type, areas,
   milestone and board Status.
-- [languages/rust.md](languages/rust.md): Rust crates, layers,
-  dependencies, lints and code rules.
+- [languages/rust.md](languages/rust.md): Rust crates, dependencies, lints
+  and code rules.
 - [languages/typescript.md](languages/typescript.md): TypeScript packages,
-  the pnpm catalog, checks, the embedded pages and Next.js.
-- [topics/brand.md](topics/brand.md): applying the design tokens and fonts
-  in web host and UI library code.
+  the pnpm catalog, checks, server-only code and configuration.
+- [topics/brand.md](topics/brand.md): applying the design tokens and fonts in
+  app code.
 - [topics/github-actions.md](topics/github-actions.md): writing and pinning
   GitHub Actions workflows.
-- [topics/rust-http.md](topics/rust-http.md): serving the Web API from a
-  Rust service: layout, requests and responses, handlers and problems.
-- [topics/rust-services.md](topics/rust-services.md): a Rust service's
-  crate layout, layers, errors, configuration, startup and container image.
-- [topics/seaorm.md](topics/seaorm.md): storing data through SeaORM, on
-  SQLite and, where it differs, on Postgres: migrations, generated entities,
-  repositories, queries and transactions.
-- [topics/testing.md](topics/testing.md): integration, E2E, deployment, skill
-  acceptance and unit tests, and milestone acceptance.
+- [topics/rust-http.md](topics/rust-http.md): REST edge services in Rust:
+  layout, requests and responses, handlers, policies and OpenAPI.
+- [topics/rust-services.md](topics/rust-services.md): Rust services' crate
+  layout, layers, errors, configuration, startup and container image.
+- [topics/seaorm.md](topics/seaorm.md): storing data in SQLite or Postgres
+  through SeaORM: migrations, generated entities, repositories, schema
+  types, queries and transactions.
+- [topics/testing.md](topics/testing.md): the integration, E2E and unit test
+  levels, and where each one's tests live.
 
 ## Invariants
 
 - A fragment never `@`-imports another file. Imports happen only in
   `AGENTS.md` files, so what an agent loads is visible in one place. Refer to
   another fragment with a normal Markdown link.
-- A fragment holds rules shared by more than one folder, or rules for one
-  kind of work. A rule for one folder goes in that folder's `AGENTS.md`.
+- A fragment holds rules shared by more than one folder. A rule for one folder
+  goes in that folder's `AGENTS.md`.
 - Everything imported loads in full into the agent's context. A `core/`
   fragment loads in every session and must stay within 150 lines; any other
   fragment within 300.

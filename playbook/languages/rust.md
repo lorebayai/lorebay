@@ -2,26 +2,12 @@
 
 ## Crates and dependencies
 
-- Libraries live in `libs/rust/<name>/`, the server executable in
-  `services/<name>/` and command-line clients in `apps/<name>/`. The root
-  `Cargo.toml` workspace `members` lists `libs/rust/*` and each service and
-  app folder. See the [repository layout](../../README.md#repository-layout).
-- A crate is named `lorebay-<folder>`, such as `lorebay-core` for
-  `libs/rust/core/` and `lorebay-daemon` for `services/daemon/`. One crate
-  serves one kind of work; a crate's migrations live in their own crate,
-  `lorebay-<owner>-migration`, or in its `src/migration/`.
-- A crate's normal dependencies sit in lower layers only.
-  [.moon/layers.toml](../../.moon/layers.toml) gives every crate its layer
-  and the few same-layer dependencies allowed, and
-  `moon run libs/rust/core:lint` checks it. A new crate adds its line there.
-- A new crate gets a `moon.yml` and a `README.md` per
-  [documentation.md](../core/documentation.md#readmes) in the change that
-  creates it. It also gets an `AGENTS.md` importing this fragment, with
-  `ln -s AGENTS.md CLAUDE.md` beside it, unless a parent folder's
-  `AGENTS.md` already imports the fragment.
-- Every third-party dependency version must be declared once in the root
-  `Cargo.toml` `[workspace.dependencies]`. Crates must inherit it with
-  `name = { workspace = true }`, adding `features` when needed; a crate
+- Crate placement, naming and project boundaries must follow the layout
+  and dependency rules the repo's contributor docs give.
+- Tools must be binary-only crates with `src/main.rs` and no `src/lib.rs`.
+- Every third-party dependency version or git pin must be declared once in
+  the root `Cargo.toml` `[workspace.dependencies]`. Crates must inherit it
+  with `name = { workspace = true }`, adding `features` when needed; a crate
   must not declare a dependency version.
 - A `[workspace.dependencies]` entry must carry only the features every
   crate that inherits it needs, with `default-features = false` when one of
@@ -31,20 +17,17 @@
   adapt to that release rather than copy a version from another repository.
   An older pin may be used only when adaptation is impossible, with a
   one-line comment in the root `Cargo.toml` naming the cause.
-- Before adding or porting a dependency, its license must be on the allow
-  list in `deny.toml`, and `moon run services/daemon:deny apps/cli:deny` must
-  pass.
+- The crates of a vendored repository are the exception: they are path
+  dependencies into its submodule, which the workspace excludes, and they
+  move together with the submodule's pin.
+- A dependency's license must be on the allow list in `deny.toml`, and the
+  repo's `deny` tasks must pass with it.
 - After changing workspace members or dependencies, its author must refresh
   `Cargo.lock` with `cargo update --workspace` before running locked checks.
   It adds missing entries without upgrading the ones already locked.
   `Cargo.lock` must be committed.
 - Crates must inherit package fields from `[workspace.package]` and lints
   with `[lints] workspace = true`; they must not define their own lint tables.
-- `rust-toolchain.toml` pins one stable Rust release, and `rust-version` in
-  `[workspace.package]` names the same release. A toolchain bump changes
-  both, and the minimum Rust release in
-  [libs/rust/core/README.md](../../libs/rust/core/README.md), with a breaking
-  entry in [CHANGELOG.md](../../CHANGELOG.md), in one pull request.
 - A crate must not declare Cargo `[features]` unless a consumer must be able
   to omit a heavy optional dependency.
 - Rust projects must declare `language: rust` and their layer in `moon.yml`.
@@ -55,9 +38,14 @@
 - Rust checks must use stock stable rustfmt and Clippy. A new convention
   must have a stock check unless this fragment states why it stays unchecked.
 - Authors must run moon commands from the repo root:
-  `moon run <project>:format`, `moon run <project>:lint`,
-  `moon run <project>:build` and `moon run <project>:test`, plus
-  `moon run <project>:integration` where that task exists.
+  `moon run <project>:format`, `moon run <project>:lint` and
+  `moon run <project>:build`, plus `moon run <project>:test` and
+  `moon run <project>:integration` where those tasks exist. Tools must
+  inherit only `format`, `lint` and `build`, with no `test` task.
+- A crate's `moon.yml` must list, as task inputs in `fileGroups.rust`, the
+  `src/**/*` of every workspace crate it depends on, directly or through
+  another. moon picks the tasks a change affects by their inputs, so a
+  missing entry lets a change to a dependency skip the crate's checks.
 - Formatting fixes should use `cargo fmt`; automatic lint fixes should use
   `cargo clippy --fix`. Authors must review automatic fixes and rerun the
   corresponding moon checks.
@@ -71,7 +59,8 @@
   exemptions configured in `clippy.toml`.
 - A justified lint exception must use
   `#[expect(clippy::<lint>, reason = "...")]` on the narrowest item, never
-  `#[allow]`.
+  `#[allow]`. A tool that prints its output to stdout must put
+  `#![expect(clippy::print_stdout, reason = "...")]` at its crate root.
 - Tests must follow [testing.md](../topics/testing.md). Comments and public
   documentation must follow [code-comments.md](../core/code-comments.md);
   READMEs and agent instructions must follow
@@ -104,9 +93,9 @@
 - Data structs, including configuration, DTOs, requests, responses and
   options, must derive `TypedBuilder`, `Clone` and `Debug`, with
   `#[builder(field_defaults(setter(into)))]`. Structs holding no data may
-  omit `TypedBuilder`. Validated inputs use checked constructors when a
+  omit `TypedBuilder`. Validated inputs must use checked constructors when a
   generated builder would bypass their validation. Generated SeaORM entities
-  follow the [entity rules](../topics/seaorm.md#entities).
+  are exempt and follow the [entity rules](../topics/seaorm.md#entities).
 - Every enum must order variants alphabetically, A to Z, as checked by
   `clippy::arbitrary_source_item_ordering`. An enum whose declaration order
   carries meaning, such as one deriving `PartialOrd` or `Ord`, must preserve

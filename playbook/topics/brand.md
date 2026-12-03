@@ -1,13 +1,13 @@
 # Brand
 
-How web host and UI library code applies Lorebay's design system. Imported by
-the `AGENTS.md` of every web host and UI library.
+How app and UI library code applies Lorebay's design system. Imported by
+every app's and `libs/ts/ui`'s `AGENTS.md`, beside the design system's
+`DESIGN.md`, which sits beside the UI library and says what interfaces look
+like.
 
-<!-- TODO(#344): link the design system once it lands in this repo. -->
-
-- Colors, type, spacing, radii, shadows and motion must come from the design
-  tokens that `@lorebay/ui/tokens` exports. Code must not hard-code a value
-  a token covers.
+- Colors, type, spacing, radii, shadows and motion must come from the tokens
+  in the design system's `DESIGN.md`. Code must not hard-code a value a
+  token covers.
 - Code must use color roles, never the brand palette directly. A component
   names one role, and the active theme picks that role's light value or its
   `-dark` value.

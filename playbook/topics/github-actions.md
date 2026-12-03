@@ -7,8 +7,8 @@ Imported by `.github/AGENTS.md`.
 
 - Every step, including a `uses:` step, has a `name` of two or three
   capitalized words, such as `Checkout Repo` or `Run Repo Checks`.
-- A `run:` command fits on one line. Logic that needs more is a moon task,
-  which the step calls.
+- A `run:` command fits on one line. Logic that needs more is a moon task or
+  a script, which the step calls.
 - A step sets environment variables in its `env:` mapping, never with
   `export`, `env` or a `VAR=value` prefix in the command.
 
