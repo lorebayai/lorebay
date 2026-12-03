@@ -14,17 +14,19 @@ it, and a Host in another repository depends on the crates it needs.
 | `lorebay-types` | The secret type, SHA-256 hashing, the cursor codec and time conversion; no database, MCP or async dependency | You need only these, as a command-line client that keeps a token secret does |
 | `lorebay-core` | The operations, their rules, the interfaces a Host implements and the data layer | You build a Host that serves spaces and their content |
 | `lorebay-database` | Database connections and the locked migration runner | Your Host applies Core and Host migrations |
-| `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP; a Host without MCP depends on Core and database only |
+| `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
+| `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |
 
 Core brings in types. Pin every library crate you use to the same full
 commit SHA with `rev`, and enable the database feature you need on the
-crates that select a driver. For Postgres, with all four:
+crates that select a driver. For Postgres, with all five:
 
 ```toml
 [dependencies]
 lorebay-core = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
 lorebay-database = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
 lorebay-mcp = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
+lorebay-server = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
 lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>" }
 ```
 
@@ -34,12 +36,12 @@ repository pins. Use the releases of the public dependencies that the root
 
 Implement the four interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these
-records. Core's `migrations()` returns its create migrations in order.
-Server Hosts
-use `lorebay_server::OssMigrator` and register their own migrator through
-`HostMigrations::of::<M>()` on `ServerBuilder::migrations`. A Host assembling
-its own server calls `lorebay_database::migrate` with the OSS migrator and
-host descriptor before operations; the runner owns locking, commit and rollback.
+records. Core's `migrations()` returns its create migrations in order. Hosts
+get the complete `OssMigrator` from `lorebay-server` and register their own
+migrator through `HostMigrations::of::<M>()` on `ServerBuilder::migrations`.
+A Host assembling its own server calls `lorebay_database::migrate` with that
+OSS migrator and its host descriptor before operations. The runner owns
+locking, commit and rollback.
 The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
 
 The OSS migrator creates the event log's and jobs' tables. Call

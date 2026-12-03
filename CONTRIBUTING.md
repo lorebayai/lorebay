@@ -52,9 +52,9 @@ the first time a task needs them. Postgres scenarios and entity generation
 need Docker. The test kit starts a Postgres 18.7 container through
 Testcontainers on demand. Scenarios in a test process share the container and
 each gets a fresh database. The test kit removes the container when the last
-database handle is released. The entity generator uses the empty
-`public` schema of the database in `DATABASE_URL`, and remove the schema they
-created when finished. Use a disposable database, never an application database.
+database handle is released. The entity generator uses the empty `public`
+schema of the database in `DATABASE_URL` and drops and recreates it when
+finished. Use a disposable database, never an application database.
 Without `DATABASE_URL`, the script starts and removes its own container from
 the pinned Postgres 18.7 image. Entity generation, and therefore `moon ci`,
 requires Linux with `flock` and `sha256sum`; `flock` serializes generators
@@ -76,8 +76,7 @@ Each crate owns its table inventory in `entity-tables.txt`; update that
 file when adding a table.
 The prepare binary migrates the whole OSS registry; generation selects only
 the requested crate's existing tables and leaves its folder alone if none
-exist. The generator accepts every column type and drops and recreates its
-disposable public schema when finished.
+exist. The generator accepts every column type.
 The shared script builds `sea-orm-cli` at the workspace's SeaORM version with
 `sqlx-postgres`; CI caches the executable and its build directory. The install
 root is `$HOME/.cache/lorebay/entity-tools-postgres`; its build directory is
