@@ -200,6 +200,7 @@ async fn problem_sets_retry_after_when_requested_or_unavailable() {
 #[tokio::test]
 async fn problem_displays_upload_limit_in_readable_units() {
     for (limit, detail) in [
+        (0, "This is larger than 0 bytes, the most this call takes."),
         (
             1_048_576,
             "This is larger than 1 MiB, the most this call takes.",

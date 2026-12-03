@@ -308,12 +308,14 @@ async fn body_without_content_type_answers_unsupported_media_type() {
 
 #[tokio::test]
 async fn stalled_body_answers_request_timeout() {
-    let stream = stream::iter([chunk("{")]).chain(stream::pending());
-    assert_body_timeout(
-        limited_router(),
-        post_body("/v1/stall", Body::from_stream(stream)),
-    )
-    .await;
+    let stalled = stream::iter([chunk("{")]).chain(stream::pending());
+    let empty_frames = stream::unfold((), |()| async {
+        sleep(Duration::from_millis(30)).await;
+        Some((chunk(Bytes::new()), ()))
+    });
+    for stream in [Body::from_stream(stalled), Body::from_stream(empty_frames)] {
+        assert_body_timeout(limited_router(), post_body("/v1/stall", stream)).await;
+    }
 }
 
 #[tokio::test]
@@ -444,6 +446,7 @@ fn limited_router() -> Router {
         Router::new().route("/v1/stall", post(echo)),
         RouteLimits::builder()
             .body_idle(Duration::from_millis(200))
+            .body_whole(None)
             .build(),
     );
     let whole = render_limits(

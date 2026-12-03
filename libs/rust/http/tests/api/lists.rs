@@ -11,7 +11,7 @@ use crate::helpers::{call, example_router, list_request, request};
 #[tokio::test]
 async fn list_answers_items_and_next_cursor() {
     let router = example_router();
-    let mut path = "/v1/items?limit=2".to_owned();
+    let mut path = "/v1/items?limit=2&tag=first&tag=second".to_owned();
     let mut names = Vec::new();
 
     for (index, size) in [2, 2, 1].into_iter().enumerate() {
@@ -58,7 +58,17 @@ async fn list_defaults_to_twenty_five_items() {
 #[tokio::test]
 async fn list_refuses_limit_outside_range() {
     let router = example_router();
-    for limit in ["0", "101", "256", "many", ""] {
+    for limit in [
+        "0",
+        "101",
+        "256",
+        "many",
+        "",
+        "0&limit=2",
+        "2&limit=0",
+        "2&limit=3",
+        "2&limit=2",
+    ] {
         let path = format!("/v1/items?limit={limit}");
         assert_invalid(
             router.clone(),
@@ -90,7 +100,20 @@ async fn list_refuses_cursor_from_another_caller() {
         error.clone(),
     )
     .await;
-    assert_invalid(router, "/v1/items?cursor=!", "a", error).await;
+    for query in [
+        "cursor=!".to_owned(),
+        format!("cursor=!&cursor={cursor}"),
+        format!("cursor={cursor}&cursor=!"),
+        format!("cursor={cursor}&cursor={cursor}"),
+    ] {
+        assert_invalid(
+            router.clone(),
+            &format!("/v1/items?{query}"),
+            "a",
+            error.clone(),
+        )
+        .await;
+    }
 }
 
 #[test]

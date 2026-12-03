@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use axum::extract::{FromRequestParts, Query};
 use http::request::Parts;
 use lorebay_problem::InvalidField;
@@ -8,7 +6,7 @@ use serde::Serialize;
 use typed_builder::TypedBuilder;
 use utoipa::{IntoParams, ToSchema};
 
-use super::{ProblemResponse, validation_failed};
+use super::{ProblemResponse, malformed, validation_failed};
 
 /// The number of items requested when a list caller omits its limit.
 pub const DEFAULT_PAGE_LIMIT: u8 = 25;
@@ -70,11 +68,21 @@ impl<S: Send + Sync> FromRequestParts<S> for PageQuery {
     type Rejection = ProblemResponse;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let Query(mut values) = Query::<HashMap<String, String>>::from_request_parts(parts, state)
+        let Query(values) = Query::<Vec<(String, String)>>::from_request_parts(parts, state)
             .await
-            .map_err(|_| invalid_limit())?;
-        let cursor = values.remove("cursor");
-        Self::new(values.get("limit").map(String::as_str), cursor)
+            .map_err(|_| ProblemResponse::from(malformed()))?;
+        let mut limit = None;
+        let mut cursor = None;
+        for (name, value) in values {
+            match name.as_str() {
+                "limit" if limit.is_some() => return Err(invalid_limit()),
+                "limit" => limit = Some(value),
+                "cursor" if cursor.is_some() => return Err(invalid_cursor()),
+                "cursor" => cursor = Some(value),
+                _ => {}
+            }
+        }
+        Self::new(limit.as_deref(), cursor)
     }
 }
 

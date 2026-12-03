@@ -240,10 +240,10 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
 }
 
 fn byte_size(limit: usize) -> String {
-    if limit.is_multiple_of(MEBIBYTE) {
+    if limit > 0 && limit.is_multiple_of(MEBIBYTE) {
         return format!("{} MiB", limit / MEBIBYTE);
     }
-    if limit < MEGABYTE && limit.is_multiple_of(KILOBYTE) {
+    if limit > 0 && limit < MEGABYTE && limit.is_multiple_of(KILOBYTE) {
         return format!("{} KB", limit / KILOBYTE);
     }
     let digits = limit.to_string();

@@ -403,7 +403,9 @@ impl HttpBody for LimitedBody {
         *this.remaining = remaining;
         if this.inner.is_end_stream() {
             this.progress.finish(None);
-        } else if let Some(deadline) = Instant::now().checked_add(*this.idle) {
+        } else if size > 0
+            && let Some(deadline) = Instant::now().checked_add(*this.idle)
+        {
             this.idle_timer.reset(deadline);
         }
         Poll::Ready(Some(Ok(frame)))
