@@ -1,0 +1,194 @@
+:global([dir="ltr"]) {
+  --shelf-fade-direction: to right;
+  --shelf-chevron-direction: 1;
+}
+
+:global([dir="rtl"]) {
+  --shelf-fade-direction: to left;
+  --shelf-chevron-direction: -1;
+}
+
+.root {
+  --shelf-tile-width: var(--scroll-area-width);
+  --shelf-inline-padding: var(--scroll-area-padding);
+  --shelf-gap: 10px;
+  --shelf-paddle-scale: var(--scroll-area-paddle-press-size);
+  --shelf-fade-start: 0px;
+  --shelf-fade-end: 0px;
+
+  position: relative;
+  min-width: 0;
+}
+
+.viewport {
+  display: block;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2xs) var(--shelf-inline-padding);
+  /* The SDK sets inline overflow for both axes. Only this shelf's inline axis scrolls. */
+  overflow-y: hidden !important;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: var(--shelf-inline-padding);
+  scroll-snap-type: x mandatory;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.viewport:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-offset));
+}
+
+.viewport[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+.content {
+  display: flex;
+  gap: var(--shelf-gap);
+  width: max-content;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  flex: none;
+  min-width: 0;
+  width: var(--shelf-tile-width);
+  scroll-snap-align: start;
+}
+
+.root[data-expanded] > .viewport {
+  overflow: visible !important;
+  scroll-snap-type: none;
+}
+
+.root[data-expanded] .content {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--scroll-area-narrow-tile-width)), 1fr)
+  );
+  width: auto;
+}
+
+.root[data-expanded] .item {
+  width: auto;
+}
+
+.root[data-variant="arrows"][data-overflow-x]:not([data-expanded]) > .viewport {
+  mask-image: linear-gradient(
+    var(--shelf-fade-direction, to right),
+    transparent,
+    currentColor var(--shelf-fade-start),
+    currentColor calc(100% - var(--shelf-fade-end)),
+    transparent
+  );
+}
+
+.root[data-variant="arrows"]:not([data-at-x-start], [data-expanded])
+  > .viewport {
+  --shelf-fade-start: var(--space-lg);
+}
+
+.root[data-variant="arrows"]:not([data-at-x-end], [data-expanded]) > .viewport {
+  --shelf-fade-end: var(--space-lg);
+}
+
+.root[data-variant="arrows"][data-overflow-x]:has(
+    > .viewport:focus-visible:not([data-focus-origin="pointer"])
+  ) {
+  border-radius: var(--radius-sm);
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-offset));
+}
+
+.root[data-variant="arrows"][data-overflow-x] > .viewport:focus-visible {
+  outline: none;
+}
+
+.root > .paddle {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: calc(
+    var(--space-2xs) + var(--shelf-tile-width) * 0.3125 -
+      var(--space-control-sm) / 2
+  );
+  display: grid;
+  place-items: center;
+  width: var(--space-control-sm);
+  height: var(--space-control-sm);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-full);
+  padding: 0;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-float);
+  opacity: 0;
+  pointer-events: none;
+  touch-action: manipulation;
+  transition:
+    opacity var(--duration-button-press) var(--easing-button-hover),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.paddle[data-direction="previous"] {
+  inset-inline-start: calc(var(--shelf-inline-padding) - var(--space-xs));
+}
+
+.paddle[data-direction="next"] {
+  inset-inline-end: calc(var(--shelf-inline-padding) - var(--space-xs));
+}
+
+.paddle > svg {
+  scale: var(--shelf-chevron-direction, 1) 1;
+}
+
+.root > .paddle:active:not([aria-disabled]) {
+  transform: scale(var(--shelf-paddle-scale));
+}
+
+.paddle[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+.root:focus-within > .paddle:not([aria-disabled]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .root:hover > .paddle:not([aria-disabled]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .root > .paddle:hover:not([aria-disabled]) {
+    background: var(--color-surface-raised);
+    border-color: var(--color-outline-strong);
+    color: var(--color-on-surface);
+  }
+}
+
+@media (width < 640px) {
+  .root {
+    --shelf-inline-padding: var(--space-gutter-phone);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    --shelf-paddle-scale: 1;
+  }
+
+  .viewport {
+    scroll-behavior: auto;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .root {
+  --shelf-paddle-scale: 1;
+}
+
+:global(:root[data-motion="reduce"]) .viewport {
+  scroll-behavior: auto;
+}

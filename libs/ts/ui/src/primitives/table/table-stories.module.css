@@ -1,0 +1,256 @@
+.example {
+  container: members / inline-size;
+  max-width: 752px;
+  margin-inline: auto;
+  padding: var(--space-md);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+.example[data-phone] {
+  max-width: 358px;
+  padding-block-start: var(--space-2xs);
+}
+@media (width < 640px) {
+  .example[data-phone] {
+    max-width: 278px;
+  }
+}
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--space-sm);
+  margin-block-end: var(--space-xs);
+}
+.title h2 {
+  margin: 0 auto 0 0;
+  font: var(--type-headline-md);
+}
+.count,
+.selection {
+  font: var(--type-mono-sm);
+  color: var(--color-on-surface-muted);
+}
+.selection {
+  color: var(--color-primary);
+}
+.records {
+  table-layout: fixed;
+}
+/* Large text leaves fixed columns no room, so they size to their words and the table scrolls. */
+@container members (width < 12rem) {
+  .records {
+    table-layout: auto;
+  }
+
+  .records .name {
+    min-width: auto;
+  }
+}
+.records .identity {
+  font: inherit;
+  vertical-align: middle;
+}
+.records .check {
+  width: 46px;
+  text-align: center;
+}
+.records .role {
+  width: 104px;
+}
+.records .agents {
+  width: 76px;
+}
+.records .joined {
+  width: 124px;
+}
+.records .actions {
+  width: 50px;
+  text-align: center;
+}
+.records tbody :is(.agents, .joined) {
+  font: var(--type-mono-sm);
+  color: var(--color-on-surface-muted);
+}
+.person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.person > :first-child {
+  flex: none;
+}
+.personText {
+  display: grid;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+.name {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: break-word;
+}
+.email,
+.summary {
+  font: var(--type-body-sm);
+  line-height: 1.35;
+  color: var(--color-on-surface-muted);
+}
+.email {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.email:focus {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.summary {
+  display: none;
+}
+.sort {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: var(--space-target-min);
+  margin-inline-start: -6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+}
+.sort:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+.arrow {
+  opacity: 0;
+  transition:
+    opacity var(--duration-fast) var(--easing-out),
+    transform var(--duration-fast) var(--easing-out);
+}
+.sort[data-direction="ascending"] .arrow {
+  transform: rotate(180deg);
+}
+:is(.agents, .joined) .sort {
+  margin-inline: 0 -6px;
+}
+:is(.agents, .joined) .arrow {
+  position: absolute;
+  inset-inline-end: calc(100% - 3px);
+}
+[aria-sort] .sort,
+.sort:focus-visible {
+  color: var(--color-on-surface);
+}
+[aria-sort] .arrow,
+.sort:focus-visible .arrow {
+  opacity: 1;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sort:hover {
+    color: var(--color-on-surface);
+  }
+
+  .sort:hover .arrow {
+    opacity: 1;
+  }
+}
+@media (pointer: coarse) {
+  .sort {
+    min-height: var(--space-target-touch);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .arrow {
+    transition: none;
+  }
+}
+[data-motion="reduce"] .arrow {
+  transition: none;
+}
+.range {
+  margin: var(--space-xs) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+.loading[data-loading-visible="false"] .skeletonRow > * {
+  visibility: hidden;
+}
+.skeletonRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 80px;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--table-stacked-height);
+}
+.skeletonRow + .skeletonRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+.skeletonRow > div:nth-child(2) {
+  display: grid;
+  gap: var(--space-xs);
+}
+.skeletonRow [data-variant="text"] {
+  height: var(--space-sm);
+}
+.skeletonRow > div:first-child {
+  width: var(--avatar-size);
+  height: var(--avatar-size);
+}
+.skeletonEnd {
+  width: 100%;
+}
+.reason {
+  display: block;
+  padding: var(--space-2xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+@container members (width < 580px) {
+  .selection {
+    display: none;
+  }
+
+  .records :is(.identity, .role, .actions) {
+    vertical-align: top;
+  }
+
+  .records .role {
+    width: 80px;
+    text-align: end;
+    font: var(--type-body-sm);
+  }
+
+  .records .actions {
+    width: var(--space-row-table);
+  }
+
+  .actions > button {
+    margin-block-start: -6px;
+  }
+
+  .summary {
+    display: block;
+  }
+}
+
+@media (width < 640px) {
+  .example[data-phone] .records tbody .identity {
+    padding-inline-end: 0;
+  }
+
+  .example[data-phone] .records tbody .role {
+    width: 64px;
+    padding-inline: 0 var(--space-2xs);
+  }
+
+  .example[data-phone][data-worst] .records tbody .role {
+    width: 104px;
+  }
+}

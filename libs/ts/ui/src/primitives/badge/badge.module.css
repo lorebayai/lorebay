@@ -1,0 +1,93 @@
+.badge {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  vertical-align: middle;
+}
+
+.badge:is([data-variant="count"], [data-variant="new"]) {
+  min-width: max(var(--count-height), 1em);
+  min-height: max(var(--count-height), 1em);
+  border-radius: var(--badge-rounded);
+  padding-inline: var(--count-padding);
+  background: var(--badge-background-color);
+  color: var(--badge-text-color);
+  font: var(--badge-count-typography);
+  white-space: nowrap;
+
+  --count-height: var(--badge-height);
+  --count-padding: var(--badge-count-padding);
+}
+
+.badge[data-placement="inline"][data-size="sm"] {
+  --count-height: var(--badge-sm-height);
+  --count-padding: var(--badge-sm-padding);
+}
+
+.badge:is([data-variant="count"], [data-variant="new"]):is(
+    [data-size="sm"],
+    [data-placement="rail"]
+  ) {
+  font-size: var(--badge-sm-size);
+}
+
+.badge:is(
+    [data-variant="count"],
+    [data-variant="new"]
+  )[data-placement="phone"] {
+  font-size: var(--badge-phone-size);
+}
+
+.badge[data-placement="rail"],
+.badge[data-placement="phone"] {
+  position: absolute;
+  pointer-events: none;
+}
+
+.badge[data-placement="rail"] {
+  inset-block-start: calc(-1 * var(--space-2xs));
+  inset-inline-end: calc(-1 * var(--badge-rail-padding));
+  outline: var(--space-3xs) solid
+    var(--badge-ring-color, var(--color-surface-sunken));
+
+  --count-height: var(--badge-rail-height);
+  --count-padding: var(--badge-rail-padding);
+}
+
+.badge[data-placement="phone"] {
+  inset-block-start: calc(-1 * var(--space-2xs));
+  inset-inline-start: calc(50% + var(--space-2xs));
+
+  --count-height: var(--badge-phone-height);
+  --count-padding: var(--space-2xs);
+}
+
+@container badge-host (inline-size > 0px) {
+  .badge[data-placement="phone"] {
+    inset-inline: auto 0;
+    /* Use the pill's width so enlarged numerals stay inside the host's hit area. */
+    translate: min(0px, calc(100% - 50cqi + var(--space-2xs)));
+  }
+
+  .badge[data-placement="phone"]:dir(rtl) {
+    translate: max(0px, calc(50cqi - 100% - var(--space-2xs)));
+  }
+}
+
+.badge[data-variant="dot"] {
+  width: var(--badge-change-size);
+  height: var(--badge-change-size);
+  border-radius: var(--badge-rounded);
+  background: var(--badge-change-background-color);
+}
+
+.badge[data-variant="dot"][data-placement="rail"] {
+  inset-block-start: var(--badge-change-height);
+  inset-inline-end: var(--badge-change-width);
+}
+
+.badge[data-variant="total"] {
+  color: var(--badge-total-text-color);
+  font: var(--badge-total-typography);
+  line-height: 1;
+}

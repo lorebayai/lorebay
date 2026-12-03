@@ -1,0 +1,328 @@
+"use client";
+
+import {
+  Select as UiSelect,
+  SelectContent as UiSelectContent,
+  SelectEmpty as UiSelectEmpty,
+  SelectGroup as UiSelectGroup,
+  SelectGroupLabel as UiSelectGroupLabel,
+  SelectInput as UiSelectInput,
+  SelectItem as UiSelectItem,
+  SelectItemIndicator as UiSelectItemIndicator,
+  SelectLabel as UiSelectLabel,
+  SelectList as UiSelectList,
+  SelectSeparator as UiSelectSeparator,
+  SelectTrigger as UiSelectTrigger,
+  SelectValue as UiSelectValue,
+  type SelectProps as UiSelectProps,
+} from "@ui-sdk/react/select";
+import { Check, ChevronsUpDown, Search } from "lucide-react";
+import {
+  createContext,
+  type ComponentProps,
+  type ReactNode,
+  useContext,
+  useId,
+  useState,
+} from "react";
+import { Icon } from "../../icon";
+import { cx } from "../../styles/cx";
+import styles from "./select.module.css";
+
+export type SelectProps<T = string> = UiSelectProps<T>;
+
+const SelectMotion = createContext<"instant" | "fade" | undefined>(undefined);
+
+export function Select<T = string>({
+  presentation = "auto",
+  loop = true,
+  onOpenChange,
+  onOpenChangeComplete,
+  ...props
+}: SelectProps<T>) {
+  const [motion, setMotion] = useState<"instant" | "fade">();
+
+  return (
+    <SelectMotion.Provider value={motion}>
+      <UiSelect
+        {...props}
+        presentation={presentation}
+        loop={loop}
+        onOpenChange={(open, details) => {
+          onOpenChange?.(open, details);
+          if (details.canceled) return;
+          if (details.source === "keyboard" || details.source === "virtual") {
+            setMotion("instant");
+          } else if (
+            details.reason !== "swipe" &&
+            (document.documentElement.dataset.motion === "reduce" ||
+              window.matchMedia("(prefers-reduced-motion: reduce)").matches)
+          ) {
+            setMotion("fade");
+          } else {
+            setMotion(undefined);
+          }
+        }}
+        onOpenChangeComplete={(open) => {
+          setMotion(undefined);
+          onOpenChangeComplete?.(open);
+        }}
+      />
+    </SelectMotion.Provider>
+  );
+}
+
+export type SelectLabelProps = Omit<
+  ComponentProps<typeof UiSelectLabel>,
+  "className"
+> & { className?: string };
+
+export function SelectLabel({ className, ...props }: SelectLabelProps) {
+  return <UiSelectLabel {...props} className={cx(styles.label, className)} />;
+}
+
+export type SelectTriggerProps = Omit<
+  ComponentProps<typeof UiSelectTrigger>,
+  "className"
+> & {
+  className?: string;
+  variant?: "field" | "row";
+  size?: "lg";
+  wrap?: boolean;
+};
+
+export function SelectTrigger({
+  className,
+  children = <SelectValue />,
+  variant = "field",
+  size,
+  wrap,
+  ...props
+}: SelectTriggerProps) {
+  return (
+    <UiSelectTrigger
+      {...props}
+      className={cx(styles.trigger, className)}
+      data-variant={variant}
+      data-size={size}
+      data-wrap={wrap || undefined}
+    >
+      {(state) => (
+        <>
+          {typeof children === "function" ? children(state) : children}
+          <Icon icon={ChevronsUpDown} className={styles.chevron} />
+        </>
+      )}
+    </UiSelectTrigger>
+  );
+}
+
+export type SelectValueProps = Omit<
+  ComponentProps<typeof UiSelectValue>,
+  "className"
+> & { className?: string };
+
+export function SelectValue({ className, ...props }: SelectValueProps) {
+  return <UiSelectValue {...props} className={cx(styles.value, className)} />;
+}
+
+export type SelectContentProps = Omit<
+  ComponentProps<typeof UiSelectContent>,
+  "className"
+> & {
+  className?: string;
+  variant?: "choices" | "search";
+  size?: "lg";
+  sheetTitle?: ReactNode;
+};
+
+export function SelectContent({
+  align = "start",
+  alignItemWithTrigger = false,
+  sideOffset = 6,
+  variant = "choices",
+  size,
+  sheetTitle,
+  className,
+  children,
+  ...props
+}: SelectContentProps) {
+  const motion = useContext(SelectMotion);
+  const options = children ?? <SelectList />;
+  return (
+    <UiSelectContent
+      {...props}
+      align={align}
+      alignItemWithTrigger={alignItemWithTrigger}
+      sideOffset={sideOffset}
+      data-variant={variant}
+      data-size={size}
+      data-select-motion={motion}
+      className={cx(styles.content, className)}
+    >
+      {sheetTitle == null
+        ? options
+        : (state) => (
+            <>
+              {state.presentation === "sheet" && (
+                <div className={styles.sheetTitle}>{sheetTitle}</div>
+              )}
+              {typeof options === "function" ? options(state) : options}
+            </>
+          )}
+    </UiSelectContent>
+  );
+}
+
+export type SelectInputProps = Omit<
+  ComponentProps<typeof UiSelectInput>,
+  "className"
+> & { className?: string };
+
+export function SelectInput({ className, ...props }: SelectInputProps) {
+  return (
+    <label className={styles.search}>
+      <Icon icon={Search} className={styles.searchIcon} />
+      <UiSelectInput
+        autoComplete="off"
+        spellCheck={false}
+        enterKeyHint="done"
+        {...props}
+        className={cx(styles.input, className)}
+      />
+    </label>
+  );
+}
+
+export type SelectListProps = Omit<
+  ComponentProps<typeof UiSelectList>,
+  "className"
+> & { className?: string };
+
+export function SelectList({ className, ...props }: SelectListProps) {
+  return <UiSelectList {...props} className={cx(styles.list, className)} />;
+}
+
+export type SelectEmptyProps = Omit<
+  ComponentProps<typeof UiSelectEmpty>,
+  "className"
+> & { className?: string };
+
+export function SelectEmpty({ className, ...props }: SelectEmptyProps) {
+  return <UiSelectEmpty {...props} className={cx(styles.empty, className)} />;
+}
+
+export type SelectItemProps<T = string> = Omit<
+  ComponentProps<typeof UiSelectItem<T>>,
+  "className"
+> & { className?: string; description?: string; hint?: string };
+
+export function SelectItem<T = string>({
+  className,
+  description,
+  hint,
+  children,
+  label,
+  "aria-label": name = label,
+  "aria-describedby": describedBy,
+  ...props
+}: SelectItemProps<T>) {
+  const descriptionId = useId();
+  const descriptionIds = description
+    ? cx(describedBy, descriptionId)
+    : describedBy;
+
+  return (
+    <UiSelectItem<T>
+      {...props}
+      aria-describedby={descriptionIds}
+      aria-label={name}
+      label={label}
+      className={cx(styles.item, className)}
+      data-variant={description ? "described" : "plain"}
+    >
+      {(state) => {
+        const text =
+          typeof children === "function"
+            ? children(state)
+            : (children ?? label);
+        return (
+          <>
+            {description ? (
+              <span className={styles.itemText}>
+                <span>{text}</span>
+                <span className={styles.description} id={descriptionId}>
+                  {description}
+                </span>
+              </span>
+            ) : (
+              <span className={styles.itemLabel} title={label}>
+                {text}
+              </span>
+            )}
+            {hint && <span className={styles.hint}>{hint}</span>}
+            <SelectItemIndicator />
+          </>
+        );
+      }}
+    </UiSelectItem>
+  );
+}
+
+export type SelectItemIndicatorProps = Omit<
+  ComponentProps<typeof UiSelectItemIndicator>,
+  "className"
+> & { className?: string };
+
+export function SelectItemIndicator({
+  children = <Icon icon={Check} />,
+  className,
+  ...props
+}: SelectItemIndicatorProps) {
+  return (
+    <UiSelectItemIndicator
+      keepMounted
+      {...props}
+      className={cx(styles.indicator, className)}
+    >
+      {children}
+    </UiSelectItemIndicator>
+  );
+}
+
+export type SelectGroupProps = Omit<
+  ComponentProps<typeof UiSelectGroup>,
+  "className"
+> & { className?: string };
+
+export function SelectGroup({ className, ...props }: SelectGroupProps) {
+  return <UiSelectGroup {...props} className={cx(styles.group, className)} />;
+}
+
+export type SelectGroupLabelProps = Omit<
+  ComponentProps<typeof UiSelectGroupLabel>,
+  "className"
+> & { className?: string };
+
+export function SelectGroupLabel({
+  className,
+  ...props
+}: SelectGroupLabelProps) {
+  return (
+    <UiSelectGroupLabel
+      {...props}
+      className={cx(styles.groupLabel, className)}
+    />
+  );
+}
+
+export type SelectSeparatorProps = Omit<
+  ComponentProps<typeof UiSelectSeparator>,
+  "className"
+> & { className?: string };
+
+export function SelectSeparator({ className, ...props }: SelectSeparatorProps) {
+  return (
+    <UiSelectSeparator {...props} className={cx(styles.separator, className)} />
+  );
+}

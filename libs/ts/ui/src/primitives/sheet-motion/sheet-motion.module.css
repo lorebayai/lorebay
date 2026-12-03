@@ -1,0 +1,77 @@
+/* The sheet driver writes position, insets, translate and opacity inline. */
+.content[data-presentation="sheet"][data-sheet-fade] {
+  position: fixed !important;
+  inset: auto 0 var(--keyboard-inset, 0px) !important;
+  translate: none !important;
+  opacity: 1 !important;
+}
+
+.content[data-presentation="sheet"][data-sheet-fade][data-driver="scroll-snap"] {
+  /* The native snap position rounds the sheet height to whole CSS pixels. */
+  translate: 0 calc(100% - round(100%, 1px)) !important;
+}
+
+.pointerContent[data-driver="pointer"][data-sheet-fade] {
+  translate: var(--sheet-resting-translate, none) !important;
+  opacity: 1 !important;
+}
+
+:is(
+  .content[data-slot="dialog-content"][data-presentation="sheet"],
+  .pointerContent[data-driver="pointer"]
+)[data-sheet-fade] {
+  /* The SDK also waits for paused animations on descendants. */
+  --button-idle-spinner-animation: none;
+}
+
+.viewportBackdrop::backdrop {
+  background: var(--sheet-backdrop);
+}
+
+.backdrop[data-sheet-fade]:not([data-interactive]),
+:is(
+    :global([data-slot="menu-viewport"]),
+    :global([data-slot="popover-viewport"]),
+    :global([data-slot="dialog-viewport"]),
+    .viewportBackdrop
+  ):has(> .content[data-presentation="sheet"][data-sheet-fade])::backdrop {
+  opacity: 1 !important;
+}
+
+.content[data-presentation="sheet"][data-sheet-fade],
+.pointerContent[data-driver="pointer"][data-sheet-fade],
+.backdrop[data-sheet-fade]:not([data-interactive]),
+:is(
+    :global([data-slot="menu-viewport"]),
+    :global([data-slot="popover-viewport"]),
+    :global([data-slot="dialog-viewport"]),
+    .viewportBackdrop
+  ):has(> .content[data-presentation="sheet"][data-sheet-fade])::backdrop {
+  animation: sheet-fade-in var(--select-sheet-fade-size) var(--easing-out) both;
+}
+
+.content[data-presentation="sheet"][data-sheet-fade][data-ending-style],
+.pointerContent[data-driver="pointer"][data-sheet-fade][data-ending-style],
+.backdrop[data-sheet-fade][data-ending-style]:not([data-interactive]),
+:is(
+    :global([data-slot="menu-viewport"]),
+    :global([data-slot="popover-viewport"]),
+    :global([data-slot="dialog-viewport"]),
+    .viewportBackdrop
+  ):has(
+    > .content[data-presentation="sheet"][data-sheet-fade][data-ending-style]
+  )::backdrop {
+  animation-name: sheet-fade-out;
+}
+
+@keyframes sheet-fade-in {
+  from {
+    filter: opacity(0);
+  }
+}
+
+@keyframes sheet-fade-out {
+  to {
+    filter: opacity(0);
+  }
+}

@@ -1,0 +1,59 @@
+.stage,
+.timeZoneStage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-md);
+  width: min(100%, 390px);
+  padding: 20px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-tray);
+}
+
+.timeZoneStage {
+  min-height: 470px;
+}
+
+.approval {
+  min-height: 400px;
+}
+
+.field {
+  gap: 0;
+}
+
+.fieldLabel,
+.field :global([data-slot="select-label"]) {
+  margin-block-end: 6px;
+  font: var(--type-label-sm);
+  line-height: 1.5;
+}
+
+.plain {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--space-control-md);
+  font: var(--type-label-md);
+  overflow-wrap: anywhere;
+}
+
+.tile > svg {
+  width: var(--select-chevron-width);
+  height: var(--select-chevron-width);
+}
+
+@media (width < 640px) {
+  .stage,
+  .timeZoneStage {
+    max-width: 350px;
+  }
+}
+
+@media (width >= 640px) {
+  .phonePanel {
+    align-self: center;
+    width: 390px;
+    margin-inline: auto;
+  }
+}

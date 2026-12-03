@@ -1,0 +1,114 @@
+.stage {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  width: min(calc(100% - var(--space-md)), 592px);
+  min-height: 420px;
+  margin: var(--space-md) auto;
+  border-radius: var(--radius-xl);
+  padding: 20px 20px 86px;
+  background: var(--color-surface-tray);
+  color: var(--color-on-surface);
+}
+
+.caption {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.stage .card,
+.phone .card {
+  gap: 0;
+  padding-block: var(--space-2xs);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: var(--space-target-touch);
+  padding-block: var(--space-xs);
+  font: var(--type-label-md);
+}
+
+.row + .row {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.value {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-md);
+  white-space: nowrap;
+}
+
+.mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--space-control-md);
+  height: var(--space-control-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+}
+
+.tool {
+  display: grid;
+  flex: 1;
+  gap: var(--space-3xs);
+  min-width: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.tool b {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.phone {
+  width: min(100%, var(--space-breakpoint-sm));
+  min-height: 100dvh;
+  margin-inline: auto;
+  background: var(--color-surface);
+}
+
+.phoneHeader {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: var(--space-2xl);
+}
+
+.phoneHeader h1 {
+  margin: 0;
+  font: var(--popover-sheet-title-typography);
+}
+
+.back {
+  position: absolute;
+  inset-inline-start: max(var(--space-md), env(safe-area-inset-left));
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-primary);
+  font: var(--type-label-md);
+}
+
+.phoneBody {
+  padding: var(--space-sm) max(var(--space-md), env(safe-area-inset-right))
+    var(--space-md) max(var(--space-md), env(safe-area-inset-left));
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: var(--space-2xs);
+  font: var(--type-label-md);
+}

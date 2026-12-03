@@ -1,0 +1,346 @@
+.region {
+  --toast-edge: var(--space-gutter-phone);
+  --toast-stack-gap: var(--space-xs);
+  --toast-side-direction: -1;
+  position: fixed;
+  inset: auto;
+  inset-inline-end: 0;
+  bottom: max(var(--keyboard-inset, 0px), var(--toast-bottom-offset, 0px));
+  width: calc(var(--toast-region-width) + 2 * var(--toast-edge));
+  max-width: 100%;
+  height: calc(var(--toast-front-height) + 2 * var(--toast-edge));
+  max-height: var(--visual-viewport-height, 100dvh);
+  margin: 0;
+  overflow: visible;
+  overscroll-behavior: contain;
+  border: 0;
+  padding: var(--toast-edge);
+  padding-right: max(var(--toast-edge), env(safe-area-inset-right));
+  padding-left: max(var(--toast-edge), env(safe-area-inset-left));
+  padding-bottom: max(var(--toast-edge), env(safe-area-inset-bottom));
+  background: transparent;
+  color: var(--toast-text-color);
+}
+
+.region[data-expanded] {
+  height: calc(
+    var(--toast-stack-height) + (var(--toast-count) - 1) *
+      var(--toast-stack-gap) + 2 * var(--toast-edge)
+  );
+}
+
+.region[data-side="top"] {
+  --toast-side-direction: 1;
+  top: var(--visual-viewport-top, 0px);
+  bottom: auto;
+  padding-top: max(var(--toast-edge), env(safe-area-inset-top));
+}
+
+.region[data-align="start"] {
+  inset-inline: 0 auto;
+}
+
+.region[data-align="center"] {
+  inset-inline: 0;
+  margin-inline: auto;
+  translate: none;
+}
+
+.region[data-variant="phone"] {
+  --toast-edge: var(--space-sm);
+  width: 100%;
+}
+
+.region :global([data-slot="toast-list"]) {
+  position: relative;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.toast {
+  --toast-y: calc(
+    var(--toast-side-direction) * var(--toast-index) * var(--toast-stack-gap)
+  );
+  --toast-scale: max(0, calc(1 - var(--toast-index) * 0.05));
+  display: grid;
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  z-index: calc(var(--toast-count) - var(--toast-index));
+  grid-template-columns:
+    auto minmax(0, 1fr) fit-content(var(--toast-action-width))
+    auto;
+  align-items: center;
+  width: 100%;
+  height: var(--toast-height);
+  min-height: var(--space-target-touch);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--toast-rounded);
+  padding: var(--toast-padding) var(--space-sm) var(--toast-padding) 14px;
+  background: var(--toast-background-color);
+  color: var(--toast-text-color);
+  font: var(--toast-typography);
+  box-shadow: var(--shadow-float);
+  transform: translate(
+      var(--toast-swipe-x, 0px),
+      calc(var(--toast-y) + var(--toast-swipe-y, 0px))
+    )
+    scale(var(--toast-scale));
+  transform-origin: top center;
+  transition:
+    transform var(--toast-motion-size) var(--easing-out),
+    opacity var(--toast-motion-size) var(--easing-out);
+  overflow-wrap: anywhere;
+}
+
+.region[data-side="top"] .toast {
+  top: 0;
+  bottom: auto;
+  transform-origin: bottom center;
+}
+
+.toast:not([data-front], [data-expanded]) {
+  height: var(--toast-front-height);
+}
+
+.toast > :not(.progress) {
+  transition: opacity var(--duration-popover) var(--easing-out);
+}
+
+.toast:not([data-front], [data-expanded]) > :not(.progress) {
+  opacity: 0;
+}
+
+.toast[data-expanded] {
+  --toast-y: calc(
+    var(--toast-side-direction) *
+      (var(--toast-offset) + var(--toast-index) * var(--toast-stack-gap))
+  );
+  --toast-scale: 1;
+}
+
+.toast[data-starting-style],
+.toast[data-ending-style] {
+  opacity: 0;
+}
+
+.toast:is([data-starting-style], [data-ending-style])[data-front] {
+  --toast-y: calc(-1 * var(--toast-side-direction) * var(--offset-toast));
+}
+
+.toast[data-ending-style] {
+  transition-duration: calc(var(--toast-motion-size) * 0.75);
+}
+
+.toast[data-swiping] {
+  transition: none;
+}
+
+.region[data-variant="phone"] .toast {
+  touch-action: pan-x;
+  user-select: none;
+}
+
+.region[data-variant="phone"] .toast[data-swiping] {
+  opacity: clamp(
+    0.2,
+    calc(1 - max(0px, var(--toast-swipe-y, 0px)) / (var(--toast-height) * 2.5)),
+    1
+  );
+}
+
+.toast[data-ending-style][data-swipe-direction="down"] {
+  --toast-y: var(--toast-height);
+}
+
+.toast[data-ending-style][data-swipe-direction="up"] {
+  --toast-y: calc(-1 * var(--toast-height));
+}
+
+.toast[data-ending-style][data-swipe-direction="right"] {
+  transform: translateX(100%);
+}
+
+.toast[data-ending-style][data-swipe-direction="left"] {
+  transform: translateX(-100%);
+}
+
+.icon {
+  grid-column: 1;
+  grid-row: 1;
+  margin-inline-end: var(--toast-padding);
+}
+
+.toast[data-type="error"] .icon {
+  align-self: start;
+  margin-top: var(--space-3xs);
+  color: color-mix(
+    in oklab,
+    var(--color-dot-danger) 70%,
+    var(--toast-text-color)
+  );
+}
+
+.title {
+  display: -webkit-box;
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.description {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
+  margin-top: var(--space-border);
+  color: var(--toast-description-text-color);
+  font: var(--toast-description-typography);
+}
+
+.toast > :is(.action, .close) {
+  display: inline-grid;
+  place-items: center;
+  grid-row: 1 / span 2;
+  min-width: 0;
+  min-height: var(--space-control-md);
+  border: 0;
+  border-radius: var(--toast-control-rounded);
+  padding: 0 var(--space-xs);
+  background: transparent;
+  color: inherit;
+  font: var(--toast-action-typography);
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    opacity var(--duration-popover) var(--easing-out),
+    transform var(--duration-button-press) var(--easing-out),
+    background-color var(--duration-button-hover) var(--easing-out),
+    color var(--duration-button-hover) var(--easing-out);
+}
+
+.toast:where(:not(:has(.description))) > :is(.action, .close) {
+  grid-row: 1;
+}
+
+.action {
+  grid-column: 3;
+  margin-block: -6px;
+  margin-inline-start: var(--toast-padding);
+}
+
+.toast > .close {
+  grid-column: 4;
+  min-height: var(--space-control-sm);
+  margin: -4px -4px -4px 8px;
+}
+
+.toast > .close[data-icon-only] {
+  width: var(--space-control-sm);
+  padding: 0;
+  color: var(--toast-description-text-color);
+}
+
+.toast[data-type="error"] > :is(.action, .close) {
+  align-self: start;
+}
+
+.toast > :is(.action, .close):focus-visible {
+  outline: var(--space-focus-ring) solid var(--toast-text-color);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.toast > :is(.action, .close):active {
+  transform: scale(var(--scale-button-press));
+}
+
+.toast:focus-visible {
+  outline-color: var(--toast-text-color);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.toast[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+.progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--space-3xs);
+  background: color-mix(in oklab, var(--toast-text-color) 55%, transparent);
+  transform-origin: left;
+  pointer-events: none;
+  animation: countdown var(--toast-progress-duration) var(--easing-linear) both;
+}
+
+.progress:dir(rtl) {
+  transform-origin: right;
+}
+
+.region:focus-within .progress,
+.toast:is([data-swiping], :has([data-pending])) .progress,
+.progress[data-page-paused] {
+  animation-play-state: paused;
+}
+
+/* ui-sdk unmounts a leaving toast only once its subtree's animations finish, so a paused countdown would keep it mounted. */
+.toast[data-ending-style] .progress {
+  opacity: 0;
+  animation: none;
+}
+
+@keyframes countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .region:hover .progress {
+    animation-play-state: paused;
+  }
+
+  .toast > :is(.action, .close):hover {
+    background: color-mix(in oklab, var(--toast-text-color) 12%, transparent);
+    color: var(--toast-text-color);
+  }
+}
+
+@media (pointer: coarse) {
+  .toast > :is(.action, .close) {
+    min-width: var(--space-target-touch);
+    min-height: var(--space-target-touch);
+    margin-block: -12px;
+  }
+
+  .toast > .close[data-icon-only] {
+    width: var(--space-target-touch);
+  }
+}
+
+:global(:root[data-motion="reduce"])
+  :is(.toast, .toast > :not(.progress), .toast > :is(.action, .close)) {
+  transition: none;
+}
+
+:global(:root[data-motion="reduce"]) .progress {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast > :not(.progress),
+  .toast > :is(.action, .close) {
+    transition: none;
+  }
+
+  .progress {
+    animation: none;
+  }
+}

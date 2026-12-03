@@ -1,0 +1,83 @@
+.example {
+  inline-size: min(100%, var(--radio-story-stage-width));
+  min-inline-size: 0;
+  margin-inline: auto;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-xs);
+}
+
+.stage {
+  padding: var(--space-icon-md);
+  border-radius: var(--radio-story-stage-rounded);
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.stage[data-size="phone"] {
+  /* Storybook's padding grows with text, so the frame's own side padding gives way. */
+  padding: var(--space-md) clamp(0px, 100% - 12rem, var(--space-md));
+  background: var(--color-surface);
+  box-shadow: none;
+}
+
+.stage[data-size="phone"][data-embedded] {
+  padding: var(--space-xs) 0 0;
+  background: transparent;
+}
+
+.stage .sheet {
+  gap: var(--space-sm);
+}
+
+.stage[data-size="phone"] .sheet {
+  padding: 14px var(--space-md);
+}
+
+.legend {
+  display: block;
+  margin-block-end: var(--space-2xs);
+  font: var(--type-label-sm);
+}
+
+.nameField {
+  display: grid;
+  gap: var(--space-xs);
+  font: var(--type-label-sm);
+}
+
+.stage[data-size="phone"] .nameField input {
+  min-block-size: var(--space-target-touch);
+  font: var(--type-body-lg);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: min(100%, var(--space-dialog-max));
+  margin-inline: auto;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+@media (width <= 640px) {
+  .example {
+    inline-size: min(
+      100% - clamp(0px, 100% - 12rem, 30px),
+      var(--radio-story-stage-width)
+    );
+  }
+
+  .stage:not([data-size="phone"]) {
+    padding: 14px;
+  }
+}

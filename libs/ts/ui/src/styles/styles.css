@@ -1,0 +1,12 @@
+@layer ui-sdk, lorebay-base;
+
+@import "./tokens.css";
+@import "./fonts.css" layer(lorebay-base);
+@import "./reset.css" layer(lorebay-base);
+@import "./motion.css";
+
+@layer ui-sdk {
+  :where([data-slot][hidden]:not([hidden="until-found"])) {
+    display: none !important;
+  }
+}

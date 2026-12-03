@@ -1,0 +1,93 @@
+.stage,
+.phone {
+  display: grid;
+  align-content: start;
+  width: min(100%, var(--code-block-story-stage-width));
+  min-width: 0;
+}
+
+.stage {
+  gap: var(--code-block-story-json-size);
+  border-radius: var(--code-block-story-stage-rounded);
+  padding: var(--code-block-story-stage-padding);
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.card[data-size="tight"] {
+  gap: var(--space-xs);
+}
+
+.meta,
+.caption {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.35;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: var(--radius-md);
+}
+
+.clock {
+  width: var(--code-block-story-clock-size);
+  height: var(--code-block-story-clock-size);
+  color: var(--color-on-surface-subtle);
+}
+
+.lead {
+  margin: 0;
+  font: var(--type-label-md);
+  line-height: 1.4;
+}
+
+.json {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.phone {
+  gap: var(--space-sm);
+  min-height: var(--code-block-story-phone-height);
+  border-radius: var(--code-block-story-phone-rounded);
+  /* Storybook's padding grows with text, so the frame's own side padding gives way. */
+  padding: var(--space-sm) clamp(0px, 100% - 12rem, var(--space-md))
+    var(--space-md);
+  background: var(--color-surface);
+  box-shadow:
+    inset 0 0 0 var(--space-border) var(--color-outline),
+    var(--shadow-float);
+  color: var(--color-on-surface-muted);
+  font: var(--code-block-story-phone-typography);
+  overflow-wrap: anywhere;
+}
+
+.phone > p {
+  margin: 0;
+}
+
+.phone[data-embedded] {
+  width: auto;
+  min-height: 0;
+  padding: var(--space-xs) 0 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (width <= 640px) {
+  .stage,
+  .phone {
+    width: min(
+      calc(100% - var(--space-xl) + var(--space-3xs)),
+      var(--code-block-story-stage-width)
+    );
+  }
+
+  .stage {
+    padding: var(--code-block-inline-padding);
+  }
+}

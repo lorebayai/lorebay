@@ -1,0 +1,51 @@
+.trigger {
+  max-width: 100%;
+}
+
+.content {
+  max-width: min(var(--tooltip-width), var(--available-width));
+  max-height: var(--available-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--tooltip-rounded);
+  padding: var(--tooltip-padding) var(--space-xs);
+  background: var(--tooltip-background-color);
+  color: var(--tooltip-text-color);
+  font: var(--tooltip-typography);
+  box-shadow: var(--shadow-float);
+  overflow-wrap: anywhere;
+  transform-origin: var(--transform-origin);
+  transition:
+    opacity var(--tooltip-enter-size) var(--easing-out),
+    scale var(--tooltip-enter-size) var(--easing-out);
+}
+
+.content[data-starting-style],
+.content[data-ending-style] {
+  opacity: 0;
+  scale: var(--tooltip-scale-size);
+}
+
+.content[data-ending-style] {
+  transition-duration: var(--tooltip-exit-size);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .content {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .content {
+  transition: none;
+}
+
+.content:is([data-instant], [data-focus]) {
+  transition: none;
+}
+
+@media (pointer: coarse) {
+  .content {
+    pointer-events: none;
+  }
+}

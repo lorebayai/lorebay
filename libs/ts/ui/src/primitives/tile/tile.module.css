@@ -1,0 +1,83 @@
+.tile {
+  --tile-edge: var(--space-control-md);
+  --tile-fill: var(--color-agent-tint-1);
+  --tile-ink: var(--color-on-surface);
+  --tile-radius: var(--radius-lg);
+  --tile-type: var(--tile-typography);
+
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--tile-edge);
+  block-size: var(--tile-edge);
+  border-radius: var(--tile-radius);
+  background: var(--tile-fill);
+  color: var(--tile-ink);
+  font: var(--tile-type);
+  vertical-align: middle;
+}
+
+.tile[data-tone="tint-2"] {
+  --tile-fill: var(--color-agent-tint-2);
+}
+
+.tile[data-tone="tint-3"] {
+  --tile-fill: var(--color-agent-tint-3);
+}
+
+.tile[data-tone="inverse"] {
+  --tile-fill: var(--color-on-surface);
+  --tile-ink: var(--color-surface);
+}
+
+.tile[data-variant="label"] {
+  --tile-type: var(--tile-label-typography);
+}
+
+.tile[data-size="xs"] {
+  --tile-edge: var(--space-icon-md);
+  --tile-radius: var(--radius-md);
+  --tile-type: var(--tile-xs-typography);
+}
+
+.tile[data-size="sm"] {
+  --tile-edge: var(--space-target-min);
+  --tile-radius: var(--radius-md);
+  --tile-type: var(--type-label-badge);
+}
+
+.tile[data-size="phone"] {
+  --tile-edge: var(--tile-phone-size);
+  --tile-type: var(--tile-label-typography);
+}
+
+.tile[data-size="phone"] .icon {
+  width: var(--tile-phone-icon-size);
+  height: var(--tile-phone-icon-size);
+}
+
+.tile[data-size="lg"] {
+  --tile-edge: var(--space-target-touch);
+  --tile-type: var(--tile-lg-typography);
+}
+
+.tile[data-image] {
+  overflow: hidden;
+  background: var(--color-surface-raised);
+}
+
+.tile[data-image]::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+  content: "";
+  pointer-events: none;
+}
+
+.image {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}

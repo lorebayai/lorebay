@@ -1,0 +1,119 @@
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--state-chip-dot-size);
+  min-height: var(--state-chip-height);
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: var(--state-chip-padding);
+  border-radius: var(--state-chip-rounded);
+  background: var(--state-chip-background-color);
+  color: var(--state-chip-text-color);
+  font: var(--state-chip-typography);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+.label {
+  min-inline-size: 0;
+  white-space: normal;
+  max-inline-size: 100%;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+.dot {
+  flex: none;
+  width: var(--state-chip-dot-size);
+  height: var(--state-chip-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--state-chip-dot-color, var(--color-on-surface-subtle));
+}
+
+.chip[data-variant="on"] {
+  --state-chip-dot-color: var(--color-dot-success);
+}
+
+.chip[data-variant="risk"] {
+  --state-chip-dot-color: var(--color-dot-warning);
+}
+
+.chip[data-variant="off"] {
+  --state-chip-dot-color: var(--color-dot-danger);
+}
+
+.chip[data-variant="info"] {
+  --state-chip-dot-color: var(--color-primary);
+}
+
+.chip[data-leading="custom"] {
+  padding-inline-start: var(--state-chip-leading-padding);
+}
+
+.chip[data-appearance="struck"] {
+  color: var(--color-on-surface-muted);
+  text-decoration: line-through;
+}
+
+.chip[data-appearance="draft"] {
+  border: var(--space-border) dashed var(--color-outline-strong);
+  background: transparent;
+}
+
+.chip[data-appearance="plain"] {
+  position: relative;
+  gap: var(--space-2xs);
+  min-block-size: 0;
+  padding: var(--state-chip-plain-padding) var(--state-chip-plain-size)
+    var(--state-chip-plain-padding) var(--space-xs);
+  border: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--state-chip-plain-typography);
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.chip[data-appearance="plain"][data-variant="off"] {
+  color: var(--color-danger);
+  background: var(--color-danger-subtle);
+}
+
+.chip[data-appearance="plain"][data-variant="risk"] {
+  color: var(--color-warning);
+  background: var(--color-warning-subtle);
+}
+
+.chip[data-appearance="plain"][data-variant="on"] {
+  color: var(--color-success);
+  background: var(--color-success-subtle);
+}
+
+.chip[data-appearance="plain"][data-variant="info"] {
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+.chip[data-appearance="plain"] svg {
+  flex: none;
+  inline-size: var(--state-chip-plain-icon-size);
+  block-size: var(--state-chip-plain-icon-size);
+}
+
+button.chip[data-appearance="plain"] {
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  button.chip[data-appearance="plain"]::before {
+    position: absolute;
+    left: 50%;
+    inset-block-start: 50%;
+    inline-size: max(100%, var(--space-target-touch));
+    min-block-size: var(--space-target-touch);
+    content: "";
+    translate: -50% -50%;
+  }
+}

@@ -1,0 +1,263 @@
+.tree {
+  min-width: 0;
+}
+
+.item {
+  outline: none;
+}
+
+.label {
+  --tree-row-indent: calc((min(var(--tree-level, 1), 4) - 1) * var(--space-md));
+
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: var(--tree-row-height);
+  padding: 7px 10px 7px calc(var(--space-xs) + var(--tree-row-indent));
+  border-radius: var(--tree-row-rounded);
+  font: var(--type-body-md);
+  line-height: var(--tree-indicator-height);
+  cursor: default;
+  transition: background-color var(--duration-fast) var(--easing-out);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .label:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.item[aria-selected="true"] > .label,
+.drillRow[aria-current="true"] {
+  background: var(--color-primary-subtle);
+}
+
+.item:focus-visible > .label {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.item[aria-disabled="true"] > .label,
+.drillRow:disabled {
+  color: var(--color-on-surface-muted);
+}
+
+.indicator {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--tree-indicator-width);
+  height: var(--tree-indicator-height);
+  color: var(--color-on-surface-subtle);
+  transition: transform var(--duration-popover) var(--easing-out);
+}
+
+.item[aria-selected="true"] > .label .indicator {
+  color: light-dark(
+    var(--color-on-surface-muted),
+    var(--color-on-surface-subtle)
+  );
+}
+
+.item[aria-expanded="true"] > .label .indicator {
+  transform: rotate(90deg);
+}
+
+.chevron[data-size] {
+  width: var(--tree-indicator-size);
+  height: var(--tree-indicator-size);
+}
+
+.nodeIcon {
+  flex: none;
+  align-self: flex-start;
+  height: var(--tree-indicator-height);
+  color: var(--color-on-surface-muted);
+}
+
+.name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: break-word;
+  font-weight: 500;
+}
+
+.item:not([aria-expanded]) > .label .name {
+  font-weight: 400;
+}
+
+.count {
+  flex: none;
+  min-width: var(--tree-row-width);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: var(--tree-indicator-height);
+  text-align: end;
+}
+
+.end {
+  flex: none;
+  margin-block: -1px;
+}
+
+.group {
+  height: var(--tree-group-height);
+  overflow: clip;
+  transition: height var(--duration-menu-copy) var(--easing-out);
+}
+
+.group[data-starting-style],
+.group[data-ending-style] {
+  height: 0;
+}
+
+.empty,
+.drillEmpty {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.empty {
+  padding: 7px 10px 7px
+    calc(
+      var(--space-xs) + (min(var(--tree-group-level, 2), 5) - 1) *
+        var(--space-md) + var(--space-lg)
+    );
+}
+
+.drill {
+  position: relative;
+  isolation: isolate;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.level {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  /* The side padding gives way at large text, so titles and names keep their words whole. */
+  padding: var(--space-2xs) clamp(0px, 100% - 12rem, var(--space-md))
+    var(--space-md);
+  background: var(--color-surface);
+  transform: translateX(100%);
+  visibility: hidden;
+  transition:
+    transform var(--duration-slow) var(--easing-out),
+    visibility var(--duration-slow);
+}
+
+.level[data-state="active"],
+.level[data-state="under"] {
+  visibility: visible;
+}
+
+.level[data-state="active"] {
+  position: relative;
+  height: 100%;
+  transform: translateX(0);
+}
+
+.level[data-state="under"] {
+  transform: translateX(var(--tree-drill-parallax-size));
+}
+
+.level[data-state="outgoing"] {
+  pointer-events: none;
+}
+
+@starting-style {
+  .level[data-state="active"] {
+    transform: translateX(100%);
+  }
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--space-target-touch);
+  margin-inline-start: -6px;
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: var(--type-label-button-touch);
+  text-align: start;
+  touch-action: manipulation;
+}
+
+.title {
+  margin: 2px 0 var(--space-xs);
+  font: var(--tree-drill-title-typography);
+  overflow-wrap: break-word;
+}
+
+.title:focus-visible,
+.back:focus-visible,
+.drillRow:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.drillRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--tree-drill-row-height);
+  padding: var(--space-xs) 0;
+  border: 0;
+  border-bottom: 1px solid var(--color-outline-subtle);
+  background: none;
+  color: var(--color-on-surface);
+  font: var(--type-label-button-touch);
+  text-align: start;
+  touch-action: manipulation;
+}
+
+.drillRow[aria-current="true"] {
+  margin-inline: calc(-1 * var(--space-xs));
+  padding-inline: var(--space-xs);
+  border-radius: var(--tree-row-rounded);
+}
+
+.drillRow .count {
+  min-width: 0;
+}
+
+.drillRow .nodeIcon {
+  align-self: center;
+  color: inherit;
+}
+
+.drillIcon[data-size],
+.drillRow .nodeIcon[data-size] {
+  width: var(--tree-drill-icon-size);
+  height: var(--tree-drill-icon-size);
+}
+
+.drillChevron {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+@media (pointer: coarse) {
+  .label {
+    min-height: var(--space-target-touch);
+  }
+}
+
+:global([data-motion="reduce"]) :is(.label, .indicator, .group, .level) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .label,
+  .indicator,
+  .group,
+  .level {
+    transition: none;
+  }
+}

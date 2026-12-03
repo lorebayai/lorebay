@@ -1,0 +1,4 @@
+.delayed {
+  display: block;
+  min-width: 0;
+}

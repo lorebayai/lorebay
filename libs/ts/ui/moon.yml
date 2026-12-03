@@ -1,2 +1,59 @@
 language: "typescript"
 layer: "library"
+
+fileGroups:
+  ui:
+    - "scripts/**/*"
+    - ".storybook/**/*"
+
+tasks:
+  tokens:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "node scripts/tokens.ts"
+    inputs:
+      - "scripts/tokens.ts"
+      - "design/DESIGN.md"
+    outputs:
+      - "src/styles/tokens.css"
+      - "src/styles/tokens.ts"
+  stylelint:
+    toolchains: ["javascript", "node", "typescript"]
+    command: 'stylelint "src/**/*.css"'
+    deps: ["~:tokens"]
+    inputs:
+      - "src/**/*.css"
+      - "stylelint.config.js"
+  format:
+    toolchains: ["javascript", "node", "typescript"]
+    inputs: ["@group(ui)"]
+  lint:
+    toolchains: ["javascript", "node", "typescript"]
+    deps: ["~:tokens"]
+    inputs: ["@group(ui)"]
+  typecheck:
+    toolchains: ["javascript", "node", "typescript"]
+    deps: ["~:tokens"]
+    inputs: ["@group(ui)"]
+  storybook:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "storybook dev -p 6006 --no-open"
+    preset: "server"
+    deps: ["~:tokens"]
+    env:
+      STORYBOOK_DISABLE_TELEMETRY: "1"
+    inputs:
+      - "@group(typescript)"
+      - "@group(ui)"
+      - "design/brand/**/*"
+  build-storybook:
+    toolchains: ["javascript", "node", "typescript"]
+    command: "storybook build"
+    deps: ["~:tokens"]
+    env:
+      STORYBOOK_DISABLE_TELEMETRY: "1"
+    inputs:
+      - "@group(typescript)"
+      - "@group(ui)"
+      - "design/brand/**/*"
+    outputs:
+      - "storybook-static"

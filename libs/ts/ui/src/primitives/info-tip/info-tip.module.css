@@ -1,0 +1,74 @@
+.label {
+  overflow-wrap: anywhere;
+}
+
+.lastWord {
+  white-space: nowrap;
+}
+
+.lastWord .trigger {
+  width: var(--info-tip-trigger-size);
+  height: var(--info-tip-trigger-size);
+  min-width: 0;
+  min-height: 0;
+  margin-block: calc(-1 * var(--space-2xs));
+  margin-inline-start: var(--space-border);
+  vertical-align: middle;
+}
+
+.lastWord .trigger[aria-expanded="true"] {
+  color: var(--color-on-surface);
+}
+
+.trigger .icon {
+  width: var(--info-tip-icon-size);
+  height: var(--info-tip-icon-size);
+}
+
+.content[data-presentation="popover"] {
+  --popover-width: max-content;
+  --popover-typography: var(--type-body-sm);
+
+  gap: var(--space-xs);
+  max-width: min(var(--info-tip-width), var(--available-width));
+  padding: var(--info-tip-padding) var(--space-sm);
+}
+
+.content[data-presentation="popover"] .title {
+  display: none;
+}
+
+.content[data-presentation="popover"] .description {
+  color: var(--color-on-surface);
+}
+
+.content[data-presentation="popover"] .action {
+  align-self: start;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--color-primary);
+  font: var(--type-label-button);
+  line-height: 1.45;
+  box-shadow: none;
+  text-align: start;
+}
+
+.content[data-presentation="sheet"] {
+  box-shadow: var(--shadow-float);
+}
+
+.content[data-presentation="sheet"] .description {
+  font: var(--info-tip-sheet-description-typography);
+}
+
+.content[data-presentation="sheet"] .action {
+  margin-block-start: 6px;
+}
+
+@media (pointer: coarse) {
+  .content[data-presentation="popover"] .action {
+    min-height: var(--space-target-touch);
+  }
+}

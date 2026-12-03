@@ -1,0 +1,224 @@
+.root {
+  --crop-inset: var(--image-cropper-padding);
+  --crop-gap: 10px;
+  --crop-control: var(--space-control-md);
+  --crop-thumb: var(--space-icon-sm);
+  --crop-settle: var(--image-cropper-settle-size);
+  --crop-thumb-press: 1.1;
+
+  display: grid;
+  gap: var(--crop-gap);
+  min-width: 0;
+}
+
+.viewport {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  touch-action: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  cursor: grab;
+}
+
+.viewport[data-inactive] {
+  touch-action: auto;
+  cursor: default;
+}
+
+.viewport[data-dragging] {
+  cursor: grabbing;
+}
+
+.image {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+}
+
+.image[data-settling] {
+  transition: transform var(--crop-settle) var(--easing-out);
+}
+
+.mask {
+  position: absolute;
+  inset: var(--crop-inset);
+  border: var(--image-cropper-mask-size) solid
+    color-mix(in oklab, var(--color-inverse-on-surface) 75%, transparent);
+  border-radius: 50%;
+  box-shadow:
+    0 0 0 var(--space-border) var(--color-inverse-surface),
+    0 0 0 100vmax var(--color-scrim);
+  pointer-events: none;
+}
+
+.root[data-variant="square"] .mask {
+  border-radius: var(--image-cropper-square-rounded);
+}
+
+.zoom {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.zoom .zoomButton {
+  width: var(--crop-control);
+  height: var(--crop-control);
+}
+
+.zoom .zoomButton::before {
+  content: none;
+}
+
+.zoom .zoomButton:is([data-disabled], [aria-disabled="true"]) {
+  color: var(--color-outline-strong);
+}
+
+.slider {
+  flex: 1;
+  min-width: 0;
+  margin-inline: var(--space-2xs);
+}
+
+.sliderControl {
+  display: grid;
+  align-items: center;
+  min-height: var(--crop-control);
+  touch-action: none;
+  cursor: pointer;
+}
+
+.slider[data-disabled] .sliderControl {
+  touch-action: auto;
+  cursor: default;
+}
+
+.track {
+  position: relative;
+  height: var(--space-2xs);
+  margin-inline: calc(var(--crop-thumb) / 2);
+  border-radius: var(--radius-full);
+}
+
+.track::before {
+  position: absolute;
+  inset: 0 calc(var(--crop-thumb) / -2);
+  border-radius: inherit;
+  background: var(--color-outline-strong);
+  content: "";
+}
+
+.indicator {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--color-primary);
+}
+
+.slider[data-zoomed] .indicator::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: calc(var(--crop-thumb) / -2);
+  width: var(--crop-thumb);
+  border-radius: inherit;
+  background: inherit;
+  content: "";
+}
+
+.thumb {
+  top: 50%;
+  width: var(--crop-thumb);
+  height: var(--crop-thumb);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-control);
+  transition: scale var(--duration-fast) var(--easing-out);
+}
+
+.sliderControl[data-dragging] .thumb {
+  scale: var(--crop-thumb-press);
+}
+
+.viewport:focus-visible,
+.thumb:has(:focus-visible) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-2xs);
+}
+
+.error {
+  margin: 0;
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.root[data-size="phone"] {
+  --crop-inset: var(--space-md);
+  --crop-gap: 14px;
+  --crop-control: var(--space-target-touch);
+
+  padding-block-end: var(--space-md);
+}
+
+.root[data-size="phone"] .viewport {
+  border-radius: 0;
+}
+
+.root[data-size="phone"] .zoom {
+  padding-inline: var(--space-sm);
+}
+
+.root[data-size="phone"] .actions {
+  flex-direction: column;
+  padding-inline: var(--space-md);
+}
+
+.root[data-size="phone"] .actions > button {
+  min-height: var(--space-target-touch);
+  font: var(--type-label-button-touch);
+}
+
+.root[data-sticky-actions] .actions {
+  position: sticky;
+  z-index: 1;
+  inset-block-end: 0;
+  padding-block: var(--space-xs);
+  background: var(--color-surface-raised);
+}
+
+.root[data-sticky-actions][data-size="phone"] .actions > button {
+  min-block-size: var(--space-2xl);
+}
+
+@media (pointer: coarse) {
+  .root {
+    --crop-control: var(--space-target-touch);
+    --crop-thumb: var(--space-lg);
+  }
+
+  .actions > button {
+    min-width: var(--space-target-touch);
+    min-height: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    --crop-settle: 0ms;
+    --crop-thumb-press: none;
+  }
+}
+
+:global([data-motion="reduce"]) .root {
+  --crop-settle: 0ms;
+  --crop-thumb-press: none;
+}

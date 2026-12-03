@@ -1,0 +1,31 @@
+.spot {
+  display: block;
+  flex-shrink: 0;
+  width: var(--spot-size);
+  height: var(--spot-size);
+}
+
+.spot[data-size="lg"] {
+  width: var(--spot-lg-size);
+  height: var(--spot-lg-size);
+}
+
+.object {
+  fill: var(--illustration-object);
+}
+
+.objectShade {
+  fill: var(--illustration-object-shade);
+}
+
+.prop {
+  fill: var(--illustration-prop);
+}
+
+.water {
+  fill: var(--illustration-water);
+}
+
+.waterLight {
+  fill: var(--illustration-water-light);
+}

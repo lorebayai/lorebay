@@ -1,0 +1,127 @@
+.stage {
+  container: settings-stage / inline-size;
+  display: grid;
+  width: min(calc(100% - var(--space-xl)), var(--switch-story-stage-width));
+  min-height: var(--switch-story-stage-height);
+  margin: var(--space-md) auto;
+  border-radius: var(--switch-story-stage-rounded);
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+  anchor-name: --switch-example;
+}
+
+.stage[data-variant="phone"] {
+  grid-template-rows: auto 1fr auto;
+  width: min(calc(100% - var(--space-xl)), var(--switch-story-phone-width));
+  min-height: var(--switch-story-phone-height);
+  overflow: hidden;
+  border-radius: var(--switch-story-phone-rounded);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sheet), var(--shadow-modal);
+}
+
+.body {
+  align-self: start;
+  padding: 20px 20px 84px;
+}
+
+.stage[data-variant="phone"] .body {
+  padding: var(--space-sm) var(--space-md)
+    calc(var(--space-md) + var(--space-3xl));
+}
+
+.card {
+  gap: 0;
+  padding-block: var(--space-2xs) 6px;
+}
+
+.card[data-variant="phone"] {
+  padding-block: var(--space-3xs) var(--space-2xs);
+}
+
+.phoneHeader {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: max(14px, env(safe-area-inset-top)) var(--space-md) 10px;
+}
+
+.phoneHeader h1 {
+  font: var(--switch-story-phone-header-typography);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  color: var(--color-primary);
+  font: var(--type-label-button-touch);
+}
+
+.back svg {
+  width: var(--switch-story-phone-header-size);
+  height: var(--switch-story-phone-header-size);
+}
+
+.phoneTabs {
+  display: flex;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding: 6px var(--space-xs) max(10px, env(safe-area-inset-bottom));
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-muted);
+  font: var(--switch-story-phone-tab-typography);
+  anchor-name: --switch-example-tabs;
+}
+
+.phoneTabs > span {
+  position: relative;
+  container: badge-host / inline-size;
+  display: grid;
+  flex: 1;
+  justify-items: center;
+  gap: var(--space-3xs);
+}
+
+.phoneTabs > span[data-current] {
+  color: var(--color-primary);
+}
+
+.phoneTabs svg {
+  width: var(--space-icon-md);
+  height: var(--space-icon-md);
+}
+
+.toastRegion[data-slot="toast-region"] {
+  position-anchor: --switch-example;
+  inset-inline: auto anchor(right);
+  bottom: anchor(bottom);
+  max-width: anchor-size(width);
+}
+
+.stage[data-variant="phone"] .toastRegion[data-slot="toast-region"] {
+  inset-inline: anchor(left) anchor(right);
+  bottom: anchor(--switch-example-tabs top);
+  width: anchor-size(width);
+}
+
+.nativeStates {
+  display: grid;
+  gap: var(--space-md);
+  width: min(100%, 280px);
+  margin: var(--space-xl) auto;
+  padding-inline: var(--space-md);
+}
+
+.nativeStates label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: var(--space-target-touch);
+  font: var(--type-label-md);
+}
+
+@media (width < 640px) {
+  .stage:not([data-variant="phone"]) .body {
+    padding: 14px 14px 84px;
+  }
+}

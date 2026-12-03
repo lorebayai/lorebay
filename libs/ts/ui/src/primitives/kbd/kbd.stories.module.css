@@ -1,0 +1,384 @@
+.specimen {
+  max-width: 390px;
+  color: var(--color-on-surface);
+}
+
+.platform {
+  display: flex;
+  justify-self: end;
+  width: fit-content;
+  margin-block-end: var(--space-sm);
+  padding: var(--space-3xs);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-hover);
+}
+
+.platform button {
+  position: relative;
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-3xs) 10px;
+  background: transparent;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-button);
+}
+
+.platform button[aria-pressed="true"] {
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-control);
+}
+
+.stage {
+  display: grid;
+  gap: 18px;
+  padding: var(--space-icon-md);
+  border-radius: 14px;
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.keys {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  direction: ltr;
+}
+
+.separator {
+  padding-inline: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.3;
+}
+
+.basicList,
+.shortcutSheet {
+  margin: 0;
+  padding: var(--space-2xs) 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+}
+
+.basicList {
+  list-style: none;
+}
+
+.basicList > li {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: var(--space-row-list);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  line-height: 1.35;
+}
+
+.basicList > li + li,
+.shortcuts > div + div {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.basicList .keys {
+  min-inline-size: 92px;
+}
+
+.context {
+  display: grid;
+  align-content: start;
+  gap: var(--space-xs);
+}
+
+.context p {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.3;
+}
+
+.menu {
+  display: grid;
+  gap: var(--space-border);
+  width: min(300px, 100%);
+  min-width: 0;
+  max-width: 100%;
+  max-height: none;
+  padding: 6px;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--kbd-menu-rounded);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-float);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--space-row-table);
+  border: 0;
+  border-radius: var(--space-xs);
+  padding: 0 var(--space-xs);
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  line-height: 1;
+  text-align: start;
+}
+
+.menuItem > svg,
+.tipIcon > svg {
+  flex: none;
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+}
+
+.menuItem > svg {
+  color: var(--color-on-surface-muted);
+}
+
+.menuItem .keys {
+  margin-inline-start: auto;
+}
+
+.menuItem:focus-visible,
+.platform button:focus-visible,
+.switch:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.tipExample {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tipIcon {
+  display: grid;
+  place-items: center;
+  width: var(--space-control-md);
+  height: var(--space-control-md);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-hover);
+}
+
+.tip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  padding: 5px var(--space-xs);
+  border-radius: var(--radius-md);
+  background: var(--color-inverse-surface);
+  box-shadow: var(--shadow-float);
+  color: var(--color-inverse-on-surface);
+  font: var(--type-label-sm);
+}
+
+.shortcutSheet {
+  max-width: 420px;
+  padding: 14px 18px var(--space-xs);
+}
+
+.shortcutSheet h2 {
+  margin: 0;
+  padding-block-end: 10px;
+  font: var(--kbd-list-title-typography);
+}
+
+.switchRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-block: 10px var(--space-sm);
+  border-block: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.switchText {
+  display: grid;
+  flex: 1;
+  gap: var(--space-3xs);
+  min-width: 0;
+}
+
+.switchText label {
+  font: var(--type-label-md);
+  line-height: 1.5;
+}
+
+.switchText small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.35;
+}
+
+.switch {
+  position: relative;
+  flex: none;
+  width: var(--space-control-sm);
+  height: var(--space-md);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: var(--color-outline-strong);
+  transition: background-color var(--kbd-list-duration-size) var(--easing-out);
+}
+
+.switch[data-checked] {
+  background: var(--color-primary);
+}
+
+.switch .thumb {
+  position: absolute;
+  inset-block-start: var(--space-3xs);
+  inset-inline-start: var(--space-3xs);
+  width: var(--space-sm);
+  height: var(--space-sm);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-control);
+  transition:
+    inset-inline-start var(--kbd-list-duration-size) var(--easing-out),
+    width var(--kbd-list-duration-size) var(--easing-out);
+}
+
+.switch[data-checked] .thumb {
+  inset-inline-start: calc(100% - var(--space-sm) - var(--space-3xs));
+}
+
+.switch:active .thumb {
+  width: var(--kbd-list-thumb-pressed-width);
+}
+
+.switch[data-checked]:active .thumb {
+  inset-inline-start: calc(
+    100% - var(--kbd-list-thumb-pressed-width) - var(--space-3xs)
+  );
+}
+
+.shortcuts {
+  margin: 0;
+}
+
+.shortcuts > div {
+  display: grid;
+  grid-template-columns: min(104px, 45%) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: 38px;
+  padding-block: 3px;
+  transition:
+    color var(--kbd-list-duration-size) var(--easing-out),
+    border-color var(--kbd-list-duration-size) var(--easing-out);
+}
+
+.shortcuts dd {
+  margin: 0;
+  font: var(--type-body-md);
+  line-height: 1.35;
+}
+
+.shortcuts .keys {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.shortcuts kbd {
+  transition:
+    transform var(--kbd-press-duration-size) var(--easing-out),
+    background-color var(--kbd-press-duration-size) var(--easing-out),
+    border-block-end-width var(--kbd-press-duration-size) var(--easing-out),
+    border-color var(--kbd-list-duration-size) var(--easing-out);
+}
+
+.shortcutSheet[data-single-keys="off"] [data-single] {
+  --kbd-background-color: color-mix(
+    in srgb,
+    var(--color-surface) 45%,
+    var(--color-surface-raised)
+  );
+
+  border-block-start-color: color-mix(
+    in srgb,
+    var(--color-outline-subtle) 45%,
+    var(--color-surface-raised)
+  );
+  color: var(--color-on-surface-muted);
+}
+
+.shortcutSheet[data-single-keys="off"] [data-single] kbd {
+  border-color: color-mix(
+    in srgb,
+    var(--color-outline) 45%,
+    var(--color-surface-raised)
+  );
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .menuItem:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .switch:hover {
+    background: color-mix(
+      in oklab,
+      var(--color-outline-strong) 80%,
+      var(--color-on-surface)
+    );
+  }
+
+  .switch[data-checked]:hover {
+    background: var(--color-primary-hover);
+  }
+}
+
+@media (width < 640px) {
+  .specimen {
+    margin-inline: 15px;
+  }
+
+  .stage {
+    padding: 14px;
+  }
+}
+
+@media (pointer: coarse) {
+  .keys[data-hide-on-touch] {
+    display: none;
+  }
+
+  .menuItem {
+    min-height: var(--space-target-touch);
+  }
+
+  .tipIcon {
+    width: var(--space-target-touch);
+    height: var(--space-target-touch);
+  }
+
+  .switch::before,
+  .platform button::before {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: max(100%, var(--space-target-touch));
+    height: var(--space-target-touch);
+    translate: -50% -50%;
+    content: "";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch .thumb,
+  .shortcuts > div,
+  .shortcuts kbd {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .specimen {
+  --kbd-list-duration-size: 0ms;
+}

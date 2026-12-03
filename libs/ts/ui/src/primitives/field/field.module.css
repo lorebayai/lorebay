@@ -1,0 +1,68 @@
+.field {
+  display: grid;
+  gap: var(--field-row-gap, 6px) var(--space-xs);
+  min-width: 0;
+  width: 100%;
+}
+.label {
+  font: var(--field-label-typography, var(--type-label-sm));
+  overflow-wrap: anywhere;
+}
+.description {
+  font: var(--field-description-typography, var(--type-body-xs));
+  color: var(--color-on-surface-muted);
+  overflow-wrap: anywhere;
+}
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2xs);
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+.error > svg {
+  flex-shrink: 0;
+}
+.label[data-disabled] {
+  color: var(--color-on-surface-muted);
+}
+.label[data-required]::after {
+  content: var(--field-required-marker, " *");
+}
+.field:has(> [data-slot="checkbox"]) {
+  grid-template-columns: var(--checkbox-size) minmax(0, 1fr);
+  column-gap: var(--space-xs);
+  align-items: start;
+}
+.field > [data-slot="checkbox"] {
+  grid-column: 1;
+  grid-row: 1;
+  margin-block-start: var(--space-3xs);
+}
+.field:has(> [data-slot="checkbox"]) > .label {
+  grid-column: 2;
+}
+.field:has(> [data-slot="checkbox"]) > .description,
+.field:has(> [data-slot="checkbox"]) > .error {
+  grid-column: 2;
+}
+@media (pointer: coarse) {
+  .field:has(> [data-slot="checkbox"]) {
+    column-gap: var(--space-md);
+  }
+}
+
+.field[data-variant="identity-editor"] {
+  --field-label-typography: var(--type-label-md);
+}
+
+.field[data-variant="numeric-setting"] {
+  --field-label-typography: var(--type-body-md);
+}
+
+.field[data-variant="identity-editor"] .description[role="status"] {
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  font-size: 0.833333em;
+}

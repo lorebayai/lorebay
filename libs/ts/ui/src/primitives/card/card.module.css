@@ -1,0 +1,84 @@
+.card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--card-rounded);
+  padding: var(--card-padding) 18px;
+  background: var(--card-background-color);
+  box-shadow: var(--shadow-sheet);
+  color: var(--card-text-color);
+  text-decoration: none;
+  overflow: hidden;
+  overflow-wrap: break-word;
+}
+
+.title {
+  font: var(--type-headline-sm);
+  overflow-wrap: break-word;
+}
+
+.title[data-variant="record"] {
+  font: var(--type-headline-md);
+}
+
+.title[data-variant="question"] {
+  font: var(--type-headline-md);
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+}
+
+.card:where([data-size="tight"]) {
+  gap: 10px;
+  padding: var(--card-tight-padding) 14px;
+}
+.card:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+@media (hover: hover) and (pointer: fine) {
+  .card:is(a, [role="link"]):hover {
+    background: var(--color-surface-hover);
+  }
+}
+.card[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+.card[data-variant="board-task"] {
+  display: grid;
+  gap: var(--space-2xs);
+  inline-size: 100%;
+  box-sizing: border-box;
+  padding: var(--space-sm) var(--space-xs);
+  border: 0;
+  color: var(--color-on-surface);
+  background: var(--color-surface-raised);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.card[data-variant="board-task"][aria-current="true"] {
+  background: var(--color-primary-subtle);
+}
+
+.card[data-variant="board-task"]:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.card[data-variant="board-task"]:active {
+  background: var(--color-surface-hover);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .card[data-variant="board-task"]:not([aria-current="true"]):hover {
+    background: var(--color-surface-hover);
+  }
+}

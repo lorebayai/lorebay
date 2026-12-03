@@ -1,0 +1,21 @@
+.sample {
+  /* Storybook's padding grows with text, so the frame's inset gives way. */
+  width: min(350px, calc(100% - clamp(0px, 100% - 12rem, 58px)));
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.content {
+  display: grid;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+}
+
+.title {
+  font: var(--type-headline-sm);
+}

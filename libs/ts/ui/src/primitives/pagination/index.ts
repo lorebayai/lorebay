@@ -1,0 +1,17 @@
+export {
+  Pagination,
+  type PaginationLabels,
+  type PaginationProps,
+  PaginationList,
+  type PaginationListProps,
+  PaginationItem,
+  type PaginationItemProps,
+  PaginationLink,
+  type PaginationLinkProps,
+  PaginationPrevious,
+  type PaginationPreviousProps,
+  PaginationNext,
+  type PaginationNextProps,
+  PaginationEllipsis,
+  type PaginationEllipsisProps,
+} from "./pagination";

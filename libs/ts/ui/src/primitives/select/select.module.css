@@ -1,0 +1,493 @@
+.label {
+  display: block;
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.trigger {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--space-control-md);
+  padding-block: 0;
+  padding-inline: 10px var(--space-xs);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  text-align: start;
+  touch-action: manipulation;
+  transition:
+    scale var(--duration-button-press) var(--easing-out),
+    border-color var(--duration-button-hover) var(--easing-button-hover);
+}
+
+.trigger[data-variant="field"] {
+  max-width: var(--select-width);
+}
+
+.trigger[data-variant="field"][data-size="lg"] {
+  max-width: none;
+  min-height: var(--full-page-control-height, var(--space-control-lg));
+  font: var(--full-page-action-typography, var(--type-label-md));
+}
+
+.trigger:is([data-size="lg"], [data-wrap]) .value {
+  padding-block: var(--space-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.trigger[data-variant="field"]:active:not([data-disabled], [data-readonly]) {
+  scale: var(--select-press-scale, var(--scale-button-press));
+}
+
+.trigger[data-variant="field"]:is(:focus-visible, [data-open]) {
+  border-color: var(--color-primary);
+  outline: var(--input-focus-size) solid var(--input-focus-background-color);
+  outline-offset: 0;
+}
+
+.trigger[data-variant="field"]:focus-visible:not([data-open]) {
+  outline-color: var(--color-primary);
+}
+
+.trigger[data-variant="field"][data-disabled] {
+  background: var(--color-surface-hover);
+  color: var(--color-on-surface-muted);
+  cursor: default;
+}
+
+.trigger[data-variant="field"][data-readonly] {
+  border-style: dashed;
+  background: var(--color-surface-sunken);
+}
+
+.trigger[data-variant="row"] {
+  gap: 10px;
+  min-height: var(--space-2xl);
+  padding: 0;
+  border: 0;
+  background: none;
+  font: var(--type-label-button-touch);
+}
+
+.trigger[data-variant="row"] .value {
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+  text-align: end;
+}
+
+.trigger[data-variant="row"]:active .value {
+  color: var(--color-on-surface);
+}
+
+.value,
+.itemLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
+.chevron {
+  flex: none;
+  width: var(--select-chevron-width);
+  height: var(--select-chevron-width);
+  color: var(--color-on-surface-subtle);
+}
+
+.trigger[data-disabled] .chevron {
+  color: var(--color-on-surface-muted);
+}
+
+.trigger[data-variant="row"] .chevron {
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-border);
+  max-height: var(--available-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--select-rounded);
+  padding: 6px;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.content[data-presentation="popover"] {
+  width: min(var(--select-width), var(--available-width));
+  transform-origin: var(--transform-origin);
+  transition-property: var(--select-popover-properties, opacity, scale);
+  transition-duration: var(--select-duration, var(--duration-popover));
+  transition-timing-function: var(--easing-out);
+}
+
+.content[data-presentation="popover"][data-size="lg"] {
+  width: min(
+    max(var(--anchor-width, var(--select-width)), 240px),
+    var(--available-width)
+  );
+}
+
+.content[data-presentation="popover"][data-variant="search"] {
+  --select-width: var(--select-search-width);
+
+  gap: 0;
+  padding-block-start: var(--space-2xs);
+}
+
+.content[data-presentation="popover"]:not([data-select-motion="instant"]):is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+  opacity: 0;
+  scale: var(--select-popover-scale, var(--scale-popover));
+}
+
+.content[data-presentation="popover"][data-ending-style] {
+  transition-duration: calc(
+    var(--select-duration, var(--duration-popover)) * 0.75
+  );
+}
+
+.content[data-presentation="popover"][data-select-motion="instant"] {
+  transition: none;
+}
+
+.content[data-presentation="sheet"] {
+  gap: var(--space-2xs);
+  max-height: calc(100dvh - var(--space-xl));
+  border: 0;
+  border-radius: var(--select-sheet-rounded) var(--select-sheet-rounded) 0 0;
+  /* The side padding gives way at large text, so option labels keep their words whole. */
+  --select-sheet-inset: clamp(0px, 100% - 12rem, var(--space-sm));
+  padding: var(--space-xs)
+    max(var(--select-sheet-inset), env(safe-area-inset-right))
+    max(var(--select-sheet-padding), env(safe-area-inset-bottom))
+    max(var(--select-sheet-inset), env(safe-area-inset-left));
+}
+
+.content[data-presentation="sheet"]::before {
+  content: "";
+  justify-self: center;
+  width: var(--space-row-table);
+  height: var(--select-handle-height);
+  margin-block-end: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-outline-strong);
+}
+
+/* Let the viewport receive grip swipes while the options scroll independently. */
+.content[data-driver="scroll-snap"]:has(> .list) {
+  overflow: visible;
+}
+
+/* The SDK settles its sheet even when Select calls for a stationary surface. */
+.content[data-presentation="sheet"][data-select-motion] {
+  position: fixed !important;
+  inset: auto 0 var(--keyboard-inset, 0px) !important;
+  translate: none !important;
+  opacity: 1 !important;
+}
+
+.content[data-presentation="sheet"][data-select-motion="instant"][data-closed] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+:global([data-slot="select-viewport"]):has(
+    > .content[data-select-motion]
+  )::backdrop {
+  opacity: 1 !important;
+}
+
+:global([data-slot="select-viewport"]):has(
+  > .content[data-select-motion="instant"][data-closed]
+) {
+  pointer-events: none !important;
+}
+
+:global([data-slot="select-viewport"]):has(
+    > .content[data-select-motion="instant"][data-closed]
+  )::backdrop {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.content[data-presentation="sheet"][data-select-motion="fade"],
+:global([data-slot="select-viewport"]):has(
+    > .content[data-select-motion="fade"]
+  )::backdrop {
+  animation: sheet-fade-in var(--select-sheet-fade-size) var(--easing-out) both;
+}
+
+.content[data-presentation="sheet"][data-select-motion="fade"][data-closed],
+:global([data-slot="select-viewport"]):has(
+    > .content[data-select-motion="fade"][data-closed]
+  )::backdrop {
+  animation-name: sheet-fade-out;
+}
+
+@keyframes sheet-fade-in {
+  from {
+    filter: opacity(0);
+  }
+}
+
+@keyframes sheet-fade-out {
+  to {
+    filter: opacity(0);
+  }
+}
+
+.sheetTitle {
+  padding: var(--space-3xs) var(--space-xs) 6px;
+  font: var(--type-headline-sm);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.list,
+.content :is(.group, :global([data-slot="select-group"])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-border);
+}
+
+.list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-outline) transparent;
+}
+
+.content[data-variant="search"] .list {
+  max-height: var(--select-search-list-height);
+}
+
+.content :is(.groupLabel, :global([data-slot="select-group-label"])) {
+  padding: 6px var(--space-xs) var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.content :global([data-slot="select-item"]) {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: var(--space-row-table);
+  padding-inline: var(--space-xs);
+  border-radius: var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  overflow-wrap: break-word;
+  cursor: default;
+}
+
+.item[data-variant="described"] {
+  min-height: var(--space-2xl);
+  padding-block: 6px;
+}
+
+.content[data-presentation="popover"][data-size="lg"] .item {
+  min-height: var(--space-control-lg);
+}
+
+.content[data-presentation="sheet"] :global([data-slot="select-item"]) {
+  min-height: var(--space-2xl);
+  font: var(--type-label-button-touch);
+}
+
+.content:is([data-variant="search"], [data-modality="keyboard"])
+  :global([data-slot="select-item"])[data-highlighted]:not([data-disabled]) {
+  background: var(--color-surface-hover);
+}
+
+.content[data-modality="keyboard"]
+  :global([data-slot="select-item"]):focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+/* The caret marks the filter; a ring there would only frame the list's first row. */
+.input:focus-visible,
+.content:not([data-modality="keyboard"])
+  :global([data-slot="select-item"]):focus-visible {
+  outline: none;
+}
+
+.content :global([data-slot="select-item"])[data-disabled] {
+  color: var(--color-on-surface-muted);
+  cursor: not-allowed;
+}
+
+.itemText {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.description {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.35;
+}
+
+.content[data-presentation="sheet"] .description {
+  font: var(--type-body-sm);
+  line-height: 1.35;
+}
+
+.hint {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: 1;
+}
+
+.indicator {
+  display: grid;
+  flex: none;
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+  place-items: center;
+  color: var(--color-primary);
+}
+
+.indicator:not([data-selected]) {
+  visibility: hidden;
+}
+
+.separator {
+  height: var(--space-border);
+  margin: 5px var(--space-3xs);
+  background: var(--color-outline-subtle);
+}
+
+.search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--space-row-table);
+  margin-block-end: calc(
+    var(--space-3xs) + var(--space-border) + var(--space-2xs)
+  );
+  padding-inline: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  cursor: text;
+}
+
+.search::after {
+  position: absolute;
+  inset-block-end: calc(-1 * (var(--space-3xs) + var(--space-border)));
+  inset-inline: -6px;
+  height: var(--space-border);
+  background: var(--color-outline-subtle);
+  content: "";
+  pointer-events: none;
+}
+
+.searchIcon {
+  flex: none;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: inherit;
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  line-height: 1.2;
+}
+
+.input::placeholder {
+  color: var(--color-on-surface-muted);
+}
+
+.empty:not(:empty) {
+  padding: 10px var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.content[data-variant="search"]:has(.empty[data-empty]) .list {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trigger[data-variant="field"]:not([data-open], [data-disabled]):hover {
+    border-color: var(--color-on-surface-muted);
+  }
+
+  .content[data-variant="choices"]
+    :global([data-slot="select-item"]):not([data-disabled]):hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .trigger[data-variant="field"],
+  .search,
+  .content :global([data-slot="select-item"]) {
+    min-height: var(--space-target-touch);
+  }
+
+  .trigger[data-variant="field"],
+  .input {
+    font: var(--type-body-lg);
+  }
+
+  .trigger[data-variant="field"][data-size="lg"] {
+    min-height: var(--full-page-control-height, var(--space-target-touch));
+  }
+
+  .content[data-presentation="popover"][data-size="lg"] .item {
+    min-height: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .content {
+    --select-duration: var(--duration-fast);
+    --select-popover-properties: opacity;
+    --select-popover-scale: none;
+  }
+
+  .trigger {
+    --select-press-scale: 1;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .content {
+  --select-duration: var(--duration-fast);
+  --select-popover-properties: opacity;
+  --select-popover-scale: none;
+}
+
+:global(:root[data-motion="reduce"]) .trigger {
+  --select-press-scale: 1;
+}

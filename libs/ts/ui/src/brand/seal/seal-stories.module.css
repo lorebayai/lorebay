@@ -1,0 +1,39 @@
+.page {
+  display: grid;
+  min-height: 100dvh;
+  place-items: center;
+  padding: var(--space-lg);
+}
+
+.moment {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-lg);
+  max-width: var(--space-reading-max);
+  text-align: center;
+}
+
+.message {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.title {
+  margin: 0;
+  font: var(--type-headline-md);
+}
+
+.body {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.card {
+  max-width: 440px;
+  margin-inline: auto;
+  padding: var(--space-lg);
+  background-color: var(--card-background-color);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--card-rounded);
+}

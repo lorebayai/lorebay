@@ -1,0 +1,9 @@
+.seal {
+  display: block;
+  width: auto;
+  height: var(--seal-empty-height);
+}
+
+.seal[data-size="moment"] {
+  height: var(--seal-moment-height);
+}

@@ -1,0 +1,43 @@
+.time {
+  display: inline-block;
+  flex: none;
+  border-radius: var(--radius-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.time:where([data-size="phone"]) {
+  font: var(--type-body-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.time:where([data-variant="sentence"]) {
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .time[data-slot] {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    touch-action: manipulation;
+  }
+
+  .time::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    min-inline-size: max(100%, var(--space-target-touch));
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+
+  .time:dir(rtl)::before {
+    transform: translate(50%, -50%);
+  }
+}

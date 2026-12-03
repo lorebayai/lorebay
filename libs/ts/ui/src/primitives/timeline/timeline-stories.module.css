@@ -1,0 +1,196 @@
+.stage {
+  width: calc(100% - 58px);
+  max-width: 786px;
+  container-type: inline-size;
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+}
+
+.stage[data-timeline-story="rows"] {
+  max-width: 1194px;
+}
+
+.label {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.sheet {
+  padding: var(--space-md) 18px 18px;
+}
+
+.sheet:focus-within {
+  overflow: visible;
+}
+
+.sheet [data-slot="timeline-description"] p {
+  margin: 0;
+}
+
+.sheet [data-slot="timeline-description"] b {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.summary,
+.erased time {
+  font: var(--type-mono-sm);
+  font-weight: 400;
+}
+
+.summary {
+  color: var(--color-on-surface);
+}
+
+.erased {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.erased time {
+  white-space: nowrap;
+}
+
+.erasedRow {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+}
+
+.erasedRow > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: var(--space-3xs);
+}
+
+.banner {
+  margin-block: 0 var(--space-control-sm);
+}
+
+.phone {
+  display: flex;
+  container-type: inline-size;
+  flex-direction: column;
+  width: 100%;
+  max-width: var(--timeline-story-phone-width);
+  min-height: var(--timeline-story-phone-height);
+  border-radius: var(--timeline-story-phone-rounded);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.phoneIdentity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+}
+
+.phoneIdentity > svg:last-child {
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
+}
+
+.phoneName {
+  display: grid;
+}
+
+.phoneName strong {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font: var(--type-body-md);
+  font-weight: 600;
+}
+
+.phoneName strong > svg {
+  inline-size: var(--app-shell-phone-chevron-size);
+  block-size: var(--app-shell-phone-chevron-size);
+  color: var(--color-on-surface-subtle);
+}
+
+.phoneName small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.phoneSections,
+.phoneTabs {
+  display: flex;
+  justify-content: space-around;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+}
+
+.phoneSections {
+  min-width: 0;
+  padding-inline: var(--space-md);
+  border-bottom: 1px solid var(--color-outline-subtle);
+  font: var(--type-body-sm);
+}
+
+.phoneSections:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.phoneSections span {
+  padding-block: var(--space-xs);
+}
+
+.phoneSections [aria-current] {
+  border-bottom: 2px solid var(--color-on-surface);
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.phoneTabs {
+  order: 1;
+  flex-wrap: wrap;
+  margin-block-start: auto;
+  padding: var(--space-xs);
+  border-top: 1px solid var(--color-outline-subtle);
+  border-radius: 0 0 var(--timeline-story-phone-rounded)
+    var(--timeline-story-phone-rounded);
+  background: var(--color-surface-raised);
+  font: var(--type-body-xs);
+}
+
+.phoneTabs > span {
+  position: relative;
+  display: grid;
+  justify-items: center;
+}
+
+.phoneBadge {
+  position: absolute;
+  inset-block-start: calc(-1 * var(--space-2xs));
+  inset-inline-end: calc(-1 * var(--space-xs));
+}
+
+.phoneTabs [aria-current] {
+  color: var(--color-primary);
+}
+
+.phoneBody {
+  /* Storybook's padding grows with text, so the frame's own side padding gives way. */
+  padding: 20px clamp(0px, 100% - 12rem, var(--space-control-sm))
+    var(--space-xl);
+}
+
+@container (max-width: 360px) {
+  .phoneSections {
+    justify-content: flex-start;
+    gap: var(--space-md);
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scrollbar-width: none;
+  }
+}

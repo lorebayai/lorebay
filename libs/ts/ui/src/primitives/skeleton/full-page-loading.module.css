@@ -1,0 +1,11 @@
+.title[data-variant="text"] {
+  display: block;
+  inline-size: 72%;
+  block-size: 30px;
+  margin-inline: auto;
+}
+
+.control[data-variant="block"] {
+  block-size: var(--full-page-control-height, var(--space-control-lg));
+  border-radius: var(--radius-md);
+}

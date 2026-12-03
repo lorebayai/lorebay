@@ -1,0 +1,286 @@
+.frame {
+  position: relative;
+  max-width: 100%;
+}
+.scroll {
+  max-width: 100%;
+  max-height: var(--table-scroll-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-lg);
+}
+.scroll:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+.table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.header {
+  color: var(--table-header-text-color);
+  font: var(--table-header-typography);
+}
+.body {
+  color: var(--table-row-text-color);
+  font: var(--table-row-typography);
+}
+.row {
+  height: var(--table-row-height);
+  background: var(--table-row-background-color);
+}
+.head,
+.cell {
+  padding: var(--space-2xs) var(--table-row-padding);
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+  background: inherit;
+  text-align: start;
+  overflow-wrap: break-word;
+}
+.head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  height: var(--table-header-height);
+  padding-inline: var(--table-header-padding);
+  background: var(--table-header-background-color);
+  color: var(--table-header-text-color);
+  font: var(--table-header-typography);
+}
+.head {
+  border-bottom-color: var(--color-outline);
+  overflow-wrap: normal;
+}
+.table > caption {
+  padding: var(--table-caption-padding);
+  background: var(--table-caption-background-color);
+  color: var(--table-caption-text-color);
+  font: var(--table-caption-typography);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.cell[data-align="end"] {
+  font: var(--table-numeric-typography);
+  font-variant-numeric: tabular-nums;
+}
+.head[data-align="end"],
+.cell[data-align="end"] {
+  text-align: end;
+  white-space: nowrap;
+}
+.head[data-align="left"],
+.cell[data-align="left"] {
+  text-align: left;
+}
+.head[data-align="right"],
+.cell[data-align="right"] {
+  text-align: right;
+}
+.head[data-align="center"],
+.cell[data-align="center"] {
+  text-align: center;
+}
+.head[data-align="justify"],
+.cell[data-align="justify"] {
+  text-align: justify;
+}
+.body .row:last-child .cell {
+  border-bottom: 0;
+}
+.row[data-selected] {
+  background: var(--table-row-selected-background-color);
+  color: var(--table-row-selected-text-color);
+}
+@media (hover: hover) {
+  .body .row:hover:not([data-selected]) {
+    background: var(--table-row-hover-background-color);
+  }
+}
+@media (pointer: coarse) {
+  .row,
+  .head {
+    height: var(--space-target-touch);
+  }
+}
+.scroll[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+@media (width < 640px) {
+  .head,
+  .cell {
+    padding-inline: var(--space-xs);
+  }
+}
+.blockStart,
+.blockEnd,
+.inlineStart,
+.inlineEnd {
+  display: none;
+  position: absolute;
+  z-index: 4;
+  background: var(--table-header-background-color);
+  pointer-events: none;
+}
+.blockStart,
+.blockEnd {
+  inset-inline: var(--space-border);
+  height: var(--space-border);
+}
+.inlineStart,
+.inlineEnd {
+  inset-block: var(--space-border);
+  width: var(--space-xs);
+}
+.blockStart {
+  inset-block-start: var(--space-border);
+  border-block-end: var(--space-border) solid var(--color-outline);
+}
+.blockEnd {
+  inset-block-end: var(--space-border);
+  border-block-start: var(--space-border) solid var(--color-outline);
+}
+.inlineStart {
+  inset-inline-start: var(--space-border);
+  border-inline-end: var(--space-border) solid var(--color-outline);
+}
+.inlineEnd {
+  inset-inline-end: var(--space-border);
+  border-inline-start: var(--space-border) solid var(--color-outline);
+}
+.frame[data-overflow-block-start] > .blockStart,
+.frame[data-overflow-block-end] > .blockEnd,
+.frame[data-overflow-inline-start] > .inlineStart,
+.frame[data-overflow-inline-end] > .inlineEnd {
+  display: block;
+}
+
+.frame[data-variant="stacked"] {
+  container: table / inline-size;
+}
+.frame[data-variant="stacked"] .scroll {
+  max-height: var(--table-stacked-scroll-height);
+  border: 0;
+  border-radius: 0;
+}
+.table[data-variant="stacked"] {
+  .head,
+  .cell {
+    padding: 6px;
+  }
+
+  .head:first-child,
+  .cell:first-child {
+    padding-inline-start: var(--space-xs);
+  }
+
+  .head:last-child,
+  .cell:last-child {
+    padding-inline-end: var(--space-xs);
+  }
+
+  .cell {
+    border: 0;
+  }
+
+  .header .row {
+    height: var(--table-header-height);
+  }
+
+  .body .row {
+    --table-pin-background: var(--color-surface);
+
+    height: var(--table-stacked-height);
+    transition: background-color var(--duration-fast) var(--easing-out);
+  }
+
+  .head {
+    padding-block: 0;
+    background-color: var(--color-surface);
+  }
+
+  .body .row:not([data-selected]) {
+    background-color: transparent;
+  }
+
+  .body .row[data-selected] {
+    --table-pin-background: var(--table-row-selected-background-color);
+  }
+
+  .cell:first-child {
+    border-start-start-radius: var(--table-stacked-rounded);
+    border-end-start-radius: var(--table-stacked-rounded);
+  }
+
+  .cell:last-child {
+    border-start-end-radius: var(--table-stacked-rounded);
+    border-end-end-radius: var(--table-stacked-rounded);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .body .row:not([data-selected]):hover {
+      --table-pin-background: var(--table-row-hover-background-color);
+
+      background-color: var(--table-row-hover-background-color);
+    }
+  }
+}
+@container table (width < 580px) {
+  .table[data-variant="stacked"] {
+    --table-density-padding: var(--space-sm);
+
+    .header,
+    [data-hide-narrow] {
+      display: none;
+    }
+
+    .body .row {
+      height: auto;
+    }
+
+    .body .row[data-selected] {
+      --table-pin-background: var(--color-surface);
+
+      color: inherit;
+      background-color: transparent;
+    }
+
+    .body .row .cell {
+      padding-block: var(--table-density-padding);
+      border-radius: 0;
+      border-block-start: var(--space-border) solid var(--color-outline-subtle);
+    }
+
+    .body .row .cell:nth-child(1 of :not([data-hide-narrow])) {
+      padding-inline-start: 0;
+    }
+
+    .body .row .cell:last-child {
+      padding-inline-end: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .table[data-variant="stacked"] .body .row {
+    transition: none;
+  }
+}
+[data-motion="reduce"] .table[data-variant="stacked"] .body .row {
+  transition: none;
+}
+
+.frame[data-pin-first] :is(.head, .cell)[data-pin-cell] {
+  position: sticky;
+  inset-inline-start: 0;
+  border-inline-end: var(--space-border) solid var(--color-outline);
+}
+.frame .head[data-pin-cell] {
+  z-index: 3;
+}
+.frame .cell[data-pin-cell] {
+  z-index: 1;
+  background-color: var(--table-pin-background, inherit);
+}

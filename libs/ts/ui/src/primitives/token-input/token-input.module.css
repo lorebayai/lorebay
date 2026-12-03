@@ -1,0 +1,106 @@
+.root {
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  transition: border-color var(--duration-button-hover) var(--easing-out);
+}
+
+.root:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 var(--input-focus-size) var(--input-focus-background-color);
+}
+
+.editor {
+  position: relative;
+  min-block-size: var(--token-input-editor-height);
+  max-block-size: var(--token-input-editor-size);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-xs) 10px var(--space-2xs);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  caret-color: var(--color-primary);
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-outline) transparent;
+}
+
+.root:not([data-focus-origin="pointer"]):has(.editor:focus-visible) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.editor:focus-visible {
+  outline: 0;
+}
+
+.editor[data-empty]::before {
+  position: absolute;
+  inset-block-start: var(--space-xs);
+  inset-inline: 10px;
+  color: var(--color-on-surface-muted);
+  content: attr(aria-placeholder);
+  pointer-events: none;
+}
+
+.root[data-variant="phone"] .editor {
+  min-block-size: var(--token-input-editor-phone-height);
+  max-block-size: var(--token-input-editor-phone-size);
+  font: var(--type-body-lg);
+}
+
+.token {
+  display: inline-block;
+  max-inline-size: 100%;
+  border-radius: var(--radius-sm);
+  padding-inline: var(--space-2xs);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  font-weight: 500;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: baseline;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out);
+}
+
+.token[data-selected] {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.remove {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: var(--space-2xs);
+  cursor: pointer;
+}
+
+.footer {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: 0 6px 6px 10px;
+}
+
+@media (pointer: coarse) {
+  .editor {
+    font: var(--type-body-lg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root,
+  .token {
+    transition: none;
+  }
+}
+
+.root:where([data-motion="reduce"] *),
+.token:where([data-motion="reduce"] *) {
+  transition: none;
+}

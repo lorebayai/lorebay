@@ -1,0 +1,226 @@
+.stage {
+  container: menu-example / inline-size;
+  min-height: 500px;
+  padding: 20px;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: 14px;
+  background: var(--color-surface);
+}
+
+.phoneStage {
+  container: menu-example / inline-size;
+  min-height: 100dvh;
+  padding: var(--space-md);
+  background: var(--color-surface);
+}
+
+.goal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px var(--space-xs);
+  min-width: 0;
+  padding-block: var(--space-3xs) var(--space-2xs);
+}
+
+.goalCopy {
+  display: grid;
+  gap: var(--space-3xs);
+  min-width: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.owner {
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: normal;
+}
+
+.more {
+  --icon-button-sm-size: var(--space-control-sm);
+
+  margin-inline-end: calc(-1 * var(--space-2xs));
+}
+
+.more[aria-expanded="true"],
+.display[aria-expanded="true"] {
+  background: var(--color-surface-hover);
+}
+
+.progress {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.progress > *:only-child {
+  width: 100%;
+}
+
+.track {
+  flex: 1;
+  overflow: hidden;
+  height: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+}
+
+.track::before {
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--color-primary);
+  content: "";
+}
+
+.label {
+  flex: 1;
+  min-width: 0;
+  padding-block: var(--space-2xs);
+  overflow-wrap: normal;
+}
+
+.actions[data-presentation="sheet"] .key {
+  display: none;
+}
+
+.dot {
+  margin-inline-end: 6px;
+}
+
+.actions .copy[data-copied] > svg {
+  color: var(--color-primary);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .copy[data-copied] > svg {
+    animation: copy-check var(--duration-menu-copy) var(--easing-out);
+  }
+}
+
+@keyframes copy-check {
+  from {
+    opacity: 0;
+    scale: 0.8;
+    filter: blur(var(--space-3xs));
+  }
+
+  to {
+    opacity: 1;
+    scale: 1;
+    filter: none;
+  }
+}
+
+.actions[data-presentation] .archive {
+  align-items: flex-start;
+  min-height: var(--space-2xl);
+  padding-block: var(--space-xs);
+}
+
+.actions[data-presentation="sheet"] .archive[data-disabled] {
+  min-height: var(--menu-sheet-reason-height);
+}
+
+.archive > svg {
+  margin-block-start: var(--space-border);
+}
+
+.archiveLabel {
+  display: grid;
+  flex: 1;
+  gap: var(--space-3xs);
+  min-width: 0;
+}
+
+.reason {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.35;
+}
+
+.work {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-block: var(--space-xs);
+  font: var(--type-label-md);
+}
+
+.workRow + .workRow {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.workIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+}
+
+.workIcon svg {
+  width: var(--menu-work-icon-width);
+  height: var(--menu-work-icon-width);
+}
+
+.workTitle {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.taskKey {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  margin-inline-end: 6px;
+}
+
+.age {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  flex: none;
+  width: 46px;
+  text-align: end;
+}
+
+.empty {
+  padding-block: 14px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+@media (pointer: coarse) {
+  .more {
+    margin-block: calc(-1 * var(--space-xs));
+    margin-inline-end: -10px;
+  }
+}
+
+@container menu-example (inline-size < 16rem) {
+  .goalCopy {
+    grid-column: 1 / -1;
+    overflow-wrap: break-word;
+  }
+  .more {
+    justify-self: end;
+  }
+}

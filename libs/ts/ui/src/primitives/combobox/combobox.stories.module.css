@@ -1,0 +1,113 @@
+.goal {
+  gap: 0;
+  width: min(100%, 350px);
+}
+
+.goalHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.goalHeading h1 {
+  font: var(--type-label-button-touch);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  margin-block: var(--space-3xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.fieldKey {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+.fieldValue {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  font-weight: 500;
+}
+
+.ellipsis {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-variant="row"] > .fieldValue {
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.mark[data-mark-size="trigger"],
+.mark[data-mark-size="owner"],
+.emptyMark {
+  flex: none;
+  width: var(--space-icon-md);
+  height: var(--space-icon-md);
+}
+
+.emptyMark {
+  border: var(--combobox-mark-size) dashed var(--color-outline-strong);
+  border-radius: var(--radius-full);
+}
+
+.ownerContent[data-presentation="sheet"] :is(.mark, .emptyMark) {
+  width: var(--space-control-sm);
+  height: var(--space-control-sm);
+}
+
+.mark[data-mark-size="chip"] {
+  width: var(--combobox-search-icon-size);
+  height: var(--combobox-search-icon-size);
+}
+
+.mark[data-mark-size="chip"][data-tone] {
+  border-radius: 5px;
+}
+
+.noMatch {
+  padding: 10px var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.phoneGoal {
+  display: grid;
+  gap: 6px;
+  padding-block-start: var(--space-2xs);
+}
+
+.phoneShell {
+  --app-shell-phone-height: 100dvh;
+}
+
+.phoneGoal h1 {
+  font: var(--type-headline-md);
+  overflow-wrap: anywhere;
+}
+
+.phoneMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.stage {
+  min-height: 520px;
+}

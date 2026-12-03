@@ -1,0 +1,356 @@
+.row,
+.strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.row[data-variant="wrap"] {
+  flex-wrap: wrap;
+}
+
+.row[data-variant="scroll"] {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  scroll-padding-inline: var(--space-md);
+}
+
+.strip {
+  width: max-content;
+  max-width: none;
+  padding: var(--space-2xs) var(--space-md);
+}
+
+.row:is([data-fade-start], [data-fade-end]) {
+  --fade-start: 0px;
+  --fade-end: 0px;
+  --fade-direction: to right;
+
+  mask-image: linear-gradient(
+    var(--fade-direction),
+    transparent,
+    currentColor var(--fade-start),
+    currentColor calc(100% - var(--fade-end)),
+    transparent
+  );
+}
+
+.row[data-fade-start] {
+  --fade-start: var(--space-md);
+}
+
+.row[data-fade-end] {
+  --fade-end: var(--space-md);
+}
+
+.row[data-fade-rtl] {
+  --fade-direction: to left;
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  max-width: 100%;
+  height: var(--space-control-sm);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-muted);
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    border-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out);
+}
+
+.filter[data-active],
+.choice[data-pressed] {
+  border-color: color-mix(in oklab, var(--color-primary) 35%, transparent);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.trigger,
+.remove {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.trigger {
+  gap: 5px;
+  height: 100%;
+  padding: 0 var(--space-xs) 0 11px;
+  font: var(--type-label-button);
+  line-height: 1.15;
+  white-space: nowrap;
+  transition: transform var(--duration-button-press) var(--easing-out);
+}
+
+.trigger > svg {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+.trigger[aria-expanded="true"]:not(:disabled) {
+  color: var(--color-on-surface);
+}
+
+.filter[data-active] .trigger {
+  gap: 6px;
+  padding-inline-end: var(--space-2xs);
+}
+
+.filter[data-active] .field {
+  flex-shrink: 0;
+  max-width: 50%;
+  color: color-mix(in oklab, var(--color-on-primary-subtle) 75%, transparent);
+  font-weight: 400;
+}
+
+.field,
+.value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.value {
+  max-width: var(--toggle-chips-filter-value-width);
+}
+
+.leading,
+.choiceLeading {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.remove {
+  flex: none;
+  width: var(--toggle-chips-remove-size);
+  height: var(--toggle-chips-remove-size);
+  margin-inline-end: var(--space-3xs);
+  padding: 0;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.trigger:active:not(:disabled),
+.choice:active:not([data-disabled]) {
+  transform: scale(var(--scale-button-press));
+}
+
+.remove:active:not(:disabled) {
+  transform: scale(var(--scale-button-content));
+}
+
+.filter[data-variant="more"] .trigger {
+  padding-inline: 9px 11px;
+}
+
+.extra,
+.count {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  font-weight: 500;
+}
+
+.extra {
+  color: var(--color-primary);
+}
+
+.smallIcon {
+  width: var(--toggle-chips-choice-icon-size);
+  height: var(--toggle-chips-choice-icon-size);
+}
+
+.choice {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  max-width: 100%;
+  min-height: var(--space-control-md);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-xl);
+  padding: 6px var(--space-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  cursor: pointer;
+  font: var(--type-label-button);
+  text-align: start;
+  touch-action: manipulation;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    border-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.choiceCheck {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 0;
+  overflow: hidden;
+  opacity: 0;
+  transition:
+    width var(--duration-button-press) var(--easing-out),
+    margin-inline-end var(--duration-button-press) var(--easing-out),
+    opacity var(--duration-fast) var(--easing-out);
+}
+
+.choice[data-pressed] .choiceCheck {
+  width: var(--toggle-chips-choice-icon-size);
+  margin-inline-end: 5px;
+  opacity: 1;
+}
+
+.choiceLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.choiceLeading {
+  margin-inline-end: 6px;
+}
+
+.count {
+  margin-inline-start: 6px;
+}
+
+.choice[data-pressed] .count {
+  color: color-mix(in oklab, var(--color-on-primary-subtle) 70%, transparent);
+}
+
+.filter:has(.trigger:disabled),
+.choice[data-disabled] {
+  border-color: var(--color-outline);
+  background: var(--color-surface-hover);
+  color: var(--color-on-surface-muted);
+}
+
+.filter:has(.trigger:disabled) .field,
+.choice[data-disabled] .count {
+  color: inherit;
+}
+
+.trigger:disabled,
+.remove:disabled,
+.choice[data-disabled] {
+  cursor: default;
+}
+
+.filter[data-size="phone"] {
+  height: 36px;
+}
+
+.filter[data-size="phone"] .trigger,
+.choice[data-size="phone"] {
+  font: var(--type-label-md);
+}
+
+.filter[data-size="phone"] .remove {
+  width: var(--toggle-chips-remove-phone-size);
+  height: var(--toggle-chips-remove-phone-size);
+}
+
+.choice[data-size="phone"] {
+  min-height: var(--space-control-lg);
+  border-radius: var(--radius-full);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filter:not([data-active]):has(.trigger:not(:disabled):hover) {
+    border-color: var(--color-outline-strong);
+    color: var(--color-on-surface);
+  }
+
+  .remove:hover:not(:disabled) {
+    background: color-mix(
+      in oklab,
+      var(--color-on-primary-subtle) 12%,
+      transparent
+    );
+  }
+
+  .choice:hover:not([data-pressed], [data-disabled]) {
+    border-color: var(--color-outline-strong);
+  }
+}
+
+@media (pointer: coarse) {
+  .filter:not([data-size="phone"]) {
+    height: var(--space-target-touch);
+  }
+
+  .filter:not([data-size="phone"]) .remove {
+    width: 36px;
+    height: 36px;
+  }
+
+  .trigger::before,
+  .remove::before,
+  .choice[data-size="phone"]::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline: 0;
+    min-width: var(--space-target-touch);
+    height: var(--space-target-touch);
+    transform: translateY(-50%);
+  }
+
+  .filter:has(.remove) .trigger::before,
+  .remove::before {
+    min-width: 0;
+  }
+
+  .choice:not([data-size="phone"]) {
+    min-height: var(--space-target-touch);
+    border-radius: var(--radius-full);
+    padding-inline: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger,
+  .remove,
+  .choice,
+  .choiceCheck {
+    transition: none;
+  }
+
+  .trigger:active:not(:disabled),
+  .remove:active:not(:disabled),
+  .choice:active:not([data-disabled]) {
+    transform: none;
+  }
+}
+
+:global([data-motion="reduce"]) :is(.trigger, .remove, .choice, .choiceCheck) {
+  transition: none;
+}
+
+:global([data-motion="reduce"])
+  :is(
+    .trigger:active:not(:disabled),
+    .remove:active:not(:disabled),
+    .choice:active:not([data-disabled])
+  ) {
+  transform: none;
+}

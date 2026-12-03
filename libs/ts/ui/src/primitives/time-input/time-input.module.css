@@ -1,0 +1,69 @@
+.time[data-size] {
+  flex: none;
+  width: max(
+    var(--time-field-width, var(--time-input-width)),
+    calc(8ch + 2 * var(--input-padding) + 2 * var(--space-border))
+  );
+  max-width: 100%;
+  min-height: max(
+    var(--time-field-height, var(--space-control-md)),
+    calc(1lh + 2 * var(--space-border))
+  );
+  font: var(--time-field-font, var(--time-input-typography));
+  font-family: var(--font-ibm-plex-mono);
+  font-weight: 500;
+}
+
+.time[data-size][data-readonly] {
+  border-color: var(--color-outline-strong);
+}
+
+.time[data-size][data-appearance="settings"] {
+  font-family: var(--font-instrument-sans);
+  font-weight: 400;
+}
+
+.time[data-size]::placeholder {
+  color: var(--color-on-surface-muted);
+  font-family: var(--font-instrument-sans);
+}
+
+.time[data-size]:focus {
+  border-color: var(--color-primary);
+}
+
+.time[data-size]:is([aria-invalid="true"], [data-invalid]) {
+  border-color: var(--color-danger);
+}
+
+.time[data-size]:is([aria-invalid="true"], [data-invalid]):focus {
+  box-shadow: 0 0 0 var(--input-focus-size)
+    color-mix(in oklab, var(--color-danger) 20%, transparent);
+}
+
+.time[data-size][data-disabled] {
+  border-color: var(--color-outline-subtle);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+  cursor: not-allowed;
+}
+
+@media (pointer: coarse), (width < 640px) {
+  .time[data-size] {
+    --time-field-width: var(--time-input-touch-width);
+    --time-field-height: var(--time-input-touch-height);
+    --time-field-font: var(--time-input-touch-typography);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .time[data-size]:hover:not(
+      :focus,
+      [data-disabled],
+      [data-readonly],
+      [aria-invalid="true"],
+      [data-invalid]
+    ) {
+    border-color: var(--color-on-surface-muted);
+  }
+}

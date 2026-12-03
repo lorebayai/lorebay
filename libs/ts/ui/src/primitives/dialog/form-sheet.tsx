@@ -1,0 +1,147 @@
+"use client";
+
+import {
+  DrawerClose,
+  DrawerDescription,
+  DrawerTitle,
+} from "@ui-sdk/react/drawer";
+import { X } from "lucide-react";
+import {
+  useState,
+  type ComponentProps,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { Icon } from "../../icon";
+import { cx } from "../../styles/cx";
+import {
+  Drawer,
+  DrawerMotionBackdrop,
+  DrawerMotionContent,
+} from "../drawer/drawer";
+import { prefersReducedMotion } from "../sheet-motion/use-sheet-motion";
+import { DialogHeader } from "./dialog-header";
+import styles from "./dialog.module.css";
+
+export function PointerSheet({
+  onClose,
+  ...props
+}: PointerSheetSurfaceProps & { onClose: () => void }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <Drawer
+      open={open}
+      side="bottom"
+      driver="pointer"
+      onOpenChange={(nextOpen, details) => {
+        if (nextOpen) return;
+        if (details.reason === "swipe" || !prefersReducedMotion()) onClose();
+        else setOpen(false);
+      }}
+      onOpenChangeComplete={(nextOpen) => {
+        if (!nextOpen && !open) onClose();
+      }}
+    >
+      <PointerSheetSurface {...props} initialFocus="content" />
+    </Drawer>
+  );
+}
+
+type PointerSheetSurfaceProps = Omit<
+  ComponentProps<typeof DrawerMotionContent>,
+  "className" | "onClose"
+> & {
+  className?: string;
+};
+
+export function PointerSheetSurface({
+  className,
+  initialFocus = "content",
+  ...props
+}: PointerSheetSurfaceProps) {
+  return (
+    <>
+      <DrawerMotionBackdrop className={styles.backdrop} />
+      <DrawerMotionContent
+        {...props}
+        className={cx(styles.content, className)}
+        data-presentation="sheet"
+        initialFocus={initialFocus}
+      />
+    </>
+  );
+}
+
+export function PointerSheetTitle({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <DrawerTitle className={cx(styles.title, className)}>
+      {children}
+    </DrawerTitle>
+  );
+}
+
+export function PointerSheetClose({
+  className,
+  "aria-label": label = "Close",
+}: {
+  className?: string;
+  "aria-label"?: string;
+}) {
+  return (
+    <DrawerClose
+      className={cx(styles.close, className)}
+      aria-label={label}
+      data-icon-only=""
+    >
+      <Icon icon={X} />
+    </DrawerClose>
+  );
+}
+
+export function FormSheet({
+  title,
+  description,
+  className,
+  titleClassName,
+  closeClassName,
+  style,
+  children,
+  onClose,
+}: {
+  title: string;
+  description?: ReactNode;
+  className?: string;
+  titleClassName?: string;
+  closeClassName?: string;
+  style?: CSSProperties;
+  children: ReactNode;
+  onClose: () => void;
+}) {
+  return (
+    <PointerSheet
+      className={className}
+      data-scroll-body=""
+      style={style}
+      onClose={onClose}
+    >
+      <DialogHeader>
+        <PointerSheetTitle className={titleClassName}>
+          {title}
+        </PointerSheetTitle>
+        <PointerSheetClose className={closeClassName} />
+        {description && (
+          <DrawerDescription className={styles.description}>
+            {description}
+          </DrawerDescription>
+        )}
+      </DialogHeader>
+      {children}
+    </PointerSheet>
+  );
+}
