@@ -46,6 +46,9 @@ that depends on a crate under `libs/rust/` can observe.
   file, a dotenv file and the environment; unknown keys in a known section
   are errors, unknown sections are ignored; `comma_list` reads lists from one
   comma-separated value.
+- `lorebay-telemetry`: `Config` (the `telemetry` section), `Telemetry::start`,
+  `init` and `TelemetryGuard`: JSON or text logs, and OTLP/HTTP export of spans
+  and metrics only when `telemetry.otlp_endpoint` is set.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
