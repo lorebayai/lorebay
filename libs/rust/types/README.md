@@ -6,6 +6,7 @@ milliseconds, `Parts`, a map holding one value per type, `Surface`, the name
 of a part of the product that release gates turn on or off, and the
 `Unsupported` error a port's adapter returns for an operation it doesn't
 offer.
+The cursor codec also encodes keyset positions bound to a list, a caller and a version.
 The crate has no database, MCP or async dependency.
 
 ## Usage
@@ -13,7 +14,7 @@ The crate has no database, MCP or async dependency.
 Run from the repository root:
 
 ```bash
-moon run libs/rust/types:format libs/rust/types:lint libs/rust/types:build libs/rust/types:test
+moon run libs/rust/types:format libs/rust/types:lint libs/rust/types:build libs/rust/types:test libs/rust/types:integration
 cargo doc -p lorebay-types --no-deps --open
 ```
 

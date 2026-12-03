@@ -38,6 +38,23 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-types`: `Secret`'s `Debug` output is `[redacted]`,
+  and `Secret` implements `Display` with the same text. `lorebay-types` adds
+  the keyset cursor codec (`encode_keyset_cursor`, `decode_keyset_cursor`,
+  `KeysetPosition`, `SortKey`, `CursorBinding`, `CursorError`).
+- `lorebay-config`: `load_sections` loads typed sections from defaults, a JSON
+  file, a dotenv file and the environment. It rejects unknown keys in known
+  sections and ignores unknown top-level sections. Settings use plain structs,
+  unit-variant enums, maps, lists, and scalars. A choice with data uses a
+  struct with a unit-enum `kind` field. `comma_list` reads lists from one
+  comma-separated value.
+- `lorebay-telemetry`: `Config` (the `telemetry` section), `Telemetry::start`,
+  `init` and `TelemetryGuard`: JSON or text logs, and OTLP/HTTP export of spans
+  and metrics only when `telemetry.otlp_endpoint` is set. `Telemetry` and
+  `TelemetryGuard` implement `Debug`. The compiler warns when a caller
+  discards the guard returned by `init`.
+- `lorebay-problem`: `Problem`, `ErrorCode`, `InvalidField` and `ProblemDocument`
+  (RFC 9457, `type` `about:blank`, `exit_code` per router).
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

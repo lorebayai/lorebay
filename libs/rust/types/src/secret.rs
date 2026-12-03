@@ -1,9 +1,9 @@
-use std::fmt::{self, Debug, Formatter};
+use std::fmt::{self, Debug, Display, Formatter};
 
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-/// Redacts Debug output; serialization preserves the value and must stay out of logs.
+/// Prints `[redacted]` in Debug and Display; serialization preserves the value.
 #[derive(Clone, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 #[serde(transparent)]
@@ -25,6 +25,14 @@ impl<T> From<T> for Secret<T> {
 
 impl<T> Debug for Secret<T> {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        formatter.write_str("[REDACTED]")
+        formatter.write_str(REDACTED)
     }
 }
+
+impl<T> Display for Secret<T> {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str(REDACTED)
+    }
+}
+
+const REDACTED: &str = "[redacted]";
