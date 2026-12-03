@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
@@ -13,10 +14,20 @@ pub const INTERNAL_EXTENSION: &str = "x-internal";
 /// The public API reference: the full document without internal operations or emptied paths.
 pub fn public_openapi(full: &OpenApi) -> OpenApi {
     let mut public = full.clone();
-    public
-        .paths
-        .paths
-        .retain(|_, path| retain_public_path(path));
+    let mut path_items = PathItems::new();
+    if let Some(components) = &mut public.components {
+        for (name, path) in &mut components.path_items {
+            let operations = filter_operations(path);
+            path_items.insert(name.as_str(), (operations, path.ref_path.as_deref()));
+        }
+    }
+
+    public.paths.paths.retain(|_, path| {
+        let inline = filter_operations(path);
+        inline == Operations::Public
+            || referenced_operations(path.ref_path.as_deref(), &path_items)
+                .is_none_or(|referenced| inline.max(referenced) != Operations::InternalOnly)
+    });
     public
 }
 
@@ -26,7 +37,18 @@ pub fn openapi_route<S: Clone + Send + Sync + 'static>(document: OpenApi) -> Met
     get(move || async move { Json(document.as_ref()).into_response() })
 }
 
-fn retain_public_path(path: &mut PathItem) -> bool {
+const COMPONENT_PATH_REFERENCE: &str = "#/components/pathItems/";
+
+type PathItems<'a> = BTreeMap<&'a str, (Operations, Option<&'a str>)>;
+
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum Operations {
+    Empty,
+    InternalOnly,
+    Public,
+}
+
+fn filter_operations(path: &mut PathItem) -> Operations {
     let operations = [
         &mut path.get,
         &mut path.put,
@@ -51,10 +73,31 @@ fn retain_public_path(path: &mut PathItem) -> bool {
     path.additional_operations
         .retain(|_, operation| !is_internal(operation));
     removed_operation |= path.additional_operations.len() != original_count;
-    !removed_operation
-        || has_public_operation
-        || !path.additional_operations.is_empty()
-        || path.ref_path.is_some()
+    if has_public_operation || !path.additional_operations.is_empty() {
+        Operations::Public
+    } else if removed_operation {
+        Operations::InternalOnly
+    } else {
+        Operations::Empty
+    }
+}
+
+fn referenced_operations<'a>(
+    mut reference: Option<&'a str>,
+    path_items: &PathItems<'a>,
+) -> Option<Operations> {
+    let mut operations = Operations::Empty;
+    let mut visited = HashSet::new();
+    while let Some(location) = reference {
+        let name = location.strip_prefix(COMPONENT_PATH_REFERENCE)?;
+        let &(item_operations, next) = path_items.get(name)?;
+        if !visited.insert(name) {
+            break;
+        }
+        operations = operations.max(item_operations);
+        reference = next;
+    }
+    Some(operations)
 }
 
 fn is_internal(operation: &Operation) -> bool {

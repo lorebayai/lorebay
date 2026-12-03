@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde_json::Value;
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
+use utoipa::openapi::OpenApi as OpenApiDocument;
 use utoipa::openapi::extensions::ExtensionsBuilder;
 use utoipa::openapi::path::{HttpMethod, OperationBuilder};
 use utoipa::openapi::response::ResponseBuilder;
@@ -53,6 +54,10 @@ pub fn example_openapi_router() -> Router {
                 ExtensionsBuilder::new().add("x-internal", true).build(),
             )),
     );
+    openapi_router(full)
+}
+
+pub fn openapi_router(full: OpenApiDocument) -> Router {
     let public = public_openapi(&full);
     Router::new()
         .route("/openapi.json", openapi_route(full))
@@ -125,7 +130,10 @@ struct Item {
     get,
     path = "/v1/items",
     params(PageQuery),
-    responses((status = 200, body = Page<Item>), (status = 422, body = ProblemDocument))
+    responses(
+        (status = 200, description = "Page of items", body = Page<Item>),
+        (status = 422, description = "Invalid page query", body = ProblemDocument, content_type = "application/problem+json")
+    )
 )]
 async fn items(headers: HeaderMap, query: PageQuery) -> Result<Json<Page<Item>>, ProblemResponse> {
     let caller = headers
@@ -166,7 +174,10 @@ async fn items(headers: HeaderMap, query: PageQuery) -> Result<Json<Page<Item>>,
     get,
     path = "/v1/session/items",
     params(PageQuery),
-    responses((status = 200, body = Page<Item>), (status = 422, body = ProblemDocument)),
+    responses(
+        (status = 200, description = "Page of items", body = Page<Item>),
+        (status = 422, description = "Invalid page query", body = ProblemDocument, content_type = "application/problem+json")
+    ),
     extensions(("x-internal" = json!(true)))
 )]
 async fn session_items(
