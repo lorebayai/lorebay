@@ -15,6 +15,15 @@ use crate::{
 };
 
 const CHUNK_ROWS: u64 = 1_000;
+const DEPTHS: [(u8, ScopeKind); 7] = [
+    (0, ScopeKind::Version),
+    (1, ScopeKind::File),
+    (2, ScopeKind::Record),
+    (3, ScopeKind::Export),
+    (4, ScopeKind::Space),
+    (5, ScopeKind::Tenant),
+    (5, ScopeKind::Account),
+];
 
 pub(super) struct KeyPurge {
     pub kind: ScopeKind,
@@ -116,21 +125,13 @@ async fn ranged(
     let from = from.map(bound).transpose()?;
     let to = to.map(bound).transpose()?;
     let mut rows = Vec::new();
-    for (depth, kind) in [
-        (0, "version"),
-        (1, "file"),
-        (2, "record"),
-        (3, "export"),
-        (4, "space"),
-        (5, "tenant"),
-        (5, "account"),
-    ] {
+    for (depth, kind) in DEPTHS {
         if from.is_some_and(|(start, _)| depth < start) || to.is_some_and(|(end, _)| depth > end) {
             continue;
         }
         let mut query = Keys::find()
-            .filter(K::ScopeKind.eq(kind))
-            .filter(under_scope(scope, kind))
+            .filter(K::ScopeKind.eq(kind.as_str()))
+            .filter(under_scope(scope, kind.as_str()))
             .order_by_asc(K::ScopeId);
         if let Some((start, id)) = from
             && start == depth
@@ -173,22 +174,36 @@ fn under_scope(scope: &Scope, kind: &str) -> Condition {
         .eq(scope.kind.as_str())
         .and(K::ScopeId.eq(scope.id));
     match scope.kind {
-        ScopeKind::Tenant if kind != "tenant" => Condition::all().add(K::TenantId.eq(scope.id)),
-        ScopeKind::Space if kind != "space" => Condition::all().add(K::SpaceId.eq(scope.id)),
-        ScopeKind::File => Condition::any()
-            .add(own)
-            .add(K::ParentKind.eq("file").and(K::ParentId.eq(scope.id))),
+        ScopeKind::Tenant if kind != ScopeKind::Tenant.as_str() => {
+            Condition::all().add(K::TenantId.eq(scope.id))
+        }
+        ScopeKind::Space if kind != ScopeKind::Space.as_str() => {
+            Condition::all().add(K::SpaceId.eq(scope.id))
+        }
+        ScopeKind::File => Condition::any().add(own).add(
+            K::ParentKind
+                .eq(ScopeKind::File.as_str())
+                .and(K::ParentId.eq(scope.id)),
+        ),
         ScopeKind::Record => {
             let files = Query::select()
                 .column(K::ScopeId)
                 .from(Keys)
-                .and_where(K::ParentKind.eq("record"))
+                .and_where(K::ParentKind.eq(ScopeKind::Record.as_str()))
                 .and_where(K::ParentId.eq(scope.id))
                 .to_owned();
             Condition::any()
                 .add(own)
-                .add(K::ParentKind.eq("record").and(K::ParentId.eq(scope.id)))
-                .add(K::ParentKind.eq("file").and(K::ParentId.in_subquery(files)))
+                .add(
+                    K::ParentKind
+                        .eq(ScopeKind::Record.as_str())
+                        .and(K::ParentId.eq(scope.id)),
+                )
+                .add(
+                    K::ParentKind
+                        .eq(ScopeKind::File.as_str())
+                        .and(K::ParentId.in_subquery(files)),
+                )
         }
         _ => Condition::all().add(own),
     }
@@ -220,13 +235,9 @@ fn identities(rows: &[Model]) -> Condition {
 }
 
 fn key(row: &Model) -> String {
-    let depth = match row.scope_kind.as_str() {
-        "version" => 0,
-        "file" => 1,
-        "record" => 2,
-        "export" => 3,
-        "space" => 4,
-        _ => 5,
-    };
+    let depth = DEPTHS
+        .iter()
+        .find(|(_, kind)| kind.as_str() == row.scope_kind)
+        .map_or(5, |(depth, _)| *depth);
     format!("{depth}:{}", row.scope_id)
 }

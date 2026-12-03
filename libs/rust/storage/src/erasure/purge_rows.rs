@@ -10,6 +10,7 @@ use crate::entity::purge_rows::{ActiveModel, Column, Entity};
 use crate::{Location, PurgeClass, StorageError};
 
 /// Commit before writing bytes; a save locks its scopes and calls `take_bytes` in one write.
+/// `due_at` is compared with the database's clock.
 pub async fn record_bytes<C: ConnectionTrait>(
     tx: &C,
     location: &Location,

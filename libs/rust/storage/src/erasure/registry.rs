@@ -28,7 +28,7 @@ pub struct PurgeRequest<'a> {
     pub class: PurgeClass,
 }
 
-/// `last_key` advances the exclusive lower bound; `done` ends this interval.
+/// A step that isn't done returns a `last_key` past `from`; otherwise the row waits for the next round.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct PurgeStep {
