@@ -1,11 +1,23 @@
+use std::path::PathBuf;
+
 use typed_builder::TypedBuilder;
 
 use crate::S3Config;
 
 /// The server config's `storage` section.
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct Config {
+    /// Unset, the local key provider refuses its first call.
+    pub key_file: Option<PathBuf>,
+    #[builder(default = "lorebay".to_owned())]
+    pub root: String,
     /// The `storage.s3.*` keys.
     pub s3: S3Config,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self::builder().build()
+    }
 }

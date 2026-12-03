@@ -18,6 +18,15 @@ allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0", "Zlib"]
 multiple-versions = "allow"
 wildcards = "deny"
 allow-wildcard-paths = true
+deny = [
+    "aws-sdk-kms",
+    "azure_security_keyvault",
+    "azure_security_keyvault_keys",
+    "gcloud-kms",
+    "google-cloud-kms",
+    "google-cloud-kms-v1",
+    "vaultrs",
+]
 
 [sources]
 unknown-registry = "deny"

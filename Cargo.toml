@@ -79,6 +79,7 @@ utoipa = "6.0.0"
 uuid = { version = "1.29.2", features = ["v7"] }
 webbrowser = "1.2.7"
 wiremock = "0.6.5"
+zeroize = { version = "1.9.2", features = ["serde"] }
 
 [workspace.package]
 edition = "2024"
