@@ -6,7 +6,7 @@ use tokio::time::sleep;
 
 use crate::helpers::{
     ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, Server, Settings, TEST_PASSWORD, VERSION_HEADER,
-    mcp_call, mcp_request, notify_initialized, request_body,
+    mcp_call, mcp_path, mcp_request, notify_initialized, request_body,
 };
 
 mod tools;
@@ -17,7 +17,7 @@ async fn call_mcp_fails_with_authorization_challenge_when_token_is_missing() {
     for method in [Method::POST, Method::GET] {
         let response = server
             .client
-            .request(method, format!("http://{}/mcp", server.address))
+            .request(method, format!("http://{}{}", server.address, mcp_path()))
             .header(VERSION_HEADER, "2024-11-05")
             .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}))
             .send()
@@ -143,7 +143,7 @@ async fn initialize_succeeds_without_session_when_protocol_version_is_older() {
     for version in ["2025-03-26", "2025-06-18", "2025-11-25"] {
         let response = server
             .client
-            .post(format!("http://{}/mcp", server.address))
+            .post(format!("http://{}{}", server.address, mcp_path()))
             .bearer_auth(token)
             .header("accept", ACCEPT_TYPES)
             .json(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -168,7 +168,7 @@ async fn initialize_succeeds_without_session_when_protocol_version_is_older() {
     for method in [Method::GET, Method::DELETE] {
         let response = server
             .client
-            .request(method, format!("http://{}/mcp", server.address))
+            .request(method, format!("http://{}{}", server.address, mcp_path()))
             .bearer_auth(token)
             .header(VERSION_HEADER, "2025-06-18")
             .send()
@@ -348,7 +348,7 @@ async fn call_mcp_succeeds_when_proxy_rewrites_host() {
     let agent = server.authorize_agent("MCP agent").await;
     let response = server
         .client
-        .post(format!("http://{}/mcp", server.address))
+        .post(format!("http://{}{}", server.address, mcp_path()))
         .bearer_auth(agent.tokens["access_token"].as_str().unwrap())
         .header("host", "lorebay.test:8080")
         .header("origin", format!("http://{}", server.address))
@@ -378,7 +378,7 @@ async fn call_mcp_fails_when_origin_differs_from_public_url() {
     ] {
         let response = server
             .client
-            .post(format!("http://{}/mcp", server.address))
+            .post(format!("http://{}{}", server.address, mcp_path()))
             .bearer_auth(token)
             .header("origin", origin)
             .header("accept", ACCEPT_TYPES)
@@ -403,20 +403,24 @@ async fn assert_challenge(response: Response, server: &Server) {
     assert_eq!(
         response.headers()["www-authenticate"],
         format!(
-            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
-            server.public_url.trim_end_matches('/')
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource{}\"",
+            server.public_url.trim_end_matches('/'),
+            mcp_path()
         )
     );
     assert!(!response.headers().contains_key(SESSION_HEADER));
     let metadata = server
-        .get("/.well-known/oauth-protected-resource/mcp")
+        .get(&format!(
+            "/.well-known/oauth-protected-resource{}",
+            mcp_path()
+        ))
         .await
         .json::<Value>()
         .await
         .unwrap();
     assert_eq!(
         metadata["resource"],
-        format!("{}/mcp", server.public_url.trim_end_matches('/'))
+        format!("{}{}", server.public_url.trim_end_matches('/'), mcp_path())
     );
 }
 

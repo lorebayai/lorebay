@@ -2,7 +2,7 @@ use reqwest::StatusCode;
 use sea_orm::sea_query::{Alias, LockType, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 
-use crate::helpers::{Server, wait_for_postgres_locks};
+use crate::helpers::{Server, oauth, wait_for_postgres_locks};
 
 use super::{CLI_CLIENT, assert_oauth_error, assert_tokens, exchange_form};
 
@@ -33,7 +33,7 @@ async fn exchange_code_refuses_reuse_when_postgres_requests_contend() {
             let code = code.clone();
             tokio::spawn(async move {
                 client
-                    .post(format!("{origin}/oauth/token"))
+                    .post(format!("{origin}{}", oauth("/token")))
                     .form(&exchange_form(CLI_CLIENT, &code))
                     .send()
                     .await

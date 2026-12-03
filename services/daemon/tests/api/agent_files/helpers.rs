@@ -3,7 +3,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, create_space, request};
+use crate::helpers::{Server, authorize_for, create_space, request, space_path};
 use crate::tasks::helpers::{SPACE, create};
 
 pub async fn prepare(server: &Server) -> (Value, Value, Value) {
@@ -20,7 +20,7 @@ pub async fn set_status(server: &Server, tokens: &Value, task: &Value, status: &
         server,
         tokens,
         Method::PATCH,
-        &format!("/api/v1/spaces/{SPACE}/tasks/{task_id}"),
+        &format!("{}/tasks/{task_id}", space_path(SPACE)),
         json!({"state":status}),
     )
     .await;
@@ -54,7 +54,7 @@ pub async fn registration(
         server,
         agent,
         Method::POST,
-        &format!("/api/v1/spaces/{space}/tasks/{task}/files"),
+        &format!("{}/tasks/{task}/files", space_path(space)),
         body,
     )
     .await
@@ -75,7 +75,7 @@ pub async fn completion(
         server,
         agent,
         Method::POST,
-        &format!("/api/v1/spaces/{space}/tasks/{task}/files/{key}/complete"),
+        &format!("{}/tasks/{task}/files/{key}/complete", space_path(space)),
         Value::Null,
     )
     .await

@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use super::{Server, TEST_PASSWORD, TEST_USERNAME};
+use super::{Server, TEST_PASSWORD, TEST_USERNAME, api, mcp_path, oauth};
 
 pub const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback";
 pub const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -26,7 +26,7 @@ impl Server {
     pub async fn log_in(&self, username: &str, password: &str) -> Response {
         self.json(
             Method::POST,
-            "/api/v1/sign-in",
+            &api("/sign-in"),
             json!({"username": username, "password": password}),
             None,
         )
@@ -40,7 +40,7 @@ impl Server {
     pub async fn refresh(&self, token: &str) -> Response {
         self.json(
             Method::POST,
-            "/api/v1/sign-in/refresh",
+            &api("/sign-in/refresh"),
             json!({"refresh_token": token}),
             None,
         )
@@ -48,7 +48,7 @@ impl Server {
     }
 
     pub async fn log_out(&self, token: Option<&str>) -> Response {
-        self.json(Method::DELETE, "/api/v1/sign-in", Value::Null, token)
+        self.json(Method::DELETE, &api("/sign-in"), Value::Null, token)
             .await
     }
 
@@ -81,7 +81,7 @@ impl Server {
         let response = self
             .json(
                 Method::POST,
-                "/oauth/register",
+                &oauth("/register"),
                 json!({"client_name": name, "redirect_uris": [REDIRECT_URI],
                     "token_endpoint_auth_method": "none",
                     "grant_types": ["authorization_code", "refresh_token"]}),
@@ -110,7 +110,7 @@ impl Server {
         let response = self
             .json(
                 Method::POST,
-                "/api/v1/authorization-decision",
+                &api("/authorization-decision"),
                 json!({"client_id": client_id, "redirect_uri": REDIRECT_URI,
                     "response_type": "code", "code_challenge": PKCE_CHALLENGE,
                     "code_challenge_method": "S256", "decision": "approve",
@@ -138,7 +138,7 @@ impl Server {
             ("code_verifier", PKCE_VERIFIER),
             (
                 "resource",
-                &format!("{}/mcp", self.public_url.trim_end_matches('/')),
+                &format!("{}{}", self.public_url.trim_end_matches('/'), mcp_path()),
             ),
         ])
         .await
@@ -146,7 +146,7 @@ impl Server {
 
     pub async fn token_request(&self, parameters: &[(&str, &str)]) -> Response {
         self.client
-            .post(format!("http://{}/oauth/token", self.address))
+            .post(format!("http://{}{}", self.address, oauth("/token")))
             .form(parameters)
             .send()
             .await
@@ -160,7 +160,7 @@ impl Server {
             ("refresh_token", token),
             (
                 "resource",
-                &format!("{}/mcp", self.public_url.trim_end_matches('/')),
+                &format!("{}{}", self.public_url.trim_end_matches('/'), mcp_path()),
             ),
         ])
         .await
@@ -176,7 +176,7 @@ impl Server {
         let response = self
             .json(
                 Method::GET,
-                "/api/v1/agents",
+                &api("/agents"),
                 Value::Null,
                 tokens["access_token"].as_str(),
             )

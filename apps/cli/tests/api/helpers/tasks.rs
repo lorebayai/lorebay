@@ -3,7 +3,7 @@ use std::process::Output;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use super::{Server, create};
+use super::{Server, create, mcp_path, space_path};
 
 pub const AGENT_FILE_BYTES: &str = "Scenario file\n";
 
@@ -19,7 +19,7 @@ pub async fn create_task(server: &Server, space: &str, agent: &Value, title: &st
     server
         .json(
             Method::POST,
-            &format!("/api/v1/spaces/{space}/tasks"),
+            &format!("{}/tasks", space_path(space)),
             json!({"title": title}),
             agent["access_token"].as_str(),
         )
@@ -38,7 +38,7 @@ pub async fn append_checkpoint(
     server
         .json(
             Method::POST,
-            &format!("/api/v1/spaces/{space}/tasks/{id}/checkpoints"),
+            &format!("{}/tasks/{id}/checkpoints", space_path(space)),
             json!({"content": content}),
             agent["access_token"].as_str(),
         )
@@ -96,7 +96,7 @@ pub async fn read_task(server: &Server, space: &str, key: &str) -> Value {
     server
         .json(
             Method::GET,
-            &format!("/api/v1/spaces/{space}/tasks/{key}"),
+            &format!("{}/tasks/{key}", space_path(space)),
             Value::Null,
             server.credentials()["access_token"].as_str(),
         )
@@ -116,7 +116,7 @@ pub async fn task_with_agent_files(
     server
         .json(
             Method::PATCH,
-            &format!("/api/v1/spaces/{space}/tasks/{id}"),
+            &format!("{}/tasks/{id}", space_path(space)),
             json!({"result": result}),
             agent["access_token"].as_str(),
         )
@@ -145,7 +145,8 @@ pub async fn task_after_takeover(
         .json(
             Method::PATCH,
             &format!(
-                "/api/v1/spaces/{space}/tasks/{}",
+                "{}/tasks/{}",
+                space_path(space),
                 task["task_id"].as_str().unwrap()
             ),
             json!({"state":"waiting","state_reason":"Awaiting review"}),
@@ -158,7 +159,7 @@ pub async fn task_after_takeover(
 pub async fn take_over_task(server: &Server, task: &Value, agent: &Value) {
     let response = server
         .client
-        .post(format!("{}/mcp", server.url))
+        .post(format!("{}{}", server.url, mcp_path()))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("accept", "application/json, text/event-stream")
         .header("mcp-protocol-version", "2026-07-28")
@@ -217,7 +218,7 @@ async fn register_task_agent_file(
     server
         .json(
             Method::POST,
-            &format!("/api/v1/spaces/{space}/tasks/{id}/files"),
+            &format!("{}/tasks/{id}/files", space_path(space)),
             json!({"file_name": file_name, "summary": "Completed file"}),
             agent["access_token"].as_str(),
         )
@@ -253,7 +254,7 @@ async fn upload_task_agent_file(
     let mut completed = server
         .json(
             Method::POST,
-            &format!("/api/v1/spaces/{space}/tasks/{id}/files/{key}/complete"),
+            &format!("{}/tasks/{id}/files/{key}/complete", space_path(space)),
             Value::Null,
             agent["access_token"].as_str(),
         )
@@ -288,7 +289,7 @@ pub async fn assert_waiting_task_listed(server: &Server, space: &str) {
     server
         .json(
             Method::PATCH,
-            &format!("/api/v1/spaces/{space}/tasks/{id}"),
+            &format!("{}/tasks/{id}", space_path(space)),
             json!({"state":"waiting","state_reason":"Awaiting answer"}),
             agent["access_token"].as_str(),
         )

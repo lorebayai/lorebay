@@ -7,12 +7,20 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 use url::Url;
 
-use crate::helpers::{Server, TEST_PASSWORD, create_space, request, wait_for_postgres_locks};
+use crate::helpers::{
+    Server, TEST_PASSWORD, api, create_space, oauth, request, space_path, wait_for_postgres_locks,
+};
 
 const CLI_CLIENT: &str = "lorebay-cli";
+
+fn read_path() -> String {
+    api("/device-sign-in-request")
+}
+
+fn decision_path() -> String {
+    api("/device-sign-in-decision")
+}
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
-const READ_PATH: &str = "/api/v1/device-sign-in-request";
-const DECISION_PATH: &str = "/api/v1/device-sign-in-decision";
 
 #[tokio::test]
 async fn request_device_code_returns_user_code_and_verification_address() {
@@ -22,7 +30,7 @@ async fn request_device_code_returns_user_code_and_verification_address() {
     let body = request.json::<Value>().await.unwrap();
     assert_eq!(
         body["verification_uri"],
-        "https://lorebay.test/oauth/device/verify"
+        format!("https://lorebay.test{}", oauth("/device/verify"))
     );
     let address = Url::parse(body["verification_uri_complete"].as_str().unwrap()).unwrap();
     assert_eq!(
@@ -250,7 +258,9 @@ async fn read_device_request_fails_when_caller_is_agent() {
 #[tokio::test]
 async fn get_device_page_returns_page_without_external_scripts() {
     let server = Server::start().await;
-    let response = server.get("/oauth/device/verify?user_code=BCDF-GHJK").await;
+    let response = server
+        .get(&oauth("/device/verify?user_code=BCDF-GHJK"))
+        .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["cache-control"], "no-store");
     assert_eq!(response.headers()["referrer-policy"], "no-referrer");
@@ -275,7 +285,7 @@ async fn get_device_page_returns_page_without_external_scripts() {
 async fn device_request(server: &Server, client: &str) -> Response {
     server
         .client
-        .post(format!("http://{}/oauth/device", server.address))
+        .post(format!("http://{}{}", server.address, oauth("/device")))
         .header("host", "untrusted.example")
         .form(&[("client_id", client)])
         .send()
@@ -305,7 +315,7 @@ async fn read(server: &Server, user_code: &str, tokens: &Value) -> Response {
         server,
         tokens,
         Method::POST,
-        READ_PATH,
+        &read_path(),
         json!({"user_code":user_code}),
     )
     .await
@@ -316,7 +326,7 @@ async fn decide(server: &Server, codes: &Value, tokens: &Value, decision: &str) 
         server,
         tokens,
         Method::POST,
-        DECISION_PATH,
+        &decision_path(),
         json!({"user_code":codes["user_code"],"decision":decision}),
     )
     .await
@@ -339,10 +349,10 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
     server.assert_token_issuer(&tokens).await;
     assert_eq!(tokens["token_type"], "Bearer");
     create_space(server, &tokens, "Device space", "CLI sign-in").await;
-    let listed = request(server, &tokens, Method::GET, "/api/v1/spaces", Value::Null).await;
+    let listed = request(server, &tokens, Method::GET, &api("/spaces"), Value::Null).await;
     assert_eq!(listed.status(), StatusCode::OK);
     assert_eq!(
-        request(server, person, Method::GET, "/api/v1/spaces", Value::Null)
+        request(server, person, Method::GET, &api("/spaces"), Value::Null)
             .await
             .status(),
         StatusCode::UNAUTHORIZED
@@ -352,7 +362,7 @@ async fn assert_cli_sign_in(server: &Server, accepted: Response, person: &Value)
         server,
         &replacement,
         Method::GET,
-        "/api/v1/spaces/SPACE-1",
+        &space_path("SPACE-1"),
         Value::Null,
     )
     .await;

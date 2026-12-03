@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, list};
+use crate::helpers::{Server, api, list};
 
 use super::helpers::{Gate, postgres, responses, send, wait};
 
@@ -21,7 +21,7 @@ async fn create_space_assigns_distinct_numbers_when_requests_contend_in_tenant()
                 &server,
                 &person,
                 Method::POST,
-                "/api/v1/spaces",
+                &api("/spaces"),
                 json!({"name":format!("Team {number}"),"summary":"Shared work"}),
             )
         })
@@ -47,7 +47,7 @@ async fn create_space_assigns_distinct_numbers_when_requests_contend_in_tenant()
         (1..=4).map(|number| format!("SPACE-{number}")).collect()
     );
     assert_eq!(
-        list(&server, &person, "/api/v1/spaces")
+        list(&server, &person, &api("/spaces"))
             .await
             .as_array()
             .unwrap()

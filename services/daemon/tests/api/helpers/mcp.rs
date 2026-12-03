@@ -1,7 +1,7 @@
 use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 
-use super::Server;
+use super::{Server, mcp_path};
 
 pub const NEWEST_VERSION: &str = "2026-07-28";
 pub const VERSION_HEADER: &str = "mcp-protocol-version";
@@ -35,7 +35,7 @@ pub async fn mcp_request(
     let mut body = request_body(method, version);
     let mut request = server
         .client
-        .post(format!("http://{}/mcp", server.address))
+        .post(format!("http://{}{}", server.address, mcp_path()))
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, version)
         .header("mcp-method", method);
@@ -54,7 +54,7 @@ pub async fn mcp_request(
 pub async fn notify_initialized(server: &Server, version: &str, token: &str) {
     let response = server
         .client
-        .post(format!("http://{}/mcp", server.address))
+        .post(format!("http://{}{}", server.address, mcp_path()))
         .bearer_auth(token)
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, version)
@@ -100,7 +100,7 @@ pub async fn invoke(
     body["params"]["arguments"] = arguments;
     let response = server
         .client
-        .post(format!("http://{}/mcp", server.address))
+        .post(format!("http://{}{}", server.address, mcp_path()))
         .bearer_auth(tokens["access_token"].as_str().unwrap())
         .header("accept", ACCEPT_TYPES)
         .header(VERSION_HEADER, version)
@@ -138,7 +138,7 @@ pub async fn invoke(
 }
 
 pub async fn initialize(server: &Server, tokens: &Value, version: &str) {
-    let response = server.client.post(format!("http://{}/mcp", server.address))
+    let response = server.client.post(format!("http://{}{}", server.address, mcp_path()))
         .bearer_auth(tokens["access_token"].as_str().unwrap()).header("accept", ACCEPT_TYPES)
         .json(&json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{
             "protocolVersion":version, "capabilities":{}, "clientInfo":{"name":"integration", "version":"1"}

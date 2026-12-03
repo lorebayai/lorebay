@@ -2,8 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, create_space, list_page, list_response, login, request, two_people,
-    walk,
+    Server, api, assert_problem, create_space, list_page, list_response, login, request,
+    space_path, two_people, walk,
 };
 
 #[tokio::test]
@@ -52,7 +52,7 @@ async fn create_space_fails_when_caller_is_agent() {
             &server,
             &agent.tokens,
             Method::POST,
-            SPACES_PATH,
+            &api("/spaces"),
             json!({"name": "Forbidden", "summary": "Forbidden"}),
         )
         .await,
@@ -67,7 +67,7 @@ async fn create_space_fails_when_caller_is_agent() {
                     &server,
                     &agent.tokens,
                     Method::PATCH,
-                    &format!("{SPACES_PATH}/{key}"),
+                    &format!("{}/{key}", api("/spaces")),
                     json!({"name": "Forbidden"})
                 )
                 .await,
@@ -80,7 +80,7 @@ async fn create_space_fails_when_caller_is_agent() {
     }
     assert_eq!(read(&server, &person, "SPACE-1").await, space);
     assert_eq!(
-        list_page(&server, &person, SPACES_PATH, &[]).await["data"]
+        list_page(&server, &person, &api("/spaces"), &[]).await["data"]
             .as_array()
             .unwrap()
             .len(),
@@ -103,21 +103,21 @@ async fn create_space_fails_when_name_is_empty() {
         json!({"name": "Name", "summary": "a".repeat(4097)}),
     ] {
         assert_problem(
-            request(&server, &person, Method::POST, SPACES_PATH, body).await,
+            request(&server, &person, Method::POST, &api("/spaces"), body).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_body",
         )
         .await;
     }
     assert_eq!(
-        list_page(&server, &person, SPACES_PATH, &[]).await["data"],
+        list_page(&server, &person, &api("/spaces"), &[]).await["data"],
         json!([])
     );
     let response = request(
         &server,
         &person,
         Method::POST,
-        SPACES_PATH,
+        &api("/spaces"),
         json!({"name": "a".repeat(256), "summary": "a".repeat(4096)}),
     )
     .await;
@@ -137,7 +137,7 @@ async fn create_space_fails_when_name_is_empty() {
                 &server,
                 &person,
                 Method::PATCH,
-                "/api/v1/spaces/SPACE-1",
+                &space_path("SPACE-1"),
                 body,
             )
             .await,
@@ -152,11 +152,12 @@ async fn create_space_fails_when_name_is_empty() {
 
 #[tokio::test]
 async fn list_spaces_returns_only_spaces_caller_is_in() {
+    let path = api("/spaces");
     let server = two_people().await;
     let alice = server.tokens().await;
     let bob = login(&server, "bob").await;
     assert_eq!(
-        list_page(&server, &alice, SPACES_PATH, &[]).await,
+        list_page(&server, &alice, &path, &[]).await,
         json!({"data": [], "meta": {}})
     );
     create_space(&server, &bob, "Bob only", "Shared research").await;
@@ -173,7 +174,7 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         );
     }
     let agent = server.authorize_agent("Research agent").await;
-    assert_eq!(walk(&server, &alice, SPACES_PATH, "7", 22).await, expected);
+    assert_eq!(walk(&server, &alice, &path, "7", 22).await, expected);
     let expected_agent: Vec<_> = expected
         .into_iter()
         .map(|mut space| {
@@ -183,26 +184,26 @@ async fn list_spaces_returns_only_spaces_caller_is_in() {
         })
         .collect();
     assert_eq!(
-        walk(&server, &agent.tokens, SPACES_PATH, "7", 22).await,
+        walk(&server, &agent.tokens, &path, "7", 22).await,
         expected_agent
     );
     assert_eq!(
         read(&server, &agent.tokens, "SPACE-2").await,
         expected_agent[0]
     );
-    let bob_spaces = list_page(&server, &bob, SPACES_PATH, &[]).await;
+    let bob_spaces = list_page(&server, &bob, &path, &[]).await;
     assert_eq!(bob_spaces["data"].as_array().unwrap().len(), 1);
     assert_eq!(bob_spaces["data"][0]["key"], "SPACE-1");
     assert_eq!(bob_spaces["data"][0]["caller_person"], "bob");
     assert_eq!(
-        list_page(&server, &alice, SPACES_PATH, &[]).await["data"]
+        list_page(&server, &alice, &path, &[]).await["data"]
             .as_array()
             .unwrap()
             .len(),
         20
     );
     assert_eq!(
-        list_page(&server, &alice, SPACES_PATH, &[("page_size", "100")]).await["data"]
+        list_page(&server, &alice, &path, &[("page_size", "100")]).await["data"]
             .as_array()
             .unwrap()
             .len(),
@@ -227,7 +228,7 @@ async fn read_space_fails_when_caller_is_not_in_space() {
                     &server,
                     tokens,
                     Method::GET,
-                    &format!("{SPACES_PATH}/{key}"),
+                    &format!("{}/{key}", api("/spaces")),
                     Value::Null,
                 )
                 .await,
@@ -250,7 +251,7 @@ async fn read_space_fails_when_caller_is_not_in_space() {
                     &server,
                     tokens,
                     Method::PATCH,
-                    &format!("{SPACES_PATH}/{key}"),
+                    &format!("{}/{key}", api("/spaces")),
                     json!({"name": "Forbidden"}),
                 )
                 .await,
@@ -265,11 +266,11 @@ async fn read_space_fails_when_caller_is_not_in_space() {
     }
     assert_eq!(read(&server, &bob, "SPACE-1").await, original);
     assert_eq!(
-        list_page(&server, &alice, SPACES_PATH, &[]).await["data"],
+        list_page(&server, &alice, &api("/spaces"), &[]).await["data"],
         json!([])
     );
     assert_eq!(
-        list_page(&server, &agent.tokens, SPACES_PATH, &[]).await["data"],
+        list_page(&server, &agent.tokens, &api("/spaces"), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -294,7 +295,7 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
             &server,
             &person,
             Method::PATCH,
-            "/api/v1/spaces/SPACE-1",
+            &space_path("SPACE-1"),
             changes,
         )
         .await;
@@ -306,20 +307,18 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
         assert_eq!(read(&server, &person, "SPACE-1").await, expected);
     }
     assert_eq!(
-        list_page(&server, &person, SPACES_PATH, &[]).await["data"],
+        list_page(&server, &person, &api("/spaces"), &[]).await["data"],
         json!([expected])
     );
     server.stop().await;
 }
-
-const SPACES_PATH: &str = "/api/v1/spaces";
 
 async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
     let response = request(
         server,
         tokens,
         Method::GET,
-        &format!("{SPACES_PATH}/{key}"),
+        &format!("{}/{key}", api("/spaces")),
         Value::Null,
     )
     .await;
@@ -328,10 +327,10 @@ async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
 }
 
 async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) {
-    let page = list_page(server, alice, SPACES_PATH, &[("page_size", "1")]).await;
+    let page = list_page(server, alice, &api("/spaces"), &[("page_size", "1")]).await;
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     assert_problem(
-        list_response(SPACES_PATH, server, bob, &[("cursor", cursor)]).await,
+        list_response(&api("/spaces"), server, bob, &[("cursor", cursor)]).await,
         StatusCode::BAD_REQUEST,
         "request.invalid_query",
     )
@@ -342,7 +341,7 @@ async fn assert_invalid_pagination(server: &Server, alice: &Value, bob: &Value) 
         [("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(SPACES_PATH, server, alice, &query).await,
+            list_response(&api("/spaces"), server, alice, &query).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_query",
         )

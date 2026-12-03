@@ -2,7 +2,7 @@ use serde_json::json;
 
 use crate::helpers::{
     FILTER_AGENT, FILTER_KEYWORD, assert_filter_errors, assert_filtered_pages, assert_success,
-    body, filtered_tasks,
+    body, filtered_tasks, task_key,
 };
 
 #[tokio::test]
@@ -46,7 +46,7 @@ async fn task_list_returns_matching_tasks_when_filtered() {
         .await;
     assert_success(&ended);
     assert_eq!(body(&ended)["data"].as_array().unwrap().len(), 1);
-    assert_eq!(body(&ended)["data"][0]["key"], "TK-6");
+    assert_eq!(body(&ended)["data"][0]["key"], task_key(6));
     let empty = server
         .run(&[
             "task", "list", &space, "--person", "unknown", "--output", "json",

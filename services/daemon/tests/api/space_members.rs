@@ -2,7 +2,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use super::helpers::{
-    Server, assert_problem, authorize_for, create_space, list, list_response, login, request, walk,
+    Server, api, assert_problem, authorize_for, create_space, list, list_response, login, request,
+    space_path, walk,
 };
 use helpers::*;
 
@@ -12,14 +13,14 @@ pub(super) mod helpers;
 async fn add_space_member_fails_when_caller_is_agent() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Owner agent").await;
-    let before = list(&server, &owner, SPACE_MEMBERS).await;
+    let before = list(&server, &owner, &members_path()).await;
     assert_problem(
         mutation(&server, &agent, Method::POST, "bob", "contributor").await,
         StatusCode::FORBIDDEN,
         "auth.person_required",
     )
     .await;
-    assert_eq!(list(&server, &owner, SPACE_MEMBERS).await, before);
+    assert_eq!(list(&server, &owner, &members_path()).await, before);
     server.stop().await;
 }
 
@@ -30,7 +31,14 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     for tokens in [&bob, &agent] {
         assert_problem(
-            request(&server, tokens, Method::GET, SPACE, Value::Null).await,
+            request(
+                &server,
+                tokens,
+                Method::GET,
+                &space_path("SPACE-1"),
+                Value::Null,
+            )
+            .await,
             StatusCode::NOT_FOUND,
             "space.not_found",
         )
@@ -42,8 +50,8 @@ async fn add_space_member_lets_person_and_their_agent_enter_space() {
         for tokens in [&bob, &agent] {
             assert_role(&server, tokens, role).await;
             assert_eq!(
-                list(&server, tokens, SPACE_MEMBERS).await,
-                list(&server, &owner, SPACE_MEMBERS).await
+                list(&server, tokens, &members_path()).await,
+                list(&server, &owner, &members_path()).await
             );
         }
     }
@@ -84,7 +92,7 @@ async fn add_space_member_fails_when_role_is_admin() {
         .await;
     }
     assert_eq!(
-        list(&server, &owner, SPACE_MEMBERS).await,
+        list(&server, &owner, &members_path()).await,
         json!([{"type":"human", "username":"alice", "role":"owner"}])
     );
     server.stop().await;
@@ -125,7 +133,7 @@ async fn add_space_member_fails_when_username_is_not_in_users_file() {
                 &server,
                 &carol,
                 method,
-                &format!("/api/v1/spaces/{key}/members/bob"),
+                &format!("{}/members/bob", space_path(key)),
                 json!({"role":"viewer"}),
             )
             .await;
@@ -141,14 +149,14 @@ async fn change_space_member_role_fails_when_caller_is_agent() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Owner agent").await;
     add(&server, &owner, "bob", "viewer").await;
-    let before = list(&server, &owner, SPACE_MEMBERS).await;
+    let before = list(&server, &owner, &members_path()).await;
     assert_problem(
         mutation(&server, &agent, Method::PATCH, "bob", "contributor").await,
         StatusCode::FORBIDDEN,
         "auth.person_required",
     )
     .await;
-    assert_eq!(list(&server, &owner, SPACE_MEMBERS).await, before);
+    assert_eq!(list(&server, &owner, &members_path()).await, before);
     server.stop().await;
 }
 
@@ -165,7 +173,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
         &server,
         &bob,
         Method::PATCH,
-        SPACE,
+        &space_path("SPACE-1"),
         json!({"name":"Renamed", "summary":"Admin summary"}),
     )
     .await;
@@ -176,7 +184,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
         json!({"key":"SPACE-1", "name":"Renamed", "summary":"Admin summary", "role":"admin", "caller_person":"bob"})
     );
     assert_role(&server, &bob, "admin").await;
-    assert_eq!(list(&server, &bob, "/api/v1/spaces").await, json!([space]));
+    assert_eq!(list(&server, &bob, &api("/spaces")).await, json!([space]));
     add(&server, &bob, "carol", "viewer").await;
     change(&server, &bob, "carol", "contributor").await;
     change(&server, &bob, "carol", "viewer").await;
@@ -184,7 +192,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
     let response = mutation(&server, &bob, Method::DELETE, "carol", "").await;
     assert_eq!(response.status(), StatusCode::OK);
     assert!(
-        !list(&server, &owner, SPACE_MEMBERS)
+        !list(&server, &owner, &members_path())
             .await
             .as_array()
             .unwrap()
@@ -198,7 +206,7 @@ async fn change_space_member_role_makes_admin_when_caller_is_owner() {
             &server,
             &bob,
             Method::PATCH,
-            SPACE,
+            &space_path("SPACE-1"),
             json!({"name":"Denied"}),
         )
         .await,
@@ -262,7 +270,7 @@ async fn change_space_fails_when_caller_is_contributor() {
                 &server,
                 &bob,
                 Method::PATCH,
-                SPACE,
+                &space_path("SPACE-1"),
                 json!({"name":"Denied", "summary":"Denied"}),
             )
             .await,
@@ -270,7 +278,14 @@ async fn change_space_fails_when_caller_is_contributor() {
             "space.permission_required",
         )
         .await;
-        let response = request(&server, &owner, Method::GET, SPACE, Value::Null).await;
+        let response = request(
+            &server,
+            &owner,
+            Method::GET,
+            &space_path("SPACE-1"),
+            Value::Null,
+        )
+        .await;
         assert_eq!(
             response.json::<Value>().await.unwrap()["data"],
             json!({"key":"SPACE-1", "name":"Team", "summary":"Shared work", "role":"owner", "caller_person":"alice"})
@@ -289,7 +304,7 @@ async fn remove_space_member_blocks_person_and_their_agent() {
         assert_role(&server, tokens, "contributor").await;
     }
     assert_eq!(
-        list(&server, &owner, SPACE_MEMBERS)
+        list(&server, &owner, &members_path())
             .await
             .as_array()
             .unwrap()
@@ -304,10 +319,10 @@ async fn remove_space_member_blocks_person_and_their_agent() {
     );
     for tokens in [&bob, &agent] {
         assert_hidden_space(&server, tokens).await;
-        assert_eq!(list(&server, tokens, "/api/v1/spaces").await, json!([]));
+        assert_eq!(list(&server, tokens, &api("/spaces")).await, json!([]));
     }
     assert_eq!(
-        list(&server, &owner, SPACE_MEMBERS).await,
+        list(&server, &owner, &members_path()).await,
         json!([{"type":"human", "username":"alice", "role":"owner"}])
     );
     add(&server, &owner, "bob", "viewer").await;
@@ -322,14 +337,14 @@ async fn remove_space_member_fails_when_caller_is_agent() {
     let (server, owner) = setup().await;
     let agent = authorize_for(&server, &owner, "Owner agent").await;
     add(&server, &owner, "bob", "contributor").await;
-    let before = list(&server, &owner, SPACE_MEMBERS).await;
+    let before = list(&server, &owner, &members_path()).await;
     assert_problem(
         mutation(&server, &agent, Method::DELETE, "bob", "").await,
         StatusCode::FORBIDDEN,
         "auth.person_required",
     )
     .await;
-    assert_eq!(list(&server, &owner, SPACE_MEMBERS).await, before);
+    assert_eq!(list(&server, &owner, &members_path()).await, before);
     server.stop().await;
 }
 
@@ -396,24 +411,27 @@ async fn list_space_members_includes_agents_with_capped_roles() {
     }
     for size in ["1", "2", "4"] {
         assert_eq!(
-            walk(&server, &agent, SPACE_MEMBERS, size, 99).await,
+            walk(&server, &agent, &members_path(), size, 99).await,
             expected
         );
     }
-    assert_eq!(list(&server, &owner, SPACE_MEMBERS).await, json!(expected));
+    assert_eq!(
+        list(&server, &owner, &members_path()).await,
+        json!(expected)
+    );
     assert_roster_cursors(&server, &owner, &agent).await;
     let response = request(
         &server,
         &owner,
         Method::DELETE,
-        "/api/v1/agents/Second%20agent",
+        &api("/agents/Second%20agent"),
         Value::Null,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     expected.remove(1);
     assert_eq!(
-        walk(&server, &agent, SPACE_MEMBERS, "2", 99).await,
+        walk(&server, &agent, &members_path(), "2", 99).await,
         expected
     );
     authorize_for(&server, &owner, "Second agent").await;
@@ -422,7 +440,7 @@ async fn list_space_members_includes_agents_with_capped_roles() {
         json!({"type":"agent","username":"alice","agent_name":"Second agent","role":"contributor"}),
     );
     assert_eq!(
-        walk(&server, &agent, SPACE_MEMBERS, "2", 99).await,
+        walk(&server, &agent, &members_path(), "2", 99).await,
         expected
     );
     server.stop().await;
@@ -439,7 +457,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
         &server,
         &owner,
         Method::POST,
-        "/api/v1/spaces/SPACE-2/members/bob",
+        &format!("{}/members/bob", space_path("SPACE-2")),
         json!({"role":"viewer"}),
     )
     .await;
@@ -448,7 +466,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let server = Server::restart_with_users(directory, &USERS[..1]).await;
     let owner = server.tokens().await;
     for key in ["SPACE-1", "SPACE-2"] {
-        let path = format!("/api/v1/spaces/{key}/members");
+        let path = format!("{}/members", space_path(key));
         assert_eq!(
             list(&server, &owner, &path).await,
             json!([{"type":"human","username":"alice","role":"owner"}])
@@ -456,7 +474,7 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     }
     for tokens in [&bob, &agent] {
         assert_problem(
-            list_response(SPACE_MEMBERS, &server, tokens, &[]).await,
+            list_response(&members_path(), &server, tokens, &[]).await,
             StatusCode::UNAUTHORIZED,
             "auth.unauthorized",
         )
@@ -471,8 +489,8 @@ async fn list_space_members_omits_person_when_account_was_removed_from_users_fil
     let directory = server.stop().await;
     let server = Server::restart_with_users(directory, USERS).await;
     let bob = login(&server, "bob").await;
-    assert_eq!(list(&server, &bob, "/api/v1/spaces").await, json!([]));
-    assert_eq!(list(&server, &bob, "/api/v1/agents").await, json!([]));
+    assert_eq!(list(&server, &bob, &api("/spaces")).await, json!([]));
+    assert_eq!(list(&server, &bob, &api("/agents")).await, json!([]));
     let owner = server.tokens().await;
     assert_target_role(&server, &owner, "alice", "owner").await;
     assert_hidden_space(&server, &bob).await;
@@ -483,7 +501,7 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
     let mut expected = None;
     for key in ["SPACE-1", "SPACE-999"] {
         for suffix in ["", "/members"] {
-            let path = format!("/api/v1/spaces/{key}{suffix}");
+            let path = format!("{}{suffix}", space_path(key));
             let problem = assert_problem(
                 request(server, tokens, Method::GET, &path, Value::Null).await,
                 StatusCode::NOT_FOUND,
@@ -500,18 +518,18 @@ async fn assert_hidden_space(server: &Server, tokens: &Value) {
 }
 
 async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
-    let response = list_response(SPACE_MEMBERS, server, agent, &[("page_size", "1")]).await;
+    let response = list_response(&members_path(), server, agent, &[("page_size", "1")]).await;
     let page = response.json::<Value>().await.unwrap();
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     let bob = login(server, "bob").await;
     assert_problem(
-        list_response(SPACE_MEMBERS, server, &bob, &[("cursor", cursor)]).await,
+        list_response(&members_path(), server, &bob, &[("cursor", cursor)]).await,
         StatusCode::BAD_REQUEST,
         "request.invalid_query",
     )
     .await;
     create_space(server, owner, "Team", "Shared work").await;
-    let second_roster = list(server, owner, "/api/v1/spaces/SPACE-2/members").await;
+    let second_roster = list(server, owner, &format!("{}/members", space_path("SPACE-2"))).await;
     assert_eq!(second_roster.as_array().unwrap().len(), 3);
     assert!(
         second_roster
@@ -522,7 +540,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
     );
     assert_problem(
         list_response(
-            "/api/v1/spaces/SPACE-2/members",
+            &format!("{}/members", space_path("SPACE-2")),
             server,
             owner,
             &[("cursor", cursor)],
@@ -533,7 +551,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
     )
     .await;
     assert_problem(
-        list_response("/api/v1/users", server, owner, &[("cursor", cursor)]).await,
+        list_response(&api("/users"), server, owner, &[("cursor", cursor)]).await,
         StatusCode::BAD_REQUEST,
         "request.invalid_query",
     )
@@ -544,7 +562,7 @@ async fn assert_roster_cursors(server: &Server, owner: &Value, agent: &Value) {
         [("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(SPACE_MEMBERS, server, agent, &query).await,
+            list_response(&members_path(), server, agent, &query).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_query",
         )

@@ -1,8 +1,10 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, assert_problem, authorize_for, list_page, login, request};
-use crate::helpers::{call, call_error};
+use crate::helpers::{
+    Server, assert_problem, authorize_for, call, call_error, knowledge_key, list_page, login,
+    request, request_key,
+};
 use crate::tasks::helpers::{create as create_task, space_member};
 
 use super::helpers::*;
@@ -22,7 +24,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     let second = revise(
         &server,
         &person,
-        "RQ-1",
+        &request_key(1),
         json!({"summary":"Person revision"}),
     )
     .await;
@@ -37,7 +39,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
         &peer,
         "revise_request",
         json!({
-            "space":"SPACE-1","key":"RQ-1","name":"Revised guide","content":"Agent revision"
+            "space":"SPACE-1","key":request_key(1),"name":"Revised guide","content":"Agent revision"
         }),
     )
     .await;
@@ -46,14 +48,14 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
     assert_eq!(third["requester_agent_name"], "Submitting agent");
     assert_eq!(third["reviser_agent_name"], "Revising agent");
     assert_eq!(third["new_summary"], "Person revision");
-    let web_record = read(&server, &person, "RQ-1").await;
+    let web_record = read(&server, &person, &request_key(1)).await;
     assert_mcp_revision_record(&web_record, &third, false);
     assert_list_attribution(&server, &peer, &third).await;
     refuse_other_decisions(&server, &person, &web_record).await;
-    let approved = approve_revision(&server, &person, "RQ-1", 3).await;
+    let approved = approve_revision(&server, &person, &request_key(1), 3).await;
     assert_eq!(approved["status"], "approved");
     assert_eq!(
-        entry(&server, &person, "KN-1").await["content"],
+        entry(&server, &person, &knowledge_key(1)).await["content"],
         "Agent revision"
     );
     assert_eq!(
@@ -61,7 +63,7 @@ async fn revise_request_keeps_key_and_records_person_and_each_agent() {
             &server,
             &peer,
             "revise_request",
-            json!({"space":"SPACE-1","key":"RQ-1"})
+            json!({"space":"SPACE-1","key":request_key(1)})
         )
         .await["code"],
         "person_request.decided"
@@ -86,10 +88,10 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         let initial = submit(
             &server,
             &person,
-            json!({"action":"change","target_key":"KN-1","content":"Proposed"}),
+            json!({"action":"change","target_key":knowledge_key(1),"content":"Proposed"}),
         )
         .await;
-        let current = change_entry(&server, &person, "KN-1", changes).await;
+        let current = change_entry(&server, &person, &knowledge_key(1), changes).await;
         let outdated = read(&server, &person, &key).await;
         assert_eq!(outdated["outdated"], true);
         let listed = call(
@@ -101,7 +103,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         .await;
         assert_eq!(listed["data"][0]["outdated"], true);
         refuse_outdated(&server, &person, &key).await;
-        assert_eq!(entry(&server, &person, "KN-1").await, current);
+        assert_eq!(entry(&server, &person, &knowledge_key(1)).await, current);
         assert_eq!(read(&server, &person, &key).await, outdated);
         let revised = call(
             &server,
@@ -119,7 +121,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
         let approved = approve_revision(&server, &person, &key, 2).await;
         assert_eq!(approved["status"], "approved");
         assert_eq!(
-            entry(&server, &person, "KN-1").await["content"],
+            entry(&server, &person, &knowledge_key(1)).await["content"],
             "Reconciled"
         );
     }
@@ -128,6 +130,9 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
 
 #[tokio::test]
 async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot() {
+    let first = request_key(1);
+    let second = request_key(2);
+    let key = knowledge_key(1);
     let (server, person) = setup().await;
     submit(&server, &person, creation("Guide")).await;
     let original = seed(&server, &person, "GUIDE").await;
@@ -136,7 +141,7 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
             &server,
             &person,
             Method::POST,
-            &format!("{}/approve", by_key("RQ-1")),
+            &format!("{}/approve", by_key(&first)),
             json!({"revision":1}),
         )
         .await,
@@ -144,27 +149,27 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
         "person_request.outdated",
     )
     .await;
-    assert_eq!(entry(&server, &person, "KN-1").await, original);
-    let unchanged = revise(&server, &person, "RQ-1", json!({})).await;
+    assert_eq!(entry(&server, &person, &key).await, original);
+    let unchanged = revise(&server, &person, &first, json!({})).await;
     assert_eq!(unchanged["was_outdated"], true);
     assert_eq!(unchanged["outdated"], true);
-    let renamed = revise(&server, &person, "RQ-1", json!({"name":"Available"})).await;
+    let renamed = revise(&server, &person, &first, json!({"name":"Available"})).await;
     assert_eq!(renamed["was_outdated"], true);
     assert_eq!(renamed["outdated"], false);
-    approve_revision(&server, &person, "RQ-1", 3).await;
+    approve_revision(&server, &person, &first, 3).await;
     submit(
         &server,
         &person,
-        json!({"action":"delete","target_key":"KN-1"}),
+        json!({"action":"delete","target_key":knowledge_key(1)}),
     )
     .await;
-    change_entry(&server, &person, "KN-1", json!({"summary":"Changed"})).await;
+    change_entry(&server, &person, &key, json!({"summary":"Changed"})).await;
     assert_problem(
         request(
             &server,
             &person,
             Method::POST,
-            &format!("{}/approve", by_key("RQ-2")),
+            &format!("{}/approve", by_key(&second)),
             json!({"revision":1}),
         )
         .await,
@@ -172,11 +177,11 @@ async fn approve_create_refuses_taken_name_and_revise_delete_refreshes_snapshot(
         "person_request.outdated",
     )
     .await;
-    let refreshed = revise(&server, &person, "RQ-2", json!({})).await;
+    let refreshed = revise(&server, &person, &second, json!({})).await;
     assert_eq!(refreshed["was_outdated"], true);
     assert_eq!(refreshed["outdated"], false);
-    approve_revision(&server, &person, "RQ-2", 2).await;
-    assert_eq!(entry(&server, &person, "KN-1").await["kind"], "deletion");
+    approve_revision(&server, &person, &second, 2).await;
+    assert_eq!(entry(&server, &person, &key).await["kind"], "deletion");
     server.stop().await;
 }
 
@@ -187,14 +192,20 @@ async fn revise_request_reports_outdated_change_through_web_api() {
     submit(
         &server,
         &person,
-        json!({"action":"change","target_key":"KN-1","content":"Proposal"}),
+        json!({"action":"change","target_key":knowledge_key(1),"content":"Proposal"}),
     )
     .await;
-    let current = change_entry(&server, &person, "KN-1", json!({"content":"Person's edit"})).await;
+    let current = change_entry(
+        &server,
+        &person,
+        &knowledge_key(1),
+        json!({"content":"Person's edit"}),
+    )
+    .await;
     let mut revised = revise(
         &server,
         &person,
-        "RQ-1",
+        &request_key(1),
         json!({"content":"Reconciled edit"}),
     )
     .await;
@@ -204,13 +215,13 @@ async fn revise_request_reports_outdated_change_through_web_api() {
     );
     assert_eq!(revised["outdated"], false);
     assert_eq!(revised["base_version"], current["version"]);
-    assert_eq!(read(&server, &person, "RQ-1").await, revised);
-    let refreshed = revise(&server, &person, "RQ-1", json!({})).await;
+    assert_eq!(read(&server, &person, &request_key(1)).await, revised);
+    let refreshed = revise(&server, &person, &request_key(1), json!({})).await;
     assert_eq!(refreshed["was_outdated"], false);
     assert_eq!(refreshed["outdated"], false);
-    approve_revision(&server, &person, "RQ-1", 3).await;
+    approve_revision(&server, &person, &request_key(1), 3).await;
     assert_eq!(
-        entry(&server, &person, "KN-1").await["content"],
+        entry(&server, &person, &knowledge_key(1)).await["content"],
         "Reconciled edit"
     );
     server.stop().await;
@@ -226,7 +237,7 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
         &server,
         &agent,
         "revise_request",
-        json!({"space":"SPACE-1","key":"RQ-1"}),
+        json!({"space":"SPACE-1","key":request_key(1)}),
     )
     .await;
     assert_eq!(unchanged["was_outdated"], true);
@@ -236,16 +247,19 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
         &agent,
         "revise_request",
         json!({
-            "space":"SPACE-1","key":"RQ-1","name":"Available"
+            "space":"SPACE-1","key":request_key(1),"name":"Available"
         }),
     )
     .await;
     assert_eq!(renamed["outdated"], false);
-    let web_record = read(&server, &person, "RQ-1").await;
+    let web_record = read(&server, &person, &request_key(1)).await;
     assert_mcp_revision_record(&web_record, &renamed, true);
-    assert_eq!(entry(&server, &person, "KN-1").await, original);
-    approve_revision(&server, &person, "RQ-1", 3).await;
-    assert_eq!(entry(&server, &person, "KN-2").await["name"], "Available");
+    assert_eq!(entry(&server, &person, &knowledge_key(1)).await, original);
+    approve_revision(&server, &person, &request_key(1), 3).await;
+    assert_eq!(
+        entry(&server, &person, &knowledge_key(2)).await["name"],
+        "Available"
+    );
     server.stop().await;
 }
 
@@ -253,8 +267,14 @@ async fn revise_request_reports_taken_create_name_through_mcp() {
 async fn direct_knowledge_writes_refuse_old_version_and_apply_nothing() {
     let (server, person) = setup().await;
     seed(&server, &person, "Guide").await;
-    let current = change_entry(&server, &person, "KN-1", json!({"content":"Current"})).await;
-    let path = format!("{KNOWLEDGE}/by-key/KN-1");
+    let current = change_entry(
+        &server,
+        &person,
+        &knowledge_key(1),
+        json!({"content":"Current"}),
+    )
+    .await;
+    let path = format!("{}/by-key/{}", knowledge_path(), knowledge_key(1));
     for (method, suffix, body) in [
         (
             Method::PATCH,
@@ -274,9 +294,9 @@ async fn direct_knowledge_writes_refuse_old_version_and_apply_nothing() {
             "knowledge.version_changed",
         )
         .await;
-        assert_eq!(entry(&server, &person, "KN-1").await, current);
+        assert_eq!(entry(&server, &person, &knowledge_key(1)).await, current);
         assert_eq!(
-            versions(&server, &person, "KN-1")
+            versions(&server, &person, &knowledge_key(1))
                 .await
                 .as_array()
                 .unwrap()
@@ -309,7 +329,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
                 server,
                 person,
                 Method::POST,
-                &format!("{}/{action}", by_key("RQ-1")),
+                &format!("{}/{action}", by_key(&request_key(1))),
                 if action == "approve" {
                     json!({"revision":2})
                 } else {
@@ -322,9 +342,9 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
         )
         .await;
     }
-    assert_eq!(read(server, person, "RQ-1").await, *third);
+    assert_eq!(read(server, person, &request_key(1)).await, *third);
     assert_eq!(
-        list_page(server, person, KNOWLEDGE, &[]).await["data"],
+        list_page(server, person, &knowledge_path(), &[]).await["data"],
         json!([])
     );
     space_member(server, person, Method::POST, "contributor").await;
@@ -335,7 +355,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             server,
             &bob,
             Method::PATCH,
-            &by_key("RQ-1"),
+            &by_key(&request_key(1)),
             json!({"content":"Forbidden"}),
         )
         .await,
@@ -348,7 +368,7 @@ async fn refuse_other_decisions(server: &Server, person: &Value, third: &Value) 
             server,
             &other,
             "revise_request",
-            json!({"space":"SPACE-1","key":"RQ-1","content":"Forbidden"})
+            json!({"space":"SPACE-1","key":request_key(1),"content":"Forbidden"})
         )
         .await["code"],
         "space.permission_required"

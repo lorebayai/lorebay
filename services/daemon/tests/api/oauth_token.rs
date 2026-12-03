@@ -7,14 +7,17 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use url::Url;
 
-use crate::helpers::{PKCE_VERIFIER, REDIRECT_URI, Server, Settings, assert_taken};
+use crate::helpers::{PKCE_VERIFIER, REDIRECT_URI, Server, Settings, api, assert_taken};
 
 mod postgres;
 
 const AGENT_NAME: &str = "Build agent";
-const DECISION_PATH: &str = "/api/v1/authorization-decision";
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const CLI_CLIENT: &str = "lorebay-cli";
+
+fn decision_path() -> String {
+    api("/authorization-decision")
+}
 const RENEWAL_WAIT: Duration = Duration::from_millis(1800);
 
 #[tokio::test]
@@ -739,7 +742,7 @@ fn exchange_form<'a>(client: &'a str, code: &'a str) -> Vec<(&'a str, &'a str)> 
 async fn assert_person(server: &Server, tokens: &Value) {
     let response = server.json(
         Method::POST,
-        "/api/v1/authorization-request",
+        &api("/authorization-request"),
         json!({"client_id": CLI_CLIENT, "redirect_uri": REDIRECT_URI,
             "response_type": "code", "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
             "code_challenge_method": "S256"}),
@@ -762,7 +765,7 @@ async fn submit(server: &Server, input: Value, person: &Value) -> Response {
     server
         .json(
             Method::POST,
-            DECISION_PATH,
+            &decision_path(),
             input,
             person["access_token"].as_str(),
         )
@@ -1050,7 +1053,7 @@ async fn assert_ended(server: &Server, client: &str, tokens: &Value) {
         server
             .json(
                 Method::GET,
-                "/api/v1/agents",
+                &api("/agents"),
                 Value::Null,
                 tokens["access_token"].as_str()
             )
@@ -1086,7 +1089,7 @@ async fn assert_live(server: &Server, client: &str, tokens: &Value) {
         server
             .json(
                 Method::GET,
-                "/api/v1/agents",
+                &api("/agents"),
                 Value::Null,
                 tokens["access_token"].as_str()
             )

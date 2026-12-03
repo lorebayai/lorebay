@@ -2,17 +2,16 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::agent_files::helpers::{complete, register};
-use crate::helpers::call;
-use crate::helpers::{Server, authorize_for, request, upload_ok};
+use crate::helpers::{Server, authorize_for, call, request, task_key, upload_ok};
 
-use super::helpers::{SPACE, TASKS, append, create, read, scratchpad, setup};
+use super::helpers::{SPACE, append, create, read, scratchpad, setup, tasks_path};
 
 #[tokio::test]
 async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
     let (server, person, agent) = setup().await;
     let peer = authorize_for(&server, &person, "Continuing agent").await;
     let task = create(&server, &agent, SPACE, "Shared work").await;
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     assert_actor(&original, Some("Research agent"));
     assert_eq!(original["state_changed_at"], original["created_at"]);
     let first = append(&server, &agent, &task, "First step").await;
@@ -37,12 +36,15 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         {"time":first["time"],"agent_name":"Research agent","content":"First step"},
         {"time":second["time"],"agent_name":"Continuing agent","content":"Second step"}
     ]);
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, checkpoints);
+    assert_eq!(
+        scratchpad(&server, &person, &task_key(1)).await,
+        checkpoints
+    );
     let fetched = call(
         &server,
         &peer,
         "get_task",
-        json!({"space":SPACE,"key":"TK-1","include_scratchpad":true}),
+        json!({"space":SPACE,"key":task_key(1),"include_scratchpad":true}),
     )
     .await;
     assert_eq!(fetched["scratchpad"]["data"], checkpoints);
@@ -56,11 +58,11 @@ async fn get_task_preserves_each_writer_after_takeover_and_person_cancel() {
         &server,
         &peer,
         "get_task",
-        json!({"space":SPACE,"key":"TK-1"}),
+        json!({"space":SPACE,"key":task_key(1)}),
     )
     .await;
     assert_eq!(fetched, canceled);
-    assert_eq!(read(&server, &person, "TK-1").await, canceled);
+    assert_eq!(read(&server, &person, &task_key(1)).await, canceled);
     server.stop().await;
 }
 
@@ -100,7 +102,7 @@ async fn cancel_task(server: &Server, person: &Value, task: &Value) -> Value {
         server,
         person,
         Method::PATCH,
-        &format!("{TASKS}/{}", task["task_id"].as_str().unwrap()),
+        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
         json!({"state":"canceled","state_reason":"Review stopped"}),
     )
     .await;

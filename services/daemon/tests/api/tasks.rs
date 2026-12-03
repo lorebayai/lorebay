@@ -4,10 +4,9 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
-use crate::helpers::call as call_tool;
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, list_response,
-    login, request, walk,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, call as call_tool, create_space,
+    list_page, list_response, login, request, space_path, task_key, walk,
 };
 
 use helpers::*;
@@ -30,8 +29,8 @@ async fn create_task_returns_task_id_and_key() {
         id.bytes()
             .all(|byte| b"0123456789abcdefghjkmnpqrstvwxyz".contains(&byte))
     );
-    assert_eq!(created["key"], "TK-1");
-    let task = read(&server, &person, "TK-1").await;
+    assert_eq!(created["key"], task_key(1));
+    let task = read(&server, &person, &task_key(1)).await;
     assert_eq!(task["title"], "Research #KN-999");
     assert_eq!(task["state"], "working");
     assert_eq!(task["person"], "alice");
@@ -43,8 +42,8 @@ async fn create_task_returns_task_id_and_key() {
     assert_eq!(task["result"], "");
     assert_eq!(task["files"], json!([]));
     assert!(task.get("scratchpad").is_none());
-    assert_eq!(read(&server, &agent, "TK-1").await, task);
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(read(&server, &agent, &task_key(1)).await, task);
+    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -52,7 +51,10 @@ async fn create_task_returns_task_id_and_key() {
 async fn create_task_takes_next_key_in_space() {
     let (server, person, agent) = setup().await;
     create_space(&server, &person, "Other", "Other work").await;
-    assert_eq!(create(&server, &agent, SPACE, "First").await["key"], "TK-1");
+    assert_eq!(
+        create(&server, &agent, SPACE, "First").await["key"],
+        task_key(1)
+    );
     let (second, third) = tokio::join!(
         create(&server, &agent, SPACE, "Second"),
         create(&server, &agent, SPACE, "Third")
@@ -62,10 +64,10 @@ async fn create_task_takes_next_key_in_space() {
         third["key"].as_str().unwrap(),
     ];
     keys.sort_unstable();
-    assert_eq!(keys, ["TK-2", "TK-3"]);
+    assert_eq!(keys, [task_key(2), task_key(3)]);
     assert_ne!(second["task_id"], third["task_id"]);
     let other = create(&server, &agent, "SPACE-2", "Other first").await;
-    assert_eq!(other["key"], "TK-1");
+    assert_eq!(other["key"], task_key(1));
     let directory = server.stop().await;
     let server = Server::restart_with_users(
         directory,
@@ -74,11 +76,11 @@ async fn create_task_takes_next_key_in_space() {
     .await;
     assert_eq!(
         create(&server, &agent, SPACE, "After restart").await["key"],
-        "TK-4"
+        task_key(4)
     );
     assert_eq!(
         create(&server, &agent, "SPACE-2", "Other second").await["key"],
-        "TK-2"
+        task_key(2)
     );
     server.stop().await;
 }
@@ -95,7 +97,7 @@ async fn create_task_fails_when_caller_is_person() {
                 &server,
                 tokens,
                 Method::POST,
-                &format!("/api/v1/spaces/{space}/tasks"),
+                &format!("{}/tasks", space_path(space)),
                 json!({"title":"Forbidden"}),
             )
             .await;
@@ -124,9 +126,9 @@ async fn create_task_fails_when_caller_is_person() {
             );
         }
     }
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     assert_eq!(
-        list_page(&server, &person, TASKS, &[]).await["data"]
+        list_page(&server, &person, &tasks_path(), &[]).await["data"]
             .as_array()
             .unwrap()
             .len(),
@@ -147,7 +149,7 @@ async fn create_task_fails_when_title_is_empty() {
         json!({"title":null}),
     ] {
         let error = assert_problem(
-            request(&server, &agent, Method::POST, TASKS, body).await,
+            request(&server, &agent, Method::POST, &tasks_path(), body).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_body",
         )
@@ -155,12 +157,12 @@ async fn create_task_fails_when_title_is_empty() {
         assert!(!error["errors"].as_array().unwrap().is_empty());
     }
     assert_eq!(
-        list_page(&server, &person, TASKS, &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["data"],
         json!([])
     );
     let title = "\u{4e2d}".repeat(200);
     let task = create(&server, &agent, SPACE, &title).await;
-    assert_eq!(task["key"], "TK-1");
+    assert_eq!(task["key"], task_key(1));
     for content in [
         String::new(),
         "  ".to_owned(),
@@ -182,12 +184,12 @@ async fn create_task_fails_when_title_is_empty() {
         .await;
         assert_eq!(error["errors"][0]["field"], "content");
     }
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     let content = "\u{4e2d}".repeat(10_000);
     append(&server, &agent, &task, &content).await;
-    assert_eq!(read(&server, &person, "TK-1").await["title"], title);
+    assert_eq!(read(&server, &person, &task_key(1)).await["title"], title);
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await[0]["content"],
+        scratchpad(&server, &person, &task_key(1)).await[0]["content"],
         content
     );
     server.stop().await;
@@ -200,14 +202,14 @@ async fn create_task_fails_when_person_is_viewer() {
     let agent = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "contributor").await;
     let task = create(&server, &agent, SPACE, "Bob task").await;
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
     for response in [
         request(
             &server,
             &agent,
             Method::POST,
-            TASKS,
+            &tasks_path(),
             json!({"title":"Forbidden"}),
         )
         .await,
@@ -222,8 +224,8 @@ async fn create_task_fails_when_person_is_viewer() {
     ] {
         assert_problem(response, StatusCode::FORBIDDEN, "space.permission_required").await;
     }
-    assert_eq!(read(&server, &bob, "TK-1").await, original);
-    assert_eq!(scratchpad(&server, &bob, "TK-1").await, json!([]));
+    assert_eq!(read(&server, &bob, &task_key(1)).await, original);
+    assert_eq!(scratchpad(&server, &bob, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -231,15 +233,15 @@ async fn create_task_fails_when_person_is_viewer() {
 async fn add_checkpoint_appends_to_scratchpad_and_updates_last_activity() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Research").await;
-    let initial = read(&server, &person, "TK-1").await;
+    let initial = read(&server, &person, &task_key(1)).await;
     let checkpoint = append(&server, &agent, &task, "Found #KN-999\nDetails").await;
     assert_eq!(checkpoint["task_title"], "Research");
     assert!(checkpoint["time"].as_i64().unwrap() >= initial["started_at"].as_i64().unwrap());
     let mut expected = initial;
     expected["last_activity_at"] = checkpoint["time"].clone();
-    assert_eq!(read(&server, &person, "TK-1").await, expected);
+    assert_eq!(read(&server, &person, &task_key(1)).await, expected);
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await,
+        scratchpad(&server, &person, &task_key(1)).await,
         json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Found #KN-999\nDetails"}])
     );
     server.stop().await;
@@ -253,8 +255,9 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
     for number in 0..50 {
         let client = server.client.clone();
         let url = format!(
-            "http://{}{TASKS}/{}/checkpoints",
+            "http://{}{}/{}/checkpoints",
             server.address,
+            tasks_path(),
             task["task_id"].as_str().unwrap()
         );
         let token = agent["access_token"].as_str().unwrap().to_owned();
@@ -284,12 +287,21 @@ async fn add_checkpoint_gives_each_checkpoint_a_distinct_increasing_time() {
             .windows(2)
             .all(|pair| pair[0]["time"].as_i64() < pair[1]["time"].as_i64())
     );
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!(expected));
-    let first_page = list_page(&server, &person, &format!("{TASKS}/TK-1/scratchpad"), &[]).await;
+    assert_eq!(
+        scratchpad(&server, &person, &task_key(1)).await,
+        json!(expected)
+    );
+    let first_page = list_page(
+        &server,
+        &person,
+        &format!("{}/{}/scratchpad", tasks_path(), task_key(1)),
+        &[],
+    )
+    .await;
     assert_eq!(first_page["data"], json!(&expected[..20]));
     assert!(first_page["meta"]["next_cursor"].is_string());
     assert_eq!(
-        read(&server, &person, "TK-1").await["last_activity_at"],
+        read(&server, &person, &task_key(1)).await["last_activity_at"],
         expected.last().unwrap()["time"]
     );
     server.stop().await;
@@ -304,7 +316,7 @@ async fn add_checkpoint_fails_when_task_id_does_not_exist() {
     let mut expected = None;
     for (space, id) in [
         (SPACE, "unknown"),
-        (SPACE, "TK-1"),
+        (SPACE, &task_key(1)),
         ("SPACE-2", id),
         (SPACE, &id.to_uppercase()),
     ] {
@@ -320,7 +332,7 @@ async fn add_checkpoint_fails_when_task_id_does_not_exist() {
             expected = Some(error);
         }
     }
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -364,7 +376,7 @@ async fn add_checkpoint_fails_when_task_belongs_to_another_party() {
         .await,
         missing
     );
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -383,11 +395,11 @@ async fn add_checkpoint_succeeds_when_task_was_created_by_another_agent_of_same_
     let checkpoint = append(&server, &second, &task, "Continuing").await;
     assert_eq!(checkpoint["task_title"], "Shared party");
     assert_eq!(
-        read(&server, &person, "TK-1").await["agent_name"],
+        read(&server, &person, &task_key(1)).await["agent_name"],
         "Other agent"
     );
     assert_eq!(
-        scratchpad(&server, &second, "TK-1").await,
+        scratchpad(&server, &second, &task_key(1)).await,
         json!([{"time":checkpoint["time"], "agent_name":"Other agent","content":"Continuing"}])
     );
     server.stop().await;
@@ -423,8 +435,8 @@ async fn add_checkpoint_fails_when_person_was_removed_from_space() {
         .await,
         missing
     );
-    assert_eq!(read(&server, &person, "TK-1").await["person"], "bob");
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(read(&server, &person, &task_key(1)).await["person"], "bob");
+    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     server.stop().await;
 }
 
@@ -435,7 +447,7 @@ async fn list_tasks_returns_newest_activity_first() {
     let other = authorize_for(&server, &bob, "Bob agent").await;
     space_member(&server, &person, Method::POST, "viewer").await;
     assert_eq!(
-        list_page(&server, &bob, TASKS, &[]).await["data"],
+        list_page(&server, &bob, &tasks_path(), &[]).await["data"],
         json!([])
     );
     let mut tasks = Vec::new();
@@ -444,16 +456,16 @@ async fn list_tasks_returns_newest_activity_first() {
     }
     append(&server, &agent, &tasks[0], "Newest activity").await;
     append(&server, &agent, &tasks[0], "Still newest").await;
-    let expected = walk(&server, &person, TASKS, "2", 5).await;
+    let expected = walk(&server, &person, &tasks_path(), "2", 5).await;
     assert_eq!(expected.len(), 5);
-    assert_eq!(expected[0]["key"], "TK-1");
+    assert_eq!(expected[0]["key"], task_key(1));
     assert!(
         expected.windows(2).all(
             |pair| pair[0]["last_activity_at"].as_i64() >= pair[1]["last_activity_at"].as_i64()
         )
     );
     for tokens in [&bob, &other] {
-        assert_eq!(walk(&server, tokens, TASKS, "2", 5).await, expected);
+        assert_eq!(walk(&server, tokens, &tasks_path(), "2", 5).await, expected);
     }
     assert_task_cursors(&server, &person, &bob).await;
     let ids: HashSet<_> = expected
@@ -487,14 +499,27 @@ async fn read_task_returns_scratchpad_page_when_requested() {
         );
     }
     for tokens in [&bob, &other] {
-        read_checkpoint_pages(&server, tokens, "TK-1", &expected).await;
+        read_checkpoint_pages(&server, tokens, &task_key(1), &expected).await;
         assert_eq!(
-            walk(&server, tokens, &format!("{TASKS}/TK-1/scratchpad"), "2", 5).await,
+            walk(
+                &server,
+                tokens,
+                &format!("{}/{}/scratchpad", tasks_path(), task_key(1)),
+                "2",
+                5
+            )
+            .await,
             expected
         );
         for query in [[("cursor", "invalid")], [("page_size", "2")]] {
             assert_problem(
-                list_response(&format!("{TASKS}/TK-1"), &server, tokens, &query).await,
+                list_response(
+                    &format!("{}/{}", tasks_path(), task_key(1)),
+                    &server,
+                    tokens,
+                    &query,
+                )
+                .await,
                 StatusCode::BAD_REQUEST,
                 "request.invalid_query",
             )
@@ -517,9 +542,9 @@ async fn read_task_fails_when_task_is_in_another_space() {
     create_space(&server, &person, "Other", "Other work").await;
     let mut expected = None;
     for path in [
-        "/api/v1/spaces/SPACE-2/tasks/TK-1".to_owned(),
-        format!("{TASKS}/TK-999"),
-        format!("{TASKS}/TK-01"),
+        format!("{}/tasks/{}", space_path("SPACE-2"), task_key(1)),
+        format!("{}/{}", tasks_path(), task_key(999)),
+        format!("{}/TK-01", tasks_path()),
     ] {
         for suffix in ["", "/scratchpad", "/results"] {
             let error = assert_problem(

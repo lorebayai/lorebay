@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+pub use addresses::*;
 pub use database::{Directory, sqlite_database, wait_for_postgres_locks};
 pub use files::*;
 pub use fixtures::write_users;
@@ -10,6 +11,7 @@ pub use server::{
 };
 pub use sign_in::*;
 
+mod addresses;
 mod database;
 mod files;
 mod fixtures;

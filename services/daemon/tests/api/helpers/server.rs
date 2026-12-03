@@ -28,7 +28,7 @@ use url::Url;
 
 use super::fixtures::write_users;
 use super::worker_events::{WorkerEvent, record_worker_event};
-use super::{Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME};
+use super::{Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -246,7 +246,11 @@ impl Server {
 
     pub async fn begin_upload(&self) -> TcpStream {
         let mut stream = TcpStream::connect(self.address).await.unwrap();
-        stream.write_all(b"POST /api/v1/unknown HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").await.unwrap();
+        let head = format!(
+            "POST {} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+            api("/unknown")
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
         let mut interim = [0; 25];
         timeout(TEST_TIMEOUT, stream.read_exact(&mut interim))
             .await
@@ -515,7 +519,7 @@ pub async fn create_space(server: &Server, tokens: &Value, name: &str, summary: 
         server,
         tokens,
         Method::POST,
-        "/api/v1/spaces",
+        &api("/spaces"),
         json!({"name": name, "summary": summary}),
     )
     .await;

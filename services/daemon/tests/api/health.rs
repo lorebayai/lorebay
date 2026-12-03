@@ -16,8 +16,8 @@ use tokio::time::timeout;
 use url::Url;
 
 use crate::helpers::{
-    Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, create_space,
-    list, sqlite_database, write_users,
+    Directory, STARTUP_TIMEOUT, Server, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME, api,
+    create_space, list, sqlite_database, write_users,
 };
 
 #[tokio::test]
@@ -84,7 +84,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
     let directory = server.stop().await;
     let restarted = Server::restart(directory).await;
     assert_eq!(
-        list(&restarted, &person, "/api/v1/spaces").await,
+        list(&restarted, &person, &api("/spaces")).await,
         json!([space])
     );
     assert_eq!(

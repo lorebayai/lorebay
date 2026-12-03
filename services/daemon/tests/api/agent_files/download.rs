@@ -6,7 +6,8 @@ use tokio::time::sleep;
 use url::Url;
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, create_space, file_url, login, request, upload_ok,
+    Server, assert_problem, authorize_for, create_space, file_key, file_url, login, request,
+    space_path, task_key, upload_ok,
 };
 use crate::tasks::helpers::{SPACE, create, read, setup, space_member};
 
@@ -20,7 +21,7 @@ async fn get_agent_file_download_url_returns_url_that_serves_uploaded_bytes() {
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "viewer").await;
     let reader = authorize_for(&server, &bob, "Reader").await;
-    let before = read(&server, &person, "TK-1").await;
+    let before = read(&server, &person, &task_key(1)).await;
     for caller in [&person, &bob, &reader] {
         let download = download_url(&server, caller, SPACE, &agent_file).await;
         let url = Url::parse(download["url"].as_str().unwrap()).unwrap();
@@ -37,7 +38,7 @@ async fn get_agent_file_download_url_returns_url_that_serves_uploaded_bytes() {
         assert_security(&response, "sandbox");
         assert_eq!(response.bytes().await.unwrap(), "Uploaded bytes");
     }
-    assert_eq!(read(&server, &person, "TK-1").await, before);
+    assert_eq!(read(&server, &person, &task_key(1)).await, before);
     space_member(&server, &person, Method::DELETE, "").await;
     for caller in [&bob, &reader] {
         assert_problem(
@@ -135,9 +136,9 @@ async fn get_agent_file_download_url_fails_when_agent_file_is_in_another_space()
     create_space(&server, &person, "Other", "Other space").await;
     for (space, key, code) in [
         ("SPACE-2", agent_file.as_str(), "agent_file.not_found"),
-        (SPACE, "FL-999", "agent_file.not_found"),
+        (SPACE, &file_key(999), "agent_file.not_found"),
         (SPACE, "FL-01", "agent_file.not_found"),
-        (SPACE, "TK-1", "agent_file.not_found"),
+        (SPACE, &task_key(1), "agent_file.not_found"),
         ("SPACE-999", agent_file.as_str(), "space.not_found"),
     ] {
         assert_problem(
@@ -160,17 +161,19 @@ async fn get_agent_file_download_url_fails_when_upload_is_not_complete() {
             upload_ok(&server, &registered, "Uploaded bytes").await;
         }
         assert_problem(
-            url_request(&server, &person, SPACE, "FL-1").await,
+            url_request(&server, &person, SPACE, &file_key(1)).await,
             StatusCode::NOT_FOUND,
             "agent_file.not_found",
         )
         .await;
     }
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1").await.status(),
+        complete(&server, &agent, &task, &file_key(1))
+            .await
+            .status(),
         StatusCode::OK
     );
-    download_url(&server, &person, SPACE, "FL-1").await;
+    download_url(&server, &person, SPACE, &file_key(1)).await;
     server.stop().await;
 }
 
@@ -287,7 +290,8 @@ async fn download_file_fails_when_agent_file_was_deleted() {
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), "Uploaded bytes");
         let mut path = format!(
-            "/api/v1/spaces/{SPACE}/tasks/{}",
+            "{}/tasks/{}",
+            space_path(SPACE),
             task["task_id"].as_str().unwrap()
         );
         if resource == "file" {
@@ -353,7 +357,7 @@ async fn url_request(server: &Server, caller: &Value, space: &str, key: &str) ->
         server,
         caller,
         Method::GET,
-        &format!("/api/v1/spaces/{space}/files/{key}/url"),
+        &format!("{}/files/{key}/url", space_path(space)),
         Value::Null,
     )
     .await

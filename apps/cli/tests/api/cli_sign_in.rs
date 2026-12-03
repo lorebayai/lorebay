@@ -6,8 +6,8 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
-use crate::helpers::{CLIENT_ID, Server, WAIT, assert_success, body};
-use crate::helpers::{CREDENTIALS_FILE, SIGN_IN_PATH};
+use crate::helpers::CREDENTIALS_FILE;
+use crate::helpers::{CLIENT_ID, Server, WAIT, api, assert_success, body, oauth};
 
 #[tokio::test]
 async fn agent_list_fails_with_login_hint_when_not_logged_in() {
@@ -24,7 +24,7 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
     server
         .json(
             Method::DELETE,
-            SIGN_IN_PATH,
+            &api("/sign-in"),
             Value::Null,
             credentials["access_token"].as_str(),
         )
@@ -144,7 +144,7 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
     assert_eq!(
         server
             .client
-            .get(format!("{}/api/v1/agents", server.url))
+            .get(format!("{}{}", server.url, api("/agents")))
             .bearer_auth(saved["access_token"].as_str().unwrap())
             .send()
             .await
@@ -155,7 +155,7 @@ async fn logout_ends_cli_sign_in_and_removes_credentials() {
     assert_eq!(
         server
             .client
-            .post(format!("{}/oauth/token", server.url))
+            .post(format!("{}{}", server.url, oauth("/token")))
             .form(&[
                 ("grant_type", "refresh_token"),
                 ("client_id", CLIENT_ID),
@@ -187,7 +187,7 @@ async fn logout_succeeds_when_server_sign_in_has_already_ended() {
     server
         .json(
             Method::DELETE,
-            SIGN_IN_PATH,
+            &api("/sign-in"),
             Value::Null,
             saved["access_token"].as_str(),
         )
@@ -268,7 +268,7 @@ async fn logout_preserves_server_error_when_caller_is_agent() {
     assert!(!server.home().join(CREDENTIALS_FILE).exists());
     let response = server
         .client
-        .get(format!("{}/api/v1/agents", server.url))
+        .get(format!("{}{}", server.url, api("/agents")))
         .bearer_auth(original["access_token"].as_str().unwrap())
         .send()
         .await
