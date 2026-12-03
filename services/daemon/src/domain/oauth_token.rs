@@ -1,3 +1,4 @@
+use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::Person as Account;
@@ -7,7 +8,6 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr,
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
-use sha2::{Digest, Sha256};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -110,7 +110,8 @@ async fn exchange_code(
         .by_hash(&sha256_hex(input.code.expose()))
         .await?
         .ok_or(TokenError::InvalidGrant)?;
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(input.code_verifier.expose().as_bytes()));
+    let challenge =
+        URL_SAFE_NO_PAD.encode(digest(&SHA256, input.code_verifier.expose().as_bytes()).as_ref());
     if code.expires_at <= now
         || code.client_id != input.client_id
         || code.redirect_uri != input.redirect_uri

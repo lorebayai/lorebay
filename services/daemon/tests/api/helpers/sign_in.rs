@@ -1,12 +1,12 @@
 use std::fmt::Write;
 
+use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqwest::{Method, Response, StatusCode};
 use sea_orm::sea_query::{Alias, Expr, Query};
 use sea_orm::{ConnectionTrait, DeriveIden, ExprTrait};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use typed_builder::TypedBuilder;
 use url::Url;
 
@@ -222,7 +222,7 @@ impl Server {
     }
 
     pub async fn set_oauth_code_agent_name(&self, code: &str, name: &str) {
-        let hash = Sha256::digest(code.as_bytes()).iter().fold(
+        let hash = digest(&SHA256, code.as_bytes()).as_ref().iter().fold(
             String::with_capacity(64),
             |mut out, byte| {
                 let _ = write!(out, "{byte:02x}");

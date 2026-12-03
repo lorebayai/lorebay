@@ -25,6 +25,7 @@ deny = [
     "gcloud-kms",
     "google-cloud-kms",
     "google-cloud-kms-v1",
+    "ring",
     "vaultrs",
 ]
 
