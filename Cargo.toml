@@ -67,6 +67,7 @@ tempfile = "3.27.0"
 testcontainers = { version = "0.28.0", default-features = false, features = ["aws-lc-rs"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros"] }
+tokio-util = "0.7.20"
 tower = "0.5.3"
 tower-http = "0.7.1"
 tracing = "0.1.44"
@@ -75,7 +76,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 typed-builder = "0.23.2"
 url = "2.5.9"
 utoipa = "6.0.0"
-uuid = { version = "1.29.2", features = ["v7"] }
+uuid = { version = "1.29.3", features = ["v7"] }
 webbrowser = "1.2.7"
 wiremock = "0.6.5"
 zeroize = { version = "1.9.2", features = ["serde"] }
