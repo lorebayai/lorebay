@@ -1,6 +1,8 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_database::{Database, Keyset, fetch_page};
-use lorebay_types::{KeysetPosition, SortKey};
+use lorebay_types::{
+    CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor,
+};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
     QuerySelect, Schema,
@@ -113,6 +115,49 @@ async fn fetch_page_applies_offset_only_to_first_page() {
         .expect("a caller can reach the end through the same query");
     assert_eq!(page.items, [sixth], "every remaining note is reachable");
     assert_eq!(page.next, None, "the final page has no continuation");
+}
+
+#[tokio::test]
+async fn fetch_page_with_limit_one_walks_rows_with_nanosecond_times() {
+    let test = note_database().await;
+    let mut notes = [note_at(1), note_at(1)];
+    // Postgres truncates both timestamps to the same microsecond.
+    notes.sort_unstable_by_key(|note| note.id);
+    let [mut first, mut second] = notes;
+    first.written_at += TimeDelta::nanoseconds(123);
+    second.written_at += TimeDelta::nanoseconds(124);
+    let (first_id, second_id) = (first.id, second.id);
+    insert_notes(&test.database, [second, first]).await;
+
+    let binding = CursorBinding::builder()
+        .list("notes")
+        .caller("account:1")
+        .version(1_u16)
+        .build();
+    let connection = test.database.connection();
+    let query = note::Entity::find();
+    let page = fetch_page(connection, query.clone(), &NOTE_KEYSET, None, 1)
+        .await
+        .expect("a caller can start at the beginning of the list");
+    assert_eq!(
+        page.items.iter().map(|note| note.id).collect::<Vec<_>>(),
+        [first_id],
+        "the first note leads in timestamp and ID order"
+    );
+
+    let next = page.next.expect("another note remains");
+    let cursor = encode_keyset_cursor(&binding, &next);
+    let after =
+        decode_keyset_cursor(&binding, &cursor).expect("a caller can reuse its continuation");
+    let page = fetch_page(connection, query, &NOTE_KEYSET, Some(&after), 1)
+        .await
+        .expect("a caller can continue after the first note");
+    assert_eq!(
+        page.items.iter().map(|note| note.id).collect::<Vec<_>>(),
+        [second_id],
+        "the continuation excludes the first note"
+    );
+    assert_eq!(page.next, None, "both notes have been returned");
 }
 
 #[expect(
