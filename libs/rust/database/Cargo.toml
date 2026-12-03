@@ -11,11 +11,12 @@ publish.workspace = true
 [features]
 default = []
 postgres = ["sea-orm/sqlx-postgres", "sqlx/postgres", "sqlx/tls-rustls-aws-lc-rs"]
-sqlite = ["sea-orm/sqlx-sqlite", "sqlx/sqlite"]
+sqlite = ["sea-orm/sqlx-sqlite", "sqlx/sqlite", "dep:fluent-uri"]
 
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+fluent-uri = { workspace = true, optional = true }
 lorebay-types.workspace = true
 opentelemetry.workspace = true
 sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "with-chrono", "with-json", "with-uuid"] }

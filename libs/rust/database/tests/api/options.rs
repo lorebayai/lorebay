@@ -1,4 +1,9 @@
-use lorebay_database::{Backend, DatabaseError, DatabaseOptions};
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+
+use lorebay_database::{Backend, Database, DatabaseError, DatabaseOptions};
+use lorebay_testkit::database::sqlite;
+use tokio::fs;
 
 #[tokio::test]
 async fn connect_refuses_url_of_other_database() {
@@ -27,4 +32,237 @@ async fn connect_refuses_url_of_other_database() {
         Backend::Postgres,
         "both Postgres spellings select the same backend"
     );
+}
+
+#[tokio::test]
+async fn connect_creates_private_file_when_sqlite_file_is_missing() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let options =
+        DatabaseOptions::from_url(format!("sqlite://{}?mode=rwc", file.path().display()).into())
+            .expect("SQLite URLs can request a new database");
+    let database = Database::connect(&options)
+        .await
+        .expect("the runtime can open a fresh SQLite database");
+
+    assert_private_file(file.path()).await;
+    database
+        .connection()
+        .clone()
+        .close()
+        .await
+        .expect("the database closes before its file is removed");
+}
+
+#[tokio::test]
+async fn connect_creates_private_file_through_sqlite_file_uri() {
+    let file = sqlite().expect("a fresh directory isolates the new databases");
+    for (authority, encoded_name, filename) in [
+        ("", "absolute.sqlite3", "absolute.sqlite3"),
+        ("//localhost", "escaped%2523.sqlite3", "escaped#.sqlite3"),
+        ("//", "writable.sqlite3%3Fmode=rwc", "writable.sqlite3"),
+    ] {
+        let encoded_path = file.path().with_file_name(encoded_name);
+        let path = file.path().with_file_name(filename);
+        let url = format!("sqlite:file:{authority}{}", encoded_path.display());
+        let options =
+            DatabaseOptions::from_url(url.into()).expect("a native file URI selects SQLite");
+        let admin = options
+            .connect_for_migrations()
+            .await
+            .expect("SQLite file URIs can open migration databases");
+
+        assert_private_file(&path).await;
+        admin
+            .close()
+            .await
+            .expect("the database closes before its file is removed");
+    }
+}
+
+#[tokio::test]
+async fn connect_creates_private_file_when_sqlite_path_skips_missing_directory() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let name = file
+        .path()
+        .file_name()
+        .expect("the fixture names a database file");
+    let missing = file.path().with_file_name("missing");
+    let path = missing.join("..").join(name);
+    let url = format!("sqlite:file:{}", path.display());
+    let options = DatabaseOptions::from_url(url.into()).expect("a native file URI selects SQLite");
+    let database = Database::connect(&options)
+        .await
+        .expect("SQLite resolves the parent step before opening the file");
+
+    assert_private_file(file.path()).await;
+    assert!(
+        !missing.exists(),
+        "resolving a path creates only the database file"
+    );
+    database
+        .connection()
+        .clone()
+        .close()
+        .await
+        .expect("closing the pool releases the file");
+}
+
+#[tokio::test]
+async fn connect_creates_private_file_when_sqlite_path_points_to_missing_symlink_target() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let alias = file.path().with_file_name("alias.sqlite3");
+    let name = file
+        .path()
+        .file_name()
+        .expect("the fixture names a database file");
+    let target = Path::new(name);
+    fs::symlink(target, &alias)
+        .await
+        .expect("a relative symlink makes its unresolved target observable");
+    let url = format!("sqlite://{}", alias.display());
+    let options = DatabaseOptions::from_url(url.into()).expect("a disk-backed URL selects SQLite");
+    let admin = options
+        .connect_for_migrations()
+        .await
+        .expect("SQLite resolves the symlink before opening the file");
+
+    assert_private_file(file.path()).await;
+    assert_eq!(
+        fs::read_link(alias)
+            .await
+            .expect("the SQLite alias remains a symlink"),
+        target,
+        "creating the database preserves the configured link"
+    );
+    admin
+        .close()
+        .await
+        .expect("closing the pool releases the file");
+}
+
+#[tokio::test]
+async fn connect_creates_private_file_when_sqlite_path_has_trailing_separator() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let url = format!("sqlite://{}/", file.path().display());
+    let options = DatabaseOptions::from_url(url.into()).expect("a disk-backed URL selects SQLite");
+    let database = Database::connect(&options)
+        .await
+        .expect("SQLite ignores trailing path separators before opening the file");
+
+    assert_private_file(file.path()).await;
+    database
+        .connection()
+        .clone()
+        .close()
+        .await
+        .expect("closing the pool releases the file");
+}
+
+#[tokio::test]
+async fn connect_creates_private_file_when_sqlite_uri_has_multiple_fragment_markers() {
+    let file = sqlite().expect("a fresh path isolates the new database");
+    let encoded_path = file.path().with_file_name("database%2523.sqlite3");
+    let path = file.path().with_file_name("database#.sqlite3");
+    let url = format!(
+        "sqlite:file:{}%3Fmode=rwc%23one%23two",
+        encoded_path.display()
+    );
+    let options = DatabaseOptions::from_url(url.into()).expect("a native file URI selects SQLite");
+    let admin = options
+        .connect_for_migrations()
+        .await
+        .expect("SQLite ignores fragments and decodes escaped path bytes");
+
+    assert_private_file(&path).await;
+    admin
+        .close()
+        .await
+        .expect("closing the pool releases the file");
+}
+
+#[tokio::test]
+async fn connect_rejects_invalid_sqlite_open_options_without_creating_file() {
+    let file = sqlite().expect("a fresh path exposes unintended file creation");
+    for (query, expected) in [
+        ("cache=wrong", "no such cache mode"),
+        ("mode", "no such access mode"),
+        ("mode=rwc%26cache=wrong", "no such cache mode"),
+        ("mode=rwc%26mode", "no such access mode"),
+    ] {
+        let url = format!("sqlite:file:{}%3F{query}", file.path().display());
+        let options =
+            DatabaseOptions::from_url(url.into()).expect("a native file URI selects SQLite");
+        let error = Database::connect(&options)
+            .await
+            .expect_err("SQLite rejects invalid open options");
+        assert!(
+            error.to_string().contains(expected),
+            "operators receive the driver error that identifies the invalid option"
+        );
+        assert!(
+            !file.path().exists(),
+            "invalid open options leave the filesystem alone"
+        );
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a file-backed database must persist on disk"
+)]
+async fn assert_private_file(path: &Path) {
+    let metadata = fs::metadata(path)
+        .await
+        .expect("a file-backed database persists on disk");
+    assert_eq!(
+        metadata.permissions().mode() & 0o777,
+        0o600,
+        "only the owner can read or write a new database file"
+    );
+}
+#[tokio::test]
+async fn connect_keeps_sqlite_file_uri_in_memory_when_requested() {
+    let file = sqlite().expect("a fresh path exposes unintended file creation");
+    for suffix in [
+        "?mode=memory",
+        "%3Fmode=memory",
+        "?vfs=memdb",
+        "%3Fvfs=memdb",
+    ] {
+        let url = format!("sqlite:file:{}{suffix}", file.path().display());
+        let options =
+            DatabaseOptions::from_url(url.into()).expect("a native file URI selects SQLite");
+        let database = Database::connect(&options)
+            .await
+            .expect("named in-memory databases can open through a pool");
+
+        assert!(
+            !file.path().exists(),
+            "memory mode keeps the database off disk"
+        );
+        database
+            .connection()
+            .clone()
+            .close()
+            .await
+            .expect("closing the pool releases the memory database");
+    }
+}
+
+#[tokio::test]
+async fn connect_refuses_missing_file_when_sqlite_uri_requests_existing_database() {
+    let file = sqlite().expect("a fresh path exposes unintended file creation");
+    for mode in ["ro", "rw"] {
+        let url = format!("sqlite:file:{}%3Fmode={mode}", file.path().display());
+        let options =
+            DatabaseOptions::from_url(url.into()).expect("a native file URI selects SQLite");
+        assert!(
+            Database::connect(&options).await.is_err(),
+            "an open-only mode requires an existing file"
+        );
+        assert!(
+            !file.path().exists(),
+            "an open-only mode leaves the missing path alone"
+        );
+    }
 }

@@ -115,7 +115,8 @@ that depends on a crate under `libs/rust/` can observe.
   `write`, with a 1-second work deadline and unbounded commit on both backends,
   and `fetch_page` for keyset pages. Postgres uses `transaction_timeout` for
   running statements, and SQLite uses a progress handler and a separate
-  write-lock timeout.
+  write-lock timeout. Connections require the selected backend's Cargo feature
+  and create new SQLite files with mode `0600`.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

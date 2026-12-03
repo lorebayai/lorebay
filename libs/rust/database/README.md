@@ -28,4 +28,6 @@ The Postgres scenarios use Docker.
 ## Configuration
 
 Enable the `sqlite` and/or `postgres` Cargo features for the database
-backends the Host uses.
+backends the Host uses. Both features are off by default. Opening a pool
+requires the selected backend's feature. New SQLite files open with owner-only
+permissions (mode `0600`).

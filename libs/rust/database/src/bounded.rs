@@ -3,11 +3,16 @@ use std::iter::successors;
 use std::time::{Duration, Instant};
 
 use opentelemetry::global;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use sea_orm::RuntimeErr;
+#[cfg(feature = "postgres")]
+use sea_orm::SqlxPostgresError;
+#[cfg(feature = "sqlite")]
+use sea_orm::SqlxSqliteError;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IsolationLevel,
-    RuntimeErr, SqliteTransactionMode, SqlxPostgresError, SqlxSqliteError, TransactionOptions,
-    TransactionTrait,
+    SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sqlx::Error as SqlxError;
 use sqlx::error::DatabaseError as DriverError;
@@ -15,6 +20,7 @@ use thiserror::Error;
 use tokio::time::timeout_at;
 use tracing::warn;
 
+#[cfg(feature = "sqlite")]
 use crate::options::SqliteWriteDeadline;
 use crate::{Backend, DatabaseError, DatabaseOptions};
 
@@ -28,6 +34,7 @@ pub const SLOW_WRITE: Duration = Duration::from_millis(500);
 pub struct Database {
     connection: DatabaseConnection,
     backend: Backend,
+    #[cfg(feature = "sqlite")]
     sqlite_deadline: SqliteWriteDeadline,
 }
 
@@ -42,12 +49,19 @@ pub enum WriteError<E> {
 }
 
 impl Database {
-    /// Opens the runtime pool.
+    /// Opens the runtime pool when the selected backend's feature is enabled.
     pub async fn connect(options: &DatabaseOptions) -> Result<Self, DatabaseError> {
+        #[cfg(feature = "sqlite")]
         let sqlite_deadline = SqliteWriteDeadline::default();
         Ok(Self {
-            connection: options.connect_runtime(sqlite_deadline.clone()).await?,
+            connection: options
+                .connect_runtime(
+                    #[cfg(feature = "sqlite")]
+                    sqlite_deadline.clone(),
+                )
+                .await?,
             backend: options.backend(),
+            #[cfg(feature = "sqlite")]
             sqlite_deadline,
         })
     }
@@ -80,7 +94,10 @@ impl Database {
             Backend::Postgres => set_postgres_timeout(&transaction, WRITE_BOUND)
                 .await
                 .map_err(|error| self.database_failure(error))?,
-            Backend::Sqlite => self.sqlite_deadline.set(Some(deadline)),
+            Backend::Sqlite => {
+                #[cfg(feature = "sqlite")]
+                self.sqlite_deadline.set(Some(deadline));
+            }
         }
 
         let outcome = match timeout_at(deadline.into(), work(&transaction)).await {
@@ -100,6 +117,7 @@ impl Database {
                 return Err(error);
             }
         };
+        #[cfg(feature = "sqlite")]
         if self.backend == Backend::Sqlite {
             // SQLite must allow commit to finish even after the work deadline.
             self.sqlite_deadline.set(None);
@@ -223,28 +241,32 @@ fn is_timeout(backend: Backend, error: &(dyn Error + 'static)) -> bool {
 }
 
 fn driver_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn DriverError> {
-    let runtime = error
+    #[cfg(feature = "postgres")]
+    if let Some(error) = error.downcast_ref::<SqlxPostgresError>() {
+        return Some(error);
+    }
+    #[cfg(feature = "sqlite")]
+    if let Some(error) = error.downcast_ref::<SqlxSqliteError>() {
+        return Some(error);
+    }
+
+    let sqlx = error.downcast_ref::<SqlxError>();
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    let sqlx = sqlx.or_else(|| sqlx_runtime_error(error));
+    sqlx.and_then(SqlxError::as_database_error)
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn sqlx_runtime_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a SqlxError> {
+    error
         .downcast_ref::<DbErr>()
         .and_then(|error| match error {
             DbErr::Conn(error) | DbErr::Exec(error) | DbErr::Query(error) => Some(error),
             _ => None,
         })
-        .or_else(|| error.downcast_ref::<RuntimeErr>());
-    let sqlx = runtime
+        .or_else(|| error.downcast_ref::<RuntimeErr>())
         .and_then(|error| match error {
             RuntimeErr::SqlxError(error) => Some(error.as_ref()),
             _ => None,
-        })
-        .or_else(|| error.downcast_ref::<SqlxError>());
-    sqlx.and_then(SqlxError::as_database_error)
-        .or_else(|| {
-            error
-                .downcast_ref::<SqlxPostgresError>()
-                .map(|error| error as _)
-        })
-        .or_else(|| {
-            error
-                .downcast_ref::<SqlxSqliteError>()
-                .map(|error| error as _)
         })
 }
