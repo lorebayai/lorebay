@@ -1,11 +1,11 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
 use url::Url;
@@ -490,7 +490,7 @@ async fn get_authorization_page_returns_page_without_external_scripts() {
         .split_once("</script>")
         .unwrap()
         .0;
-    let hash = STANDARD.encode(Sha256::digest(script.as_bytes()));
+    let hash = STANDARD.encode(digest(&SHA256, script.as_bytes()).as_ref());
     assert_eq!(
         policy,
         format!(

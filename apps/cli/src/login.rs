@@ -3,11 +3,11 @@ use std::str;
 use std::thread;
 use std::time::Duration;
 
+use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_types::Secret;
 use serde_json::json;
-use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::signal::ctrl_c;
@@ -99,7 +99,7 @@ fn authorization_url(attempt: &Attempt) -> Result<Url> {
         .append_pair(STATE, attempt.state.expose())
         .append_pair(
             "code_challenge",
-            &URL_SAFE_NO_PAD.encode(Sha256::digest(attempt.verifier.expose())),
+            &URL_SAFE_NO_PAD.encode(digest(&SHA256, attempt.verifier.expose().as_bytes()).as_ref()),
         )
         .append_pair("code_challenge_method", "S256");
     Ok(url)

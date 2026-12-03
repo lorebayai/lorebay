@@ -1,8 +1,8 @@
+use aws_lc_rs::digest::{SHA256, digest};
 use axum::http::header;
 use axum::response::{Html, IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use sha2::{Digest, Sha256};
 
 use crate::oauth::no_store_headers;
 
@@ -20,7 +20,7 @@ const DOCUMENT: &str = include_str!("../../../../libs/ts/pages/out/authorization
 const SCRIPT: &str = include_str!("../../../../libs/ts/pages/out/authorization.js");
 
 fn page(document: &str, script: &str) -> Response {
-    let hash = STANDARD.encode(Sha256::digest(script.as_bytes()));
+    let hash = STANDARD.encode(digest(&SHA256, script.as_bytes()).as_ref());
     let policy = format!(
         "default-src 'none'; script-src 'sha256-{hash}'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
     );

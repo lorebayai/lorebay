@@ -5,11 +5,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use aws_lc_rs::constant_time::verify_slices_are_equal;
+use aws_lc_rs::hmac;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use hmac::{Hmac, KeyInit, Mac};
 use lorebay_types::Secret;
-use sha2::Sha256;
 use tempfile::Builder;
 
 use super::FileOperation;
@@ -51,11 +51,7 @@ pub fn sign(
     location: &str,
     expiry: i64,
 ) -> Result<String> {
-    Ok(BASE64_URL_SAFE_NO_PAD.encode(
-        tag(key, operation, location, expiry)?
-            .finalize()
-            .into_bytes(),
-    ))
+    Ok(BASE64_URL_SAFE_NO_PAD.encode(tag(key, operation, location, expiry).sign().as_ref()))
 }
 
 pub fn verify(
@@ -68,19 +64,18 @@ pub fn verify(
     let Ok(signature) = BASE64_URL_SAFE_NO_PAD.decode(signature) else {
         return false;
     };
-    tag(key, operation, location, expiry).is_ok_and(|mac| mac.verify_slice(&signature).is_ok())
+    verify_slices_are_equal(
+        tag(key, operation, location, expiry).sign().as_ref(),
+        &signature,
+    )
+    .is_ok()
 }
 
 const KEY_BYTES: usize = 32;
 const KEY_MODE: u32 = 0o600;
 
-fn tag(
-    key: &[u8],
-    operation: FileOperation<'_>,
-    location: &str,
-    expiry: i64,
-) -> Result<Hmac<Sha256>> {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key)?;
+fn tag(key: &[u8], operation: FileOperation<'_>, location: &str, expiry: i64) -> hmac::Context {
+    let mut mac = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, key));
     let (method, constraint) = match operation {
         FileOperation::Download(file_name) => ("GET", file_name),
         FileOperation::Upload => ("PUT", "If-None-Match: *"),
@@ -89,5 +84,5 @@ fn tag(
         mac.update(&(field.len() as u64).to_be_bytes());
         mac.update(field.as_bytes());
     }
-    Ok(mac)
+    mac
 }
