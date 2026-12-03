@@ -25,6 +25,8 @@ pub struct KeysetPage<M> {
 
 // TODO(#349): list queries page through this in place of their own paging.
 /// Reads up to `limit` rows after `after`, in keyset order.
+///
+/// Write time keys as UTC `DateTime` values through SeaORM's typed binding.
 pub async fn fetch_page<E, C>(
     connection: &C,
     mut query: Select<E>,

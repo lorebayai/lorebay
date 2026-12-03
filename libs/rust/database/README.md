@@ -31,3 +31,10 @@ Enable the `sqlite` and/or `postgres` Cargo features for the database
 backends the Host uses. Both features are off by default. Opening a pool
 requires the selected backend's feature. New SQLite files open with owner-only
 permissions (mode `0600`).
+
+## Invariants
+
+Set every time column in application code through SeaORM's typed binding
+with UTC `DateTime` values. On SQLite, sqlx stores a single `+00:00` spelling
+per instant via `to_rfc3339_opts(AutoSi, false)`, so comparing the stored
+text gives timestamp order.

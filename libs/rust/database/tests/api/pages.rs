@@ -1,15 +1,15 @@
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use lorebay_database::{Database, Keyset, fetch_page};
 use lorebay_types::{
     CursorBinding, KeysetPosition, SortKey, decode_keyset_cursor, encode_keyset_cursor,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
-    QuerySelect, Schema,
+    QuerySelect, Schema, Set,
 };
-use uuid::Uuid;
+use uuid::{Builder, Uuid};
 
-use crate::helpers::{TestDatabase, test_database};
+use crate::helpers::{Backend, TestDatabase, backend, test_database};
 
 const NOTE_KEYSET: Keyset<note::Entity> = Keyset {
     sort: note::Column::WrittenAt,
@@ -160,6 +160,100 @@ async fn fetch_page_with_limit_one_walks_rows_with_nanosecond_times() {
     assert_eq!(page.next, None, "both notes have been returned");
 }
 
+#[tokio::test]
+async fn fetch_page_orders_every_fraction_width_on_sqlite() {
+    let test = note_database().await;
+    let t =
+        DateTime::from_timestamp_secs(1_764_000_000).expect("the fixture time is representable");
+    let notes = [
+        (4, t),
+        (2, t + TimeDelta::nanoseconds(500_000_000)),
+        (3, t + TimeDelta::nanoseconds(500_000_001)),
+        (1, t + TimeDelta::nanoseconds(500_001_000)),
+        (0, t + TimeDelta::seconds(1)),
+    ]
+    .map(|(id, time)| {
+        (
+            Builder::from_unix_timestamp_millis(id, &[0; 10]).into_uuid(),
+            time,
+        )
+    });
+    insert_fraction_width_notes(&test.database, notes).await;
+
+    let mut expected = notes;
+    // Postgres truncates the third instant to the second, so their IDs break the tie.
+    if backend() == Backend::Postgres {
+        expected[2].1 = expected[1].1;
+    }
+
+    let binding = CursorBinding::builder()
+        .list("notes")
+        .caller("account:1")
+        .version(1_u16)
+        .build();
+    let connection = test.database.connection();
+    let mut after = None;
+    let mut expected = expected.into_iter().peekable();
+    while let Some((id, written_at)) = expected.next() {
+        let page = fetch_page(
+            connection,
+            note::Entity::find(),
+            &NOTE_KEYSET,
+            after.as_ref(),
+            1,
+        )
+        .await
+        .expect("a caller can page over UTC notes");
+        assert_eq!(
+            page.items,
+            [note::Model {
+                id,
+                written_at: written_at.fixed_offset(),
+            }],
+            "each page contains the next note in stored timestamp and ID order"
+        );
+        after = page.next.map(|next| {
+            let cursor = encode_keyset_cursor(&binding, &next);
+            decode_keyset_cursor(&binding, &cursor).expect("a caller can reuse each continuation")
+        });
+        assert_eq!(
+            after,
+            expected.peek().map(|_| KeysetPosition {
+                id,
+                sort_key: SortKey::Time(written_at.into()),
+            }),
+            "a continuation points to the returned note while another remains"
+        );
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the scenario needs committed rows through both timestamp bindings"
+)]
+async fn insert_fraction_width_notes(database: &Database, notes: [(Uuid, DateTime<Utc>); 5]) {
+    let [first, millis, (id, nanos), micros, last] = notes;
+    let utc_offset = FixedOffset::east_opt(0).expect("zero is a valid UTC offset");
+    let fixed_note = note::ActiveModel {
+        id: Set(id),
+        written_at: Set(nanos.with_timezone(&utc_offset)),
+    };
+    let utc_notes = [last, micros, millis, first].map(|(id, written_at)| utc_note::ActiveModel {
+        id: Set(id),
+        written_at: Set(written_at),
+    });
+
+    database
+        .write(async |transaction| {
+            note::Entity::insert(fixed_note).exec(transaction).await?;
+            utc_note::Entity::insert_many(utc_notes)
+                .exec(transaction)
+                .await
+        })
+        .await
+        .expect("both timestamp bindings produce visible notes");
+}
+
 #[expect(
     clippy::expect_used,
     reason = "pagination scenarios require a fixture table"
@@ -218,6 +312,23 @@ mod note {
         #[sea_orm(primary_key, auto_increment = false)]
         pub id: Uuid,
         pub written_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
+mod utc_note {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "note")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub written_at: DateTimeUtc,
     }
 
     #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
