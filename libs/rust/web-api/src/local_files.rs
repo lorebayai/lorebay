@@ -9,6 +9,7 @@ use thiserror::Error;
 use tokio::fs::File;
 use tokio::sync::OwnedSemaphorePermit;
 
+/// Carries signed-file failures; I/O failures render as server.internal without exposing their details.
 #[derive(Debug, Error)]
 pub enum LocalFilesError {
     #[error("A file already exists at this location")]
@@ -30,6 +31,7 @@ pub enum LocalFilesError {
 }
 
 // TODO(#350): replace signed local-file URLs with BlobStore operations.
+/// Serves signed content URLs at /files/{location} with upload admission and size limits.
 pub trait LocalFiles: Send + Sync {
     /// Rejects invalid locations, signatures and expired URLs before accessing content.
     fn authorize(
@@ -40,11 +42,13 @@ pub trait LocalFiles: Send + Sync {
         signature: &str,
     ) -> Result<(), LocalFilesError>;
 
+    /// Maximum accepted upload size, in bytes.
     fn size_limit(&self) -> u64;
 
     /// Holds an upload slot until the returned permit is dropped.
     fn admit(&self) -> Result<OwnedSemaphorePermit, LocalFilesError>;
 
+    /// Returns a regular file and its byte length; missing or non-file locations return NotFound.
     fn open_download<'a>(
         &'a self,
         location: &'a str,

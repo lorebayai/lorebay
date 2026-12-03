@@ -62,9 +62,8 @@ that depends on a crate under `libs/rust/` can observe.
   database pool or write timeout answers 503 `server.timeout` with
   `Retry-After: 1`, including during caller resolution and signed-file
   downloads; other internal failures remain 500.
-- **Breaking:** `lorebay-server::local_files::StorageError` moves to
+- **Breaking:** `lorebay_server::local_files::StorageError` moves to
   `lorebay_web_api::LocalFilesError`; update imports for local store errors.
-
 - **Breaking:** `AuthState` no longer implements `Default`;
   `lorebay_auth::state(&Parts)` returns a `Result` that names a missing
   part. Supply the database, library, identity, consent pages, rate limits,

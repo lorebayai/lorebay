@@ -3199,7 +3199,6 @@ dependencies = [
  "lorebay-storage",
  "lorebay-types",
  "serde",
- "serde_json",
  "thiserror",
  "tokio",
  "tracing",

@@ -17,6 +17,7 @@ use thiserror::Error;
 
 use super::invalid_query;
 
+/// Renders problem documents with WWW-Authenticate: Bearer on 401 and Retry-After: 1 on database-timeout 503.
 #[derive(Debug, Error)]
 pub enum WebApiError {
     #[error("Internal Server Error")]

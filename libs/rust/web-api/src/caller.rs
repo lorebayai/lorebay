@@ -4,6 +4,7 @@ use lorebay_core::Caller;
 
 use crate::{WebApiError, WebApiState};
 
+/// Missing callers yield 401 auth.unauthorized with a Bearer challenge; failures yield 503 server.timeout with Retry-After: 1 for database timeouts, otherwise 500 server.internal.
 #[derive(Clone, Debug)]
 pub struct ApiCaller(pub Caller);
 

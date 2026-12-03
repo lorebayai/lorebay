@@ -17,13 +17,12 @@ lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-problem.workspace = true
 lorebay-storage.workspace = true
+lorebay-types.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "sync"] }
 tracing.workspace = true
 typed-builder.workspace = true
-lorebay-types.workspace = true
 
 [lints]
 workspace = true

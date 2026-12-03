@@ -29,19 +29,19 @@ Follow these playbook fragments:
 Transports and workers call the owning crate's rules. The local-directory
 worker calls `lorebay-server`'s local file store.
 
-- Web API operations on shared content call the same public core functions
-  as MCP. The embedded MCP router comes from `lorebay-mcp`.
+- The embedded MCP router comes from `lorebay-mcp`.
 - Space creation and member operations call `lorebay_core::members`;
   `lorebay_auth::sync_people` calls the daemon's tenant bootstrap before
   synchronizing people.
 - `AuthState` implements `FromRef<ServerState>`. Auth's routers extract
-  their own state.
+  their own state. `ServerState` implements `WebApiState`.
 - Library writes use the library's write entry with Lorebay's transaction
   adapter, including the tenant bootstrap.
 
 ### Transports
 
 - The library's MCP layer converts its own errors.
+- `fallback.rs` holds the 404, 405 and readiness answers.
 
 ### Configuration
 
