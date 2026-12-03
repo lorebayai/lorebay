@@ -32,20 +32,23 @@ const people = world.people
 const typing = "Checked line 3: it keeps the student discount.";
 const told = "@Dana see line 3 of the merged rule.";
 const worstMembers = [
-  ...people,
-  { id: "dana-k", name: "Dana Kovačević", role: "Member" },
+  ...people.map((person) => ({
+    ...person,
+    role: person.role === "Admin" ? "Admin" : "Contributor",
+  })),
+  { id: "dana-k", name: "Dana Kovačević", role: "Contributor" },
   { id: "dana-o", name: "Dana Brooks", role: "Admin" },
   { id: "aj", name: "A.J. Rivera", role: "Contributor" },
   {
     id: "mina-west",
     name: "Mina Torres",
-    role: "Member",
+    role: "Contributor",
     detail: "West office",
   },
   {
     id: "mina-east",
     name: "Mina Torres",
-    role: "Member",
+    role: "Contributor",
     detail: "East office",
   },
   { id: "nico-a", name: "Nico Ellis", role: "Viewer" },
@@ -53,7 +56,7 @@ const worstMembers = [
   {
     id: "maks",
     name: "Maksymilian-Konstantyn Müller-Wojciechowski de la Vega",
-    role: "Member",
+    role: "Contributor",
   },
 ];
 const worstText = Array.from(
@@ -468,8 +471,8 @@ export const StandaloneDocked: Story = {
 export const AliasAndHandle: Story = {
   args: {
     members: [
-      { id: "dana", name: "Dana Brooks", role: "Member" },
-      { id: "imani", name: "Imani Reed", role: "Member", handle: "dana" },
+      { id: "dana", name: "Dana Brooks", role: "Contributor" },
+      { id: "imani", name: "Imani Reed", role: "Contributor", handle: "dana" },
     ],
   },
 };

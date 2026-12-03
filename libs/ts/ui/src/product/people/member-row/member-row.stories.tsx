@@ -365,9 +365,7 @@ export const FormerMember: Story = {
   ...MembersOnPhone,
   args: { variant: "phone", former: true },
   play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: formerMember.name }),
-    );
+    await userEvent.click(canvas.getByRole("button", { name: /Dana Brooks/u }));
   },
 };
 export const RemoveAMember: Story = {

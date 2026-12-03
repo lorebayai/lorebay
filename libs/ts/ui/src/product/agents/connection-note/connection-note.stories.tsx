@@ -265,7 +265,7 @@ export const WorstCase: Story = {
       <Tool {...app} lastUsed="used 4 min ago">
         <ConnectionNote
           state="reads-only"
-          detail={`Viewer in ${northwind.name} · set by Aleksandra Wiśniewska-Kowalczyk`}
+          detail={`Viewer in ${world.worstCase.spaceName} · set by ${world.worstCase.spaceName}`}
         />
       </Tool>
     </ToolList>

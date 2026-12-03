@@ -48,9 +48,10 @@ const stateIcons: Partial<Record<CheckPipState, typeof CircleCheck>> = {
 export function checkPipWords({ state, by, detail }: CheckPipItem): string {
   switch (state) {
     case "passed": {
-      if (!by) return stateLabels.passed;
-      const [firstName = ""] = by.trim().split(/\s+/u);
-      return `Passed · checked by ${firstName}`;
+      const firstName = by?.trim().split(/\s+/u)[0];
+      return firstName
+        ? `Passed · checked by ${firstName}`
+        : stateLabels.passed;
     }
     case "says":
       return by ? `Claimed pass · ${by} says it passes` : stateLabels.says;
