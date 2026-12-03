@@ -147,6 +147,7 @@ async fn public_document_preserves_operations_and_metadata_across_local_path_ref
     assert_eq!(
         paths.keys().map(String::as_str).collect::<Vec<_>>(),
         [
+            "/events",
             "/v1/items",
             "/v1/items/alias",
             "/v1/mixed",
@@ -165,6 +166,49 @@ async fn public_document_preserves_operations_and_metadata_across_local_path_ref
     );
     assert_mixed_references(&full, &public);
     assert_shared_parameter(&full, &public);
+    assert_shared_operation_metadata(&full, &public);
+}
+
+fn assert_shared_operation_metadata(full: &Value, public: &Value) {
+    let events = &public["paths"]["/events"];
+    let internal = &full["paths"]["/events"]["post"];
+    assert_eq!(internal["x-internal"], true);
+    assert!(
+        events.get("post").is_none(),
+        "only public operations belong in the public reference"
+    );
+    let full_get = &full["paths"]["/events"]["get"];
+    let public_get = &events["get"];
+    for (description, original, retained, target) in [
+        (
+            "query parameter",
+            &full_get["parameters"][0],
+            &public_get["parameters"][0],
+            &internal["parameters"][0],
+        ),
+        (
+            "successful response",
+            &full_get["responses"]["200"],
+            &public_get["responses"]["200"],
+            &internal["responses"]["200"],
+        ),
+    ] {
+        assert!(
+            resolved_definition(full, original) == Some(target),
+            "the full document resolves the shared operation metadata"
+        );
+        assert!(
+            resolved_definition(public, retained) == Some(target),
+            "public readers need the same {description} definition"
+        );
+    }
+}
+
+fn resolved_definition<'a>(document: &'a Value, definition: &'a Value) -> Option<&'a Value> {
+    match definition.get("$ref").and_then(Value::as_str) {
+        Some(reference) => reference_target(document, reference),
+        None => Some(definition),
+    }
 }
 
 #[expect(
@@ -256,6 +300,7 @@ fn local_reference_document() -> OpenApi {
         "info": {"title": "Items", "version": "1"},
         "x-example": {"post": {"x-internal": true}},
         "paths": {
+            "/events": shared_operation_path(),
             "/v1/items": {"get": public_get},
             "/v1/items/alias": {"$ref": "#/paths/~1v1~1items"},
             "/v1/session/~items": {
@@ -296,6 +341,23 @@ fn local_reference_document() -> OpenApi {
         "webhooks": {"Notice": {"description": "Notice operations", "post": internal}}
     }))
     .expect("the fixture uses valid local Path Item references")
+}
+
+fn shared_operation_path() -> Value {
+    json!({
+        "get": {
+            "parameters": [{"$ref": "#/paths/~1events/post/parameters/0"}],
+            "responses": {"200": {"$ref": "#/paths/~1events/post/responses/200"}}
+        },
+        "post": {
+            "x-internal": true,
+            "parameters": [{"in": "query", "name": "view", "required": false, "schema": {"type": "string"}}],
+            "responses": {"200": {
+                "description": "Events",
+                "content": {"application/json": {"schema": {"type": "array", "items": {"type": "string"}}}}
+            }}
+        }
+    })
 }
 
 #[expect(

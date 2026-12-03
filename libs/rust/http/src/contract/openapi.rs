@@ -8,7 +8,7 @@ use axum::routing::{MethodRouter, get};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use utoipa::openapi::path::{Callback, Operation, Parameter, PathItem};
-use utoipa::openapi::{OpenApi, Ref, RefOr};
+use utoipa::openapi::{OpenApi, Ref, RefOr, Response};
 
 /// Marks an operation for the Internal listener alone: `extensions(("x-internal" = json!(true)))`.
 pub const INTERNAL_EXTENSION: &str = "x-internal";
@@ -18,17 +18,26 @@ pub fn public_openapi(full: &OpenApi) -> OpenApi {
     let mut public = full.clone();
     let mut originals = BTreeMap::new();
     let mut reserved = HashSet::new();
+    let mut metadata = OperationMetadata::new(&mut public);
     visit_document_paths(&mut public, &mut |pointer, item| {
-        reserved.extend(item.ref_path.as_deref().and_then(referenced_component_name));
-        visit_path_parameter_references(item, |reference| {
-            reserved.extend(referenced_component_name(&reference.ref_location));
+        if let Some(reference) = item.ref_path.as_deref() {
+            reserved.extend(referenced_component_name(reference, COMPONENT_PATH_ITEMS));
+        }
+        for reference in parameter_references(&mut item.parameters) {
+            reserve_parameter(reference, &mut reserved, &mut metadata.parameters);
+        }
+        visit_operations(pointer, item, |owner, operation| {
+            for reference in parameter_references(&mut operation.parameters) {
+                reserve_parameter(reference, &mut reserved, &mut metadata.parameters);
+            }
+            metadata.record_operation(owner, operation);
         });
         let mut path = item.clone();
         let operations = filter_operations(&mut path);
         originals.insert(pointer.to_owned(), (path, operations));
     });
     for reference in component_parameter_references(&mut public) {
-        reserved.extend(referenced_component_name(&reference.ref_location));
+        reserve_parameter(reference, &mut reserved, &mut metadata.parameters);
     }
     public.paths.paths.retain(|_, path| {
         let inline = filter_operations(path);
@@ -41,7 +50,7 @@ pub fn public_openapi(full: &OpenApi) -> OpenApi {
         filter_operations(path);
         retained.insert(pointer.to_owned());
     });
-    preserve_references(&mut public, &originals, &retained, reserved);
+    preserve_references(&mut public, &originals, &retained, reserved, metadata);
     public
 }
 
@@ -109,11 +118,9 @@ fn local_pointer(reference: &str) -> Option<Cow<'_, str>> {
     pointer.starts_with('/').then_some(pointer)
 }
 
-fn referenced_component_name(reference: &str) -> Option<String> {
+fn referenced_component_name(reference: &str, component_path: &str) -> Option<String> {
     let pointer = local_pointer(reference)?;
-    let relative = pointer
-        .strip_prefix(COMPONENT_PATH_ITEMS)?
-        .strip_prefix('/')?;
+    let relative = pointer.strip_prefix(component_path)?.strip_prefix('/')?;
     relative.split('/').next().map(str::to_owned)
 }
 
@@ -122,6 +129,7 @@ fn preserve_references(
     originals: &PathItems,
     retained: &HashSet<String>,
     reserved: HashSet<String>,
+    metadata: OperationMetadata,
 ) {
     let mut repairs = ReferenceRepairs {
         originals,
@@ -130,12 +138,23 @@ fn preserve_references(
         relocated: BTreeMap::new(),
         pending: Vec::new(),
         next_name: 0,
+        metadata,
     };
     for reference in component_parameter_references(public) {
         repairs.rewrite_parameter(reference);
     }
+    if let Some(components) = &mut public.components {
+        for reference in components.responses.values_mut().filter_map(reference_mut) {
+            repairs.metadata.responses.rewrite(reference);
+        }
+    }
     visit_document_paths(public, &mut |_, path| repairs.rewrite(path));
-    while let Some((name, mut item)) = repairs.pending.pop() {
+    loop {
+        // A relocated parameter can refer to a parameter on a pruned path.
+        repairs.publish_metadata(public);
+        let Some((name, mut item)) = repairs.pending.pop() else {
+            break;
+        };
         visit_path_item("", &mut item, &mut |_, path| {
             filter_operations(path);
             repairs.rewrite(path);
@@ -155,12 +174,23 @@ struct ReferenceRepairs<'a> {
     relocated: BTreeMap<&'a str, String>,
     pending: Vec<(String, PathItem)>,
     next_name: usize,
+    metadata: OperationMetadata,
 }
 
 impl<'a> ReferenceRepairs<'a> {
     fn rewrite(&mut self, path: &mut PathItem) {
         self.rewrite_path(path);
-        visit_path_parameter_references(path, |reference| self.rewrite_parameter(reference));
+        for reference in parameter_references(&mut path.parameters) {
+            self.rewrite_parameter(reference);
+        }
+        visit_operations("", path, |_, operation| {
+            for reference in parameter_references(&mut operation.parameters) {
+                self.rewrite_parameter(reference);
+            }
+            for reference in response_references(operation) {
+                self.metadata.responses.rewrite(reference);
+            }
+        });
     }
 
     fn rewrite_path(&mut self, path: &mut PathItem) {
@@ -177,6 +207,9 @@ impl<'a> ReferenceRepairs<'a> {
     }
 
     fn rewrite_parameter(&mut self, reference: &mut Ref) {
+        if self.metadata.parameters.rewrite(reference) {
+            return;
+        }
         let Some(pointer) = local_pointer(&reference.ref_location) else {
             return;
         };
@@ -218,6 +251,146 @@ impl<'a> ReferenceRepairs<'a> {
             format!("#{location}")
         })
     }
+
+    fn publish_metadata(&mut self, public: &mut OpenApi) {
+        while let Some((name, mut parameter)) = self.metadata.parameters.pending.pop() {
+            if let Some(reference) = reference_mut(&mut parameter) {
+                self.rewrite_parameter(reference);
+            }
+            public
+                .components
+                .get_or_insert_default()
+                .parameters
+                .insert(name, parameter);
+        }
+        while let Some((name, mut response)) = self.metadata.responses.pending.pop() {
+            if let Some(reference) = reference_mut(&mut response) {
+                self.metadata.responses.rewrite(reference);
+            }
+            public
+                .components
+                .get_or_insert_default()
+                .responses
+                .insert(name, response);
+        }
+    }
+}
+
+struct OperationMetadata {
+    parameters: MetadataRepairs<Parameter>,
+    responses: MetadataRepairs<Response>,
+}
+
+impl OperationMetadata {
+    fn new(document: &mut OpenApi) -> Self {
+        let mut metadata = Self {
+            parameters: MetadataRepairs::new("/components/parameters", "ReferencedParameter"),
+            responses: MetadataRepairs::new("/components/responses", "ReferencedResponse"),
+        };
+        if let Some(components) = &mut document.components {
+            metadata
+                .parameters
+                .reserved
+                .extend(components.parameters.keys().cloned());
+            metadata
+                .responses
+                .reserved
+                .extend(components.responses.keys().cloned());
+            for reference in components.responses.values_mut().filter_map(reference_mut) {
+                metadata.responses.reserve(reference);
+            }
+        }
+        metadata
+    }
+
+    fn record_operation(&mut self, pointer: &str, operation: &mut Operation) {
+        for reference in response_references(operation) {
+            self.responses.reserve(reference);
+        }
+        if !is_internal(operation) {
+            return;
+        }
+        for (index, parameter) in operation.parameters.iter().flatten().enumerate() {
+            self.parameters
+                .originals
+                .insert(format!("{pointer}/parameters/{index}"), parameter.clone());
+        }
+        for (status, response) in &operation.responses.responses {
+            self.responses.originals.insert(
+                path_pointer(&format!("{pointer}/responses"), status),
+                response.clone(),
+            );
+        }
+    }
+}
+
+struct MetadataRepairs<T> {
+    component_path: &'static str,
+    name_prefix: &'static str,
+    originals: BTreeMap<String, RefOr<T>>,
+    reserved: HashSet<String>,
+    relocated: BTreeMap<String, String>,
+    pending: Vec<(String, RefOr<T>)>,
+    next_name: usize,
+}
+
+impl<T> MetadataRepairs<T> {
+    fn new(component_path: &'static str, name_prefix: &'static str) -> Self {
+        Self {
+            component_path,
+            name_prefix,
+            originals: BTreeMap::new(),
+            reserved: HashSet::new(),
+            relocated: BTreeMap::new(),
+            pending: Vec::new(),
+            next_name: 0,
+        }
+    }
+
+    fn reserve(&mut self, reference: &Ref) {
+        self.reserved.extend(referenced_component_name(
+            &reference.ref_location,
+            self.component_path,
+        ));
+    }
+
+    fn rewrite(&mut self, reference: &mut Ref) -> bool {
+        let Some(pointer) = local_pointer(&reference.ref_location) else {
+            return false;
+        };
+        if let Some(location) = self.relocated.get(pointer.as_ref()) {
+            reference.ref_location.clone_from(location);
+            return true;
+        }
+        let Some(target) = self.originals.remove(pointer.as_ref()) else {
+            return false;
+        };
+        let name = loop {
+            self.next_name += 1;
+            let name = format!("{}{}", self.name_prefix, self.next_name);
+            if !self.reserved.contains(&name) {
+                break name;
+            }
+        };
+        let location = format!("#{}", path_pointer(self.component_path, &name));
+        self.relocated
+            .insert(pointer.into_owned(), location.clone());
+        self.pending.push((name, target));
+        reference.ref_location = location;
+        true
+    }
+}
+
+fn reserve_parameter(
+    reference: &Ref,
+    reserved_paths: &mut HashSet<String>,
+    parameters: &mut MetadataRepairs<Parameter>,
+) {
+    reserved_paths.extend(referenced_component_name(
+        &reference.ref_location,
+        COMPONENT_PATH_ITEMS,
+    ));
+    parameters.reserve(reference);
 }
 
 fn component_parameter_references(document: &mut OpenApi) -> impl Iterator<Item = &mut Ref> {
@@ -225,32 +398,25 @@ fn component_parameter_references(document: &mut OpenApi) -> impl Iterator<Item 
         .components
         .iter_mut()
         .flat_map(|components| components.parameters.values_mut())
-        .filter_map(parameter_reference)
+        .filter_map(reference_mut)
 }
 
-fn visit_path_parameter_references(path: &mut PathItem, mut visit: impl FnMut(&mut Ref)) {
-    let mut visit_parameters = |parameters: &mut Option<Vec<RefOr<Parameter>>>| {
-        for reference in parameters
-            .iter_mut()
-            .flatten()
-            .filter_map(parameter_reference)
-        {
-            visit(reference);
-        }
-    };
-    visit_parameters(&mut path.parameters);
-    for (_, operation) in standard_operations(path) {
-        if let Some(operation) = operation {
-            visit_parameters(&mut operation.parameters);
-        }
-    }
-    for operation in path.additional_operations.values_mut() {
-        visit_parameters(&mut operation.parameters);
-    }
+fn parameter_references(
+    parameters: &mut Option<Vec<RefOr<Parameter>>>,
+) -> impl Iterator<Item = &mut Ref> {
+    parameters.iter_mut().flatten().filter_map(reference_mut)
 }
 
-fn parameter_reference(parameter: &mut RefOr<Parameter>) -> Option<&mut Ref> {
-    match parameter {
+fn response_references(operation: &mut Operation) -> impl Iterator<Item = &mut Ref> {
+    operation
+        .responses
+        .responses
+        .values_mut()
+        .filter_map(reference_mut)
+}
+
+fn reference_mut<T>(value: &mut RefOr<T>) -> Option<&mut Ref> {
+    match value {
         RefOr::Ref(reference) => Some(reference),
         RefOr::T(_) => None,
     }
@@ -284,19 +450,28 @@ fn visit_path_item(
     visit: &mut impl FnMut(&str, &mut PathItem),
 ) {
     visit(pointer, item);
-    for (method, operation) in standard_operations(item) {
-        if let Some(operation) = operation {
-            let parent = format!("{pointer}/{method}/callbacks");
-            visit_callback_paths(&parent, &mut operation.callbacks, visit);
-        }
-    }
-    for (method, operation) in &mut item.additional_operations {
-        let parent = path_pointer(&format!("{pointer}/additionalOperations"), method);
+    visit_operations(pointer, item, |pointer, operation| {
         visit_callback_paths(
-            &format!("{parent}/callbacks"),
+            &format!("{pointer}/callbacks"),
             &mut operation.callbacks,
             visit,
         );
+    });
+}
+
+fn visit_operations(
+    pointer: &str,
+    path: &mut PathItem,
+    mut visit: impl FnMut(&str, &mut Operation),
+) {
+    for (method, operation) in standard_operations(path) {
+        if let Some(operation) = operation {
+            visit(&format!("{pointer}/{method}"), operation);
+        }
+    }
+    for (method, operation) in &mut path.additional_operations {
+        let parent = path_pointer(&format!("{pointer}/additionalOperations"), method);
+        visit(&parent, operation);
     }
 }
 
