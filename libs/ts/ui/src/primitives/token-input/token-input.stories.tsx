@@ -31,7 +31,7 @@ const people: MentionPerson[] = [
     value: "remy",
     label: "Remy Vale",
     disabled: true,
-    detail: "Joins when she accepts",
+    detail: "Setup pending",
   },
 ];
 

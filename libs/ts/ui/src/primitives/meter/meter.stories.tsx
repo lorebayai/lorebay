@@ -43,29 +43,28 @@ const pace = {
 } satisfies MeterGaugeProps;
 
 const usage = {
-  name: "Lorebay usage",
+  name: "Ops & support budget",
   value: 684,
   max: 1500,
   formatValue: preciseUsd,
   formatLabel: usd,
   label: (
     <>
-      <strong>$684</strong> of $1,200 included
+      <strong>$684</strong> spent
     </>
   ),
   context: "Nov 15 – Dec 15",
-  valueText: "$684 of $1,200 included, Nov 15 – Dec 15",
-  ticks: [{ value: 1200, label: "$1,200 included" }],
-  end: "Usage stops at $1,500",
-  usedLabel: "Used, Nov 15 – Dec 15",
-  restLabel: "Left before usage stops",
+  valueText: "$684 spent, Nov 15 – Dec 15",
+  ticks: [{ value: 1200, label: "Today's pace $1,200" }],
+  end: "$1,500 budget",
+  usedLabel: "Spent, Nov 15 – Dec 15",
+  restLabel: "Remaining budget",
 } satisfies MeterGaugeProps;
 
 const storageRange = {
   name: "Storage in Rowanfield",
   max: 60,
   formatValue: gb,
-  ticks: [{ value: 50, label: "50 GB included" }],
   end: "New files stop at 60 GB",
   restLabel: "Room before new files stop",
 };
@@ -115,7 +114,7 @@ export const Default: Story = {
 export const Usage: Story = {
   render: () => (
     <div className={styles.stage}>
-      <MeterStoryFrame title="Lorebay usage" icon={Activity}>
+      <MeterStoryFrame title="Ops & support budget" icon={Activity}>
         <MeterGauge {...usage} />
       </MeterStoryFrame>
     </div>
@@ -174,7 +173,7 @@ export const Draft: Story = {
 export const Stale: Story = {
   render: () => (
     <div className={styles.stage}>
-      <MeterStoryFrame title="Lorebay usage" icon={Activity}>
+      <MeterStoryFrame title="Ops & support budget" icon={Activity}>
         <MeterGauge {...usage} stale />
         <p className={styles.stale}>
           <Icon icon={Clock} />

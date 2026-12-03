@@ -28,8 +28,8 @@ function inContext(title: string, body: string, frame: string | undefined) {
 export const UsageLimitBanner: Story = {
   args: { name: "usage-limit", size: "md" },
   render: inContext(
-    "90% of this month's limit used",
-    "New work stops at the limit.",
+    "90% of the storage limit used",
+    "New files stop at the limit.",
     cx(styles.banner, styles.warning),
   ),
   parameters: {
