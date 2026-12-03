@@ -1,0 +1,39 @@
+# Settings
+
+The Settings screen's text wireframes, one state per heading. [Navigation screens](../overview.md) explains the marks they use.
+
+## Settings
+
+The person's Settings, a full page within the area rail, keeps its sections in
+the shell sidebar on a computer. On a phone the Me settings index opens from Me
+and from Back in a settings page header. Settings lists only the sections the
+server shows, with the settings navigation's place before Developer. Settings
+that few people need sit last, under Developer: Tokens, Webhooks,
+"API reference ›", which links the reference for what a token reads and
+writes, and "Plugin commands ›".
+
+Stories: Profile · Me on a phone.
+
+```text
+┌──────────┬─────────────────────────────┐
+│ Acme ▾   │ Settings › Profile          │
+│          ├────────────────────┬────────┤
+│ Home     │ Settings           │        │
+│ Search   │ Profile          ◀ │        │
+│ Inbox 3  │ Sign-in & security │        │
+│ Feed     │ Notifications      │   page │
+│ Spaces • │ Appearance         │        │
+│ Agents   │ ‹settingsNavItems› │        │
+│          │ DEVELOPER          │        │
+│          │ Tokens             │        │
+│          │ Webhooks           │        │
+│          │ API reference ›    │        │
+│ (M) Maya │ Plugin commands ›  │        │
+└──────────┴────────────────────┴────────┘
+```
+
+## A personal namespace's settings
+
+Maya's Personal namespace opens "maya settings" from the namespace menu. Its
+sections are the ones a server adds in the settings navigation's place, drawn as
+the `settingsNavItems` placeholder.

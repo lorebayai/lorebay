@@ -1,0 +1,115 @@
+# Not found
+
+The shared unavailable-address page and the states a link can open.
+
+## In the app
+
+The shell keeps its place. The page title, tabs and breadcrumb are absent.
+The binoculars seal, “This doesn’t exist or you don’t have access” and one
+primary way back sit centered in the shell content. The title is the entire
+message. On a phone the button spans the content width.
+
+Stories in Storybook
+
+- In the app
+- In the app on a phone
+
+## No access (reads the same)
+
+An address the person cannot open shows the same page as an unknown
+address.
+
+Stories in Storybook
+
+- No access
+- No access on a phone
+
+## Outside the app
+
+The binoculars seal, the same title and one primary way back sit centered
+in a FocusedPage card outside the shell.
+
+Stories in Storybook
+
+- Outside the app
+- Outside the app on a phone
+
+## Signed out (opens Sign in)
+
+Sign in resumes the address the person opened.
+
+Stories in Storybook
+
+- Signed out
+- Signed out on a phone
+
+## Moved
+
+The link opens the current location and a banner says what moved.
+
+Stories in Storybook
+
+- Moved
+- Moved on a phone
+
+## Removed from a space
+
+After the person loses access to the space, its links open the same
+unavailable-address page. The space drops out of navigation and search.
+
+Stories in Storybook
+
+- Removed from a space
+- Removed from a space on a phone
+
+## Removed
+
+A removed Knowledge entry opens with its Removed banner and History.
+
+Stories in Storybook
+
+- Removed
+- Removed on a phone
+
+## Version not kept
+
+The link opens the current version. A banner names the deleted version
+and the one the person is reading.
+
+Stories in Storybook
+
+- Version not kept
+- Version not kept on a phone
+
+## Server error
+
+When the page fails to load, the shell centers the snapped-rope seal, a
+title, one line and a primary Try again button. When the page's own list
+fails, the page title and tabs stay. The centered state beneath them uses
+the 112px seal and a `headline-md` title.
+
+Stories in Storybook
+
+- Server error
+- Server error on a phone
+
+## Offline
+
+When nothing has loaded, the shell centers the worried seal, a title, one
+line and one primary Try again button. When data has loaded, it stays in
+place. A warning notice under the title offers Try again at the end of the
+line on desktop and below it on a phone.
+
+Stories in Storybook
+
+- Offline
+- Offline on a phone
+
+## Loading
+
+The shell keeps its place and shows the page's loading skeleton.
+
+Stories in Storybook
+
+- Loading
+- Loading on a phone

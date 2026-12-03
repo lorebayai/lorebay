@@ -1,0 +1,72 @@
+# Members
+
+The Members screen's text wireframes, one state per heading. [Spaces screens](../overview.md) explains the marks they use.
+
+## Members
+
+Crew launch’s roster gives role counts in the header. The rows show each person’s role and work. Open a record for its joined date and actions.
+
+Stories in Storybook
+
+- Members
+- Not a lead
+- Make a Viewer
+- Worst case
+
+## Role picker
+
+A lead opens a person’s record to choose among the roles they may set. The
+picker gives each role's one-line description. Choosing Viewer opens the
+confirmation.
+
+Stories in Storybook
+
+- Member details
+- Member details · phone
+
+## Add people
+
+A lead can search Rowanfield’s members and pick the role before adding someone to Crew launch.
+
+Stories in Storybook
+
+- Add people
+- Add people · phone
+- Delegated Add
+
+## Add people, someone not in the org
+
+When the name typed matches nobody in Rowanfield, the form adds no one and
+gives Core's line, "Lee Park is not in Rowanfield." Below it sits its
+`addPeopleOutside` place, where a server may offer its own way to bring the
+person in.
+
+Stories in Storybook
+
+- Not In Org
+- Not In Org Phone
+
+## Members on a phone
+
+The roster, records and Add people are available in the phone layout.
+
+Stories in Storybook
+
+- Members on a phone
+- Lead · phone
+
+## Members in a personal namespace
+
+The roster shows the namespace's user and their agents. The Former filter
+and new-agent approval are absent. In Add people's place, the one line
+"Just you here." stands, ending in its `personalSpaceLineEnd` place, where
+a server may add its own way to work with others.
+
+Stories in Storybook
+
+- Members in a personal namespace
+- Members in a personal namespace · phone
+- Agent details in a personal namespace
+- Agent details in a personal namespace · phone
+- Members of a personal namespace’s first space
+- Members of a personal namespace’s first space · phone

@@ -1,0 +1,91 @@
+# Task page
+
+The Task page screen's states and their Storybook stories. [Tasks screens](../overview.md) explains the marks they use.
+
+## Task page, planned
+
+Scout’s supplier-list brief leads. Its dependencies and linked Knowledge follow.
+
+Story: Task page, planned.
+
+## Not in force
+
+The Working task's status gives “G-7 is not started: agents wait
+until Sam approves it”. The Goal fact links to the proposed G-7 record.
+The flag is given only on the task page.
+
+- Working · goal not in force
+- Working · goal not in force · phone
+
+## Task page, working
+
+Harbor’s latest interview-email checkpoint leads one block with its progress, Live view and Suggest. The task menu gives the stopping actions.
+
+Story: Task page, working.
+
+## Task page, waiting on a person
+
+Harbor asks Elena when to send the launch email. Waiting on you gives the answer on the same card. A wait on Miles appears in status.
+The hint about Elena's chat sits under her decision actions, including in
+the open phone sheet.
+
+Story: Task page, waiting on a person.
+
+- Question open on a phone
+- Ask-first approval
+
+## Task page, a result waiting for review
+
+T-19 opens Crew FAQ in Changes at Answer 4. The passage notes sit beside it. Waiting on you gives Tested and the verdicts, and earlier verdicts are in Details.
+
+Story: Task page, a result waiting for review.
+
+[Submitted files and newer copies](../../files/task-files/wireframes.md#a-tasks-files-1).
+
+## Check a Verified item
+
+Check this opens from the Verified row. Pass and Fail can use the existing evidence or a note. An item’s key shows on focus.
+
+Story: Check a Verified item.
+
+## Request changes
+
+The current version’s decision takes a reason and says when Harbor receives it.
+
+Story: Request changes.
+
+## Task page, delivered with no review
+
+Lark delivers the launch week summary to Elena. The No review asked card offers Accept result and Ask for review.
+
+Story: Task page, delivered with no review.
+
+## Task page, returned
+
+Elena’s reason appears in status. Miles can copy the next-attempt prompt. The task menu gives the verdicts allowed for the current version.
+
+Story: Task page, returned.
+
+## Task page, failed
+
+Harbor reports why the Crew launch preview failed. The result gives what it tried, what it needs and the next step. Miles can copy the retry prompt.
+
+Story: Task page, failed.
+
+## Task page, canceled
+
+Priya’s reason, the task that superseded the partner one-pager, its partial result and its side effects appear in the record.
+
+Story: Task page, canceled.
+
+## Cancel a task
+
+An eligible sponsor, owner or admin gives a reason and confirms after reading the consequences.
+
+Story: Cancel a task.
+
+## Phone, a result waiting for review
+
+Crew FAQ opens at the requested passage with the notes beneath it. The dock opens Review with Tested and the verdicts stacked at thumb reach.
+
+Story: Phone, a result waiting for review.
