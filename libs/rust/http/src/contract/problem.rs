@@ -213,10 +213,11 @@ fn render_problem(mut response: Response, settings: &ProblemSettings) -> Respons
         None => (StatusCode::INTERNAL_SERVER_ERROR, server_internal()),
     };
     let host = &settings.host;
-    match problem.code {
-        SERVER_INTERNAL => problem.detail = format!("Something went wrong on {host}. Try again."),
-        SERVER_TIMEOUT => problem.detail = format!("{host} is busy. Try again in a moment."),
-        _ => {}
+    let code = problem.code.code;
+    if code == SERVER_INTERNAL.code {
+        problem.detail = format!("Something went wrong on {host}. Try again.");
+    } else if code == SERVER_TIMEOUT.code {
+        problem.detail = format!("{host} is busy. Try again in a moment.");
     }
 
     *response.status_mut() = status;
