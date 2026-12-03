@@ -1,10 +1,24 @@
 # lorebay-jobs
 
-`lorebay-jobs` holds the `Job` trait every job implements, the job leases
-port, `JobLeases`, with its default, and its create migration. `run_job`
-runs serial rounds at a positive interval, starting after one interval and
-skipping missed ticks. Shutdown lets the active round finish; dropping the
-runner cancels it.
+`lorebay-jobs` runs background work for Hosts. Each `Job` declares a
+`ProcessRole` (`Serve` or `Work`) and a `RunMode`. A `ClaimsRows` job
+coordinates through its own row claims, and a `Leased` job runs while it
+holds the lease for its fixed `LeaseKey`. The `JobLeases` port opens a
+`LeaseSession` with `try_take` of many keys in one call, `free`, `heartbeat`
+and `close`.
+`InProcessLeases` is the default, and `PostgresLeases` holds session-level
+advisory locks on a dedicated connection. `JobRunner` starts jobs for the
+configured roles and supervises their leases, restarts and shutdown. A job
+uses `JobContext` to reach the database, bound each step and observe
+shutdown. `every` ticks immediately and then at a positive interval until
+the job stops, skipping missed ticks.
+`run_job` runs serial rounds at a positive interval, starting after one
+interval and skipping missed ticks. Shutdown lets its active round finish,
+and dropping the future cancels it. Pass retention rules to `jobs` to
+register the leased `RetentionJob`, which deletes expired rows in batches,
+children first. `load_job_cursor` reads the last committed sweep position,
+and `save_job_cursor` saves progress in the same transaction as the work.
+Add the crate's `migrations()` to create `job_lease` and `job_cursor`.
 
 ## Usage
 
@@ -12,4 +26,19 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/jobs:format libs/rust/jobs:lint libs/rust/jobs:build
+moon run libs/rust/jobs:integration
+moon run libs/rust/jobs:integration-postgres
 ```
+
+The Postgres scenarios use Docker.
+
+## Configuration
+
+| Key | Default | Values |
+| --- | --- | --- |
+| `jobs.leases` | `in_process` | `in_process` holds leases within one process. `postgres` uses advisory locks shared by every participating process on the same database. |
+
+Hosts can use `default_job_leases` for the in-process adapter and share the
+adapter across runners in the same process. For `postgres`, the Host passes
+its Postgres database URL to `PostgresLeases::new`. Opening a `PostgresLeases`
+session requires the `postgres` Cargo feature, enabled by default.

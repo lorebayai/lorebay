@@ -132,6 +132,20 @@ that depends on a crate under `libs/rust/` can observe.
   running statements, and SQLite uses a progress handler and a separate
   write-lock timeout. Connections require the selected backend's Cargo feature
   and create new SQLite files with mode `0600`.
+- **Breaking:** `lorebay-jobs`'s `Job` gains `role` and `mode` (`ProcessRole`,
+  `RunMode`, `LeaseKey`), and `run` takes a `JobContext` with `database`,
+  `step` and `stopped`. Replace `JobLeases`'s `acquire`, `renew` and `release`
+  with a `LeaseSession` opened through `JobLeases::open`. The session offers
+  `try_take` of many keys in one call, `free`, `heartbeat` and `close`.
+  `RefusingLeases` is removed. `InProcessLeases` is the default, and
+  `PostgresLeases` holds session-level advisory locks. `lorebay_jobs::Config`
+  gains `leases` (`jobs.leases`) to name the adapter. Build the config with
+  `Config::builder()` or `Default`. The crate adds `JobRunner`, `every`,
+  `RetentionJob`, `load_job_cursor`, `save_job_cursor` and the `create_jobs`
+  migration (`job_lease`, `job_cursor`). `jobs` registers the retention job
+  with the supplied rules. `lorebay_database::RetentionRule` gains `children`.
+  Its builder defaults `children` to an empty slice. `lorebay-database` adds
+  `LeaseConnection` and `LEASE_CLASS`.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
