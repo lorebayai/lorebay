@@ -370,7 +370,11 @@ function TimelineAgenda({
   limit?: number;
   text: TimelineChartLabels;
 }) {
-  const ordered = [...items].sort((a, b) => a.due - b.due);
+  const timeOf = ({ item }: ResolvedItem) =>
+    item.kind === "point" ? item.time : "24:00";
+  const ordered = [...items].sort(
+    (a, b) => a.due - b.due || timeOf(a).localeCompare(timeOf(b)),
+  );
   const rows =
     limit === undefined ? ordered : ordered.slice(0, Math.max(0, limit));
 
