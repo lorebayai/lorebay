@@ -1,6 +1,7 @@
 //! HTTP serving, idempotency records and the rate limiter.
 
 pub use config::*;
+pub use contract::*;
 pub use envelope::*;
 pub use migration::*;
 pub use pagination::*;
@@ -11,6 +12,7 @@ pub use retention::*;
 pub use serve::*;
 
 mod config;
+mod contract;
 mod envelope;
 mod migration;
 mod pagination;

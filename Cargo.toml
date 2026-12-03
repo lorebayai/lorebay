@@ -12,15 +12,18 @@ aws-sdk-s3 = { version = "1.163.0", default-features = false, features = ["defau
 axum = { version = "0.8.9", default-features = false, features = ["json"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bytes = "1.12.2"
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.6.7", features = ["derive"] }
 config = { version = "0.15.27", default-features = false, features = ["json"] }
 futures-util = "0.3.34"
 hmac = "0.13.0"
 getrandom = "0.4.3"
-http = "1.5.0"
+http = "1.6.0"
+http-body = "1.1.0"
 httpdate = "1.0.3"
 hyper = { version = "1.12.0", features = ["http1", "server"] }
 hyper-util = { version = "0.1.21", features = ["service", "tokio"] }
+ipnet = { version = "2.12.3", features = ["serde"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 lorebay-audit = { path = "libs/rust/audit" }
 lorebay-auth = { path = "libs/rust/auth" }
@@ -46,6 +49,7 @@ mise-dotenv = "2026.11.0"
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics", "trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls", "trace"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["metrics", "trace"] }
+pin-project-lite = "0.2.19"
 reqwest = { version = "0.13.5", default-features = false, features = ["form", "json"] }
 rmcp = { version = "3.10.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
 rustix = { version = "1.1.6", features = ["fs"] }
@@ -71,7 +75,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 typed-builder = "0.23.2"
 url = "2.5.9"
 utoipa = "6.0.0"
-uuid = { version = "1.29.2", features = ["v7"] }
+uuid = { version = "1.29.3", features = ["v7"] }
 webbrowser = "1.2.7"
 wiremock = "0.6.5"
 

@@ -81,6 +81,10 @@ that depends on a crate under `libs/rust/` can observe.
   and local file listing and URL signature helpers in `lorebay-storage`.
   Enable `sqlite` and/or `postgres` on `lorebay-database` for the backends
   the Host uses.
+- `lorebay-http` adds shared router error codes and `apply_problems` to render
+  `ProblemResponse` as RFC 9457 JSON, with per-router CLI exit codes, host
+  details for server errors, and `Retry-After` for problems with retry delays
+  and all 503 responses carrying a problem.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
