@@ -58,9 +58,28 @@ pub struct NotesState {
     pub database: Database,
 }
 
+pub struct RateLimitDatabase {
+    pub clock: Arc<ManualClock>,
+    options: DatabaseOptions,
+    _guard: DatabaseGuard,
+}
+
+impl RateLimitDatabase {
+    #[expect(clippy::expect_used, reason = "a limiter needs its own runtime pool")]
+    pub async fn connect(&self) -> Database {
+        Database::connect(&self.options)
+            .await
+            .expect("limiter operations need the runtime pool")
+    }
+}
+
 pub struct ManualClock(Mutex<SystemTime>);
 
 impl ManualClock {
+    pub fn new(now: SystemTime) -> Self {
+        Self(Mutex::new(now))
+    }
+
     #[expect(clippy::expect_used, reason = "a poisoned clock fails the scenario")]
     pub fn advance(&self, duration: Duration) {
         *self.0.lock().expect("the fixture clock remains usable") += duration;
@@ -91,6 +110,42 @@ pub async fn notes_database() -> NotesDatabase {
     reason = "the scenario needs its own migrated database"
 )]
 pub async fn notes_database_at(received_at: SystemTime) -> NotesDatabase {
+    let (options, admin, guard) = migrated_database().await;
+    let schema = Schema::new(admin.get_database_backend());
+    admin
+        .execute(&schema.create_table_from_entity(note::Entity))
+        .await
+        .expect("the example write needs a note table");
+    let database = Database::connect(&options)
+        .await
+        .expect("writes need the runtime pool");
+    NotesDatabase {
+        admin,
+        state: NotesState {
+            database,
+            clock: Arc::new(ManualClock::new(received_at)),
+            claimed: Arc::new(Notify::new()),
+        },
+        _guard: guard,
+    }
+}
+
+pub async fn rate_limit_database() -> RateLimitDatabase {
+    let (options, _, guard) = migrated_database().await;
+    RateLimitDatabase {
+        clock: Arc::new(ManualClock::new(
+            UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+        )),
+        options,
+        _guard: guard,
+    }
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the scenario needs its own migrated database"
+)]
+async fn migrated_database() -> (DatabaseOptions, DatabaseConnection, DatabaseGuard) {
     let (url, guard) = match backend() {
         Backend::Postgres => {
             let database = postgres().await.expect("each test needs its own database");
@@ -117,23 +172,7 @@ pub async fn notes_database_at(received_at: SystemTime) -> NotesDatabase {
     Migrator::up(&admin, None)
         .await
         .expect("the fixture exercises the shipped schema");
-    let schema = Schema::new(admin.get_database_backend());
-    admin
-        .execute(&schema.create_table_from_entity(note::Entity))
-        .await
-        .expect("the example write needs a note table");
-    let database = Database::connect(&options)
-        .await
-        .expect("writes need the runtime pool");
-    NotesDatabase {
-        admin,
-        state: NotesState {
-            database,
-            clock: Arc::new(ManualClock(Mutex::new(received_at))),
-            claimed: Arc::new(Notify::new()),
-        },
-        _guard: guard,
-    }
+    (options, admin, guard)
 }
 
 pub fn example_router() -> Router {

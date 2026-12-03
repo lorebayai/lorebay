@@ -1,8 +1,10 @@
 use std::net::IpAddr;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
-use lorebay_http::{Decision, RateLimitStore, RateWindow, address_key};
+use lorebay_http::{AttemptLimit, Decision, RateLimitStore, address_key};
 use thiserror::Error;
+use typed_builder::TypedBuilder;
 
 pub(crate) const DEVICE_SIGN_IN_PREFIX: &str = "device-sign-in";
 pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
@@ -17,15 +19,31 @@ pub(crate) enum RateLimitError {
     Unavailable,
 }
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct FixedRateLimit {
+    window: Duration,
+    limit: AttemptLimit,
+}
+
+impl FixedRateLimit {
+    pub(crate) fn new(window: Duration, attempts: NonZeroU32) -> Self {
+        Self::builder()
+            .window(window)
+            .limit(AttemptLimit::builder().attempts(attempts).build())
+            .build()
+    }
+}
+
 pub(crate) async fn check_rate_limit(
     store: &dyn RateLimitStore,
     prefix: &str,
     address: IpAddr,
-    window: &RateWindow,
+    window: &FixedRateLimit,
 ) -> Result<(), RateLimitError> {
     let key = format!("{prefix}:{}", address_key(address));
     match store
-        .hit(&key, window)
+        .hit(&key, window.window, &window.limit)
         .await
         .map_err(|_| RateLimitError::Unavailable)?
     {

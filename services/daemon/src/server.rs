@@ -17,7 +17,7 @@ use lorebay_core::LibraryState;
 use lorebay_core_migration::Migrator as LibraryMigrator;
 use lorebay_daemon_migration::Migrator as ProductMigrator;
 use lorebay_database::DATABASE_FILE;
-use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, RateWindow, serve};
+use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, serve};
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
@@ -34,6 +34,7 @@ use crate::domain::token::TokenSigner;
 use crate::domain::user_store::UserStore;
 use crate::domain::users::FileUserStore;
 use crate::oauth::{self, OAuthState};
+use crate::rate_limit::FixedRateLimit;
 use crate::storage::LocalDirectory;
 use crate::{Config, files, library, worker};
 
@@ -119,34 +120,20 @@ fn identity(config: Config, users: Arc<dyn UserStore>) -> Result<Identity> {
             &config.public_url,
         )?)
         .rate_limits(rate_limits)
-        .login_window(
-            RateWindow::builder()
-                .limit(limit.get())
-                .length(Duration::from_secs(config.login_rate_window_seconds))
-                .build(),
-        )
-        .device_window(
-            RateWindow::builder()
-                .limit(
-                    NonZeroU32::new(config.device_rate_limit)
-                        .context("device_rate_limit must be positive")?
-                        .get(),
-                )
-                .length(Duration::from_secs(config.device_rate_window_seconds))
-                .build(),
-        )
-        .device_verification_window(
-            RateWindow::builder()
-                .limit(
-                    NonZeroU32::new(config.device_verification_rate_limit)
-                        .context("device_verification_rate_limit must be positive")?
-                        .get(),
-                )
-                .length(Duration::from_secs(
-                    config.device_verification_rate_window_seconds,
-                ))
-                .build(),
-        )
+        .login_window(FixedRateLimit::new(
+            Duration::from_secs(config.login_rate_window_seconds),
+            limit,
+        ))
+        .device_window(FixedRateLimit::new(
+            Duration::from_secs(config.device_rate_window_seconds),
+            NonZeroU32::new(config.device_rate_limit)
+                .context("device_rate_limit must be positive")?,
+        ))
+        .device_verification_window(FixedRateLimit::new(
+            Duration::from_secs(config.device_verification_rate_window_seconds),
+            NonZeroU32::new(config.device_verification_rate_limit)
+                .context("device_verification_rate_limit must be positive")?,
+        ))
         .config(config)
         .build())
 }

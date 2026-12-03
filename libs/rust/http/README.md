@@ -3,21 +3,23 @@
 `lorebay-http` exports HTTP serving, readiness probes, `Envelope` responses
 and `ListQuery` data. Its Web API contract layer provides Hosts with list
 pages, problem responses, route limits, listener layers, and full and public
-OpenAPI documents.
-
-The `RateLimitStore` port has a create migration. Its default
-`MemoryRateLimitStore` counts attempts in fixed windows;
-`MemoryRateLimitStore::new` takes the clock. Clones share counters.
-`address_key` groups peer addresses by IPv4 or IPv6 /64. Use disjoint key
-prefixes for independent limits. Its `retention_rules` provider for
-idempotency records and rate-limit windows returns an empty list.
+OpenAPI documents. Hosts use `idempotency_layer` to read idempotency headers
+and `claim_write` to record or replay committed writes. `register_bulk_run`
+registers a bulk run's items, and `claim_item` records or replays their writes.
+The `RateLimitStore` port supports fixed windows and optional doubling waits.
+The default `MemoryRateLimitStore` shares counters among clones, and
+`DatabaseRateLimitStore` shares counts and waits across processes.
+Both take an injected clock. `address_key` groups peers by IPv4 or IPv6 /64.
+Use disjoint key prefixes for independent limits. `retention_rules` provides
+the expiry rules for idempotency records and database rate-limit windows.
 
 ## Usage
 
 Run from the repository root:
 
 ```bash
-moon run libs/rust/http:format libs/rust/http:lint libs/rust/http:build libs/rust/http:integration
+moon run libs/rust/http:format libs/rust/http:lint libs/rust/http:build \
+  libs/rust/http:integration libs/rust/http:integration-postgres
 ```
 
 ## Configuration
