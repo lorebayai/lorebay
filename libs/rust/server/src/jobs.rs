@@ -4,6 +4,7 @@ use lorebay_database::RetentionRule;
 use lorebay_jobs::Job;
 
 use crate::ServerConfig;
+use crate::previews;
 
 pub(crate) fn oss_jobs(config: &ServerConfig) -> Vec<Arc<dyn Job>> {
     [
@@ -23,6 +24,8 @@ fn oss_retention_rules(config: &ServerConfig) -> Vec<RetentionRule> {
         lorebay_auth::retention_rules(&config.auth),
         lorebay_notifications::retention_rules(&config.notifications),
         lorebay_audit::retention_rules(&config.audit),
+        lorebay_storage::retention_rules(&config.storage),
+        previews::retention_rules(&config.server),
     ]
     .concat()
 }

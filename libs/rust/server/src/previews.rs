@@ -1,6 +1,12 @@
 use axum::Router;
+use lorebay_database::RetentionRule;
 
-use crate::AppState;
+use crate::{AppState, Config};
+
+pub(crate) fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
+    // TODO(#355): register retention for lapsed `preview_grant` rows.
+    Vec::new()
+}
 
 pub(crate) fn routes() -> Router<AppState> {
     // TODO(#355): serve the preview route.

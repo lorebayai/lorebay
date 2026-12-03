@@ -2203,6 +2203,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "futures-util",
+ "lorebay-database",
  "lorebay-jobs",
  "lorebay-types",
  "sea-orm-migration",
