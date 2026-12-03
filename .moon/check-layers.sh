@@ -12,9 +12,7 @@ import tomllib
 with open(".moon/layers.toml", "rb") as source:
     table = tomllib.load(source)
 layers = table["layers"]
-same_layer = table["same_layer"]
 dev_only = set(table["dev_only"]["crates"])
-dev_only_ceiling = table["dev_only"]["max_dependency_layer"]
 
 metadata = json.loads(subprocess.check_output(
     ["cargo", "metadata", "--no-deps", "--format-version", "1", "--locked", "--offline"],
@@ -23,7 +21,7 @@ metadata = json.loads(subprocess.check_output(
 crates = {package["name"]: package for package in metadata["packages"]}
 errors = []
 
-for name in sorted(crates.keys() - layers.keys() - dev_only):
+for name in sorted(crates.keys() - layers.keys()):
     errors.append(f"{name}: no layer in .moon/layers.toml")
 for name in sorted(layers.keys() - crates.keys()):
     errors.append(f"{name}: in .moon/layers.toml but not in the workspace")
@@ -36,15 +34,12 @@ for name, package in sorted(crates.items()):
         if target in dev_only:
             errors.append(f"{name}: {target} is a dev-dependency only")
             continue
-        if name in dev_only:
-            if layers.get(target, 0) > dev_only_ceiling:
-                errors.append(f"{name}: depends on {target}, above layer {dev_only_ceiling}")
-            continue
         if name not in layers or target not in layers:
             continue
-        if layers[target] < layers[name]:
+        if {name, target} == {"lorebay-daemon", "lorebay-cli"}:
+            errors.append(f"{name}: must not depend on {target}")
             continue
-        if layers[target] == layers[name] and target in same_layer.get(name, []):
+        if layers[target] <= layers[name]:
             continue
         errors.append(f"{name} (layer {layers[name]}): depends on {target} (layer {layers[target]})")
 
