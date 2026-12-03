@@ -20,7 +20,7 @@ use server::ServerTask;
 
 pub use database::{Directory, sqlite_database, wait_for_postgres_locks};
 pub use fixtures::write_users;
-pub use oauth::*;
+pub use sign_in::*;
 
 pub const TEST_TIMEOUT: Duration = Duration::from_secs(15);
 pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
@@ -500,8 +500,8 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 mod database;
 mod fixtures;
-mod oauth;
 mod server;
+mod sign_in;
 mod worker_events;
 
 async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Config {
