@@ -1,3 +1,4 @@
+use std::iter::once;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -6,7 +7,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule, WriteError};
 use sea_orm::sea_query::{
-    Alias, Condition, Expr, ExprTrait, Func, LockBehavior, LockType, Order, Query,
+    Alias, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order, Query,
+    SelectStatement,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, QueryResult};
 
@@ -59,7 +61,6 @@ impl Job for RetentionJob {
 }
 
 async fn sweep(context: &JobContext, rules: &[RetentionRule]) -> Result<()> {
-    let backend = context.database().backend();
     for rule in rules {
         if context.is_stopping() {
             break;
@@ -67,23 +68,48 @@ async fn sweep(context: &JobContext, rules: &[RetentionRule]) -> Result<()> {
         let cutoff = Utc::now()
             .checked_sub_signed(TimeDelta::from_std(rule.window)?)
             .context("retention cutoff is outside the timestamp range")?;
-        for child in rule.children {
-            let (table, filter) = child_target(backend, rule, child, cutoff);
-            delete_batches(context, &table, &filter).await?;
+        validate_targets(context, rule, cutoff).await?;
+        for target in targets(rule) {
+            delete_batches(context, rule, target, cutoff).await?;
         }
-        let parent_table = Alias::new(rule.table);
-        let expired = column(&parent_table, rule.age_column).lt(cutoff);
-        delete_batches(context, &parent_table, &expired).await?;
     }
     Ok(())
 }
 
-fn child_target(
+fn targets(rule: &RetentionRule) -> impl Iterator<Item = Option<&RetentionChild>> {
+    rule.children.iter().map(Some).chain(once(None))
+}
+
+async fn validate_targets(
+    context: &JobContext,
+    rule: &RetentionRule,
+    cutoff: DateTime<Utc>,
+) -> Result<()> {
+    let database = context.database();
+    let backend = database.backend();
+    for target in targets(rule) {
+        if context.is_stopping() {
+            break;
+        }
+        let validation = database.write(async |transaction| {
+            let (_, mut claim, _) =
+                prepare_claim(transaction, backend, rule, target, cutoff).await?;
+            // Preparing a zero-row claim checks all referenced columns without claiming any rows.
+            transaction.query_all(claim.limit(0)).await?;
+            Ok::<(), DbErr>(())
+        });
+        context.step(validation).await.map_err(batch_error)?;
+    }
+    Ok(())
+}
+
+async fn child_candidates(
+    transaction: &DatabaseTransaction,
     backend: Backend,
     rule: &RetentionRule,
     child: &RetentionChild,
     cutoff: DateTime<Utc>,
-) -> (Alias, Expr) {
+) -> Result<SelectStatement, DbErr> {
     let table = Alias::new(child.table);
     let foreign_key = column(&table, child.foreign_key);
     let parent = Alias::new(if child.table.eq_ignore_ascii_case("retention_parent") {
@@ -96,30 +122,44 @@ fn child_target(
     expired_parents
         .and_where(column(&parent, rule.age_column).lt(cutoff))
         .from_as(Alias::new(rule.table), parent);
-    let filter = match backend {
-        Backend::Postgres => foreign_key.in_subquery(expired_parents.expr(parent_key).take()),
-        Backend::Sqlite => {
-            // SQLite foreign keys compare using the parent key's collation and affinity.
-            let value_without_affinity = Func::coalesce([foreign_key.clone(), foreign_key]);
-            expired_parents
-                .expr(Expr::val(1))
-                .and_where(parent_key.eq(value_without_affinity));
-            Expr::exists(expired_parents)
-        }
+    let filter = if backend == Backend::Postgres {
+        foreign_key.in_subquery(expired_parents.expr(parent_key).take())
+    } else if sqlite_matching_affinity(transaction, rule, child).await? {
+        // Matching affinities allow the child index and still use the parent's collation.
+        return Ok(expired_parents
+            .join(JoinType::InnerJoin, table, parent_key.eq(foreign_key))
+            .distinct()
+            .take());
+    } else {
+        // SQLite foreign keys compare using the parent key's collation and affinity.
+        let value_without_affinity = Func::coalesce([foreign_key.clone(), foreign_key]);
+        expired_parents
+            .expr(Expr::val(1))
+            .and_where(parent_key.eq(value_without_affinity));
+        Expr::exists(expired_parents)
     };
-    (table, filter)
+    Ok(Query::select().from(table).and_where(filter).take())
 }
 
-async fn delete_batches(context: &JobContext, table: &Alias, filter: &Expr) -> Result<()> {
+async fn delete_batches(
+    context: &JobContext,
+    rule: &RetentionRule,
+    child: Option<&RetentionChild>,
+    cutoff: DateTime<Utc>,
+) -> Result<()> {
     let database = context.database();
     let backend = database.backend();
     while !context.is_stopping() {
-        let batch = database
-            .write(async |transaction| delete_batch(transaction, backend, table, filter).await);
-        let deleted = context.step(batch).await.map_err(|error| match error {
-            WriteError::Operation(error) => Error::from(error),
-            other => other.into(),
-        })?;
+        let batch = database.write(async |transaction| {
+            let (table, claim, handle) =
+                prepare_claim(transaction, backend, rule, child, cutoff).await?;
+            let delete = Query::delete()
+                .from_table(table)
+                .and_where(handle.in_subquery(claim))
+                .to_owned();
+            Ok(transaction.execute(&delete).await?.rows_affected())
+        });
+        let deleted = context.step(batch).await.map_err(batch_error)?;
         if deleted < RETENTION_BATCH {
             break;
         }
@@ -127,23 +167,35 @@ async fn delete_batches(context: &JobContext, table: &Alias, filter: &Expr) -> R
     Ok(())
 }
 
-async fn delete_batch(
+fn batch_error(error: WriteError<DbErr>) -> Error {
+    match error {
+        WriteError::Operation(error) => Error::from(error),
+        other => other.into(),
+    }
+}
+
+async fn prepare_claim(
     transaction: &DatabaseTransaction,
     backend: Backend,
-    table: &Alias,
-    filter: &Expr,
-) -> Result<u64, DbErr> {
+    rule: &RetentionRule,
+    child: Option<&RetentionChild>,
+    cutoff: DateTime<Utc>,
+) -> Result<(Alias, SelectStatement, Expr), DbErr> {
+    let table = Alias::new(child.map_or(rule.table, |child| child.table));
+    let mut claim = if let Some(child) = child {
+        child_candidates(transaction, backend, rule, child, cutoff).await?
+    } else {
+        Query::select()
+            .from(table.clone())
+            .and_where(column(&table, rule.age_column).lt(cutoff))
+            .take()
+    };
     let identity = match backend {
         // Tuple locations can repeat across physical partitions of one table.
-        Backend::Postgres => vec![column(table, "tableoid"), column(table, "ctid")],
-        Backend::Sqlite => sqlite_identity(transaction, table, filter).await?,
+        Backend::Postgres => vec![column(&table, "tableoid"), column(&table, "ctid")],
+        Backend::Sqlite => sqlite_identity(transaction, &table, &claim).await?,
     };
-    let mut claim = Query::select();
-    claim
-        .exprs(identity.iter().cloned())
-        .from(table.clone())
-        .and_where(filter.clone())
-        .limit(RETENTION_BATCH);
+    claim.exprs(identity.iter().cloned()).limit(RETENTION_BATCH);
     if backend == Backend::Postgres {
         claim.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
     }
@@ -151,11 +203,7 @@ async fn delete_batch(
         [handle] => handle.clone(),
         _ => Expr::tuple(identity),
     };
-    let delete = Query::delete()
-        .from_table(table.clone())
-        .and_where(handle.in_subquery(claim))
-        .to_owned();
-    Ok(transaction.execute(&delete).await?.rows_affected())
+    Ok((table, claim, handle))
 }
 
 fn column(table: &Alias, name: &str) -> Expr {
@@ -166,7 +214,7 @@ fn column(table: &Alias, name: &str) -> Expr {
 async fn sqlite_identity(
     transaction: &DatabaseTransaction,
     table: &Alias,
-    filter: &Expr,
+    candidates: &SelectStatement,
 ) -> Result<Vec<Expr>, DbErr> {
     let target = sqlite_target(transaction, table).await?;
     let schema: String = target.try_get("", "schema")?;
@@ -176,17 +224,7 @@ async fn sqlite_identity(
         return Err(missing_identity(table));
     }
 
-    let query = Query::select()
-        .columns([Alias::new("name"), Alias::new("notnull"), Alias::new("pk")])
-        .from_function(
-            Func::cust(Alias::new("pragma_table_xinfo"))
-                .arg(table.0.as_str())
-                .arg(schema),
-            Alias::new("columns"),
-        )
-        .order_by(Alias::new("pk"), Order::Asc)
-        .to_owned();
-    let rows = transaction.query_all(&query).await?;
+    let rows = sqlite_columns(transaction, table, schema).await?;
     let names = rows
         .iter()
         .map(|row| row.try_get::<String>("", "name"))
@@ -201,7 +239,86 @@ async fn sqlite_identity(
     {
         return Ok(vec![column(table, alias)]);
     }
-    sqlite_primary_key(transaction, table, filter, rows.iter().zip(names)).await
+    sqlite_primary_key(transaction, table, candidates, rows.iter().zip(names)).await
+}
+
+async fn sqlite_columns(
+    transaction: &DatabaseTransaction,
+    table: &Alias,
+    schema: String,
+) -> Result<Vec<QueryResult>, DbErr> {
+    let query = Query::select()
+        .columns(["name", "type", "notnull", "pk"].map(Alias::new))
+        .from_function(
+            Func::cust(Alias::new("pragma_table_xinfo"))
+                .arg(table.0.as_str())
+                .arg(schema),
+            Alias::new("columns"),
+        )
+        .order_by(Alias::new("pk"), Order::Asc)
+        .to_owned();
+    transaction.query_all(&query).await
+}
+
+async fn sqlite_affinity(
+    transaction: &DatabaseTransaction,
+    table: &str,
+    key: &str,
+) -> Result<Option<SqliteAffinity>, DbErr> {
+    let table = Alias::new(table);
+    let target = sqlite_target(transaction, &table).await?;
+    let kind: String = target.try_get("", "type")?;
+    if !matches!(kind.as_str(), "table" | "shadow") {
+        return Ok(None);
+    }
+    let strict = target.try_get::<i64>("", "strict")? != 0;
+    let columns = sqlite_columns(transaction, &table, target.try_get("", "schema")?).await?;
+    for column in columns {
+        if column
+            .try_get::<String>("", "name")?
+            .eq_ignore_ascii_case(key)
+        {
+            let declared: String = column.try_get("", "type")?;
+            return Ok(Some(declared_affinity(&declared, strict)));
+        }
+    }
+    // Implicit rowid aliases are queryable even though table_xinfo omits them.
+    Ok(None)
+}
+
+async fn sqlite_matching_affinity(
+    transaction: &DatabaseTransaction,
+    rule: &RetentionRule,
+    child: &RetentionChild,
+) -> Result<bool, DbErr> {
+    let parent = sqlite_affinity(transaction, rule.table, child.parent_key).await?;
+    let child = sqlite_affinity(transaction, child.table, child.foreign_key).await?;
+    Ok(parent.is_some() && parent == child)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SqliteAffinity {
+    Blob,
+    Integer,
+    Numeric,
+    Real,
+    Text,
+}
+
+fn declared_affinity(declared: &str, strict: bool) -> SqliteAffinity {
+    let declared = declared.to_ascii_uppercase();
+    match declared.as_str() {
+        "ANY" if strict => SqliteAffinity::Blob,
+        name if name.contains("INT") => SqliteAffinity::Integer,
+        name if name.contains("CHAR") || name.contains("CLOB") || name.contains("TEXT") => {
+            SqliteAffinity::Text
+        }
+        name if name.is_empty() || name.contains("BLOB") => SqliteAffinity::Blob,
+        name if name.contains("REAL") || name.contains("FLOA") || name.contains("DOUB") => {
+            SqliteAffinity::Real
+        }
+        _ => SqliteAffinity::Numeric,
+    }
 }
 
 async fn sqlite_target(
@@ -218,6 +335,7 @@ async fn sqlite_target(
             schema.clone(),
             column(&tables, "type"),
             column(&tables, "wr"),
+            column(&tables, "strict"),
         ])
         .from_function(
             Func::cust(Alias::new("pragma_table_list")).arg(table.0.as_str()),
@@ -240,7 +358,7 @@ async fn sqlite_target(
 async fn sqlite_primary_key(
     transaction: &DatabaseTransaction,
     table: &Alias,
-    filter: &Expr,
+    candidates: &SelectStatement,
     columns: impl IntoIterator<Item = (&QueryResult, String)>,
 ) -> Result<Vec<Expr>, DbErr> {
     let mut keys = Vec::new();
@@ -258,10 +376,9 @@ async fn sqlite_primary_key(
         return Err(missing_identity(table));
     }
     if !missing.is_empty() {
-        let query = Query::select()
+        let query = candidates
+            .clone()
             .expr(Expr::val(1))
-            .from(table.clone())
-            .and_where(filter.clone())
             .cond_where(missing)
             .limit(1)
             .to_owned();
