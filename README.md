@@ -40,13 +40,14 @@ Install the skill and connect each person's agent as
 To change Lorebay, set up the tools as
 [CONTRIBUTING.md](CONTRIBUTING.md#set-up-the-tools) describes.
 
-Every pull request must pass these jobs, each running `moon ci` on the tasks shown:
+Every pull request must pass these jobs:
 
 - `format` `:format`; `typecheck` `:typecheck`; `build` `:build`, plus the action lockfile check; `unit` `:test`.
 - `lint` `:lint :card :check :entities-check :plugin`: linters and repo checks.
 - `integration` `:integration` and `integration-postgres` `:integration-postgres`: the scenario suites on SQLite and on Postgres 18.
+- `deny`: `moon run services/daemon:deny apps/cli:deny` with `CI` empty; checks dependency advisories, bans, licenses and sources for both executables.
 
-Run a job locally as CI does with `moon ci <tasks> --downstream none`, such as `moon ci :test --downstream none`.
+Run the `moon ci` jobs locally as CI does with `moon ci <tasks> --downstream none`, such as `moon ci :test --downstream none`.
 
 ## Repository layout
 

@@ -25,6 +25,7 @@ jobs:
         run: rustup toolchain install --no-self-update
       - name: Check Dependencies
         env:
+          # moon refuses runInCI: false tasks while CI is set.
           CI: ""
         run: moon run services/daemon:deny apps/cli:deny
 
