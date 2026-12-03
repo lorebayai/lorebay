@@ -32,6 +32,7 @@ pub struct Page<T> {
     /// The items in list order.
     pub items: Vec<T>,
     /// The cursor to send for the next page, or null at the end of the list.
+    #[schema(required = true)]
     pub next_cursor: Option<String>,
 }
 

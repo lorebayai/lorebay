@@ -3,7 +3,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::str;
 use std::sync::Arc;
-use std::task::{Context, Poll, ready};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
@@ -264,7 +264,11 @@ fn check_body_headers(request: &Request, limits: &RouteLimits) -> Result<(), Pro
             .unwrap_or_default()
             .trim()
             .to_ascii_lowercase();
-        if !limits.media_types.contains(&essence.as_str()) {
+        if !limits
+            .media_types
+            .iter()
+            .any(|configured| configured.eq_ignore_ascii_case(&essence))
+        {
             return Err(unsupported_media_type(&essence));
         }
     }
@@ -377,13 +381,17 @@ impl HttpBody for LimitedBody {
         if this.progress.ended {
             return Poll::Ready(None);
         }
-        if this.progress.whole_elapsed(Instant::now())
-            || this.idle_timer.as_mut().poll(context).is_ready()
-        {
+        if this.progress.whole_elapsed(Instant::now()) {
             return this.progress.fail(BodyRefusal::TimedOut);
         }
 
-        let frame = ready!(Pin::new(&mut *this.inner).poll_frame(context));
+        let frame = match Pin::new(&mut *this.inner).poll_frame(context) {
+            Poll::Ready(frame) => frame,
+            Poll::Pending if this.idle_timer.as_mut().poll(context).is_ready() => {
+                return this.progress.fail(BodyRefusal::TimedOut);
+            }
+            Poll::Pending => return Poll::Pending,
+        };
         let Some(Ok(frame)) = frame else {
             this.progress.finish(None);
             return Poll::Ready(frame);

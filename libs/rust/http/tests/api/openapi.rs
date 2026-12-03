@@ -1,6 +1,10 @@
+use std::collections::HashSet;
+
 use http::StatusCode;
 use http::header::CONTENT_TYPE;
-use serde_json::{Value, json};
+use percent_encoding::percent_decode_str;
+use serde_json::{Map, Value, json};
+use utoipa::openapi::OpenApi;
 
 use crate::helpers::{call, example_openapi_router, openapi_router, request};
 
@@ -46,6 +50,14 @@ async fn public_document_lists_public_routes_alone() {
     assert_eq!(limit["required"], false);
     assert_eq!(limit["schema"]["minimum"].as_f64(), Some(1.0));
     assert_eq!(limit["schema"]["maximum"].as_f64(), Some(100.0));
+    for document in [&full, &public] {
+        let schema = &document["components"]["schemas"]["Page_Item"];
+        assert_eq!(schema["required"], json!(["items", "next_cursor"]));
+        assert_eq!(
+            schema["properties"]["next_cursor"]["type"],
+            json!(["string", "null"])
+        );
+    }
 }
 
 #[tokio::test]
@@ -112,6 +124,167 @@ async fn public_document_filters_reusable_path_items() {
         public_items["SessionItems"] == json!({"description": "Item operations"}),
         "a filtered path item still supplies metadata to its callers"
     );
+}
+
+#[tokio::test]
+async fn public_document_preserves_operations_and_metadata_across_local_path_references() {
+    let document = local_reference_document();
+    let original = serde_json::to_value(&document).expect("the fixture renders a full document");
+    let router = openapi_router(document);
+    let (full_status, full_headers, full) = call(router.clone(), request("/openapi.json")).await;
+    let (public_status, public_headers, public) = call(router, request("/v1/openapi.json")).await;
+
+    assert_eq!(full_status, StatusCode::OK);
+    assert_eq!(public_status, StatusCode::OK);
+    assert_eq!(full_headers[CONTENT_TYPE], "application/json");
+    assert_eq!(public_headers[CONTENT_TYPE], "application/json");
+    assert_eq!(full, original);
+    assert_eq!(public["x-example"], full["x-example"]);
+
+    let paths = public["paths"]
+        .as_object()
+        .expect("public paths are visible");
+    assert_eq!(
+        paths.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "/v1/items",
+            "/v1/items/alias",
+            "/v1/mixed",
+            "/v1/mixed-webhook",
+            "/v1/notice"
+        ],
+    );
+    assert_eq!(
+        paths["/v1/items/alias"]["$ref"],
+        full["paths"]["/v1/items/alias"]["$ref"]
+    );
+    assert_eq!(
+        resolved_path(&public, &paths["/v1/items/alias"]),
+        resolved_path(&full, &full["paths"]["/v1/items"])
+    );
+    assert_mixed_references(&full, &public);
+}
+
+fn assert_mixed_references(full: &Value, public: &Value) {
+    let paths = &public["paths"];
+    let mixed = resolved_path(public, &paths["/v1/mixed"]);
+    assert_eq!(mixed["post"], full["paths"]["/v1/mixed"]["post"]);
+    assert_eq!(mixed["summary"], "Items");
+    assert_eq!(mixed["description"], "Item operations");
+    assert_eq!(
+        mixed["parameters"],
+        full["paths"]["/v1/session/~items"]["parameters"]
+    );
+    assert_eq!(
+        mixed["servers"],
+        json!([{"url": "https://lorebay.example.com"}])
+    );
+    assert!(
+        !mixed.contains_key("get"),
+        "internal operations stay out of public paths"
+    );
+
+    let webhook = resolved_path(public, &paths["/v1/mixed-webhook"]);
+    assert_eq!(webhook["get"], full["paths"]["/v1/mixed-webhook"]["get"]);
+    assert_eq!(webhook["description"], "Notice operations");
+    assert!(
+        !webhook.contains_key("post"),
+        "an internal webhook operation stays private"
+    );
+
+    let notice = resolved_path(public, &paths["/v1/notice"]);
+    assert_eq!(notice["description"], "Callback operations");
+    let callback = resolved_path(full, &full["paths"]["/v1/notice"]);
+    assert_eq!(notice["post"], callback["post"]);
+    assert!(
+        !notice.contains_key("delete"),
+        "an internal callback operation stays private"
+    );
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "an invalid fixture cannot exercise local references"
+)]
+fn local_reference_document() -> OpenApi {
+    let public_get = json!({"responses": {"200": {"description": "Listed items"}}});
+    let public_post = json!({"responses": {"204": {"description": "Updated items"}}});
+    let internal =
+        json!({"x-internal": true, "responses": {"204": {"description": "Updated session"}}});
+    serde_json::from_value(json!({
+        "openapi": "3.1.0",
+        "info": {"title": "Items", "version": "1"},
+        "x-example": {"post": {"x-internal": true}},
+        "paths": {
+            "/v1/items": {"get": public_get},
+            "/v1/items/alias": {"$ref": "#/paths/~1v1~1items"},
+            "/v1/session/~items": {
+                "get": internal,
+                "description": "Item operations",
+                "parameters": [{"name": "item", "in": "query", "required": false, "schema": {"type": "string"}}],
+                "servers": [{"url": "https://lorebay.example.com"}]
+            },
+            "/v1/session/direct": {"$ref": "#%2Fpaths%2F~1v1~1session~1~0items"},
+            "/v1/session/chained": {"$ref": "#/components/pathItems/Session"},
+            "/v1/session/cycle": {"$ref": "#/components/pathItems/Cycle"},
+            "/v1/session/webhook": {"$ref": "#/webhooks/Notice"},
+            "/v1/mixed": {"$ref": "#/components/pathItems/Session", "post": public_post},
+            "/v1/mixed-webhook": {"$ref": "#/webhooks/Notice", "get": public_get},
+            "/v1/session/callback-owner": {
+                "post": {
+                    "x-internal": true,
+                    "responses": {"204": {"description": "Registered notice"}},
+                    "callbacks": {"notice": {"{$request.body#/url}": {
+                        "description": "Callback operations",
+                        "post": public_post,
+                        "delete": internal
+                    }}}
+                }
+            },
+            "/v1/notice": {"$ref": "#/paths/~1v1~1session~1callback-owner/post/callbacks/notice/%7B%24request.body%23~1url%7D"}
+        },
+        "components": {"pathItems": {
+            "Cycle": {"$ref": "#/components/pathItems/CycleAlias", "get": internal},
+            "CycleAlias": {"$ref": "#/components/pathItems/Cycle"},
+            "Session": {"$ref": "#/paths/~1v1~1session~1direct", "summary": "Items"}
+        }},
+        "webhooks": {"Notice": {"description": "Notice operations", "post": internal}}
+    }))
+    .expect("the fixture uses valid local Path Item references")
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "public references must resolve for document readers"
+)]
+fn resolved_path<'a>(document: &'a Value, mut path: &'a Value) -> Map<String, Value> {
+    let mut resolved = Map::new();
+    let mut visited = HashSet::new();
+    loop {
+        let item = path
+            .as_object()
+            .expect("a path reference resolves to a Path Item");
+        for (key, value) in item.iter().filter(|(key, _)| *key != "$ref") {
+            resolved.entry(key).or_insert_with(|| value.clone());
+        }
+        let Some(reference) = item.get("$ref").and_then(Value::as_str) else {
+            return resolved;
+        };
+        assert!(
+            visited.insert(reference),
+            "the fixture references are acyclic"
+        );
+        let pointer = percent_decode_str(
+            reference
+                .strip_prefix('#')
+                .expect("the fixture references are local"),
+        )
+        .decode_utf8()
+        .expect("the fixture references use UTF-8");
+        path = document
+            .pointer(&pointer)
+            .expect("a public path reference stays resolvable");
+    }
 }
 
 fn assert_list_responses(get: &Value) {

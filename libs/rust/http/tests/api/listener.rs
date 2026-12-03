@@ -63,6 +63,18 @@ async fn forwarding_headers_never_reach_handler() {
         json!({"headers": ["authorization"], "client_ip": "198.51.100.7"})
     );
 
+    let nominated = HttpRequest::get(HEADERS_PATH)
+        .header("connection", "Authorization, X-Forwarded-For")
+        .header("authorization", "Bearer caller")
+        .header("x-forwarded-for", "198.51.100.7")
+        .header("x-visible", "example");
+    let (status, _, body) = call(router.clone(), from_peer(nominated, "10.0.0.2:40000")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"headers": ["x-visible"], "client_ip": "198.51.100.7"})
+    );
+
     let preflight = HttpRequest::options(HEADERS_PATH)
         .header("origin", "https://lorebay.example.com")
         .header("access-control-request-method", "POST");
@@ -305,6 +317,35 @@ async fn stalled_body_answers_request_timeout() {
 }
 
 #[tokio::test]
+async fn ready_body_reaches_handler_when_consumption_starts_after_idle_limit() {
+    let router = render_limits(
+        Router::new().route(
+            "/v1/upload",
+            post(|request: Request| async move {
+                sleep(ROUTE_BUDGET).await;
+                let mut stream = request.into_body().into_data_stream();
+                let mut length = 0;
+                while let Some(bytes) = stream.next().await {
+                    length += bytes.map_err(|_| StatusCode::BAD_REQUEST)?.len();
+                    sleep(ROUTE_BUDGET).await;
+                }
+                Ok::<_, StatusCode>(Json(length))
+            }),
+        ),
+        RouteLimits::builder()
+            .body_idle(Duration::from_millis(25))
+            .body_whole(None)
+            .build(),
+    );
+    let stream = stream::iter([chunk("{"), chunk("}")]);
+    let request = post_body("/v1/upload", Body::from_stream(stream));
+    let (status, headers, body) = call(router, request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[CONTENT_TYPE], "application/json");
+    assert_eq!(body, 2);
+}
+
+#[tokio::test]
 async fn continuously_arriving_body_answers_request_timeout_after_whole_deadline() {
     let stream = stream::unfold(0, |sent| async move {
         if sent == 20 {
@@ -433,7 +474,7 @@ fn upload_router(consumed: Arc<Notify>) -> Router {
         RouteLimits::builder()
             .body_whole(None)
             .timeout(ROUTE_BUDGET)
-            .media_types(vec!["application/octet-stream"])
+            .media_types(vec!["ApplicatioN/octeT-StreaM"])
             .build(),
     )
 }
