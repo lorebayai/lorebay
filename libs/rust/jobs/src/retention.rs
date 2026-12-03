@@ -1,16 +1,16 @@
 use std::iter::once;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Error, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_database::{Backend, RetentionChild, RetentionRule, WriteError};
+use lorebay_database::{Backend, RetentionChild, RetentionRule, WRITE_BOUND, WriteError};
 use sea_orm::sea_query::{
     Alias, Asterisk, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order,
     Query, SelectStatement,
 };
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, QueryResult};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, QueryResult, SqlErr};
 use tracing::error;
 
 use crate::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
@@ -22,7 +22,7 @@ pub const RETENTION_INTERVAL: Duration = Duration::from_secs(3_600);
 /// Maximum number of rows claimed in one retention transaction.
 pub const RETENTION_BATCH: u64 = 1_000;
 
-/// Deletes rows past each rule's window, children first, in batches of `RETENTION_BATCH` claimed rows.
+/// Deletes rows past each rule's window, children first, in batches of at most `RETENTION_BATCH` claimed rows.
 #[derive(Clone, Debug)]
 pub struct RetentionJob {
     rules: Vec<RetentionRule>,
@@ -62,6 +62,8 @@ impl Job for RetentionJob {
 }
 
 const SQLITE_ROWID_ALIASES: [&str; 3] = ["rowid", "_rowid_", "oid"];
+/// A shrunken SQLite batch doubles once its work takes less than `WRITE_BOUND` divided by this.
+const BATCH_GROWTH_DIVISOR: u32 = 4;
 
 async fn sweep(context: &JobContext, rules: &[RetentionRule]) -> Result<()> {
     let mut first_error = None;
@@ -103,8 +105,29 @@ struct ChildTarget<'a> {
 #[derive(Clone, Copy)]
 enum Target<'a> {
     Child(ChildTarget<'a>),
-    Parent,
-    ParentWithExpiredKeys,
+    Parent(Guards),
+    ParentWithExpiredKeys(Guards),
+}
+
+/// Which links a parent claim checks for remaining children itself.
+#[derive(Clone, Copy)]
+enum Guards {
+    All,
+    /// Skips links whose restricting SQLite foreign key already refuses to delete a referenced parent.
+    Unenforced,
+}
+
+impl Target<'_> {
+    /// The claim to retry when SQLite rejected this one's delete for a foreign key.
+    fn guarding_all_links(self) -> Option<Self> {
+        match self {
+            Self::Parent(Guards::Unenforced) => Some(Self::Parent(Guards::All)),
+            Self::ParentWithExpiredKeys(Guards::Unenforced) => {
+                Some(Self::ParentWithExpiredKeys(Guards::All))
+            }
+            _ => None,
+        }
+    }
 }
 
 fn targets(rule: &RetentionRule) -> impl Iterator<Item = Target<'_>> {
@@ -116,7 +139,7 @@ fn targets(rule: &RetentionRule) -> impl Iterator<Item = Target<'_>> {
                 source: KeySource::ExpiredParents,
             })
         })
-        .chain(once(Target::Parent))
+        .chain(once(Target::Parent(Guards::Unenforced)))
 }
 
 async fn validate_targets<'a>(
@@ -262,28 +285,61 @@ async fn delete_batches(
 ) -> Result<()> {
     let database = context.database();
     let backend = database.backend();
+    let mut limit = RETENTION_BATCH;
     while !context.is_stopping() {
         let mut retry = None;
+        let mut work = WRITE_BOUND;
         let batch = database.write(async |transaction| {
+            let started = Instant::now();
             let claim = prepare_claim(transaction, backend, rule, target, cutoff).await?;
+            let mut rows = claim.rows;
+            rows.limit(limit);
             let delete = Query::delete()
                 .from_table(claim.table)
-                .and_where(claim.handle.in_subquery(claim.rows))
+                .and_where(claim.handle.in_subquery(rows))
                 .to_owned();
             // Only a timed-out DELETE can choose another plan for its rolled-back claim.
             retry = claim.on_timeout;
             let deleted = transaction.execute(&delete).await?.rows_affected();
             retry = None;
+            work = started.elapsed();
             Ok(deleted)
         });
         match (context.step(batch).await, retry) {
-            (Ok(deleted), _) if deleted < RETENTION_BATCH => break,
+            (Ok(deleted), _) if deleted < limit => break,
+            (Ok(_), _) if work < WRITE_BOUND / BATCH_GROWTH_DIVISOR => {
+                limit = Ord::min(limit.saturating_mul(2), RETENTION_BATCH);
+            }
             (Ok(_), _) => {}
             (Err(WriteError::Timeout), Some(alternate)) => target = alternate,
-            (Err(error), _) => return Err(batch_error(error)),
+            // A SQLite batch whose cost grows with its rows still moves forward once it is small enough.
+            (Err(WriteError::Timeout), None) if backend == Backend::Sqlite && limit > 1 => {
+                limit /= 2;
+            }
+            (Err(error), _) => {
+                target =
+                    foreign_key_retry(backend, target, &error).ok_or_else(|| batch_error(error))?;
+            }
         }
     }
     Ok(())
+}
+
+fn foreign_key_retry<'a>(
+    backend: Backend,
+    target: Target<'a>,
+    error: &WriteError<DbErr>,
+) -> Option<Target<'a>> {
+    let (WriteError::Database(error) | WriteError::Operation(error)) = error else {
+        return None;
+    };
+    let rejected = matches!(
+        error.sql_err(),
+        Some(SqlErr::ForeignKeyConstraintViolation(_))
+    );
+    (backend == Backend::Sqlite && rejected)
+        .then(|| target.guarding_all_links())
+        .flatten()
 }
 
 fn batch_error(error: WriteError<DbErr>) -> Error {
@@ -307,22 +363,18 @@ async fn prepare_claim<'a>(
     target: Target<'a>,
     cutoff: DateTime<Utc>,
 ) -> Result<Claim<'a>, DbErr> {
-    let (table, mut claim, on_timeout) = match target {
+    let (table, mut claim, mut on_timeout) = match target {
         Target::Child(child) => {
             let (rows, retry) = child_candidates(transaction, backend, rule, child, cutoff).await?;
             (Alias::new(child.link.table), rows, retry)
         }
-        Target::Parent | Target::ParentWithExpiredKeys => {
+        Target::Parent(_) | Target::ParentWithExpiredKeys(_) => {
             let table = Alias::new(rule.table);
             let rows = Query::select()
                 .from(table.clone())
                 .and_where(column(&table, rule.age_column).lt(cutoff))
                 .take();
-            let retry = (backend == Backend::Sqlite
-                && matches!(target, Target::Parent)
-                && !rule.children.is_empty())
-            .then_some(Target::ParentWithExpiredKeys);
-            (table, rows, retry)
+            (table, rows, None)
         }
     };
     let identity = match backend {
@@ -330,15 +382,17 @@ async fn prepare_claim<'a>(
         Backend::Postgres => vec![column(&table, "tableoid"), column(&table, "ctid")],
         Backend::Sqlite => sqlite_identity(transaction, &table, &claim).await?,
     };
-    if !matches!(target, Target::Child(_)) {
-        let expired_only = matches!(target, Target::ParentWithExpiredKeys).then_some(cutoff);
-        for link in rule.children {
-            claim.and_where(
-                no_remaining_children(transaction, backend, rule, link, expired_only).await?,
-            );
-        }
+    let guards = parent_guards(transaction, backend, rule, target, cutoff).await?;
+    if let Target::Parent(links) = target
+        && backend == Backend::Sqlite
+        && !guards.is_empty()
+    {
+        on_timeout = Some(Target::ParentWithExpiredKeys(links));
     }
-    claim.exprs(identity.iter().cloned()).limit(RETENTION_BATCH);
+    for guard in guards {
+        claim.and_where(guard);
+    }
+    claim.exprs(identity.iter().cloned());
     if backend == Backend::Postgres {
         claim.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
     }
@@ -348,6 +402,109 @@ async fn prepare_claim<'a>(
         handle: row_handle(identity),
         on_timeout,
     })
+}
+
+async fn parent_guards(
+    transaction: &DatabaseTransaction,
+    backend: Backend,
+    rule: &RetentionRule,
+    target: Target<'_>,
+    cutoff: DateTime<Utc>,
+) -> Result<Vec<Expr>, DbErr> {
+    let (links, expired_only) = match target {
+        Target::Child(_) => return Ok(Vec::new()),
+        Target::Parent(links) => (links, None),
+        Target::ParentWithExpiredKeys(links) => (links, Some(cutoff)),
+    };
+    let mut guards = Vec::new();
+    for link in rule.children {
+        if matches!(links, Guards::Unenforced)
+            && backend == Backend::Sqlite
+            && sqlite_restricts_parent_deletes(transaction, rule, link).await?
+        {
+            continue;
+        }
+        guards.push(no_remaining_children(transaction, backend, rule, link, expired_only).await?);
+    }
+    Ok(guards)
+}
+
+/// Whether enforced SQLite foreign keys refuse, and never cascade, deleting a parent this link's children reference.
+async fn sqlite_restricts_parent_deletes(
+    transaction: &DatabaseTransaction,
+    rule: &RetentionRule,
+    child: &RetentionChild,
+) -> Result<bool, DbErr> {
+    if !sqlite_enforces_foreign_keys(transaction).await? {
+        return Ok(false);
+    }
+    let schema: String = sqlite_target(transaction, &Alias::new(child.table))
+        .await?
+        .try_get("", "schema")?;
+    let parent_schema: String = sqlite_target(transaction, &Alias::new(rule.table))
+        .await?
+        .try_get("", "schema")?;
+    // A foreign key names a parent table in its child's schema.
+    if schema != parent_schema {
+        return Ok(false);
+    }
+    let query = Query::select()
+        .columns(["id", "table", "from", "to", "on_delete"].map(Alias::new))
+        .from_function(
+            Func::cust(Alias::new("pragma_foreign_key_list"))
+                .arg(child.table)
+                .arg(schema),
+            Alias::new("keys"),
+        )
+        .take();
+    let keys = transaction.query_all(&query).await?;
+    let ids = keys
+        .iter()
+        .map(|key| key.try_get::<i64>("", "id"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut exact = false;
+    for (key, id) in keys.iter().zip(&ids) {
+        if !key
+            .try_get::<String>("", "table")?
+            .eq_ignore_ascii_case(rule.table)
+        {
+            continue;
+        }
+        let on_delete: String = key.try_get("", "on_delete")?;
+        // Other actions change or delete referencing children, so a parent delete can succeed past them.
+        if !matches!(on_delete.as_str(), "NO ACTION" | "RESTRICT") {
+            return Ok(false);
+        }
+        // A composite key can let a child share this column's value with a parent it does not reference.
+        let single_column = ids.iter().filter(|other| *other == id).count() == 1;
+        exact |= single_column && matches_link(key, child)?;
+    }
+    Ok(exact)
+}
+
+fn matches_link(key: &QueryResult, child: &RetentionChild) -> Result<bool, DbErr> {
+    // A key that names no parent column references the parent's primary key, which may differ.
+    let parent_key: Option<String> = key.try_get("", "to")?;
+    Ok(key
+        .try_get::<String>("", "from")?
+        .eq_ignore_ascii_case(child.foreign_key)
+        && parent_key.is_some_and(|name| name.eq_ignore_ascii_case(child.parent_key)))
+}
+
+async fn sqlite_enforces_foreign_keys(transaction: &DatabaseTransaction) -> Result<bool, DbErr> {
+    let setting = Query::select()
+        .column(Alias::new("foreign_keys"))
+        .from_function(
+            Func::cust(Alias::new("pragma_foreign_keys")),
+            Alias::new("setting"),
+        )
+        .take();
+    let enforced: i64 = transaction
+        .query_one(&setting)
+        .await?
+        .ok_or_else(|| DbErr::Custom("retention requires the foreign key setting".into()))?
+        .try_get_by_index(0)?;
+    Ok(enforced != 0)
 }
 
 async fn no_remaining_children(

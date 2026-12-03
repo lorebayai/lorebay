@@ -10,7 +10,7 @@ use lorebay_jobs::{
 };
 use sea_orm::sea_query::{
     Alias, Asterisk, ColumnDef, CommonTableExpression, Expr, ExprTrait, ForeignKey,
-    ForeignKeyAction, Func, Index, LockType, Query, Table, UnionType, WithClause,
+    ForeignKeyAction, Func, Index, LockType, Query, SelectStatement, Table, UnionType, WithClause,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
 use sea_orm_migration::SchemaManager;
@@ -37,16 +37,37 @@ const TWO_CHILDREN: &[RetentionChild] = &[
     },
 ];
 
+#[derive(Clone, Copy)]
+enum Link {
+    DeferredForeignKey,
+    ForeignKey,
+    Logical,
+}
+
 #[tokio::test]
+async fn retention_keeps_parent_until_declared_child_can_be_deleted() -> Result<()> {
+    keep_parent_until_child_can_be_deleted(Link::Logical).await
+}
+
+#[tokio::test]
+async fn retention_keeps_parent_until_foreign_key_child_can_be_deleted() -> Result<()> {
+    keep_parent_until_child_can_be_deleted(Link::ForeignKey).await
+}
+
+#[tokio::test]
+async fn retention_keeps_parent_until_deferred_foreign_key_child_can_be_deleted() -> Result<()> {
+    keep_parent_until_child_can_be_deleted(Link::DeferredForeignKey).await
+}
+
 #[expect(
     clippy::disallowed_methods,
     reason = "SeaQuery has no SQLite trigger builder"
 )]
-async fn retention_keeps_parent_until_declared_child_can_be_deleted() -> Result<()> {
+async fn keep_parent_until_child_can_be_deleted(link: Link) -> Result<()> {
     let fixture = test_database().await?;
     let admin = &fixture.admin;
     let reader = fixture.database.connection();
-    create_logical_link(admin).await?;
+    create_link(admin, link).await?;
     let expired = Utc::now() - TimeDelta::days(2);
     insert_parent(admin, "protected", expired).await?;
     insert_parent(admin, "unrelated", expired).await?;
@@ -101,6 +122,33 @@ async fn retention_keeps_parent_until_declared_child_can_be_deleted() -> Result<
         "the next sweep removes the released child"
     );
     Ok(())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no deferrable foreign key builder"
+)]
+async fn create_link(admin: &DatabaseConnection, link: Link) -> Result<(), DbErr> {
+    match link {
+        Link::DeferredForeignKey => {
+            create_parent(admin, false).await?;
+            admin
+                .execute_raw(Statement::from_string(
+                    admin.get_database_backend(),
+                    format!(
+                        "CREATE TABLE {CHILD} (id integer PRIMARY KEY, parent_id text
+                         REFERENCES {PARENT} (id) DEFERRABLE INITIALLY DEFERRED)"
+                    ),
+                ))
+                .await?;
+            Ok(())
+        }
+        Link::ForeignKey => {
+            create_parent(admin, false).await?;
+            create_child(admin, CHILD, false).await
+        }
+        Link::Logical => create_logical_link(admin).await,
+    }
 }
 
 #[tokio::test]
@@ -608,6 +656,81 @@ async fn seed_dense_foreign_keys(
     parent_count: i32,
     child_count: i32,
 ) -> Result<()> {
+    create_nocase_child(admin).await?;
+    let number = Expr::col(Alias::new("number"));
+    let now = Utc::now();
+    let parents = Query::select()
+        .expr(numbered_key(number.clone()))
+        .expr(Expr::case(number.clone().eq(parent_count), now).finally(now - TimeDelta::days(2)))
+        .from(Alias::new("sequence"))
+        .take();
+    let children = Query::select()
+        .expr(number.clone())
+        .expr(numbered_key(number.sub(1).modulo(parent_count).add(1)))
+        .from(Alias::new("sequence"))
+        .take();
+    insert_numbered(admin, PARENT, "ended_at", parent_count, parents).await?;
+    insert_numbered(admin, CHILD, "parent_id", child_count, children).await
+}
+
+#[tokio::test]
+async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    const CURRENT_CHILDREN: i32 = 20_000;
+    let expired_parents = i32::try_from(RETENTION_BATCH)?;
+    let fixture = test_database().await?;
+    let admin = &fixture.admin;
+    create_parent(admin, false).await?;
+    // SQLite scans every child for each deleted parent when the child key's collation differs.
+    create_nocase_child(admin).await?;
+    let number = Expr::col(Alias::new("number"));
+    let parents = Query::select()
+        .expr(numbered_key(number.clone()))
+        .expr(Expr::val(Utc::now() - TimeDelta::days(2)))
+        .from(Alias::new("sequence"))
+        .take();
+    let children = Query::select()
+        .expr(number)
+        .expr(Expr::val("current"))
+        .from(Alias::new("sequence"))
+        .take();
+    insert_numbered(admin, PARENT, "ended_at", expired_parents, parents).await?;
+    insert_parent(admin, "current", Utc::now()).await?;
+    insert_numbered(admin, CHILD, "parent_id", CURRENT_CHILDREN, children).await?;
+    prepare_sparse_indexes(admin).await?;
+
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        jobs(vec![rule(CHILDREN)]),
+    )
+    .await?;
+    let connection = fixture.database.connection();
+    let completion = timeout(Duration::from_secs(60), async {
+        while row_count(connection, PARENT).await? > 1 {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await;
+    runner.stop().await;
+
+    assert_eq!(
+        row_count(connection, PARENT).await?,
+        1,
+        "expiry continues in smaller batches when a full batch cannot finish in time"
+    );
+    assert!(
+        has_row(connection, PARENT, Expr::val("current")).await?
+            && row_count(connection, CHILD).await? == i64::from(CURRENT_CHILDREN),
+        "the current parent and its children survive"
+    );
+    completion??;
+    Ok(())
+}
+
+async fn create_nocase_child(admin: &DatabaseConnection) -> Result<(), DbErr> {
     SchemaManager::new(admin)
         .create_table(
             Table::create()
@@ -623,31 +746,28 @@ async fn seed_dense_foreign_keys(
                 )
                 .take(),
         )
-        .await?;
-    let number = Expr::col(Alias::new("number"));
-    let key = |n: Expr| Func::cust(Alias::new("printf")).args([Expr::val("k-%d"), n]);
-    let now = Utc::now();
-    let parents = Query::select()
-        .expr(key(number.clone()))
-        .expr(Expr::case(number.clone().eq(parent_count), now).finally(now - TimeDelta::days(2)))
-        .from(Alias::new("sequence"))
-        .take();
-    let children = Query::select()
-        .expr(number.clone())
-        .expr(key(number.sub(1).modulo(parent_count).add(1)))
-        .from(Alias::new("sequence"))
-        .take();
-    for (table, col, count, rows) in [
-        (PARENT, "ended_at", parent_count, parents),
-        (CHILD, "parent_id", child_count, children),
-    ] {
-        let mut insert = Query::insert();
-        insert
-            .into_table(Alias::new(table))
-            .columns([Alias::new("id"), Alias::new(col)]);
-        insert.select_from(rows)?.with_cte(row_numbers(count));
-        admin.execute(&insert).await?;
-    }
+        .await
+}
+
+fn numbered_key(number: Expr) -> Expr {
+    Func::cust(Alias::new("printf"))
+        .args([Expr::val("k-%d"), number])
+        .into()
+}
+
+async fn insert_numbered(
+    admin: &DatabaseConnection,
+    table: &str,
+    column: &str,
+    count: i32,
+    rows: SelectStatement,
+) -> Result<()> {
+    let mut insert = Query::insert();
+    insert
+        .into_table(Alias::new(table))
+        .columns([Alias::new("id"), Alias::new(column)]);
+    insert.select_from(rows)?.with_cte(row_numbers(count));
+    admin.execute(&insert).await?;
     Ok(())
 }
 
