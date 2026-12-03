@@ -151,7 +151,8 @@ async fn public_document_preserves_operations_and_metadata_across_local_path_ref
             "/v1/items/alias",
             "/v1/mixed",
             "/v1/mixed-webhook",
-            "/v1/notice"
+            "/v1/notice",
+            "/v1/shared-parameter"
         ],
     );
     assert_eq!(
@@ -163,6 +164,39 @@ async fn public_document_preserves_operations_and_metadata_across_local_path_ref
         resolved_path(&full, &full["paths"]["/v1/items"])
     );
     assert_mixed_references(&full, &public);
+    assert_shared_parameter(&full, &public);
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "document readers need the shared parameter definition"
+)]
+fn assert_shared_parameter(full: &Value, public: &Value) {
+    let parameters = &public["paths"]["/v1/shared-parameter"]["get"]["parameters"];
+    let reference = parameters[0]["$ref"]
+        .as_str()
+        .expect("the public operation uses the reusable parameter");
+    let target = &full["paths"]["/v1/session/shortcut"]["parameters"][0];
+    assert_eq!(target["name"], "limit");
+    assert_eq!(target["in"], "query");
+    assert_eq!(target["schema"]["type"], "integer");
+    assert_eq!(
+        reference_target(public, reference),
+        Some(target),
+        "the parameter keeps its full definition when the original path is removed"
+    );
+    assert!(
+        reference.ends_with("/parameters/0"),
+        "the relocation keeps the parameter's position on the Path Item"
+    );
+    assert_eq!(
+        parameters[1],
+        full["paths"]["/v1/shared-parameter"]["get"]["parameters"][1]
+    );
+    assert_eq!(
+        parameters[2],
+        full["paths"]["/v1/shared-parameter"]["get"]["parameters"][2]
+    );
 }
 
 fn assert_mixed_references(full: &Value, public: &Value) {
@@ -208,6 +242,12 @@ fn assert_mixed_references(full: &Value, public: &Value) {
 )]
 fn local_reference_document() -> OpenApi {
     let public_get = json!({"responses": {"200": {"description": "Listed items"}}});
+    let mut list = public_get.clone();
+    list["parameters"] = json!([
+        {"$ref": "#/paths/~1v1~1session~1shortcut/parameters/0"},
+        {"$ref": "#/paths/~1v1~1session~1shortcut/parameters/1"},
+        {"$ref": "parameters.json#/Limit"}
+    ]);
     let public_post = json!({"responses": {"204": {"description": "Updated items"}}});
     let internal =
         json!({"x-internal": true, "responses": {"204": {"description": "Updated session"}}});
@@ -228,6 +268,11 @@ fn local_reference_document() -> OpenApi {
             "/v1/session/chained": {"$ref": "#/components/pathItems/Session"},
             "/v1/session/cycle": {"$ref": "#/components/pathItems/Cycle"},
             "/v1/session/webhook": {"$ref": "#/webhooks/Notice"},
+            "/v1/session/shortcut": {
+                "$ref": "#/webhooks/Notice",
+                "parameters": [{"name": "limit", "in": "query", "required": false, "schema": {"type": "integer"}}]
+            },
+            "/v1/shared-parameter": {"get": list},
             "/v1/mixed": {"$ref": "#/components/pathItems/Session", "post": public_post},
             "/v1/mixed-webhook": {"$ref": "#/webhooks/Notice", "get": public_get},
             "/v1/session/callback-owner": {
@@ -274,17 +319,15 @@ fn resolved_path<'a>(document: &'a Value, mut path: &'a Value) -> Map<String, Va
             visited.insert(reference),
             "the fixture references are acyclic"
         );
-        let pointer = percent_decode_str(
-            reference
-                .strip_prefix('#')
-                .expect("the fixture references are local"),
-        )
-        .decode_utf8()
-        .expect("the fixture references use UTF-8");
-        path = document
-            .pointer(&pointer)
+        path = reference_target(document, reference)
             .expect("a public path reference stays resolvable");
     }
+}
+
+fn reference_target<'a>(document: &'a Value, reference: &str) -> Option<&'a Value> {
+    let fragment = reference.strip_prefix('#')?;
+    let pointer = percent_decode_str(fragment).decode_utf8().ok()?;
+    document.pointer(&pointer)
 }
 
 fn assert_list_responses(get: &Value) {

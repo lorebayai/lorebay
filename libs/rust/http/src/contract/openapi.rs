@@ -7,8 +7,8 @@ use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, get};
 use percent_encoding::percent_decode_str;
 use serde_json::Value;
-use utoipa::openapi::path::{Callback, Operation, PathItem};
-use utoipa::openapi::{OpenApi, RefOr};
+use utoipa::openapi::path::{Callback, Operation, Parameter, PathItem};
+use utoipa::openapi::{OpenApi, Ref, RefOr};
 
 /// Marks an operation for the Internal listener alone: `extensions(("x-internal" = json!(true)))`.
 pub const INTERNAL_EXTENSION: &str = "x-internal";
@@ -17,11 +17,19 @@ pub const INTERNAL_EXTENSION: &str = "x-internal";
 pub fn public_openapi(full: &OpenApi) -> OpenApi {
     let mut public = full.clone();
     let mut originals = BTreeMap::new();
+    let mut reserved = HashSet::new();
     visit_document_paths(&mut public, &mut |pointer, item| {
+        reserved.extend(item.ref_path.as_deref().and_then(referenced_component_name));
+        visit_path_parameter_references(item, |reference| {
+            reserved.extend(referenced_component_name(&reference.ref_location));
+        });
         let mut path = item.clone();
         let operations = filter_operations(&mut path);
         originals.insert(pointer.to_owned(), (path, operations));
     });
+    for reference in component_parameter_references(&mut public) {
+        reserved.extend(referenced_component_name(&reference.ref_location));
+    }
     public.paths.paths.retain(|_, path| {
         let inline = filter_operations(path);
         inline == Operations::Public
@@ -33,7 +41,7 @@ pub fn public_openapi(full: &OpenApi) -> OpenApi {
         filter_operations(path);
         retained.insert(pointer.to_owned());
     });
-    preserve_references(&mut public, &originals, &retained);
+    preserve_references(&mut public, &originals, &retained, reserved);
     public
 }
 
@@ -101,17 +109,20 @@ fn local_pointer(reference: &str) -> Option<Cow<'_, str>> {
     pointer.starts_with('/').then_some(pointer)
 }
 
-fn preserve_references(public: &mut OpenApi, originals: &PathItems, retained: &HashSet<String>) {
-    let reserved: HashSet<_> = originals
-        .values()
-        .filter_map(|(item, _)| {
-            let pointer = local_pointer(item.ref_path.as_deref()?)?;
-            let relative = pointer
-                .strip_prefix(COMPONENT_PATH_ITEMS)?
-                .strip_prefix('/')?;
-            relative.split('/').next().map(str::to_owned)
-        })
-        .collect();
+fn referenced_component_name(reference: &str) -> Option<String> {
+    let pointer = local_pointer(reference)?;
+    let relative = pointer
+        .strip_prefix(COMPONENT_PATH_ITEMS)?
+        .strip_prefix('/')?;
+    relative.split('/').next().map(str::to_owned)
+}
+
+fn preserve_references(
+    public: &mut OpenApi,
+    originals: &PathItems,
+    retained: &HashSet<String>,
+    reserved: HashSet<String>,
+) {
     let mut repairs = ReferenceRepairs {
         originals,
         retained,
@@ -120,6 +131,9 @@ fn preserve_references(public: &mut OpenApi, originals: &PathItems, retained: &H
         pending: Vec::new(),
         next_name: 0,
     };
+    for reference in component_parameter_references(public) {
+        repairs.rewrite_parameter(reference);
+    }
     visit_document_paths(public, &mut |_, path| repairs.rewrite(path));
     while let Some((name, mut item)) = repairs.pending.pop() {
         visit_path_item("", &mut item, &mut |_, path| {
@@ -143,8 +157,13 @@ struct ReferenceRepairs<'a> {
     next_name: usize,
 }
 
-impl ReferenceRepairs<'_> {
+impl<'a> ReferenceRepairs<'a> {
     fn rewrite(&mut self, path: &mut PathItem) {
+        self.rewrite_path(path);
+        visit_path_parameter_references(path, |reference| self.rewrite_parameter(reference));
+    }
+
+    fn rewrite_path(&mut self, path: &mut PathItem) {
         let Some(pointer) = path.ref_path.as_deref().and_then(local_pointer) else {
             return;
         };
@@ -154,8 +173,39 @@ impl ReferenceRepairs<'_> {
         if self.retained.contains(original) {
             return;
         }
+        path.ref_path = Some(self.relocate(original, target).to_owned());
+    }
+
+    fn rewrite_parameter(&mut self, reference: &mut Ref) {
+        let Some(pointer) = local_pointer(&reference.ref_location) else {
+            return;
+        };
+        let Some((owner, suffix)) = pointer.rsplit_once("/parameters/") else {
+            return;
+        };
+        let Ok(index) = suffix.parse::<usize>() else {
+            return;
+        };
+        let Some((original, (target, _))) = self.originals.get_key_value(owner) else {
+            return;
+        };
+        if self.retained.contains(original)
+            || index.to_string() != suffix
+            || target
+                .parameters
+                .as_ref()
+                .and_then(|params| params.get(index))
+                .is_none()
+        {
+            return;
+        }
+        let location = self.relocate(original, target);
+        reference.ref_location = format!("{location}/parameters/{index}");
+    }
+
+    fn relocate(&mut self, original: &'a str, target: &PathItem) -> &str {
         // A reusable item keeps inherited fields and references to other path items together.
-        let location = self.relocated.entry(original).or_insert_with(|| {
+        self.relocated.entry(original).or_insert_with(|| {
             let (name, location) = loop {
                 self.next_name += 1;
                 let name = format!("ReferencedPathItem{}", self.next_name);
@@ -166,8 +216,43 @@ impl ReferenceRepairs<'_> {
             };
             self.pending.push((name, target.clone()));
             format!("#{location}")
-        });
-        path.ref_path = Some(location.clone());
+        })
+    }
+}
+
+fn component_parameter_references(document: &mut OpenApi) -> impl Iterator<Item = &mut Ref> {
+    document
+        .components
+        .iter_mut()
+        .flat_map(|components| components.parameters.values_mut())
+        .filter_map(parameter_reference)
+}
+
+fn visit_path_parameter_references(path: &mut PathItem, mut visit: impl FnMut(&mut Ref)) {
+    let mut visit_parameters = |parameters: &mut Option<Vec<RefOr<Parameter>>>| {
+        for reference in parameters
+            .iter_mut()
+            .flatten()
+            .filter_map(parameter_reference)
+        {
+            visit(reference);
+        }
+    };
+    visit_parameters(&mut path.parameters);
+    for (_, operation) in standard_operations(path) {
+        if let Some(operation) = operation {
+            visit_parameters(&mut operation.parameters);
+        }
+    }
+    for operation in path.additional_operations.values_mut() {
+        visit_parameters(&mut operation.parameters);
+    }
+}
+
+fn parameter_reference(parameter: &mut RefOr<Parameter>) -> Option<&mut Ref> {
+    match parameter {
+        RefOr::Ref(reference) => Some(reference),
+        RefOr::T(_) => None,
     }
 }
 
