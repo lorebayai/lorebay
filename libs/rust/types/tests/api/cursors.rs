@@ -7,7 +7,7 @@ use lorebay_types::{
 };
 use uuid::Uuid;
 
-const BINDING_DIGEST: &str = "d7fefbf4eb31821605d57275ff6b6aacfef8b90da6c236f810de662a9b9e2be3";
+const BINDING_DIGEST: &str = "6acda8a810f4dd7c090cb15e5fd931d8f7782490938858f11f1065f6de23054d";
 
 #[test]
 fn keyset_cursor_round_trips_position() {
@@ -41,8 +41,7 @@ fn keyset_cursor_round_trips_position() {
         );
         assert_eq!(
             cursor,
-            URL_SAFE_NO_PAD.encode(format!("1\n{BINDING_DIGEST}\n{id}\n{wire_key}")),
-            "saved cursors keep their wire format"
+            URL_SAFE_NO_PAD.encode(format!("1\n{BINDING_DIGEST}\n{id}\n{wire_key}"))
         );
         assert_eq!(decode_keyset_cursor(&binding, &cursor), Ok(position));
     }
@@ -73,6 +72,47 @@ fn keyset_cursor_refuses_other_list_caller_or_version() {
         assert_eq!(
             decode_keyset_cursor(&binding, &cursor),
             Err(CursorError::OtherBinding)
+        );
+    }
+}
+
+#[test]
+fn keyset_cursor_refuses_other_binding_when_fields_contain_newlines() {
+    let id = Uuid::now_v7();
+    let position = KeysetPosition::builder()
+        .sort_key(SortKey::Integer(-7))
+        .id(id)
+        .build();
+    for (source_list, destination_list, digest) in [
+        (
+            "a\nb",
+            "a",
+            "9c955af13de6c2f24ed352dfca3a64fb64be1b1fba5e6418db5b9458d1b48ffd",
+        ),
+        (
+            "é\nb",
+            "é",
+            "8e6d8d6d494bd377b96cc5a14ade18d122db593aa822bdd8bf95508001f7a495",
+        ),
+    ] {
+        let source = CursorBinding::builder()
+            .list(source_list)
+            .caller("c")
+            .version(1_u16)
+            .build();
+        let destination = CursorBinding::builder()
+            .list(destination_list)
+            .caller("b\nc")
+            .version(1_u16)
+            .build();
+        let cursor = encode_keyset_cursor(&source, &position);
+        assert_eq!(
+            decode_keyset_cursor(&destination, &cursor),
+            Err(CursorError::OtherBinding)
+        );
+        assert_eq!(
+            cursor,
+            URL_SAFE_NO_PAD.encode(format!("1\n{digest}\n{id}\ni-7"))
         );
     }
 }

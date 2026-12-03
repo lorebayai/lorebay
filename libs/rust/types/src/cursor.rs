@@ -102,7 +102,8 @@ pub fn decode_keyset_cursor(
 const MICROS_PER_SECOND: u32 = 1_000_000;
 
 fn binding_digest(binding: &CursorBinding) -> String {
-    sha256_hex(&format!("{}\n{}", binding.list, binding.caller))
+    let CursorBinding { list, caller, .. } = binding;
+    sha256_hex(&format!("{}:{}{}", list.len(), list, caller))
 }
 
 fn parse_sort_key(key: &str) -> Option<SortKey> {
