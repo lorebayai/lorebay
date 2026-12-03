@@ -69,7 +69,11 @@ async fn write_past_bound_answers_timeout() {
         }
     };
     assert!(
-        matches!(result, Err(WriteError::Timeout)),
+        is_database_timeout(result.as_ref().unwrap_err()),
+        "bounded-write timeouts remain recognizable through their sources"
+    );
+    assert!(
+        matches!(result, Err(WriteError::Timeout(_))),
         "callers can retry a database timeout"
     );
 }
@@ -93,7 +97,7 @@ async fn write_ends_work_running_past_bound() {
         .await;
 
     assert!(
-        matches!(result, Err(WriteError::Timeout)),
+        matches!(result, Err(WriteError::Timeout(_))),
         "running statements cannot keep a write open past its bound"
     );
     let rows = parent::Entity::find()
@@ -134,7 +138,7 @@ async fn write_ends_work_waiting_past_bound() {
         .await;
 
     assert!(
-        matches!(result, Err(WriteError::Timeout)),
+        matches!(result, Err(WriteError::Timeout(_))),
         "the write deadline also applies between database statements"
     );
     assert!(
@@ -178,7 +182,7 @@ async fn write_ends_sqlite_work_after_statement_future_is_dropped() {
         .await;
 
     assert!(
-        matches!(result, Err(WriteError::Timeout)),
+        matches!(result, Err(WriteError::Timeout(_))),
         "commit needs every statement on the transaction to finish within the deadline"
     );
     let rows = parent::Entity::find()
@@ -264,7 +268,7 @@ async fn write_answers_timeout_when_postgres_timeout_setup_stalls() {
         "the callback cannot run when transaction setup fails"
     );
     assert!(
-        matches!(result, Err(WriteError::Timeout)),
+        matches!(result, Err(WriteError::Timeout(_))),
         "the work deadline expires before Postgres reports the setup error"
     );
 }

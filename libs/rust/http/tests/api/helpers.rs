@@ -336,7 +336,7 @@ async fn create_note(
         .map_err(|error| match error {
             WriteError::Database(error) => IdempotencyError::from(error).into(),
             WriteError::Operation(error) => ProblemResponse::from(error),
-            WriteError::Timeout => server_timeout().into(),
+            WriteError::Timeout(_) => server_timeout().into(),
         })?;
     let status = StatusCode::from_u16(outcome.status).map_err(|_| server_internal())?;
     let id = outcome.result_ids.first().ok_or_else(server_internal)?;

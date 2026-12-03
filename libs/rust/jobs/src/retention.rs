@@ -272,7 +272,7 @@ async fn sqlite_key_source(
     match context.step(count_inputs).await {
         Ok(source) => Ok(source),
         // The size comparison is advisory; a large input still gets a bounded delete.
-        Err(WriteError::Timeout) => Ok(KeySource::ExpiredParents),
+        Err(WriteError::Timeout(_)) => Ok(KeySource::ExpiredParents),
         Err(error) => Err(batch_error(error)),
     }
 }
@@ -311,9 +311,9 @@ async fn delete_batches(
                 limit = Ord::min(limit.saturating_mul(2), RETENTION_BATCH);
             }
             (Ok(_), _) => {}
-            (Err(WriteError::Timeout), Some(alternate)) => target = alternate,
+            (Err(WriteError::Timeout(_)), Some(alternate)) => target = alternate,
             // A SQLite batch whose cost grows with its rows still moves forward once it is small enough.
-            (Err(WriteError::Timeout), None) if backend == Backend::Sqlite && limit > 1 => {
+            (Err(WriteError::Timeout(_)), None) if backend == Backend::Sqlite && limit > 1 => {
                 limit /= 2;
             }
             (Err(error), _) => {

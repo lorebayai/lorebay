@@ -29,6 +29,11 @@ pub const WRITE_BOUND: Duration = Duration::from_secs(1);
 /// Threshold for recording a slow write transaction.
 pub const SLOW_WRITE: Duration = Duration::from_millis(500);
 
+/// The source marker for a database pool wait or write deadline.
+#[derive(Clone, Copy, Debug, Error)]
+#[error("the database operation timed out")]
+pub struct DatabaseTimeout;
+
 /// The runtime pool and the entry point for bounded writes.
 #[derive(Clone, Debug)]
 pub struct Database {
@@ -45,7 +50,7 @@ pub enum WriteError<E> {
     #[error("the write failed")]
     Operation(E),
     #[error("the write ran past its bound")]
-    Timeout,
+    Timeout(#[source] DatabaseTimeout),
 }
 
 impl Database {
@@ -99,13 +104,13 @@ impl Database {
             if self.backend == Backend::Postgres {
                 let setup = set_postgres_timeout(&transaction, WRITE_BOUND).await;
                 if Instant::now() >= deadline {
-                    return Err(WriteError::Timeout);
+                    return Err(WriteError::Timeout(DatabaseTimeout));
                 }
                 setup.map_err(|error| self.database_failure(error))?;
             }
             work(&transaction).await.map_err(|error| {
                 if is_database_timeout(&error) {
-                    WriteError::Timeout
+                    WriteError::Timeout(DatabaseTimeout)
                 } else {
                     WriteError::Operation(error)
                 }
@@ -117,7 +122,7 @@ impl Database {
                 .await
                 .map(|()| value),
             Ok(Err(error)) => Err(error),
-            _ => Err(WriteError::Timeout),
+            _ => Err(WriteError::Timeout(DatabaseTimeout)),
         };
         let value = match outcome {
             Ok(value) => value,
@@ -161,7 +166,7 @@ impl Database {
         match timeout_at(deadline.into(), prepare).await {
             Ok(Ok(())) if Instant::now() < deadline => Ok(()),
             Ok(Err(error)) => Err(self.database_failure(error)),
-            _ => Err(WriteError::Timeout),
+            _ => Err(WriteError::Timeout(DatabaseTimeout)),
         }
     }
 
@@ -188,7 +193,7 @@ impl Database {
 
     fn database_failure<E>(&self, error: DbErr) -> WriteError<E> {
         if is_database_timeout(&error) {
-            WriteError::Timeout
+            WriteError::Timeout(DatabaseTimeout)
         } else {
             WriteError::Database(error)
         }
@@ -197,8 +202,11 @@ impl Database {
 
 /// Recognizes pool acquisition and backend write timeouts through error sources.
 pub fn is_database_timeout(error: &(dyn Error + 'static)) -> bool {
-    successors(Some(error), |&error| error.source())
-        .any(|error| is_pool_timeout(error) || driver_error(error).is_some_and(is_write_timeout))
+    successors(Some(error), |&error| error.source()).any(|error| {
+        error.is::<DatabaseTimeout>()
+            || is_pool_timeout(error)
+            || driver_error(error).is_some_and(is_write_timeout)
+    })
 }
 
 #[cfg(feature = "postgres")]

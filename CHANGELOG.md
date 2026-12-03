@@ -49,6 +49,9 @@ that depends on a crate under `libs/rust/` can observe.
   separate 5-second startup connect bound for its pools, and exposes
   `is_database_timeout` for pool acquisition and backend write timeouts
   through error sources.
+- **Breaking:** `lorebay-database::WriteError::Timeout` carries a
+  `DatabaseTimeout` source; update constructors and tuple-variant patterns.
+  `is_database_timeout` recognizes this source through wrapper errors.
 - **Breaking:** `lorebay-mcp` answers a tool call's database timeout (pool
   acquisition or a write past its bound) with HTTP 503 `server.timeout` and
   `Retry-After: 1` instead of a tool error result. A timeout while resolving
