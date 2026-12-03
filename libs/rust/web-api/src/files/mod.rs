@@ -8,10 +8,10 @@ use axum::middleware::map_response;
 use axum::response::{IntoResponse, Response};
 use axum::routing::put;
 use axum::{Json, Router};
+use futures_util::StreamExt;
 use futures_util::stream::try_unfold;
 use lorebay_core::{AgentFileError, check_agent_file_download};
 use lorebay_problem::ProblemDetails;
-use lorebay_server::local_files::StorageError;
 use lorebay_storage::FileOperation;
 use lorebay_types::Secret;
 use serde::Deserialize;
@@ -20,14 +20,14 @@ use tokio::fs::File;
 use tokio::io::AsyncReadExt;
 use typed_builder::TypedBuilder;
 
-use crate::api::ApiError;
-use crate::server::ServerState;
+use crate::{LocalFilesError, WebApiError, WebApiState};
 
 use headers::download_headers;
 
-pub(crate) fn router() -> Router<ServerState> {
+/// Streams signed content URLs with body limits and security headers scoped to these routes.
+pub fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
-        .route("/files/{location}", put(upload).get(download))
+        .route("/files/{location}", put(upload::<S>).get(download::<S>))
         .layer(DefaultBodyLimit::disable())
         .layer(map_response(secure_response))
 }
@@ -43,7 +43,7 @@ enum FileError {
     #[error("The declared content length is invalid")]
     Length,
     #[error(transparent)]
-    Storage(#[from] StorageError),
+    Storage(#[from] LocalFilesError),
 }
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -68,24 +68,25 @@ impl IntoResponse for FileError {
         let (status, code) = match &self {
             Self::Encoding => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "file.content_encoding"),
             Self::Internal(error) => {
-                return ApiError::internal(error.as_ref(), "file download failed").into_response();
+                return WebApiError::internal(error.as_ref(), "file download failed")
+                    .into_response();
             }
             Self::Header => (StatusCode::FORBIDDEN, "file.headers_required"),
             Self::Length => (StatusCode::BAD_REQUEST, "file.invalid_length"),
             Self::Storage(error) => match error {
-                StorageError::AlreadyExists => {
+                LocalFilesError::AlreadyExists => {
                     (StatusCode::PRECONDITION_FAILED, "file.already_exists")
                 }
-                StorageError::Interrupted => (StatusCode::BAD_REQUEST, "file.interrupted"),
-                StorageError::Io(error) => {
+                LocalFilesError::Interrupted => (StatusCode::BAD_REQUEST, "file.interrupted"),
+                LocalFilesError::Io(error) => {
                     tracing::error!(%error, "file content operation failed");
                     (StatusCode::INTERNAL_SERVER_ERROR, "server.internal")
                 }
-                StorageError::NotFound => (StatusCode::NOT_FOUND, "file.not_found"),
-                StorageError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "file.too_large"),
-                StorageError::TooMany => (StatusCode::SERVICE_UNAVAILABLE, "file.upload_limit"),
-                StorageError::UrlExpired => (StatusCode::FORBIDDEN, "file.url_expired"),
-                StorageError::UrlInvalid => (StatusCode::FORBIDDEN, "file.url_invalid"),
+                LocalFilesError::NotFound => (StatusCode::NOT_FOUND, "file.not_found"),
+                LocalFilesError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "file.too_large"),
+                LocalFilesError::TooMany => (StatusCode::SERVICE_UNAVAILABLE, "file.upload_limit"),
+                LocalFilesError::UrlExpired => (StatusCode::FORBIDDEN, "file.url_expired"),
+                LocalFilesError::UrlInvalid => (StatusCode::FORBIDDEN, "file.url_invalid"),
             },
         };
         let title = if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -118,7 +119,7 @@ impl IntoResponse for FileError {
 impl From<AgentFileError> for FileError {
     fn from(error: AgentFileError) -> Self {
         match error {
-            AgentFileError::NotFound => Self::Storage(StorageError::NotFound),
+            AgentFileError::NotFound => Self::Storage(LocalFilesError::NotFound),
             error => Self::Internal(error.into()),
         }
     }
@@ -126,21 +127,21 @@ impl From<AgentFileError> for FileError {
 
 mod headers;
 
-async fn download(
-    State(state): State<ServerState>,
+async fn download<S: WebApiState>(
+    State(state): State<S>,
     path: Result<Path<String>, PathRejection>,
     query: Result<Query<DownloadQuery>, QueryRejection>,
 ) -> Result<Response, FileError> {
-    let Path(location) = path.map_err(|_| StorageError::UrlInvalid)?;
-    let Query(query) = query.map_err(|_| StorageError::UrlInvalid)?;
-    state.storage.authorize(
+    let Path(location) = path.map_err(|_| LocalFilesError::UrlInvalid)?;
+    let Query(query) = query.map_err(|_| LocalFilesError::UrlInvalid)?;
+    state.local_files().authorize(
         FileOperation::Download(&query.file_name),
         &location,
         query.expires,
         query.signature.expose(),
     )?;
-    let presentation = check_agent_file_download(&state.library, &location).await?;
-    let (file, size) = state.storage.open_download(&location).await?;
+    let presentation = check_agent_file_download(state.library(), &location).await?;
+    let (file, size) = state.local_files().open_download(&location).await?;
     let headers = download_headers(&presentation, size).map_err(anyhow::Error::from)?;
     Ok((headers, Body::from_stream(try_unfold(file, file_chunk))).into_response())
 }
@@ -179,25 +180,25 @@ async fn secure_response(mut response: Response) -> Response {
 
 const DOWNLOAD_CHUNK_BYTES: usize = 64 * 1024;
 
-async fn upload(
-    State(state): State<ServerState>,
+async fn upload<S: WebApiState>(
+    State(state): State<S>,
     path: Result<Path<String>, PathRejection>,
     query: Result<Query<SignatureQuery>, QueryRejection>,
     request: Request,
 ) -> Result<StatusCode, FileError> {
-    let Path(location) = path.map_err(|_| StorageError::UrlInvalid)?;
-    let Query(query) = query.map_err(|_| StorageError::UrlInvalid)?;
-    state.storage.authorize(
+    let Path(location) = path.map_err(|_| LocalFilesError::UrlInvalid)?;
+    let Query(query) = query.map_err(|_| LocalFilesError::UrlInvalid)?;
+    state.local_files().authorize(
         FileOperation::Upload,
         &location,
         query.expires,
         query.signature.expose(),
     )?;
-    validate_headers(request.headers(), state.storage.size_limit)?;
-    let _permit = state.storage.admit()?;
+    validate_headers(request.headers(), state.local_files().size_limit())?;
+    let _permit = state.local_files().admit()?;
     state
-        .storage
-        .receive(&location, request.into_body().into_data_stream())
+        .local_files()
+        .receive(&location, request.into_body().into_data_stream().boxed())
         .await?;
     Ok(StatusCode::CREATED)
 }
@@ -220,7 +221,7 @@ fn validate_headers(headers: &HeaderMap, size_limit: u64) -> Result<(), FileErro
             .and_then(|value| value.parse::<u64>().ok())
             .ok_or(FileError::Length)?;
         if length > size_limit {
-            return Err(StorageError::TooLarge.into());
+            return Err(LocalFilesError::TooLarge.into());
         }
     }
     Ok(())

@@ -5,12 +5,13 @@ use lorebay_live::LiveState;
 use lorebay_mcp::McpState;
 use lorebay_notifications::NotificationsState;
 use lorebay_types::Parts;
-use lorebay_web_api::ApiState;
+
+use crate::web_api_state::WebApiParts;
 
 /// What every route of a server shares: each route-serving crate's state, whole.
 #[derive(Clone, Debug)]
 pub struct AppState {
-    api: ApiState,
+    pub(crate) web_api: WebApiParts,
     auth: AuthState,
     live: LiveState,
     mcp: McpState,
@@ -20,18 +21,12 @@ pub struct AppState {
 impl AppState {
     pub(crate) fn new(parts: &Parts) -> Result<Self> {
         Ok(Self {
-            api: lorebay_web_api::state(parts),
+            web_api: WebApiParts::new(parts)?,
             auth: lorebay_auth::state(parts)?,
             live: lorebay_live::state(parts),
             mcp: lorebay_mcp::state(parts),
             notifications: lorebay_notifications::state(parts),
         })
-    }
-}
-
-impl FromRef<AppState> for ApiState {
-    fn from_ref(state: &AppState) -> Self {
-        state.api.clone()
     }
 }
 

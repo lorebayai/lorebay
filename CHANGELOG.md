@@ -53,6 +53,18 @@ that depends on a crate under `libs/rust/` can observe.
   acquisition or a write past its bound) with HTTP 503 `server.timeout` and
   `Retry-After: 1` instead of a tool error result. A timeout while resolving
   the caller returns the same 503 instead of a bare 500.
+- **Breaking:** `lorebay-web-api` removes `ApiState`, `lorebay_web_api::state`
+  and `FromRef<AppState> for ApiState`. Hosts implement `WebApiState` with
+  Core's library state, a Web API caller resolver and a `LocalFiles` store.
+  API routes are relative to the host's API prefix; `files::routes()` serves
+  signed content URLs at the root. The crate exports `ApiCaller`,
+  `WebApiError`, `LocalFiles`, `LocalFilesError` and `list_options`. A
+  database pool or write timeout answers 503 `server.timeout` with
+  `Retry-After: 1`, including during caller resolution and signed-file
+  downloads; other internal failures remain 500.
+- **Breaking:** `lorebay-server::local_files::StorageError` moves to
+  `lorebay_web_api::LocalFilesError`; update imports for local store errors.
+
 - **Breaking:** `AuthState` no longer implements `Default`;
   `lorebay_auth::state(&Parts)` returns a `Result` that names a missing
   part. Supply the database, library, identity, consent pages, rate limits,

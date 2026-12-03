@@ -1,3 +1,4 @@
+use std::fmt;
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
@@ -10,10 +11,10 @@ use axum::extract::{FromRef, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use lorebay_auth::{
-    AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, UserStore, caller_resolver,
-    sync_people,
+    AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, UserStore, WEB_API_SURFACE,
+    caller_resolver, sync_people,
 };
-use lorebay_core::LibraryState;
+use lorebay_core::{CallerResolver, LibraryState};
 use lorebay_core_migration::Migrator as LibraryMigrator;
 use lorebay_daemon_migration::Migrator as ProductMigrator;
 use lorebay_database::DATABASE_FILE;
@@ -22,6 +23,7 @@ use lorebay_server::local_files::LocalDirectory;
 use lorebay_server::{create_data_directory, library_settings, library_state};
 use lorebay_types::public_url::PublicUrl;
 use lorebay_types::{Clock, Parts, SystemClock};
+use lorebay_web_api::{LocalFiles, WebApiState, files};
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
@@ -31,17 +33,17 @@ use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 
-use crate::api::{self, ApiError};
 use crate::domain::initialize_tenant;
 use crate::pages::EmbeddedConsentPages;
-use crate::{Config, files, worker};
+use crate::{Config, fallback, worker};
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ServerState {
     pub database: DatabaseConnection,
     pub storage: Arc<LocalDirectory>,
     auth: AuthState,
+    caller: Arc<dyn CallerResolver>,
     config: Config,
     pub library: LibraryState,
     ready: Arc<AtomicBool>,
@@ -95,11 +97,13 @@ pub async fn run(
         )?;
         parts.insert(library.clone());
         let auth = lorebay_auth::state(&parts)?;
+        let caller = caller_resolver(&parts, WEB_API_SURFACE)?;
         sync_accounts(&auth, users.as_ref(), &config.tenant_slug).await?;
         let state = ServerState::builder()
             .library(library)
             .storage(storage)
             .auth(auth)
+            .caller(caller)
             .config(config)
             .database(database.clone())
             .ready(Arc::new(AtomicBool::new(true)))
@@ -126,6 +130,28 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
 ];
 const EARLIER_FILE_TABLE: &str = "space_artifact";
 const TENANT_TABLE: &str = "space_tenant";
+
+impl fmt::Debug for ServerState {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ServerState")
+            .finish_non_exhaustive()
+    }
+}
+
+impl WebApiState for ServerState {
+    fn library(&self) -> &LibraryState {
+        &self.library
+    }
+
+    fn caller_resolver(&self) -> &dyn CallerResolver {
+        self.caller.as_ref()
+    }
+
+    fn local_files(&self) -> &dyn LocalFiles {
+        self.storage.as_ref()
+    }
+}
 
 impl FromRef<ServerState> for AuthState {
     fn from_ref(state: &ServerState) -> Self {
@@ -329,13 +355,16 @@ fn router(state: ServerState) -> Result<Router> {
     Ok(Router::new()
         .route(HEALTH_PATH, get(health))
         .route(READINESS_PATH, get(readiness))
-        .nest(API_PREFIX, api::router().merge(lorebay_auth::routes()))
+        .nest(
+            API_PREFIX,
+            lorebay_web_api::routes().merge(lorebay_auth::routes()),
+        )
         .merge(lorebay_auth::oauth_routes())
-        .merge(files::router())
+        .merge(files::routes())
         .with_state(state)
         .merge(mcp)
-        .fallback(api::not_found)
-        .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed }))
+        .fallback(fallback::not_found)
+        .method_not_allowed_fallback(fallback::method_not_allowed))
 }
 
 async fn health() -> Envelope<&'static str> {
@@ -346,6 +375,6 @@ async fn readiness(State(state): State<ServerState>) -> Response {
     if state.ready.load(Ordering::Acquire) {
         health().await.into_response()
     } else {
-        ApiError::Unavailable.into_response()
+        fallback::unavailable().into_response()
     }
 }

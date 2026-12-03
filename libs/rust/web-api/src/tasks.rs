@@ -1,8 +1,8 @@
-use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use lorebay_auth::VerifiedCaller;
+use axum::routing::{delete as delete_route, get, post};
+use axum::{Json, Router};
 use lorebay_core::{
     AgentFile, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask, Page, PageOptions,
     TaskChanges, TaskError, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult,
@@ -16,8 +16,7 @@ use lorebay_types::Secret;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, invalid_json, invalid_query, page_options};
-use crate::server::ServerState;
+use crate::{ApiCaller, WebApiError, WebApiState, invalid_json, invalid_query, list_options};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -106,7 +105,7 @@ pub(crate) struct TaskResponse {
 }
 
 impl TryFrom<CreateTaskRequest> for TaskTitle {
-    type Error = ApiError;
+    type Error = WebApiError;
 
     fn try_from(request: CreateTaskRequest) -> Result<Self, Self::Error> {
         Self::try_from(request.title).map_err(|error| invalid_text("title", error))
@@ -114,7 +113,7 @@ impl TryFrom<CreateTaskRequest> for TaskTitle {
 }
 
 impl TryFrom<AddCheckpointRequest> for CheckpointContent {
-    type Error = ApiError;
+    type Error = WebApiError;
 
     fn try_from(request: AddCheckpointRequest) -> Result<Self, Self::Error> {
         Self::try_from(request.content).map_err(|error| invalid_text("content", error))
@@ -122,7 +121,7 @@ impl TryFrom<AddCheckpointRequest> for CheckpointContent {
 }
 
 impl TryFrom<ChangeTaskRequest> for TaskChanges {
-    type Error = ApiError;
+    type Error = WebApiError;
 
     fn try_from(request: ChangeTaskRequest) -> Result<Self, Self::Error> {
         if request.result_version.is_some_and(|version| version <= 0) {
@@ -167,7 +166,7 @@ impl TryFrom<ChangeTaskRequest> for TaskChanges {
 }
 
 impl TryFrom<ListTasksQuery> for (PageOptions, TaskFilters) {
-    type Error = ApiError;
+    type Error = WebApiError;
 
     fn try_from(query: ListTasksQuery) -> Result<Self, Self::Error> {
         let state = query
@@ -180,7 +179,7 @@ impl TryFrom<ListTasksQuery> for (PageOptions, TaskFilters) {
             .keyword
             .map(TaskKeyword::try_from)
             .transpose()
-            .map_err(|error| ApiError::InvalidQuery(vec![text_error("keyword", error)]))?;
+            .map_err(|error| WebApiError::InvalidQuery(vec![text_error("keyword", error)]))?;
         let filters = TaskFilters::builder()
             .person(query.person)
             .agent(query.agent)
@@ -190,7 +189,7 @@ impl TryFrom<ListTasksQuery> for (PageOptions, TaskFilters) {
             .keyword(keyword)
             .build();
         filters.validate().map_err(TaskError::from)?;
-        let page = page_options(
+        let page = list_options(
             ListQuery::builder()
                 .page_size(query.page_size)
                 .cursor(query.cursor)
@@ -201,7 +200,7 @@ impl TryFrom<ListTasksQuery> for (PageOptions, TaskFilters) {
 }
 
 impl ReadTaskQuery {
-    pub(crate) fn include(self) -> Result<Option<TaskInclude>, ApiError> {
+    pub(crate) fn include(self) -> Result<Option<TaskInclude>, WebApiError> {
         if self.include_scratchpad && self.include_results {
             return Err(invalid_query("query"));
         }
@@ -218,7 +217,7 @@ impl ReadTaskQuery {
             .page_size(self.page_size)
             .cursor(self.cursor)
             .build();
-        let options = page_options(options)?;
+        let options = list_options(options)?;
         Ok(Some(if self.include_results {
             TaskInclude::Results(options)
         } else {
@@ -252,19 +251,18 @@ impl From<TaskRead> for TaskResponse {
     }
 }
 
-pub(crate) async fn create(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn create<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<String>, PathRejection>,
     request: Result<Json<CreateTaskRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<CreatedTaskResponse>), ApiError> {
+) -> Result<(StatusCode, Envelope<CreatedTaskResponse>), WebApiError> {
     let Path(space) = path.map_err(invalid_path)?;
     let Json(request) = request.map_err(invalid_json)?;
-    let caller = caller.library_caller();
     let planned = request.planned;
     let title = request.try_into()?;
     let task = state
-        .library
+        .library()
         .run_write(async |write| {
             if planned {
                 plan_task(write, &caller, &space, title).await
@@ -276,22 +274,21 @@ pub(crate) async fn create(
     Ok((StatusCode::CREATED, Envelope::builder().data(task).build()))
 }
 
-pub(crate) async fn append_checkpoint(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn append_checkpoint<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, Secret<String>)>, PathRejection>,
     request: Result<Json<AddCheckpointRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<CheckpointAdded>), ApiError> {
+) -> Result<(StatusCode, Envelope<CheckpointAdded>), WebApiError> {
     let Path((space, task_id)) = path.map_err(invalid_path)?;
     let Json(request) = request.map_err(invalid_json)?;
-    let caller = caller.library_caller();
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: task_id.expose(),
     };
     let input = request.try_into()?;
     let checkpoint = state
-        .library
+        .library()
         .run_write(async |write| add_checkpoint(write, &caller, target, input).await)
         .await?;
     Ok((
@@ -300,53 +297,51 @@ pub(crate) async fn append_checkpoint(
     ))
 }
 
-pub(crate) async fn change(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn change<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, Secret<String>)>, PathRejection>,
     request: Result<Json<ChangeTaskRequest>, JsonRejection>,
-) -> Result<Envelope<TaskResponse>, ApiError> {
+) -> Result<Envelope<TaskResponse>, WebApiError> {
     let Path((space, task_id)) = path.map_err(invalid_path)?;
     let Json(request) = request.map_err(invalid_json)?;
-    let caller = caller.library_caller();
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: task_id.expose(),
     };
     let input = request.try_into()?;
     let task = state
-        .library
+        .library()
         .run_write(async |write| change_task(write, &caller, target, input).await)
         .await?;
     Ok(Envelope::builder().data(task).build())
 }
 
-pub(crate) async fn delete(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn delete<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, Secret<String>)>, PathRejection>,
-) -> Result<Envelope<()>, ApiError> {
+) -> Result<Envelope<()>, WebApiError> {
     let Path((space, task_id)) = path.map_err(invalid_path)?;
-    let caller = caller.library_caller();
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: task_id.expose(),
     };
     state
-        .library
+        .library()
         .run_write(async |write| delete_task(write, &caller, target).await)
         .await?;
     Ok(Envelope::builder().data(()).build())
 }
 
-pub(crate) async fn remove_checkpoint(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn remove_checkpoint<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, Secret<String>, String)>, PathRejection>,
-) -> Result<Envelope<()>, ApiError> {
+) -> Result<Envelope<()>, WebApiError> {
     let Path((space, task_id, time)) = path.map_err(invalid_path)?;
     let time = time.parse::<i64>().map_err(|_| {
-        ApiError::InvalidPath(vec![
+        WebApiError::InvalidPath(vec![
             FieldError::builder()
                 .field("time")
                 .code("invalid")
@@ -354,95 +349,68 @@ pub(crate) async fn remove_checkpoint(
                 .build(),
         ])
     })?;
-    let caller = caller.library_caller();
     let target = TaskTarget {
         path_space: Some(&space),
         task_id: task_id.expose(),
     };
     state
-        .library
+        .library()
         .run_write(async |write| delete_checkpoint(write, &caller, target, time).await)
         .await?;
     Ok(Envelope::builder().data(()).build())
 }
 
-pub(crate) async fn list(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn list<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<String>, PathRejection>,
     query: Result<Query<ListTasksQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<TaskSummary>>, ApiError> {
+) -> Result<Envelope<Vec<TaskSummary>>, WebApiError> {
     let Path(space) = path.map_err(invalid_path)?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
     let (options, filters) = query.try_into()?;
-    let page = list_tasks(
-        &state.library,
-        &caller.library_caller(),
-        &space,
-        options,
-        filters,
-    )
-    .await?;
+    let page = list_tasks(state.library(), &caller, &space, options, filters).await?;
     Ok(Envelope::builder()
         .data(page.items)
         .meta(Meta::builder().next_cursor(page.next_cursor).build())
         .build())
 }
 
-pub(crate) async fn read(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn read<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, String)>, PathRejection>,
     query: Result<Query<ReadTaskQuery>, QueryRejection>,
-) -> Result<Envelope<TaskResponse>, ApiError> {
+) -> Result<Envelope<TaskResponse>, WebApiError> {
     let Path((space, key)) = path.map_err(invalid_path)?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let task = read_task(
-        &state.library,
-        &caller.library_caller(),
-        &space,
-        &key,
-        query.include()?,
-    )
-    .await?;
+    let task = read_task(state.library(), &caller, &space, &key, query.include()?).await?;
     Ok(Envelope::builder().data(task).build())
 }
 
-pub(crate) async fn scratchpad(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn scratchpad<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, String)>, PathRejection>,
     query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<Checkpoint>>, ApiError> {
+) -> Result<Envelope<Vec<Checkpoint>>, WebApiError> {
     let Path((space, key)) = path.map_err(invalid_path)?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = read_scratchpad(
-        &state.library,
-        &caller.library_caller(),
-        &space,
-        &key,
-        page_options(query)?,
-    )
-    .await?;
+    let page =
+        read_scratchpad(state.library(), &caller, &space, &key, list_options(query)?).await?;
     Ok(checkpoint_page(page))
 }
 
-pub(crate) async fn results(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn results<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<(String, String)>, PathRejection>,
     query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<TaskResultVersion>>, ApiError> {
+) -> Result<Envelope<Vec<TaskResultVersion>>, WebApiError> {
     let Path((space, key)) = path.map_err(invalid_path)?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = read_task_results(
-        &state.library,
-        &caller.library_caller(),
-        &space,
-        &key,
-        page_options(query)?,
-    )
-    .await?;
+    let page =
+        read_task_results(state.library(), &caller, &space, &key, list_options(query)?).await?;
     Ok(result_page(page))
 }
 
@@ -453,8 +421,8 @@ fn result_page(page: Page<TaskResultVersion>) -> Envelope<Vec<TaskResultVersion>
         .build()
 }
 
-pub(crate) fn invalid_text(field: &str, error: TaskTextError) -> ApiError {
-    ApiError::InvalidBody(vec![text_error(field, error)])
+pub(crate) fn invalid_text(field: &str, error: TaskTextError) -> WebApiError {
+    WebApiError::InvalidBody(vec![text_error(field, error)])
 }
 
 fn checkpoint_page(page: Page<Checkpoint>) -> Envelope<Vec<Checkpoint>> {
@@ -477,8 +445,8 @@ fn text_error(field: &str, error: TaskTextError) -> FieldError {
         .build()
 }
 
-fn invalid_filter(error: TaskStateError) -> ApiError {
-    ApiError::InvalidQuery(vec![
+fn invalid_filter(error: TaskStateError) -> WebApiError {
+    WebApiError::InvalidQuery(vec![
         FieldError::builder()
             .field(TaskStateError::FIELD)
             .code(TaskStateError::FIELD_CODE)
@@ -487,8 +455,8 @@ fn invalid_filter(error: TaskStateError) -> ApiError {
     ])
 }
 
-fn invalid_field(field: &str, code: &str, message: &str) -> ApiError {
-    ApiError::InvalidBody(vec![
+fn invalid_field(field: &str, code: &str, message: &str) -> WebApiError {
+    WebApiError::InvalidBody(vec![
         FieldError::builder()
             .field(field)
             .code(code)
@@ -501,12 +469,34 @@ fn present_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<S
     String::deserialize(deserializer).map(Some)
 }
 
-fn invalid_path(_error: PathRejection) -> ApiError {
-    ApiError::InvalidPath(vec![
+fn invalid_path(_error: PathRejection) -> WebApiError {
+    WebApiError::InvalidPath(vec![
         FieldError::builder()
             .field("path")
             .code("invalid")
             .message("Expected valid UTF-8 space and task identifiers.")
             .build(),
     ])
+}
+
+pub(crate) fn routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route("/spaces/{space}/tasks", get(list::<S>).post(create::<S>))
+        .route(
+            "/spaces/{space}/tasks/{task}",
+            get(read::<S>).patch(change::<S>).delete(delete::<S>),
+        )
+        .route(
+            "/spaces/{space}/tasks/{task}/checkpoints",
+            post(append_checkpoint::<S>),
+        )
+        .route(
+            "/spaces/{space}/tasks/{task}/checkpoints/{time}",
+            delete_route(remove_checkpoint::<S>),
+        )
+        .route(
+            "/spaces/{space}/tasks/{task}/scratchpad",
+            get(scratchpad::<S>),
+        )
+        .route("/spaces/{space}/tasks/{task}/results", get(results::<S>))
 }

@@ -1,13 +1,16 @@
 use std::collections::BTreeMap;
 use std::fs::Permissions;
-use std::io::{Error, ErrorKind, Result as IoResult};
+use std::io::{ErrorKind, Result as IoResult};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
+use axum::Error as BodyError;
+use axum::body::Bytes;
 use futures_util::future::BoxFuture;
+use futures_util::stream::BoxStream;
 use futures_util::{Stream, StreamExt};
 use lorebay_core::{
     DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFilePage, UploadRequest, UploadSpec,
@@ -16,8 +19,8 @@ use lorebay_storage::{
     FileOperation, LocalFile, StoredFileKind, list_files, load_key, sign, storage_directory, verify,
 };
 use lorebay_types::{Secret, now_millis};
+use lorebay_web_api::{LocalFiles, LocalFilesError};
 use tempfile::{Builder, TempPath};
-use thiserror::Error;
 use tokio::fs::{self, File};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -27,26 +30,6 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::ServerConfig;
-
-#[derive(Debug, Error)]
-pub enum StorageError {
-    #[error("A file already exists at this location")]
-    AlreadyExists,
-    #[error("The upload was interrupted")]
-    Interrupted,
-    #[error(transparent)]
-    Io(#[from] Error),
-    #[error("File not found")]
-    NotFound,
-    #[error("The upload exceeds the size limit")]
-    TooLarge,
-    #[error("Too many uploads are in progress")]
-    TooMany,
-    #[error("The file URL is expired")]
-    UrlExpired,
-    #[error("The file URL is invalid")]
-    UrlInvalid,
-}
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -88,53 +71,57 @@ impl LocalDirectory {
         location: &str,
         expiry: i64,
         signature: &str,
-    ) -> Result<(), StorageError> {
+    ) -> Result<(), LocalFilesError> {
         if !valid_location(location)
             || !verify(self.key.expose(), operation, location, expiry, signature)
         {
-            return Err(StorageError::UrlInvalid);
+            return Err(LocalFilesError::UrlInvalid);
         }
-        if expiry <= now_millis().map_err(|_| StorageError::UrlInvalid)? {
-            return Err(StorageError::UrlExpired);
+        if expiry <= now_millis().map_err(|_| LocalFilesError::UrlInvalid)? {
+            return Err(LocalFilesError::UrlExpired);
         }
         Ok(())
     }
 
-    pub async fn open_download(&self, location: &str) -> Result<(File, u64), StorageError> {
+    pub async fn open_download(&self, location: &str) -> Result<(File, u64), LocalFilesError> {
         let path = self
             .resolve(location)
-            .map_err(|_| StorageError::UrlInvalid)?;
+            .map_err(|_| LocalFilesError::UrlInvalid)?;
         let file = File::open(path).await.map_err(|error| {
             if error.kind() == ErrorKind::NotFound {
-                StorageError::NotFound
+                LocalFilesError::NotFound
             } else {
-                StorageError::Io(error)
+                LocalFilesError::Io(error)
             }
         })?;
         let metadata = file.metadata().await?;
         if !metadata.is_file() {
-            return Err(StorageError::NotFound);
+            return Err(LocalFilesError::NotFound);
         }
         Ok((file, metadata.len()))
     }
 
-    pub fn admit(&self) -> Result<OwnedSemaphorePermit, StorageError> {
+    pub fn admit(&self) -> Result<OwnedSemaphorePermit, LocalFilesError> {
         self.slots
             .clone()
             .try_acquire_owned()
-            .map_err(|_| StorageError::TooMany)
+            .map_err(|_| LocalFilesError::TooMany)
     }
 
-    pub async fn receive<S, D, E>(&self, location: &str, mut stream: S) -> Result<(), StorageError>
+    pub async fn receive<S, D, E>(
+        &self,
+        location: &str,
+        mut stream: S,
+    ) -> Result<(), LocalFilesError>
     where
         S: Stream<Item = Result<D, E>> + Unpin,
         D: AsRef<[u8]>,
     {
         let destination = self
             .resolve(location)
-            .map_err(|_| StorageError::UrlInvalid)?;
+            .map_err(|_| LocalFilesError::UrlInvalid)?;
         if fs::try_exists(&destination).await? {
-            return Err(StorageError::AlreadyExists);
+            return Err(LocalFilesError::AlreadyExists);
         }
         let temporary = Builder::new()
             .prefix("upload-")
@@ -146,15 +133,15 @@ impl LocalDirectory {
         let mut size = 0u64;
         while let Some(chunk) = timeout(self.idle_timeout, stream.next())
             .await
-            .map_err(|_| StorageError::Interrupted)?
+            .map_err(|_| LocalFilesError::Interrupted)?
         {
-            let chunk = chunk.map_err(|_| StorageError::Interrupted)?;
+            let chunk = chunk.map_err(|_| LocalFilesError::Interrupted)?;
             let bytes = chunk.as_ref();
             size = size
                 .checked_add(bytes.len() as u64)
-                .ok_or(StorageError::TooLarge)?;
+                .ok_or(LocalFilesError::TooLarge)?;
             if size > self.size_limit {
-                return Err(StorageError::TooLarge);
+                return Err(LocalFilesError::TooLarge);
             }
             file.write_all(bytes).await?;
         }
@@ -164,12 +151,16 @@ impl LocalDirectory {
         self.publish(path, destination).await
     }
 
-    async fn publish(&self, temporary: TempPath, destination: PathBuf) -> Result<(), StorageError> {
+    async fn publish(
+        &self,
+        temporary: TempPath,
+        destination: PathBuf,
+    ) -> Result<(), LocalFilesError> {
         let directory = File::open(&self.files).await?;
         match fs::hard_link(&temporary, &destination).await {
             Ok(()) => {}
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-                return Err(StorageError::AlreadyExists);
+                return Err(LocalFilesError::AlreadyExists);
             }
             Err(error) => return Err(error.into()),
         }
@@ -210,6 +201,41 @@ impl LocalDirectory {
             bail!("invalid file storage location");
         }
         Ok(self.files.join(location))
+    }
+}
+
+impl LocalFiles for LocalDirectory {
+    fn authorize(
+        &self,
+        operation: FileOperation<'_>,
+        location: &str,
+        expiry: i64,
+        signature: &str,
+    ) -> Result<(), LocalFilesError> {
+        self.authorize(operation, location, expiry, signature)
+    }
+
+    fn size_limit(&self) -> u64 {
+        self.size_limit
+    }
+
+    fn admit(&self) -> Result<OwnedSemaphorePermit, LocalFilesError> {
+        self.admit()
+    }
+
+    fn open_download<'a>(
+        &'a self,
+        location: &'a str,
+    ) -> BoxFuture<'a, Result<(File, u64), LocalFilesError>> {
+        Box::pin(self.open_download(location))
+    }
+
+    fn receive<'a>(
+        &'a self,
+        location: &'a str,
+        stream: BoxStream<'a, Result<Bytes, BodyError>>,
+    ) -> BoxFuture<'a, Result<(), LocalFilesError>> {
+        Box::pin(self.receive(location, stream))
     }
 }
 

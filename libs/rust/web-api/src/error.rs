@@ -1,9 +1,8 @@
 use std::error::Error as StdError;
 
 use axum::extract::rejection::JsonRejection;
-use axum::http::{StatusCode, header};
+use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_auth::PersonCallerError;
 use lorebay_core::{
     AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
     PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
@@ -19,7 +18,7 @@ use thiserror::Error;
 use super::invalid_query;
 
 #[derive(Debug, Error)]
-pub(crate) enum ApiError {
+pub enum WebApiError {
     #[error("Internal Server Error")]
     Internal,
     #[error("Bad Request")]
@@ -35,27 +34,21 @@ pub(crate) enum ApiError {
         message: String,
         errors: Vec<FieldError>,
     },
-    #[error("Method Not Allowed")]
-    MethodNotAllowed,
-    #[error("Not Found")]
-    NotFound,
     #[error("Payload Too Large")]
     PayloadTooLarge,
-    #[error("A person's sign-in is required")]
-    PersonRequired,
     #[error("The person is already in the space")]
     SpaceMemberAlreadyExists,
     #[error("Space member not found")]
     SpaceMemberNotFound,
     #[error("{}", SERVER_TIMEOUT.title)]
     Timeout,
-    #[error("Service Unavailable")]
-    Unavailable,
+    #[error("Unauthorized")]
+    Unauthorized,
     #[error("User not found")]
     UserNotFound,
 }
 
-impl ApiError {
+impl WebApiError {
     pub(crate) fn internal(error: &(dyn StdError + 'static), operation: &'static str) -> Self {
         if is_database_timeout(error) {
             tracing::warn!(%error, "{operation}");
@@ -100,32 +93,21 @@ impl ApiError {
             Self::InvalidPath(_) => (StatusCode::BAD_REQUEST, "request.invalid_path"),
             Self::InvalidQuery(_) => (StatusCode::BAD_REQUEST, "request.invalid_query"),
             Self::Library { status, code, .. } => (*status, code),
-            Self::MethodNotAllowed => (StatusCode::METHOD_NOT_ALLOWED, "http.method_not_allowed"),
-            Self::NotFound => (StatusCode::NOT_FOUND, "http.not_found"),
             Self::SpaceMemberAlreadyExists => (StatusCode::CONFLICT, "space_member.already_exists"),
             Self::SpaceMemberNotFound => (StatusCode::NOT_FOUND, "space_member.not_found"),
             Self::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request.body_too_large"),
-            Self::PersonRequired => (StatusCode::FORBIDDEN, "auth.person_required"),
             Self::Timeout => (
                 StatusCode::from_u16(SERVER_TIMEOUT.status)
                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 SERVER_TIMEOUT.code,
             ),
-            Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "server.not_ready"),
+            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "auth.unauthorized"),
             Self::UserNotFound => (StatusCode::NOT_FOUND, "user.not_found"),
         }
     }
 }
 
-impl From<PersonCallerError> for ApiError {
-    fn from(error: PersonCallerError) -> Self {
-        match error {
-            PersonCallerError::PersonRequired => Self::PersonRequired,
-        }
-    }
-}
-
-impl From<SpaceAccessError> for ApiError {
+impl From<SpaceAccessError> for WebApiError {
     fn from(error: SpaceAccessError) -> Self {
         let status = match error {
             SpaceAccessError::NotFound => StatusCode::NOT_FOUND,
@@ -136,7 +118,7 @@ impl From<SpaceAccessError> for ApiError {
     }
 }
 
-impl From<TaskAccessError> for ApiError {
+impl From<TaskAccessError> for WebApiError {
     fn from(error: TaskAccessError) -> Self {
         let status = match error {
             TaskAccessError::Held(_)
@@ -153,7 +135,7 @@ impl From<TaskAccessError> for ApiError {
     }
 }
 
-impl From<LibraryCallerError> for ApiError {
+impl From<LibraryCallerError> for WebApiError {
     fn from(error: LibraryCallerError) -> Self {
         let message = match error {
             LibraryCallerError::AgentRequired => "An agent sign-in is required",
@@ -169,7 +151,7 @@ impl From<LibraryCallerError> for ApiError {
     }
 }
 
-impl From<AgentFileError> for ApiError {
+impl From<AgentFileError> for WebApiError {
     fn from(error: AgentFileError) -> Self {
         let status = match error {
             AgentFileError::Access(error) => return error.into(),
@@ -184,7 +166,7 @@ impl From<AgentFileError> for ApiError {
     }
 }
 
-impl From<SpaceError> for ApiError {
+impl From<SpaceError> for WebApiError {
     fn from(error: SpaceError) -> Self {
         let code = error.code();
         let status = match error {
@@ -201,7 +183,7 @@ impl From<SpaceError> for ApiError {
     }
 }
 
-impl From<SpaceInputError> for ApiError {
+impl From<SpaceInputError> for WebApiError {
     fn from(error: SpaceInputError) -> Self {
         Self::InvalidBody(vec![FieldError {
             field: error.field().to_owned(),
@@ -211,7 +193,7 @@ impl From<SpaceInputError> for ApiError {
     }
 }
 
-impl From<KnowledgeInputError> for ApiError {
+impl From<KnowledgeInputError> for WebApiError {
     fn from(error: KnowledgeInputError) -> Self {
         Self::InvalidBody(vec![FieldError {
             field: error.field().to_owned(),
@@ -221,7 +203,7 @@ impl From<KnowledgeInputError> for ApiError {
     }
 }
 
-impl From<KnowledgeError> for ApiError {
+impl From<KnowledgeError> for WebApiError {
     fn from(error: KnowledgeError) -> Self {
         let status = match error {
             KnowledgeError::Access(error) => return error.into(),
@@ -240,7 +222,7 @@ impl From<KnowledgeError> for ApiError {
     }
 }
 
-impl From<PersonRequestError> for ApiError {
+impl From<PersonRequestError> for WebApiError {
     fn from(error: PersonRequestError) -> Self {
         let status = match error {
             PersonRequestError::Access(error) => return error.into(),
@@ -271,7 +253,7 @@ impl From<PersonRequestError> for ApiError {
     }
 }
 
-impl From<TaskChangeError> for ApiError {
+impl From<TaskChangeError> for WebApiError {
     fn from(error: TaskChangeError) -> Self {
         Self::InvalidBody(vec![FieldError {
             field: TaskChangeError::FIELD.to_owned(),
@@ -281,7 +263,7 @@ impl From<TaskChangeError> for ApiError {
     }
 }
 
-impl From<TaskError> for ApiError {
+impl From<TaskError> for WebApiError {
     fn from(error: TaskError) -> Self {
         let code = error.code();
         let status = match error {
@@ -309,15 +291,15 @@ impl From<TaskError> for ApiError {
     }
 }
 
-impl From<ApiError> for ProblemDetails {
-    fn from(error: ApiError) -> Self {
+impl From<WebApiError> for ProblemDetails {
+    fn from(error: WebApiError) -> Self {
         let (status, code) = error.parts();
         let title = error.to_string();
         let errors = match error {
-            ApiError::InvalidBody(errors)
-            | ApiError::InvalidPath(errors)
-            | ApiError::InvalidQuery(errors)
-            | ApiError::Library { errors, .. } => errors,
+            WebApiError::InvalidBody(errors)
+            | WebApiError::InvalidPath(errors)
+            | WebApiError::InvalidQuery(errors)
+            | WebApiError::Library { errors, .. } => errors,
             _ => Vec::new(),
         };
         Self::builder()
@@ -330,8 +312,9 @@ impl From<ApiError> for ProblemDetails {
     }
 }
 
-impl IntoResponse for ApiError {
+impl IntoResponse for WebApiError {
     fn into_response(self) -> Response {
+        let unauthorized = matches!(self, Self::Unauthorized);
         let wait = match &self {
             Self::Timeout => Some(1),
             _ => None,
@@ -343,13 +326,18 @@ impl IntoResponse for ApiError {
         {
             response.headers_mut().insert(header::RETRY_AFTER, value);
         }
+        if unauthorized {
+            response
+                .headers_mut()
+                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+        }
         response
     }
 }
 
-pub(crate) fn invalid_json(error: JsonRejection) -> ApiError {
+pub(crate) fn invalid_json(error: JsonRejection) -> WebApiError {
     match body_rejection(error) {
-        BodyRejection::InvalidBody(errors) => ApiError::InvalidBody(errors),
-        BodyRejection::PayloadTooLarge => ApiError::PayloadTooLarge,
+        BodyRejection::InvalidBody(errors) => WebApiError::InvalidBody(errors),
+        BodyRejection::PayloadTooLarge => WebApiError::PayloadTooLarge,
     }
 }
