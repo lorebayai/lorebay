@@ -13,6 +13,7 @@ impl MigrationTrait for Migration {
             tenant_slug(),
             person(),
             space(),
+            member(),
             task(),
             task_result(),
             checkpoint(),
@@ -42,6 +43,7 @@ impl MigrationTrait for Migration {
             SpaceCheckpoint::Table.into_iden(),
             SpaceTaskResult::Table.into_iden(),
             SpaceTask::Table.into_iden(),
+            Member::Table.into_iden(),
             Space::Table.into_iden(),
             SpacePerson::Table.into_iden(),
             SpaceTenantSlug::Table.into_iden(),
@@ -53,6 +55,44 @@ impl MigrationTrait for Migration {
         }
         Ok(())
     }
+}
+
+fn member() -> TableCreateStatement {
+    Table::create()
+        .table(Member::Table)
+        .col(text(Member::Id).primary_key())
+        .col(text(Member::SpaceId))
+        .col(text(Member::AccountId))
+        .col(big_integer(Member::SpaceNumber))
+        .col(text(Member::Role))
+        .col(big_integer(Member::CreatedAt))
+        .col(big_integer(Member::UpdatedAt))
+        .index(
+            Index::create()
+                .name("member_space_account")
+                .unique()
+                .col(Member::SpaceId)
+                .col(Member::AccountId),
+        )
+        .index(
+            Index::create()
+                .name("member_account_space_number")
+                .unique()
+                .col(Member::AccountId)
+                .col(Member::SpaceNumber),
+        )
+        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
+        .foreign_key(
+            ForeignKey::create()
+                .from(Member::Table, Member::SpaceId)
+                .to(Space::Table, Space::Id),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .from(Member::Table, Member::AccountId)
+                .to(SpacePerson::Table, SpacePerson::Id),
+        )
+        .to_owned()
 }
 
 fn cleanup() -> TableCreateStatement {
@@ -566,8 +606,12 @@ fn knowledge_version() -> TableCreateStatement {
         .to_owned()
 }
 
-fn indexes() -> [IndexCreateStatement; 7] {
+fn indexes() -> [IndexCreateStatement; 8] {
     [
+        index("member_one_owner", Member::Table, [Member::SpaceId])
+            .unique()
+            .and_where(Expr::col(Member::Role).eq("owner"))
+            .to_owned(),
         Index::create()
             .name("space_cleanup_file_cleanup_id")
             .table(SpaceCleanupFile::Table)
@@ -779,4 +823,16 @@ enum SpaceTaskResult {
     Table,
     TaskId,
     Version,
+}
+
+#[derive(DeriveIden)]
+enum Member {
+    AccountId,
+    CreatedAt,
+    Id,
+    Role,
+    SpaceId,
+    SpaceNumber,
+    Table,
+    UpdatedAt,
 }

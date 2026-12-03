@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
 use anyhow::{Context, Result};
+use lorebay_core::members::delete_memberships_by_accounts;
 use lorebay_core::{LibraryState, PersonDetails, add_person, people_in_tenant, remove_person};
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, SqliteTransactionMode, TransactionOptions,
@@ -10,7 +11,6 @@ use sea_orm::{
 
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
-use crate::repository::member::MemberRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 
@@ -123,11 +123,7 @@ async fn remove_credentials(transaction: &DatabaseTransaction, ids: &[String]) -
         .build()
         .delete_by_accounts(ids)
         .await?;
-    MemberRepository::builder()
-        .connection(transaction)
-        .build()
-        .delete_by_accounts(ids)
-        .await?;
+    delete_memberships_by_accounts(transaction, ids).await?;
     OauthCodeRepository::builder()
         .connection(transaction)
         .build()

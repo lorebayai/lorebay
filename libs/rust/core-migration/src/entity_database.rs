@@ -81,8 +81,8 @@ async fn check_entity_tables<C: ConnectionTrait>(database: &C, prefix: &str) -> 
     for row in rows {
         let table: String = row.try_get("", "table_name")?;
         anyhow::ensure!(
-            table == prefix || table.starts_with(&format!("{prefix}_")),
-            "Library table {table} must be {prefix} or start with {prefix}_"
+            table == "member" || table == prefix || table.starts_with(&format!("{prefix}_")),
+            "Library table {table} must be member, {prefix} or start with {prefix}_"
         );
     }
     Ok(())

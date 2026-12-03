@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use anyhow::anyhow;
 use lorebay_core::Person as Account;
+use lorebay_core::{person_by_id, person_by_username};
 use lorebay_http::{RateLimitStore, RateWindow};
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
@@ -19,7 +20,7 @@ use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
 use super::user_store::UserStore;
-use super::{People, primary_key, random_id};
+use super::{TENANT_ID, primary_key, random_id};
 use crate::Config;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
@@ -107,10 +108,7 @@ pub(crate) async fn log_in(
         return Err(LoginError::Unauthorized);
     }
     let transaction = begin_write(database).await?;
-    let account = People::builder()
-        .connection(&transaction)
-        .build()
-        .by_username(&username)
+    let account = person_by_username(&transaction, TENANT_ID, &username)
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;
@@ -337,10 +335,7 @@ async fn active_username<C: ConnectionTrait>(
     if sign_in.expires_at <= now {
         return Err(LoginError::Unauthorized);
     }
-    let account = People::builder()
-        .connection(connection)
-        .build()
-        .by_id(&sign_in.account_id)
+    let account = person_by_id(connection, TENANT_ID, &sign_in.account_id)
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;

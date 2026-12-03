@@ -1,9 +1,10 @@
+use lorebay_core::person_by_id;
 use lorebay_types::now_millis;
 use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use super::People;
+use super::TENANT_ID;
 use super::token::{Claims, TokenKind};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
@@ -48,10 +49,7 @@ pub(crate) async fn verify_agent(
         .await?
         .filter(|sign_in| sign_in.refresh_expires_at > now)
         .ok_or(AccessError::Unauthorized)?;
-    People::builder()
-        .connection(&transaction)
-        .build()
-        .by_id(&sign_in.account_id)
+    person_by_id(&transaction, TENANT_ID, &sign_in.account_id)
         .await?
         .filter(|account| account.removed_at.is_none() && account.username == claims.sub)
         .ok_or(AccessError::Unauthorized)?;

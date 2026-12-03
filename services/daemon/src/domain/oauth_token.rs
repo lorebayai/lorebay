@@ -1,6 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::Person as Account;
+use lorebay_core::person_by_id;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr,
@@ -16,7 +17,7 @@ use super::person_sign_in::{
     self, Identity, LoginError, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
 };
 use super::token::{TokenKind, TokenSubject};
-use super::{People, primary_key, random_id};
+use super::{TENANT_ID, primary_key, random_id};
 use crate::entity::agent_sign_in::ActiveModel;
 use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_code, refresh_token_history};
@@ -292,10 +293,7 @@ async fn active_account<C: ConnectionTrait>(
     connection: &C,
     id: &str,
 ) -> Result<Account, TokenError> {
-    People::builder()
-        .connection(connection)
-        .build()
-        .by_id(id)
+    person_by_id(connection, TENANT_ID, id)
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(TokenError::InvalidGrant)

@@ -1,5 +1,7 @@
 //! Library operations for tenants, spaces, tasks, and files.
 
+pub mod members;
+
 pub use config::*;
 pub use consumers::*;
 pub use entitlements::*;
@@ -18,10 +20,6 @@ mod entitlements;
 #[expect(
     clippy::arbitrary_source_item_ordering,
     reason = "sea-orm-cli emits columns in database order"
-)]
-#[expect(
-    clippy::enum_variant_names,
-    reason = "sea-orm-cli names relations after the tables"
 )]
 mod entity;
 mod events;

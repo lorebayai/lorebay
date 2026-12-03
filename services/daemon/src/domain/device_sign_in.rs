@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use anyhow::anyhow;
+use lorebay_core::person_by_id;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, SqliteTransactionMode,
@@ -12,7 +13,7 @@ use typed_builder::TypedBuilder;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{Identity, LoginError, Tokens, create_sign_in, new_refresh_token};
-use super::{People, primary_key};
+use super::{TENANT_ID, primary_key};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::rate_limit::{
     DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
@@ -295,10 +296,7 @@ async fn complete_device_request(
     row: &Model,
 ) -> Result<Tokens, DeviceError> {
     let account_id = row.account_id.as_deref().ok_or(DeviceError::InvalidGrant)?;
-    let account = People::builder()
-        .connection(transaction)
-        .build()
-        .by_id(account_id)
+    let account = person_by_id(transaction, TENANT_ID, account_id)
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(DeviceError::InvalidGrant)?;

@@ -14,7 +14,6 @@ impl MigrationTrait for Migration {
             refresh_token_history(),
             oauth_code(),
             device_sign_in_request(),
-            member(),
         ] {
             manager.create_table(table).await?;
         }
@@ -26,7 +25,6 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         for table in [
-            Member::Table.into_iden(),
             DeviceSignInRequest::Table.into_iden(),
             OauthCode::Table.into_iden(),
             RefreshTokenHistory::Table.into_iden(),
@@ -149,44 +147,6 @@ fn oauth_code() -> TableCreateStatement {
         .to_owned()
 }
 
-fn member() -> TableCreateStatement {
-    Table::create()
-        .table(Member::Table)
-        .col(text(Member::Id).primary_key())
-        .col(text(Member::SpaceId))
-        .col(text(Member::AccountId))
-        .col(big_integer(Member::SpaceNumber))
-        .col(text(Member::Role))
-        .col(big_integer(Member::CreatedAt))
-        .col(big_integer(Member::UpdatedAt))
-        .index(
-            Index::create()
-                .name("member_space_account")
-                .unique()
-                .col(Member::SpaceId)
-                .col(Member::AccountId),
-        )
-        .index(
-            Index::create()
-                .name("member_account_space_number")
-                .unique()
-                .col(Member::AccountId)
-                .col(Member::SpaceNumber),
-        )
-        .check(Expr::col(Member::Role).is_in(["owner", "admin", "contributor", "viewer"]))
-        .foreign_key(
-            ForeignKey::create()
-                .from(Member::Table, Member::SpaceId)
-                .to(Space::Table, Space::Id),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .from(Member::Table, Member::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
-        )
-        .to_owned()
-}
-
 fn refresh_token_history() -> TableCreateStatement {
     let mut table = Table::create();
     table
@@ -242,12 +202,8 @@ fn device_sign_in_request() -> TableCreateStatement {
         .to_owned()
 }
 
-fn indexes() -> [IndexCreateStatement; 4] {
+fn indexes() -> [IndexCreateStatement; 3] {
     [
-        index("member_one_owner", Member::Table, [Member::SpaceId])
-            .unique()
-            .and_where(Expr::col(Member::Role).eq("owner"))
-            .to_owned(),
         index(
             "refresh_token_history_agent",
             RefreshTokenHistory::Table,
@@ -339,18 +295,6 @@ enum OauthCode {
 }
 
 #[derive(DeriveIden)]
-enum Member {
-    AccountId,
-    CreatedAt,
-    Id,
-    Role,
-    SpaceId,
-    SpaceNumber,
-    Table,
-    UpdatedAt,
-}
-
-#[derive(DeriveIden)]
 enum DeviceSignInRequest {
     AccountId,
     CreatedAt,
@@ -372,10 +316,4 @@ enum RefreshTokenHistory {
     PersonSignInId,
     Table,
     TokenHash,
-}
-
-#[derive(DeriveIden)]
-enum Space {
-    Id,
-    Table,
 }

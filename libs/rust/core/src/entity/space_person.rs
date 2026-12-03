@@ -19,6 +19,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::member::Entity")]
+    Member,
     #[sea_orm(
         belongs_to = "super::space_tenant::Entity",
         from = "Column::TenantId",
@@ -27,6 +29,12 @@ pub enum Relation {
         on_delete = "NoAction"
     )]
     SpaceTenant,
+}
+
+impl Related<super::member::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Member.def()
+    }
 }
 
 impl Related<super::space_tenant::Entity> for Entity {
