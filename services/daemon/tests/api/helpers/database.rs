@@ -108,7 +108,7 @@ async fn connect_postgres(url: &str) -> DatabaseConnection {
     options.max_connections(1).sqlx_logging(false);
     Database::connect(options)
         .await
-        .expect("Postgres is required at 127.0.0.1:55432")
+        .expect("the scenario's database accepts connections")
 }
 
 pub async fn wait_for_postgres_locks(database: &DatabaseConnection, expected: usize) {

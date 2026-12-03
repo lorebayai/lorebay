@@ -16,7 +16,7 @@ fn keyset_cursor_round_trips_position() {
         .caller("account:1")
         .version(1_u16)
         .build();
-    let time_offset = Duration::from_micros(1_764_000_000_123_456);
+    let time_offset = Duration::from_nanos(1_764_000_000_123_456_789);
     for (sort_key, wire_key) in [
         (SortKey::Integer(-7), "i-7"),
         (
@@ -24,10 +24,13 @@ fn keyset_cursor_round_trips_position() {
             "sline one\nline: two · ünïcode",
         ),
         (SortKey::Text(String::new()), "s"),
-        (SortKey::Time(UNIX_EPOCH + time_offset), "t1764000000123456"),
+        (
+            SortKey::Time(UNIX_EPOCH + time_offset),
+            "t1764000000123456789",
+        ),
         (
             SortKey::Time(UNIX_EPOCH - time_offset),
-            "t-1764000000123456",
+            "t-1764000000123456789",
         ),
     ] {
         let id = Uuid::now_v7();
@@ -40,10 +43,15 @@ fn keyset_cursor_round_trips_position() {
             "cursors travel in query strings"
         );
         assert_eq!(
-            cursor,
-            URL_SAFE_NO_PAD.encode(format!("1\n{BINDING_DIGEST}\n{id}\n{wire_key}"))
+            decode_keyset_cursor(&binding, &cursor),
+            Ok(position),
+            "a continuation preserves the original boundary"
         );
-        assert_eq!(decode_keyset_cursor(&binding, &cursor), Ok(position));
+        assert_eq!(
+            cursor,
+            URL_SAFE_NO_PAD.encode(format!("1\n{BINDING_DIGEST}\n{id}\n{wire_key}")),
+            "each sort value has a defined wire representation"
+        );
     }
 }
 

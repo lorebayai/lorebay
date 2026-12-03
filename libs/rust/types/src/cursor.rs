@@ -27,7 +27,7 @@ pub fn decode_cursor(version: &str, scope_id: &str, cursor: &str) -> Option<Stri
         .map(str::to_owned)
 }
 
-/// A list's sort value, with timestamps encoded at microsecond precision.
+/// A list's sort value, with timestamps encoded at nanosecond precision.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SortKey {
     Integer(i64),
@@ -70,7 +70,7 @@ pub fn encode_keyset_cursor(binding: &CursorBinding, position: &KeysetPosition) 
     let key = match &position.sort_key {
         SortKey::Integer(value) => format!("i{value}"),
         SortKey::Text(value) => format!("s{value}"),
-        SortKey::Time(value) => format!("t{}", signed_micros(*value)),
+        SortKey::Time(value) => format!("t{}", signed_nanos(*value)),
     };
     URL_SAFE_NO_PAD.encode(format!("{version}\n{digest}\n{id}\n{key}"))
 }
@@ -99,7 +99,7 @@ pub fn decode_keyset_cursor(
     Ok(KeysetPosition { sort_key, id })
 }
 
-const MICROS_PER_SECOND: u32 = 1_000_000;
+const NANOS_PER_SECOND: u32 = 1_000_000_000;
 
 fn binding_digest(binding: &CursorBinding) -> String {
     let CursorBinding { list, caller, .. } = binding;
@@ -111,26 +111,26 @@ fn parse_sort_key(key: &str) -> Option<SortKey> {
     match tag {
         "i" => value.parse().ok().map(SortKey::Integer),
         "s" => Some(SortKey::Text(value.to_owned())),
-        "t" => time_from_micros(value.parse().ok()?).map(SortKey::Time),
+        "t" => time_from_nanos(value.parse().ok()?).map(SortKey::Time),
         _ => None,
     }
 }
 
-fn signed_micros(time: SystemTime) -> i128 {
+fn signed_nanos(time: SystemTime) -> i128 {
     let (duration, sign) = match time.duration_since(UNIX_EPOCH) {
         Ok(duration) => (duration, 1),
         Err(error) => (error.duration(), -1),
     };
-    sign * (i128::from(duration.as_secs()) * i128::from(MICROS_PER_SECOND)
-        + i128::from(duration.subsec_micros()))
+    // Even u64::MAX seconds fit in i128 as nanoseconds.
+    sign * duration.as_nanos().cast_signed()
 }
 
-fn time_from_micros(micros: i128) -> Option<SystemTime> {
-    let magnitude = micros.unsigned_abs();
-    let seconds = u64::try_from(magnitude / u128::from(MICROS_PER_SECOND)).ok()?;
-    let subsecond_micros = u64::try_from(magnitude % u128::from(MICROS_PER_SECOND)).ok()?;
-    let duration = Duration::from_secs(seconds) + Duration::from_micros(subsecond_micros);
-    if micros < 0 {
+fn time_from_nanos(nanos: i128) -> Option<SystemTime> {
+    let magnitude = nanos.unsigned_abs();
+    let seconds = u64::try_from(magnitude / u128::from(NANOS_PER_SECOND)).ok()?;
+    let subsecond_nanos = u32::try_from(magnitude % u128::from(NANOS_PER_SECOND)).ok()?;
+    let duration = Duration::new(seconds, subsecond_nanos);
+    if nanos < 0 {
         UNIX_EPOCH.checked_sub(duration)
     } else {
         UNIX_EPOCH.checked_add(duration)

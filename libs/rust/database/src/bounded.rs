@@ -1,0 +1,281 @@
+use std::error::Error;
+use std::iter::successors;
+use std::time::{Duration, Instant};
+
+use opentelemetry::global;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use sea_orm::RuntimeErr;
+#[cfg(feature = "postgres")]
+use sea_orm::SqlxPostgresError;
+#[cfg(feature = "sqlite")]
+use sea_orm::SqlxSqliteError;
+use sea_orm::sea_query::{Alias, Expr, Func, Query};
+use sea_orm::{
+    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IsolationLevel,
+    SqliteTransactionMode, TransactionOptions, TransactionTrait,
+};
+use sqlx::Error as SqlxError;
+use sqlx::error::DatabaseError as DriverError;
+use thiserror::Error;
+use tokio::time::timeout_at;
+use tracing::warn;
+
+#[cfg(feature = "sqlite")]
+use crate::options::SqliteWriteDeadline;
+use crate::{Backend, DatabaseError, DatabaseOptions};
+
+/// Write work deadline and SQLite write-lock wait limit.
+pub const WRITE_BOUND: Duration = Duration::from_secs(1);
+/// Threshold for recording a slow write transaction.
+pub const SLOW_WRITE: Duration = Duration::from_millis(500);
+
+/// The runtime pool and the entry point for bounded writes.
+#[derive(Clone, Debug)]
+pub struct Database {
+    connection: DatabaseConnection,
+    backend: Backend,
+    #[cfg(feature = "sqlite")]
+    sqlite_deadline: SqliteWriteDeadline,
+}
+
+#[derive(Debug, Error)]
+pub enum WriteError<E> {
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error("the write failed")]
+    Operation(E),
+    #[error("the write ran past its bound")]
+    Timeout,
+}
+
+impl Database {
+    /// Opens the runtime pool when the selected backend's feature is enabled.
+    pub async fn connect(options: &DatabaseOptions) -> Result<Self, DatabaseError> {
+        #[cfg(feature = "sqlite")]
+        let sqlite_deadline = SqliteWriteDeadline::default();
+        Ok(Self {
+            connection: options
+                .connect_runtime(
+                    #[cfg(feature = "sqlite")]
+                    sqlite_deadline.clone(),
+                )
+                .await?,
+            backend: options.backend(),
+            #[cfg(feature = "sqlite")]
+            sqlite_deadline,
+        })
+    }
+
+    /// The pool, with read-only sessions on Postgres.
+    pub fn connection(&self) -> &DatabaseConnection {
+        &self.connection
+    }
+
+    pub fn backend(&self) -> Backend {
+        self.backend
+    }
+
+    /// Bounds `work` by `WRITE_BOUND` in one transaction, followed by an unbounded commit.
+    pub async fn write<T, E>(
+        &self,
+        work: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, E>,
+    ) -> Result<T, WriteError<E>>
+    where
+        E: Error + Send + Sync + 'static,
+    {
+        let transaction = self
+            .begin()
+            .await
+            .map_err(|error| self.database_failure(error))?;
+        let started = Instant::now();
+        let _timer = WriteTimer(started);
+        let deadline = started + WRITE_BOUND;
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            self.sqlite_deadline.set(Some(deadline));
+        }
+
+        let bounded_work = async {
+            if self.backend == Backend::Postgres {
+                let setup = set_postgres_timeout(&transaction, WRITE_BOUND).await;
+                if Instant::now() >= deadline {
+                    return Err(WriteError::Timeout);
+                }
+                setup.map_err(|error| self.database_failure(error))?;
+            }
+            work(&transaction).await.map_err(|error| {
+                if is_timeout(self.backend, &error) {
+                    WriteError::Timeout
+                } else {
+                    WriteError::Operation(error)
+                }
+            })
+        };
+        let outcome = match timeout_at(deadline.into(), bounded_work).await {
+            Ok(Ok(value)) if Instant::now() < deadline => self
+                .prepare_commit(&transaction, deadline)
+                .await
+                .map(|()| value),
+            Ok(Err(error)) => Err(error),
+            _ => Err(WriteError::Timeout),
+        };
+        let value = match outcome {
+            Ok(value) => value,
+            Err(error) => {
+                let _ = transaction.rollback().await;
+                return Err(error);
+            }
+        };
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            // SQLite must allow commit to finish even after the work deadline.
+            self.sqlite_deadline.set(None);
+        }
+        transaction
+            .commit()
+            .await
+            .map_err(|error| self.database_failure(error))?;
+        Ok(value)
+    }
+
+    async fn prepare_commit<E>(
+        &self,
+        transaction: &DatabaseTransaction,
+        deadline: Instant,
+    ) -> Result<(), WriteError<E>> {
+        let prepare = async {
+            match self.backend {
+                Backend::Postgres => {
+                    // Deferred triggers run before Postgres disables its transaction timer.
+                    set_postgres_timeout(transaction, Duration::ZERO).await
+                }
+                Backend::Sqlite => {
+                    // A dropped query future can leave its statement running on SQLite's worker.
+                    transaction
+                        .execute(&Query::select().expr(Expr::val(1)).to_owned())
+                        .await?;
+                    Ok(())
+                }
+            }
+        };
+        match timeout_at(deadline.into(), prepare).await {
+            Ok(Ok(())) if Instant::now() < deadline => Ok(()),
+            Ok(Err(error)) => Err(self.database_failure(error)),
+            _ => Err(WriteError::Timeout),
+        }
+    }
+
+    async fn begin(&self) -> Result<DatabaseTransaction, DbErr> {
+        match self.backend {
+            Backend::Postgres => {
+                self.connection
+                    .begin_with_config(
+                        Some(IsolationLevel::ReadCommitted),
+                        Some(AccessMode::ReadWrite),
+                    )
+                    .await
+            }
+            Backend::Sqlite => {
+                self.connection
+                    .begin_with_options(TransactionOptions {
+                        sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                        ..Default::default()
+                    })
+                    .await
+            }
+        }
+    }
+
+    fn database_failure<E>(&self, error: DbErr) -> WriteError<E> {
+        if is_timeout(self.backend, &error) {
+            WriteError::Timeout
+        } else {
+            WriteError::Database(error)
+        }
+    }
+}
+
+const POSTGRES_TRANSACTION_TIMEOUT: &str = "25P04";
+const SQLITE_BUSY: i32 = 5;
+const SQLITE_INTERRUPT: i32 = 9;
+const SQLITE_PRIMARY_CODE_MASK: i32 = 0xff;
+
+struct WriteTimer(Instant);
+
+impl Drop for WriteTimer {
+    fn drop(&mut self) {
+        let elapsed = self.0.elapsed();
+        if elapsed > SLOW_WRITE {
+            global::meter("lorebay-database")
+                .u64_counter("database.write_transactions.slow")
+                .build()
+                .add(1, &[]);
+            warn!(
+                open_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+                "write transaction open past 500 ms"
+            );
+        }
+    }
+}
+
+async fn set_postgres_timeout(
+    transaction: &DatabaseTransaction,
+    timeout: Duration,
+) -> Result<(), DbErr> {
+    let timeout = format!("{}ms", timeout.as_millis());
+    let set_config = Func::cust(Alias::new("set_config")).args([
+        "transaction_timeout".into(),
+        timeout.into(),
+        true.into(),
+    ]);
+    transaction
+        .execute(&Query::select().expr(set_config).to_owned())
+        .await?;
+    Ok(())
+}
+
+fn is_timeout(backend: Backend, error: &(dyn Error + 'static)) -> bool {
+    successors(Some(error), |&error| error.source())
+        .filter_map(driver_error)
+        .filter_map(DriverError::code)
+        .any(|code| match backend {
+            Backend::Postgres => code == POSTGRES_TRANSACTION_TIMEOUT,
+            Backend::Sqlite => code.parse::<i32>().is_ok_and(|code| {
+                matches!(
+                    code & SQLITE_PRIMARY_CODE_MASK,
+                    SQLITE_BUSY | SQLITE_INTERRUPT
+                )
+            }),
+        })
+}
+
+fn driver_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn DriverError> {
+    #[cfg(feature = "postgres")]
+    if let Some(error) = error.downcast_ref::<SqlxPostgresError>() {
+        return Some(error);
+    }
+    #[cfg(feature = "sqlite")]
+    if let Some(error) = error.downcast_ref::<SqlxSqliteError>() {
+        return Some(error);
+    }
+
+    let sqlx = error.downcast_ref::<SqlxError>();
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    let sqlx = sqlx.or_else(|| sqlx_runtime_error(error));
+    sqlx.and_then(SqlxError::as_database_error)
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn sqlx_runtime_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a SqlxError> {
+    error
+        .downcast_ref::<DbErr>()
+        .and_then(|error| match error {
+            DbErr::Conn(error) | DbErr::Exec(error) | DbErr::Query(error) => Some(error),
+            _ => None,
+        })
+        .or_else(|| error.downcast_ref::<RuntimeErr>())
+        .and_then(|error| match error {
+            RuntimeErr::SqlxError(error) => Some(error.as_ref()),
+            _ => None,
+        })
+}

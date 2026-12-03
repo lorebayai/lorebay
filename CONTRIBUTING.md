@@ -48,33 +48,22 @@ bash <(curl -fsSL https://moonrepo.dev/install/moon.sh)
 ```
 
 moon installs the Node.js and pnpm releases that `.prototools` pins
-the first time a task needs them. Start the Postgres service for the library
-and server integration tests. The tests use the fixed loopback address below
-and create and drop one isolated database per scenario. Entity
-generation also needs Postgres 18.7. Both generation scripts use the empty
+the first time a task needs them. Postgres scenarios and entity generation
+need Docker. The test kit starts a Postgres 18.7 container through
+Testcontainers on demand. Scenarios in a test process share the container and
+each gets a fresh database. The test kit removes the container when the last
+database handle is released. Both generation scripts use the empty
 `public` schema of the database in `DATABASE_URL`, and remove the schema they
 created when finished. Use a disposable database, never an application database.
 Without `DATABASE_URL`, each script starts and removes its own container from
-the pinned image below. Entity generation, and therefore `moon ci`, requires
-Linux with `flock` and `sha256sum`; `flock` serializes generators sharing one URL.
+the pinned Postgres 18.7 image. Entity generation, and therefore `moon ci`,
+requires Linux with `flock` and `sha256sum`; `flock` serializes generators
+sharing one URL.
+
+Run every check from the repo root:
 
 ```bash
-docker run --rm -d --name lorebay-test-postgres \
-  --tmpfs /var/lib/postgresql \
-  -e POSTGRES_USER=lorebay_test -e POSTGRES_PASSWORD=lorebay_test \
-  -e POSTGRES_DB=postgres -p 127.0.0.1:55432:5432 postgres:18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc \
-  -c fsync=off -c synchronous_commit=off -c full_page_writes=off
-docker exec lorebay-test-postgres pg_isready -h 127.0.0.1 -U lorebay_test -d postgres
-```
-
-This disposable service keeps its data in memory and disables durability so
-per-scenario database drops do not wait for disk synchronization.
-
-Once Postgres is ready, run every check from the repo root:
-
-```bash
-DATABASE_URL=postgres://lorebay_test:lorebay_test@127.0.0.1:55432/postgres moon ci
-docker stop lorebay-test-postgres
+moon ci
 ```
 
 `moon ci` runs the server functional scenarios on SQLite and Postgres through

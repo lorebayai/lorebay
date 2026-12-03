@@ -15,6 +15,7 @@ use tokio::fs;
 pub const DATABASE_FILE: &str = "lorebay.sqlite3";
 
 /// Creates missing SQLite files with mode `0600`; choosing SQLite requires the `sqlite` feature.
+// TODO(#347): the server opens through Database, and open_database goes.
 pub async fn open_database(
     database_url: Option<&str>,
     directory: &Path,
@@ -51,7 +52,7 @@ const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const POSTGRES_MAX_CONNECTIONS: u32 = 5;
 
 #[cfg(feature = "sqlite")]
-async fn create_database(path: &Path) -> IoResult<()> {
+pub(crate) async fn create_database(path: &Path) -> IoResult<()> {
     match fs::OpenOptions::new()
         .write(true)
         .create_new(true)

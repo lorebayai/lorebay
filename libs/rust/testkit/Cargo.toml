@@ -13,7 +13,7 @@ anyhow.workspace = true
 aws-sdk-s3.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-postgres"] }
 tempfile.workspace = true
-testcontainers.workspace = true
+testcontainers = { workspace = true, features = ["watchdog"] }
 tokio = { workspace = true, features = ["rt", "sync", "time"] }
 uuid.workspace = true
 

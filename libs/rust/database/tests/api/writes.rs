@@ -1,0 +1,414 @@
+use std::time::Duration;
+
+use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError};
+use sea_orm::sea_query::error::Error as QueryBuildError;
+use sea_orm::sea_query::{
+    Alias, CommonTableExpression, Expr, ExprTrait, Func, InsertStatement, Query, UnionType,
+    WithClause,
+};
+use sea_orm::{
+    ActiveValue::Set, ConnectionTrait, DbBackend, DbErr, EntityTrait, SqliteTransactionMode,
+    Statement, TransactionOptions, TransactionTrait,
+};
+use thiserror::Error;
+use tokio::time::{Instant, sleep, timeout};
+use uuid::Uuid;
+
+use crate::helpers::{Backend, backend, child, parent, test_database};
+
+#[tokio::test]
+async fn write_past_bound_answers_timeout() {
+    let test = test_database().await;
+    let result = match test.database.backend() {
+        Backend::Postgres => {
+            test.database
+                .write(async |transaction| {
+                    transaction
+                        .query_one(
+                            &Query::select()
+                                .expr(Func::cust(Alias::new("pg_sleep")).arg(1.5))
+                                .to_owned(),
+                        )
+                        .await?;
+                    Ok::<_, QueryError>(())
+                })
+                .await
+        }
+        Backend::Sqlite => {
+            let lock = test
+                .admin
+                .begin_with_options(TransactionOptions {
+                    sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                    ..Default::default()
+                })
+                .await
+                .expect("a second writer needs an existing write lock");
+            let mut work_started = false;
+            let (_, result) = tokio::join!(
+                async {
+                    sleep(Duration::from_millis(1500)).await;
+                    lock.rollback()
+                        .await
+                        .expect("the first writer can release the lock");
+                },
+                test.database.write(async |transaction| {
+                    work_started = true;
+                    parent::Entity::insert(parent::ActiveModel {
+                        id: Set(Uuid::now_v7()),
+                    })
+                    .exec(transaction)
+                    .await?;
+                    Ok::<_, QueryError>(())
+                })
+            );
+            assert!(
+                !work_started,
+                "SQLite claims the write lock before invoking work"
+            );
+            result
+        }
+    };
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "callers can retry a database timeout"
+    );
+}
+
+#[tokio::test]
+async fn write_ends_work_running_past_bound() {
+    let test = test_database().await;
+    let result = test
+        .database
+        .write(async |transaction| {
+            let end = Instant::now() + Duration::from_millis(1250);
+            while Instant::now() < end {
+                parent::Entity::insert(parent::ActiveModel {
+                    id: Set(Uuid::now_v7()),
+                })
+                .exec(transaction)
+                .await?;
+            }
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "running statements cannot keep a write open past its bound"
+    );
+    let rows = parent::Entity::find()
+        .all(test.database.connection())
+        .await
+        .expect("reads remain available after the timed-out write");
+    assert!(rows.is_empty(), "a timed-out write rolls back all its rows");
+
+    let retry = test.database.write(async |transaction| {
+        parent::Entity::insert(parent::ActiveModel {
+            id: Set(Uuid::now_v7()),
+        })
+        .exec(transaction)
+        .await
+    });
+    timeout(WRITE_BOUND, retry)
+        .await
+        .expect("the next write can acquire the released lock within the bound")
+        .expect("a timed-out write leaves the pool ready for another write");
+}
+
+#[tokio::test]
+async fn write_ends_work_waiting_past_bound() {
+    let test = test_database().await;
+    let mut wait_finished = false;
+    let result = test
+        .database
+        .write(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel {
+                id: Set(Uuid::now_v7()),
+            })
+            .exec(transaction)
+            .await?;
+            sleep(Duration::from_millis(1250)).await;
+            wait_finished = true;
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "the write deadline also applies between database statements"
+    );
+    assert!(
+        !wait_finished,
+        "the deadline cancels waiting work before it can continue"
+    );
+    let rows = parent::Entity::find()
+        .all(test.database.connection())
+        .await
+        .expect("reads remain available after the timed-out write");
+    assert!(
+        rows.is_empty(),
+        "waiting past the deadline rolls back earlier rows"
+    );
+}
+
+#[tokio::test]
+async fn write_ends_sqlite_work_after_statement_future_is_dropped() {
+    if backend() != Backend::Sqlite {
+        return;
+    }
+    let test = test_database().await;
+    let statement = slow_parent_insert(Uuid::now_v7())
+        .expect("the recursive statement inserts one UUID after consuming the entire sequence");
+
+    let result = test
+        .database
+        .write(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel {
+                id: Set(Uuid::now_v7()),
+            })
+            .exec(transaction)
+            .await?;
+            let pending = timeout(Duration::from_millis(100), transaction.execute(&statement));
+            assert!(
+                pending.await.is_err(),
+                "dropping the SQL future leaves a statement running on the SQLite worker"
+            );
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "commit needs every statement on the transaction to finish within the deadline"
+    );
+    let rows = parent::Entity::find()
+        .all(test.database.connection())
+        .await
+        .expect("reads remain available after the interrupted write");
+    assert!(
+        rows.is_empty(),
+        "interrupting the running statement rolls back the whole write"
+    );
+
+    let retry = test.database.write(async |transaction| {
+        parent::Entity::insert(parent::ActiveModel {
+            id: Set(Uuid::now_v7()),
+        })
+        .exec(transaction)
+        .await
+    });
+    timeout(WRITE_BOUND, retry)
+        .await
+        .expect("the next write can acquire the released lock within the bound")
+        .expect("the interrupted write leaves the pool ready for another write");
+}
+
+#[tokio::test]
+async fn write_commits_postgres_when_deferred_trigger_runs_past_bound() {
+    if backend() != Backend::Postgres {
+        return;
+    }
+    let test = test_database().await;
+    install_deferred_commit_trigger(&test.admin)
+        .await
+        .expect("the commit needs a deferred trigger that runs beyond the work deadline");
+    let id = Uuid::now_v7();
+
+    test.database
+        .write(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel { id: Set(id) })
+                .exec(transaction)
+                .await
+        })
+        .await
+        .expect("a commit started before the deadline can finish its deferred trigger");
+
+    let child = child::Entity::find_by_id(id)
+        .one(test.database.connection())
+        .await
+        .expect("committed trigger effects are visible through the read pool");
+    assert!(
+        child.is_some_and(|child| child.parent_id == id),
+        "the deferred trigger and parent insert commit together"
+    );
+}
+
+#[tokio::test]
+async fn write_answers_timeout_when_postgres_timeout_setup_stalls() {
+    if backend() != Backend::Postgres {
+        return;
+    }
+    let test = test_database().await;
+    install_slow_timeout_setup(&test.admin)
+        .await
+        .expect("the fixture must delay the initial timeout statement on the server");
+    let url = format!(
+        "{}?options[search_path]=public,pg_catalog",
+        test.url.expose()
+    );
+    let options = DatabaseOptions::from_url(url.into()).expect("the fixture uses Postgres");
+    let database = Database::connect(&options)
+        .await
+        .expect("the runtime can connect before setting a transaction timeout");
+    let mut work_started = false;
+
+    let result = database
+        .write(async |_| {
+            work_started = true;
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        !work_started,
+        "the callback cannot run when transaction setup fails"
+    );
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "the work deadline expires before Postgres reports the setup error"
+    );
+}
+
+#[tokio::test]
+async fn write_refuses_row_naming_missing_parent() {
+    let test = test_database().await;
+    let id = Uuid::now_v7();
+
+    let result = test
+        .database
+        .write(async |transaction| {
+            child::Entity::insert(child::ActiveModel {
+                id: Set(id),
+                parent_id: Set(Uuid::now_v7()),
+            })
+            .exec(transaction)
+            .await
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(WriteError::Operation(_))),
+        "the foreign key is checked while inserting the child, before commit"
+    );
+    let child = child::Entity::find_by_id(id)
+        .one(test.database.connection())
+        .await
+        .expect("reads remain available after the failed write");
+    assert!(child.is_none(), "a child needs an existing parent");
+}
+
+#[tokio::test]
+async fn pool_refuses_write_outside_write_on_postgres() {
+    if backend() != Backend::Postgres {
+        return;
+    }
+    let test = test_database().await;
+    let id = Uuid::now_v7();
+    let parent = parent::ActiveModel { id: Set(id) };
+
+    let direct = parent::Entity::insert(parent.clone())
+        .exec(test.database.connection())
+        .await;
+    assert!(
+        direct.is_err(),
+        "Postgres pool sessions default to read-only"
+    );
+
+    test.database
+        .write(async |transaction| parent::Entity::insert(parent).exec(transaction).await)
+        .await
+        .expect("the bounded transaction enables writes");
+
+    let url = test
+        .url
+        .expose()
+        .replacen("postgres://", "postgresql://", 1);
+    let options = DatabaseOptions::from_url(url.into()).expect("Postgres accepts both URL schemes");
+    let reader = Database::connect(&options)
+        .await
+        .expect("committed writes are visible from independent pools");
+    let row = parent::Entity::find_by_id(id)
+        .one(reader.connection())
+        .await
+        .expect("the runtime pool supports reads");
+    assert!(row.is_some(), "a successful write commits its inserted row");
+}
+
+#[derive(Debug, Error)]
+#[error("the operation could not run its query")]
+struct QueryError(#[from] DbErr);
+
+fn slow_parent_insert(id: Uuid) -> Result<InsertStatement, QueryBuildError> {
+    let steps = Alias::new("steps");
+    let step = Alias::new("step");
+    let increment = Query::select()
+        .expr(Expr::col(step.clone()).add(1))
+        .from(steps.clone())
+        .and_where(Expr::col(step.clone()).lt(12_000_000))
+        .to_owned();
+    let sequence = Query::select()
+        .expr(Expr::val(1))
+        .union(UnionType::All, increment)
+        .to_owned();
+    let cte = CommonTableExpression::new()
+        .table_name(steps.clone())
+        .column(step.clone())
+        .query(sequence)
+        .to_owned();
+    let sum = Query::select()
+        .expr(Func::sum(Expr::col(step)))
+        .from(steps)
+        .to_owned();
+    let row = Query::select()
+        .expr(Expr::val(id))
+        .and_where(Expr::SubQuery(None, Box::new(sum.into())).gt(0))
+        .to_owned();
+    let mut statement = Query::insert();
+    statement
+        .into_table(parent::Entity)
+        .columns([parent::Column::Id])
+        .select_from(row)?
+        .with_cte(WithClause::new().recursive(true).cte(cte).to_owned());
+    Ok(statement)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no builder for Postgres functions or deferred constraint triggers"
+)]
+async fn install_deferred_commit_trigger(admin: &impl ConnectionTrait) -> Result<(), DbErr> {
+    for sql in [
+        "CREATE FUNCTION insert_child_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM pg_sleep(1.25);
+             INSERT INTO child (id, parent_id) VALUES (NEW.id, NEW.id);
+             RETURN NEW;
+         END
+         $$",
+        "CREATE CONSTRAINT TRIGGER insert_child_at_commit AFTER INSERT ON parent
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION insert_child_at_commit()",
+    ] {
+        admin
+            .execute_raw(Statement::from_string(DbBackend::Postgres, sql.to_owned()))
+            .await?;
+    }
+    Ok(())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no builder for Postgres functions"
+)]
+async fn install_slow_timeout_setup(admin: &impl ConnectionTrait) -> Result<(), DbErr> {
+    let sql = "CREATE FUNCTION public.set_config(text, text, boolean) RETURNS text
+               LANGUAGE plpgsql AS $$
+               BEGIN
+                   PERFORM pg_catalog.pg_sleep(1.5);
+                   RAISE EXCEPTION 'fixture delayed transaction timeout setup';
+               END
+               $$";
+    admin
+        .execute_raw(Statement::from_string(DbBackend::Postgres, sql.to_owned()))
+        .await?;
+    Ok(())
+}
