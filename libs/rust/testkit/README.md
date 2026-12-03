@@ -1,8 +1,9 @@
 # lorebay-testkit
 
 `lorebay-testkit` holds helpers for tests. `database::sqlite` gives a fresh
-SQLite file and `database::postgres` a fresh database on the test Postgres
-server. `object_store::object_store` gives a fresh bucket on an
+SQLite file and `database::postgres` a fresh database in a Postgres 18.7
+container the test kit starts for each test run (Docker required).
+`object_store::object_store` gives a fresh bucket on an
 S3-compatible test service, SeaweedFS, which one test run shares in a Docker
 container. Crates take it as a dev-dependency only.
 

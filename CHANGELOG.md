@@ -65,6 +65,9 @@ that depends on a crate under `libs/rust/` can observe.
   `StorageError::KeyFile`, and internal errors return `StorageError::Other`.
   A chain that disagrees with stored keys is refused before any key is
   created, and locations enforce owner kinds.
+- **Breaking:** `lorebay-testkit`: `database::postgres` starts its own Postgres
+  container through Testcontainers; `POSTGRES_URL` is removed. Drop any
+  hand-started test Postgres.
 - **Breaking:** `lorebay-types`: `Secret`'s `Debug` output is `[redacted]`,
   and `Secret` implements `Display` with the same text. `lorebay-types` adds
   the keyset cursor codec (`encode_keyset_cursor`, `decode_keyset_cursor`,

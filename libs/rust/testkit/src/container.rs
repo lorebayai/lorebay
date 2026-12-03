@@ -1,0 +1,145 @@
+use std::sync::OnceLock;
+use std::sync::mpsc::{Sender, channel};
+use std::thread;
+
+use anyhow::{Context, Error, Result, anyhow};
+use testcontainers::core::{IntoContainerPort, Mount, WaitFor};
+use testcontainers::runners::AsyncRunner;
+use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+use tokio::runtime;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
+
+pub(crate) struct Lease;
+
+impl Lease {
+    pub(crate) async fn acquire() -> Result<(Self, String)> {
+        let (reply, started) = oneshot::channel();
+        service()
+            .send(Command::Acquire(reply))
+            .map_err(|_| anyhow!(SERVICE_STOPPED))?;
+        // A cancelled caller still releases its reservation while startup is pending.
+        let lease = Self;
+        let url = started
+            .await
+            .context(SERVICE_STOPPED)?
+            .map_err(Error::msg)?;
+        Ok((lease, url))
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        let (done, removed) = channel();
+        if service().send(Command::Release(done)).is_ok() {
+            // The test process can exit as soon as the last fixture is dropped.
+            removed.recv().ok();
+        }
+    }
+}
+
+const CONTAINER_LABEL: &str = "org.lorebay.testkit";
+const IMAGE_TAG: &str =
+    "18.7@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc";
+const POSTGRES_PASSWORD: &str = "lorebay_test";
+const POSTGRES_PORT: u16 = 5432;
+const POSTGRES_USER: &str = "lorebay_test";
+const READY_MESSAGE: &str = "database system is ready to accept connections";
+const SERVICE_STOPPED: &str = "the test Postgres container worker has stopped";
+
+enum Command {
+    Acquire(oneshot::Sender<Result<String, String>>),
+    Release(Sender<()>),
+}
+
+struct Running {
+    container: ContainerAsync<GenericImage>,
+    url: String,
+}
+
+#[derive(Default)]
+struct Service {
+    running: Option<Running>,
+    leases: usize,
+}
+
+impl Service {
+    async fn acquire(&mut self) -> Result<String> {
+        self.leases += 1;
+        let running = match &self.running {
+            Some(running) => running,
+            None => self.running.insert(start().await?),
+        };
+        Ok(running.url.clone())
+    }
+
+    async fn release(&mut self) {
+        self.leases -= 1;
+        if self.leases == 0
+            && let Some(running) = self.running.take()
+        {
+            running.container.rm().await.ok();
+        }
+    }
+
+    async fn serve(mut self, mut commands: UnboundedReceiver<Command>) {
+        while let Some(command) = commands.recv().await {
+            match command {
+                Command::Acquire(reply) => {
+                    let result = self.acquire().await.map_err(|error| format!("{error:#}"));
+                    reply.send(result).ok();
+                }
+                Command::Release(done) => {
+                    self.release().await;
+                    done.send(()).ok();
+                }
+            }
+        }
+    }
+}
+
+fn service() -> &'static UnboundedSender<Command> {
+    static SERVICE: OnceLock<UnboundedSender<Command>> = OnceLock::new();
+    SERVICE.get_or_init(|| {
+        let (commands, receiver) = unbounded_channel();
+        // Each test has its own runtime, which can end while others still use the container.
+        thread::Builder::new()
+            .name("test-postgres".into())
+            .spawn(move || {
+                if let Ok(runtime) = runtime::Builder::new_current_thread().enable_all().build() {
+                    runtime.block_on(Service::default().serve(receiver));
+                }
+            })
+            .ok();
+        commands
+    })
+}
+
+async fn start() -> Result<Running> {
+    let container = GenericImage::new("postgres", IMAGE_TAG)
+        .with_exposed_port(POSTGRES_PORT.tcp())
+        .with_wait_for(WaitFor::message_on_stderr(READY_MESSAGE))
+        .with_wait_for(WaitFor::message_on_stdout(READY_MESSAGE))
+        .with_env_var("POSTGRES_USER", POSTGRES_USER)
+        .with_env_var("POSTGRES_PASSWORD", POSTGRES_PASSWORD)
+        .with_env_var("POSTGRES_DB", "postgres")
+        .with_cmd([
+            "-c",
+            "fsync=off",
+            "-c",
+            "synchronous_commit=off",
+            "-c",
+            "full_page_writes=off",
+            "-c",
+            "max_connections=500",
+        ])
+        .with_mount(Mount::tmpfs_mount("/var/lib/postgresql"))
+        .with_label(CONTAINER_LABEL, "postgres")
+        .start()
+        .await
+        .context("could not start the test Postgres container")?;
+    let host = container.get_host().await?;
+    let port = container.get_host_port_ipv4(POSTGRES_PORT).await?;
+    let url = format!("postgres://{POSTGRES_USER}:{POSTGRES_PASSWORD}@{host}:{port}");
+    Ok(Running { container, url })
+}
