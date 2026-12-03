@@ -28,7 +28,15 @@ pub enum SignInKind {
 pub struct SignInCapabilities {
     pub kind: SignInKind,
     /// The configured providers of an `Oidc` method; empty for the others.
-    pub providers: Vec<String>,
+    pub providers: Vec<OidcProvider>,
+}
+
+/// One configured OIDC provider, as discovery lists it.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct OidcProvider {
+    pub id: String,
+    pub name: String,
 }
 
 pub fn default_sign_in_methods(_config: &Config) -> Vec<Arc<dyn SignInMethod>> {

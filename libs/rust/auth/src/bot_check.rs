@@ -8,7 +8,7 @@ use typed_builder::TypedBuilder;
 
 use crate::Config;
 
-/// Proves a sign-up or a recovery comes from a person.
+/// Proves a sign-up, a password sign-in or a recovery comes from a person.
 pub trait BotCheck: Send + Sync {
     fn capabilities(&self) -> BotCheckCapabilities;
 
