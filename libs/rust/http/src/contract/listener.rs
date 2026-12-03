@@ -1,16 +1,24 @@
 use std::future::{Future, pending};
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
+use std::str;
 use std::sync::Arc;
 use std::task::{Context, Poll, ready};
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{DefaultBodyLimit, Request, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Request, State};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Error, Router};
-use http::header::{CONTENT_LENGTH, CONTENT_TYPE, TRANSFER_ENCODING};
+use http::header::{
+    CONNECTION, CONTENT_LENGTH, CONTENT_TYPE, COOKIE, FORWARDED, PROXY_AUTHORIZATION, TE, TRAILER,
+    TRANSFER_ENCODING, UPGRADE,
+};
+use http::request::Parts;
+use http::{HeaderMap, HeaderName};
 use http_body::{Body as HttpBody, Frame};
+use ipnet::IpNet;
 use lorebay_problem::Problem;
 use pin_project_lite::pin_project;
 use tokio::sync::watch;
@@ -18,7 +26,8 @@ use tokio::time::{Instant, Sleep, sleep, sleep_until, timeout};
 use typed_builder::TypedBuilder;
 
 use super::{
-    ProblemResponse, payload_too_large, request_timeout, server_timeout, unsupported_media_type,
+    ProblemResponse, payload_too_large, request_timeout, server_internal, server_timeout,
+    unsupported_media_type,
 };
 
 /// Maximum request body size, in bytes, unless a route sets its own limit.
@@ -31,6 +40,21 @@ pub const BODY_WHOLE_LIMIT: Duration = Duration::from_secs(120);
 pub const ROUTE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Media type accepted by default for requests with bodies.
 pub const JSON_MEDIA_TYPE: &str = "application/json";
+/// Internal listeners accept the client address from this header.
+pub const CLIENT_ADDRESS_HEADER: &str = "lorebay-client-address";
+
+/// Selects which forwarding data can supply the client address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ListenerKind {
+    /// Uses the client address header when present and valid.
+    Internal,
+    /// Resolves forwarded addresses through configured trusted proxies.
+    Public,
+}
+
+/// The client's address, for logs and abuse limits, never for authorization.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ClientIp(pub IpAddr);
 
 /// A route group's limits, constants per router.
 #[derive(Clone, Debug, TypedBuilder)]
@@ -49,6 +73,30 @@ pub struct RouteLimits {
     pub media_types: Vec<&'static str>,
 }
 
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = ProblemResponse;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        parts
+            .extensions
+            .get::<Self>()
+            .copied()
+            .ok_or_else(|| server_internal().into())
+    }
+}
+
+/// Sets `ClientIp`, then strips `Cookie`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, the client address header and hop-by-hop headers.
+pub fn apply_listener<S: Clone + Send + Sync + 'static>(
+    router: Router<S>,
+    kind: ListenerKind,
+    trusted_proxies: Vec<IpNet>,
+) -> Router<S> {
+    router.layer(from_fn_with_state(
+        (kind, Arc::<[IpNet]>::from(trusted_proxies)),
+        prepare_request,
+    ))
+}
+
 /// Bounds the bodies, media types and run time of `router`'s routes. Apply before `apply_problems` to render refusals.
 pub fn apply_limits<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
@@ -57,6 +105,91 @@ pub fn apply_limits<S: Clone + Send + Sync + 'static>(
     router
         .layer(DefaultBodyLimit::disable())
         .layer(from_fn_with_state(Arc::new(limits), limit_request))
+}
+
+const X_FORWARDED_FOR: &str = "x-forwarded-for";
+const X_FORWARDED_PREFIX: &str = "x-forwarded-";
+
+async fn prepare_request(
+    State((kind, trusted_proxies)): State<(ListenerKind, Arc<[IpNet]>)>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    if let Some(ConnectInfo(peer)) = request.extensions().get::<ConnectInfo<SocketAddr>>() {
+        let client = match kind {
+            ListenerKind::Internal => request
+                .headers()
+                .get(CLIENT_ADDRESS_HEADER)
+                .and_then(|value| parse_address(value.as_bytes()))
+                .unwrap_or_else(|| peer.ip()),
+            ListenerKind::Public => {
+                forwarded_client(request.headers(), peer.ip(), &trusted_proxies)
+            }
+        };
+        request.extensions_mut().insert(ClientIp(client));
+    } else {
+        request.extensions_mut().remove::<ClientIp>();
+    }
+    strip_headers(request.headers_mut());
+    next.run(request).await
+}
+
+fn forwarded_client(headers: &HeaderMap, peer: IpAddr, trusted_proxies: &[IpNet]) -> IpAddr {
+    let forwarded = headers.get_all(X_FORWARDED_FOR);
+    let hops = forwarded
+        .iter()
+        .rev()
+        .flat_map(|value| value.as_bytes().rsplit(|byte| *byte == b','));
+    let mut client = peer;
+    for hop in hops {
+        if !trusted_proxies
+            .iter()
+            .any(|network| network.contains(&client))
+        {
+            break;
+        }
+        let Some(address) = parse_address(hop) else {
+            break;
+        };
+        client = address;
+    }
+    client
+}
+
+fn parse_address(bytes: &[u8]) -> Option<IpAddr> {
+    str::from_utf8(bytes.trim_ascii()).ok()?.parse().ok()
+}
+
+fn strip_headers(headers: &mut HeaderMap) {
+    let named_by_connection = headers
+        .get_all(CONNECTION)
+        .iter()
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b','))
+        .filter_map(|name| HeaderName::from_bytes(name.trim_ascii()).ok());
+    let forwarded = headers
+        .keys()
+        .filter(|name| name.as_str().starts_with(X_FORWARDED_PREFIX))
+        .cloned();
+    let names: Vec<_> = named_by_connection.chain(forwarded).collect();
+    for name in names {
+        headers.remove(name);
+    }
+    for name in [
+        CLIENT_ADDRESS_HEADER,
+        CONNECTION.as_str(),
+        COOKIE.as_str(),
+        FORWARDED.as_str(),
+        "keep-alive",
+        PROXY_AUTHORIZATION.as_str(),
+        "proxy-connection",
+        TE.as_str(),
+        TRAILER.as_str(),
+        TRANSFER_ENCODING.as_str(),
+        UPGRADE.as_str(),
+        "x-real-ip",
+    ] {
+        headers.remove(name);
+    }
 }
 
 async fn limit_request(

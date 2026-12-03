@@ -1,19 +1,28 @@
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::future::pending;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::Request;
+use axum::extract::{ConnectInfo, Request};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{StreamExt, stream};
 use http::header::{CONTENT_LENGTH, CONTENT_TYPE, RETRY_AFTER, TRANSFER_ENCODING};
-use http::{HeaderValue, StatusCode};
-use lorebay_http::{ProblemSettings, RouteLimits, apply_limits, apply_problems};
+use http::request::Builder as RequestBuilder;
+use http::{HeaderMap, HeaderValue, Request as HttpRequest, StatusCode};
+use ipnet::IpNet;
+use lorebay_config::{SectionSources, load_sections};
+use lorebay_http::{
+    ClientIp, Config, ListenerKind, ProblemSettings, RouteLimits, apply_limits, apply_listener,
+    apply_problems,
+};
 use lorebay_problem::ExitCodes;
-use serde_json::json;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 
@@ -22,6 +31,177 @@ use crate::helpers::{HOST, call, request};
 const ROUTE_BUDGET: Duration = Duration::from_millis(100);
 const SLOW: Duration = Duration::from_millis(500);
 const TEST_BUDGET: Duration = Duration::from_secs(3);
+const HEADERS_PATH: &str = "/v1/headers";
+
+#[tokio::test]
+async fn forwarding_headers_never_reach_handler() {
+    let router = listener_router(ListenerKind::Public);
+    let request = HttpRequest::get(HEADERS_PATH)
+        .header("cookie", "session=example")
+        .header("forwarded", "for=203.0.113.9")
+        .header("x-forwarded-for", "198.51.100.7")
+        .header("x-forwarded-proto", "https")
+        .header("x-forwarded-extra", "example")
+        .header("x-real-ip", "203.0.113.9")
+        .header("lorebay-client-address", "198.51.100.20")
+        .header("connection", "x-hop")
+        .header("connection", "invalid token, X-Other-Hop")
+        .header("x-hop", "first")
+        .header("x-other-hop", "second")
+        .header("keep-alive", "timeout=5")
+        .header("proxy-authorization", "Bearer proxy")
+        .header("proxy-connection", "keep-alive")
+        .header("te", "trailers")
+        .header("trailer", "x-trailing")
+        .header("transfer-encoding", "chunked")
+        .header("upgrade", "websocket")
+        .header("authorization", "Bearer caller");
+    let (status, _, body) = call(router.clone(), from_peer(request, "10.0.0.2:40000")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"headers": ["authorization"], "client_ip": "198.51.100.7"})
+    );
+
+    let preflight = HttpRequest::options(HEADERS_PATH)
+        .header("origin", "https://lorebay.example.com")
+        .header("access-control-request-method", "POST");
+    let (status, headers, _) = call(router, from_peer(preflight, "10.0.0.2:40000")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("access-control-allow-origin"));
+}
+
+#[tokio::test]
+async fn client_ip_comes_from_trusted_proxy_hops() {
+    let router = listener_router(ListenerKind::Public);
+    for (peer, fields, client) in [
+        (
+            "10.0.0.2:40000",
+            &["203.0.113.9, 198.51.100.7, 10.0.0.5"][..],
+            "198.51.100.7",
+        ),
+        (
+            "10.0.0.2:40000",
+            &["203.0.113.9, 198.51.100.7", "10.0.0.5"],
+            "198.51.100.7",
+        ),
+        ("10.0.0.2:40000", &["garbage, 10.0.0.5"], "10.0.0.5"),
+        (
+            "10.0.0.2:40000",
+            &["203.0.113.9", "garbage", "10.0.0.5"],
+            "10.0.0.5",
+        ),
+        ("10.0.0.2:40000", &["10.0.0.4, 10.0.0.5"], "10.0.0.4"),
+        ("192.0.2.1:40000", &["198.51.100.7, 10.0.0.5"], "192.0.2.1"),
+    ] {
+        let mut request = HttpRequest::get(HEADERS_PATH);
+        for field in fields {
+            request = request.header("x-forwarded-for", *field);
+        }
+        assert_client_ip(router.clone(), from_peer(request, peer), client).await;
+    }
+
+    let request =
+        HttpRequest::get(HEADERS_PATH).header("x-forwarded-for", b"\xff, 10.0.0.5".as_slice());
+    assert_client_ip(router, from_peer(request, "10.0.0.2:40000"), "10.0.0.5").await;
+}
+
+#[tokio::test]
+async fn client_ip_uses_internal_address_or_peer_on_internal_listener() {
+    let router = listener_router(ListenerKind::Internal);
+    for (address, client) in [
+        ("198.51.100.20", "198.51.100.20"),
+        ("203.0.113.9:40000", "10.0.0.2"),
+    ] {
+        let request = HttpRequest::get(HEADERS_PATH)
+            .header("lorebay-client-address", address)
+            .header("x-forwarded-for", "198.51.100.7");
+        assert_client_ip(router.clone(), from_peer(request, "10.0.0.2:40000"), client).await;
+    }
+}
+
+#[tokio::test]
+async fn client_ip_reports_server_problem_without_connection_info() {
+    let (status, headers, body) =
+        call(listener_router(ListenerKind::Public), request(HEADERS_PATH)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
+    assert_eq!(
+        body,
+        json!({
+            "type": "about:blank",
+            "title": "Internal error",
+            "status": 500,
+            "code": "server.internal",
+            "detail": "Something went wrong on lorebay.example.com. Try again."
+        })
+    );
+}
+
+#[test]
+fn client_ip_trusted_proxies_load_networks_and_bare_addresses() {
+    #[derive(Deserialize)]
+    struct Settings {
+        http: Config,
+    }
+
+    let sources = SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .environment(BTreeMap::from([(
+            "LOREBAY__HTTP__TRUSTED_PROXIES".to_owned(),
+            "10.0.0.0/8, 192.0.2.7".to_owned(),
+        )]))
+        .build();
+    let settings: Settings = load_sections(&sources).expect("the proxy networks are valid");
+    assert_eq!(
+        settings.http.trusted_proxies,
+        [proxy_network("10.0.0.0/8"), proxy_network("192.0.2.7/32")]
+    );
+    let json: Config = serde_json::from_value(json!({"trusted_proxies": ["2001:db8::7"]}))
+        .expect("a bare IPv6 address is a valid proxy network");
+    assert_eq!(json.trusted_proxies, [proxy_network("2001:db8::7/128")]);
+}
+
+fn listener_router(kind: ListenerKind) -> Router {
+    let routes = Router::new().route(HEADERS_PATH, get(seen_headers).options(seen_headers));
+    let settings = ProblemSettings::builder()
+        .exit_codes(ExitCodes::Omit)
+        .host(HOST)
+        .build();
+    apply_problems(
+        apply_listener(routes, kind, vec![proxy_network("10.0.0.0/8")]),
+        settings,
+    )
+}
+
+#[expect(clippy::expect_used, reason = "an invalid network fails the scenario")]
+fn proxy_network(cidr: &str) -> IpNet {
+    cidr.parse().expect("the fixture uses a valid CIDR")
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "an invalid fixture request fails the scenario"
+)]
+fn from_peer(builder: RequestBuilder, peer: &str) -> Request {
+    let address: SocketAddr = peer.parse().expect("the fixture has a valid peer address");
+    builder
+        .extension(ConnectInfo(address))
+        .body(Body::empty())
+        .expect("the fixture has valid request headers")
+}
+
+async fn seen_headers(ClientIp(client): ClientIp, headers: HeaderMap) -> Json<Value> {
+    let mut names: Vec<_> = headers.keys().map(|name| name.as_str()).collect();
+    names.sort_unstable();
+    Json(json!({"headers": names, "client_ip": client}))
+}
+
+async fn assert_client_ip(router: Router, request: Request, expected: &str) {
+    let (status, _, body) = call(router, request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, json!({"headers": [], "client_ip": expected}));
+}
 
 #[tokio::test]
 async fn body_past_limit_answers_payload_too_large() {

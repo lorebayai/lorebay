@@ -90,6 +90,10 @@ that depends on a crate under `libs/rust/` can observe.
   and a `Z` suffix.
 - `lorebay-http` adds `apply_limits` and `RouteLimits` for request media
   types, body size, body read deadlines, and route timeouts after the body ends.
+- **Breaking:** `lorebay-http::Config` adds `trusted_proxies` for CIDR networks
+  and individual IP addresses. Set `trusted_proxies: Vec::new()` on existing
+  struct literals for direct connections. `apply_listener` resolves `ClientIp`
+  and strips forwarding, cookie, and hop-by-hop request headers.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
