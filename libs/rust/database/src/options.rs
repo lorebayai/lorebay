@@ -19,6 +19,8 @@ use std::time::Instant;
 use fluent_uri::Uri;
 #[cfg(feature = "sqlite")]
 use fluent_uri::pct_enc::EStr;
+#[cfg(feature = "sqlite")]
+use fluent_uri::pct_enc::encoder::Query;
 use lorebay_types::Secret;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use sea_orm::ConnectOptions;
@@ -134,10 +136,6 @@ impl DatabaseOptions {
                     .await
                     .map_err(|error| DbErr::Conn(RuntimeErr::SqlxError(error.into())))?;
                 let mut options = self.connect_options();
-                let deadline = match mode {
-                    PoolMode::Migrations => SqliteWriteDeadline::default(),
-                    PoolMode::Runtime(deadline) => deadline,
-                };
                 options
                     .max_connections(1)
                     .acquire_timeout(CONNECT_TIMEOUT)
@@ -152,7 +150,9 @@ impl DatabaseOptions {
                             .foreign_keys(true)
                             .busy_timeout(WRITE_BOUND)
                     });
-                configure_sqlite_deadline(&mut options, deadline);
+                if let PoolMode::Runtime(deadline) = mode {
+                    configure_sqlite_deadline(&mut options, deadline);
+                }
                 Ok(SqlxSqliteConnector::connect(options)
                     .with_subscriber(Dispatch::none())
                     .await?)
@@ -256,12 +256,8 @@ impl SqliteVfs {
 async fn prepare_sqlite_file(url: &str) -> Result<Option<String>, sqlx::Error> {
     let options: SqliteConnectOptions = url.parse()?;
     let filename = options.get_filename();
-    // SQLx exposes its open options through the URL, without a mode getter.
-    let open_options = options
-        .clone()
-        .filename("")
-        .create_if_missing(false)
-        .to_url_lossy();
+    let options = options.clone().filename("");
+    let open_options = options.to_url_lossy();
     let mut mode = SqliteMode::Create;
     let mut wraps_filename = false;
     let mut vfs = SqliteVfs::Unix;
@@ -269,11 +265,24 @@ async fn prepare_sqlite_file(url: &str) -> Result<Option<String>, sqlx::Error> {
         match (key.as_ref(), value.as_ref()) {
             ("mode", "ro") => mode = SqliteMode::ReadOnly,
             ("mode", "memory") => mode = SqliteMode::Memory,
+            ("mode", "rw") if has_outer_sqlite_mode(url) => mode = SqliteMode::ReadWrite,
+            ("mode", "rwc") => {
+                // SQLx's open flags give read-only priority over create, unlike its URL serializer.
+                if options
+                    .clone()
+                    .create_if_missing(false)
+                    .to_url_lossy()
+                    .query_pairs()
+                    .any(|(key, value)| key == "mode" && value == "ro")
+                {
+                    mode = SqliteMode::ReadOnly;
+                }
+            }
             ("vfs", name) => {
                 wraps_filename = true;
                 vfs = SqliteVfs::from_name(name.as_bytes());
             }
-            ("immutable", "true") => wraps_filename = true,
+            ("immutable", "true") => return Ok(None),
             _ => {}
         }
     }
@@ -289,20 +298,30 @@ async fn prepare_sqlite_file(url: &str) -> Result<Option<String>, sqlx::Error> {
 }
 
 #[cfg(feature = "sqlite")]
+fn has_outer_sqlite_mode(url: &str) -> bool {
+    // SQLx serializes an omitted mode and an explicit rw identically.
+    url.split_once('?').is_some_and(|(_, query)| {
+        query
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .filter_map(|(key, _)| EStr::<Query>::new(key))
+            .any(|key| key.decode().to_bytes().as_ref() == b"mode")
+    })
+}
+
+#[cfg(feature = "sqlite")]
 async fn prepare_native_sqlite_file(
     filename: &str,
     mut mode: SqliteMode,
 ) -> Result<Option<String>, sqlx::Error> {
     let uri = parse_sqlite_file_uri(filename)?;
-    let authority = uri.authority();
-    if authority
-        .as_ref()
-        .is_some_and(|authority| !matches!(authority.as_str(), "" | "localhost"))
-    {
+    let authority = uri.authority().map(|authority| authority.as_str());
+    if authority.is_some_and(|authority| !matches!(authority, "" | "localhost")) {
         return Ok(None);
     }
     let mut adjusted_query = Vec::new();
     let mut adjusted = false;
+    let mut immutable = None;
     let mut vfs = SqliteVfs::Unix;
     let mut parameters = uri
         .query()
@@ -319,6 +338,10 @@ async fn prepare_native_sqlite_file(
         let mut prepared = parameter.as_str();
         match until_nul(&key) {
             b"cache" if !matches!(value, b"private" | b"shared") => break,
+            b"immutable" => {
+                // sqlite3_uri_parameter returns the first matching value.
+                immutable.get_or_insert_with(|| sqlite_uri_boolean(value));
+            }
             b"mode" => {
                 let Some(requested) =
                     SqliteMode::from_parameter(value).filter(|&requested| mode.permits(requested))
@@ -338,7 +361,7 @@ async fn prepare_native_sqlite_file(
         let _ = parameters.next();
         adjusted_query.push(prepared);
     }
-    if parameters.peek().is_none() && mode == SqliteMode::Create {
+    if parameters.peek().is_none() && mode == SqliteMode::Create && !immutable.unwrap_or_default() {
         let filename = uri.path().decode().to_bytes();
         create_sqlite_file(Path::new(OsStr::from_bytes(until_nul(&filename))), vfs).await?;
     }
@@ -346,12 +369,39 @@ async fn prepare_native_sqlite_file(
     adjusted_query.extend(parameters.map(EStr::as_str));
     Ok(adjusted.then(|| {
         let authority = authority.map_or_else(String::new, |authority| format!("//{authority}"));
-        format!(
-            "file:{authority}{}?{}",
-            uri.path(),
-            adjusted_query.join("&")
-        )
+        let path = uri.path();
+        let query = adjusted_query.join("&");
+        format!("file:{authority}{path}?{query}")
     }))
+}
+
+#[cfg(feature = "sqlite")]
+fn sqlite_uri_boolean(value: &[u8]) -> bool {
+    // sqlite3GetBoolean tests the low byte of a signed 32-bit numeric prefix.
+    if value.first().is_some_and(u8::is_ascii_digit) {
+        let (digits, radix) = match value {
+            [b'0', b'x' | b'X', rest @ ..] => (
+                rest.split(|byte| !byte.is_ascii_hexdigit())
+                    .next()
+                    .unwrap_or_default(),
+                16,
+            ),
+            _ => (
+                value
+                    .split(|byte| !byte.is_ascii_digit())
+                    .next()
+                    .unwrap_or_default(),
+                10,
+            ),
+        };
+        return str::from_utf8(digits)
+            .ok()
+            .and_then(|digits| i32::from_str_radix(digits, radix).ok())
+            .is_some_and(|number| number % 256 != 0);
+    }
+    [b"yes".as_slice(), b"true", b"on"]
+        .iter()
+        .any(|truthy| value.eq_ignore_ascii_case(truthy))
 }
 
 #[cfg(feature = "sqlite")]

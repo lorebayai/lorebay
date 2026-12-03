@@ -7,6 +7,7 @@ fileGroups:
     - "/libs/rust/core-migration/Cargo.toml"
     - "/libs/rust/core-migration/src/**/*"
     - "/libs/rust/database/src/**/*"
+    - "/libs/rust/types/src/**/*"
 
 tasks:
   build:

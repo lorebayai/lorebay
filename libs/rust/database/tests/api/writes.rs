@@ -234,6 +234,42 @@ async fn write_commits_postgres_when_deferred_trigger_runs_past_bound() {
 }
 
 #[tokio::test]
+async fn write_answers_timeout_when_postgres_timeout_setup_stalls() {
+    if backend() != Backend::Postgres {
+        return;
+    }
+    let test = test_database().await;
+    install_slow_timeout_setup(&test.admin)
+        .await
+        .expect("the fixture must delay the initial timeout statement on the server");
+    let url = format!(
+        "{}?options[search_path]=public,pg_catalog",
+        test.url.expose()
+    );
+    let options = DatabaseOptions::from_url(url.into()).expect("the fixture uses Postgres");
+    let database = Database::connect(&options)
+        .await
+        .expect("the runtime can connect before setting a transaction timeout");
+    let mut work_started = false;
+
+    let result = database
+        .write(async |_| {
+            work_started = true;
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        !work_started,
+        "the callback cannot run when transaction setup fails"
+    );
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "the work deadline expires before Postgres reports the setup error"
+    );
+}
+
+#[tokio::test]
 async fn write_refuses_row_naming_missing_parent() {
     let test = test_database().await;
     let id = Uuid::now_v7();
@@ -356,5 +392,23 @@ async fn install_deferred_commit_trigger(admin: &impl ConnectionTrait) -> Result
             .execute_raw(Statement::from_string(DbBackend::Postgres, sql.to_owned()))
             .await?;
     }
+    Ok(())
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no builder for Postgres functions"
+)]
+async fn install_slow_timeout_setup(admin: &impl ConnectionTrait) -> Result<(), DbErr> {
+    let sql = "CREATE FUNCTION public.set_config(text, text, boolean) RETURNS text
+               LANGUAGE plpgsql AS $$
+               BEGIN
+                   PERFORM pg_catalog.pg_sleep(1.5);
+                   RAISE EXCEPTION 'fixture delayed transaction timeout setup';
+               END
+               $$";
+    admin
+        .execute_raw(Statement::from_string(DbBackend::Postgres, sql.to_owned()))
+        .await?;
     Ok(())
 }

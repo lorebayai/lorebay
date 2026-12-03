@@ -90,24 +90,33 @@ impl Database {
         let started = Instant::now();
         let _timer = WriteTimer(started);
         let deadline = started + WRITE_BOUND;
-        match self.backend {
-            Backend::Postgres => set_postgres_timeout(&transaction, WRITE_BOUND)
-                .await
-                .map_err(|error| self.database_failure(error))?,
-            Backend::Sqlite => {
-                #[cfg(feature = "sqlite")]
-                self.sqlite_deadline.set(Some(deadline));
-            }
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            self.sqlite_deadline.set(Some(deadline));
         }
 
-        let outcome = match timeout_at(deadline.into(), work(&transaction)).await {
+        let bounded_work = async {
+            if self.backend == Backend::Postgres {
+                let setup = set_postgres_timeout(&transaction, WRITE_BOUND).await;
+                if Instant::now() >= deadline {
+                    return Err(WriteError::Timeout);
+                }
+                setup.map_err(|error| self.database_failure(error))?;
+            }
+            work(&transaction).await.map_err(|error| {
+                if is_timeout(self.backend, &error) {
+                    WriteError::Timeout
+                } else {
+                    WriteError::Operation(error)
+                }
+            })
+        };
+        let outcome = match timeout_at(deadline.into(), bounded_work).await {
             Ok(Ok(value)) if Instant::now() < deadline => self
                 .prepare_commit(&transaction, deadline)
                 .await
                 .map(|()| value),
-            Ok(Err(error)) if !is_timeout(self.backend, &error) => {
-                Err(WriteError::Operation(error))
-            }
+            Ok(Err(error)) => Err(error),
             _ => Err(WriteError::Timeout),
         };
         let value = match outcome {

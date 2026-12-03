@@ -206,20 +206,6 @@ async fn connect_rejects_invalid_sqlite_open_options_without_creating_file() {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "a file-backed database must persist on disk"
-)]
-async fn assert_private_file(path: &Path) {
-    let metadata = fs::metadata(path)
-        .await
-        .expect("a file-backed database persists on disk");
-    assert_eq!(
-        metadata.permissions().mode() & 0o777,
-        0o600,
-        "only the owner can read or write a new database file"
-    );
-}
 #[tokio::test]
 async fn connect_keeps_sqlite_file_uri_in_memory_when_requested() {
     let file = sqlite().expect("a fresh path exposes unintended file creation");
@@ -251,18 +237,53 @@ async fn connect_keeps_sqlite_file_uri_in_memory_when_requested() {
 
 #[tokio::test]
 async fn connect_refuses_missing_file_when_sqlite_uri_requests_existing_database() {
-    let file = sqlite().expect("a fresh path exposes unintended file creation");
-    for mode in ["ro", "rw"] {
-        let url = format!("sqlite:file:{}%3Fmode={mode}", file.path().display());
-        let options =
-            DatabaseOptions::from_url(url.into()).expect("a native file URI selects SQLite");
-        assert!(
-            Database::connect(&options).await.is_err(),
-            "an open-only mode requires an existing file"
-        );
-        assert!(
-            !file.path().exists(),
-            "an open-only mode leaves the missing path alone"
-        );
+    let mut open_only = true;
+    for (prefix, suffix) in [
+        ("sqlite://", "?mode=rw"),
+        ("sqlite:", "?m%6Fde=r%77"),
+        ("sqlite:file:", "?mode=rw"),
+        ("sqlite:file:", "%3Fmode=ro"),
+        ("sqlite:file:", "%3Fmode=rw"),
+        ("sqlite:file:", "%3Fmode=rwc?mode=rw"),
+        ("sqlite://", "?immutable=true"),
+        ("sqlite:", "?mode=rwc&immutable=0&immutable=1"),
+        ("sqlite:file:", "%3Fimmutable=1"),
+        ("sqlite:file:", "%3Fimmutable=YeS%26mode=rwc"),
+        ("sqlite:file:", "%3F%2569mmutable=%2531%26immutable=off"),
+        ("sqlite:file:", "%3Fimmutable=257suffix"),
+        ("sqlite:file:", "%3Fimmutable=0x101"),
+    ] {
+        let runtime_file = sqlite().expect("a fresh path exposes unintended runtime creation");
+        let migration_file = sqlite().expect("a fresh path exposes unintended migration creation");
+        let runtime_url = format!("{prefix}{}{suffix}", runtime_file.path().display());
+        let migration_url = format!("{prefix}{}{suffix}", migration_file.path().display());
+        let runtime_options =
+            DatabaseOptions::from_url(runtime_url.into()).expect("the URL selects SQLite");
+        let migration_options =
+            DatabaseOptions::from_url(migration_url.into()).expect("the URL selects SQLite");
+
+        open_only &= Database::connect(&runtime_options).await.is_err();
+        open_only &= !runtime_file.path().exists();
+        open_only &= migration_options.connect_for_migrations().await.is_err();
+        open_only &= !migration_file.path().exists();
     }
+    assert!(
+        open_only,
+        "open-only URLs must refuse a connection and leave the file missing"
+    );
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "a file-backed database must persist on disk"
+)]
+async fn assert_private_file(path: &Path) {
+    let metadata = fs::metadata(path)
+        .await
+        .expect("a file-backed database persists on disk");
+    assert_eq!(
+        metadata.permissions().mode() & 0o777,
+        0o600,
+        "only the owner can read or write a new database file"
+    );
 }
