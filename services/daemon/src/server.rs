@@ -20,6 +20,7 @@ use lorebay_database::DATABASE_FILE;
 use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, serve};
 use lorebay_server::local_files::LocalDirectory;
 use lorebay_server::{create_data_directory, library_settings, library_state};
+use lorebay_types::public_url::PublicUrl;
 use lorebay_types::{Clock, Parts, SystemClock};
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
@@ -80,7 +81,7 @@ pub async fn run(
         parts.insert(identity);
         parts.insert(rate_limits);
         parts.insert(server_config.auth.clone());
-        parts.insert(server_config.public_url.clone());
+        parts.insert(PublicUrl(server_config.public_url.clone()));
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
         parts.insert::<Arc<dyn ConsentPages>>(Arc::new(EmbeddedConsentPages));
         let settings = library_settings(&server_config, MCP_SERVER_NAME);

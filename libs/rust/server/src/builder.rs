@@ -17,6 +17,7 @@ use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, Notifier, default_notifier};
 use lorebay_renderer::{PreviewRenderer, default_preview_renderer};
 use lorebay_storage::{BlobStore, KeyProvider, default_blob_store, default_key_provider};
+use lorebay_types::public_url::PublicUrl;
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigrationTrait;
@@ -310,7 +311,7 @@ impl ServerBuilder {
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.audit.clone());
     parts.insert(config.auth.clone());
-    parts.insert(config.public_url.clone());
+    parts.insert(PublicUrl(config.public_url.clone()));
     parts.insert(config.core.clone());
     parts.insert(config.http.clone());
     parts.insert(config.jobs.clone());

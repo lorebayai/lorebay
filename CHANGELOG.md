@@ -56,7 +56,8 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `AuthState` no longer implements `Default`;
   `lorebay_auth::state(&Parts)` returns a `Result` that names a missing
   part. Supply the database, library, identity, consent pages, rate limits,
-  clock, public origin as a `String`, and auth config before constructing it.
+  clock, public origin as `lorebay_types::public_url::PublicUrl`, and auth
+  config before constructing it.
 - **Breaking:** `ServerBuilder::build()` is async and returns
   `Result<Router>`; call `build().await?` to create the data directory and
   open the database and local stores.

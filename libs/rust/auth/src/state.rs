@@ -7,6 +7,7 @@ use anyhow::{Context, Result};
 use lorebay_config::ConfigError;
 use lorebay_core::LibraryState;
 use lorebay_http::RateLimitStore;
+use lorebay_types::public_url::PublicUrl;
 use lorebay_types::{Clock, Parts};
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
@@ -25,7 +26,7 @@ pub struct AuthState {
     pub rate_limits: Arc<dyn RateLimitStore>,
     pub clock: Arc<dyn Clock>,
     pub config: Config,
-    /// The public origin supplied as a String in Parts.
+    /// The public origin supplied as [`PublicUrl`] in Parts.
     pub public_url: String,
 }
 
@@ -66,7 +67,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .context("missing RateLimitStore")?,
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
-        .public_url(parts.get::<String>().context("missing public URL")?)
+        .public_url(parts.get::<PublicUrl>().context("missing public URL")?.0)
         .config(config)
         .build())
 }
