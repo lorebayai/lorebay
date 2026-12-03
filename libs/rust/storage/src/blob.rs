@@ -206,8 +206,10 @@ pub async fn write(
     match writer.write(location, bytes).await {
         Ok(written) => Ok(written),
         Err(error) => {
-            if let Some(upload) = writer.pending.upload.take() {
+            // The upload stays in the guard until the abort ends, so a drop meanwhile aborts again.
+            if let Some(upload) = writer.pending.upload.clone() {
                 abort_quietly(&*store, &upload).await;
+                writer.pending.upload = None;
             }
             Err(error)
         }

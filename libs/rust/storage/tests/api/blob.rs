@@ -5,10 +5,13 @@ use futures_util::{StreamExt, stream};
 use lorebay_storage::{BlobStore, PART_LEN, StorageError, write};
 use lorebay_testkit::object_store::object_store;
 use tokio::join;
+use tokio::time::timeout;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::helpers::{bytes_of, chunks, fake_store, poll_until, read_all, store};
+use crate::helpers::{
+    StallingAborts, TIMEOUT, bytes_of, chunks, fake_store, poll_until, read_all, store,
+};
 
 const CHUNK_LEN: usize = 1024 * 1024;
 
@@ -191,4 +194,18 @@ async fn delete_aborts_a_multipart_write_left_there() {
     )
     .await;
     assert_eq!(open, Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn write_aborts_upload_when_dropped_while_aborting() {
+    let (store, mut aborts) = StallingAborts::new();
+    let bytes = chunks(bytes_of(PART_LEN + 1), CHUNK_LEN);
+
+    let writing = tokio::spawn(write(store, "objects/stalled", bytes));
+    let first = timeout(TIMEOUT, aborts.recv()).await.unwrap();
+    assert_eq!(first, Some(1));
+    writing.abort();
+
+    let second = timeout(TIMEOUT, aborts.recv()).await.unwrap();
+    assert_eq!(second, Some(2));
 }
