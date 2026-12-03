@@ -1,4 +1,5 @@
 use std::convert::Infallible;
+use std::future::pending;
 use std::sync::Arc;
 use std::task::Poll;
 use std::time::Duration;
@@ -303,7 +304,7 @@ async fn slow_after_read(_bytes: Bytes) -> Json<()> {
 }
 
 async fn unread(request: Request) -> Json<()> {
-    sleep(SLOW).await;
+    pending::<()>().await;
     drop(request);
     Json(())
 }
