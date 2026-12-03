@@ -1,6 +1,6 @@
 [package]
 name = "lorebay-renderer"
-description = "The preview renderer client."
+description = "The preview renderer sidecar and its client."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,7 +10,6 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-axum.workspace = true
 futures-util.workspace = true
 lorebay-types.workspace = true
 typed-builder.workspace = true

@@ -1,11 +1,7 @@
-//! The preview renderer client and the preview routes.
+//! The preview renderer port and its default.
 
 pub use config::*;
 pub use renderer::*;
-pub use routes::*;
-pub use state::*;
 
 mod config;
 mod renderer;
-mod routes;
-mod state;

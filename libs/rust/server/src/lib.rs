@@ -18,5 +18,6 @@ mod jobs;
 mod migration;
 mod migrations;
 mod org_directory;
+mod previews;
 mod release_gates;
 mod router;

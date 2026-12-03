@@ -3,7 +3,6 @@ use lorebay_auth::AuthState;
 use lorebay_live::LiveState;
 use lorebay_mcp::McpState;
 use lorebay_notifications::NotificationsState;
-use lorebay_renderer::RendererState;
 use lorebay_types::Parts;
 use lorebay_web_api::ApiState;
 
@@ -15,7 +14,6 @@ pub struct AppState {
     live: LiveState,
     mcp: McpState,
     notifications: NotificationsState,
-    renderer: RendererState,
 }
 
 impl AppState {
@@ -26,7 +24,6 @@ impl AppState {
             live: lorebay_live::state(parts),
             mcp: lorebay_mcp::state(parts),
             notifications: lorebay_notifications::state(parts),
-            renderer: lorebay_renderer::state(parts),
         }
     }
 }
@@ -58,11 +55,5 @@ impl FromRef<AppState> for McpState {
 impl FromRef<AppState> for NotificationsState {
     fn from_ref(state: &AppState) -> Self {
         state.notifications.clone()
-    }
-}
-
-impl FromRef<AppState> for RendererState {
-    fn from_ref(state: &AppState) -> Self {
-        state.renderer.clone()
     }
 }
