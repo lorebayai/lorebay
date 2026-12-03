@@ -79,6 +79,7 @@ async fn sweep(context: &JobContext, rules: &[RetentionRule]) -> Result<()> {
 enum KeySource {
     Children,
     ExpiredParents,
+    ParentLookup,
 }
 
 #[derive(Clone, Copy)]
@@ -117,10 +118,9 @@ async fn validate_targets<'a>(
             child.source = sqlite_key_source(context, rule, child.link, cutoff).await?;
         }
         let validation = database.write(async |transaction| {
-            let (_, mut claim, _) =
-                prepare_claim(transaction, backend, rule, target, cutoff).await?;
+            let mut claim = prepare_claim(transaction, backend, rule, target, cutoff).await?;
             // Preparing a zero-row claim checks all referenced columns without claiming any rows.
-            transaction.query_all(claim.limit(0)).await?;
+            transaction.query_all(claim.rows.limit(0)).await?;
             Ok::<(), DbErr>(())
         });
         context.step(validation).await.map_err(batch_error)?;
@@ -129,13 +129,13 @@ async fn validate_targets<'a>(
     Ok(verified)
 }
 
-async fn child_candidates(
+async fn child_candidates<'a>(
     transaction: &DatabaseTransaction,
     backend: Backend,
     rule: &RetentionRule,
-    target: ChildTarget<'_>,
+    target: ChildTarget<'a>,
     cutoff: DateTime<Utc>,
-) -> Result<SelectStatement, DbErr> {
+) -> Result<(SelectStatement, Option<ChildTarget<'a>>), DbErr> {
     let child = target.link;
     let table = Alias::new(child.table);
     let foreign_key = column(&table, child.foreign_key);
@@ -151,7 +151,9 @@ async fn child_candidates(
         .from_as(Alias::new(rule.table), parent.clone());
     let filter = if backend == Backend::Postgres {
         foreign_key.in_subquery(expired_parents.expr(parent_key).take())
-    } else if sqlite_matching_affinity(transaction, rule, child).await? {
+    } else if !matches!(target.source, KeySource::ParentLookup)
+        && sqlite_matching_affinity(transaction, rule, child).await?
+    {
         if let KeySource::Children = target.source {
             let keys = Alias::new("referenced_keys");
             let child_keys = Query::select()
@@ -168,10 +170,17 @@ async fn child_candidates(
         }
         // Deduplicate under the parent column's collation before joining any children.
         expired_parents.distinct().expr(parent_key.clone());
-        return Ok(Query::select()
+        let rows = Query::select()
             .from_subquery(expired_parents, parent)
             .inner_join(table, parent_key.eq(foreign_key))
-            .take());
+            .take();
+        return Ok((
+            rows,
+            Some(ChildTarget {
+                link: child,
+                source: KeySource::ParentLookup,
+            }),
+        ));
     } else {
         // SQLite foreign keys compare using the parent key's collation and affinity.
         let value_without_affinity = Func::coalesce([foreign_key.clone(), foreign_key]);
@@ -180,7 +189,7 @@ async fn child_candidates(
             .and_where(parent_key.eq(value_without_affinity));
         Expr::exists(expired_parents)
     };
-    Ok(Query::select().from(table).and_where(filter).take())
+    Ok((Query::select().from(table).and_where(filter).take(), None))
 }
 
 async fn sqlite_key_source(
@@ -229,24 +238,30 @@ async fn sqlite_key_source(
 async fn delete_batches(
     context: &JobContext,
     rule: &RetentionRule,
-    child: Option<ChildTarget<'_>>,
+    mut child: Option<ChildTarget<'_>>,
     cutoff: DateTime<Utc>,
 ) -> Result<()> {
     let database = context.database();
     let backend = database.backend();
     while !context.is_stopping() {
+        let mut retry = None;
         let batch = database.write(async |transaction| {
-            let (table, claim, handle) =
-                prepare_claim(transaction, backend, rule, child, cutoff).await?;
+            let claim = prepare_claim(transaction, backend, rule, child, cutoff).await?;
             let delete = Query::delete()
-                .from_table(table)
-                .and_where(handle.in_subquery(claim))
+                .from_table(claim.table)
+                .and_where(claim.handle.in_subquery(claim.rows))
                 .to_owned();
-            Ok(transaction.execute(&delete).await?.rows_affected())
+            // Only a timed-out DELETE can choose another plan for its rolled-back claim.
+            retry = claim.on_timeout;
+            let deleted = transaction.execute(&delete).await?.rows_affected();
+            retry = None;
+            Ok(deleted)
         });
-        let deleted = context.step(batch).await.map_err(batch_error)?;
-        if deleted < RETENTION_BATCH {
-            break;
+        match (context.step(batch).await, retry) {
+            (Ok(deleted), _) if deleted < RETENTION_BATCH => break,
+            (Ok(_), _) => {}
+            (Err(WriteError::Timeout), Some(target)) => child = Some(target),
+            (Err(error), _) => return Err(batch_error(error)),
         }
     }
     Ok(())
@@ -259,21 +274,29 @@ fn batch_error(error: WriteError<DbErr>) -> Error {
     }
 }
 
-async fn prepare_claim(
+struct Claim<'a> {
+    table: Alias,
+    rows: SelectStatement,
+    handle: Expr,
+    on_timeout: Option<ChildTarget<'a>>,
+}
+
+async fn prepare_claim<'a>(
     transaction: &DatabaseTransaction,
     backend: Backend,
     rule: &RetentionRule,
-    child: Option<ChildTarget<'_>>,
+    child: Option<ChildTarget<'a>>,
     cutoff: DateTime<Utc>,
-) -> Result<(Alias, SelectStatement, Expr), DbErr> {
+) -> Result<Claim<'a>, DbErr> {
     let table = Alias::new(child.map_or(rule.table, |child| child.link.table));
-    let mut claim = if let Some(child) = child {
+    let (mut claim, on_timeout) = if let Some(child) = child {
         child_candidates(transaction, backend, rule, child, cutoff).await?
     } else {
-        Query::select()
+        let rows = Query::select()
             .from(table.clone())
             .and_where(column(&table, rule.age_column).lt(cutoff))
-            .take()
+            .take();
+        (rows, None)
     };
     let identity = match backend {
         // Tuple locations can repeat across physical partitions of one table.
@@ -284,7 +307,12 @@ async fn prepare_claim(
     if backend == Backend::Postgres {
         claim.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
     }
-    Ok((table, claim, row_handle(identity)))
+    Ok(Claim {
+        table,
+        rows: claim,
+        handle: row_handle(identity),
+        on_timeout,
+    })
 }
 
 fn row_handle(identity: Vec<Expr>) -> Expr {

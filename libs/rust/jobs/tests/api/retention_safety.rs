@@ -5,10 +5,12 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule};
-use lorebay_jobs::{InProcessLeases, Job, JobContext, JobRunner, ProcessRole, RunMode, jobs};
+use lorebay_jobs::{
+    InProcessLeases, Job, JobContext, JobRunner, ProcessRole, RETENTION_BATCH, RunMode, jobs,
+};
 use sea_orm::sea_query::{
-    Alias, CommonTableExpression, Expr, ExprTrait, ForeignKey, ForeignKeyAction, Index, Query,
-    Table, UnionType, WithClause,
+    Alias, Asterisk, CommonTableExpression, Expr, ExprTrait, ForeignKey, ForeignKeyAction, Func,
+    Index, Query, Table, UnionType, WithClause,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
 use sea_orm_migration::SchemaManager;
@@ -224,6 +226,106 @@ async fn seed_last_expired_key(admin: &DatabaseConnection) -> Result<()> {
         .columns([Alias::new("id"), Alias::new("parent_id")]);
     children.select_from(rows)?.with_cte(row_numbers(1_500_000));
     admin.execute(&children).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retention_advances_dense_batches_with_different_key_collations() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    const PARENTS: i32 = 2_500_001;
+    const CHILD_COUNT: i32 = 2_600_000;
+    let fixture = test_database().await?;
+    create_parent(&fixture.admin, false).await?;
+    seed_dense_foreign_keys(&fixture.admin, PARENTS, CHILD_COUNT).await?;
+    prepare_sparse_indexes(&fixture.admin).await?;
+
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        jobs(vec![rule(CHILDREN)]),
+    )
+    .await?;
+    let count = Query::select()
+        .expr(Func::count(Expr::col(Asterisk)))
+        .from(Alias::new(CHILD))
+        .take();
+    let remaining = || async {
+        fixture
+            .admin
+            .query_one(&count)
+            .await?
+            .context("a row count requires an aggregate result")?
+            .try_get_by_index::<i64>(0)
+            .map_err(anyhow::Error::from)
+    };
+    let after_two_batches = i64::from(CHILD_COUNT) - 2 * i64::try_from(RETENTION_BATCH)?;
+    let completion = timeout(Duration::from_secs(20), async {
+        while remaining().await? > after_two_batches {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await;
+    runner.stop().await;
+
+    assert!(
+        remaining().await? <= after_two_batches,
+        "dense expiry advances through multiple committed child batches"
+    );
+    assert!(
+        has_row(&fixture.admin, CHILD, Expr::val(PARENTS)).await?,
+        "the child linked to the current parent survives"
+    );
+    completion??;
+    Ok(())
+}
+
+async fn seed_dense_foreign_keys(
+    admin: &DatabaseConnection,
+    parent_count: i32,
+    child_count: i32,
+) -> Result<()> {
+    SchemaManager::new(admin)
+        .create_table(
+            Table::create()
+                .table(Alias::new(CHILD))
+                .col(integer(Alias::new("id")).primary_key())
+                .col(text(Alias::new("parent_id")).extra("COLLATE NOCASE"))
+                .foreign_key(
+                    ForeignKey::create()
+                        .name("retention_child_parent_id_fkey")
+                        .from(Alias::new(CHILD), Alias::new("parent_id"))
+                        .to(Alias::new(PARENT), Alias::new("id"))
+                        .on_delete(ForeignKeyAction::NoAction),
+                )
+                .take(),
+        )
+        .await?;
+    let number = Expr::col(Alias::new("number"));
+    let key = |n: Expr| Func::cust(Alias::new("printf")).args([Expr::val("k-%d"), n]);
+    let now = Utc::now();
+    let parents = Query::select()
+        .expr(key(number.clone()))
+        .expr(Expr::case(number.clone().eq(parent_count), now).finally(now - TimeDelta::days(2)))
+        .from(Alias::new("sequence"))
+        .take();
+    let children = Query::select()
+        .expr(number.clone())
+        .expr(key(number.sub(1).modulo(parent_count).add(1)))
+        .from(Alias::new("sequence"))
+        .take();
+    for (table, col, count, rows) in [
+        (PARENT, "ended_at", parent_count, parents),
+        (CHILD, "parent_id", child_count, children),
+    ] {
+        let mut insert = Query::insert();
+        insert
+            .into_table(Alias::new(table))
+            .columns([Alias::new("id"), Alias::new(col)]);
+        insert.select_from(rows)?.with_cte(row_numbers(count));
+        admin.execute(&insert).await?;
+    }
     Ok(())
 }
 
