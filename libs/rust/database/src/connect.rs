@@ -14,6 +14,7 @@ use tokio::fs;
 
 pub const DATABASE_FILE: &str = "lorebay.sqlite3";
 
+/// Creates missing SQLite files with mode `0600`; choosing SQLite requires the `sqlite` feature.
 pub async fn open_database(
     database_url: Option<&str>,
     directory: &Path,
@@ -41,6 +42,7 @@ pub async fn open_database(
     })?;
     Ok(database)
 }
+
 #[cfg(feature = "sqlite")]
 const DATABASE_MODE: u32 = 0o600;
 #[cfg(feature = "sqlite")]

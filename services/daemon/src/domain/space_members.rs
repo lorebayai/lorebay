@@ -1,4 +1,6 @@
-use lorebay_core::{SpaceAccessError, SpaceReference, SpaceRole, resolve_space};
+use lorebay_core::{Page, PageOptions, SpaceAccessError, SpaceReference, SpaceRole, resolve_space};
+use lorebay_database::begin_read;
+use lorebay_types::{decode_cursor, encode_cursor, now_millis};
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, DbErr, IntoActiveModel, Set, SqlErr,
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
@@ -7,16 +9,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::entity::member;
-use crate::repository::member::{MemberRecord, MemberRepository, RosterAfter};
-use lorebay_database::begin_read;
-
-use lorebay_types::now_millis;
-
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::{People, TENANT_ID, primary_key};
-use lorebay_core::{Page, PageOptions};
-use lorebay_types::{decode_cursor, encode_cursor};
+use crate::entity::member;
+use crate::repository::member::{MemberRecord, MemberRepository, RosterAfter};
 
 #[derive(Debug, Error)]
 pub(crate) enum SpaceMemberError {

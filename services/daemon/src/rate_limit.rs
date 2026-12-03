@@ -4,6 +4,11 @@ use std::time::Duration;
 use lorebay_http::{Decision, RateLimitStore, RateWindow, address_key};
 use thiserror::Error;
 
+pub(crate) const DEVICE_SIGN_IN_PREFIX: &str = "device-sign-in";
+pub(crate) const DEVICE_VERIFICATION_PREFIX: &str = "device-verification";
+pub(crate) const REGISTRATION_PREFIX: &str = "registration";
+pub(crate) const SIGN_IN_PREFIX: &str = "sign-in";
+
 #[derive(Debug, Error)]
 pub(crate) enum RateLimitError {
     #[error("rate limit exceeded")]

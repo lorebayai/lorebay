@@ -3,10 +3,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::rate_limit::{RateLimitError, check_rate_limit};
 use anyhow::anyhow;
+use lorebay_core::Person as Account;
 use lorebay_http::{RateLimitStore, RateWindow};
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
@@ -15,23 +15,18 @@ use thiserror::Error;
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 
-use crate::Config;
-use crate::entity::person_sign_in::{ActiveModel, Model};
-use crate::entity::refresh_token_history;
-use crate::repository::agent_sign_in::AgentSignInRepository;
-use crate::repository::person_sign_in::PersonSignInRepository;
-use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
-use lorebay_core::Person as Account;
-
-use lorebay_types::now_millis;
-
-use super::People;
-
 use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
 use super::user_store::UserStore;
-use super::{primary_key, random_id};
+use super::{People, primary_key, random_id};
+use crate::Config;
+use crate::entity::person_sign_in::{ActiveModel, Model};
+use crate::entity::refresh_token_history;
+use crate::rate_limit::{RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
+use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 
 #[derive(Debug, Error)]
 pub(crate) enum LoginError {
@@ -98,7 +93,7 @@ pub(crate) async fn log_in(
 ) -> Result<Tokens, LoginError> {
     check_rate_limit(
         identity.rate_limits.as_ref(),
-        "sign-in",
+        SIGN_IN_PREFIX,
         address,
         &identity.login_window,
     )

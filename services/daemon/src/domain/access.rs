@@ -1,13 +1,11 @@
+use lorebay_types::now_millis;
 use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::repository::agent_sign_in::AgentSignInRepository;
-
-use lorebay_types::now_millis;
-
 use super::People;
 use super::token::{Claims, TokenKind};
+use crate::repository::agent_sign_in::AgentSignInRepository;
 
 #[derive(Debug, Error)]
 pub(crate) enum AccessError {

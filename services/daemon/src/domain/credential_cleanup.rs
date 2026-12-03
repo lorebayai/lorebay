@@ -1,12 +1,11 @@
 use std::time::Duration;
 
+use lorebay_types::now_millis;
 use sea_orm::{
     DatabaseConnection, DbErr, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use thiserror::Error;
 use typed_builder::TypedBuilder;
-
-use lorebay_types::now_millis;
 
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;

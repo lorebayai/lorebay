@@ -50,6 +50,7 @@ impl IntoResponse for ProblemDetails {
     }
 }
 
+/// Reports rejected JSON fields without echoing values and distinguishes oversized request bodies.
 pub fn invalid_json(error: JsonRejection) -> BodyRejection {
     if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
         return BodyRejection::PayloadTooLarge;

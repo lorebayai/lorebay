@@ -72,7 +72,8 @@ that depends on a crate under `libs/rust/` can observe.
   list queries, readiness probes and HTTP serving in `lorebay-http`,
   connection and migration helpers and `begin_read` in `lorebay-database`,
   and local file listing and URL signature helpers in `lorebay-storage`.
-
+  Enable `sqlite` and/or `postgres` on `lorebay-database` for the backends
+  the Host uses.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

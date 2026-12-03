@@ -15,7 +15,6 @@ futures-util.workspace = true
 hyper-util.workspace = true
 hyper.workspace = true
 lorebay-database.workspace = true
-lorebay-problem.workspace = true
 lorebay-types.workspace = true
 reqwest.workspace = true
 sea-orm-migration.workspace = true

@@ -2,16 +2,13 @@ use lorebay_core::{
     Caller, LibraryState, NewSpace, Space, SpaceError, SpaceRole, TenantDetails, TenantError,
     create_space as insert_space, create_tenant, rename_tenant, tenants_by_id,
 };
+use lorebay_types::now_millis;
 use sea_orm::{DatabaseConnection, Set, TransactionTrait};
 
+use super::caller::VerifiedCaller;
+use super::{TENANT_ID, primary_key};
 use crate::entity::member;
 use crate::repository::member::MemberRepository;
-
-use lorebay_types::now_millis;
-
-use super::TENANT_ID;
-use super::caller::VerifiedCaller;
-use super::primary_key;
 
 pub(crate) async fn initialize_tenant(
     state: &LibraryState,

@@ -1,9 +1,8 @@
 use std::time::Duration;
 
+use lorebay_core::{self as library, LibraryState};
 use lorebay_jobs::run_job;
 use tokio::sync::watch;
-
-use lorebay_core::{self as library, LibraryState};
 
 pub(crate) async fn remove_orphaned_files(
     state: LibraryState,

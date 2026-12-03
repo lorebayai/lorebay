@@ -2,12 +2,12 @@
 
 Shared primitives for library consumers include the redacted `Secret<T>`,
 `sha256_hex`, the cursor codec, conversion from `SystemTime` to Unix
-milliseconds, `now_millis`, the injectable `Clock` and `SystemClock`, `Parts`, a map holding one value per type, `Surface`, the name
-of a part of the product that release gates turn on or off, and the
-`Unsupported` error a port's adapter returns for an operation it doesn't
-offer.
-The cursor codec also encodes keyset positions bound to a list, a caller and a version.
-The crate has no database, MCP or async dependency.
+milliseconds, `now_millis`, the injectable `Clock` and `SystemClock`,
+`Parts`, a map holding one value per type, `Surface`, the name of a part of
+the product that release gates turn on or off, and the `Unsupported`
+error a port's adapter returns for an operation it doesn't offer.
+The cursor codec also encodes keyset positions bound to a list, a caller
+and a version. The crate has no database, MCP or async dependency.
 
 ## Usage
 

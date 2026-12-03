@@ -1,7 +1,8 @@
 use lorebay_core::{PageOptions, PageSizeError};
 use lorebay_http::ListQuery;
+use lorebay_problem::FieldError;
 
-use super::{ApiError, FieldError};
+use super::ApiError;
 
 pub(crate) fn page_options(query: ListQuery) -> Result<PageOptions, ApiError> {
     PageOptions::from_text(query.page_size.as_deref(), query.cursor)

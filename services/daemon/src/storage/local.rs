@@ -12,7 +12,10 @@ use futures_util::{Stream, StreamExt};
 use lorebay_core::{
     DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFilePage, UploadRequest, UploadSpec,
 };
-use lorebay_types::Secret;
+use lorebay_storage::{
+    FileOperation, LocalFile, StoredFileKind, list_files, load_key, sign, storage_directory, verify,
+};
+use lorebay_types::{Secret, now_millis};
 use tempfile::{Builder, TempPath};
 use thiserror::Error;
 use tokio::fs::{self, File};
@@ -24,10 +27,6 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::Config;
-use lorebay_types::now_millis;
-
-use super::{FileOperation, LocalFile, StoredFileKind};
-use lorebay_storage::{list_files, load_key, sign, storage_directory, verify};
 
 #[derive(Debug, Error)]
 pub(crate) enum StorageError {

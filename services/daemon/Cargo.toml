@@ -33,7 +33,6 @@ lorebay-problem.workspace = true
 lorebay-storage.workspace = true
 lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
-reqwest.workspace = true
 rustix.workspace = true
 sea-orm-migration.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres"] }
@@ -54,6 +53,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 lorebay-testkit.workspace = true
+reqwest.workspace = true
 tokio = { workspace = true, features = ["process"] }
 
 [[test]]

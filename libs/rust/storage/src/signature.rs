@@ -14,6 +14,7 @@ use tempfile::Builder;
 
 use super::FileOperation;
 
+/// Creates `file-url-signing.key` with owner-only permissions when missing, then validates and reads it.
 pub fn load_key(directory: &Path) -> Result<Secret<Vec<u8>>> {
     let path = directory.join("file-url-signing.key");
     if !path.try_exists()? {

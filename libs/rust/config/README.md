@@ -30,9 +30,10 @@ map; they never read the ambient process environment.
 
 ## Invariants
 
-For `load_sections`, settings use plain structs, unit-variant enums, maps, lists, and scalars. A
-choice with data uses a struct with a unit-enum `kind` field beside its data
-fields. The settings owner checks each kind's rules after loading.
+For `load_sections`, settings use plain structs, unit-variant enums, maps,
+lists, and scalars. A choice with data uses a struct with a unit-enum `kind`
+field beside its data fields. The settings owner checks each kind's rules
+after loading.
 
 Enums with data, `#[serde(untagged)]`, and `#[serde(flatten)]` are unsupported.
 Serde can buffer content for these shapes and discard unknown keys before the

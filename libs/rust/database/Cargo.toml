@@ -10,12 +10,11 @@ publish.workspace = true
 
 [features]
 default = []
-postgres = ["sea-orm/sqlx-postgres", "sea-orm-migration/sqlx-postgres"]
-sqlite = ["sea-orm/sqlx-sqlite", "sea-orm-migration/sqlx-sqlite"]
+postgres = ["sea-orm/sqlx-postgres"]
+sqlite = ["sea-orm/sqlx-sqlite"]
 
 [dependencies]
 anyhow.workspace = true
-sea-orm-migration.workspace = true
 sea-orm.workspace = true
 tokio = { workspace = true, features = ["fs"] }
 typed-builder.workspace = true

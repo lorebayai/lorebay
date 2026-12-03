@@ -1,21 +1,22 @@
+use std::time::Duration;
+
 use anyhow::Result;
 use axum::{Extension, Router};
 use hyper::server::conn::http1;
 use hyper_util::rt::TokioIo;
 use hyper_util::service::TowerToHyperService;
-use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::sleep;
 
+/// Adds the peer `SocketAddr` extension and drains open connections when `stopped` changes.
 pub async fn serve(
     listener: TcpListener,
     router: Router,
     mut stopped: watch::Receiver<bool>,
 ) -> Result<()> {
     let mut connections = JoinSet::new();
-    tracing::info!(listen_address = %listener.local_addr()?, "HTTP server listening");
     loop {
         tokio::select! {
             biased;

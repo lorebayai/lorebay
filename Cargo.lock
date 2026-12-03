@@ -2881,7 +2881,6 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "sea-orm",
- "sea-orm-migration",
  "tokio",
  "typed-builder",
 ]
@@ -2896,7 +2895,6 @@ dependencies = [
  "hyper",
  "hyper-util",
  "lorebay-database",
- "lorebay-problem",
  "lorebay-types",
  "reqwest",
  "sea-orm-migration",

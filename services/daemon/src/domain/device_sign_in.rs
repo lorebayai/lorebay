@@ -1,8 +1,7 @@
 use std::net::IpAddr;
 
-use crate::rate_limit::{RateLimitError, check_rate_limit};
 use anyhow::anyhow;
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
@@ -10,15 +9,15 @@ use sea_orm::{
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::entity::device_sign_in_request::{ActiveModel, Model};
-use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
-
-use lorebay_types::now_millis;
-
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{Identity, LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::{People, primary_key};
+use crate::entity::device_sign_in_request::{ActiveModel, Model};
+use crate::rate_limit::{
+    DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
+};
+use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DeviceDecision {
@@ -83,7 +82,7 @@ pub(crate) async fn request_device_code(
 ) -> Result<DeviceCodes, DeviceError> {
     check_rate_limit(
         identity.rate_limits.as_ref(),
-        "device-sign-in",
+        DEVICE_SIGN_IN_PREFIX,
         address,
         &identity.device_window,
     )
@@ -139,7 +138,7 @@ pub(crate) async fn read_device_request(
     caller.person()?;
     check_rate_limit(
         identity.rate_limits.as_ref(),
-        "device-verification",
+        DEVICE_VERIFICATION_PREFIX,
         input.address,
         &identity.device_verification_window,
     )
@@ -169,7 +168,7 @@ pub(crate) async fn decide_device_request(
     let caller = caller.person()?;
     check_rate_limit(
         identity.rate_limits.as_ref(),
-        "device-verification",
+        DEVICE_VERIFICATION_PREFIX,
         input.address,
         &identity.device_verification_window,
     )

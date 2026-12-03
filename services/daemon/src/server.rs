@@ -17,7 +17,7 @@ use lorebay_core::LibraryState;
 use lorebay_core_migration::Migrator as LibraryMigrator;
 use lorebay_daemon_migration::Migrator as ProductMigrator;
 use lorebay_database::DATABASE_FILE;
-use lorebay_http::{MemoryRateLimitStore, RateLimitStore, RateWindow, serve};
+use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, RateWindow, serve};
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
@@ -27,8 +27,7 @@ use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 
-use crate::Config;
-use crate::api::{self, ApiError, Envelope};
+use crate::api::{self, ApiError};
 use crate::domain::account;
 use crate::domain::person_sign_in::Identity;
 use crate::domain::token::TokenSigner;
@@ -36,7 +35,7 @@ use crate::domain::user_store::UserStore;
 use crate::domain::users::FileUserStore;
 use crate::oauth::{self, OAuthState};
 use crate::storage::LocalDirectory;
-use crate::{files, library, worker};
+use crate::{Config, files, library, worker};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -278,7 +277,11 @@ async fn serve_until_shutdown(
     let (stop, stopped) = watch::channel(false);
     let (stop_workers, workers_stopped) = watch::channel(false);
     let mut workers = start_workers(&state, workers_stopped);
-    let server = serve(listener, router(state.clone())?, stopped);
+    let router = router(state.clone())?;
+    let server = async move {
+        tracing::info!(listen_address = %listener.local_addr()?, "lorebayd listening");
+        serve(listener, router, stopped).await
+    };
     tokio::pin!(server);
     tracing::info!("lorebayd ready");
     tokio::select! {

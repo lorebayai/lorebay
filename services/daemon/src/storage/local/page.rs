@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 use lorebay_core::{FilePage, StoredFile, StoredFilePage};
+use lorebay_storage::storage_directory;
 use rustix::fs::RawDir;
 use serde::{Deserialize, Serialize};
 use tokio::fs;
@@ -14,7 +15,6 @@ use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 
 use super::valid_location;
-use lorebay_storage::storage_directory;
 
 pub(super) async fn list(directory: PathBuf, page: FilePage<'_>) -> Result<StoredFilePage> {
     let started = Instant::now();

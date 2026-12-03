@@ -3,8 +3,13 @@ use std::fmt::Display;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use lorebay_core::{
+    AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
+    PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
+    TaskAccessError, TaskChangeError, TaskError,
+};
 use lorebay_problem::{
-    BodyRejection, FieldError, ABOUT_BLANK, ProblemDetails, invalid_json as body_rejection,
+    ABOUT_BLANK, BodyRejection, FieldError, ProblemDetails, invalid_json as body_rejection,
 };
 use thiserror::Error;
 
@@ -12,13 +17,6 @@ use super::invalid_query;
 use crate::domain::access::AccessError;
 use crate::domain::caller::PersonCallerError;
 use crate::domain::person_sign_in::LoginError;
-use lorebay_core::PersonRequestError;
-use lorebay_core::{
-    AgentFileError, CallerError as LibraryCallerError, SpaceAccessError, SpaceError,
-    SpaceInputError, TaskAccessError, TaskError,
-};
-use lorebay_core::{KnowledgeError, KnowledgeInputError};
-use lorebay_core::{PageSizeError, TaskChangeError};
 
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {

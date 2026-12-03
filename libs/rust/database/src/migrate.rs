@@ -8,6 +8,7 @@ use sea_orm::{
 /// Postgres transaction-scoped advisory key shared by schema migration callers.
 pub const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
 
+/// Uses SQLite's immediate transaction or Postgres's advisory lock and awaits rollback on failure.
 pub async fn migrate_database(
     database: &DatabaseConnection,
     migrate: impl AsyncFnOnce(&DatabaseTransaction) -> Result<()>,
