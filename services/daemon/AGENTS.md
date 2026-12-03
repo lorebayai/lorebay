@@ -16,9 +16,8 @@ Follow these playbook fragments:
   starts a server.
 - `lorebay-auth` owns sign-in, OAuth, caller verification and user and
   agent routes. The daemon implements `ConsentPages` with its embedded pages.
-- `lorebay-daemon-migration`, in `libs/rust/daemon-migration/`, owns sign-in
-  schema migrations and generates their entities in
-  `libs/rust/auth/src/entity/`. Core's migrations own spaces and members.
+- `lorebay-auth` owns sign-in migrations and entities. `lorebay-core` owns
+  tenancy, spaces, members and content migrations and entities.
 - `lorebay-web-api` owns Web API handlers and file content URLs.
   The source keeps `pages/` for the embedded consent pages and `domain/`
   for the tenant bootstrap. `lorebay-server` owns the library adapters and
@@ -50,8 +49,9 @@ worker calls `lorebay-server`'s local file store.
 
 ### Startup
 
-- Before serving, `run` refuses earlier-release data and applies both
-  migration groups ([seaorm.md](../../playbook/topics/seaorm.md#migrations)).
+- Before serving, `run` refuses earlier schemas and unknown migration
+  versions, then applies the ordered OSS registry through
+  `lorebay_database::migrate`; the daemon registers no host migrations.
   It then reads the users file, builds identity, storage and library state,
   and syncs the tenant and people.
 - The daemon entry point is `lorebay_daemon::run`. Follow the shared

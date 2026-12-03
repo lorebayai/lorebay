@@ -2862,7 +2862,6 @@ dependencies = [
  "getrandom 0.4.3",
  "http",
  "lorebay-core",
- "lorebay-core-migration",
  "lorebay-database",
  "lorebay-jobs",
  "lorebay-testkit",
@@ -2879,16 +2878,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorebay-core-migration"
-version = "0.1.4"
-dependencies = [
- "anyhow",
- "lorebay-database",
- "sea-orm-migration",
- "tokio",
-]
-
-[[package]]
 name = "lorebay-daemon"
 version = "0.1.4"
 dependencies = [
@@ -2902,8 +2891,6 @@ dependencies = [
  "lorebay-auth",
  "lorebay-config",
  "lorebay-core",
- "lorebay-core-migration",
- "lorebay-daemon-migration",
  "lorebay-database",
  "lorebay-http",
  "lorebay-jobs",
@@ -2929,16 +2916,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorebay-daemon-migration"
-version = "0.1.4"
-dependencies = [
- "anyhow",
- "lorebay-core-migration",
- "sea-orm-migration",
- "tokio",
-]
-
-[[package]]
 name = "lorebay-database"
 version = "0.1.4"
 dependencies = [
@@ -2949,6 +2926,7 @@ dependencies = [
  "lorebay-types",
  "opentelemetry",
  "sea-orm",
+ "sea-orm-migration",
  "sqlx",
  "thiserror",
  "tokio",
@@ -3095,7 +3073,6 @@ dependencies = [
  "lorebay-audit",
  "lorebay-auth",
  "lorebay-core",
- "lorebay-core-migration",
  "lorebay-database",
  "lorebay-http",
  "lorebay-jobs",
@@ -3105,6 +3082,7 @@ dependencies = [
  "lorebay-renderer",
  "lorebay-server",
  "lorebay-storage",
+ "lorebay-testkit",
  "lorebay-types",
  "lorebay-web-api",
  "rustix",
@@ -3113,6 +3091,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror",
  "tokio",
  "tower",
  "typed-builder",

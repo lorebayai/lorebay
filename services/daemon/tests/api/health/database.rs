@@ -1,7 +1,7 @@
 use std::fs;
 use std::net::TcpListener;
 
-use lorebay_core_migration::MIGRATION_LOCK;
+use lorebay_database::MIGRATION_LOCK;
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};

@@ -13,7 +13,6 @@ lorebay-telemetry = 2
 lorebay-audit = 3
 lorebay-auth = 3
 lorebay-core = 3
-lorebay-core-migration = 3
 lorebay-live = 3
 lorebay-mcp = 3
 lorebay-notifications = 3
@@ -21,7 +20,6 @@ lorebay-web-api = 3
 lorebay-server = 4
 lorebay-cli = 5
 lorebay-daemon = 5
-lorebay-daemon-migration = 5
 
 # These crates may be used only as dev-dependencies.
 [dev_only]

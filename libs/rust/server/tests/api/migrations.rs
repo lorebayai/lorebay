@@ -1,0 +1,427 @@
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use lorebay_database::{HostMigrations, MIGRATION_LOCK, migrate};
+use lorebay_server::{MigrationRefusal, OssMigrator, Server, ServerConfig};
+use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, IntoIden, Query, Table};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, DynIden,
+    TransactionTrait,
+};
+use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager, async_trait};
+use tempfile::TempDir;
+use tokio::time::{sleep, timeout};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+#[tokio::test]
+async fn one_migration_lock_one_ordered_run() {
+    for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
+        let fixture = Fixture::open(backend).await;
+        let first = fixture.connect().await;
+        let second = fixture.connect().await;
+        let holder = fixture.connect().await;
+        let lock = if backend == DbBackend::Postgres {
+            let transaction = holder.begin().await.unwrap();
+            transaction
+                .query_one(
+                    Query::select()
+                        .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(MIGRATION_LOCK)),
+                )
+                .await
+                .unwrap();
+            Some(transaction)
+        } else {
+            None
+        };
+        let starting = [first, second].map(|database| {
+            tokio::spawn(async move {
+                let migrated = migrate(&database, OssMigrator, HostMigrations::of::<Host>()).await;
+                database.close().await.unwrap();
+                migrated.unwrap();
+            })
+        });
+        if let Some(lock) = lock {
+            wait_for_migrations(&fixture.database).await;
+            assert!(tables(&fixture.database).await.is_empty());
+            lock.commit().await.unwrap();
+        }
+        holder.close().await.unwrap();
+        for start in starting {
+            timeout(WAIT, start).await.unwrap().unwrap();
+        }
+        assert_eq!(
+            versions(&fixture.database, "lorebay_migration").await.len(),
+            18
+        );
+        assert_eq!(
+            versions(&fixture.database, "ref_migration").await,
+            BTreeSet::from(["z_first".into(), "a_second".into()])
+        );
+        let rows = fixture
+            .database
+            .query_all(
+                Query::select()
+                    .column(Alias::new("ordinal"))
+                    .from(Alias::new("ref_run")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        let actual: BTreeSet<i32> = rows
+            .into_iter()
+            .map(|row| row.try_get("", "ordinal").unwrap())
+            .collect();
+        assert_eq!(actual, BTreeSet::from([1, 2]));
+        assert!(!tables(&fixture.database).await.contains("seaql_migrations"));
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn host_failure_rolls_back_both_migration_sets() {
+    for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
+        let fixture = Fixture::open(backend).await;
+        let error = migrate(
+            &fixture.database,
+            OssMigrator,
+            HostMigrations::of::<FailingHost>(),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.to_string(), "host migration failed");
+        assert!(tables(&fixture.database).await.is_empty());
+        migrate(&fixture.database, OssMigrator, HostMigrations::default())
+            .await
+            .unwrap();
+        let oss_tables = tables(&fixture.database).await;
+        let host_tables = BTreeSet::from(["ref_run".to_owned(), "ref_migration".to_owned()]);
+        assert!(oss_tables.is_disjoint(&host_tables));
+        assert!(oss_tables.contains("scope_keys"));
+        assert!(oss_tables.contains("space_person_request"));
+        assert!(oss_tables.contains("space_knowledge_version"));
+        migrate(&fixture.database, OssMigrator, HostMigrations::of::<Host>())
+            .await
+            .unwrap();
+        let added: BTreeSet<_> = tables(&fixture.database)
+            .await
+            .difference(&oss_tables)
+            .cloned()
+            .collect();
+        assert_eq!(added, host_tables);
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn builder_applies_host_migrations_before_serving() {
+    let directory = TempDir::new().unwrap();
+    let config = ServerConfig::builder()
+        .data_directory(directory.path())
+        .build();
+    let router = Server::builder(config)
+        .migrations(HostMigrations::of::<Host>())
+        .build()
+        .await
+        .unwrap();
+    let database = Database::connect(format!(
+        "sqlite://{}",
+        directory.path().join("lorebay.sqlite3").display()
+    ))
+    .await
+    .unwrap();
+    assert_eq!(versions(&database, "ref_migration").await.len(), 2);
+    assert_eq!(versions(&database, "lorebay_migration").await.len(), 18);
+    database.close().await.unwrap();
+    drop(router);
+}
+
+#[tokio::test]
+async fn migration_refusal_preserves_schema_and_typed_reason() {
+    for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
+        for (history, version, expected) in [
+            ("space_migration", "old", MigrationRefusal::EarlierSchema),
+            (
+                "lorebay_migration",
+                "m20990101_99_unknown",
+                MigrationRefusal::NewerBuild {
+                    version: "m20990101_99_unknown".into(),
+                },
+            ),
+        ] {
+            let fixture = Fixture::open(backend).await;
+            fixture
+                .database
+                .execute(
+                    Table::create()
+                        .table(Alias::new(history))
+                        .col(ColumnDef::new(Alias::new("version")).text())
+                        .col(ColumnDef::new(Alias::new("applied_at")).big_integer()),
+                )
+                .await
+                .unwrap();
+            fixture
+                .database
+                .execute(
+                    Query::insert()
+                        .into_table(Alias::new(history))
+                        .columns([Alias::new("version"), Alias::new("applied_at")])
+                        .values_panic([version.into(), 0_i64.into()]),
+                )
+                .await
+                .unwrap();
+            let before = tables(&fixture.database).await;
+            let error = migrate(&fixture.database, OssMigrator, HostMigrations::default())
+                .await
+                .unwrap_err();
+            assert_eq!(error.downcast_ref::<MigrationRefusal>(), Some(&expected));
+            assert_eq!(tables(&fixture.database).await, before);
+            assert_eq!(
+                versions(&fixture.database, history).await,
+                BTreeSet::from([version.into()])
+            );
+            fixture.close().await;
+        }
+    }
+}
+
+struct Fixture {
+    database: DatabaseConnection,
+    url: String,
+    _sqlite: Option<SqliteFile>,
+    postgres: Option<PostgresDatabase>,
+}
+
+impl Fixture {
+    async fn open(backend: DbBackend) -> Self {
+        let (file, postgres, url) = if backend == DbBackend::Postgres {
+            let postgres = postgres().await.unwrap();
+            let url = postgres.url();
+            (None, Some(postgres), url)
+        } else {
+            let file = sqlite().unwrap();
+            let url = format!("sqlite://{}?mode=rwc", file.path().display());
+            (Some(file), None, url)
+        };
+        Self {
+            database: connect(&url).await,
+            url,
+            _sqlite: file,
+            postgres,
+        }
+    }
+
+    async fn connect(&self) -> DatabaseConnection {
+        connect(&self.url).await
+    }
+
+    async fn close(self) {
+        self.database.close().await.unwrap();
+        if let Some(postgres) = self.postgres {
+            postgres.remove().await.unwrap();
+        }
+    }
+}
+
+async fn connect(url: &str) -> DatabaseConnection {
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .sqlx_logging(false)
+        .map_sqlx_sqlite_opts(|options| options.foreign_keys(true).busy_timeout(WAIT));
+    Database::connect(options).await.unwrap()
+}
+
+async fn tables(database: &DatabaseConnection) -> BTreeSet<String> {
+    let query = if database.get_database_backend() == DbBackend::Postgres {
+        Query::select()
+            .column(Alias::new("table_name"))
+            .from((Alias::new("information_schema"), Alias::new("tables")))
+            .and_where(Expr::col(Alias::new("table_schema")).eq("public"))
+            .to_owned()
+    } else {
+        Query::select()
+            .column(Alias::new("name"))
+            .from(Alias::new("sqlite_master"))
+            .and_where(Expr::col(Alias::new("type")).eq("table"))
+            .to_owned()
+    };
+    database
+        .query_all(&query)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.try_get_by_index(0).unwrap())
+        .collect()
+}
+
+async fn versions(database: &DatabaseConnection, history: &str) -> BTreeSet<String> {
+    database
+        .query_all(
+            Query::select()
+                .column(Alias::new("version"))
+                .from(Alias::new(history)),
+        )
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|row| row.try_get_by_index(0).unwrap())
+        .collect()
+}
+
+async fn wait_for_migrations(database: &DatabaseConnection) {
+    timeout(WAIT, async {
+        loop {
+            let waiting = database
+                .query_all(
+                    Query::select()
+                        .column(Alias::new("pid"))
+                        .from(Alias::new("pg_locks"))
+                        .and_where(Expr::col(Alias::new("locktype")).eq("advisory"))
+                        .and_where(
+                            Expr::col(Alias::new("objid"))
+                                .cast_as(Alias::new("bigint"))
+                                .eq(MIGRATION_LOCK & i64::from(u32::MAX)),
+                        )
+                        .and_where(Expr::col(Alias::new("granted")).eq(false))
+                        .and_where(
+                            Expr::col(Alias::new("database")).in_subquery(
+                                Query::select()
+                                    .column(Alias::new("oid"))
+                                    .from(Alias::new("pg_database"))
+                                    .and_where(
+                                        Expr::col(Alias::new("datname"))
+                                            .eq(Func::cust(Alias::new("current_database"))),
+                                    )
+                                    .to_owned(),
+                            ),
+                        ),
+                )
+                .await
+                .unwrap();
+            if waiting.len() == 2 {
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("both starters wait behind the shared migration lock");
+}
+
+struct Host;
+struct FailingHost;
+struct First;
+struct Second;
+struct Failure;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Host {
+    fn migration_table_name() -> DynIden {
+        Alias::new("ref_migration").into_iden()
+    }
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(First), Box::new(Second)]
+    }
+}
+
+#[async_trait::async_trait]
+impl MigratorTrait for FailingHost {
+    fn migration_table_name() -> DynIden {
+        Alias::new("ref_migration").into_iden()
+    }
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        vec![Box::new(First), Box::new(Failure)]
+    }
+}
+
+impl MigrationName for First {
+    fn name(&self) -> &str {
+        "z_first"
+    }
+}
+impl MigrationName for Second {
+    fn name(&self) -> &str {
+        "a_second"
+    }
+}
+impl MigrationName for Failure {
+    fn name(&self) -> &str {
+        "failure"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for First {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        for table in [
+            "space_tenant",
+            "person_sign_in",
+            "space_knowledge_version",
+            "scope_keys",
+        ] {
+            assert!(manager.has_table(table).await?);
+        }
+        let connection = manager.get_connection();
+        assert_eq!(versions_on_transaction(connection).await?.len(), 18);
+        manager
+            .create_table(
+                Table::create()
+                    .table(Alias::new("ref_run"))
+                    .col(
+                        ColumnDef::new(Alias::new("ordinal"))
+                            .integer()
+                            .not_null()
+                            .primary_key(),
+                    )
+                    .to_owned(),
+            )
+            .await?;
+        connection
+            .execute(
+                Query::insert()
+                    .into_table(Alias::new("ref_run"))
+                    .columns([Alias::new("ordinal")])
+                    .values_panic([1.into()]),
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Second {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .get_connection()
+            .execute(
+                Query::insert()
+                    .into_table(Alias::new("ref_run"))
+                    .columns([Alias::new("ordinal")])
+                    .values_panic([2.into()]),
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for Failure {
+    async fn up(&self, _manager: &SchemaManager) -> Result<(), DbErr> {
+        Err(DbErr::Custom("host migration failed".into()))
+    }
+}
+
+async fn versions_on_transaction(connection: &impl ConnectionTrait) -> Result<Vec<String>, DbErr> {
+    connection
+        .query_all(
+            Query::select()
+                .column(Alias::new("version"))
+                .from(Alias::new("lorebay_migration")),
+        )
+        .await?
+        .into_iter()
+        .map(|row| row.try_get_by_index(0))
+        .collect()
+}

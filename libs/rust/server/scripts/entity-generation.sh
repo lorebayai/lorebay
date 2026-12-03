@@ -78,5 +78,7 @@ entity_generation() (
   flock 8
   "target/debug/$binary" "$DATABASE_URL" --require-empty
   prepared="$PWD/target/debug/$binary"
+  tables="$("$prepared" "$DATABASE_URL" --tables "$tables")"
+  [[ -n "$tables" ]] || return 0
   generate_entities "$cli" "$schema_dir/entities" "$destination" "$tables"
 )

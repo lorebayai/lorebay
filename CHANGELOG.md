@@ -16,6 +16,8 @@ that depends on a crate under `libs/rust/` can observe.
 - Data directories and Postgres databases written by earlier releases are
   refused at startup. Start with an empty one; the users file recreates the
   accounts. This refusal takes precedence over users-file errors.
+  `lorebayd` also refuses databases written by a newer build, naming a
+  migration this build does not know.
 - `lorebayd` feeds people into the library instead of keeping an account
   table. Username remains the name; removal retains historical attribution,
   and a re-added username retains its person ID without old credentials or
@@ -42,6 +44,25 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-core-migration` and `lorebay-daemon-migration` are
+  removed. Core and auth export their own numbered create migrations through
+  `migrations()`; apply the complete OSS set with `lorebay_server::OssMigrator`.
+  Recreate existing databases; startup refuses old history tables and unknown
+  OSS migration versions.
+- **Breaking:** `lorebay_database::migrate_database` is replaced by
+  `migrate(connection, oss_migrator, host_migrations)`. It applies OSS then
+  host migrations in one locked transaction and awaits rollback on failure.
+  Import `MIGRATION_LOCK` from `lorebay-database`. Implement `MigrationSet`
+  to preserve typed refusal errors; SeaORM migrators work directly.
+- **Breaking:** `ServerBuilder::migrations` takes
+  `lorebay_database::HostMigrations::of::<M>()` instead of a migration vector;
+  the host migrator must name a distinct history table under its own prefix.
+  The default registers no host migrations. `build().await?` migrates the
+  database before constructing states.
+- **Breaking:** `lorebay_server::oss_migrations` is replaced by `OssMigrator`;
+  use it as a unit value. The OSS history is `lorebay_migration`.
+  `MigrationRefusal` identifies earlier schemas and unknown recorded
+  versions; Hosts present their own recovery instructions.
 - **Breaking:** `lorebay_jobs::LeaseKey` holds a lease class and a key.
   `LeaseKey::new(key)` keeps library jobs in `lorebay_database::LEASE_CLASS`;
   a Host builds its jobs' keys with `LeaseKey::in_class(class, key)` under its

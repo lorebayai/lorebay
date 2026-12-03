@@ -1,41 +1,40 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{big_integer, big_integer_null, text, text_null, text_uniq};
 
+use super::identifiers::*;
+use super::index;
+
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for table in [
-            oauth_client(),
-            agent_sign_in(),
-            person_sign_in(),
-            refresh_token_history(),
-            oauth_code(),
-            device_sign_in_request(),
-        ] {
-            manager.create_table(table).await?;
-        }
-        for index in indexes() {
-            manager.create_index(index).await?;
-        }
-        Ok(())
-    }
-
-    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        for table in [
-            DeviceSignInRequest::Table.into_iden(),
-            OauthCode::Table.into_iden(),
-            RefreshTokenHistory::Table.into_iden(),
-            PersonSignIn::Table.into_iden(),
-            AgentSignIn::Table.into_iden(),
-            OauthClient::Table.into_iden(),
-        ] {
-            manager
-                .drop_table(Table::drop().table(table).to_owned())
-                .await?;
-        }
+        manager.create_table(oauth_client()).await?;
+        manager.create_table(agent_sign_in()).await?;
+        manager.create_table(oauth_code()).await?;
+        manager.create_table(refresh_token_history()).await?;
+        manager
+            .create_index(index(
+                "refresh_token_history_agent",
+                RefreshTokenHistory::Table,
+                [RefreshTokenHistory::AgentSignInId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
+                "refresh_token_history_sign_in",
+                RefreshTokenHistory::Table,
+                [RefreshTokenHistory::PersonSignInId],
+            ))
+            .await?;
+        manager
+            .create_index(index(
+                "refresh_token_history_expiry",
+                RefreshTokenHistory::Table,
+                [RefreshTokenHistory::ExpiresAt],
+            ))
+            .await?;
         Ok(())
     }
 }
@@ -79,23 +78,6 @@ fn agent_sign_in() -> TableCreateStatement {
             ForeignKey::create()
                 .from(AgentSignIn::Table, AgentSignIn::ClientId)
                 .to(OauthClient::Table, OauthClient::ClientId),
-        )
-        .to_owned()
-}
-
-fn person_sign_in() -> TableCreateStatement {
-    Table::create()
-        .table(PersonSignIn::Table)
-        .col(text(PersonSignIn::Id).primary_key())
-        .col(text(PersonSignIn::AccountId))
-        .col(text_uniq(PersonSignIn::RandomId))
-        .col(text_uniq(PersonSignIn::RefreshTokenHash))
-        .col(big_integer(PersonSignIn::CreatedAt))
-        .col(big_integer(PersonSignIn::ExpiresAt))
-        .foreign_key(
-            ForeignKey::create()
-                .from(PersonSignIn::Table, PersonSignIn::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
         )
         .to_owned()
 }
@@ -179,141 +161,4 @@ fn refresh_token_history() -> TableCreateStatement {
         );
     }
     table
-}
-
-fn device_sign_in_request() -> TableCreateStatement {
-    Table::create()
-        .table(DeviceSignInRequest::Table)
-        .col(text(DeviceSignInRequest::Id).primary_key())
-        .col(text_uniq(DeviceSignInRequest::DeviceCodeHash))
-        .col(text_uniq(DeviceSignInRequest::UserCodeHash))
-        .col(text(DeviceSignInRequest::Status))
-        .col(text_null(DeviceSignInRequest::AccountId))
-        .col(big_integer(DeviceSignInRequest::CreatedAt))
-        .col(big_integer(DeviceSignInRequest::ExpiresAt))
-        .col(big_integer(DeviceSignInRequest::PollIntervalSeconds))
-        .col(big_integer_null(DeviceSignInRequest::LastPolledAt))
-        .check(Expr::col(DeviceSignInRequest::Status).is_in(["pending", "approved", "declined"]))
-        .foreign_key(
-            ForeignKey::create()
-                .from(DeviceSignInRequest::Table, DeviceSignInRequest::AccountId)
-                .to(SpacePerson::Table, SpacePerson::Id),
-        )
-        .to_owned()
-}
-
-fn indexes() -> [IndexCreateStatement; 3] {
-    [
-        index(
-            "refresh_token_history_agent",
-            RefreshTokenHistory::Table,
-            [RefreshTokenHistory::AgentSignInId],
-        ),
-        index(
-            "refresh_token_history_sign_in",
-            RefreshTokenHistory::Table,
-            [RefreshTokenHistory::PersonSignInId],
-        ),
-        index(
-            "refresh_token_history_expiry",
-            RefreshTokenHistory::Table,
-            [RefreshTokenHistory::ExpiresAt],
-        ),
-    ]
-}
-
-fn index<T: IntoIden>(
-    name: &str,
-    table: T,
-    columns: impl IntoIterator<Item = T>,
-) -> IndexCreateStatement {
-    let mut index = Index::create();
-    index.name(name).table(table.into_iden());
-    for column in columns {
-        index.col(column.into_iden());
-    }
-    index
-}
-
-#[derive(DeriveIden)]
-enum SpacePerson {
-    Id,
-    Table,
-}
-
-#[derive(DeriveIden)]
-enum AgentSignIn {
-    AccountId,
-    ClientId,
-    CreatedAt,
-    Id,
-    Name,
-    RandomId,
-    RefreshExpiresAt,
-    RefreshTokenHash,
-    Table,
-}
-
-#[derive(DeriveIden)]
-enum PersonSignIn {
-    AccountId,
-    CreatedAt,
-    ExpiresAt,
-    Id,
-    RandomId,
-    RefreshTokenHash,
-    Table,
-}
-
-#[derive(DeriveIden)]
-enum OauthClient {
-    ClientId,
-    ClientName,
-    CreatedAt,
-    FirstAuthorizedAt,
-    Id,
-    Metadata,
-    Table,
-}
-
-#[derive(DeriveIden)]
-enum OauthCode {
-    AccountId,
-    AgentName,
-    AgentSignInId,
-    ClientId,
-    CodeChallenge,
-    CodeHash,
-    CreatedAt,
-    ExchangedAt,
-    ExpiresAt,
-    Id,
-    PersonSignInId,
-    RedirectUri,
-    ReplacesSignInId,
-    Table,
-}
-
-#[derive(DeriveIden)]
-enum DeviceSignInRequest {
-    AccountId,
-    CreatedAt,
-    DeviceCodeHash,
-    ExpiresAt,
-    Id,
-    LastPolledAt,
-    PollIntervalSeconds,
-    Status,
-    Table,
-    UserCodeHash,
-}
-
-#[derive(DeriveIden)]
-enum RefreshTokenHistory {
-    AgentSignInId,
-    ExpiresAt,
-    Id,
-    PersonSignInId,
-    Table,
-    TokenHash,
 }

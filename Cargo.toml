@@ -29,8 +29,6 @@ lorebay-audit = { path = "libs/rust/audit" }
 lorebay-auth = { path = "libs/rust/auth" }
 lorebay-config = { path = "libs/rust/config" }
 lorebay-core = { path = "libs/rust/core" }
-lorebay-core-migration = { path = "libs/rust/core-migration" }
-lorebay-daemon-migration = { path = "libs/rust/daemon-migration" }
 lorebay-database = { path = "libs/rust/database" }
 lorebay-http = { path = "libs/rust/http" }
 lorebay-jobs = { path = "libs/rust/jobs" }

@@ -21,7 +21,6 @@ use lorebay_core::{
     delete_agent_file, prepare_agent_file_completion, register_agent_file,
     remove_abandoned_agent_files,
 };
-use lorebay_core_migration::Migrator;
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -29,7 +28,7 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
     IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
-use sea_orm_migration::MigratorTrait;
+use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
@@ -848,4 +847,13 @@ fn state(
             .build(),
     )
     .unwrap()
+}
+
+struct Migrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Migrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        lorebay_core::migrations()
+    }
 }

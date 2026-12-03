@@ -10,8 +10,9 @@ publish.workspace = true
 
 [features]
 default = []
-postgres = ["lorebay-database/postgres", "lorebay-core/postgres", "sea-orm/sqlx-postgres"]
-sqlite = ["lorebay-database/sqlite", "lorebay-core/sqlite", "sea-orm/sqlx-sqlite"]
+entity-generation = ["postgres"]
+postgres = ["lorebay-database/postgres", "lorebay-core/postgres", "sea-orm/sqlx-postgres", "sea-orm-migration/sqlx-postgres"]
+sqlite = ["lorebay-database/sqlite", "lorebay-core/sqlite", "sea-orm/sqlx-sqlite", "sea-orm-migration/sqlx-sqlite"]
 
 [dependencies]
 anyhow.workspace = true
@@ -20,7 +21,6 @@ futures-util.workspace = true
 lorebay-audit.workspace = true
 lorebay-auth.workspace = true
 lorebay-core.workspace = true
-lorebay-core-migration.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
@@ -37,6 +37,7 @@ sea-orm-migration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "sync", "time"] }
 typed-builder.workspace = true
 url.workspace = true
@@ -44,9 +45,15 @@ uuid.workspace = true
 
 [dev-dependencies]
 lorebay-server = { path = ".", features = ["sqlite", "postgres"] }
+lorebay-testkit.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 tower = { workspace = true, features = ["util"] }
+
+[[bin]]
+name = "prepare-entity-database"
+path = "src/bin/prepare-entity-database.rs"
+required-features = ["entity-generation"]
 
 [[test]]
 name = "api"

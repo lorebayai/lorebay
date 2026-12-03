@@ -7,10 +7,20 @@ notification types, migrations and surfaces, then calls `run()` to serve
 on `server.bind`. The crate also holds the org directory and release gates
 ports, `OrgDirectory` and `ReleaseGates`, with their defaults, and its
 create migration. `build().await?` creates the data directory, opens the
-database, loads the optional users file and signing key, and constructs the
-library, auth and Web API states. With no users file it uses an empty user list.
+database, applies migrations, loads the optional users file and signing key,
+and constructs the library, auth and Web API states. With no users file it
+uses an empty user list.
 `consent_pages` supplies the host's embedded pages; `LocalDirectory` holds
 the URL-based file store.
+
+Register a host migrator with `.migrations(HostMigrations::of::<M>())`, using
+`HostMigrations` from `lorebay-database`. The unit value `OssMigrator`
+applies every numbered migration into `lorebay_migration`. The host's
+migrator uses its own prefixed history table. One lock and transaction
+cover both sets.
+Old history tables, earlier schemas and unknown OSS versions refuse startup.
+Refusals remain `MigrationRefusal` errors in the returned error chain, so a
+Host can supply its own recovery instructions.
 
 ## Usage
 
@@ -18,6 +28,9 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/server:format libs/rust/server:lint libs/rust/server:build libs/rust/server:integration
+moon run libs/rust/server:entity-generator
+cargo run -p lorebay-server --features entity-generation \
+  --bin prepare-entity-database -- <disposable-postgres-url> --require-empty
 ```
 
 ## Configuration

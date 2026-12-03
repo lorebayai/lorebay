@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
-use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, migrate_database};
+use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, HostMigrations, migrate};
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, S3BlobStore,
     S3Config, StorageError, Upload,
@@ -20,7 +20,7 @@ use lorebay_testkit::database::{PostgresDatabase, postgres};
 use lorebay_testkit::object_store::TestObjectStore;
 use lorebay_types::Clock;
 use sea_orm::DatabaseConnection;
-use sea_orm_migration::SchemaManager;
+use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep};
@@ -213,15 +213,9 @@ impl KeyDatabase {
         );
         let options = DatabaseOptions::from_url(url.into()).unwrap();
         let database = options.connect_for_migrations().await.unwrap();
-        migrate_database(&database, async |transaction| {
-            let manager = SchemaManager::new(transaction);
-            for migration in migrations().into_iter().chain(lorebay_jobs::migrations()) {
-                migration.up(&manager).await?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
+        migrate(&database, StorageMigrator, HostMigrations::default())
+            .await
+            .unwrap();
         database.close().await.unwrap();
         let runtime = RuntimeDatabase::connect(&options).await.unwrap();
         Self {
@@ -369,4 +363,16 @@ const SECRET_ACCESS_KEY: &str = "fake-secret-key";
 
 fn refuse<'a, T: Send + 'a>() -> BoxFuture<'a, Result<T, StorageError>> {
     ready(Err(StorageError::Unsupported("stalling store"))).boxed()
+}
+
+struct StorageMigrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for StorageMigrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+            .into_iter()
+            .chain(lorebay_jobs::migrations())
+            .collect()
+    }
 }
