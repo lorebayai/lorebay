@@ -1,0 +1,71 @@
+.stage {
+  width: 100%;
+  max-width: var(--file-input-story-stage-width);
+  border-radius: var(--file-input-story-stage-rounded);
+  padding: 20px;
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.sheet {
+  padding: 18px;
+}
+
+.primitiveSurface {
+  border-radius: var(--radius-lg);
+  padding: 18px;
+  background: var(--color-surface-raised);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.nameField {
+  --field-label-typography: var(--type-label-button);
+
+  max-width: var(--file-input-story-field-width);
+}
+
+.phonePreview {
+  display: grid;
+  gap: 18px;
+  width: 100%;
+  max-width: var(--file-input-story-phone-width);
+  padding: var(--space-md);
+  margin-inline: auto;
+}
+
+.phoneShell {
+  --app-shell-phone-height: var(--file-input-story-phone-height);
+  --app-shell-phone-rounded: var(--file-input-story-phone-rounded);
+
+  width: 100%;
+  max-width: var(--file-input-story-phone-width);
+  margin-inline: auto;
+}
+
+.phoneContent {
+  --field-label-typography: var(--type-label-button);
+
+  display: grid;
+  gap: 18px;
+}
+
+.phoneContent input,
+.phonePreview input {
+  min-height: var(--space-target-touch);
+  font: var(--type-body-lg);
+}
+
+.adjustPreview {
+  width: min(100%, var(--space-sidebar));
+  border-radius: var(--radius-full);
+}
+
+@media (width <= 640px) {
+  .stage {
+    padding: 14px;
+  }
+}

@@ -1,0 +1,340 @@
+.group {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.radio {
+  position: relative;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  flex: none;
+  inline-size: var(--radio-size);
+  block-size: var(--radio-size);
+  padding: 0;
+  border: var(--radio-width) solid var(--color-outline-strong);
+  border-radius: var(--radio-rounded);
+  background: var(--radio-background-color);
+  cursor: pointer;
+  transition:
+    border-width var(--duration-fast) var(--easing-out),
+    border-color var(--duration-fast) var(--easing-button-hover);
+}
+
+.radio[data-checked] {
+  border-width: var(--radio-checked-width);
+  border-color: var(--radio-checked-background-color);
+  background: var(--radio-checked-text-color);
+}
+
+.indicator {
+  border-radius: inherit;
+}
+
+.radio::before {
+  position: absolute;
+  inline-size: var(--space-target-min);
+  block-size: var(--space-target-min);
+  content: "";
+}
+
+.option .radio::before {
+  content: none;
+}
+
+.radio[data-disabled] {
+  border-color: light-dark(
+    var(--color-outline-strong),
+    var(--color-on-surface-subtle)
+  );
+  background: var(--color-surface-hover);
+  cursor: not-allowed;
+}
+
+.radio[data-readonly]:not([data-disabled]) {
+  cursor: default;
+}
+
+.option {
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.option:has(.radio[data-disabled]) {
+  cursor: not-allowed;
+}
+
+.option:has(.radio[data-readonly]:not([data-disabled])) {
+  cursor: default;
+}
+
+.copy {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.label {
+  font: var(--type-label-md);
+  line-height: 1.25rem;
+}
+
+.option:has(.radio[data-disabled]) .label {
+  color: var(--color-on-surface-muted);
+}
+
+.description,
+.reason {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+}
+
+.reason {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.reason > svg {
+  flex: none;
+  inline-size: var(--radio-reason-icon-size);
+  block-size: var(--radio-reason-icon-size);
+  color: var(--color-on-surface-subtle);
+}
+
+.group[data-variant="rows"] .option {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  min-block-size: var(--space-target-touch);
+  padding-block: 10px;
+}
+
+.group[data-variant="rows"] .option + .option {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.group[data-variant="rows"] .radio {
+  margin-block-start: var(--space-3xs);
+}
+
+.group[data-variant="rows"] .copy {
+  /* A rem basis moves the meta below once large text leaves no room beside it. */
+  flex: 1 1 6rem;
+}
+
+.group[data-variant="rows"] .meta {
+  flex: none;
+  margin-block-start: calc(-1 * var(--space-border));
+}
+
+.group[data-variant="rows"][data-size="phone"] .option {
+  min-block-size: var(--radio-row-touch-height);
+  padding-block: var(--space-sm);
+}
+
+.group[data-variant="rows"][data-size="phone"] .label {
+  font: var(--type-label-button-touch);
+  line-height: 1.25rem;
+}
+
+.group[data-variant="cards"] {
+  container: radio-cards / inline-size;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--radio-card-width)), 1fr)
+  );
+  gap: 10px;
+}
+
+.group[data-variant="cards"][data-size="phone"] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.group[data-variant="cards"] .option {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "icon radio" "copy copy" "meta meta";
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
+  gap: 0 var(--space-sm);
+  min-block-size: var(--space-target-touch);
+  padding: var(--space-sm) var(--space-sm) 14px 14px;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radio-card-rounded);
+  background: var(--color-surface-raised);
+  transition:
+    border-color var(--duration-fast) var(--easing-button-hover),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.group[data-variant="cards"]
+  .option:active:where(
+    :not(:has(.radio[data-disabled], .radio[data-readonly]))
+  ) {
+  transform: scale(var(--radio-card-size));
+}
+
+.group[data-variant="cards"] .option:has(.radio[data-checked]) {
+  border-color: var(--color-primary);
+  outline: var(--space-border) solid var(--color-primary);
+}
+
+.group[data-variant="cards"] .option:has(.radio:focus-visible) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.group[data-variant="cards"] .radio {
+  grid-area: radio;
+}
+
+.group[data-variant="cards"] .radio:focus-visible {
+  outline: none;
+}
+
+.group[data-variant="cards"] .copy {
+  grid-area: copy;
+}
+
+.group[data-variant="cards"] .label {
+  font-weight: 600;
+}
+
+.group[data-variant="cards"] .meta {
+  grid-area: meta;
+}
+
+.icon {
+  display: grid;
+  grid-area: icon;
+  place-items: center;
+  inline-size: var(--space-control-md);
+  block-size: var(--space-control-md);
+  border-radius: var(--radio-card-icon-rounded);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+  transition:
+    background-color var(--duration-fast) var(--easing-button-hover),
+    color var(--duration-fast) var(--easing-button-hover);
+}
+
+.icon > svg {
+  inline-size: var(--radio-card-icon-size);
+  block-size: var(--radio-card-icon-size);
+}
+
+.group[data-variant="cards"] .icon {
+  margin-block-end: 10px;
+}
+
+.group[data-variant="cards"] .option:has(.radio[data-checked]) .icon {
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.group[data-variant="cards"][data-size="phone"] .option {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: "icon copy radio" ". meta meta";
+  grid-template-rows: auto auto;
+}
+
+.group[data-variant="cards"][data-size="phone"] .copy {
+  grid-column-end: -1;
+}
+
+.group[data-variant="cards"][data-size="phone"] .label {
+  padding-inline-end: calc(var(--radio-size) + var(--space-sm));
+}
+
+.group[data-variant="cards"][data-size="phone"] .icon {
+  margin-block-end: 0;
+}
+
+@container radio-cards (width < 292px) {
+  .group[data-variant="cards"] .option {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: "icon copy radio" ". meta meta";
+    grid-template-rows: auto auto;
+  }
+
+  .group[data-variant="cards"] .icon {
+    margin-block-end: 0;
+  }
+
+  .group[data-variant="cards"] .copy {
+    grid-column-end: -1;
+  }
+
+  .group[data-variant="cards"] .label {
+    padding-inline-end: calc(var(--radio-size) + var(--space-sm));
+  }
+}
+
+/* Large text leaves no room beside the icon, so the copy takes the card's full width. */
+@container radio-cards (width < 10rem) {
+  .group[data-variant="cards"] .option {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "icon radio" "copy copy" "meta meta";
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .group[data-variant="cards"] .icon {
+    margin-block-end: 10px;
+  }
+
+  .group[data-variant="cards"] .label {
+    padding-inline-end: 0;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .option:hover .radio:not([data-checked], [data-disabled], [data-readonly]) {
+    border-color: var(--color-on-surface-muted);
+  }
+
+  .group[data-variant="cards"]
+    .option:hover:not(
+      :has(.radio[data-checked], .radio[data-disabled], .radio[data-readonly])
+    ) {
+    border-color: var(--color-outline-strong);
+  }
+}
+
+@media (pointer: coarse) {
+  .radio::before {
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+  }
+
+  .group[data-variant="rows"] .option {
+    min-block-size: var(--radio-row-touch-height);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .radio,
+  .icon,
+  .group[data-variant="cards"] .option {
+    transition: none;
+  }
+
+  .group[data-variant="cards"] .option:active {
+    transform: none;
+  }
+}
+
+:global([data-motion="reduce"])
+  :is(.radio, .icon, .group[data-variant="cards"] .option) {
+  transition: none;
+}
+
+:global([data-motion="reduce"]) .group[data-variant="cards"] .option:active {
+  transform: none;
+}

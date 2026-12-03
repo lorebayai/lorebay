@@ -1,0 +1,17 @@
+.separator {
+  flex: none;
+  background: var(--color-outline-subtle);
+}
+.separator[data-orientation="horizontal"] {
+  width: 100%;
+  height: var(--space-border);
+}
+.separator[data-orientation="vertical"] {
+  align-self: stretch;
+  width: var(--space-border);
+}
+.example {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}

@@ -1,0 +1,33 @@
+.mark {
+  display: block;
+  flex-shrink: 0;
+  width: var(--mark-size);
+  height: var(--mark-size);
+}
+
+.mark[data-size="lg"] {
+  width: var(--mark-lg-size);
+  height: var(--mark-lg-size);
+}
+
+.dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .light {
+    display: none;
+  }
+
+  :global(:root:not([data-theme="light"])) .dark {
+    display: block;
+  }
+}
+
+:global(:root[data-theme="dark"]) .light {
+  display: none;
+}
+
+:global(:root[data-theme="dark"]) .dark {
+  display: block;
+}

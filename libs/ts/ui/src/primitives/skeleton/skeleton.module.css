@@ -1,0 +1,40 @@
+.skeleton {
+  width: 100%;
+  max-width: 100%;
+  height: var(--skeleton-height);
+  border-radius: var(--skeleton-rounded);
+  background: var(--skeleton-background-color);
+}
+.skeleton[data-variant="circle"] {
+  width: var(--skeleton-circle-size);
+  height: var(--skeleton-circle-size);
+  border-radius: var(--skeleton-circle-rounded);
+}
+.skeleton[data-variant="block"] {
+  height: var(--skeleton-block-height);
+}
+.skeleton[data-variant="sheet"] {
+  height: var(--skeleton-block-height);
+  border: var(--space-border) dashed var(--color-outline);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.example {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  max-width: var(--space-dialog-max);
+}
+.example .skeleton[data-variant="circle"] {
+  flex: none;
+}
+.example-lines {
+  display: grid;
+  flex: 1;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+.example-short {
+  max-width: var(--space-sidebar);
+}

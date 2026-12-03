@@ -51,6 +51,13 @@ pnpm-debug.log*
 out/
 next-env.d.ts
 
+# Storybook build output
+storybook-static/
+
+# Design tokens the UI library generates from its DESIGN.md
+libs/ts/ui/src/styles/tokens.css
+libs/ts/ui/src/styles/tokens.ts
+
 # Lint caches
 .eslintcache
 

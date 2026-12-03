@@ -1,1 +1,4 @@
 **/*.md
+storybook-static/
+src/styles/tokens.css
+src/styles/tokens.ts

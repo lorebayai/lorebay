@@ -1,0 +1,675 @@
+.trigger[data-open] {
+  background: var(--color-surface-hover);
+}
+
+.trigger[data-empty] {
+  color: var(--color-on-surface-muted);
+}
+
+.trigger svg {
+  color: var(--color-on-surface-muted);
+}
+
+.popup {
+  --date-picker-cell-height: var(--date-picker-day-height);
+  --date-picker-calendar-heading-height: var(--date-picker-month-height);
+  --date-picker-day-scale: var(--scale-button-press);
+  --date-picker-popup-duration: var(--duration-popover);
+  --date-picker-popup-scale: var(--scale-popover);
+
+  box-sizing: border-box;
+  max-height: var(--available-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--popover-rounded);
+  background: var(--color-surface-overlay);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.popup:focus {
+  outline: none;
+}
+
+.popup[data-presentation="popover"] {
+  transform-origin: var(--transform-origin);
+  transition-property: var(--date-picker-popup-properties, opacity, scale);
+  transition-duration: var(--date-picker-popup-duration);
+  transition-timing-function: var(--easing-out);
+}
+
+.popup[data-presentation="popover"]:not(:where([data-instant])):is(
+    [data-starting-style],
+    [data-ending-style]
+  ) {
+  opacity: 0;
+  scale: var(--date-picker-popup-scale);
+}
+
+.popup[data-presentation="popover"][data-ending-style] {
+  transition-duration: calc(var(--date-picker-popup-duration) * 0.75);
+}
+
+.deadline {
+  width: var(--date-picker-deadline-width);
+  max-width: var(--available-width);
+  padding: var(--date-picker-deadline-padding);
+}
+
+.deadlineBody {
+  display: grid;
+  gap: 10px;
+}
+
+.wordInput[data-size] {
+  min-height: max(var(--date-picker-word-height), 1lh);
+  font: var(--date-picker-word-typography);
+}
+
+.wordInput[data-size][aria-invalid="true"],
+.rangeInput[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.wordInput[aria-invalid="true"]:focus,
+.rangeInput[aria-invalid="true"]:focus {
+  box-shadow: 0 0 0 var(--input-focus-size)
+    color-mix(in oklab, var(--color-danger) 20%, transparent);
+}
+
+.error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: -4px 0 0;
+  color: var(--color-danger);
+  font: var(--type-body-xs);
+}
+
+.smallIcon {
+  flex: none;
+  width: var(--date-picker-small-icon-size);
+  height: var(--date-picker-small-icon-size);
+}
+
+.quickPicks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.quickPick[data-variant="secondary"] {
+  font: var(--type-label-button);
+  min-width: 0;
+  padding-inline: var(--space-xs);
+}
+
+.quickPick[aria-pressed="true"][data-variant="secondary"] {
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  box-shadow: inset 0 0 0 var(--space-border)
+    color-mix(in oklab, var(--color-primary) 45%, transparent);
+}
+
+.deadlineMonth,
+.rangeMonths {
+  position: relative;
+  min-width: 0;
+}
+
+.month {
+  min-width: 0;
+}
+
+.monthGrid {
+  width: 100%;
+  /* Border spacing also pads below the last week; rows only need it between them. */
+  margin-bottom: -2px;
+  border-spacing: 0 2px;
+  table-layout: fixed;
+}
+
+.monthTitle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--date-picker-calendar-heading-height);
+  margin-bottom: 2px;
+  padding-inline: var(--space-target-touch);
+  font: var(--date-picker-month-typography);
+}
+
+.deadlineMonth .monthTitle {
+  justify-content: flex-start;
+  padding-inline: calc(var(--date-picker-calendar-heading-height) + 8px);
+}
+
+.monthStep {
+  position: absolute;
+  top: 0;
+  z-index: 2;
+}
+
+.monthStep[data-variant]:is([aria-disabled="true"], :disabled) {
+  color: var(--color-outline-strong);
+}
+
+.previous {
+  left: 0;
+}
+
+.next {
+  right: 0;
+}
+
+.weekdays th {
+  height: var(--date-picker-weekday-height);
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--date-picker-weekday-typography);
+  text-align: center;
+}
+
+.weeks td {
+  height: var(--date-picker-cell-height);
+  padding: 0;
+}
+
+.cell {
+  position: relative;
+  text-align: center;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.cell:focus {
+  outline: none;
+}
+
+.cell:focus-visible .day {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.day {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: min(100%, var(--date-picker-cell-height));
+  height: var(--date-picker-cell-height);
+  margin: 0 auto;
+  border-radius: var(--date-picker-day-rounded);
+  color: var(--color-on-surface);
+  font: var(--date-picker-day-typography);
+  pointer-events: none;
+  transition:
+    transform var(--date-picker-day-motion-size) var(--easing-out),
+    background-color var(--date-picker-day-motion-width)
+      var(--easing-button-hover),
+    color var(--date-picker-day-motion-width) var(--easing-button-hover);
+}
+
+.cell:not([data-disabled], [data-unavailable]) {
+  cursor: pointer;
+}
+
+.cell:is([data-disabled], [data-unavailable]) .day {
+  color: var(--color-on-surface-muted);
+}
+
+.cell:active:not([data-disabled], [data-unavailable]) .day {
+  transform: scale(var(--date-picker-day-scale));
+}
+
+.cell[data-today] .day {
+  box-shadow: inset 0 0 0 var(--date-picker-today-size) var(--color-primary);
+}
+
+.cell[data-band]::before {
+  position: absolute;
+  inset: 0;
+  background: var(--color-primary-subtle);
+  content: "";
+}
+
+.cell[data-band-start]::before {
+  left: 50%;
+}
+
+.cell[data-band-end]::before {
+  right: 50%;
+}
+
+.cell[data-left-edge]::before {
+  border-start-start-radius: var(--date-picker-day-rounded);
+  border-end-start-radius: var(--date-picker-day-rounded);
+}
+
+.cell[data-right-edge]::before {
+  border-start-end-radius: var(--date-picker-day-rounded);
+  border-end-end-radius: var(--date-picker-day-rounded);
+}
+
+.cell[data-band] .day {
+  color: var(--color-on-primary-subtle);
+}
+
+.cell[data-preview-date] .day {
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.deadline:not([data-previewing])
+  .cell[data-selected]:not([data-unavailable])
+  .day,
+.cell[data-endpoint] .day {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: none;
+}
+
+.deadlineFooter {
+  display: flex;
+  margin: 0 calc(-1 * var(--date-picker-deadline-padding)) -4px;
+  padding: var(--space-xs) var(--space-xs) 0;
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.deadline[data-presentation="sheet"] {
+  --date-picker-cell-height: var(--space-target-touch);
+  --date-picker-calendar-heading-height: var(--date-picker-month-touch-height);
+
+  width: auto;
+  max-width: none;
+  max-height: calc(100dvh - var(--space-xl));
+  border: 0;
+  border-radius: var(--popover-sheet-rounded) var(--popover-sheet-rounded) 0 0;
+  padding: var(--space-xs) 0 0;
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+}
+
+.deadline[data-presentation="sheet"]::before {
+  display: block;
+  width: var(--date-picker-sheet-handle-width);
+  height: var(--date-picker-sheet-handle-height);
+  margin: 0 auto calc(6px + var(--space-sm));
+  border-radius: var(--radius-full);
+  background: var(--sheet-handle-background-color);
+  content: "";
+}
+
+.sheetBody {
+  display: grid;
+  max-height: calc(
+    100dvh - var(--space-xl) - var(--space-xs) -
+      var(--date-picker-sheet-handle-height) - var(--space-sm)
+  );
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 max(var(--space-md), env(safe-area-inset-right))
+    max(var(--date-picker-sheet-padding), env(safe-area-inset-bottom))
+    max(var(--space-md), env(safe-area-inset-left));
+}
+
+.deadline[data-presentation="sheet"][data-driver="scroll-snap"] {
+  overflow: visible;
+}
+
+/* The SDK keeps its sheet gesture and snap state during stationary transitions. */
+.deadline[data-presentation="sheet"][data-date-motion] {
+  position: fixed !important;
+  inset: auto 0 var(--keyboard-inset, 0px) !important;
+  translate: none !important;
+  opacity: 1 !important;
+}
+
+.deadline[data-presentation="sheet"][data-date-motion="instant"][data-closed] {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+:global([data-slot="date-picker-viewport"]):has(
+    > .deadline[data-date-motion]
+  )::backdrop {
+  opacity: 1 !important;
+}
+
+:global([data-slot="date-picker-viewport"]):has(
+  > .deadline[data-date-motion="instant"][data-closed]
+),
+:global([data-slot="date-picker-viewport"]):has(
+    > .deadline[data-date-motion="instant"][data-closed]
+  )::backdrop {
+  pointer-events: none !important;
+}
+
+:global([data-slot="date-picker-viewport"]):has(
+    > .deadline[data-date-motion="instant"][data-closed]
+  )::backdrop {
+  opacity: 0 !important;
+}
+
+.deadline[data-presentation="sheet"][data-date-motion="fade"],
+:global([data-slot="date-picker-viewport"]):has(
+    > .deadline[data-date-motion="fade"]
+  )::backdrop {
+  animation: deadline-fade-in var(--date-picker-sheet-fade-size)
+    var(--easing-out) both;
+}
+
+.deadline[data-presentation="sheet"][data-date-motion="fade"][data-closed],
+:global([data-slot="date-picker-viewport"]):has(
+    > .deadline[data-date-motion="fade"][data-closed]
+  )::backdrop {
+  animation-name: deadline-fade-out;
+}
+
+@keyframes deadline-fade-in {
+  from {
+    filter: opacity(0);
+  }
+}
+
+@keyframes deadline-fade-out {
+  to {
+    filter: opacity(0);
+  }
+}
+
+.sheetHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--date-picker-month-touch-height);
+}
+
+.word {
+  flex: 1;
+  min-width: 0;
+  font: var(--date-picker-sheet-typography);
+  overflow-wrap: anywhere;
+}
+
+.word[data-empty] {
+  color: var(--color-on-surface-muted);
+}
+
+.clearSheet svg {
+  width: var(--date-picker-sheet-clear-size);
+  height: var(--date-picker-sheet-clear-size);
+}
+
+.deadline[data-presentation="sheet"] .quickPick {
+  min-height: var(--space-target-touch);
+  font: var(--type-label-button-touch);
+}
+
+.deadline[data-presentation="sheet"] .day {
+  border-radius: var(--radius-lg);
+  font: var(--date-picker-day-touch-typography);
+}
+
+.deadline[data-presentation="sheet"] .monthTitle {
+  font: var(--date-picker-month-touch-typography);
+}
+
+.deadline[data-presentation="sheet"] .monthStep {
+  width: var(--space-target-touch);
+  height: var(--date-picker-calendar-heading-height);
+}
+
+.done {
+  width: 100%;
+}
+
+.rangeTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  width: max-content;
+  max-width: 100%;
+  min-height: var(--date-picker-range-field-height);
+  padding: 0 var(--space-xs) 0 10px;
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  text-align: start;
+  touch-action: manipulation;
+  transition:
+    scale var(--duration-button-press) var(--easing-out),
+    border-color var(--duration-button-hover) var(--easing-button-hover);
+}
+
+.rangeTrigger > span {
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.rangeTrigger svg {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+.rangeTrigger:active:not([disabled]) {
+  scale: var(--date-picker-press-scale, var(--scale-button-press));
+}
+
+.rangeTrigger[disabled] {
+  background: var(--color-surface-hover);
+  color: var(--color-on-surface-muted);
+}
+
+.rangeTrigger:is(:focus-visible, [data-open]) {
+  border-color: var(--color-primary);
+  outline: var(--input-focus-size) solid var(--input-focus-background-color);
+  outline-offset: 0;
+}
+
+.rangeTrigger:focus-visible:not([data-open]) {
+  outline-color: var(--color-primary);
+}
+
+.range[data-presentation="popover"] {
+  display: grid;
+  grid-template-columns: var(--date-picker-range-presets-width) minmax(0, 1fr);
+  gap: 0;
+  width: var(--date-picker-range-width);
+  padding: 0;
+}
+
+.rangePresets {
+  display: grid;
+  align-content: start;
+  gap: 1px;
+  padding: var(--space-xs);
+  border-right: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.rangePreset[data-variant="ghost"] {
+  justify-items: start;
+  min-height: var(--date-picker-range-preset-height);
+  padding-inline: var(--space-xs);
+  border-radius: var(--date-picker-range-preset-rounded);
+  color: var(--color-on-surface);
+  font: var(--date-picker-range-preset-typography);
+}
+
+.rangePreset[data-variant="ghost"][aria-pressed="true"] {
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.rangeMain {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+  padding: var(--date-picker-deadline-padding) var(--space-md);
+}
+
+.rangeFields {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.rangeField {
+  display: grid;
+  flex: 1;
+  gap: var(--space-2xs);
+  min-width: 0;
+  max-width: var(--date-picker-range-field-width);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.rangeInput[data-size] {
+  min-height: max(var(--date-picker-range-field-height), 1lh);
+  font: var(--date-picker-day-typography);
+}
+
+.rangeInput[data-size][aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.rangeDash {
+  padding-bottom: 7px;
+  color: var(--color-on-surface-muted);
+}
+
+.rangeMonths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-lg);
+}
+
+.rangeFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-inline: calc(-1 * var(--space-md));
+  padding: 10px var(--space-md) 0;
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.rangeSpan {
+  margin-inline-end: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.range[data-presentation="popover"][data-compact] {
+  grid-template-columns: minmax(0, 1fr);
+  width: var(--date-picker-range-compact-width);
+}
+
+.range[data-compact] .rangePresets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  border-right: 0;
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.range[data-compact] .rangePreset {
+  min-height: var(--button-sm-height);
+  padding-inline: 10px;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-md);
+  font: var(--type-label-sm);
+}
+
+.range[data-compact] .rangeMonths {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .rangeTrigger:not([data-open], [disabled]):hover {
+    border-color: var(--color-on-surface-muted);
+  }
+
+  .cell:not(
+      [data-disabled],
+      [data-unavailable],
+      [data-selected],
+      [data-endpoint]
+    ):hover
+    .day {
+    background: var(--color-surface-hover);
+  }
+
+  .cell[data-band]:not([data-endpoint], [data-disabled]):hover .day {
+    background: color-mix(
+      in oklab,
+      var(--color-primary) 18%,
+      var(--color-primary-subtle)
+    );
+  }
+}
+
+@media (pointer: coarse) {
+  .popup {
+    --date-picker-cell-height: var(--space-target-touch);
+    --date-picker-calendar-heading-height: var(--space-target-touch);
+  }
+
+  .deadline {
+    width: var(--date-picker-deadline-touch-width);
+  }
+
+  .wordInput[data-size],
+  .rangeInput[data-size] {
+    min-height: max(var(--space-target-touch), 1lh);
+    font: var(--type-body-lg);
+  }
+
+  .monthStep {
+    min-width: var(--space-target-touch);
+    min-height: var(--space-target-touch);
+  }
+
+  .deadline[data-presentation="sheet"] .deadlineMonth,
+  .range[data-compact] .rangeMonths {
+    width: max(100%, calc(7 * var(--space-target-touch)));
+    margin-inline: min(0px, calc((100% - 7 * var(--space-target-touch)) / 2));
+  }
+
+  .rangeTrigger,
+  .range[data-compact] .rangePreset,
+  .rangePreset[data-variant="ghost"] {
+    min-height: var(--space-target-touch);
+  }
+
+  .rangeTrigger {
+    font: var(--type-body-lg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .popup {
+    --date-picker-day-scale: 1;
+    --date-picker-popup-duration: var(--duration-fast);
+    --date-picker-popup-properties: opacity;
+    --date-picker-popup-scale: none;
+  }
+
+  .rangeTrigger {
+    --date-picker-press-scale: 1;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .popup {
+  --date-picker-day-scale: 1;
+  --date-picker-popup-duration: var(--duration-fast);
+  --date-picker-popup-properties: opacity;
+  --date-picker-popup-scale: none;
+}
+
+:global(:root[data-motion="reduce"]) .rangeTrigger {
+  --date-picker-press-scale: 1;
+}

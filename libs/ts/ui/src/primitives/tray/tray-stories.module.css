@@ -1,0 +1,59 @@
+.tray {
+  width: min(350px, calc(100% - 58px));
+}
+
+.phone {
+  /* Storybook's padding grows with text, so the frame's inset gives way. */
+  width: min(358px, calc(100% - clamp(0px, 100% - 12rem, 62px)));
+}
+
+.phoneHeading {
+  font: var(--type-body-md);
+}
+
+.lead {
+  font: var(--type-lead);
+}
+
+.lead span,
+.description {
+  color: var(--color-on-surface-muted);
+}
+
+.description {
+  font: var(--type-body-sm);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows li {
+  padding-block: var(--space-sm);
+}
+
+.rows li + li {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.empty {
+  flex-direction: row;
+  align-items: end;
+  justify-content: space-between;
+  min-height: 180px;
+}
+
+.title {
+  font: var(--type-headline-sm);
+}
+
+.ask {
+  margin-block-start: var(--space-sm);
+}
+
+.seal {
+  width: 112px;
+  height: auto;
+}

@@ -1,0 +1,226 @@
+.root {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  padding: var(--space-2xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.root[data-orientation="vertical"] {
+  flex-direction: column;
+}
+
+.button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--space-control-md);
+  block-size: var(--space-control-md);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-on-surface-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    color var(--duration-fast) var(--easing-out),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.button[data-variant="format"] > svg {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
+.button[data-variant="format"]:is(
+    [aria-pressed="true"],
+    [aria-expanded="true"]
+  ) {
+  background: var(--color-surface-hover);
+  color: var(--color-primary);
+}
+
+.button[data-variant="format"][aria-expanded="true"] {
+  color: var(--color-on-surface);
+}
+
+.button[data-disabled] {
+  color: var(--color-on-surface-subtle);
+  cursor: default;
+}
+
+.button:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.button:not([data-disabled]):active {
+  transform: scale(var(--scale-icon-button-press));
+}
+
+.separator {
+  flex: none;
+  inline-size: var(--space-border);
+  block-size: var(--toolbar-separator-height);
+  margin-inline: var(--space-2xs);
+  background: var(--color-outline);
+}
+
+.separator[data-orientation="horizontal"] {
+  inline-size: var(--toolbar-separator-height);
+  block-size: var(--space-border);
+  margin-block: var(--space-2xs);
+  margin-inline: 0;
+}
+
+.group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+}
+
+.group[data-variant="view"],
+.view {
+  display: flex;
+  flex: none;
+  gap: 0;
+  padding: var(--space-3xs);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-hover);
+}
+
+.group[data-variant="view"] {
+  margin-inline-start: auto;
+}
+
+.button[data-variant="view"] {
+  inline-size: auto;
+  block-size: var(--toolbar-view-height);
+  padding-inline: 10px;
+  font: var(--toolbar-view-typography);
+  white-space: nowrap;
+}
+
+.button[data-variant="view"][aria-pressed="true"] {
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-control);
+}
+
+.button[data-variant="view"][data-disabled] {
+  color: var(--color-on-surface-muted);
+}
+
+.button[data-variant="view"]:not([data-disabled]):active {
+  transform: scale(var(--scale-button-press));
+}
+
+.phoneView {
+  flex-wrap: nowrap;
+  inline-size: 100%;
+}
+
+.phoneView .button[data-variant="view"] {
+  flex: 1;
+  block-size: var(--toolbar-phone-view-height);
+  font: var(--toolbar-phone-view-typography);
+}
+
+.root[data-variant="phone"] {
+  flex-wrap: nowrap;
+  padding-block: var(--space-3xs);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+
+.root[data-variant="phone"]::-webkit-scrollbar {
+  display: none;
+}
+
+.root[data-variant="phone"][data-overflow] {
+  mask-image: linear-gradient(
+    to left,
+    transparent,
+    var(--color-on-surface) var(--space-control-sm)
+  );
+}
+
+.root[data-variant="phone"][data-overflow]:dir(rtl) {
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    var(--color-on-surface) var(--space-control-sm)
+  );
+}
+
+.root[data-variant="phone"]:focus-within {
+  mask-image: none;
+}
+
+.root[data-variant="phone"] .button[data-variant="format"] {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+  scroll-snap-align: start;
+}
+
+.root[data-variant="phone"] .button[data-variant="format"] > svg {
+  inline-size: var(--toolbar-phone-icon-size);
+  block-size: var(--toolbar-phone-icon-size);
+}
+
+.menu[data-variant="actions"] {
+  --menu-actions-width: var(--toolbar-menu-width);
+}
+
+.menu:focus-visible {
+  outline: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .button[data-variant="format"]:not(
+      [data-disabled],
+      [aria-pressed="true"]
+    ):hover {
+    background: var(--color-surface-hover);
+    color: var(--color-on-surface);
+  }
+
+  .button[data-variant="view"]:not([data-disabled]):hover {
+    color: var(--color-on-surface);
+  }
+}
+
+@media (pointer: coarse) {
+  .button[data-variant="format"] {
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+  }
+
+  .button[data-variant="view"],
+  .phoneView .button[data-variant="view"] {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button:not([data-disabled]):active,
+  .button[data-variant="view"]:not([data-disabled]):active {
+    transform: none;
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) {
+  .button:not([data-disabled]):active,
+  .button[data-variant="view"]:not([data-disabled]):active {
+    transform: none;
+    transition: none;
+  }
+}

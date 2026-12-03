@@ -1,0 +1,226 @@
+.switch {
+  --thumb-travel: calc(var(--switch-width) - var(--switch-height));
+  --thumb-stretch: calc(
+    var(--switch-thumb-pressed-width) - var(--switch-thumb-size)
+  );
+
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: var(--switch-width);
+  height: var(--switch-height);
+  border: 0;
+  border-radius: var(--switch-rounded);
+  padding: 0 var(--space-3xs);
+  background: var(--switch-background-color);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--duration-fast) var(--easing-in-out);
+}
+
+.switch[data-checked] {
+  background: var(--switch-on-background-color);
+}
+
+.switch:is([data-disabled], [data-readonly]) {
+  cursor: default;
+}
+
+.switch[data-disabled] {
+  background: var(--color-surface-hover);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-strong);
+}
+
+.switch[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+.thumb {
+  display: block;
+  flex: none;
+  width: var(--switch-thumb-size);
+  height: var(--switch-thumb-size);
+  border-radius: var(--radius-full);
+  background: var(--switch-thumb-background-color);
+  transition:
+    transform var(--duration-fast) var(--easing-out),
+    width var(--duration-fast) var(--easing-out);
+}
+
+.thumb[data-checked] {
+  background: var(--switch-thumb-on-background-color);
+  transform: translateX(var(--thumb-travel));
+}
+
+.thumb[data-disabled] {
+  background: var(--color-on-surface-muted);
+}
+
+.switch:dir(rtl) {
+  --thumb-travel: calc(var(--switch-height) - var(--switch-width));
+  --thumb-stretch: calc(
+    var(--switch-thumb-size) - var(--switch-thumb-pressed-width)
+  );
+}
+
+.switch:active:not([data-disabled], [data-readonly]) .thumb {
+  width: var(--switch-thumb-pressed-width);
+}
+
+.switch:active:not([data-disabled], [data-readonly]) .thumb[data-checked] {
+  transform: translateX(calc(var(--thumb-travel) - var(--thumb-stretch)));
+}
+
+.row {
+  container: switch-row / inline-size;
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-md);
+  min-height: var(--space-target-touch);
+  padding-block: 10px;
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.words {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+  min-width: 0;
+}
+
+.label {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  overflow-wrap: break-word;
+}
+
+.row:has(.switch:not([data-disabled], [data-readonly])) label {
+  cursor: pointer;
+}
+
+.description {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: break-word;
+}
+
+.locked {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: end;
+  gap: 1px;
+  max-width: 46%;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: break-word;
+  text-align: end;
+}
+
+.locked strong {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.row[data-variant="phone"] {
+  min-height: var(--switch-row-phone-height);
+  padding-block: var(--space-sm);
+}
+
+.row[data-variant="phone"] .label {
+  font: var(--switch-row-phone-typography);
+}
+
+.row[data-variant="phone"] .switch {
+  position: static;
+}
+
+.row[data-variant="phone"] .switch::before {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+/* Large text leaves no room beside the words, so the control goes below them. */
+@container switch-row (width < 10rem) {
+  .words {
+    flex-basis: 100%;
+  }
+
+  .switch,
+  .locked {
+    max-width: none;
+    margin-inline-start: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .switch::before {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: var(--space-target-touch);
+    height: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+
+  .row {
+    min-height: var(--switch-row-coarse-height);
+  }
+
+  .row .switch {
+    position: static;
+  }
+
+  .row .switch::before {
+    inset: 0;
+    width: auto;
+    height: auto;
+    transform: none;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .switch[data-unchecked]:hover:not([data-disabled], [data-readonly]) {
+    background: color-mix(
+      in oklab,
+      var(--switch-background-color) 85%,
+      var(--color-on-surface)
+    );
+  }
+
+  .switch[data-checked]:hover:not([data-disabled], [data-readonly]) {
+    background: var(--color-primary-hover);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .thumb {
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) :is(.switch, .thumb) {
+  transition: none;
+}
+
+@media (forced-colors: active) {
+  .switch {
+    border: var(--space-border) solid ButtonText;
+  }
+
+  .thumb,
+  .thumb:is([data-checked], [data-disabled]) {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+}

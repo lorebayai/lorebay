@@ -1,0 +1,106 @@
+.block {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-sm);
+}
+
+.surface {
+  position: relative;
+  min-width: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--code-block-rounded);
+  background: var(--code-block-background-color);
+}
+
+.pre {
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--code-block-padding) var(--code-block-inline-padding);
+  color: var(--code-block-text-color);
+  font: var(--code-block-typography);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+
+.pre code {
+  font: inherit;
+}
+
+.block[data-copy-placement="corner"] {
+  --code-block-copy-inset: var(--space-xs);
+  --code-block-copy-spacing: var(--code-block-copy-lane-width);
+}
+
+.block[data-copy-placement="corner"] .pre {
+  padding-right: var(--code-block-copy-spacing);
+}
+
+.block[data-variant="command"] .pre {
+  padding-left: calc(var(--code-block-inline-padding) + 2ch);
+  text-indent: -2ch;
+}
+
+.prompt,
+.muted {
+  color: var(--color-on-surface-muted);
+}
+
+.prompt {
+  user-select: none;
+}
+
+.block[data-variant="json"] .pre {
+  overflow-x: auto;
+  border-radius: var(--code-block-rounded);
+  white-space: pre;
+  overflow-wrap: normal;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-outline-strong) transparent;
+}
+
+.block[data-variant="json"] .pre:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+  padding: 6px 6px 6px var(--code-block-inline-padding);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.surface .cornerCopy {
+  position: absolute;
+  top: var(--code-block-copy-inset);
+  right: var(--code-block-copy-inset);
+}
+
+.block .belowCopy {
+  width: 100%;
+  font: var(--code-block-phone-copy-typography);
+}
+
+@media (pointer: coarse) {
+  .block[data-copy-placement="corner"] {
+    --code-block-copy-inset: var(--space-3xs);
+    --code-block-copy-spacing: var(--code-block-touch-copy-lane-width);
+  }
+
+  .cornerCopy {
+    --icon-button-sm-size: var(--space-target-touch);
+  }
+
+  .block[data-copy-placement="corner"] .pre {
+    min-height: calc(var(--space-target-touch) + 2 * var(--space-3xs));
+  }
+}

@@ -1,0 +1,87 @@
+.checkbox {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  padding: 0;
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--checkbox-rounded);
+  background: var(--checkbox-background-color);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--easing-out),
+    border-color var(--duration-fast) var(--easing-out),
+    transform var(--duration-fast) var(--easing-out);
+}
+.checkbox:active:not([data-disabled], [data-readonly]) {
+  transform: scale(var(--checkbox-press-size));
+}
+.checkbox[data-checked],
+.checkbox[data-indeterminate] {
+  background: var(--checkbox-checked-background-color);
+  color: var(--checkbox-checked-text-color);
+  border-color: var(--color-primary);
+}
+.checkbox[data-invalid] {
+  border-color: var(--color-danger);
+}
+.checkbox[data-disabled] {
+  background: var(--checkbox-disabled-background-color);
+  border-color: var(--color-outline);
+  color: var(--checkbox-disabled-text-color);
+  cursor: default;
+}
+@media (hover: hover) {
+  .checkbox:hover:not([data-disabled]):not([data-readonly]) {
+    border-color: var(--color-on-surface-muted);
+  }
+  .checkbox:hover:is([data-checked], [data-indeterminate]):not(
+      [data-disabled]
+    ):not([data-readonly]) {
+    background: var(--color-primary-hover);
+    border-color: var(--color-primary-hover);
+  }
+}
+.checkbox::before {
+  content: "";
+  position: absolute;
+  width: var(--space-target-min);
+  height: var(--space-target-min);
+  inset-inline-start: 50%;
+  inset-block-start: 50%;
+  transform: translate(-50%, -50%);
+}
+.indicator {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.indicator > svg {
+  width: 100%;
+  height: 100%;
+}
+@media (pointer: coarse) {
+  .checkbox::before {
+    width: var(--space-target-touch);
+    height: var(--space-target-touch);
+  }
+}
+
+.checkbox[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .checkbox:active:not([data-disabled], [data-readonly]) {
+    transform: none;
+  }
+}
+
+:global([data-motion="reduce"])
+  .checkbox:active:not([data-disabled], [data-readonly]) {
+  transform: none;
+}

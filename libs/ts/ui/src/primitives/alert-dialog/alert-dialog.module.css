@@ -1,0 +1,132 @@
+.trigger,
+.close,
+.shortcut {
+  max-width: 100%;
+}
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: var(--scrim-background-color);
+}
+
+.content {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  height: fit-content;
+  margin: auto;
+  flex-direction: column;
+  gap: var(--space-md);
+  width: var(--dialog-width);
+  max-width: calc(100% - 2 * var(--space-gutter-phone));
+  max-height: calc(
+    min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 *
+      var(--space-gutter-phone)
+  );
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--dialog-rounded);
+  padding: var(--dialog-padding);
+  background: var(--color-surface-raised);
+  color: var(--dialog-text-color);
+  font: var(--type-body-md);
+  box-shadow: var(--shadow-float);
+  overflow-wrap: anywhere;
+}
+
+.content {
+  transition:
+    opacity var(--duration-slow) var(--easing-out),
+    transform var(--duration-slow) var(--easing-out);
+}
+
+.content[data-starting-style],
+.content[data-ending-style] {
+  opacity: 0;
+  transform: translateY(var(--offset-dialog));
+}
+
+.content[data-ending-style] {
+  transition-duration: calc(var(--duration-slow) * 0.75);
+}
+
+/* The dialog itself holds focus after a touch open or with
+   initialFocus="content"; only its controls show a ring. */
+.content:focus-visible {
+  outline: none;
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+/* A long description scrolls only when the actions follow the header;
+   otherwise the body below it scrolls. */
+.header:has(> .description):has(+ [data-slot="dialog-footer"]) {
+  flex-shrink: 1;
+  min-height: 0;
+}
+
+.title {
+  flex-shrink: 0;
+  font: var(--type-headline-sm);
+}
+
+.description {
+  composes: description from "../dialog/dialog.module.css";
+}
+
+.close[data-icon-only] {
+  display: inline-flex;
+  position: absolute;
+  inset-block-start: var(--space-xs);
+  inset-inline-end: var(--space-xs);
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--icon-button-size);
+  height: var(--icon-button-size);
+  border: 0;
+  border-radius: var(--button-rounded);
+  padding: 0;
+  background: var(--button-ghost-background-color);
+  color: var(--color-on-surface-muted);
+  cursor: pointer;
+  transition: transform var(--duration-fast) var(--easing-out);
+}
+
+.close[data-icon-only]:active {
+  transform: scale(var(--scale-press));
+}
+
+@media (hover: hover) {
+  .close[data-icon-only]:hover {
+    background: var(--button-ghost-hover-background-color);
+  }
+}
+
+@media (pointer: coarse) {
+  .close[data-icon-only]::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+  }
+
+  .trigger,
+  .close {
+    min-width: var(--space-target-touch);
+    min-height: var(--space-target-touch);
+  }
+}

@@ -1,0 +1,202 @@
+.inline,
+.stage {
+  width: min(100%, var(--copy-button-preview-width));
+  margin-inline: auto;
+  border-radius: var(--button-stage-rounded);
+  padding: 20px;
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.inline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+
+.caption {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.fieldCard[data-size] {
+  gap: 6px;
+}
+
+.fieldLabel {
+  font: var(--type-label-sm);
+}
+
+.fieldRow {
+  container: copy-field / inline-size;
+  display: grid;
+  position: relative;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+.field[data-size] {
+  grid-area: 1 / 1;
+  align-self: stretch;
+  padding-inline-end: calc(
+    var(--copy-control-width, var(--space-control-sm)) + var(--space-xs)
+  );
+  font: var(--type-mono-md);
+  text-overflow: ellipsis;
+}
+
+.inset[data-size] {
+  position: relative;
+  inset-block-start: var(--space-3xs);
+  grid-area: 1 / 1;
+  align-self: start;
+  justify-self: end;
+  margin-inline-end: var(--space-3xs);
+}
+
+.failure {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.failure svg {
+  flex: none;
+  width: var(--copy-button-alert-size);
+  height: var(--copy-button-alert-size);
+  color: var(--color-danger);
+}
+
+.stage {
+  position: relative;
+  min-height: var(--copy-button-toast-preview-height);
+  anchor-name: --copy-button-story;
+}
+
+.stage[data-phone] {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  min-height: var(--copy-button-phone-preview-height);
+  border-radius: var(--button-phone-preview-rounded);
+  padding: var(--space-sm) var(--space-md) var(--space-md);
+  background: var(--color-surface);
+}
+
+.stage .region[data-slot="toast-region"] {
+  position-anchor: --copy-button-story;
+  inset-inline: auto anchor(right);
+  bottom: anchor(bottom);
+  max-width: anchor-size(width);
+}
+
+.stage[data-phone] .region[data-slot="toast-region"] {
+  inset-inline: anchor(left) anchor(right);
+  bottom: anchor(bottom);
+  width: anchor-size(width);
+}
+
+.trayHeading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agents[data-size] {
+  gap: 0;
+  padding-block: var(--space-2xs);
+}
+
+.agent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--copy-button-agent-preview-height);
+  padding-block: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.agent + .agent {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.agent:has(.agentInfo:first-child) {
+  padding-block: var(--space-2xs);
+}
+
+.agentInfo {
+  display: grid;
+  /* A rem basis moves the status below once large text leaves no room for the name. */
+  flex: 1 1 3rem;
+  gap: var(--space-3xs);
+  min-width: 0;
+}
+
+.agentInfo strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  overflow-wrap: break-word;
+}
+
+.agentInfo small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.agentInfo:first-child small {
+  padding-inline-start: calc(var(--space-target-min) + var(--space-xs));
+}
+
+.fullWidth {
+  width: 100%;
+}
+
+@media (width < 640px) {
+  .inline,
+  .stage {
+    width: min(
+      calc(100% - 2 * var(--space-md)),
+      var(--copy-button-preview-width)
+    );
+    padding: 14px;
+  }
+}
+
+@media (pointer: coarse) {
+  .field[data-size] {
+    min-height: calc(var(--space-target-touch) + var(--space-2xs));
+    font: var(--type-body-lg);
+    font-family: var(--font-ibm-plex-mono);
+  }
+
+  .inset[data-size] {
+    inset-block-start: auto;
+    min-width: var(--space-target-touch);
+    min-height: var(--space-target-touch);
+    margin-block: var(--space-3xs);
+  }
+}
+
+@container copy-field (inline-size < 8em) {
+  .fieldRow:not([data-icon-only]) > .field[data-size] {
+    grid-area: auto;
+    padding-inline-end: var(--input-padding);
+  }
+
+  .fieldRow:not([data-icon-only]) > .inset[data-size] {
+    inset-block-start: auto;
+    grid-area: auto;
+    justify-self: stretch;
+    margin-block: var(--space-xs) 0;
+    margin-inline-end: 0;
+  }
+}

@@ -1,0 +1,29 @@
+.sizes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-lg);
+}
+
+.example {
+  display: grid;
+  grid-template-rows: minmax(var(--space-target-touch), auto) auto;
+  align-items: center;
+  justify-items: center;
+  gap: var(--space-sm);
+  min-width: var(--space-target-touch);
+  padding: var(--space-xs);
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+}
+
+.shortcut {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline-start: 6px;
+}

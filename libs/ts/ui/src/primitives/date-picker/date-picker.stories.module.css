@@ -1,0 +1,108 @@
+.deadlineStage,
+.exportStage {
+  box-sizing: border-box;
+  min-height: 590px;
+  padding: 20px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-tray);
+}
+
+.deadlineStage {
+  width: min(100%, 390px);
+}
+
+.goalCard[data-size] {
+  display: block;
+  padding: 12px 14px;
+}
+
+.goalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font: var(--type-label-md);
+}
+
+.goalHeader b {
+  flex: 1;
+  min-width: 0;
+  font: var(--type-label-button-touch);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.byline {
+  margin: 2px 0 var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.exportStage {
+  min-height: 488px;
+}
+
+.exportBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) 10px;
+  font: var(--type-label-sm);
+}
+
+.phoneStage {
+  width: min(100%, 390px);
+  margin-inline: auto;
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+}
+
+.phoneStage h1,
+.phoneGoal h1 {
+  margin: 0;
+  font: var(--date-picker-story-phone-title-typography);
+}
+
+.phoneProduct header h1 {
+  display: none;
+}
+
+.phoneGoal {
+  padding-top: var(--space-2xs);
+}
+
+.phoneByline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 6px 0 var(--space-md);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.dueRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: var(--space-2xl);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-on-surface);
+  font: var(--type-label-button-touch);
+  text-align: start;
+  touch-action: manipulation;
+}
+
+.dueRow > span:first-child {
+  flex: 1;
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+.dueRow > svg {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}

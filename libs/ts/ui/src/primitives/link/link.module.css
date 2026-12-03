@@ -1,0 +1,103 @@
+.link {
+  display: inline-block;
+  min-block-size: var(--link-target-size, auto);
+  min-inline-size: var(--link-target-size, auto);
+  max-width: 100%;
+  align-content: var(--link-target-alignment, normal);
+  position: relative;
+  border-radius: var(--link-rounded);
+  color: var(--link-text-color);
+  text-decoration: var(--link-decoration, none);
+  overflow-wrap: anywhere;
+}
+
+:where(.link[data-variant="interface"], .link[data-variant="ink"]) {
+  font: var(--link-typography);
+}
+
+.link[data-variant="ink"] {
+  color: var(--color-on-surface);
+}
+
+.link[data-variant="quiet"] {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.link[data-variant="ink"]:not([aria-disabled="true"]):focus-visible,
+.link[data-variant="quiet"]:not(
+    :disabled,
+    [aria-disabled="true"]
+  ):focus-visible {
+  color: var(--link-text-color);
+}
+
+.link[data-variant="prose"] {
+  text-decoration: underline;
+}
+
+.link[data-variant="inline"] {
+  color: inherit;
+  font: inherit;
+}
+
+.link[data-variant="inline"]:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.link[aria-disabled="true"] {
+  color: var(--color-on-surface-muted);
+}
+
+@media (hover: hover) {
+  .link[data-variant="ink"]:not([aria-disabled="true"]):hover,
+  .link[data-variant="quiet"]:not(:disabled, [aria-disabled="true"]):hover {
+    color: var(--link-text-color);
+  }
+
+  .link:not([aria-disabled="true"]):hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.link::before {
+  position: absolute;
+  top: var(--link-touch-hit-area-origin, 50%);
+  left: 50%;
+  min-width: var(--link-touch-hit-area-size, var(--space-target-touch));
+  min-height: var(--link-touch-hit-area-size, var(--space-target-touch));
+  width: 100%;
+  height: 100%;
+  transform: translate(-50%, calc(-1 * var(--link-touch-hit-area-origin, 50%)));
+  content: var(--link-touch-hit-area, none);
+}
+
+@media (pointer: coarse) {
+  .link {
+    --link-touch-hit-area: "";
+  }
+}
+
+@container (width <= 520px) {
+  .link[data-variant="inline"] {
+    --link-touch-hit-area: "";
+  }
+}
+
+.link[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+button.link {
+  text-rendering: inherit;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+}
+
+button.link:not(:disabled, [aria-disabled="true"]) {
+  cursor: pointer;
+}

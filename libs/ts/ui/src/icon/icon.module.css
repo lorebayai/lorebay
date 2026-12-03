@@ -1,0 +1,10 @@
+.icon {
+  flex-shrink: 0;
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+}
+
+.icon[data-size="md"] {
+  width: var(--space-icon-md);
+  height: var(--space-icon-md);
+}

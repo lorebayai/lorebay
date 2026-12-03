@@ -1,0 +1,8 @@
+.placeholder {
+  font: var(--type-mono-sm);
+  color: var(--color-on-surface-muted);
+  background: var(--color-surface-sunken);
+  border: var(--space-border) dashed var(--color-outline);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3xs) var(--space-2xs);
+}

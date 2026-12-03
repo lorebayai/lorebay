@@ -1,0 +1,127 @@
+"use client";
+
+import {
+  Radio as UiRadio,
+  RadioGroup as UiRadioGroup,
+  RadioIndicator as UiRadioIndicator,
+} from "@ui-sdk/react/radio";
+import { Lock, type LucideIcon } from "lucide-react";
+import { useId, type ComponentProps, type ReactNode } from "react";
+import { Icon } from "../../icon";
+import { cx } from "../../styles/cx";
+import styles from "./radio-group.module.css";
+
+export type RadioGroupProps = Omit<
+  ComponentProps<typeof UiRadioGroup>,
+  "className"
+> & {
+  className?: string;
+  variant?: "rows" | "cards";
+  size?: "default" | "phone";
+};
+
+export function RadioGroup({
+  className,
+  variant = "rows",
+  size = "default",
+  ...props
+}: RadioGroupProps) {
+  return (
+    <UiRadioGroup
+      {...props}
+      className={cx(styles.group, className)}
+      data-variant={variant}
+      data-size={size}
+    />
+  );
+}
+
+export type RadioProps = Omit<ComponentProps<typeof UiRadio>, "className"> & {
+  className?: string;
+};
+
+export function Radio({ className, ...props }: RadioProps) {
+  return <UiRadio {...props} className={cx(styles.radio, className)} />;
+}
+
+export type RadioIndicatorProps = Omit<
+  ComponentProps<typeof UiRadioIndicator>,
+  "className"
+> & { className?: string };
+
+export function RadioIndicator({ className, ...props }: RadioIndicatorProps) {
+  return (
+    <UiRadioIndicator {...props} className={cx(styles.indicator, className)} />
+  );
+}
+
+export type RadioOptionProps = Pick<RadioProps, "value" | "disabled"> & {
+  label: string;
+  description?: ReactNode;
+  disabledReason?: string;
+  icon?: LucideIcon;
+  meta?: ReactNode;
+};
+
+export function RadioOption({
+  value,
+  label,
+  description,
+  disabled,
+  disabledReason,
+  icon,
+  meta,
+}: RadioOptionProps) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const descriptionId = `${id}-description`;
+  const reasonId = `${id}-reason`;
+  const metaId = `${id}-meta`;
+  const describedBy = [
+    description != null && descriptionId,
+    disabledReason && reasonId,
+    meta != null && metaId,
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  return (
+    <label className={styles.option} htmlFor={id}>
+      <Radio
+        id={id}
+        value={value}
+        disabled={disabled}
+        aria-labelledby={labelId}
+        aria-describedby={describedBy || undefined}
+      >
+        <RadioIndicator />
+      </Radio>
+      {icon && (
+        <span className={styles.icon}>
+          <Icon icon={icon} />
+        </span>
+      )}
+      <span className={styles.copy}>
+        <span id={labelId} className={styles.label}>
+          {label}
+        </span>
+        {description != null && (
+          <span id={descriptionId} className={styles.description}>
+            {description}
+          </span>
+        )}
+        {disabledReason && (
+          <span id={reasonId} className={styles.reason}>
+            <Icon icon={Lock} />
+            <span>{disabledReason}</span>
+          </span>
+        )}
+      </span>
+      {meta != null && (
+        <span id={metaId} className={styles.meta}>
+          {meta}
+        </span>
+      )}
+    </label>
+  );
+}

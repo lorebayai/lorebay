@@ -1,0 +1,509 @@
+"use client";
+
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandGroupLabel,
+  CommandInput,
+  CommandItem,
+  CommandItemIcon,
+  CommandList,
+} from "@ui-sdk/react/command";
+import {
+  createDialogController,
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogTitle,
+  DialogTrigger,
+} from "@ui-sdk/react/dialog";
+import { Keyboard, Search } from "lucide-react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { EmptyDrawing } from "../../brand/spots/empty";
+import { Icon, type IconProps } from "../../icon";
+import { Button } from "../button";
+import { Kbd } from "../kbd";
+import { Tag } from "../tag";
+import { VisuallyHidden } from "../visually-hidden";
+import { searchKey, searchNames } from "./command-palette-search";
+import styles from "./command-palette.module.css";
+
+export type CommandPaletteItem = {
+  id: string;
+  title: string;
+  key?: string;
+  description?: string;
+  current?: boolean;
+  archived?: boolean;
+  disabled?: boolean;
+  icon?: IconProps["icon"];
+  leading?: ReactNode;
+  titleEnd?: ReactNode;
+  trailing?: ReactNode;
+  keywords?: readonly string[];
+  page?: CommandPalettePage;
+};
+
+export type CommandPaletteGroup = {
+  id: string;
+  label?: string;
+  items: readonly CommandPaletteItem[];
+  commands?: boolean;
+};
+
+export type CommandPalettePage = {
+  label: string;
+  placeholder: string;
+  groups: readonly CommandPaletteGroup[];
+  emptyMessage?: string;
+};
+
+export interface CommandPaletteLabels {
+  cancel: string;
+  results: string;
+  resultCount: (count: number) => string;
+  archived: string;
+  /** The footer's key hints. */
+  move: string;
+  open: string;
+  close: string;
+}
+
+const defaultLabels: CommandPaletteLabels = {
+  cancel: "Cancel",
+  results: "Results",
+  resultCount: (count) =>
+    `${String(count)} ${count === 1 ? "result" : "results"}`,
+  archived: "Archived",
+  move: "move",
+  open: "open",
+  close: "close",
+};
+
+export type CommandPaletteProps = {
+  open?: boolean;
+  defaultOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  trigger?: ReactElement<Record<string, unknown>>;
+  mode?: "key" | "named";
+  presentation?: "auto" | "desktop" | "phone";
+  shortcuts?: boolean;
+  slashShortcut?: boolean;
+  label?: string;
+  placeholder: string;
+  initialQuery?: string;
+  recent?: readonly CommandPaletteItem[];
+  recentLabel?: string;
+  groups?: readonly CommandPaletteGroup[];
+  emptyMessage: string;
+  keyHint?: string;
+  sectionSearch?: { label: string; onSelect: () => void };
+  onSelect?: (item: CommandPaletteItem) => void;
+  /** Replaces the built-in English controls, counts and key hints. */
+  labels?: Partial<CommandPaletteLabels>;
+};
+
+const phoneQuery = "(width < 640px)";
+const getPhoneLayout = () => window.matchMedia(phoneQuery).matches;
+const getServerLayout = () => false;
+
+function subscribeToLayout(onChange: () => void) {
+  const media = window.matchMedia(phoneQuery);
+  media.addEventListener("change", onChange);
+  return () => {
+    media.removeEventListener("change", onChange);
+  };
+}
+
+export function CommandPalette({
+  open,
+  defaultOpen,
+  onOpenChange,
+  trigger,
+  mode = "key",
+  presentation = "auto",
+  shortcuts = true,
+  slashShortcut = true,
+  label = "Search",
+  ...body
+}: CommandPaletteProps) {
+  const [controller] = useState(() => createDialogController());
+  const input = useRef<HTMLInputElement>(null);
+  const phone = useSyncExternalStore(
+    subscribeToLayout,
+    getPhoneLayout,
+    getServerLayout,
+  );
+  const layout =
+    presentation === "auto" ? (phone ? "phone" : "desktop") : presentation;
+
+  useEffect(() => {
+    if (!shortcuts) return;
+
+    function handleShortcut(event: KeyboardEvent) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.repeat
+      )
+        return;
+      const modK =
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "k";
+      const target = event.composedPath()[0];
+      const editable =
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          !!target.closest('input, textarea, select, [role="textbox"]'));
+      const slash =
+        slashShortcut &&
+        !editable &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        event.key === "/";
+      if (!modK && !slash) return;
+
+      event.preventDefault();
+      if (controller.isOpen()) {
+        if (modK) controller.close({ reason: "shortcut", event });
+        return;
+      }
+      controller.setOpen(true, { reason: "shortcut", event });
+    }
+
+    document.addEventListener("keydown", handleShortcut);
+    return () => {
+      document.removeEventListener("keydown", handleShortcut);
+    };
+  }, [controller, shortcuts, slashShortcut]);
+
+  return (
+    <Dialog
+      controller={controller}
+      open={open}
+      defaultOpen={defaultOpen}
+      onOpenChange={onOpenChange}
+      presentation="dialog"
+      modal
+      closeOnOutsidePress
+    >
+      {trigger && (
+        <DialogTrigger
+          render={trigger}
+          aria-keyshortcuts={
+            shortcuts
+              ? `Meta+K Control+K${slashShortcut ? " /" : ""}`
+              : undefined
+          }
+        />
+      )}
+      <DialogBackdrop className={styles.backdrop} />
+      <DialogContent
+        className={styles.content}
+        data-layout={layout}
+        data-variant={mode}
+        initialFocus={() => input.current}
+        onFocus={(event) => {
+          // Dialog normally leaves the touch keyboard closed. This view opens to search.
+          if (event.target === event.currentTarget) {
+            input.current?.focus({ preventScroll: true });
+          }
+        }}
+        onKeyDownCapture={(event) => {
+          if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.stopPropagation();
+            controller.close({
+              reason: "escape-key",
+              event: event.nativeEvent,
+            });
+          }
+        }}
+      >
+        <DialogTitle className={styles.title}>{label}</DialogTitle>
+        <PaletteBody
+          {...body}
+          label={label}
+          mode={mode}
+          phone={layout === "phone"}
+          input={input}
+          close={() => controller.close()}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PaletteBody({
+  mode,
+  label,
+  placeholder,
+  initialQuery = "",
+  recent = [],
+  recentLabel = "Recently visited",
+  groups = [],
+  emptyMessage,
+  keyHint,
+  sectionSearch,
+  onSelect,
+  labels,
+  phone,
+  input,
+  close,
+}: Omit<CommandPaletteProps, "mode"> & {
+  mode: NonNullable<CommandPaletteProps["mode"]>;
+  phone: boolean;
+  input: RefObject<HTMLInputElement | null>;
+  close: () => void;
+}) {
+  const text = { ...defaultLabels, ...labels };
+  const [query, setQuery] = useState(initialQuery);
+  const [page, setPage] = useState<CommandPalettePage>();
+  const list = useRef<HTMLDivElement>(null);
+  const sectionButton = useRef<HTMLButtonElement>(null);
+  const keyMode = mode === "key" && !page;
+  const hasQuery = !!query.trim();
+  const matches = keyMode && hasQuery ? searchKey(groups, query) : undefined;
+  const showCounts = !keyMode && hasQuery && !page;
+  const visible: readonly CommandPaletteGroup[] = page
+    ? hasQuery
+      ? searchNames(page.groups, query)
+      : page.groups
+    : hasQuery
+      ? (matches?.groups ?? searchNames(groups, query))
+      : [
+          ...(recent.length
+            ? [{ id: "recent", label: recentLabel, items: recent }]
+            : []),
+          ...(keyMode ? [] : groups.filter((group) => group.commands)),
+        ];
+  const items = visible.flatMap((group) => group.items);
+  const incomplete = matches?.incomplete && keyHint;
+
+  function changeQuery(next: string) {
+    setQuery(next);
+    if (list.current) list.current.scrollTop = 0;
+  }
+
+  return (
+    <Command
+      className={styles.command}
+      filter={false}
+      query={query}
+      onQueryChange={changeQuery}
+      announcement={(change) =>
+        !phone &&
+        change.type === "results" &&
+        change.query.trim() &&
+        change.count > 0
+          ? null
+          : undefined
+      }
+      onAction={(id) => {
+        const item = items.find((entry) => entry.id === id);
+        if (item?.page) {
+          setPage(item.page);
+          changeQuery("");
+        } else if (item) {
+          close();
+          onSelect?.(item);
+        }
+      }}
+    >
+      <div className={styles.bar}>
+        <label className={styles.field}>
+          <Icon icon={Search} className={styles.searchIcon} />
+          {page && <Tag>{page.label}</Tag>}
+          <CommandInput
+            ref={input}
+            aria-label={page?.label ?? label}
+            placeholder={page?.placeholder ?? placeholder}
+            autoComplete="off"
+            autoCapitalize={keyMode ? "characters" : "off"}
+            spellCheck={false}
+            enterKeyHint="search"
+            onKeyDownCapture={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              if (event.key === "Backspace" && page && !query) {
+                event.preventDefault();
+                setPage(undefined);
+              }
+              if (
+                event.key === "Enter" &&
+                !items.length &&
+                sectionButton.current
+              ) {
+                event.preventDefault();
+                sectionButton.current.click();
+              }
+            }}
+          />
+          <Kbd className={styles.escape} aria-hidden="true">
+            esc
+          </Kbd>
+        </label>
+        <DialogClose className={styles.cancel}>{text.cancel}</DialogClose>
+      </div>
+      {items.length === 0 && (
+        <CommandEmpty className={styles.empty}>
+          {incomplete ? (
+            <p className={styles.hint}>
+              <span className={styles.iconTile}>
+                <Icon icon={Keyboard} />
+              </span>
+              {keyHint}
+            </p>
+          ) : (
+            <div className={styles.noMatches}>
+              <svg
+                className={styles.spot}
+                viewBox="0 0 96 96"
+                aria-hidden="true"
+              >
+                <EmptyDrawing />
+              </svg>
+              <p>{page?.emptyMessage ?? emptyMessage}</p>
+              {!page && sectionSearch && (
+                <Button
+                  ref={sectionButton}
+                  size="sm"
+                  className={styles.sectionSearch}
+                  onClick={() => {
+                    close();
+                    sectionSearch.onSelect();
+                  }}
+                >
+                  {sectionSearch.label}
+                </Button>
+              )}
+            </div>
+          )}
+        </CommandEmpty>
+      )}
+      <CommandList
+        className={styles.list}
+        ref={list}
+        aria-label={text.results}
+        render={(props) => <div {...props} aria-labelledby={undefined} />}
+      >
+        {visible.map((group) =>
+          group.label ? (
+            <CommandGroup key={group.id} className={styles.group}>
+              <CommandGroupLabel className={styles.groupLabel}>
+                {showCounts ? (
+                  <>
+                    <span aria-hidden="true">{group.label}</span>
+                    <span className={styles.groupCount} aria-hidden="true">
+                      {group.items.length}
+                    </span>
+                    <VisuallyHidden>
+                      {group.label}, {text.resultCount(group.items.length)}
+                    </VisuallyHidden>
+                  </>
+                ) : (
+                  group.label
+                )}
+              </CommandGroupLabel>
+              {group.items.map((item) => (
+                <PaletteItem
+                  key={item.id}
+                  item={item}
+                  archivedLabel={text.archived}
+                />
+              ))}
+            </CommandGroup>
+          ) : (
+            group.items.map((item) => (
+              <PaletteItem
+                key={item.id}
+                item={item}
+                archivedLabel={text.archived}
+              />
+            ))
+          ),
+        )}
+      </CommandList>
+      <div className={styles.footer}>
+        <span className={styles.hints} aria-hidden="true">
+          <span>
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd>
+            {text.move}
+          </span>
+          ·
+          <span>
+            <Kbd>↵</Kbd>
+            {text.open}
+          </span>
+          ·
+          <span>
+            <Kbd>esc</Kbd>
+            {text.close}
+          </span>
+        </span>
+        <span
+          className={styles.resultCount}
+          aria-live="polite"
+          aria-atomic="true"
+        >
+          {hasQuery && items.length > 0 ? text.resultCount(items.length) : null}
+        </span>
+      </div>
+    </Command>
+  );
+}
+
+function PaletteItem({
+  item,
+  archivedLabel,
+}: {
+  item: CommandPaletteItem;
+  archivedLabel: string;
+}) {
+  return (
+    <CommandItem
+      className={styles.item}
+      value={item.id}
+      disabled={item.disabled}
+    >
+      {item.leading ??
+        (item.icon && (
+          <CommandItemIcon className={styles.iconTile}>
+            <Icon icon={item.icon} />
+          </CommandItemIcon>
+        ))}
+      <span className={styles.text}>
+        <span className={styles.titleLine}>
+          {item.key && <span className={styles.key}>{item.key}</span>}
+          <span className={styles.itemTitle}>{item.title}</span>
+          {item.titleEnd}
+        </span>
+        {item.description && (
+          <span className={styles.description}>{item.description}</span>
+        )}
+      </span>
+      {(item.trailing || item.archived) && (
+        <span className={styles.trailing}>
+          {item.trailing}
+          {item.archived && <Tag>{archivedLabel}</Tag>}
+        </span>
+      )}
+      <Kbd className={styles.enter} aria-hidden="true">
+        ↵
+      </Kbd>
+    </CommandItem>
+  );
+}

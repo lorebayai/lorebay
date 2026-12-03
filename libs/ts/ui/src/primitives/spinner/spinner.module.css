@@ -1,0 +1,17 @@
+.spinner {
+  display: inline-block;
+  box-sizing: border-box;
+  flex-shrink: 0;
+  width: var(--button-spinner-size);
+  height: var(--button-spinner-size);
+  border: var(--space-3xs) solid currentColor;
+  border-inline-end-color: transparent;
+  border-radius: var(--radius-full);
+  animation: var(--spinner-animation) var(--duration-spin) var(--easing-linear)
+    infinite;
+}
+
+.spinner[data-size="md"] {
+  width: var(--space-icon-md);
+  height: var(--space-icon-md);
+}

@@ -1,0 +1,102 @@
+:root {
+  --spinner-animation: lorebay-spinner-turn;
+  --motion-transition-properties: transform, opacity;
+  --reveal-hidden-opacity: 0;
+}
+
+::view-transition-old(root) {
+  animation: lorebay-fade-out calc(var(--duration-slow) * 0.75)
+    var(--easing-out);
+}
+
+::view-transition-new(root) {
+  animation: lorebay-fade-in var(--duration-slow) var(--easing-out);
+}
+
+@keyframes lorebay-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes lorebay-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --offset-dialog: 0px;
+    --offset-toast: 0px;
+    --offset-reveal: 0px;
+    --reveal-hidden-opacity: 1;
+    --scale-menu: 1;
+    --scale-press: 1;
+    --duration-base: var(--duration-fast);
+    --duration-slow: var(--duration-fast);
+    --spinner-animation: lorebay-spinner-pulse;
+    --motion-transition-properties: opacity;
+  }
+
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation: none;
+  }
+
+  /* Loop parts set their own animation, so the pause must win at any specificity. */
+  :root [data-ambient] *,
+  :root [data-ambient] *::before,
+  :root [data-ambient] *::after {
+    animation-play-state: paused !important;
+  }
+
+  :root [data-ambient-control] {
+    display: none;
+  }
+}
+
+:root[data-motion="reduce"] {
+  --offset-dialog: 0px;
+  --offset-toast: 0px;
+  --offset-reveal: 0px;
+  --reveal-hidden-opacity: 1;
+  --scale-menu: 1;
+  --scale-press: 1;
+  --duration-base: var(--duration-fast);
+  --duration-slow: var(--duration-fast);
+  --spinner-animation: lorebay-spinner-pulse;
+  --motion-transition-properties: opacity;
+}
+
+:root[data-motion="reduce"]::view-transition-old(root),
+:root[data-motion="reduce"]::view-transition-new(root) {
+  animation: none;
+}
+
+:root[data-motion="reduce"] [data-ambient] *,
+:root[data-motion="reduce"] [data-ambient] *::before,
+:root[data-motion="reduce"] [data-ambient] *::after {
+  animation-play-state: paused !important;
+}
+
+:root[data-motion="reduce"] [data-ambient-control] {
+  display: none;
+}
+
+@keyframes lorebay-spinner-pulse {
+  from,
+  to {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0;
+  }
+}
+
+@keyframes lorebay-spinner-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}

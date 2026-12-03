@@ -1,0 +1,132 @@
+.button {
+  --copy-blur: var(--blur-button-content);
+  --copy-scale: var(--copy-button-scale-size);
+  --copy-offset: var(--copy-button-back-size);
+  --copy-crossfade: var(--duration-menu-copy);
+  --copy-delay: var(--copy-button-delay-duration-size);
+  --copy-duration: var(--duration-button-hover);
+  --copy-sheet-duration: var(--copy-button-back-duration-size);
+  --copy-sheet-return-delay: var(--copy-button-return-duration-size);
+}
+
+.content {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.icon,
+.labels {
+  display: grid;
+}
+
+.icon {
+  flex: none;
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+  place-items: center;
+}
+
+.icon > svg,
+.labels > span {
+  grid-area: 1 / 1;
+  transition:
+    opacity var(--copy-duration) var(--easing-out),
+    filter var(--copy-duration) var(--easing-out),
+    scale var(--copy-duration) var(--easing-out);
+}
+
+.copy > path {
+  transition: translate var(--copy-duration) var(--easing-out)
+    var(--copy-sheet-return-delay);
+}
+
+.check {
+  color: var(--color-primary);
+}
+
+.alert {
+  color: var(--color-danger);
+}
+
+.button:is([data-variant="primary"], [data-variant="danger"], [data-disabled])
+  :is(.check, .alert) {
+  color: inherit;
+}
+
+.button[data-copy-state="copied"] .copy > path {
+  translate: var(--copy-offset) var(--copy-offset);
+  transition: translate var(--copy-sheet-duration) var(--easing-out);
+}
+
+.alert,
+.check,
+.button:not([data-copy-state="idle"]) .copy {
+  opacity: 0;
+  filter: blur(var(--copy-blur));
+  scale: var(--copy-scale);
+}
+
+.button:not([data-copy-state="idle"]) .copy,
+.button[data-copy-state="copied"] .check,
+.button[data-copy-state="failed"] .alert,
+.button[data-copy-state="copied"] [data-label="copied"] {
+  transition-duration: var(--copy-crossfade);
+  transition-delay: var(--copy-delay);
+}
+
+.button[data-copy-state="copied"] .check,
+.button[data-copy-state="failed"] .alert {
+  opacity: 1;
+  filter: none;
+  scale: none;
+}
+
+.labels > [data-label="copied"],
+.button[data-copy-state="copied"] [data-label="idle"] {
+  opacity: 0;
+  filter: blur(var(--copy-blur));
+}
+
+.labels > [data-label="failed"] {
+  display: none;
+}
+
+.button[data-copy-state="copied"] [data-label="copied"] {
+  opacity: 1;
+  filter: none;
+}
+
+.button[data-copy-state="failed"] .labels > :not([data-label="failed"]) {
+  visibility: hidden;
+}
+
+.button[data-copy-state="failed"] [data-label="failed"] {
+  display: block;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    --copy-blur: 0px;
+    --copy-scale: 1;
+    --copy-offset: 0px;
+    --copy-crossfade: var(--duration-fast);
+    --copy-delay: 0ms;
+    --copy-duration: var(--duration-fast);
+    --copy-sheet-duration: 0ms;
+    --copy-sheet-return-delay: 0ms;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .button {
+  --copy-blur: 0px;
+  --copy-scale: 1;
+  --copy-offset: 0px;
+  --copy-crossfade: var(--duration-fast);
+  --copy-delay: 0ms;
+  --copy-duration: var(--duration-fast);
+  --copy-sheet-duration: 0ms;
+  --copy-sheet-return-delay: 0ms;
+}

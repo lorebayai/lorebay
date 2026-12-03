@@ -1,16 +1,39 @@
 # @lorebay/ui
 
-The component library every Lorebay web surface draws with: design tokens,
-components from primitives to product parts, the brand and the global styles.
-Hosts and `@lorebay/web` compile its TypeScript entries from source.
+Lorebay's reusable React components, styled to the design system and
+reviewed in Storybook. Apps compile the library's TypeScript sources and
+import its global styles once at their entry point.
 
 ## Usage
 
-Run from the repository root:
+Run Storybook from the repo root, then open http://localhost:6006:
 
 ```bash
-moon run libs/ts/ui:format libs/ts/ui:lint libs/ts/ui:typecheck
+moon run libs/ts/ui:storybook
 ```
 
-Import a layer by its subpath, such as `@lorebay/ui/primitives`, and the
-global styles from `@lorebay/ui/styles.css`.
+Run the library checks and build its static review site:
+
+```bash
+moon run libs/ts/ui:tokens libs/ts/ui:format libs/ts/ui:lint libs/ts/ui:stylelint libs/ts/ui:typecheck libs/ts/ui:build-storybook
+```
+
+Import a component from its named entry, such as `@lorebay/ui/button`, and
+load `@lorebay/ui/styles.css` once. Import the shared sample data from
+`@lorebay/ui/story-data`.
+
+## Invariants
+
+- Review every state in both themes, on all configured devices, with touch
+  and keyboard, reduced motion and enlarged text.
+- Preserve ui-sdk's composition, prop forwarding and render contract when
+  wrapping a part.
+- Keep pinned sheets and drawers inside safe areas, with contained scrolling.
+- Draw product stories from the shared sample cast in
+  `src/product/story-data/`.
+
+## Docs
+
+Start at the [design system](design/DESIGN.md); the brand files are in
+[design/brand](design/brand/README.md), and [TRADEMARKS.md](TRADEMARKS.md)
+says how the name, logo and seal may be used.

@@ -1,0 +1,87 @@
+.accordion {
+  width: 100%;
+  min-width: 0;
+  color: var(--color-on-surface);
+}
+.item {
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+}
+.header {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+.trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  width: 100%;
+  min-height: var(--accordion-height);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: var(--space-xs);
+  background: var(--accordion-background-color);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.chevron {
+  flex: none;
+  transition: transform var(--duration-base) var(--easing-out);
+}
+.trigger[data-open] .chevron {
+  transform: rotate(180deg);
+}
+.trigger[data-closed] .chevron {
+  transition-duration: calc(var(--duration-base) * 0.75);
+}
+.trigger[data-disabled] {
+  color: var(--color-on-surface-disabled);
+  cursor: default;
+}
+.trigger:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+.panel {
+  max-width: var(--space-reading-max);
+  padding: var(--space-xs);
+  padding-bottom: var(--space-md);
+  font: var(--type-body-lg);
+  overflow-wrap: anywhere;
+  opacity: 1;
+  transition: opacity var(--duration-base) var(--easing-out);
+}
+.panel[data-starting-style],
+.panel[data-ending-style] {
+  opacity: 0;
+}
+.panel[data-ending-style] {
+  transition-duration: calc(var(--duration-base) * 0.75);
+}
+@media (hover: hover) {
+  .trigger:hover:not([data-disabled]) {
+    background: var(--color-surface-hover);
+  }
+}
+@media (pointer: coarse) {
+  .trigger {
+    min-height: calc(var(--space-target-touch) + 2 * var(--space-border));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chevron {
+    transition: none;
+  }
+}
+:global(:root[data-motion="reduce"]) .chevron {
+  transition: none;
+}
+.trigger[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}

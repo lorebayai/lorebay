@@ -1,0 +1,324 @@
+.root {
+  --search-field-transition: var(--search-field-transition-size);
+  --search-field-press: var(--scale-button-press);
+  --search-field-press-duration: var(--duration-button-press);
+
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.field {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  min-block-size: var(--space-control-md);
+  padding-inline: 10px var(--space-2xs);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-subtle);
+  cursor: text;
+  transition: border-color var(--search-field-transition) var(--easing-out);
+}
+
+.field:focus-within {
+  border-color: var(--color-primary);
+  outline: var(--input-focus-size) solid var(--input-focus-background-color);
+}
+
+.field:has(input:disabled) {
+  border-color: var(--color-outline);
+  background: var(--color-surface-sunken);
+  cursor: default;
+}
+
+.searchIcon {
+  flex: none;
+}
+
+.root .input {
+  align-self: stretch;
+  flex: 1;
+  min-inline-size: var(--search-field-query-width);
+  min-block-size: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  appearance: none;
+  background: transparent;
+  color: var(--color-on-surface);
+  box-shadow: none;
+  font: var(--type-body-sm);
+  line-height: 1.2;
+  text-overflow: ellipsis;
+}
+
+.root .input:focus-visible {
+  outline: none;
+}
+
+.root .input::placeholder,
+.root .input:disabled,
+.root .input:disabled::placeholder {
+  color: var(--color-on-surface-muted);
+}
+
+.input::-webkit-search-cancel-button,
+.input::-webkit-search-decoration {
+  appearance: none;
+}
+
+.shortcut {
+  flex: none;
+  margin-inline-end: var(--space-2xs);
+}
+
+.clear,
+.remove,
+.cancel {
+  display: grid;
+  align-self: center;
+  place-items: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--search-field-press-duration) var(--easing-out),
+    background-color var(--search-field-transition) var(--easing-out),
+    color var(--search-field-transition) var(--easing-out);
+}
+
+.clear:active,
+.remove:active,
+.cancel:active {
+  transform: scale(var(--search-field-press));
+}
+
+.clear:disabled,
+.remove:disabled {
+  color: var(--color-on-surface-muted);
+  cursor: default;
+  transform: none;
+}
+
+.clear {
+  inline-size: var(--space-lg);
+  block-size: var(--space-lg);
+  border-radius: var(--radius-sm);
+}
+
+.clearIcon[data-size] {
+  inline-size: var(--search-field-clear-icon-size);
+  block-size: var(--search-field-clear-icon-size);
+}
+
+.scope,
+.scopeLabel {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: var(--search-field-scope-width);
+  color: var(--color-on-surface-muted);
+  white-space: nowrap;
+}
+
+.scope {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-block-size: var(--search-field-scope-height);
+  padding-inline: var(--space-xs) var(--space-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+  font: var(--type-label-sm);
+}
+
+.scope > span,
+.scopeLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scopeLabel {
+  font: var(--type-body-xs);
+}
+
+.remove {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
+  border-radius: var(--radius-full);
+}
+
+.removeIcon[data-size] {
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.root[data-variant="scoped"] .field {
+  min-block-size: var(--search-field-scoped-height);
+}
+
+.root[data-variant="scoped"] .input {
+  font: var(--type-body-md);
+  line-height: 1.2;
+}
+
+.root:is([data-variant="scoped"], [data-variant="phone"])
+  .searchIcon[data-size] {
+  inline-size: var(--search-field-search-icon-size);
+  block-size: var(--search-field-search-icon-size);
+}
+
+.root[data-variant="phone"] .field {
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-sm) 6px;
+  border-color: transparent;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+
+.root[data-variant="phone"] .field:focus-within {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+}
+
+.root[data-variant="phone"] .input {
+  font: var(--type-body-lg);
+  line-height: 1.2;
+}
+
+.root[data-variant="phone"] .clear {
+  inline-size: var(--space-control-md);
+  block-size: var(--space-control-md);
+}
+
+.root[data-variant="phone"] .clearIcon[data-size] {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
+.cancel {
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-3xs);
+  color: var(--color-primary);
+  font: var(--search-field-cancel-typography);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .field:not(:focus-within, :has(input:disabled)):hover {
+    border-color: var(--color-on-surface-muted);
+  }
+
+  .clear:not(:disabled):hover,
+  .remove:not(:disabled):hover {
+    background: var(--color-surface-hover);
+    color: var(--color-on-surface);
+  }
+}
+
+@media (pointer: coarse) {
+  .root {
+    --search-field-touch-clear-size: var(--search-field-scoped-height);
+  }
+
+  .root[data-variant="phone"] {
+    --search-field-touch-clear-size: var(--space-control-md);
+  }
+
+  .root .field {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .root .field .input {
+    min-block-size: var(--space-target-touch);
+    margin-block: calc(-1 * var(--space-border));
+    font: var(--type-body-lg);
+    line-height: 1.2;
+    transform: none;
+  }
+
+  .root .clear,
+  .remove {
+    position: relative;
+  }
+
+  .clear::before,
+  .remove::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: calc(
+      (100% - var(--space-target-touch)) / 2 +
+        var(--search-field-touch-target-offset, 0px)
+    );
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translateY(-50%);
+    content: "";
+  }
+
+  .field:has(.remove):has(.clear) {
+    /* Split the overlap so the touch boundary stays halfway between the glyphs. */
+    --search-field-touch-target-spread: max(
+      0px,
+      calc(
+        (
+            var(--space-target-touch) - var(--space-xs) - var(--space-border) -
+              (
+                var(--search-field-touch-remove-size) +
+                  var(--search-field-touch-clear-size)
+              ) /
+              2
+          ) /
+          2
+      )
+    );
+  }
+
+  .remove::before {
+    --search-field-touch-target-offset: calc(
+      -1 * var(--search-field-touch-target-spread, 0px)
+    );
+  }
+
+  .clear::before {
+    --search-field-touch-target-offset: var(
+      --search-field-touch-target-spread,
+      0px
+    );
+  }
+
+  .root:not([data-variant="phone"]) .clear {
+    inline-size: var(--search-field-touch-clear-size);
+    block-size: var(--search-field-touch-clear-size);
+  }
+
+  .scope {
+    min-block-size: var(--search-field-touch-scope-height);
+  }
+
+  .remove {
+    inline-size: var(--search-field-touch-remove-size);
+    block-size: var(--search-field-touch-remove-size);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    --search-field-transition: 0s;
+    --search-field-press: 1;
+    --search-field-press-duration: 0s;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .root {
+  --search-field-transition: 0s;
+  --search-field-press: 1;
+  --search-field-press-duration: 0s;
+}

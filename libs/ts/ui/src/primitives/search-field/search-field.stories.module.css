@@ -1,0 +1,277 @@
+.stage {
+  box-sizing: content-box;
+  max-inline-size: var(--search-field-story-stage-width);
+  margin-inline: auto;
+  padding: var(--space-icon-md);
+  border-radius: var(--search-field-story-stage-rounded);
+  background: var(--color-surface-tray);
+}
+
+.stage:has(.tray) {
+  min-block-size: var(--search-field-story-stage-height);
+}
+
+@media (width <= 640px) {
+  .stage {
+    padding: 14px;
+  }
+}
+
+.goalSheet[data-size] {
+  gap: 6px;
+}
+
+.goalSheet[data-phone] {
+  gap: var(--space-2xs);
+}
+
+.count {
+  min-block-size: var(--search-field-story-count-height);
+  margin-block: var(--space-3xs) 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: var(--search-field-story-count-height);
+}
+
+.goalSheet[data-phone] .count {
+  margin-block: 0 var(--space-3xs);
+}
+
+.goals {
+  container-type: inline-size;
+}
+
+.goals,
+.hits {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goals > li + li,
+.hit + .hit {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.goals > li:first-child > div {
+  padding-block-start: var(--space-2xs);
+}
+
+.goal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px var(--space-sm);
+  padding-block: 10px;
+}
+
+.goal > div:first-child {
+  overflow-wrap: break-word;
+  font: var(--type-body-md);
+  font-weight: 500;
+}
+
+/* Large text leaves no room beside the goal's name, so its state goes below. */
+@container (width < 12rem) {
+  .goal {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .goalState {
+    justify-self: start;
+  }
+}
+
+.goal small {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.5;
+}
+
+.goalState {
+  align-self: center;
+  padding: var(--space-3xs) var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+}
+
+.progress {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.progress > div {
+  flex: 1;
+}
+
+.track {
+  display: flex;
+  flex: 1;
+  overflow: hidden;
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+}
+
+.track > span:first-child {
+  background: var(--color-primary);
+}
+
+.track > span + span {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-primary) 0 var(--space-border),
+    var(--color-primary-subtle) var(--space-border) var(--space-2xs)
+  );
+}
+
+.noGoals {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding-block: var(--space-sm) 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.noGoals p,
+.noHits {
+  overflow-wrap: anywhere;
+}
+
+.noGoals button {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.scopeSheet[data-size] {
+  gap: 0;
+  padding-block-end: 6px;
+}
+
+.tabs[data-variant] {
+  margin-block-start: var(--space-xs);
+}
+
+.tabs[data-variant] > div:first-child {
+  margin-inline: -14px;
+}
+
+.tabs[data-variant] .tabList {
+  gap: 18px;
+  padding-inline: 14px;
+}
+
+.tabs[data-variant] .tab {
+  align-items: baseline;
+  gap: 5px;
+  padding-block: var(--space-xs) 9px;
+  border-block-end: var(--space-3xs) solid transparent;
+  border-radius: 0;
+  line-height: 1.2;
+  white-space: nowrap;
+  transition: none;
+}
+
+.tabs[data-variant] .tab[data-selected] {
+  border-block-end-color: var(--color-on-surface);
+}
+
+.tab > span,
+.hitKey {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: 1;
+}
+
+@media (pointer: coarse) {
+  .tabs[data-variant] .tab {
+    align-items: center;
+  }
+}
+
+.hit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: var(--search-field-story-result-height);
+  padding-block: var(--space-xs);
+}
+
+.hitIcon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--space-control-sm);
+  block-size: var(--space-control-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+}
+
+.hitText {
+  display: grid;
+  flex: 1;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.hitText b,
+.hitText small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hitText b {
+  font: var(--type-label-md);
+}
+
+.hitText small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.3;
+}
+
+.hitText mark {
+  background: transparent;
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: var(--search-field-match-text-color);
+  text-decoration-thickness: var(--space-3xs);
+  text-underline-offset: var(--space-3xs);
+}
+
+.hitKey {
+  margin-inline-end: 6px;
+}
+
+.noHits {
+  padding-block: var(--space-md) 10px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.phone {
+  inline-size: min(100%, var(--search-field-story-phone-width));
+  min-block-size: var(--search-field-story-phone-height);
+  margin-inline: auto;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.phoneShell {
+  --app-shell-phone-height: var(--search-field-story-phone-height);
+}

@@ -1,0 +1,115 @@
+.banner {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  max-width: var(--space-reading-max);
+  padding: var(--notice-padding);
+  border-radius: var(--notice-rounded);
+  color: var(--notice-text-color);
+  font: var(--notice-typography);
+}
+
+.danger {
+  background-color: var(--notice-danger-background-color);
+}
+
+.warning {
+  background-color: var(--notice-warning-background-color);
+}
+
+.card {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  max-width: var(--space-reading-max);
+  padding: var(--card-padding);
+  background-color: var(--card-background-color);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--card-rounded);
+  color: var(--card-text-color);
+  text-align: center;
+}
+
+.message {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.title {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.body {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.sizes {
+  display: grid;
+  gap: var(--space-sm);
+  max-width: var(--space-reading-max);
+}
+
+.spotRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.spotRow > h2 {
+  flex-basis: 13ch;
+}
+
+.fills {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.sample {
+  display: grid;
+  grid-template-columns: var(--spot-size) var(--spot-lg-size);
+  justify-content: center;
+  gap: var(--space-2xs) var(--space-xs);
+  padding: var(--space-2xs) var(--space-xs);
+  border-radius: var(--notice-rounded);
+}
+
+.sampleSize {
+  display: grid;
+  grid-template-rows: var(--spot-lg-size) auto;
+  place-items: center;
+}
+
+.sample > figcaption {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+
+.label {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-label);
+  letter-spacing: var(--type-mono-label-tracking);
+  text-transform: uppercase;
+}
+
+@media (width < 640px) {
+  .fills {
+    display: grid;
+    flex-basis: 100%;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .sample {
+    grid-template-columns: 1fr;
+    padding-inline: var(--space-2xs);
+  }
+
+  .sampleSize {
+    grid-template-rows: auto auto;
+  }
+}

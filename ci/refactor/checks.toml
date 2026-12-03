@@ -2,7 +2,7 @@ issues = [339, 340, 341, 342, 343, 344, 345, 346, 347, 348, 349, 350, 351, 352, 
 
 allowed_top_level = [".agents", ".claude-plugin", ".github", ".moon", "apps", "ci", "contracts", "deploy", "docs", "libs", "playbook", "services", "skill", "tests"]
 
-allowed_words = []
+allowed_words = ["no-deprecated"]
 
 checks = [
   { id = "C1", fixed_by = 356, state = "pending", run = "cargo test --locked isolation_sweep_org_and_user_namespace" },

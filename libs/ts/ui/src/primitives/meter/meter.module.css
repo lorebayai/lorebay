@@ -1,0 +1,92 @@
+.meter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-width: 0;
+  font: var(--type-body-md);
+  color: var(--color-on-surface);
+}
+.label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-label-md);
+}
+.value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--space-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.track {
+  grid-column: 1 / -1;
+  height: var(--meter-height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--meter-background-color);
+}
+.indicator {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--meter-default-background-color);
+}
+.meter[data-variant="warning"] .indicator {
+  background: var(--meter-warning-background-color);
+}
+.meter[data-variant="danger"] .indicator {
+  background: var(--meter-danger-background-color);
+}
+
+.warning,
+.danger {
+  display: none;
+  align-items: center;
+  gap: var(--space-2xs);
+  font: var(--type-label-md);
+}
+.meter[data-variant="warning"] .warning,
+.meter[data-variant="danger"] .danger {
+  display: inline-flex;
+}
+.meter[data-variant="warning"] .warning {
+  color: var(--color-warning);
+}
+.meter[data-variant="danger"] .danger {
+  color: var(--color-danger);
+}
+@media (width < 640px) {
+  .meter {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .value {
+    justify-content: start;
+  }
+}
+
+.meter[data-presentation="compact"] {
+  display: block;
+  flex: none;
+  inline-size: min(var(--meter-compact-width), 38%);
+}
+
+.meter[data-presentation="compact"] .track {
+  block-size: var(--meter-compact-height);
+  background: var(--meter-compact-background-color);
+}
+
+.meter[data-presentation="compact"] .indicator {
+  background: var(--meter-compact-indicator-background-color);
+}
+
+.meter[data-presentation="compact"][data-filled] .indicator {
+  min-inline-size: min(100%, var(--space-2xs));
+}
+
+@media (width < 640px) {
+  .meter[data-presentation="compact"] {
+    inline-size: min(var(--meter-compact-width), 100%);
+  }
+}

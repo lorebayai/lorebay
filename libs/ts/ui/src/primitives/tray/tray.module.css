@@ -1,0 +1,53 @@
+.tray {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: var(--tray-rounded);
+  padding: var(--space-2xs) var(--tray-padding) var(--tray-padding);
+  background: var(--tray-background-color);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding-block: var(--tray-padding) var(--space-xs);
+  padding-inline: var(--space-xs) var(--tray-padding);
+  color: var(--tray-header-text-color);
+  font: var(--tray-header-typography);
+}
+
+.icon {
+  flex: none;
+}
+
+.heading {
+  flex: 1 1 min-content;
+  max-inline-size: 100%;
+  overflow-wrap: break-word;
+}
+
+.heading > :where(h1, h2, h3, h4, h5, h6) {
+  font: inherit;
+}
+
+.actions {
+  --icon-button-sm-size: var(--tray-action-size);
+
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+@media (pointer: coarse) {
+  .actions {
+    position: relative;
+    z-index: 1;
+    gap: calc(var(--space-target-touch) - var(--tray-action-size));
+  }
+}
