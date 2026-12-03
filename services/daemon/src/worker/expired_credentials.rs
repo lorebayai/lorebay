@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use lorebay_base::run_job;
+use lorebay_jobs::run_job;
 use sea_orm::DatabaseConnection;
 use tokio::sync::watch;
 

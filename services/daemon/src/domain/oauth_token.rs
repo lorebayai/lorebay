@@ -1,6 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_core::Person as Account;
+use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr,
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
@@ -9,6 +10,13 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
+use super::device_sign_in::{DeviceError, exchange_device_code};
+use super::person_sign_in::{
+    self, Identity, LoginError, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
+};
+use super::token::{TokenKind, TokenSubject};
+use super::{People, primary_key, random_id};
 use crate::entity::agent_sign_in::ActiveModel;
 use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_code, refresh_token_history};
@@ -17,18 +25,6 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
-use lorebay_core::Person as Account;
-
-use crate::time::now_millis;
-
-use super::People;
-use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
-use super::device_sign_in::{DeviceError, exchange_device_code};
-use super::person_sign_in::{
-    self, Identity, LoginError, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
-};
-use super::token::{TokenKind, TokenSubject};
-use super::{primary_key, random_id};
 
 #[derive(Clone, Debug)]
 pub(crate) enum TokenGrant {
@@ -108,7 +104,7 @@ async fn exchange_code(
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let code = repository
         .by_hash(&sha256_hex(input.code.expose()))
         .await?
@@ -215,7 +211,7 @@ async fn refresh_agent(
     let repository = AgentSignInRepository::builder()
         .connection(transaction)
         .build();
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let sign_in = repository
         .by_refresh_hash(hash.expose())
         .await?
@@ -259,7 +255,7 @@ async fn refresh_tokens(
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(input.refresh_token.expose()));
     person_sign_in::lock_refresh(&transaction, &hash).await?;
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let history = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)
         .build()

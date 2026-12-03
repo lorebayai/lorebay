@@ -1,9 +1,8 @@
 use std::time::Duration;
 
-use lorebay_base::run_job;
-use tokio::sync::watch;
-
 use lorebay_core::{self as library, LibraryState};
+use lorebay_jobs::run_job;
+use tokio::sync::watch;
 
 pub(crate) async fn remove_abandoned_agent_files(
     state: LibraryState,

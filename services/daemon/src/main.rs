@@ -6,8 +6,10 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lorebay_base::{ConfigError, init_logging};
-use lorebay_daemon::{Config, hash_password, readiness, run};
+use lorebay_config::ConfigError;
+use lorebay_daemon::{Config, hash_password, run};
+use lorebay_http::readiness;
+use lorebay_telemetry::init_logging;
 use lorebay_types::Secret;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal as unix_signal};
@@ -45,7 +47,7 @@ async fn main() -> Result<()> {
     }
     let config = Config::load(args.config, args.dotenv, configuration_environment()?)?;
     if let Some(Command::Readiness) = args.command {
-        return readiness(&config).await;
+        return readiness(config.listen_address).await;
     }
     init_logging(&config.logging)?;
     let shutdown = shutdown_signal()?;

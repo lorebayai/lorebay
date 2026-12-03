@@ -5,7 +5,6 @@ pub(crate) mod authorization;
 pub(crate) mod caller;
 pub(crate) mod device_sign_in;
 pub(crate) mod oauth_token;
-pub(crate) mod pagination;
 pub(crate) mod password;
 pub(crate) mod person_sign_in;
 pub(crate) mod token;

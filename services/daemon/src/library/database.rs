@@ -1,11 +1,10 @@
 use futures_util::future::BoxFuture;
 use lorebay_core::{DatabaseTransactions, WriteRecord};
+use lorebay_database::begin_read;
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, SqliteTransactionMode, TransactionOptions,
     TransactionTrait,
 };
-
-use crate::repository::begin_read;
 
 pub(super) struct Transactions(pub DatabaseConnection);
 

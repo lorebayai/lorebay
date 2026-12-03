@@ -1,7 +1,6 @@
 use axum::Json;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_base::RateLimitError;
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -9,6 +8,7 @@ use typed_builder::TypedBuilder;
 use crate::domain::OAuthClientError;
 use crate::domain::device_sign_in::DeviceError;
 use crate::domain::oauth_token::TokenError;
+use crate::rate_limit::RateLimitError;
 
 #[derive(Debug, Error)]
 pub(super) enum OAuthError {

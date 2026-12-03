@@ -2,7 +2,6 @@
 
 pub use config::Config;
 pub use domain::password::hash_password;
-pub use readiness::readiness;
 pub use server::run;
 
 mod api;
@@ -21,9 +20,8 @@ mod files;
 mod library;
 mod oauth;
 mod pages;
-mod readiness;
+mod rate_limit;
 mod repository;
 mod server;
 mod storage;
-mod time;
 mod worker;

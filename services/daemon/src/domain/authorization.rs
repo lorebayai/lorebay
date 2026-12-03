@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, Set, SqliteTransactionMode, TransactionOptions,
     TransactionTrait,
@@ -10,16 +10,13 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
+use super::access::PersonCaller;
+use super::caller::{PersonCallerError, VerifiedCaller};
+use super::{authorization_server_metadata, primary_key, random_id};
 use crate::entity::oauth_code::ActiveModel;
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
-
-use crate::time::now_millis;
-
-use super::access::PersonCaller;
-use super::caller::{PersonCallerError, VerifiedCaller};
-use super::{authorization_server_metadata, primary_key, random_id};
 
 pub(crate) const CLI_CLIENT_ID: &str = "lorebay-cli";
 
@@ -156,7 +153,7 @@ async fn issue_code<C: ConnectionTrait>(
         (existing, _) => existing.map(|sign_in| sign_in.id),
     };
     let code = Secret::from(random_id().map_err(anyhow::Error::from)?);
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let model = ActiveModel {
         id: Set(primary_key()),
         code_hash: Set(sha256_hex(code.expose())),

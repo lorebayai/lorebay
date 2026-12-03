@@ -10,10 +10,17 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+axum.workspace = true
 futures-util.workspace = true
+hyper-util.workspace = true
+hyper.workspace = true
 lorebay-database.workspace = true
 lorebay-types.workspace = true
+reqwest.workspace = true
 sea-orm-migration.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["net", "rt", "sync", "time"] }
+tracing.workspace = true
 typed-builder.workspace = true
 
 [lints]

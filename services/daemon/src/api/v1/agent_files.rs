@@ -2,18 +2,20 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use lorebay_types::Secret;
-use serde::Deserialize;
-use typed_builder::TypedBuilder;
-
-use crate::api::{ApiError, Envelope, FieldError, invalid_json};
-use crate::domain::caller::VerifiedCaller;
-use crate::server::ServerState;
 use lorebay_core::{
     AgentFileCompleted, AgentFileName, AgentFileRegistered, AgentFileSummary, AgentFileTextError,
     DownloadRequest, NewAgentFile, TaskTarget, complete_agent_file, delete_agent_file,
     get_agent_file_download_url, prepare_agent_file_completion, register_agent_file,
 };
+use lorebay_http::Envelope;
+use lorebay_problem::FieldError;
+use lorebay_types::Secret;
+use serde::Deserialize;
+use typed_builder::TypedBuilder;
+
+use crate::api::{ApiError, invalid_json};
+use crate::domain::caller::VerifiedCaller;
+use crate::server::ServerState;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

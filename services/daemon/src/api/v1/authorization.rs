@@ -4,12 +4,14 @@ use axum::extract::rejection::JsonRejection;
 use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use lorebay_http::Envelope;
+use lorebay_problem::FieldError;
 use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::api::{ApiError, Envelope, FieldError, invalid_json};
+use crate::api::{ApiError, invalid_json};
 use crate::domain::authorization::{
     self, AgentNameConflict, AuthorizationDecision, AuthorizationDetails, AuthorizationError,
     AuthorizationInput,

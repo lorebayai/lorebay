@@ -10,10 +10,11 @@ use lorebay_core::{
     list_knowledge, list_knowledge_versions, read_knowledge_entry, read_knowledge_version,
     roll_back_knowledge_entry,
 };
+use lorebay_http::{Envelope, Meta};
 use serde::{Deserialize, Deserializer};
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, Envelope, Meta, invalid_json, invalid_query};
+use crate::api::{ApiError, invalid_json, invalid_query};
 use crate::domain::caller::VerifiedCaller;
 use crate::server::ServerState;
 

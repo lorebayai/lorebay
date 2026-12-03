@@ -1,7 +1,6 @@
-use lorebay_core::{LibraryState, PersonError, list_people};
+use lorebay_core::{LibraryState, Page, PageOptions, PersonError, list_people};
 
 use super::caller::VerifiedCaller;
-use super::pagination::{Page, PageOptions};
 
 pub(crate) async fn list_users(
     state: &LibraryState,

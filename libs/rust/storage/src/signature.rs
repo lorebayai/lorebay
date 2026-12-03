@@ -1,3 +1,4 @@
+// TODO(#350): replace URL-based local file storage with the blob store.
 use std::fs::{self, File, Permissions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -13,7 +14,8 @@ use tempfile::Builder;
 
 use super::FileOperation;
 
-pub(super) fn load_key(directory: &Path) -> Result<Secret<Vec<u8>>> {
+/// Creates `file-url-signing.key` with owner-only permissions when missing, then validates and reads it.
+pub fn load_key(directory: &Path) -> Result<Secret<Vec<u8>>> {
     let path = directory.join("file-url-signing.key");
     if !path.try_exists()? {
         let mut temporary = Builder::new()
@@ -43,7 +45,7 @@ pub(super) fn load_key(directory: &Path) -> Result<Secret<Vec<u8>>> {
     Ok(Secret::from(key))
 }
 
-pub(super) fn sign(
+pub fn sign(
     key: &[u8],
     operation: FileOperation<'_>,
     location: &str,
@@ -56,7 +58,7 @@ pub(super) fn sign(
     ))
 }
 
-pub(super) fn verify(
+pub fn verify(
     key: &[u8],
     operation: FileOperation<'_>,
     location: &str,

@@ -1,8 +1,12 @@
 # lorebay-http
 
-`lorebay-http` holds the rate limiter store port, `RateLimitStore`, with its
-default and its create migration. Its `retention_rules` provider for
-idempotency records and rate-limit windows returns an empty list.
+`lorebay-http` exports HTTP serving, readiness probes, response envelopes,
+list query data and the `RateLimitStore` port with its create migration.
+Its default `MemoryRateLimitStore` counts attempts in fixed windows;
+`MemoryRateLimitStore::new` takes the clock. Clones share counters.
+`address_key` groups peer addresses by IPv4 or IPv6 /64. Use disjoint key
+prefixes for independent limits. Its `retention_rules` provider returns
+an empty list.
 
 ## Usage
 

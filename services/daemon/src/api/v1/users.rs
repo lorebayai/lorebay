@@ -1,13 +1,14 @@
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
+use lorebay_core::PersonError;
+use lorebay_http::{Envelope, ListQuery, Meta};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, Envelope, ListQuery, Meta, invalid_query};
+use crate::api::{ApiError, invalid_query, page_options};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::list_users;
 use crate::server::ServerState;
-use lorebay_core::PersonError;
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -35,7 +36,7 @@ pub(crate) async fn list(
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Envelope<Vec<UserResponse>>, ApiError> {
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_users(&state.library, &caller, query.try_into()?).await?;
+    let page = list_users(&state.library, &caller, page_options(query)?).await?;
     Ok(Envelope::builder()
         .data(
             page.items

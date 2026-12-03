@@ -1,4 +1,3 @@
-use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,17 +5,18 @@ use std::time::Duration;
 use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
-use lorebay_base::{ConfigError, RateLimiter, SystemClock};
+use lorebay_config::ConfigError;
+use lorebay_http::RateWindow;
+use lorebay_types::SystemClock;
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
 
-use crate::Config;
 use crate::domain::person_sign_in::Identity;
 use crate::domain::{
     AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, DEVICE_VERIFICATION_PATH, REGISTRATION_PATH,
     TOKEN_PATH,
 };
-use crate::pages;
+use crate::{Config, pages};
 
 use error::OAuthError;
 
@@ -28,7 +28,7 @@ pub(crate) struct OAuthState {
     database: DatabaseConnection,
     identity: Arc<Identity>,
     public_url: String,
-    registration_limiter: RateLimiter<IpAddr, SystemClock>,
+    registration_window: RateWindow,
     registration_limits: RegistrationLimits,
     clock: Arc<SystemClock>,
 }
@@ -47,11 +47,12 @@ impl OAuthState {
             .identity(identity)
             .public_url(config.public_url.clone())
             .registration_limits(RegistrationLimits::from(config))
-            .registration_limiter(RateLimiter::new(
-                limit,
-                Duration::from_secs(config.registration_rate_window_seconds),
-                clock.clone(),
-            ))
+            .registration_window(
+                RateWindow::builder()
+                    .limit(limit.get())
+                    .length(Duration::from_secs(config.registration_rate_window_seconds))
+                    .build(),
+            )
             .clock(clock)
             .build())
     }

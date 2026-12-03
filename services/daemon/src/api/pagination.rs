@@ -1,25 +1,12 @@
-use serde::Deserialize;
-use typed_builder::TypedBuilder;
+use lorebay_core::{PageOptions, PageSizeError};
+use lorebay_http::ListQuery;
+use lorebay_problem::FieldError;
 
-use crate::domain::pagination::PageOptions;
-use lorebay_core::PageSizeError;
+use super::ApiError;
 
-use super::{ApiError, FieldError};
-
-#[derive(Clone, Debug, Deserialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct ListQuery {
-    page_size: Option<String>,
-    cursor: Option<String>,
-}
-
-impl TryFrom<ListQuery> for PageOptions {
-    type Error = ApiError;
-
-    fn try_from(query: ListQuery) -> Result<Self, Self::Error> {
-        Self::from_text(query.page_size.as_deref(), query.cursor)
-            .map_err(|_| invalid_query(PageSizeError::FIELD))
-    }
+pub(crate) fn page_options(query: ListQuery) -> Result<PageOptions, ApiError> {
+    PageOptions::from_text(query.page_size.as_deref(), query.cursor)
+        .map_err(|_| invalid_query(PageSizeError::FIELD))
 }
 
 pub(crate) fn invalid_query(field: &str) -> ApiError {

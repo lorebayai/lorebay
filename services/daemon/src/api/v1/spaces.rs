@@ -2,14 +2,16 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use lorebay_core::{NewSpace, Space, SpaceChanges, change_space, list_spaces, read_space};
+use lorebay_http::{Envelope, ListQuery, Meta};
+use lorebay_problem::FieldError;
 use serde::{Deserialize, Deserializer};
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, Envelope, FieldError, ListQuery, Meta, invalid_json, invalid_query};
+use crate::api::{ApiError, invalid_json, invalid_query, page_options};
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::create_space;
 use crate::server::ServerState;
-use lorebay_core::{NewSpace, Space, SpaceChanges, change_space, list_spaces, read_space};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -61,7 +63,12 @@ pub(crate) async fn list(
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Envelope<Vec<Space>>, ApiError> {
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_spaces(&state.library, &caller.library_caller(), query.try_into()?).await?;
+    let page = list_spaces(
+        &state.library,
+        &caller.library_caller(),
+        page_options(query)?,
+    )
+    .await?;
     Ok(Envelope::builder()
         .data(page.items)
         .meta(Meta::builder().next_cursor(page.next_cursor).build())

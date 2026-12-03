@@ -5,7 +5,7 @@ use typed_builder::TypedBuilder;
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Envelope<T> {
+pub struct Envelope<T> {
     pub data: T,
     #[builder(default = Meta::default())]
     pub meta: Meta,
@@ -13,7 +13,7 @@ pub(crate) struct Envelope<T> {
 
 #[derive(Clone, Debug, Default, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Meta {
+pub struct Meta {
     #[builder(default = None)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_cursor: Option<String>,

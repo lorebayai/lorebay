@@ -4,8 +4,7 @@ pub use entity_database::{
 };
 pub use migration::Migrator;
 
-/// Postgres transaction-scoped advisory key shared by schema migration callers.
-pub const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
+pub use lorebay_database::MIGRATION_LOCK;
 
 #[cfg(feature = "entity-generation")]
 mod entity_database;

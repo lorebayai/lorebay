@@ -1,59 +1,122 @@
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::net::{IpAddr, Ipv6Addr};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, ready};
-use lorebay_types::Unsupported;
+use anyhow::{Result, anyhow};
+use futures_util::future::BoxFuture;
+use lorebay_types::{Clock, SystemClock};
 use typed_builder::TypedBuilder;
 
-use crate::Config;
+use crate::{Decision, RateLimitCapabilities, RateLimitStore, RateWindow};
 
-/// Counts attempts per key within a window.
-pub trait RateLimitStore: Send + Sync {
-    fn capabilities(&self) -> RateLimitCapabilities;
-
-    /// Counts one attempt for `key` and decides whether it stays within `window`'s limit.
-    fn hit<'a>(&'a self, key: &'a str, window: &'a RateWindow) -> BoxFuture<'a, Result<Decision>>;
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Decision {
-    Allowed,
-    Limited { retry_after: Duration },
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct RateLimitCapabilities {
-    /// Whether every process sees the same counts.
-    pub shared: bool,
+pub struct MemoryRateLimitStore {
+    clock: Arc<dyn Clock>,
+    state: Arc<Mutex<LimiterState>>,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct RateWindow {
-    pub length: Duration,
-    pub limit: u32,
+impl Debug for MemoryRateLimitStore {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("MemoryRateLimitStore")
+    }
 }
 
-// TODO(#341): replace with the in-memory store.
-pub struct RefusingLimiter;
+impl MemoryRateLimitStore {
+    /// Clones share counters; the clock controls fixed-window expiration.
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        let swept_at = clock.now();
+        Self::builder()
+            .clock(clock)
+            .state(Arc::new(Mutex::new(
+                LimiterState::builder()
+                    .entries(HashMap::new())
+                    .swept_at(swept_at)
+                    .build(),
+            )))
+            .build()
+    }
 
-impl RateLimitStore for RefusingLimiter {
+    fn count(&self, key: &str, window: &RateWindow) -> Result<Decision> {
+        let now = self.clock.now();
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| anyhow!("rate limiter is unavailable"))?;
+        if elapsed(now, state.swept_at) >= window.length {
+            state
+                .entries
+                .retain(|_, entry| elapsed(now, entry.started_at) < entry.length);
+            state.swept_at = now;
+        }
+        let entry = state.entries.entry(key.to_owned()).or_insert_with(|| {
+            Window::builder()
+                .started_at(now)
+                .attempts(0_u32)
+                .length(window.length)
+                .build()
+        });
+        if elapsed(now, entry.started_at) >= window.length {
+            entry.started_at = now;
+            entry.attempts = 0;
+            entry.length = window.length;
+        }
+        if entry.attempts >= window.limit {
+            return Ok(Decision::Limited {
+                retry_after: window.length.saturating_sub(elapsed(now, entry.started_at)),
+            });
+        }
+        entry.attempts += 1;
+        Ok(Decision::Allowed)
+    }
+}
+
+impl Default for MemoryRateLimitStore {
+    fn default() -> Self {
+        Self::new(Arc::new(SystemClock))
+    }
+}
+
+impl RateLimitStore for MemoryRateLimitStore {
     fn capabilities(&self) -> RateLimitCapabilities {
         RateLimitCapabilities { shared: false }
     }
 
-    fn hit<'a>(
-        &'a self,
-        _key: &'a str,
-        _window: &'a RateWindow,
-    ) -> BoxFuture<'a, Result<Decision>> {
-        ready(Err(Unsupported("rate limiter").into())).boxed()
+    fn hit<'a>(&'a self, key: &'a str, window: &'a RateWindow) -> BoxFuture<'a, Result<Decision>> {
+        Box::pin(async move { self.count(key, window) })
     }
 }
 
-pub fn default_rate_limit_store(_config: &Config) -> Arc<dyn RateLimitStore> {
-    Arc::new(RefusingLimiter)
+/// Preserves IPv4 (including mapped IPv6) and groups native IPv6 addresses by /64.
+pub fn address_key(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => address.to_ipv4_mapped().map_or_else(
+            || Ipv6Addr::from(u128::from(address) & IPV6_PREFIX_MASK).to_string(),
+            |address| address.to_string(),
+        ),
+    }
+}
+
+const IPV6_PREFIX_MASK: u128 = u128::MAX << 64;
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct LimiterState {
+    entries: HashMap<String, Window>,
+    swept_at: SystemTime,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Window {
+    started_at: SystemTime,
+    attempts: u32,
+    length: Duration,
+}
+
+fn elapsed(now: SystemTime, started_at: SystemTime) -> Duration {
+    now.duration_since(started_at).unwrap_or_default()
 }

@@ -1,10 +1,12 @@
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::anyhow;
-use lorebay_base::{RateLimitError, RateLimiter, SystemClock};
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_core::Person as Account;
+use lorebay_http::{RateLimitStore, RateWindow};
+use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
@@ -13,23 +15,18 @@ use thiserror::Error;
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 
-use crate::Config;
-use crate::entity::person_sign_in::{ActiveModel, Model};
-use crate::entity::refresh_token_history;
-use crate::repository::agent_sign_in::AgentSignInRepository;
-use crate::repository::person_sign_in::PersonSignInRepository;
-use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
-use lorebay_core::Person as Account;
-
-use crate::time::now_millis;
-
-use super::People;
-
 use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
 use super::user_store::UserStore;
-use super::{primary_key, random_id};
+use super::{People, primary_key, random_id};
+use crate::Config;
+use crate::entity::person_sign_in::{ActiveModel, Model};
+use crate::entity::refresh_token_history;
+use crate::rate_limit::{RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
+use crate::repository::agent_sign_in::AgentSignInRepository;
+use crate::repository::person_sign_in::PersonSignInRepository;
+use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 
 #[derive(Debug, Error)]
 pub(crate) enum LoginError {
@@ -45,15 +42,16 @@ pub(crate) enum LoginError {
     Unauthorized,
 }
 
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct Identity {
     pub user_store: Arc<dyn UserStore>,
     pub signer: TokenSigner,
     pub config: Config,
-    pub limiter: RateLimiter<IpAddr, SystemClock>,
-    pub device_limiter: RateLimiter<IpAddr, SystemClock>,
-    pub device_verification_limiter: RateLimiter<IpAddr, SystemClock>,
+    pub rate_limits: Arc<dyn RateLimitStore>,
+    pub login_window: RateWindow,
+    pub device_window: RateWindow,
+    pub device_verification_window: RateWindow,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -62,6 +60,12 @@ pub(crate) struct Tokens {
     pub access_token: Secret<String>,
     pub refresh_token: Secret<String>,
     pub expires_in: u64,
+}
+
+impl Debug for Identity {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("Identity")
+    }
 }
 
 impl From<RateLimitError> for LoginError {
@@ -87,7 +91,13 @@ pub(crate) async fn log_in(
     username: String,
     password: Secret<String>,
 ) -> Result<Tokens, LoginError> {
-    identity.limiter.check(address)?;
+    check_rate_limit(
+        identity.rate_limits.as_ref(),
+        SIGN_IN_PREFIX,
+        address,
+        &identity.login_window,
+    )
+    .await?;
     let store = Arc::clone(&identity.user_store);
     let supplied_username = username.clone();
     let matches = spawn_blocking(move || store.verify(&supplied_username, password.expose()))
@@ -120,7 +130,7 @@ pub(crate) async fn refresh(
     let history = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)
         .build()
-        .by_hash(hash.expose(), now_millis()?)
+        .by_hash(hash.expose(), now_millis().map_err(anyhow::Error::from)?)
         .await?;
     if let Some(history) = history {
         if let Some(id) = history.agent_sign_in_id {
@@ -175,7 +185,7 @@ pub(crate) async fn rotate_refresh(
         .by_refresh_hash(hash.expose())
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let username = active_username(transaction, &sign_in, now).await?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
@@ -230,7 +240,7 @@ pub(crate) async fn verify(
     database: &DatabaseConnection,
     claims: Claims,
 ) -> Result<PersonCaller, LoginError> {
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     if claims.kind != TokenKind::PersonSignIn || claims.exp <= (now / 1000) as u64 {
         return Err(LoginError::Unauthorized);
     }
@@ -257,7 +267,7 @@ pub(crate) async fn create_sign_in(
     transaction: &DatabaseTransaction,
     account: Account,
 ) -> Result<(String, Tokens), LoginError> {
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let random_id = random_id().map_err(anyhow::Error::from)?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(

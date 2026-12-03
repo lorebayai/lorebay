@@ -9,32 +9,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use axum::Router;
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use axum::{Extension, Router};
-use hyper::server::conn::http1;
-use hyper_util::rt::TokioIo;
-use hyper_util::service::TowerToHyperService;
-use lorebay_base::{RateLimiter, SystemClock};
 use lorebay_core::LibraryState;
-use lorebay_core_migration::{MIGRATION_LOCK, Migrator as LibraryMigrator};
+use lorebay_core_migration::Migrator as LibraryMigrator;
 use lorebay_daemon_migration::Migrator as ProductMigrator;
+use lorebay_database::DATABASE_FILE;
+use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, RateWindow, serve};
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
-use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
-    SqliteTransactionMode, TransactionOptions, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
-use tokio::fs;
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
 
-use crate::Config;
-use crate::api::{self, ApiError, Envelope};
+use crate::api::{self, ApiError};
 use crate::domain::account;
 use crate::domain::person_sign_in::Identity;
 use crate::domain::token::TokenSigner;
@@ -42,7 +35,7 @@ use crate::domain::user_store::UserStore;
 use crate::domain::users::FileUserStore;
 use crate::oauth::{self, OAuthState};
 use crate::storage::LocalDirectory;
-use crate::{files, library, worker};
+use crate::{Config, files, library, worker};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -106,10 +99,7 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const HEALTH_PATH: &str = "/healthz";
 const READINESS_PATH: &str = "/readyz";
 const API_PREFIX: &str = "/api/v1";
-const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
-const DATABASE_FILE: &str = "lorebay.sqlite3";
 const DATA_DIRECTORY_MODE: u32 = 0o700;
-const DATABASE_MODE: u32 = 0o600;
 const EARLIER_LIBRARY_MIGRATIONS: &[&str] = &["m20261118_000001_create_space_tables"];
 const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
     "m20261116_000001_create_tables",
@@ -117,36 +107,46 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
 ];
 const EARLIER_FILE_TABLE: &str = "space_artifact";
 const TENANT_TABLE: &str = "space_tenant";
-const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
-const POSTGRES_MAX_CONNECTIONS: u32 = 5;
 
 fn identity(config: Config, users: Arc<dyn UserStore>) -> Result<Identity> {
     let limit =
         NonZeroU32::new(config.login_rate_limit).context("login_rate_limit must be positive")?;
+    let rate_limits: Arc<dyn RateLimitStore> = Arc::new(MemoryRateLimitStore::default());
     Ok(Identity::builder()
         .user_store(users)
         .signer(TokenSigner::load(
             &config.data_directory,
             &config.public_url,
         )?)
-        .limiter(RateLimiter::new(
-            limit,
-            Duration::from_secs(config.login_rate_window_seconds),
-            Arc::new(SystemClock),
-        ))
-        .device_limiter(RateLimiter::new(
-            NonZeroU32::new(config.device_rate_limit)
-                .context("device_rate_limit must be positive")?,
-            Duration::from_secs(config.device_rate_window_seconds),
-            Arc::new(SystemClock),
-        ))
-        .device_verification_limiter(RateLimiter::new(
-            NonZeroU32::new(config.device_verification_rate_limit)
-                .context("device_verification_rate_limit must be positive")?,
-            Duration::from_secs(config.device_verification_rate_window_seconds),
-            Arc::new(SystemClock),
-        ))
+        .rate_limits(rate_limits)
+        .login_window(
+            RateWindow::builder()
+                .limit(limit.get())
+                .length(Duration::from_secs(config.login_rate_window_seconds))
+                .build(),
+        )
+        .device_window(
+            RateWindow::builder()
+                .limit(
+                    NonZeroU32::new(config.device_rate_limit)
+                        .context("device_rate_limit must be positive")?
+                        .get(),
+                )
+                .length(Duration::from_secs(config.device_rate_window_seconds))
+                .build(),
+        )
+        .device_verification_window(
+            RateWindow::builder()
+                .limit(
+                    NonZeroU32::new(config.device_verification_rate_limit)
+                        .context("device_verification_rate_limit must be positive")?
+                        .get(),
+                )
+                .length(Duration::from_secs(
+                    config.device_verification_rate_window_seconds,
+                ))
+                .build(),
+        )
         .config(config)
         .build())
 }
@@ -171,65 +171,10 @@ fn create_data_directory(directory: &Path) -> IoResult<()> {
     }
 }
 
-async fn create_database(path: &Path) -> IoResult<()> {
-    match fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(DATABASE_MODE)
-        .open(path)
-        .await
-    {
-        Ok(file) => {
-            file.set_permissions(Permissions::from_mode(DATABASE_MODE))
-                .await
-        }
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
-async fn sqlite_options(directory: &Path) -> Result<ConnectOptions> {
-    let path = directory.join(DATABASE_FILE);
-    create_database(&path)
-        .await
-        .with_context(|| format!("could not create database {}", path.display()))?;
-    let filename = path.clone();
-    let mut options = ConnectOptions::new("sqlite://");
-    options
-        .max_connections(1)
-        .sqlx_logging(false)
-        .map_sqlx_sqlite_opts(move |options| {
-            options
-                .filename(&filename)
-                .create_if_missing(false)
-                .foreign_keys(true)
-                .busy_timeout(SQLITE_BUSY_TIMEOUT)
-        });
-    Ok(options)
-}
-
 async fn open_database(config: &Config) -> Result<DatabaseConnection> {
-    let options = if let Some(url) = &config.database_url {
-        let mut options = ConnectOptions::new(url);
-        options
-            .max_connections(POSTGRES_MAX_CONNECTIONS)
-            .sqlx_logging(false)
-            .connect_timeout(DATABASE_CONNECT_TIMEOUT)
-            .acquire_timeout(DATABASE_CONNECT_TIMEOUT);
-        options
-    } else {
-        sqlite_options(&config.data_directory).await?
-    };
-    let database = Database::connect(options).await.with_context(|| {
-        if config.database_url.is_some() {
-            "could not open database selected by database_url".to_owned()
-        } else {
-            format!(
-                "could not open database {}",
-                config.data_directory.join(DATABASE_FILE).display()
-            )
-        }
-    })?;
+    let database =
+        lorebay_database::open_database(config.database_url.as_deref(), &config.data_directory)
+            .await?;
     if let Err(error) = migrate_database(&database, &config.data_directory).await {
         database.close().await.with_context(|| {
             format!("could not close database after startup failure: {error:#}")
@@ -240,25 +185,9 @@ async fn open_database(config: &Config) -> Result<DatabaseConnection> {
 }
 
 async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Result<()> {
-    let transaction = database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await
-        .context("could not begin database migration transaction")?;
-    let result = async {
-        if database.get_database_backend() == DbBackend::Postgres {
-            transaction
-                .query_one(
-                    Query::select()
-                        .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(MIGRATION_LOCK)),
-                )
-                .await
-                .context("could not acquire database_url startup lock")?;
-        }
-        reject_earlier_data_directory(&transaction, directory).await?;
-        ProductMigrator::up_in_transaction(&transaction)
+    lorebay_database::migrate_database(database, async |transaction| {
+        reject_earlier_data_directory(transaction, directory).await?;
+        ProductMigrator::up_in_transaction(transaction)
             .await
             .with_context(|| {
                 if database.get_database_backend() == DbBackend::Postgres {
@@ -270,19 +199,8 @@ async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Re
                     )
                 }
             })
-    }
-    .await;
-    if let Err(error) = result {
-        // SQLx queues rollback on drop, so startup failure must await it before process exit.
-        transaction.rollback().await.with_context(|| {
-            format!("could not roll back database after startup failure: {error:#}")
-        })?;
-        return Err(error);
-    }
-    transaction
-        .commit()
-        .await
-        .context("could not commit database migrations")
+    })
+    .await
 }
 
 async fn reject_earlier_data_directory(
@@ -359,7 +277,11 @@ async fn serve_until_shutdown(
     let (stop, stopped) = watch::channel(false);
     let (stop_workers, workers_stopped) = watch::channel(false);
     let mut workers = start_workers(&state, workers_stopped);
-    let server = serve(listener, router(state.clone())?, stopped);
+    let router = router(state.clone())?;
+    let server = async move {
+        tracing::info!(listen_address = %listener.local_addr()?, "lorebayd listening");
+        serve(listener, router, stopped).await
+    };
     tokio::pin!(server);
     tracing::info!("lorebayd ready");
     tokio::select! {
@@ -457,60 +379,5 @@ async fn readiness(State(state): State<ServerState>) -> Response {
         health().await.into_response()
     } else {
         ApiError::Unavailable.into_response()
-    }
-}
-
-async fn serve(
-    listener: TcpListener,
-    router: Router,
-    mut stopped: watch::Receiver<bool>,
-) -> Result<()> {
-    let mut connections = JoinSet::new();
-    tracing::info!(listen_address = %listener.local_addr()?, "lorebayd listening");
-    loop {
-        tokio::select! {
-            biased;
-            _ = stopped.changed() => break,
-            Some(result) = connections.join_next() => {
-                if let Err(error) = result {
-                    tracing::error!(%error, "HTTP connection task failed");
-                }
-            },
-            result = listener.accept() => {
-                match result {
-                    Ok((stream, peer)) => {
-                        let connection_router = router.clone().layer(Extension(peer));
-                        connections.spawn(serve_connection(stream, connection_router, stopped.clone()));
-                    },
-                    Err(error) => {
-                        tracing::error!(%error, "could not accept HTTP connection");
-                        sleep(ACCEPT_RETRY_DELAY).await;
-                    },
-                }
-            },
-        }
-    }
-    drop(listener);
-    while let Some(result) = connections.join_next().await {
-        if let Err(error) = result {
-            tracing::error!(%error, "HTTP connection task failed during shutdown");
-        }
-    }
-    Ok(())
-}
-
-async fn serve_connection(stream: TcpStream, router: Router, mut stopped: watch::Receiver<bool>) {
-    let connection = http1::Builder::new()
-        .serve_connection(TokioIo::new(stream), TowerToHyperService::new(router));
-    tokio::pin!(connection);
-    let result = tokio::select! {
-        result = &mut connection => result,
-        _ = stopped.changed() => {
-            connection.as_mut().graceful_shutdown();
-            connection.await
-        },
-    };
-    if result.is_err() {
-        tracing::debug!("HTTP connection closed before completing its exchange");
     }
 }

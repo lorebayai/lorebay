@@ -24,7 +24,6 @@ hyper-util = { version = "0.1.21", features = ["service", "tokio"] }
 jsonwebtoken = { version = "12.0.0", default-features = false, features = ["rust_crypto"] }
 lorebay-audit = { path = "libs/rust/audit" }
 lorebay-auth = { path = "libs/rust/auth" }
-lorebay-base = { path = "libs/rust/base" }
 lorebay-config = { path = "libs/rust/config" }
 lorebay-core = { path = "libs/rust/core" }
 lorebay-core-migration = { path = "libs/rust/core-migration" }

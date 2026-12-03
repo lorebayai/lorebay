@@ -2,6 +2,10 @@
 language: "rust"
 layer: "library"
 
+fileGroups:
+  rust:
+    - "/libs/rust/database/src/**/*"
+
 tasks:
   build:
     args: ["--features", "entity-generation"]

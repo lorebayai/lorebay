@@ -1,27 +1,22 @@
-use std::error::Error as StdError;
 use std::fmt::Display;
 
-use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
-use serde_json::Error as JsonError;
-use serde_path_to_error::{Error as PathError, Segment};
+use lorebay_core::{
+    AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
+    PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
+    TaskAccessError, TaskChangeError, TaskError,
+};
+use lorebay_problem::{
+    ABOUT_BLANK, BodyRejection, FieldError, ProblemDetails, invalid_json as body_rejection,
+};
 use thiserror::Error;
-use typed_builder::TypedBuilder;
 
 use super::invalid_query;
 use crate::domain::access::AccessError;
 use crate::domain::caller::PersonCallerError;
 use crate::domain::person_sign_in::LoginError;
-use lorebay_core::PersonRequestError;
-use lorebay_core::{
-    AgentFileError, CallerError as LibraryCallerError, SpaceAccessError, SpaceError,
-    SpaceInputError, TaskAccessError, TaskError,
-};
-use lorebay_core::{KnowledgeError, KnowledgeInputError};
-use lorebay_core::{PageSizeError, TaskChangeError};
 
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {
@@ -64,37 +59,7 @@ pub(crate) enum ApiError {
     UserNotFound,
 }
 
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct FieldError {
-    pub field: String,
-    pub code: String,
-    pub message: String,
-}
-
-/// Internal causes have no field in the wire representation.
-#[derive(Clone, Debug, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct ProblemDetails {
-    #[serde(rename = "type")]
-    pub problem_type: &'static str,
-    pub title: String,
-    pub status: u16,
-    pub code: &'static str,
-    pub errors: Vec<FieldError>,
-}
-
 impl ApiError {
-    pub(crate) fn invalid_body() -> Self {
-        Self::InvalidBody(vec![
-            FieldError::builder()
-                .field("body")
-                .code("invalid")
-                .message("Expected a JSON object with the required fields.")
-                .build(),
-        ])
-    }
-
     fn library(status: StatusCode, code: &'static str, error: impl Display) -> Self {
         let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
             tracing::error!(%error, "library operation failed");
@@ -373,7 +338,7 @@ impl From<ApiError> for ProblemDetails {
             _ => Vec::new(),
         };
         Self::builder()
-            .problem_type(GENERIC_PROBLEM_TYPE)
+            .problem_type(ABOUT_BLANK)
             .title(title)
             .status(status.as_u16())
             .code(code)
@@ -390,12 +355,7 @@ impl IntoResponse for ApiError {
             _ => None,
         };
         let problem = ProblemDetails::from(self);
-        let mut response = (
-            status,
-            [(header::CONTENT_TYPE, PROBLEM_MEDIA_TYPE)],
-            Json(problem),
-        )
-            .into_response();
+        let mut response = problem.into_response();
         if let Some(wait) = wait
             && let Ok(value) = wait.to_string().parse()
         {
@@ -411,79 +371,8 @@ impl IntoResponse for ApiError {
 }
 
 pub(crate) fn invalid_json(error: JsonRejection) -> ApiError {
-    if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-        return ApiError::PayloadTooLarge;
+    match body_rejection(error) {
+        BodyRejection::InvalidBody(errors) => ApiError::InvalidBody(errors),
+        BodyRejection::PayloadTooLarge => ApiError::PayloadTooLarge,
     }
-    if let JsonRejection::JsonDataError(error) = &error {
-        let mut source: &(dyn StdError + 'static) = error;
-        loop {
-            if let Some(error) = source.downcast_ref::<PathError<JsonError>>() {
-                if let Some(field) = json_field_error(error) {
-                    return ApiError::InvalidBody(vec![field]);
-                }
-                break;
-            }
-            let Some(next) = source.source() else {
-                break;
-            };
-            source = next;
-        }
-    }
-    ApiError::invalid_body()
 }
-
-fn json_field_error(error: &PathError<JsonError>) -> Option<FieldError> {
-    let message = error.inner().to_string();
-    let named = |prefix| {
-        message
-            .strip_prefix(prefix)?
-            .split_once('`')
-            .map(|(name, _)| name)
-    };
-    let (field, code, message) = if let Some(field) = named("missing field `") {
-        (field, "required", format!("`{field}` is required."))
-    } else if message.starts_with("unknown field `") {
-        let field = error
-            .path()
-            .iter()
-            .rev()
-            .find_map(|segment| match segment {
-                Segment::Map { key } => Some(key.as_str()),
-                _ => None,
-            })?;
-        (field, "invalid", format!("`{field}` is not accepted."))
-    } else {
-        let Segment::Map { key: field } = error.path().iter().next()? else {
-            return None;
-        };
-        let expected = message
-            .rsplit_once(", expected ")
-            .map(|(_, expected)| expected)
-            .and_then(|expected| {
-                expected
-                    .rsplit_once(" at line ")
-                    .map(|(expected, _)| expected)
-            })
-            .unwrap_or("a valid value");
-        let expected = match (field.as_str(), expected) {
-            ("result_version", _) => "a positive integer or null",
-            (_, "i64" | "u64") => "an integer",
-            _ => expected,
-        };
-        (
-            field.as_str(),
-            "invalid",
-            format!("`{field}` must be {expected}."),
-        )
-    };
-    Some(
-        FieldError::builder()
-            .field(field)
-            .code(code)
-            .message(message)
-            .build(),
-    )
-}
-
-const PROBLEM_MEDIA_TYPE: &str = "application/problem+json";
-const GENERIC_PROBLEM_TYPE: &str = "about:blank";

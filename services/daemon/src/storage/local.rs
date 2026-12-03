@@ -12,7 +12,10 @@ use futures_util::{Stream, StreamExt};
 use lorebay_core::{
     DownloadRequest, DownloadSpec, FilePage, FileStorage, StoredFilePage, UploadRequest, UploadSpec,
 };
-use lorebay_types::Secret;
+use lorebay_storage::{
+    FileOperation, LocalFile, StoredFileKind, list_files, load_key, sign, storage_directory, verify,
+};
+use lorebay_types::{Secret, now_millis};
 use tempfile::{Builder, TempPath};
 use thiserror::Error;
 use tokio::fs::{self, File};
@@ -24,11 +27,6 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::Config;
-use crate::time::now_millis;
-
-use super::listing::{list_files, storage_directory};
-use super::signature::{load_key, sign, verify};
-use super::{FileOperation, LocalFile, StoredFileKind};
 
 #[derive(Debug, Error)]
 pub(crate) enum StorageError {
@@ -195,7 +193,8 @@ impl LocalDirectory {
         lifetime: Duration,
     ) -> Result<(Url, i64)> {
         self.resolve(location)?;
-        let expiry = now_millis()?
+        let expiry = now_millis()
+            .map_err(anyhow::Error::from)?
             .checked_add(i64::try_from(lifetime.as_millis())?)
             .context("file URL expiry overflow")?;
         let signature = sign(self.key.expose(), operation, location, expiry)?;

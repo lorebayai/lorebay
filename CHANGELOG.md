@@ -55,6 +55,25 @@ that depends on a crate under `libs/rust/` can observe.
   discards the guard returned by `init`.
 - `lorebay-problem`: `Problem`, `ErrorCode`, `InvalidField` and `ProblemDocument`
   (RFC 9457, `type` `about:blank`, `exit_code` per router).
+- **Breaking:** `lorebay-base` is removed. Import `Clock` and `SystemClock`
+  from `lorebay-types`; `ConfigSources`, `ConfigError` and `load_config`
+  from `lorebay-config`; `LoggingConfig`, `LoggingError` and `init_logging`
+  from `lorebay-telemetry`; and `run_job` from `lorebay-jobs`. Replace
+  `RateLimiter`, `RateLimitKey` and `RateLimitError` with
+  `lorebay-http`'s `RateLimitStore::hit`, `Decision` and `address_key`.
+- **Breaking:** `lorebay_http::RefusingLimiter` is removed.
+  `default_rate_limit_store` returns `MemoryRateLimitStore`, which counts
+  attempts in memory with fixed windows. Construct it with an injected
+  `Clock` when controlling time; clones share counters. Use disjoint key
+  prefixes for independent limits and `address_key` for IPv4 and IPv6 /64
+  peer grouping.
+- The foundation crates export `now_millis` in `lorebay-types`,
+  `ProblemDetails`, `FieldError` and `invalid_json` in `lorebay-problem`,
+  envelopes, list queries, readiness probes and HTTP serving in `lorebay-http`,
+  connection and migration helpers and `begin_read` in `lorebay-database`,
+  and local file listing and URL signature helpers in `lorebay-storage`.
+  Enable `sqlite` and/or `postgres` on `lorebay-database` for the backends
+  the Host uses.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

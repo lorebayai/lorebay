@@ -31,10 +31,12 @@ Repository orientation:
   `libs/rust/core/` and `lorebay-daemon` for `services/daemon/`. One crate
   serves one kind of work; a crate's migrations live in their own crate,
   `lorebay-<owner>-migration`, or in its `src/migration/`.
-- A crate's normal dependencies sit in lower layers only.
-  [.moon/layers.toml](.moon/layers.toml) gives every crate its layer
-  and the few same-layer dependencies allowed, and
-  `moon run libs/rust/core:lint` checks it. A new crate adds its line there.
+- A crate's normal dependencies sit in its own layer or lower;
+  `lorebay-daemon` and `lorebay-cli` never depend on each other.
+  [.moon/layers.toml](.moon/layers.toml) gives every crate its layer, and
+  `moon run libs/rust/core:lint` checks it. `lorebay-testkit` is a
+  dev-dependency only, and its own dependencies follow its layer. A new
+  crate adds its line there.
 - The repo's `deny` tasks run with
   `moon run services/daemon:deny apps/cli:deny`.
 - `rust-toolchain.toml` pins one stable Rust release, and `rust-version` in

@@ -1,8 +1,7 @@
 use std::net::IpAddr;
 
 use anyhow::anyhow;
-use lorebay_base::RateLimitError;
-use lorebay_types::{Secret, sha256_hex};
+use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
@@ -10,15 +9,15 @@ use sea_orm::{
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::entity::device_sign_in_request::{ActiveModel, Model};
-use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
-
-use crate::time::now_millis;
-
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{Identity, LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::{People, primary_key};
+use crate::entity::device_sign_in_request::{ActiveModel, Model};
+use crate::rate_limit::{
+    DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
+};
+use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum DeviceDecision {
@@ -81,10 +80,16 @@ pub(crate) async fn request_device_code(
     address: IpAddr,
     client_id: &str,
 ) -> Result<DeviceCodes, DeviceError> {
-    identity.device_limiter.check(address)?;
+    check_rate_limit(
+        identity.rate_limits.as_ref(),
+        DEVICE_SIGN_IN_PREFIX,
+        address,
+        &identity.device_window,
+    )
+    .await?;
     require_cli(client_id)?;
     let transaction = begin_write(database).await?;
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     for _ in 0..CODE_ALLOCATION_ATTEMPTS {
         let codes = DeviceCodes::builder()
             .device_code(new_refresh_token()?)
@@ -131,9 +136,15 @@ pub(crate) async fn read_device_request(
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
     caller.person()?;
-    identity.device_verification_limiter.check(input.address)?;
+    check_rate_limit(
+        identity.rate_limits.as_ref(),
+        DEVICE_VERIFICATION_PREFIX,
+        input.address,
+        &identity.device_verification_window,
+    )
+    .await?;
     let normalized = normalize_user_code(&input.user_code);
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let row = DeviceSignInRequestRepository::builder()
         .connection(database)
         .build()
@@ -155,12 +166,18 @@ pub(crate) async fn decide_device_request(
     decision: DeviceDecision,
 ) -> Result<(), DeviceError> {
     let caller = caller.person()?;
-    identity.device_verification_limiter.check(input.address)?;
+    check_rate_limit(
+        identity.rate_limits.as_ref(),
+        DEVICE_VERIFICATION_PREFIX,
+        input.address,
+        &identity.device_verification_window,
+    )
+    .await?;
     let transaction = begin_write(database).await?;
     let repository = DeviceSignInRequestRepository::builder()
         .connection(&transaction)
         .build();
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let row = repository
         .by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
         .await?
@@ -195,7 +212,7 @@ pub(crate) async fn exchange_device_code(
         .by_device_hash(&sha256_hex(device_code.expose()))
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     if row.expires_at <= now {
         return Err(DeviceError::ExpiredToken);
     }

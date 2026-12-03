@@ -2,25 +2,22 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use lorebay_core::{
+    AgentFile, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask, Page, PageOptions,
+    TaskChanges, TaskError, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult,
+    TaskResultVersion, TaskState, TaskStateError, TaskSummary, TaskTarget, TaskTextError,
+    TaskTitle, add_checkpoint, change_task, create_task, delete_checkpoint, delete_task,
+    list_tasks, plan_task, read_scratchpad, read_task, read_task_results,
+};
+use lorebay_http::{Envelope, ListQuery, Meta};
+use lorebay_problem::FieldError;
 use lorebay_types::Secret;
 use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, Envelope, FieldError, ListQuery, Meta, invalid_json, invalid_query};
+use crate::api::{ApiError, invalid_json, invalid_query, page_options};
 use crate::domain::caller::VerifiedCaller;
 use crate::server::ServerState;
-use lorebay_core::{
-    Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask, TaskChanges, TaskError,
-    TaskFilters, TaskKeyword, TaskRead, TaskResult, TaskState, TaskTextError, TaskTitle,
-    add_checkpoint, change_task, create_task, delete_checkpoint, delete_task, list_tasks,
-    plan_task, read_scratchpad, read_task,
-};
-use lorebay_core::{
-    Page, PageOptions, TaskInclude, TaskResultVersion, TaskStateError, TaskSummary, TaskTarget,
-    read_task_results,
-};
-
-use lorebay_core::AgentFile;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -193,11 +190,12 @@ impl TryFrom<ListTasksQuery> for (PageOptions, TaskFilters) {
             .keyword(keyword)
             .build();
         filters.validate().map_err(TaskError::from)?;
-        let page = ListQuery::builder()
-            .page_size(query.page_size)
-            .cursor(query.cursor)
-            .build()
-            .try_into()?;
+        let page = page_options(
+            ListQuery::builder()
+                .page_size(query.page_size)
+                .cursor(query.cursor)
+                .build(),
+        )?;
         Ok((page, filters))
     }
 }
@@ -220,7 +218,7 @@ impl ReadTaskQuery {
             .page_size(self.page_size)
             .cursor(self.cursor)
             .build();
-        let options = options.try_into()?;
+        let options = page_options(options)?;
         Ok(Some(if self.include_results {
             TaskInclude::Results(options)
         } else {
@@ -423,7 +421,7 @@ pub(crate) async fn scratchpad(
         &caller.library_caller(),
         &space,
         &key,
-        query.try_into()?,
+        page_options(query)?,
     )
     .await?;
     Ok(checkpoint_page(page))
@@ -442,7 +440,7 @@ pub(crate) async fn results(
         &caller.library_caller(),
         &space,
         &key,
-        query.try_into()?,
+        page_options(query)?,
     )
     .await?;
     Ok(result_page(page))

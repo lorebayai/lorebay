@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
-use lorebay_base::ConfigError;
+use lorebay_config::ConfigError;
 use lorebay_types::Secret;
 use serde::Deserialize;
 use serde_path_to_error::{Error as PathError, Segment};
