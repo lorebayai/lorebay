@@ -17,6 +17,7 @@ lorebay-auth.workspace = true
 lorebay-base.workspace = true
 lorebay-core.workspace = true
 lorebay-core-migration.workspace = true
+lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
 lorebay-live.workspace = true

@@ -98,7 +98,8 @@ impl ServerBuilder {
     pub fn build(mut self) -> Router {
         self.parts
             .insert([oss_consumers(&self.config), self.consumers].concat());
-        self.parts.insert([oss_jobs(), self.jobs].concat());
+        self.parts
+            .insert([oss_jobs(&self.config), self.jobs].concat());
         self.parts.insert(self.mcp_tools);
         self.parts.insert(self.notification_types);
         self.parts.insert(self.surfaces);

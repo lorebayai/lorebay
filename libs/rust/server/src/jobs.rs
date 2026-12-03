@@ -1,32 +1,28 @@
 use std::sync::Arc;
 
-use anyhow::Result;
-use futures_util::FutureExt;
-use futures_util::future::BoxFuture;
-use lorebay_jobs::{Job, JobContext};
+use lorebay_database::RetentionRule;
+use lorebay_jobs::Job;
 
-pub(crate) fn oss_jobs() -> Vec<Arc<dyn Job>> {
+use crate::ServerConfig;
+
+pub(crate) fn oss_jobs(config: &ServerConfig) -> Vec<Arc<dyn Job>> {
     [
         lorebay_core::jobs(),
         lorebay_storage::jobs(),
-        vec![Arc::new(PurgeExpiredIdempotency) as Arc<dyn Job>],
-        lorebay_jobs::jobs(),
+        lorebay_jobs::jobs(oss_retention_rules(config)),
         lorebay_notifications::jobs(),
         lorebay_auth::jobs(),
     ]
     .concat()
 }
 
-const PURGE_EXPIRED_IDEMPOTENCY: &str = "purge_expired_idempotency";
-
-struct PurgeExpiredIdempotency;
-
-impl Job for PurgeExpiredIdempotency {
-    fn key(&self) -> &str {
-        PURGE_EXPIRED_IDEMPOTENCY
-    }
-
-    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
-        lorebay_http::purge_expired_idempotency(&context.database).boxed()
-    }
+fn oss_retention_rules(config: &ServerConfig) -> Vec<RetentionRule> {
+    [
+        lorebay_http::retention_rules(&config.http),
+        lorebay_core::retention_rules(&config.core),
+        lorebay_auth::retention_rules(&config.auth),
+        lorebay_notifications::retention_rules(&config.notifications),
+        lorebay_audit::retention_rules(&config.audit),
+    ]
+    .concat()
 }

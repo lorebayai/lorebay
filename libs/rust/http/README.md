@@ -1,7 +1,8 @@
 # lorebay-http
 
 `lorebay-http` holds the rate limiter store port, `RateLimitStore`, with its
-default, the idempotency record purge and its create migration.
+default, the retention rules of idempotency records and rate-limit windows,
+and its create migration.
 
 ## Usage
 

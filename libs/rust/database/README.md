@@ -1,8 +1,8 @@
 # lorebay-database
 
 `lorebay-database` is the crate for connecting to SQLite and Postgres,
-migrating under one lock, cursors and bounded writes. It exports nothing
-yet.
+migrating under one lock, cursors and bounded writes. It exports
+`RetentionRule`, which names the rows of a table the retention job deletes.
 
 ## Usage
 

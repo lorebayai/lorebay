@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 futures-util.workspace = true
+lorebay-database.workspace = true
 lorebay-types.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true

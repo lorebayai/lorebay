@@ -6,6 +6,7 @@ pub use jobs::*;
 pub use migration::*;
 pub use notification_type::*;
 pub use notifier::*;
+pub use retention::*;
 pub use routes::*;
 pub use state::*;
 
@@ -15,5 +16,6 @@ mod jobs;
 mod migration;
 mod notification_type;
 mod notifier;
+mod retention;
 mod routes;
 mod state;

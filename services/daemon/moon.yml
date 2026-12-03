@@ -6,10 +6,11 @@ dependsOn:
 
 fileGroups:
   rust:
-    - "/libs/rust/core/src/**/*"
-    - "/libs/rust/mcp/src/**/*"
     - "/libs/rust/core-migration/**/*"
+    - "/libs/rust/core/src/**/*"
     - "/libs/rust/daemon-migration/**/*"
+    - "/libs/rust/database/src/**/*"
+    - "/libs/rust/mcp/src/**/*"
     - "/libs/rust/types/src/**/*"
 
 tasks:
