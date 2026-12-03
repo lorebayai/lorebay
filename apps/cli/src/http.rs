@@ -50,6 +50,7 @@ impl Http {
         let mut builder = Client::builder()
             .redirect(Policy::none())
             .retry(retry::never())
+            .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT);
         if let Some(path) = env::var_os("SSL_CERT_FILE") {
             let pem = fs::read(path)
@@ -304,7 +305,8 @@ pub(crate) fn decode_body(status: StatusCode, body: Value, secrets: &[&str]) -> 
     Err(Failure::server(body))
 }
 
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(35);
 
 async fn end_sign_in(store: &Store, mut sign_in: CliSignIn) -> Result<()> {
     let http = Http::new()?;

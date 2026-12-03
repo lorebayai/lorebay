@@ -11,8 +11,8 @@ use sea_orm::SqlxPostgresError;
 use sea_orm::SqlxSqliteError;
 use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
-    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IsolationLevel,
-    SqliteTransactionMode, TransactionOptions, TransactionTrait,
+    AccessMode, ConnAcquireErr, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
+    IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sqlx::Error as SqlxError;
 use sqlx::error::DatabaseError as DriverError;
@@ -104,7 +104,7 @@ impl Database {
                 setup.map_err(|error| self.database_failure(error))?;
             }
             work(&transaction).await.map_err(|error| {
-                if is_timeout(self.backend, &error) {
+                if is_database_timeout(&error) {
                     WriteError::Timeout
                 } else {
                     WriteError::Operation(error)
@@ -187,7 +187,7 @@ impl Database {
     }
 
     fn database_failure<E>(&self, error: DbErr) -> WriteError<E> {
-        if is_timeout(self.backend, &error) {
+        if is_database_timeout(&error) {
             WriteError::Timeout
         } else {
             WriteError::Database(error)
@@ -195,9 +195,19 @@ impl Database {
     }
 }
 
+/// Recognizes pool acquisition and backend write timeouts through error sources.
+pub fn is_database_timeout(error: &(dyn Error + 'static)) -> bool {
+    successors(Some(error), |&error| error.source())
+        .any(|error| is_pool_timeout(error) || driver_error(error).is_some_and(is_write_timeout))
+}
+
+#[cfg(feature = "postgres")]
 const POSTGRES_TRANSACTION_TIMEOUT: &str = "25P04";
+#[cfg(feature = "sqlite")]
 const SQLITE_BUSY: i32 = 5;
+#[cfg(feature = "sqlite")]
 const SQLITE_INTERRUPT: i32 = 9;
+#[cfg(feature = "sqlite")]
 const SQLITE_PRIMARY_CODE_MASK: i32 = 0xff;
 
 struct WriteTimer(Instant);
@@ -234,19 +244,42 @@ async fn set_postgres_timeout(
     Ok(())
 }
 
-fn is_timeout(backend: Backend, error: &(dyn Error + 'static)) -> bool {
-    successors(Some(error), |&error| error.source())
-        .filter_map(driver_error)
-        .filter_map(DriverError::code)
-        .any(|code| match backend {
-            Backend::Postgres => code == POSTGRES_TRANSACTION_TIMEOUT,
-            Backend::Sqlite => code.parse::<i32>().is_ok_and(|code| {
+fn is_pool_timeout(error: &(dyn Error + 'static)) -> bool {
+    let sqlx = error.downcast_ref::<SqlxError>();
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    let sqlx = sqlx.or_else(|| sqlx_runtime_error(error));
+    matches!(
+        error.downcast_ref::<DbErr>(),
+        Some(DbErr::ConnectionAcquire(ConnAcquireErr::Timeout))
+    ) || matches!(
+        error.downcast_ref::<ConnAcquireErr>(),
+        Some(ConnAcquireErr::Timeout)
+    ) || matches!(sqlx, Some(SqlxError::PoolTimedOut))
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn is_write_timeout(error: &dyn DriverError) -> bool {
+    #[cfg(feature = "postgres")]
+    if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
+        return error.code() == POSTGRES_TRANSACTION_TIMEOUT;
+    }
+    #[cfg(feature = "sqlite")]
+    if let Some(error) = error.try_downcast_ref::<SqlxSqliteError>() {
+        return error.code().is_some_and(|code| {
+            code.parse::<i32>().is_ok_and(|code| {
                 matches!(
                     code & SQLITE_PRIMARY_CODE_MASK,
                     SQLITE_BUSY | SQLITE_INTERRUPT
                 )
-            }),
-        })
+            })
+        });
+    }
+    false
+}
+
+#[cfg(not(any(feature = "postgres", feature = "sqlite")))]
+fn is_write_timeout(_error: &dyn DriverError) -> bool {
+    false
 }
 
 fn driver_error<'a>(error: &'a (dyn Error + 'static)) -> Option<&'a dyn DriverError> {

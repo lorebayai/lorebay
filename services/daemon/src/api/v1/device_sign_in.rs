@@ -44,10 +44,7 @@ impl From<DeviceError> for ApiError {
                     .build(),
             ]),
             DeviceError::RateLimit(error) => LoginError::from(error).into(),
-            error => {
-                tracing::error!(%error, "device verification operation failed");
-                Self::Internal
-            }
+            error => Self::internal(&error, "device verification operation failed"),
         }
     }
 }

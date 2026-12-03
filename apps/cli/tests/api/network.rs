@@ -117,6 +117,31 @@ async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorize
 }
 
 #[tokio::test]
+async fn agent_list_reports_delayed_pool_timeout_without_retry() {
+    let proxy = Proxy::start().await;
+    proxy.login().await;
+    let path = proxy.server.home().join(CREDENTIALS_FILE);
+    let credentials = fs::read(&path).unwrap();
+    let calls = proxy.calls.load(Ordering::SeqCst);
+    proxy.fault.store(DELAYED_POOL_TIMEOUT, Ordering::SeqCst);
+
+    let output = proxy
+        .server
+        .run(&["agent", "list", "--output", "json"])
+        .await;
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let problem: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(problem["code"], "server.timeout");
+    assert_eq!(problem["title"], "Server busy");
+    assert_eq!(problem["status"], 503);
+    assert_eq!(proxy.calls.load(Ordering::SeqCst), calls + 1);
+    assert_eq!(proxy.refreshes.load(Ordering::SeqCst), 0);
+    assert_eq!(fs::read(path).unwrap(), credentials);
+}
+
+#[tokio::test]
 async fn agent_revoke_sends_no_request_body() {
     let proxy = Proxy::start().await;
     proxy.login().await;
@@ -427,6 +452,8 @@ const DEVICE_RATE_LIMIT_DATE: u8 = 14;
 const DEVICE_RATE_LIMIT_PAST_DATE: u8 = 15;
 const CONTROL_CHARACTERS: u8 = 16;
 const CALENDAR_TIMES: u8 = 17;
+const DELAYED_POOL_TIMEOUT: u8 = 18;
+const POOL_TIMEOUT_DELAY: Duration = Duration::from_secs(11);
 const HTTP_DEADLINE: Duration = Duration::from_secs(8);
 
 struct Proxy {
@@ -588,6 +615,9 @@ async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
         *state.last_poll.lock().await = Some(started);
     }
     let response = upstream(&state.upstream, &request, &body).await?;
+    if state.fault.load(Ordering::SeqCst) == DELAYED_POOL_TIMEOUT {
+        sleep(POOL_TIMEOUT_DELAY).await;
+    }
     let response = if device {
         device_response(&state, &request, &body, response).await?
     } else {
@@ -722,6 +752,14 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 }
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
+    if headers.starts_with(&format!("GET {}", api("/agents")))
+        && take_fault(&state.fault, DELAYED_POOL_TIMEOUT)
+    {
+        let body = json!({"type": "about:blank", "code": "server.timeout",
+            "title": "Server busy", "status": 503, "errors": []})
+        .to_string();
+        return Ok(format!("HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/problem+json\r\nRetry-After: 1\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
+    }
     if headers.starts_with(&format!("GET {}", api("/agents")))
         && take_fault(&state.fault, CALENDAR_TIMES)
     {

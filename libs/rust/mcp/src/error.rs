@@ -1,9 +1,14 @@
-use std::fmt::Display;
+use std::error::Error;
 
+use axum::http::{HeaderValue, header};
+use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, AgentFileTextError, KnowledgeError, KnowledgeInputError, PageSizeError,
     PersonRequestError, SpaceError, TaskChangeError, TaskError, TaskTextError,
 };
+use lorebay_database::is_database_timeout;
+use lorebay_http::SERVER_TIMEOUT;
+use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
 use rmcp::model::CallToolResult;
 use serde_json::{Value, json};
 
@@ -15,6 +20,10 @@ pub(super) struct ToolError {
 }
 
 impl ToolError {
+    pub fn is_timeout(&self) -> bool {
+        self.code == SERVER_TIMEOUT.code
+    }
+
     pub fn internal() -> Self {
         Self::operation("server.internal", "Internal Server Error".to_owned())
     }
@@ -89,8 +98,12 @@ impl ToolError {
         }
     }
 
-    fn from_operation(code: &'static str, error: impl Display) -> Self {
+    fn from_operation(code: &'static str, error: impl Error + 'static) -> Self {
         if code == "server.internal" {
+            if is_database_timeout(&error) {
+                tracing::warn!(%error, "MCP operation failed");
+                return Self::operation(SERVER_TIMEOUT.code, SERVER_TIMEOUT.title.to_owned());
+            }
             tracing::error!(%error, "MCP operation failed");
             return Self::internal();
         }
@@ -166,6 +179,21 @@ impl From<TaskChangeError> for ToolError {
             &error.to_string(),
         )
     }
+}
+
+pub(super) fn timeout_response() -> Response {
+    let mut response = ProblemDetails::builder()
+        .problem_type(ABOUT_BLANK)
+        .title(SERVER_TIMEOUT.title)
+        .status(SERVER_TIMEOUT.status)
+        .code(SERVER_TIMEOUT.code)
+        .errors(Vec::new())
+        .build()
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("1"));
+    response
 }
 
 pub(super) fn invalid_query(field: &str) -> ToolError {

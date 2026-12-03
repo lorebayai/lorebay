@@ -184,9 +184,9 @@ also suggest that the person re-authorize Lorebay's MCP server in the harness.
 Once the server is back, also after re-authorization, record only new work:
 don't backfill the stretch or create a task for it.
 
-A call that gets no answer, a server error (`server.internal`) or an
-unauthorized answer (`401`) counts as the server being unreachable; a refusal
-with any other code does not.
+A call that gets no answer, a server error (`server.internal` or
+`server.timeout`) or an unauthorized answer (`401`) counts as the server being
+unreachable; a refusal with any other code does not.
 
 ## When stopping and ending
 

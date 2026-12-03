@@ -102,10 +102,7 @@ impl From<AuthorizationError> for ApiError {
                     .build(),
             ]),
             AuthorizationError::InvalidParameter(field) => invalid_parameter(field),
-            error => {
-                tracing::error!(%error, "authorization operation failed");
-                Self::Internal
-            }
+            error => Self::internal(&error, "authorization operation failed"),
         }
     }
 }

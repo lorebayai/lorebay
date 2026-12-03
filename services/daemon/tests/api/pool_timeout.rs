@@ -1,0 +1,199 @@
+use std::time::Duration;
+
+use futures_util::future::join_all;
+use lorebay_http::SERVER_TIMEOUT;
+use reqwest::{Method, RequestBuilder, Response, StatusCode};
+use sea_orm::sea_query::{Alias, LockType, Query};
+use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpStream;
+use tokio::task::JoinSet;
+use tokio::time::timeout;
+
+use crate::agent_files::helpers::{complete, register};
+use crate::helpers::{
+    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, api, assert_problem, file_url, mcp_path,
+    oauth, read_headers, request, request_body, space_path, upload_ok, wait_for_postgres_locks,
+};
+use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
+
+#[tokio::test]
+async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres() {
+    let (server, person, agent) = setup().await;
+    let database = server.open_database().await;
+    if database.get_database_backend() != DbBackend::Postgres {
+        database.close().await.unwrap();
+        server.stop().await;
+        return;
+    }
+    let task = create(&server, &agent, SPACE, "Contended task").await;
+    let download = prepare_download(&server, &person, &agent, &task).await;
+    let operations = authenticated_operations(&server, &agent, &task).await;
+    let lock = database.begin().await.unwrap();
+    lock.query_all(
+        Query::select()
+            .column(Alias::new("id"))
+            .from(Alias::new("space_task"))
+            .lock(LockType::Update),
+    )
+    .await
+    .unwrap();
+    let mut blockers = block_pool(&server, &agent, &task);
+    let observer = server.open_database().await;
+    wait_for_postgres_locks(&observer, 5).await;
+    let probes = join_all(
+        timeout_requests(&server, &person, &agent, &download)
+            .into_iter()
+            .map(|request| request.timeout(Duration::from_secs(40)).send()),
+    );
+    let (responses, ()) = tokio::join!(probes, refuse_operations(operations));
+    lock.rollback().await.unwrap();
+    while let Some(response) = blockers.join_next().await {
+        assert_eq!(response.unwrap().status(), StatusCode::CREATED);
+    }
+    for response in responses {
+        assert_timeout(response.unwrap()).await;
+    }
+    let response = request(&server, &person, Method::GET, &api("/spaces"), Value::Null).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    observer.close().await.unwrap();
+    database.close().await.unwrap();
+    server.stop().await;
+}
+
+async fn assert_timeout(response: Response) {
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()["retry-after"], "1");
+    let problem = assert_problem(
+        response,
+        StatusCode::SERVICE_UNAVAILABLE,
+        SERVER_TIMEOUT.code,
+    )
+    .await;
+    assert_eq!(problem["title"], SERVER_TIMEOUT.title);
+}
+
+async fn authenticated_operations(
+    server: &Server,
+    agent: &Value,
+    task: &Value,
+) -> Vec<(TcpStream, Vec<u8>)> {
+    let task_id = task["task_id"].as_str().unwrap();
+    let mut mcp = request_body("tools/call", NEWEST_VERSION);
+    mcp["params"]["name"] = json!("add_checkpoint");
+    mcp["params"]["arguments"] = json!({"task_id": task_id, "content": "MCP timeout"});
+    let mut operations = Vec::new();
+    for (path, body) in [
+        (
+            format!("{}/{task_id}/checkpoints", tasks_path()),
+            json!({"content": "Web API timeout"}),
+        ),
+        (mcp_path(), mcp),
+    ] {
+        let body = serde_json::to_vec(&body).unwrap();
+        let mut stream = TcpStream::connect(server.address).await.unwrap();
+        let token = agent["access_token"].as_str().unwrap();
+        let headers = format!(
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: {ACCEPT_TYPES}\r\n{VERSION_HEADER}: {NEWEST_VERSION}\r\nmcp-method: tools/call\r\nmcp-name: add_checkpoint\r\nContent-Length: {}\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
+            server.address,
+            body.len()
+        );
+        stream.write_all(headers.as_bytes()).await.unwrap();
+        // Reading the body starts only after authentication has returned its connection.
+        assert!(
+            read_headers(&mut stream)
+                .await
+                .starts_with("HTTP/1.1 100 Continue")
+        );
+        operations.push((stream, body));
+    }
+    operations
+}
+
+async fn refuse_operations(operations: Vec<(TcpStream, Vec<u8>)>) {
+    join_all(operations.into_iter().map(async |(mut stream, body)| {
+        stream.write_all(&body).await.unwrap();
+        let mut response = Vec::new();
+        timeout(Duration::from_secs(40), stream.read_to_end(&mut response))
+            .await
+            .unwrap()
+            .unwrap();
+        let response = String::from_utf8(response).unwrap();
+        let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+        assert!(
+            headers.starts_with("HTTP/1.1 503 Service Unavailable"),
+            "{response}"
+        );
+        assert!(
+            headers
+                .lines()
+                .any(|line| line.eq_ignore_ascii_case("retry-after: 1"))
+        );
+        let body: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["code"], SERVER_TIMEOUT.code);
+        assert_eq!(body["title"], SERVER_TIMEOUT.title);
+        assert_eq!(body["status"], SERVER_TIMEOUT.status);
+    }))
+    .await;
+}
+
+fn block_pool(server: &Server, agent: &Value, task: &Value) -> JoinSet<Response> {
+    let mut requests = JoinSet::new();
+    for number in 0..5 {
+        let request = server
+            .client
+            .post(format!(
+                "http://{}{}/{}/checkpoints",
+                server.address,
+                tasks_path(),
+                task["task_id"].as_str().unwrap()
+            ))
+            .bearer_auth(agent["access_token"].as_str().unwrap())
+            .timeout(Duration::from_secs(90))
+            .json(&json!({"content": format!("Blocked checkpoint {number}")}));
+        requests.spawn(async move { request.send().await.unwrap() });
+    }
+    requests
+}
+
+fn timeout_requests(
+    server: &Server,
+    person: &Value,
+    agent: &Value,
+    download: &Value,
+) -> Vec<RequestBuilder> {
+    let origin = format!("http://{}", server.address);
+    vec![
+        server.client.get(format!("{origin}{}", api("/spaces")))
+            .bearer_auth(person["access_token"].as_str().unwrap()),
+        server.client.post(format!("{origin}{}", mcp_path()))
+            .bearer_auth(agent["access_token"].as_str().unwrap())
+            .header("accept", ACCEPT_TYPES).header(VERSION_HEADER, NEWEST_VERSION)
+            .header("mcp-method", "tools/list")
+            .json(&request_body("tools/list", NEWEST_VERSION)),
+        server.client.post(format!("{origin}{}", oauth("/register")))
+            .json(&json!({"client_name": "Overload client", "redirect_uris": ["http://127.0.0.1:49152/callback"], "token_endpoint_auth_method": "none"})),
+        server.client.get(file_url(server, download["url"].as_str().unwrap())),
+    ]
+}
+
+async fn prepare_download(server: &Server, person: &Value, agent: &Value, task: &Value) -> Value {
+    let file = register(server, agent, task).await;
+    upload_ok(server, &file, "File content").await;
+    let key = file["key"].as_str().unwrap();
+    assert_eq!(
+        complete(server, agent, task, key).await.status(),
+        StatusCode::OK
+    );
+    let response = request(
+        server,
+        person,
+        Method::GET,
+        &format!("{}/files/{key}/url", space_path(SPACE)),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json::<Value>().await.unwrap()["data"].clone()
+}
