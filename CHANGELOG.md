@@ -38,6 +38,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay_types::Secret<T>` prints `[redacted]` in `Debug`
+  and `Display` output. Serialization preserves the value.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

@@ -13,7 +13,7 @@ The crate has no database, MCP or async dependency.
 Run from the repository root:
 
 ```bash
-moon run libs/rust/types:format libs/rust/types:lint libs/rust/types:build libs/rust/types:test
+moon run libs/rust/types:format libs/rust/types:lint libs/rust/types:build libs/rust/types:test libs/rust/types:integration
 cargo doc -p lorebay-types --no-deps --open
 ```
 
