@@ -2,6 +2,7 @@
 
 import { GripVertical, LayoutGrid, Plus, RotateCcw } from "lucide-react";
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -269,6 +270,14 @@ export function WidgetPage({
           close: "Close templates",
         }
       : undefined;
+  const saving = useRef(false);
+  const isEditing = editing !== undefined;
+  useEffect(() => {
+    if (saving.current && !isEditing) {
+      saving.current = false;
+      returnFocus();
+    }
+  }, [isEditing]);
   function returnFocus() {
     requestAnimationFrame(() =>
       trigger.current?.focus({ preventScroll: true }),
@@ -350,7 +359,10 @@ export function WidgetPage({
               variant="primary"
               size="page-action"
               ref={saveTrigger}
-              onClick={editing.onSave}
+              onClick={() => {
+                saving.current = true;
+                editing.onSave();
+              }}
             >
               Save
             </Button>
