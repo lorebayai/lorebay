@@ -1,0 +1,403 @@
+use std::future::Future;
+use std::time::{Duration, SystemTime};
+
+use aws_lc_rs::digest::{SHA256, digest};
+use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_problem::{ErrorCode, InvalidField, Problem};
+use sea_orm::sea_query::{Alias, Func, OnConflict, Query};
+use sea_orm::{
+    ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait,
+    DatabaseTransaction, DbBackend, DbErr, DeriveActiveEnum, EntityTrait, EnumIter,
+    IntoActiveModel, QueryFilter, RuntimeErr,
+};
+use serde::Serialize;
+use thiserror::Error;
+use tracing::error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::IdempotencyKey;
+use crate::entity::idempotency_run::{ActiveModel, Column, Entity, Model};
+use crate::{ProblemResponse, server_internal, validation_failed};
+
+/// Time a key can be replayed, measured from its first receipt.
+pub const KEY_LIFETIME: Duration = Duration::from_secs(30 * 86_400);
+/// Time an expired key's records remain before retention can remove them.
+pub const RECORD_MARGIN: Duration = Duration::from_secs(3_600);
+/// Maximum time a Postgres claim waits for a concurrent write.
+pub const CLAIM_WAIT: Duration = Duration::from_millis(900);
+
+/// The key names a different request for this caller.
+pub const IDEMPOTENCY_KEY_REUSED: ErrorCode = ErrorCode {
+    code: "idempotency.key_reused",
+    status: 422,
+    title: "Idempotency key reused",
+    exit_code: 2,
+};
+/// The key's first receipt falls outside its lifetime.
+pub const IDEMPOTENCY_KEY_EXPIRED: ErrorCode = ErrorCode {
+    code: "idempotency.key_expired",
+    status: 422,
+    title: "Idempotency key expired",
+    exit_code: 2,
+};
+/// The competing write held the key past the claim wait.
+pub const IDEMPOTENCY_IN_PROGRESS: ErrorCode = ErrorCode {
+    code: "idempotency.in_progress",
+    status: 503,
+    title: "Idempotency request in progress",
+    exit_code: 8,
+};
+
+/// The verified principal whose writes share a key space.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum IdempotencyCaller {
+    Account(Uuid),
+    Agent(Uuid),
+    SignIn(Uuid),
+}
+
+/// The route a write matched and the IDs its arguments resolved to.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RouteCall {
+    pub method: String,
+    pub route: String,
+    #[builder(default = None)]
+    pub tenant_id: Option<Uuid>,
+    #[builder(default = Vec::new())]
+    pub object_ids: Vec<Uuid>,
+}
+
+/// SHA-256 over a call's canonical form.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RequestDigest([u8; 32]);
+
+/// The caller, resolved arguments and server receipt time of a keyed write.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KeyedWrite {
+    pub caller: IdempotencyCaller,
+    pub key: IdempotencyKey,
+    pub call: RouteCall,
+    pub digest: RequestDigest,
+    pub received_at: SystemTime,
+}
+
+/// The first committed write's status and result IDs.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordedOutcome {
+    pub status: u16,
+    pub result_ids: Vec<Uuid>,
+}
+
+/// Permission to run the write or the committed answer to replay.
+pub enum Claim {
+    Fresh(FreshRun),
+    Recorded(RecordedOutcome),
+}
+
+/// A claim whose outcome belongs in the same transaction as the write.
+pub struct FreshRun {
+    run_id: Uuid,
+}
+
+/// A failed claim or outcome record.
+#[derive(Debug, Error)]
+pub enum IdempotencyError {
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error("A request with this Idempotency-Key is still running. Try again in a moment.")]
+    InProgress,
+    #[error("This Idempotency-Key is more than 30 days old. Send the request with a new key.")]
+    KeyExpired,
+    #[error(
+        "This Idempotency-Key was used for a different request. Send the new request with a new key."
+    )]
+    KeyReused,
+    #[error("A bulk run registers at most 1,000 items a call.")]
+    TooManyItems,
+}
+
+impl RequestDigest {
+    /// Digests the call and the typed request as JSON in its declared member order.
+    pub fn of(call: &RouteCall, request: &impl Serialize) -> Result<Self, serde_json::Error> {
+        Self::hash(call, Some(request))
+    }
+
+    /// Digests the call alone, for a body that is a secret.
+    pub fn route_only(call: &RouteCall) -> Result<Self, serde_json::Error> {
+        Self::hash::<()>(call, None)
+    }
+
+    fn hash<T: Serialize>(
+        call: &RouteCall,
+        request: Option<&T>,
+    ) -> Result<Self, serde_json::Error> {
+        let canonical = CanonicalRequest {
+            method: &call.method,
+            route: &call.route,
+            tenant_id: call.tenant_id,
+            object_ids: &call.object_ids,
+            request,
+        };
+        let bytes = serde_json::to_vec(&canonical)?;
+        let mut hash = [0; 32];
+        hash.copy_from_slice(digest(&SHA256, &bytes).as_ref());
+        Ok(Self(hash))
+    }
+}
+
+impl FreshRun {
+    /// Records the outcome in the write's transaction, before its commit.
+    pub async fn record(
+        self,
+        transaction: &DatabaseTransaction,
+        outcome: &RecordedOutcome,
+    ) -> Result<(), IdempotencyError> {
+        let status =
+            i16::try_from(outcome.status).map_err(|error| DbErr::Type(error.to_string()))?;
+        ActiveModel {
+            id: Set(self.run_id),
+            status: Set(Some(status)),
+            result_ids: Set(Some(ids_json(&outcome.result_ids)?)),
+            ..Default::default()
+        }
+        .update(transaction)
+        .await?;
+        Ok(())
+    }
+}
+
+impl From<IdempotencyError> for ProblemResponse {
+    fn from(error: IdempotencyError) -> Self {
+        let detail = error.to_string();
+        let code = match error {
+            IdempotencyError::Database(error) => {
+                error!(%error, "idempotency database operation failed");
+                return server_internal().into();
+            }
+            IdempotencyError::InProgress => IDEMPOTENCY_IN_PROGRESS,
+            IdempotencyError::KeyExpired => IDEMPOTENCY_KEY_EXPIRED,
+            IdempotencyError::KeyReused => IDEMPOTENCY_KEY_REUSED,
+            IdempotencyError::TooManyItems => {
+                return validation_failed(vec![
+                    InvalidField::builder()
+                        .field("items")
+                        .code("too_many_items")
+                        .detail(detail)
+                        .build(),
+                ])
+                .into();
+            }
+        };
+        Problem::builder()
+            .code(code)
+            .detail(detail)
+            .retry_after((code == IDEMPOTENCY_IN_PROGRESS).then_some(RETRY_DELAY))
+            .build()
+            .into()
+    }
+}
+
+/// Claims the key as the write's first statement, waiting up to `CLAIM_WAIT` on a first call still running.
+pub async fn claim_write(
+    transaction: &DatabaseTransaction,
+    write: &KeyedWrite,
+) -> Result<Claim, IdempotencyError> {
+    let run = new_run(write, Mode::Single)?;
+    let Some(first) = insert_or_find(transaction, &run).await? else {
+        return Ok(Claim::Fresh(FreshRun { run_id: run.id }));
+    };
+    check_replay(&first, &run)?;
+    Ok(Claim::Recorded(recorded_outcome(
+        first.status,
+        first.result_ids,
+    )?))
+}
+
+const LOCK_TIMEOUT: &str = "lock_timeout";
+const LOCK_NOT_AVAILABLE: &str = "55P03";
+const RETRY_DELAY: Duration = Duration::from_secs(1);
+
+#[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
+#[sea_orm(rs_type = "String", db_type = "Text")]
+enum CallerKind {
+    #[sea_orm(string_value = "account")]
+    Account,
+    #[sea_orm(string_value = "agent")]
+    Agent,
+    #[sea_orm(string_value = "sign_in")]
+    SignIn,
+}
+
+#[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
+#[sea_orm(rs_type = "String", db_type = "Text")]
+enum Mode {
+    #[sea_orm(string_value = "single")]
+    Single,
+}
+
+#[derive(Serialize)]
+struct CanonicalRequest<'a, T> {
+    method: &'a str,
+    route: &'a str,
+    tenant_id: Option<Uuid>,
+    object_ids: &'a [Uuid],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request: Option<&'a T>,
+}
+
+impl IdempotencyCaller {
+    fn parts(self) -> (CallerKind, Uuid) {
+        match self {
+            Self::Account(id) => (CallerKind::Account, id),
+            Self::Agent(id) => (CallerKind::Agent, id),
+            Self::SignIn(id) => (CallerKind::SignIn, id),
+        }
+    }
+}
+
+fn new_run(write: &KeyedWrite, mode: Mode) -> Result<Model, DbErr> {
+    let (kind, caller_id) = write.caller.parts();
+    let expires_at = write
+        .received_at
+        .checked_add(KEY_LIFETIME + RECORD_MARGIN)
+        .ok_or_else(|| DbErr::Type("idempotency record expiry is out of range".into()))?;
+    Ok(Model {
+        id: Uuid::now_v7(),
+        caller_kind: kind.to_value(),
+        caller_id,
+        key: write.key.get(),
+        mode: mode.to_value(),
+        method: write.call.method.clone(),
+        route: write.call.route.clone(),
+        tenant_id: write.call.tenant_id,
+        object_ids: ids_json(&write.call.object_ids)?,
+        request_hash: write.digest.0.to_vec(),
+        status: None,
+        result_ids: None,
+        received_at: utc_time(write.received_at)?.fixed_offset(),
+        expires_at: utc_time(expires_at)?.fixed_offset(),
+    })
+}
+
+fn utc_time(time: SystemTime) -> Result<DateTime<Utc>, DbErr> {
+    let offset = match time.duration_since(SystemTime::UNIX_EPOCH) {
+        Ok(duration) => TimeDelta::from_std(duration),
+        Err(error) => TimeDelta::from_std(error.duration()).map(|duration| -duration),
+    }
+    .map_err(|error| DbErr::Type(error.to_string()))?;
+    DateTime::UNIX_EPOCH
+        .checked_add_signed(offset)
+        .ok_or_else(|| DbErr::Type("idempotency record time is out of range".into()))
+}
+
+fn check_replay(first: &Model, run: &Model) -> Result<(), IdempotencyError> {
+    let age = run.received_at.signed_duration_since(first.received_at);
+    if age.to_std().is_ok_and(|age| age >= KEY_LIFETIME) {
+        return Err(IdempotencyError::KeyExpired);
+    }
+    if first.tenant_id != run.tenant_id
+        || first.mode != run.mode
+        || first.method != run.method
+        || first.route != run.route
+        || first.object_ids != run.object_ids
+        || first.request_hash != run.request_hash
+    {
+        return Err(IdempotencyError::KeyReused);
+    }
+    Ok(())
+}
+
+async fn insert_or_find(
+    transaction: &DatabaseTransaction,
+    run: &Model,
+) -> Result<Option<Model>, IdempotencyError> {
+    let insert = Entity::insert(run.clone().into_active_model())
+        .on_conflict(
+            OnConflict::columns([Column::CallerKind, Column::CallerId, Column::Key])
+                .do_nothing()
+                .to_owned(),
+        )
+        .exec_without_returning(transaction);
+    if with_claim_wait(transaction, insert).await? > 0 {
+        return Ok(None);
+    }
+    let first = Entity::find()
+        .filter(Column::CallerKind.eq(&run.caller_kind))
+        .filter(Column::CallerId.eq(run.caller_id))
+        .filter(Column::Key.eq(run.key))
+        .one(transaction)
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("the idempotency run that owns the key".into()))?;
+    Ok(Some(first))
+}
+
+async fn with_claim_wait<T>(
+    transaction: &DatabaseTransaction,
+    statement: impl Future<Output = Result<T, DbErr>>,
+) -> Result<T, IdempotencyError> {
+    if transaction.get_database_backend() != DbBackend::Postgres {
+        return Ok(statement.await?);
+    }
+    let current_setting = Func::cust(Alias::new("current_setting")).arg(LOCK_TIMEOUT);
+    let prior: String = transaction
+        .query_one(&Query::select().expr(current_setting).to_owned())
+        .await?
+        .ok_or_else(|| DbErr::Custom("could not read lock_timeout".into()))?
+        .try_get_by_index(0)?;
+    let timeout = format!("{}ms", CLAIM_WAIT.as_millis());
+    set_lock_timeout(transaction, &timeout).await?;
+    // A failed Postgres statement aborts the transaction, whose rollback resets the setting.
+    let result = statement.await.map_err(|error| {
+        if lock_not_available(&error) {
+            IdempotencyError::InProgress
+        } else {
+            error.into()
+        }
+    })?;
+    set_lock_timeout(transaction, &prior).await?;
+    Ok(result)
+}
+
+async fn set_lock_timeout(transaction: &DatabaseTransaction, value: &str) -> Result<(), DbErr> {
+    let setting =
+        Func::cust(Alias::new("set_config")).args([LOCK_TIMEOUT.into(), value.into(), true.into()]);
+    transaction
+        .execute(&Query::select().expr(setting).to_owned())
+        .await?;
+    Ok(())
+}
+
+fn lock_not_available(error: &DbErr) -> bool {
+    let (DbErr::Exec(RuntimeErr::SqlxError(error)) | DbErr::Query(RuntimeErr::SqlxError(error))) =
+        error
+    else {
+        return false;
+    };
+    error
+        .as_database_error()
+        .is_some_and(|error| error.code().as_deref() == Some(LOCK_NOT_AVAILABLE))
+}
+
+fn ids_json(ids: &[Uuid]) -> Result<serde_json::Value, DbErr> {
+    serde_json::to_value(ids).map_err(|error| DbErr::Json(error.to_string()))
+}
+
+fn recorded_outcome(
+    status: Option<i16>,
+    result_ids: Option<serde_json::Value>,
+) -> Result<RecordedOutcome, DbErr> {
+    let (Some(status), Some(result_ids)) = (status, result_ids) else {
+        return Err(DbErr::Custom(
+            "a committed idempotency run has no outcome".into(),
+        ));
+    };
+    Ok(RecordedOutcome {
+        status: u16::try_from(status).map_err(|error| DbErr::Type(error.to_string()))?,
+        result_ids: serde_json::from_value(result_ids)
+            .map_err(|error| DbErr::Json(error.to_string()))?,
+    })
+}

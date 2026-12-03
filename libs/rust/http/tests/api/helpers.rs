@@ -1,16 +1,33 @@
+use std::collections::HashMap;
+use std::env;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use axum::body::{Body, to_bytes};
+use axum::extract::{Path, State};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use chrono::DateTime;
-use http::{HeaderMap, HeaderValue, Request, StatusCode};
+use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
+use lorebay_database::{Backend, Database, DatabaseOptions, WriteError};
 use lorebay_http::{
-    ApiTime, Page, PageQuery, ProblemResponse, ProblemSettings, RouteLimits, apply_limits,
-    apply_problems, idempotency_layer, openapi_route, public_openapi,
+    ApiTime, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, Page,
+    PageQuery, ProblemResponse, ProblemSettings, RecordedOutcome, RequestDigest, RouteCall,
+    RouteLimits, apply_limits, apply_problems, claim_write, idempotency_layer, malformed,
+    migrations, openapi_route, public_openapi, server_internal, server_timeout,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, Problem, ProblemDocument};
-use lorebay_types::{CursorBinding, KeysetPosition, SortKey};
-use serde::Serialize;
+use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use lorebay_types::{Clock, CursorBinding, KeysetPosition, SortKey};
+use sea_orm::{
+    ActiveValue::Set, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, EntityTrait,
+    PaginatorTrait, Schema,
+};
+use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
+use tokio::time::sleep;
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use utoipa::openapi::OpenApi as OpenApiDocument;
@@ -22,6 +39,99 @@ use uuid::Uuid;
 
 pub const HOST: &str = "lorebay.example.com";
 pub const EXAMPLE_CALLER: &str = "x-example-caller";
+pub const EXAMPLE_ACCOUNT: &str = "x-example-account";
+pub const FAIL_NOTE: &str = "x-example-fail-note";
+pub const HOLD_NOTE: &str = "x-example-hold-note";
+pub const PASSWORDS: &str = "/v1/passwords";
+
+pub struct NotesDatabase {
+    pub admin: DatabaseConnection,
+    pub state: NotesState,
+    _guard: DatabaseGuard,
+}
+
+#[derive(Clone)]
+pub struct NotesState {
+    pub clock: Arc<ManualClock>,
+    pub claimed: Arc<Notify>,
+    pub database: Database,
+}
+
+pub struct ManualClock(Mutex<SystemTime>);
+
+impl ManualClock {
+    #[expect(clippy::expect_used, reason = "a poisoned clock fails the scenario")]
+    pub fn advance(&self, duration: Duration) {
+        *self.0.lock().expect("the fixture clock remains usable") += duration;
+    }
+}
+
+impl Clock for ManualClock {
+    #[expect(clippy::expect_used, reason = "a poisoned clock fails the scenario")]
+    fn now(&self) -> SystemTime {
+        *self.0.lock().expect("the fixture clock remains usable")
+    }
+}
+
+pub fn backend() -> Backend {
+    static BACKEND: OnceLock<Backend> = OnceLock::new();
+    *BACKEND.get_or_init(|| match env::var("LOREBAY_TEST_DATABASE").as_deref() {
+        Ok("postgres") => Backend::Postgres,
+        _ => Backend::Sqlite,
+    })
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the scenario needs its own migrated database"
+)]
+pub async fn notes_database() -> NotesDatabase {
+    let (url, guard) = match backend() {
+        Backend::Postgres => {
+            let database = postgres().await.expect("each test needs its own database");
+            (
+                database.url(),
+                DatabaseGuard::Postgres {
+                    _database: database,
+                },
+            )
+        }
+        Backend::Sqlite => {
+            let file = sqlite().expect("each test needs its own database file");
+            (
+                format!("sqlite://{}", file.path().display()),
+                DatabaseGuard::Sqlite { _file: file },
+            )
+        }
+    };
+    let options = DatabaseOptions::from_url(url.into()).expect("both test backends are supported");
+    let admin = options
+        .connect_for_migrations()
+        .await
+        .expect("schema setup needs a read-write connection");
+    Migrator::up(&admin, None)
+        .await
+        .expect("the fixture exercises the shipped schema");
+    let schema = Schema::new(admin.get_database_backend());
+    admin
+        .execute(&schema.create_table_from_entity(note::Entity))
+        .await
+        .expect("the example write needs a note table");
+    let database = Database::connect(&options)
+        .await
+        .expect("writes need the runtime pool");
+    NotesDatabase {
+        admin,
+        state: NotesState {
+            database,
+            clock: Arc::new(ManualClock(Mutex::new(
+                UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+            ))),
+            claimed: Arc::new(Notify::new()),
+        },
+        _guard: guard,
+    }
+}
 
 pub fn example_router() -> Router {
     let api = Router::new()
@@ -43,9 +153,13 @@ pub fn example_router() -> Router {
     apply_problems(api, api_settings).merge(apply_problems(session, session_settings))
 }
 
-pub fn notes_router(state: ()) -> Router {
-    let notes = Router::new()
-        .route("/v1/notes", post(create_note))
+pub fn notes_router(state: NotesState) -> Router {
+    let notes = ["/v1/notes", "/v1/notes/pinned", "/v1/notes/{id}", PASSWORDS]
+        .into_iter()
+        .fold(Router::new(), |router, route| {
+            router.route(route, post(create_note).layer(Extension(route)))
+        })
+        .route("/v1/notes/count", get(note_count))
         .layer(idempotency_layer())
         .with_state(state);
     let settings = ProblemSettings::builder()
@@ -115,6 +229,7 @@ pub async fn call(router: Router, request: Request<Body>) -> (StatusCode, Header
 }
 
 const RESPONSE_LIMIT: usize = 16_384;
+const NOTE_HOLD: Duration = Duration::from_millis(300);
 const MISSING: ErrorCode = ErrorCode {
     code: "example.missing",
     status: 404,
@@ -141,8 +256,123 @@ struct Item {
     updated_at: ApiTime,
 }
 
-async fn create_note() -> (StatusCode, Json<Value>) {
-    (StatusCode::CREATED, Json(json!({})))
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct NoteBody {
+    text: String,
+}
+
+type NoteRoute = (Method, Extension<&'static str>, Path<HashMap<String, Uuid>>);
+
+async fn create_note(
+    State(state): State<NotesState>,
+    (method, Extension(template), Path(mut path)): NoteRoute,
+    headers: HeaderMap,
+    key: Option<IdempotencyKey>,
+    Json(body): Json<NoteBody>,
+) -> Result<(StatusCode, Json<Value>), ProblemResponse> {
+    let route = RouteCall::builder()
+        .method(method.as_str())
+        .route(template)
+        .object_ids(path.remove("id").into_iter().collect::<Vec<_>>())
+        .build();
+    let secret = route.route == PASSWORDS;
+    let write = key
+        .map(|key| keyed_note(key, &headers, route, &body, state.clock.now()))
+        .transpose()?;
+    let text = if secret {
+        "password changed".into()
+    } else {
+        body.text
+    };
+    let outcome = state
+        .database
+        .write(async |transaction| {
+            write_note(transaction, &state, &headers, write.as_ref(), text).await
+        })
+        .await
+        .map_err(|error| match error {
+            WriteError::Database(error) => IdempotencyError::from(error).into(),
+            WriteError::Operation(error) => ProblemResponse::from(error),
+            WriteError::Timeout => server_timeout().into(),
+        })?;
+    let status = StatusCode::from_u16(outcome.status).map_err(|_| server_internal())?;
+    let id = outcome.result_ids.first().ok_or_else(server_internal)?;
+    Ok((status, Json(json!({"id": id}))))
+}
+
+fn keyed_note(
+    key: IdempotencyKey,
+    headers: &HeaderMap,
+    call: RouteCall,
+    body: &NoteBody,
+    received_at: SystemTime,
+) -> Result<KeyedWrite, ProblemResponse> {
+    let account = headers
+        .get(EXAMPLE_ACCOUNT)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| Uuid::parse_str(value).ok())
+        .ok_or_else(malformed)?;
+    let digest = if call.route == PASSWORDS {
+        RequestDigest::route_only(&call)
+    } else {
+        RequestDigest::of(&call, body)
+    }
+    .map_err(|_| server_internal())?;
+    Ok(KeyedWrite::builder()
+        .caller(IdempotencyCaller::Account(account))
+        .key(key)
+        .call(call)
+        .digest(digest)
+        .received_at(received_at)
+        .build())
+}
+
+async fn write_note(
+    transaction: &DatabaseTransaction,
+    state: &NotesState,
+    headers: &HeaderMap,
+    write: Option<&KeyedWrite>,
+    text: String,
+) -> Result<RecordedOutcome, IdempotencyError> {
+    let fresh = if let Some(write) = write {
+        match claim_write(transaction, write).await? {
+            Claim::Fresh(run) => Some(run),
+            Claim::Recorded(outcome) => return Ok(outcome),
+        }
+    } else {
+        None
+    };
+    if headers.contains_key(HOLD_NOTE) {
+        state.claimed.notify_one();
+        sleep(NOTE_HOLD).await;
+    }
+    let id = Uuid::now_v7();
+    note::Entity::insert(note::ActiveModel {
+        id: Set(id),
+        text: Set(text),
+    })
+    .exec(transaction)
+    .await?;
+    if headers.contains_key(FAIL_NOTE) {
+        return Err(DbErr::Custom("example write refused".into()).into());
+    }
+    let outcome = RecordedOutcome::builder()
+        .status(StatusCode::CREATED.as_u16())
+        .result_ids(vec![id])
+        .build();
+    if let Some(run) = fresh {
+        run.record(transaction, &outcome).await?;
+    }
+    Ok(outcome)
+}
+
+async fn note_count(State(state): State<NotesState>) -> Result<Json<Value>, ProblemResponse> {
+    let count = note::Entity::find()
+        .count(state.database.connection())
+        .await
+        .map_err(|_| server_internal())?;
+    Ok(Json(json!({"count": count})))
 }
 
 #[utoipa::path(
@@ -241,4 +471,35 @@ async fn broken() -> ProblemResponse {
         .detail("Private error context")
         .build()
         .into()
+}
+
+enum DatabaseGuard {
+    Postgres { _database: PostgresDatabase },
+    Sqlite { _file: SqliteFile },
+}
+
+struct Migrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Migrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+}
+
+mod note {
+    use sea_orm::entity::prelude::*;
+
+    #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
+    #[sea_orm(table_name = "note")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub id: Uuid,
+        pub text: String,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
 }
