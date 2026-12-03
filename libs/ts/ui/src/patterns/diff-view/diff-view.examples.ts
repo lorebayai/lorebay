@@ -1,0 +1,58 @@
+import {
+  refundCaps,
+  refundPolicy,
+} from "../markdown-view/markdown-view.examples";
+
+const capsBefore =
+  "Refunds over **$250** need a lead.\n\n- Splitting a refund into parts doesn't get around the cap.\n- Write the lead's name in the order note.";
+const capsIntermediate =
+  "Refunds over **$250** need a lead.\n\nCount the whole order, shipping included.\n\n- Splitting a refund into parts doesn't get around the cap.\n- Store credit counts toward the cap.\n- Write the lead's name in the order note.";
+
+export const capsEdits = [
+  {
+    version: { before: "v1", after: "v2" },
+    body: { before: capsBefore, after: capsIntermediate },
+  },
+  {
+    version: { before: "v2", after: "v3" },
+    body: { before: capsIntermediate, after: refundCaps },
+  },
+] as const;
+
+export const policyEdit = {
+  before: refundPolicy,
+  after: refundPolicy
+    .replace(
+      "[Refund caps](entry:refund-caps).",
+      "[Refund caps](entry:refund-caps), and Dana before any refund to a partner.",
+    )
+    .replace(
+      "\n\nPartner orders follow [Partner refunds](entry:partner-refunds) instead.",
+      "",
+    ),
+};
+
+export const discountsEdit = {
+  before: "caps by plan",
+  after: "caps by plan and payment period",
+};
+
+export const worstName = "Aleksandra Wiśniewska-Kowalczyk";
+export const worstAgent = "Accounts-Payable-Reconciler-West";
+const email =
+  "aleksandra.wisniewska-kowalczyk@northwind-industries.example.com";
+const number = new Intl.NumberFormat("en-US");
+const orders = Array.from(
+  { length: 1284 },
+  (_, index) =>
+    `- Partner order #${number.format(10001 + index)} · refund up to $9,999.99`,
+).join("\n");
+const longUrl =
+  "https://partners.rowanfield.example/orders/eu/holiday-cutoff-2026/shipped-outside-eu/refund-requested";
+const longHeading =
+  "Which partner orders we refund when they ship outside the European Union before the holiday cutoff";
+
+export const worstEdit = {
+  before: `## ${longHeading}\n\n${orders}\n\nPartner orders listed at ${longUrl} go to Dana first.`,
+  after: `## ${longHeading}, and who signs each refund off\n\n${orders}\n\nPartner orders listed at ${longUrl}?sort=oldest go to Dana first, then to ${email}.`,
+};

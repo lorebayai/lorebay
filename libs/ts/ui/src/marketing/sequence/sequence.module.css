@@ -1,0 +1,50 @@
+@media screen {
+  .sequence[data-observing] > * {
+    opacity: var(--reveal-hidden-opacity);
+    translate: 0 var(--offset-reveal);
+  }
+}
+
+.sequence[data-revealed] > * {
+  transition:
+    opacity var(--duration-reveal) var(--easing-out),
+    translate var(--duration-reveal) var(--easing-out);
+}
+
+.sequence[data-revealed] > :nth-child(2) {
+  transition-delay: var(--stagger-reveal);
+}
+
+.sequence[data-revealed] > :nth-child(3) {
+  transition-delay: calc(var(--stagger-reveal) * 2);
+}
+
+.sequence[data-revealed] > :nth-child(4) {
+  transition-delay: calc(var(--stagger-reveal) * 3);
+}
+
+.sequence[data-revealed] > :nth-child(5) {
+  transition-delay: calc(var(--stagger-reveal) * 4);
+}
+
+.sequence[data-revealed] > :nth-child(6) {
+  transition-delay: calc(var(--stagger-reveal) * 5);
+}
+
+.sequence[data-revealed] > :nth-child(7) {
+  transition-delay: calc(var(--stagger-reveal) * 6);
+}
+
+.sequence[data-revealed] > :nth-child(n + 8) {
+  transition-delay: calc(var(--stagger-reveal) * 7);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sequence[data-revealed] > * {
+    transition-property: none;
+  }
+}
+
+:root[data-motion="reduce"] .sequence[data-revealed] > * {
+  transition-property: none;
+}

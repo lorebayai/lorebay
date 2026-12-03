@@ -1,0 +1,29 @@
+.trigger {
+  min-width: 0;
+}
+
+@media (pointer: fine) {
+  .trigger.phone {
+    min-height: var(--sort-control-phone-height);
+  }
+}
+
+.content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.content .icon {
+  flex: none;
+  width: var(--sort-control-icon-size);
+  height: var(--sort-control-icon-size);
+  color: var(--color-on-surface-subtle);
+}
+
+.label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

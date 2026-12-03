@@ -1,0 +1,131 @@
+.layout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px var(--space-md);
+  min-inline-size: 0;
+}
+
+.stat {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  align-content: start;
+  border-inline-start: var(--space-3xs) solid var(--figure-mark-color);
+  padding-inline-start: var(--space-sm);
+}
+
+.value {
+  font: var(--type-number-xl);
+  letter-spacing: var(--type-number-xl-tracking);
+  font-variant-numeric: proportional-nums;
+  overflow-wrap: anywhere;
+}
+
+.figure[data-state="stale"] .value,
+.label,
+.comparison {
+  color: var(--color-on-surface-muted);
+}
+
+.label,
+.comparison {
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.label {
+  font: var(--type-body-xs);
+  line-height: 1.5;
+}
+
+.comparison {
+  font: var(--type-body-sm);
+  line-height: 1.4;
+}
+
+.layout[data-variant="pair"] {
+  display: grid;
+  align-items: normal;
+  justify-content: normal;
+  gap: var(--space-sm);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--stat-figure-pair-width)), 1fr)
+  );
+  gap: 14px 20px;
+}
+
+.layout[data-variant="trend"] .comparison {
+  flex-basis: 100%;
+}
+
+.trend {
+  flex: none;
+  width: var(--stat-figure-trend-width);
+  max-width: 100%;
+  height: var(--stat-figure-trend-height);
+  margin-block-end: var(--space-3xs);
+}
+
+.line {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.line polyline {
+  fill: none;
+  stroke: var(--figure-mark-color);
+  stroke-width: var(--space-3xs);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.line circle {
+  fill: var(--figure-mark-color);
+  stroke: var(--color-surface-raised);
+  stroke-width: var(--space-3xs);
+}
+
+.hit {
+  position: absolute;
+  inset-block: 0;
+}
+
+.hit::before,
+.point {
+  position: absolute;
+  left: var(--point-x);
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.hit::before {
+  inset-block: 0;
+  width: var(--space-border);
+  background: var(--color-outline-strong);
+  content: "";
+}
+
+.point {
+  top: var(--point-y);
+  width: var(--space-xs);
+  height: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--figure-mark-color);
+  box-shadow: 0 0 0 var(--space-3xs) var(--color-surface-raised);
+  transform: translate(-50%, -50%);
+}
+
+.hit[data-figure-active]::before,
+.hit[data-figure-active] .point,
+.hit:focus-visible .point {
+  visibility: visible;
+}

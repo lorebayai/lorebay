@@ -1,0 +1,22 @@
+@media screen {
+  .reveal[data-observing] {
+    opacity: var(--reveal-hidden-opacity);
+    translate: 0 var(--offset-reveal);
+  }
+}
+
+.reveal[data-revealed] {
+  transition:
+    opacity var(--duration-reveal) var(--easing-out),
+    translate var(--duration-reveal) var(--easing-out);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal[data-revealed] {
+    transition-property: none;
+  }
+}
+
+:root[data-motion="reduce"] .reveal[data-revealed] {
+  transition-property: none;
+}

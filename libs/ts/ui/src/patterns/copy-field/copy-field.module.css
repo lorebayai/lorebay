@@ -1,0 +1,217 @@
+.field {
+  display: grid;
+  min-inline-size: 0;
+  gap: 6px;
+}
+
+.label {
+  margin-block-end: 6px;
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  line-height: 1.55;
+}
+
+.row {
+  display: flex;
+  min-inline-size: 0;
+  gap: var(--space-xs);
+}
+
+.value {
+  position: relative;
+  min-inline-size: 0;
+  flex: 1;
+}
+
+.value .input {
+  border-color: var(--color-outline);
+  border-style: solid;
+  background: var(--color-surface-raised);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.value .input:focus {
+  border-color: var(--color-primary);
+}
+
+.value:has(.shortened) .input:not(:focus) {
+  color: transparent;
+}
+
+.shortened {
+  position: absolute;
+  inset: 0 calc(var(--input-padding) + var(--space-border));
+  align-content: center;
+  overflow: hidden;
+  color: var(--input-text-color);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.value:focus-within .shortened {
+  display: none;
+}
+
+.row:has([data-copy-state="failed"]) .input {
+  border-color: var(--color-primary);
+  background: var(--copy-field-failed-background-color);
+}
+
+.prompt {
+  margin: 0;
+  padding: 10px var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.fieldButton {
+  flex: none;
+  max-inline-size: 100%;
+}
+
+.field[data-layout="stacked"] .row {
+  flex-direction: column;
+}
+
+.field[data-layout="stacked"] .value {
+  flex: none;
+}
+
+.field[data-layout="stacked"] :is(.input, .fieldButton) {
+  min-block-size: var(--space-target-touch);
+}
+
+.fact {
+  display: inline-flex;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.factValue {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono {
+  font: var(--type-mono-md);
+  font-weight: 500;
+}
+
+.well {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+}
+
+.well dt {
+  font: var(--type-label-md);
+}
+
+.well dd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 6px 6px 6px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.well .wellButton {
+  min-inline-size: min(96px, 100%);
+}
+
+.well dd > .mono {
+  overflow-x: auto;
+  overflow-wrap: normal;
+}
+
+@container (width <= 360px) or (width < 18rem) {
+  .well dd {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block-start: 10px;
+  }
+}
+
+.factButton {
+  --copy-field-reveal: var(--duration-fast);
+
+  flex: none;
+  margin-block: calc(-1 * var(--space-2xs));
+}
+
+@media (width <= 640px) {
+  .row {
+    flex-direction: column;
+  }
+
+  .value {
+    flex: none;
+  }
+
+  .field :is(.input, .fieldButton) {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .field[data-layout="stacked"] :is(.input, .shortened) {
+    font-size: var(--copy-field-touch-size);
+  }
+}
+
+@media (pointer: coarse) {
+  .value .input,
+  .shortened {
+    font-size: var(--copy-field-touch-size);
+  }
+
+  .fact > .factButton {
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    margin-block: calc(-1 * var(--space-xs));
+    margin-inline-end: calc(-1 * var(--space-xs));
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .factButton[data-copy-state] {
+    opacity: 0;
+    transition:
+      opacity var(--copy-field-reveal) var(--easing-button-hover),
+      background-color var(--copy-field-reveal) var(--easing-button-hover),
+      transform var(--duration-button-press) var(--easing-out);
+  }
+
+  .fact:hover .factButton,
+  .factButton:is(
+    :focus-visible,
+    [data-copy-state="copied"],
+    [data-copy-state="failed"]
+  ) {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .factButton {
+    --copy-field-reveal: 0ms;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .factButton {
+  --copy-field-reveal: 0ms;
+}

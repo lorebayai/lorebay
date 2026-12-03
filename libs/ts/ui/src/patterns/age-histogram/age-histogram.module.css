@@ -1,0 +1,51 @@
+.root {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.root[data-variant="bars"] {
+  --bar-plot-height: var(--age-histogram-height);
+
+  max-inline-size: var(--age-histogram-width);
+}
+
+.words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-inline: calc(-1 * var(--age-histogram-dot-size));
+  padding-inline-end: var(--age-histogram-dot-size);
+  clip-path: inset(calc(-1 * var(--space-xs)) var(--age-histogram-dot-size));
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.words > span {
+  min-inline-size: 0;
+  padding-inline-start: var(--age-histogram-dot-size);
+}
+
+/* The clip hides the separator at the start of each wrapped line. */
+.words > span::before {
+  content: "·" / "";
+  display: inline-block;
+  inline-size: var(--age-histogram-dot-size);
+  margin-inline-start: calc(-1 * var(--age-histogram-dot-size));
+  text-align: center;
+}
+
+.words b {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.words [data-zero],
+.words [data-zero] b {
+  color: inherit;
+  font-weight: 500;
+}

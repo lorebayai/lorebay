@@ -1,0 +1,136 @@
+.field {
+  --reason-field-press-scale: var(--scale-button-press);
+
+  display: grid;
+  min-width: 0;
+  gap: var(--space-xs);
+}
+
+.label {
+  font: var(--type-body-md);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.optional {
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.chip {
+  max-width: 100%;
+  min-height: var(--space-control-md);
+  padding: var(--space-2xs) var(--space-sm);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+  line-height: 1;
+  overflow-wrap: break-word;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--easing-button-hover),
+    border-color var(--duration-fast) var(--easing-button-hover),
+    color var(--duration-fast) var(--easing-button-hover),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.chip[data-pressed] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.chip:enabled:active {
+  transform: scale(var(--reason-field-press-scale));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .chip:enabled:not([data-pressed]):hover {
+    border-color: var(--color-outline-strong);
+  }
+}
+
+.textarea {
+  min-width: 0;
+  width: 100%;
+  min-height: var(--reason-field-textarea-height);
+  padding: var(--space-xs) var(--input-padding);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--input-background-color);
+  color: var(--input-text-color);
+  font: var(--type-body-sm);
+  resize: vertical;
+  transition:
+    border-color var(--input-focus-duration-size) var(--easing-button-hover),
+    box-shadow var(--input-focus-duration-size) var(--easing-button-hover);
+}
+
+.textarea::placeholder {
+  color: var(--input-placeholder-text-color);
+  opacity: 1;
+}
+
+.textarea:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 var(--input-focus-size) var(--input-focus-background-color);
+}
+
+.chip[data-disabled],
+.textarea[data-disabled] {
+  cursor: default;
+  color: var(--color-on-surface-muted);
+}
+
+.hint {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.field[data-size="phone"] .chip {
+  flex: 1 1 calc(50% - var(--space-2xs));
+  min-height: var(--space-target-touch);
+}
+
+@media (max-width: 640px) {
+  .field .chip {
+    flex: 1 1 calc(50% - var(--space-2xs));
+    min-height: var(--space-target-touch);
+  }
+
+  .textarea {
+    font: var(--type-body-lg);
+    line-height: 1.45;
+  }
+}
+
+@media (pointer: coarse) {
+  .chip {
+    min-height: var(--space-target-touch);
+  }
+
+  .textarea {
+    font: var(--type-body-lg);
+    line-height: 1.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .field {
+    --reason-field-press-scale: 1;
+  }
+}
+
+:global([data-motion="reduce"]) .field {
+  --reason-field-press-scale: 1;
+}

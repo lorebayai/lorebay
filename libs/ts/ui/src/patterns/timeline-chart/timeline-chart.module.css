@@ -1,0 +1,442 @@
+.chart {
+  container: timeline / inline-size;
+  min-inline-size: 0;
+}
+
+.lanes {
+  --label-width: clamp(
+    min(42%, var(--timeline-chart-label-min-width)),
+    32%,
+    var(--timeline-chart-label-max-width)
+  );
+  --label-gap: 14px;
+  --plot-start: calc(var(--label-width) + var(--label-gap));
+
+  position: relative;
+  padding-block-start: var(--timeline-chart-padding);
+}
+
+.plotBackground {
+  position: absolute;
+  inset: 0 0 calc(var(--space-icon-sm) + 6px) var(--plot-start);
+  pointer-events: none;
+}
+
+.past,
+.gridline,
+.todayLine {
+  position: absolute;
+  inset-block: var(--timeline-chart-padding) 0;
+}
+
+.past {
+  left: 0;
+  inline-size: var(--timeline-x);
+  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  background: color-mix(in oklab, var(--color-surface-sunken) 70%, transparent);
+}
+
+.gridline {
+  left: var(--timeline-x);
+  inline-size: var(--space-border);
+  background: var(--color-outline-subtle);
+}
+
+.todayLine {
+  z-index: 2;
+  inset-block-start: var(--space-2xs);
+  left: var(--timeline-x);
+  inline-size: var(--timeline-chart-stroke-size);
+  translate: -50% 0;
+  background: var(--color-on-surface);
+  box-shadow: 0 0 0 var(--timeline-chart-stroke-size)
+    var(--color-surface-raised);
+}
+
+.todayLabel {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 0;
+  left: calc(var(--timeline-x) + 6px);
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.todayLabel[data-before] {
+  right: calc(100% - var(--timeline-x) + 6px);
+  left: auto;
+}
+
+.marks {
+  display: grid;
+}
+
+.lane {
+  display: grid;
+  grid-template-columns: var(--label-width) minmax(0, 1fr);
+  gap: var(--label-gap);
+  align-items: center;
+  min-block-size: var(--space-target-touch);
+  padding-block: 5px;
+}
+
+.label {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+  padding-block: var(--space-3xs);
+}
+
+.name {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.name span,
+.repeats {
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  min-inline-size: 0;
+  margin-inline-end: calc(-1 * var(--label-gap));
+}
+
+.repeats {
+  font: var(--type-body-xs);
+}
+
+.track {
+  position: relative;
+  block-size: var(--space-control-sm);
+}
+
+.track:has(.date[data-placement="above"]) {
+  margin-block-start: var(--timeline-date-room);
+}
+
+.bar,
+.overrun {
+  position: absolute;
+  inset-block-start: 50%;
+  left: var(--timeline-x);
+  inline-size: var(--timeline-width);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-sm);
+  translate: 0 -50%;
+}
+
+.bar {
+  background: var(--figure-mark-color, var(--color-primary));
+  border-start-start-radius: var(--space-3xs);
+  border-end-start-radius: var(--space-3xs);
+}
+
+.bar[data-clipped],
+.overrun {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+
+.overrun {
+  border: var(--timeline-chart-stroke-size) dashed var(--color-outline-strong);
+  border-left: 0;
+}
+
+.overdue {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 50%;
+  left: calc(var(--timeline-x) + var(--space-xs));
+  translate: 0 -50%;
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  white-space: nowrap;
+}
+
+.overdue[data-before] {
+  right: calc(100% - var(--timeline-x) + var(--space-xs));
+  left: auto;
+}
+
+.rail,
+.period {
+  position: absolute;
+  inset-block-start: 50%;
+}
+
+.rail {
+  inset-inline: 0;
+  block-size: var(--space-border);
+  background: var(--color-outline);
+}
+
+.period {
+  left: var(--timeline-x);
+  inline-size: var(--space-3xs);
+  block-size: var(--timeline-chart-period-height);
+  border-radius: var(--radius-sm);
+  translate: -50% -50%;
+  background: var(--color-on-surface-muted);
+}
+
+.end {
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 50%;
+  left: var(--timeline-x);
+  display: grid;
+  border-radius: var(--radius-full);
+  translate: -50% -50%;
+  box-shadow: 0 0 0 var(--space-focus-ring) var(--color-surface-raised);
+}
+
+.end[data-shape="square"] {
+  border-radius: var(--radius-md);
+}
+
+.unowned {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
+  border: var(--timeline-chart-stroke-size) dashed var(--color-outline-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+}
+
+.health {
+  inline-size: var(--timeline-chart-dot-size);
+  block-size: var(--timeline-chart-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--color-outline-strong);
+}
+
+.health[data-health="success"] {
+  background: var(--color-dot-success);
+}
+
+.health[data-health="warning"] {
+  background: var(--color-dot-warning);
+}
+
+.health[data-health="danger"] {
+  background: var(--color-dot-danger);
+}
+
+.date {
+  --timeline-mark-end: var(--space-icon-md);
+  --timeline-date-padding: 3px;
+  --timeline-date-padding-before: 6px;
+  --timeline-date-gap-after: var(--space-2xs);
+  --timeline-date-gap-before: var(--space-border);
+  --timeline-date-gap-above: var(--space-2xs);
+
+  position: absolute;
+  z-index: 3;
+  inset-block-start: 50%;
+  left: calc(var(--timeline-x) + var(--timeline-mark-end) / 2);
+  padding: var(--space-3xs) var(--timeline-date-padding);
+  margin-left: var(--timeline-date-gap-after);
+  border-radius: var(--radius-sm);
+  translate: 0 -50%;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.date[data-shape="dot"] {
+  --timeline-mark-end: var(--timeline-chart-dot-size);
+  --timeline-date-gap-after: 3px;
+  --timeline-date-gap-before: 3px;
+}
+
+.date[data-placement="before"] {
+  right: calc(100% - var(--timeline-x) + var(--timeline-mark-end) / 2);
+  left: auto;
+  padding-inline-end: var(--timeline-date-padding-before);
+  margin-right: var(--timeline-date-gap-before);
+}
+
+.date[data-placement="above"] {
+  --date-half-width: min(50%, var(--timeline-date-width) / 2);
+
+  inset-block: auto
+    calc(50% + var(--timeline-mark-height) / 2 + var(--timeline-date-gap-above));
+  left: clamp(
+    var(--date-half-width),
+    var(--timeline-x),
+    100% - var(--date-half-width)
+  );
+  overflow: hidden;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  margin-left: 0;
+  text-overflow: ellipsis;
+  translate: -50% 0;
+}
+
+.axis {
+  position: relative;
+  block-size: var(--space-icon-sm);
+  margin: 6px 0 0 var(--plot-start);
+}
+
+.axisLabel {
+  position: absolute;
+  left: var(--timeline-x);
+  translate: -50% 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  white-space: nowrap;
+}
+
+.axisLabel[data-align="start"] {
+  translate: 0;
+}
+
+.axisLabel[data-align="end"] {
+  translate: -100% 0;
+}
+
+@container timeline (width < 440px) {
+  .name {
+    font: var(--type-label-button);
+  }
+
+  .axisLabel[data-odd]:not([data-today], [data-align="end"]) {
+    display: none;
+  }
+}
+
+@container timeline (width < 340px) {
+  .axisLabel:not([data-today], [data-align="end"]) {
+    display: none;
+  }
+}
+
+.agenda {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.agendaRow {
+  display: grid;
+  grid-template-columns: var(--space-control-lg) minmax(0, 1fr) auto;
+  gap: 6px var(--space-sm);
+  align-items: center;
+  padding-block: 9px;
+}
+
+.agendaRow + .agendaRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.dateTile {
+  display: grid;
+  place-items: center;
+  align-self: start;
+  justify-self: start;
+  inline-size: var(--space-control-lg);
+  block-size: var(--space-row-table);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+}
+
+.dateTile[data-overdue] {
+  background: transparent;
+  box-shadow: inset 0 0 0 var(--timeline-chart-stroke-size)
+    var(--color-outline-strong);
+}
+
+.dateTile small {
+  font: var(--type-body-xs);
+  line-height: 1;
+}
+
+.dateTile b {
+  font: var(--timeline-chart-date-typography);
+  font-size: var(--timeline-chart-date-size);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.agendaCopy {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.agendaCopy span,
+.agendaMeta {
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+.agendaMeta {
+  --timeline-chart-meta-dot: 11px;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-inline-start: calc(-1 * var(--timeline-chart-meta-dot));
+  clip-path: inset(-8px -8px -8px var(--timeline-chart-meta-dot));
+  font: var(--type-body-xs);
+}
+
+.agendaMeta > span {
+  min-inline-size: 0;
+  padding-inline-start: var(--timeline-chart-meta-dot);
+}
+
+.agendaMeta > span::before {
+  content: "·" / "";
+  display: inline-block;
+  inline-size: var(--timeline-chart-meta-dot);
+  margin-inline-start: calc(-1 * var(--timeline-chart-meta-dot));
+  text-align: center;
+}
+
+.agendaState {
+  justify-self: start;
+  max-inline-size: 100%;
+}
+
+@container timeline (width < 340px) {
+  .agendaRow {
+    grid-template-columns: var(--space-control-lg) minmax(0, 1fr);
+  }
+
+  .agendaState {
+    grid-column: 2;
+  }
+}
+
+.draft {
+  display: block;
+  inline-size: var(--figure-draft-width);
+  block-size: var(--figure-draft-height);
+  fill: none;
+  stroke: var(--color-outline-strong);
+  stroke-width: var(--space-border);
+}
+
+.draft rect {
+  stroke-dasharray: 3 2;
+}

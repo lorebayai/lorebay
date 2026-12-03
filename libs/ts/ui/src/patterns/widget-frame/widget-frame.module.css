@@ -1,0 +1,324 @@
+.frame[data-state="empty"] {
+  align-self: start;
+}
+
+.frame[data-size="phone"] {
+  padding-inline: var(--space-xs);
+  padding-block-end: var(--space-xs);
+}
+
+.header {
+  min-block-size: var(--space-control-lg);
+}
+
+.frame[data-size="phone"] .header {
+  min-block-size: var(--space-control-lg);
+  padding-block: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.heading > :where(h2, h3, h4, h5, h6) {
+  min-inline-size: 0;
+  font: inherit;
+}
+
+.titleText {
+  display: block;
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+.titleAction[data-size] {
+  --button-label-wrap: normal;
+
+  padding-inline: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: normal;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.header > div:last-child:not(:first-of-type) {
+  min-inline-size: 0;
+  max-inline-size: 60%;
+}
+
+.headerActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.scope {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  min-block-size: var(--tag-height);
+  padding-inline: var(--tag-padding) var(--space-3xs);
+  border-radius: var(--tag-rounded);
+  background: var(--tag-background-color);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+}
+
+.scope .scopeLabel[data-variant="plain"] {
+  display: block;
+  overflow: hidden;
+  font: var(--tag-typography);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clearScope[data-size] {
+  --icon-button-sm-size: var(--widget-frame-scope-size);
+  --icon-button-hover-background-color: transparent;
+
+  border-radius: var(--radius-sm);
+}
+
+@media (pointer: fine) {
+  .clearScope[data-size]::before {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: var(--space-target-min);
+    block-size: var(--space-target-min);
+    translate: -50% -50%;
+    content: "";
+  }
+}
+
+.smallIcon[data-size] {
+  inline-size: var(--widget-frame-icon-size);
+  block-size: var(--widget-frame-icon-size);
+}
+
+.clearScope svg {
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.card {
+  container: widget / inline-size;
+}
+
+.frame[data-size="phone"] .card {
+  padding-inline: var(--space-md);
+}
+
+.frame[data-size="phone"][data-state="empty"] .card:has(> .emptyContent) {
+  padding-block: calc((var(--space-sm) + var(--space-xs)) / 2);
+}
+
+.frame[data-size="phone"] .emptyContent {
+  display: grid;
+  align-content: center;
+  min-block-size: var(--space-control-lg);
+}
+
+.card:has(.loadingPlaceholder) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.loadingPlaceholder {
+  grid-area: 1 / 1;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.card:has(.loadingPlaceholder) > .figure {
+  grid-area: 1 / 1;
+}
+
+.body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+/* A loading or failed frame reserves the ready content stacked without its gaps. */
+.loadingPlaceholder .body,
+.frame[data-state="failed"] .body {
+  gap: 0;
+}
+
+.figure[data-state="ready"],
+.figure[data-state="ready"] > div,
+.figure[data-state="ready"] > div > div:first-child {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.figure[data-state="failed"] {
+  flex: 1;
+  align-content: stretch;
+}
+
+/* Opening PhoneSheet makes the background inert, but keeps it visible behind the scrim. */
+.figure:is([data-state="ready"], [data-state="stale"]) > div[inert] {
+  visibility: visible;
+}
+
+.figure[data-state="stale"] {
+  color: var(--color-on-surface-muted);
+}
+
+.figure[data-state="empty"] > div {
+  min-block-size: 0;
+}
+
+.figure[data-state="empty"][data-words-only] > div > div {
+  display: none;
+}
+
+.seeAll[data-size] {
+  align-self: flex-start;
+  min-block-size: var(--space-target-min);
+  min-inline-size: var(--space-target-min);
+  margin-block: auto calc(-1 * var(--space-3xs));
+  padding: 0;
+  --button-ghost-background-color: transparent;
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-background-color: transparent;
+  --button-ghost-hover-text-color: var(--color-primary);
+
+  text-align: start;
+}
+
+.seeAll > span:first-child {
+  gap: var(--space-3xs);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.seeAll > span:first-child > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  overflow: visible;
+  white-space: normal;
+}
+
+.seeAll svg {
+  flex: none;
+  margin-block-start: var(--space-border);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .seeAll[data-size]:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+.menuContent[data-presentation="popover"] {
+  --content-width: var(--widget-frame-menu-width);
+}
+
+.unchecked {
+  visibility: hidden;
+}
+
+.edge {
+  margin-inline-start: auto;
+  font: var(--type-body-xs);
+}
+
+.sizeRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-block-size: var(--space-control-lg);
+  padding-inline: var(--space-xs) var(--space-2xs);
+  font: var(--type-label-md);
+}
+
+.sizeRow > svg {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.sizes {
+  display: inline-flex;
+  gap: var(--space-3xs);
+  margin-inline-start: auto;
+  border-radius: var(--widget-frame-size-group-rounded);
+  padding: var(--space-3xs);
+  background: var(--color-surface-sunken);
+}
+
+.menuContent[data-presentation="popover"] .sizes .sizeOption {
+  justify-content: center;
+  min-inline-size: var(--space-control-sm);
+  min-block-size: var(--space-target-min);
+  border-radius: var(--radius-md);
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.menuContent[data-presentation="popover"] .sizes .sizeOption[data-checked] {
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-control);
+  color: var(--color-on-surface);
+}
+
+.menuContent[data-presentation="popover"] .sizes .sizeOption[data-disabled] {
+  background: var(--color-surface-hover);
+  color: var(--color-on-surface-disabled);
+}
+
+.phoneMenu > header {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.phoneActions {
+  display: grid;
+  gap: var(--space-border);
+}
+
+.phoneMenuLabel {
+  padding: var(--space-3xs) var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+@media (pointer: coarse) {
+  .headerActions {
+    gap: calc(var(--space-target-touch) - var(--tray-action-size));
+  }
+
+  .scope {
+    padding-inline-end: var(--space-xs);
+  }
+
+  .clearScope[data-size] {
+    --icon-button-sm-size: var(--space-target-touch);
+  }
+
+  .seeAll[data-size],
+  .menuContent[data-presentation="popover"] .sizes .sizeOption {
+    min-block-size: var(--space-target-touch);
+    min-inline-size: var(--space-target-touch);
+  }
+}

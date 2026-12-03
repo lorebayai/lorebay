@@ -1,0 +1,134 @@
+.stage {
+  width: min(100%, 520px);
+  margin-inline: auto;
+  padding: var(--space-md);
+  color: var(--color-on-surface);
+}
+
+.stage:has(.historyPreview) {
+  width: min(100%, calc(520px + 2 * var(--space-md)));
+}
+
+.stage > button {
+  float: inline-end;
+}
+
+.page {
+  display: grid;
+  align-content: start;
+  width: min(100%, 784px);
+  min-height: 400px;
+  margin-inline: auto;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.pageTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: 56px;
+  padding: 0 20px 0 28px;
+}
+
+.pageBody {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-xs) 28px 28px;
+}
+
+.people {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.people li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+  font: var(--type-body-md);
+}
+
+.people small {
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+:global([data-presentation="sheet"]) .consequences {
+  --consequence-list-count-columns: minmax(0, 1fr);
+  --consequence-list-row-columns: minmax(0, 1fr);
+  --consequence-list-row-gap: var(--space-3xs);
+}
+
+.export {
+  justify-self: start;
+  color: var(--color-primary);
+  font: var(--type-label-button);
+  text-decoration: none;
+}
+
+.export:hover {
+  text-decoration: underline;
+}
+
+.historyHeading,
+.history {
+  display: grid;
+  gap: 10px;
+}
+
+.historyHeading h3,
+.historyHeading p,
+.history p {
+  margin: 0;
+}
+
+.historyHeading h3 {
+  font: var(--type-headline-md);
+}
+
+.historyHeading p {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.history {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.history b {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.historyPreview {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.historyPreview,
+.historyHeading + .history {
+  margin-block-start: var(--space-md);
+}
+
+.historyPreview > p {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+:global(html):has(.enlarged) {
+  font-size: 200%;
+}

@@ -1,0 +1,92 @@
+.list {
+  container-type: inline-size;
+  display: grid;
+  padding: var(--space-2xs) var(--consequence-list-padding);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--consequence-list-typography);
+  overflow-wrap: anywhere;
+}
+
+.rows {
+  display: grid;
+  margin: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: var(
+    --consequence-list-row-columns,
+    var(--consequence-list-label-width) minmax(0, 1fr)
+  );
+  gap: var(--consequence-list-row-gap, var(--space-sm));
+  padding-block: 10px;
+}
+
+.row + .row,
+.counts + .rows {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row dt,
+.caption {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.row dd {
+  min-inline-size: 0;
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.row b {
+  font-weight: 500;
+}
+
+.list[data-variant="counts"] {
+  padding-block-start: var(--space-sm);
+}
+
+.summary {
+  margin: 0 0 var(--space-xs);
+}
+
+.caption {
+  margin: 0 0 var(--space-2xs);
+}
+
+.counts {
+  display: grid;
+  grid-template-columns: var(
+    --consequence-list-count-columns,
+    repeat(2, minmax(0, 1fr))
+  );
+  column-gap: var(--space-md);
+  margin: 0;
+  padding: 0 0 var(--space-xs);
+  list-style: none;
+}
+
+.counts li {
+  padding-block: 6px;
+}
+
+@container (max-width: 320px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3xs);
+  }
+}
+
+@container (width <= 16rem) {
+  .row dd {
+    overflow-x: auto;
+    overflow-wrap: normal;
+  }
+
+  .counts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,0 +1,98 @@
+.stage {
+  container: spend-example / inline-size;
+  inline-size: 100%;
+  max-inline-size: 280px;
+  margin-inline: auto;
+}
+
+.stage[data-frame="phone"] {
+  max-inline-size: 358px;
+}
+
+.stage[data-frame="takeaway-as-footnote"] {
+  max-inline-size: 350px;
+}
+
+@media (max-width: 640px) {
+  .stage,
+  .stage[data-frame="takeaway-as-footnote"] {
+    max-inline-size: 310px;
+  }
+
+  .stage[data-frame="phone"] {
+    max-inline-size: 306px;
+  }
+}
+
+@media (width > 640px) {
+  /* Beside the ready figure, the loading sheet fills its row. */
+  .stage[data-frame="loading"] .card {
+    display: grid;
+    min-block-size: 264px;
+  }
+}
+
+.columns {
+  display: flex;
+  block-size: var(--figure-column-plot-height);
+  margin-block-start: var(--space-3xs);
+  padding-block-start: var(--figure-column-plot-padding);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.column {
+  position: relative;
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.bar {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline: 0;
+  inline-size: min(var(--figure-bar-width), 58%);
+  block-size: max(var(--bar-height), var(--space-3xs));
+  margin-inline: auto;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--figure-mark-color);
+}
+
+.bar[data-zero] {
+  block-size: 0;
+}
+
+.value {
+  position: absolute;
+  inset-block-end: calc(var(--bar-height) + 5px);
+  inset-inline-end: 0;
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+  white-space: nowrap;
+}
+
+.axis {
+  display: flex;
+  margin-block-start: 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+}
+
+.axis span {
+  flex: 1;
+  min-inline-size: 0;
+  text-align: center;
+  overflow-wrap: normal;
+}
+
+@container spend-example (inline-size < 14rem) {
+  .axis span:not(:first-child, :nth-child(4), :last-child) {
+    visibility: hidden;
+  }
+  .axis span:first-child {
+    text-align: start;
+  }
+  .axis span:last-child {
+    direction: rtl;
+    text-align: start;
+  }
+}

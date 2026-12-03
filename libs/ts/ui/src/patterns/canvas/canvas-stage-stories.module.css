@@ -1,0 +1,45 @@
+.example {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  color: var(--color-on-surface);
+  background: var(--color-surface);
+}
+
+.example h1 {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.stage {
+  position: relative;
+  block-size: 18rem;
+  overflow: hidden;
+  touch-action: none;
+  border: 1px solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-tray);
+}
+
+.world {
+  position: absolute;
+  inset: 0;
+  transform-origin: left top;
+}
+
+.span {
+  position: absolute;
+  inset-block-start: 0;
+  display: grid;
+  box-sizing: border-box;
+  place-items: center;
+  border: 1px solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+  font: var(--type-label-lg);
+}

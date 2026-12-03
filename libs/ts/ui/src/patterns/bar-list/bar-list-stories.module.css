@@ -1,0 +1,32 @@
+.stage {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: min(100%, 280px);
+}
+
+.stage[data-tint] {
+  inline-size: min(100%, 378px);
+}
+
+.stage[data-phone] {
+  inline-size: min(100%, 358px);
+}
+
+.figure {
+  font-variant-numeric: tabular-nums;
+}
+
+.stage header :global(.lucide-coins) {
+  scale: -1 1;
+}
+
+@media (width < 640px) {
+  .stage,
+  .stage[data-tint] {
+    inline-size: min(100%, 310px);
+  }
+
+  .stage[data-phone] {
+    inline-size: min(100%, 306px);
+  }
+}

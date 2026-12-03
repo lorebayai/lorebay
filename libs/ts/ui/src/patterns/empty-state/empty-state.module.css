@@ -1,0 +1,107 @@
+.panel {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  color: var(--empty-state-text-color);
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  text-wrap: balance;
+}
+
+.description {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-wrap: pretty;
+}
+
+.panel[data-variant="first-use"] > .action {
+  justify-self: start;
+}
+
+.panel[data-variant="seal"] {
+  container: empty-state-seal / inline-size;
+  justify-items: center;
+  padding: var(--space-xl) var(--space-icon-md);
+  text-align: center;
+}
+
+@container empty-state-seal (width <= 16rem) {
+  .panel[data-variant="seal"] .title {
+    max-inline-size: 100%;
+    overflow-x: auto;
+    overflow-wrap: normal;
+  }
+
+  .panel[data-variant="seal"] .title[data-overflowing] {
+    text-align: start;
+  }
+}
+
+.panel[data-variant="seal"] .description {
+  max-width: 38ch;
+}
+
+.panel[data-variant="seal"] .action {
+  margin-top: var(--space-xs);
+}
+
+.panel[data-variant="filtered"] {
+  justify-items: center;
+  gap: 6px;
+  padding: var(--space-row-table) var(--space-md) var(--space-control-lg);
+  text-align: center;
+}
+
+.panel[data-variant="filtered"] .title {
+  font: var(--empty-state-filtered-typography);
+}
+
+.panel[data-variant="filtered"] .description {
+  font: var(--type-body-sm);
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--space-target-touch);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-wrap: pretty;
+}
+
+.icon {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+.action {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@media (width <= 640px) {
+  .panel[data-variant="seal"] {
+    padding-inline: 0;
+  }
+
+  .panel[data-variant] .action {
+    width: 100%;
+  }
+
+  .panel[data-variant] .action > button,
+  .panel[data-variant] .action > a {
+    width: 100%;
+    min-height: var(--space-target-touch);
+    font: var(--type-label-button-touch);
+  }
+
+  .panel[data-variant="seal"] .action > button,
+  .panel[data-variant="seal"] .action > a {
+    min-height: var(--space-2xl);
+  }
+}

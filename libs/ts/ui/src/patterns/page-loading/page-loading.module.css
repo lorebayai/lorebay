@@ -1,0 +1,27 @@
+.loading {
+  padding-block: var(--space-2xl);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: var(--space-md);
+}
+
+.picture {
+  object-fit: contain;
+}
+
+.content .spinner {
+  --duration-spin: var(--duration-page-loading-spin);
+
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+}
+
+.caption {
+  color: var(--color-on-surface-muted);
+}

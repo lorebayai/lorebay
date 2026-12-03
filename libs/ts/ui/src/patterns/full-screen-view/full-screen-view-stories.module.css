@@ -1,0 +1,115 @@
+.preview {
+  inline-size: min(
+    var(--full-screen-view-story-width),
+    100%,
+    calc(100vi - 90px)
+  );
+  block-size: var(--full-screen-view-story-height);
+  margin-inline: auto;
+  border-radius: var(--full-screen-view-story-rounded);
+  box-shadow: var(--shadow-modal);
+  overflow: hidden;
+}
+
+.facts {
+  display: grid;
+  margin: 0;
+}
+
+.facts > div {
+  display: grid;
+  gap: 3px;
+  padding-block: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.facts > div:first-child {
+  padding-block-start: var(--space-2xs);
+  border-block-start: 0;
+}
+
+.facts dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  line-height: 1.5;
+}
+
+.facts dd {
+  margin: 0;
+  font: var(--full-screen-view-copy-typography);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.askedBy > * {
+  vertical-align: middle;
+}
+
+.quote {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-xs);
+  align-items: start;
+  margin: 2px 0 0;
+  border-inline-start: 3px solid var(--color-outline-strong);
+  padding: var(--space-2xs) 0 var(--space-2xs) var(--space-sm);
+  font: var(--type-body-md);
+}
+
+.quote p {
+  margin: 0;
+}
+
+.quote > :first-child {
+  margin-block-start: var(--space-border);
+}
+
+.question {
+  margin: var(--space-2xs) 0 0;
+  font: var(--full-screen-view-question-typography);
+  letter-spacing: var(--type-headline-lg-tracking);
+  font-variation-settings: var(--type-headline-lg-variation);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.lead {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--full-screen-view-copy-typography);
+  text-wrap: pretty;
+}
+
+.effects {
+  --consequence-list-row-columns: minmax(0, 1fr);
+  --consequence-list-row-gap: var(--space-3xs);
+}
+
+.done {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-block-start: var(--space-control-lg);
+  text-align: center;
+}
+
+.done img {
+  max-inline-size: 100%;
+  object-fit: contain;
+}
+
+.done h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.done p {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-wrap: pretty;
+}

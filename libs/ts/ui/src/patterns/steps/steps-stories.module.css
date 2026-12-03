@@ -1,0 +1,245 @@
+.stage {
+  min-block-size: 100dvh;
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+}
+
+.tray {
+  max-inline-size: 1162px;
+}
+
+.railFrame {
+  max-inline-size: 754px;
+}
+
+.railFrame[data-phone] {
+  /* The frame inset gives way when text is large for the width. */
+  max-inline-size: min(334px, 100% - clamp(0px, 100% - 12rem, 56px));
+  margin-inline: auto;
+}
+
+.sheet {
+  container-type: inline-size;
+  gap: var(--space-md);
+  padding: 18px;
+}
+
+.sheet > [data-slot="banner"] {
+  margin-block-end: var(--space-md);
+}
+
+.sheetTitle {
+  margin: 0 0 var(--space-md);
+  font: var(--type-headline-sm);
+}
+
+.picker,
+.instructions,
+.facts {
+  justify-self: stretch;
+  min-inline-size: 0;
+}
+
+.picker {
+  display: grid;
+  gap: 14px;
+}
+
+.pickerLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: var(--space-control-md);
+  padding-inline: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+  text-align: start;
+  cursor: pointer;
+  transition:
+    border-color var(--duration-button-hover) var(--easing-button-hover),
+    background-color var(--duration-button-hover) var(--easing-button-hover);
+}
+
+.option[data-checked] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+.option:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.radioMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+}
+
+.option[data-checked] .radioMark {
+  border-color: var(--color-primary);
+}
+
+.radioDot {
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+}
+
+.instructions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+  gap: var(--space-xs);
+}
+
+.instructions > div,
+.wait {
+  display: grid;
+  min-inline-size: 0;
+  padding: 10px var(--space-sm);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.instructions > div {
+  gap: var(--space-3xs);
+}
+
+.wait {
+  max-inline-size: 100%;
+  justify-items: start;
+  gap: var(--space-xs);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.instructions strong,
+.wait strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.path {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.mono {
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+}
+
+.facts {
+  display: grid;
+  margin: 0;
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: var(--space-xs);
+  align-items: center;
+  min-block-size: var(--space-control-md);
+  font: var(--type-body-sm);
+}
+
+.facts dt {
+  color: var(--color-on-surface-muted);
+}
+
+.facts dd {
+  margin: 0;
+  min-inline-size: 0;
+}
+
+.help[data-variant] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+}
+
+.help > svg {
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.connected,
+.reason {
+  margin: 0;
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.connected {
+  margin-block-start: -6px;
+}
+
+.reason {
+  font: var(--type-body-xs);
+}
+
+.action[data-disabled] {
+  --button-disabled-background-color: var(--color-surface-hover);
+}
+
+@container (width <= 400px) {
+  .facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    padding-block: var(--space-2xs);
+  }
+}
+
+@media (width <= 640px) {
+  .stage {
+    padding-inline: clamp(var(--space-sm), calc(25vw - 55px), 45px);
+  }
+}
+
+@media (width <= 640px), (pointer: coarse) {
+  .option,
+  .action {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .wait .action,
+  .action[data-variant="primary"] {
+    inline-size: 100%;
+  }
+
+  .instructions > div {
+    padding: var(--space-sm);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .option {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .option {
+  transition: none;
+}

@@ -1,0 +1,27 @@
+.tray {
+  inline-size: min(100%, 350px);
+}
+
+.tray[data-variant="rule"] {
+  inline-size: min(100%, 280px);
+}
+
+.phone {
+  display: grid;
+  gap: var(--space-md);
+  inline-size: min(100%, 358px);
+}
+
+.phone .tray[data-variant] {
+  inline-size: 100%;
+}
+
+@media (width < 640px) {
+  .tray[data-variant] {
+    inline-size: min(100%, 310px);
+  }
+
+  .phone {
+    inline-size: min(100%, 306px);
+  }
+}

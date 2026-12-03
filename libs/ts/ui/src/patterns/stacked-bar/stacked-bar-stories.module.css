@@ -1,0 +1,30 @@
+.stage {
+  display: grid;
+  gap: var(--space-md);
+  inline-size: 100%;
+  max-inline-size: 280px;
+  margin-inline: auto;
+}
+
+.stage[data-frame^="tall-"] {
+  max-inline-size: 378px;
+}
+
+.stage[data-frame="phone"] {
+  max-inline-size: 358px;
+}
+
+.draft {
+  inline-size: var(--space-3xl);
+}
+
+@media (max-width: 640px) {
+  .stage,
+  .stage[data-frame^="tall-"] {
+    max-inline-size: 310px;
+  }
+
+  .stage[data-frame="phone"] {
+    max-inline-size: 306px;
+  }
+}

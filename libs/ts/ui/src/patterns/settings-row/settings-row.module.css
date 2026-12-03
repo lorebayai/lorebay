@@ -1,0 +1,403 @@
+.row {
+  container: settings-row / inline-size;
+  min-inline-size: 0;
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label action"
+    "value action"
+    "reason reason";
+  column-gap: var(--space-md);
+  align-items: start;
+  padding-block: var(--space-sm);
+}
+
+.label {
+  display: flex;
+  grid-area: label;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  font: var(--type-label-md);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.labelText {
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+  min-inline-size: 0;
+}
+
+.leading {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-inline-size: var(--settings-row-leading-size);
+  block-size: 1.25rem;
+  color: var(--color-on-surface-muted);
+}
+
+.leading > svg {
+  inline-size: var(--settings-row-leading-size);
+  block-size: var(--settings-row-leading-size);
+}
+
+.value {
+  grid-area: value;
+  min-inline-size: 0;
+  padding-block-start: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  margin-block-start: var(--space-3xs);
+  font: var(--type-body-sm);
+  line-height: 1.125rem;
+  text-wrap: pretty;
+}
+
+.action {
+  display: flex;
+  grid-area: action;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  min-block-size: var(--space-control-md);
+  max-inline-size: min(50cqi, 100%);
+}
+
+.reason {
+  display: flex;
+  grid-area: reason;
+  align-items: flex-start;
+  gap: 6px;
+  margin: var(--space-3xs) 0 var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.125rem;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+:is(.reasonIcon, .statusIcon) {
+  inline-size: var(--settings-row-icon-size);
+  block-size: var(--settings-row-icon-size);
+}
+
+.reasonIcon {
+  margin-block-start: var(--space-3xs);
+  color: var(--color-on-surface-subtle);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  line-height: 1.25rem;
+  white-space: nowrap;
+  animation: enter var(--duration-settings-row-status)
+    var(--easing-settings-row-feedback);
+}
+
+.statusIcon {
+  color: var(--color-primary);
+}
+
+.spinner {
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.spinner > svg {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.row[data-leading] :is(.value, .reason) {
+  padding-inline-start: calc(
+    var(--settings-row-leading-size) + var(--space-sm)
+  );
+}
+
+.row[data-variant="membership"] .content {
+  grid-template-columns: minmax(0, 1fr) max-content;
+  grid-template-areas:
+    "label action"
+    "value action";
+  column-gap: var(--space-xs);
+  align-content: center;
+  min-block-size: 60px;
+  padding-block: var(--space-xs);
+}
+
+.row[data-variant="membership"] .label {
+  gap: var(--space-xs);
+  align-items: center;
+  font: var(--type-body-md);
+  overflow-wrap: normal;
+}
+
+.row[data-variant="membership"] .leading {
+  min-inline-size: var(--space-xl);
+}
+
+.row[data-variant="membership"] .value {
+  overflow-x: auto;
+  overflow-wrap: normal;
+  padding-block-start: 0;
+}
+
+.row[data-variant="membership"][data-leading] .value {
+  padding-inline-start: calc(var(--space-xl) + var(--space-xs));
+}
+
+.row[data-variant="membership"] .action {
+  align-self: center;
+  max-inline-size: 100%;
+  padding: 0;
+  margin: 0;
+}
+
+.membershipName {
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.row[data-empty] .value {
+  grid-area: 1 / 1 / 3 / 2;
+  align-self: center;
+  padding: 0;
+}
+
+.row[data-variant="profile"] .content {
+  grid-template-columns: minmax(6rem, 24%) minmax(0, 1fr) minmax(0, max-content);
+  grid-template-areas: "label value action";
+  align-items: baseline;
+  align-content: center;
+  column-gap: var(--space-xs);
+  min-block-size: calc(var(--space-2xl) + var(--space-xs));
+  padding-block: var(--space-2xs);
+}
+
+.row[data-variant="profile"] .value {
+  padding: 0;
+  font: var(--type-body-md);
+}
+
+.row[data-variant="profile"] .action {
+  align-self: baseline;
+  max-inline-size: 100%;
+  margin-block-start: 0;
+}
+
+@container settings-row (width <= 440px) {
+  .row[data-variant="profile"] .content {
+    grid-template-columns: minmax(4.5rem, 22%) minmax(0, 1fr) minmax(
+        0,
+        max-content
+      );
+    column-gap: var(--space-2xs);
+  }
+
+  .row[data-variant="profile"]:where([data-stack-value]) .content {
+    grid-template-columns: minmax(0, 1fr) max-content;
+    grid-template-areas:
+      "label action"
+      "value value";
+    padding-block-end: var(--space-xs);
+  }
+}
+
+@container settings-row (width > 560px) {
+  .row[data-variant="columns"] .content {
+    grid-template-columns:
+      minmax(
+        var(--settings-row-label-min-width),
+        var(--settings-row-label-max-width)
+      )
+      minmax(0, 1fr) auto;
+    grid-template-areas:
+      "label value action"
+      "label reason reason";
+    column-gap: var(--space-icon-md);
+  }
+
+  .row[data-variant="columns"] :is(.label, .value) {
+    padding-block: 6px;
+  }
+
+  .row[data-variant="columns"] .value {
+    font: var(--type-body-md);
+    line-height: 1.25rem;
+  }
+
+  .row[data-variant="columns"] :is(.value, .reason) {
+    padding-inline-start: 0;
+  }
+
+  .row[data-variant="columns"] .action {
+    align-self: start;
+  }
+
+  .row[data-variant="columns"][data-empty] .value {
+    grid-area: 1 / 1 / 2 / 3;
+    align-self: start;
+  }
+}
+
+@container settings-row (width <= 280px) or (width <= 17rem) {
+  .content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "label"
+      "value"
+      "action"
+      "reason";
+  }
+
+  .action {
+    justify-content: flex-start;
+    max-inline-size: 100%;
+    margin-block-start: var(--space-xs);
+  }
+
+  .row[data-leading] .action {
+    padding-inline-start: calc(
+      var(--settings-row-leading-size) + var(--space-sm)
+    );
+  }
+
+  .row[data-empty] .value {
+    grid-area: value;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status {
+    animation: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .status {
+  animation: none;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+  }
+}
+
+.row[data-variant="sign-in"] .content {
+  grid-template-columns:
+    minmax(
+      var(--settings-row-label-min-width),
+      var(--settings-row-label-max-width)
+    )
+    minmax(0, 1fr) auto;
+  grid-template-areas:
+    "label value action"
+    ". reason reason";
+  column-gap: var(--space-icon-md);
+  align-items: center;
+  align-content: center;
+  min-block-size: calc(var(--space-2xl) + var(--space-xs));
+  padding-block: var(--space-xs);
+}
+
+.row[data-variant="sign-in"] :is(.label, .value, .reason) {
+  padding: 0;
+  overflow-wrap: normal;
+}
+
+.row[data-variant="sign-in"] .value {
+  font: var(--type-body-md);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+@container settings-row (width > 440px) {
+  .row[data-variant="sign-in"] .content:has(.reason) {
+    padding-block: var(--space-sm);
+  }
+
+  .row[data-variant="sign-in"] .content:has(.reason) :is(.label, .value) {
+    padding-block: 6px;
+  }
+}
+
+@container settings-row (width <= 440px) {
+  .row[data-variant="sign-in"] .content {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "label action"
+      "value action"
+      "reason reason";
+    column-gap: var(--space-xs);
+    padding-block: calc((var(--space-sm) + var(--space-xs)) / 2);
+  }
+
+  .row[data-variant="sign-in"]:where([data-stack-value]) .content {
+    grid-template-areas:
+      "label action"
+      "value value"
+      "reason reason";
+    padding-block: var(--space-sm);
+    padding-inline-end: var(--space-md);
+  }
+
+  .row[data-variant="sign-in"][data-stack-value] .label {
+    align-items: center;
+    gap: var(--space-xs);
+    font: var(--type-label-md);
+  }
+
+  .row[data-variant="sign-in"] .value {
+    font: var(--type-body-sm);
+    line-height: 1.125rem;
+  }
+
+  .row[data-variant="sign-in"][data-stack-value] .reasonIcon {
+    display: none;
+  }
+}
+
+@container settings-row (width <= 17rem) {
+  .row:is([data-variant="sign-in"], [data-variant="profile"]) .content {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "label"
+      "value"
+      "action"
+      "reason";
+    row-gap: var(--space-3xs);
+    padding-inline-end: 0;
+  }
+
+  .row:is([data-variant="sign-in"], [data-variant="profile"]) .action {
+    justify-content: flex-start;
+    max-inline-size: 100%;
+  }
+
+  .row .value,
+  .row[data-variant="sign-in"] .value {
+    overflow-x: auto;
+    overflow-wrap: normal;
+  }
+}

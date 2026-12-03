@@ -1,0 +1,79 @@
+.stage {
+  display: grid;
+  justify-items: center;
+  padding: var(--space-gutter);
+  background: var(--color-surface-tray);
+}
+
+.example {
+  inline-size: min(100%, 378px);
+}
+
+.example[data-width="wide"] {
+  inline-size: min(100%, 574px);
+}
+
+.example[data-width="phone"] {
+  inline-size: min(100%, 334px);
+}
+
+.example .card {
+  padding: var(--space-md);
+}
+
+.facts {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  font: var(--type-body-sm);
+}
+
+.facts > div {
+  display: grid;
+  grid-template-columns: var(--copy-field-story-facts-width) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.facts dt {
+  color: var(--color-on-surface-muted);
+}
+
+.facts dd {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.table {
+  inline-size: 100%;
+  border-collapse: collapse;
+  font: var(--type-body-sm);
+}
+
+.table th {
+  padding-block-end: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  text-align: start;
+}
+
+.table td {
+  padding-block: var(--space-xs);
+  padding-inline-end: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  vertical-align: middle;
+}
+
+@media (width <= 640px) {
+  .stage {
+    padding: var(--space-gutter-phone);
+  }
+
+  .example {
+    max-inline-size: 310px;
+  }
+
+  .example[data-width="phone"] {
+    max-inline-size: 254px;
+  }
+}

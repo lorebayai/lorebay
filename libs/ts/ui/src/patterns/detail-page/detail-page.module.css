@@ -1,0 +1,254 @@
+.page {
+  container: detail-page / inline-size;
+  min-inline-size: 0;
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  min-block-size: var(
+    --detail-page-breadcrumb-height,
+    var(--space-sidebar-collapsed)
+  );
+  padding-inline: var(--space-control-sm) var(--space-icon-md);
+}
+
+.body {
+  padding: var(--space-xs) var(--space-control-sm) var(--space-control-sm);
+}
+
+.record,
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.record {
+  gap: var(--detail-page-record-gap, var(--space-md));
+}
+
+.header {
+  gap: var(--space-xs);
+}
+
+.titleRow {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-md);
+}
+
+.title {
+  min-inline-size: 0;
+  margin: 0;
+  font: var(--type-headline-lg);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+}
+
+.tag {
+  flex: none;
+  max-inline-size: 45%;
+  margin-block-start: var(--space-xs);
+}
+
+.status,
+.actions,
+.inlineActions,
+.factsStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.summary {
+  font: var(--detail-page-summary-typography);
+  text-wrap: pretty;
+}
+
+.readingNote {
+  font: var(--type-body-md);
+}
+
+.byline {
+  font: var(--type-body-sm);
+  line-height: 1.5;
+}
+
+.readingNote,
+.byline {
+  color: var(--color-on-surface-muted);
+}
+
+.actions,
+.inlineActions {
+  gap: var(--space-2xs);
+}
+
+.actions {
+  margin-inline: calc(-1 * var(--space-xs));
+}
+
+.factsStrip {
+  gap: 6px;
+}
+
+.rule {
+  inline-size: 100%;
+  margin: 0;
+  border: 0;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--space-sidebar);
+  align-items: start;
+  gap: var(--space-control-lg);
+}
+
+.reading {
+  max-inline-size: min(65ch, var(--space-reading-max));
+  font: var(--detail-page-reading-typography);
+  overflow-wrap: anywhere;
+}
+
+.reading :where(p, ul, ol) {
+  margin-block: 0 var(--space-sm);
+}
+
+.reading :where(p) {
+  text-wrap: pretty;
+}
+
+.reading :where(h2, h3, h4, h5, h6) {
+  margin-block: var(--space-icon-md) 6px;
+  font: var(--detail-page-reading-title-typography);
+}
+
+.reading :where(ul, ol) {
+  padding-inline-start: var(--space-icon-md);
+}
+
+.reading :where(li + li) {
+  margin-block-start: 6px;
+}
+
+.sideFacts {
+  position: sticky;
+  inset-block-start: var(--space-md);
+  min-inline-size: 0;
+}
+
+.facts {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.fact > dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  line-height: 1.5;
+}
+
+.fact > dd {
+  margin: 0;
+  font: var(--type-body-md);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-sm);
+  padding-block-start: 6px;
+}
+
+.loadingTitle {
+  width: min(46%, var(--detail-page-skeleton-title-width));
+  height: var(--detail-page-skeleton-title-height);
+}
+
+.loadingStatus {
+  width: var(--detail-page-skeleton-status-width);
+  height: var(--space-lg);
+  border-radius: var(--radius-full);
+}
+
+.loadingLine,
+.loadingShortLine {
+  height: var(--space-sm);
+}
+
+.loadingLine {
+  width: min(72%, var(--detail-page-skeleton-line-width));
+}
+
+.loadingShortLine {
+  width: min(40%, var(--detail-page-skeleton-short-line-width));
+}
+
+@container detail-page (width <= 720px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-lg);
+  }
+
+  .sideFacts {
+    position: static;
+  }
+
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container detail-page (width <= 520px) {
+  .breadcrumb {
+    padding-inline: var(--space-md) var(--space-sm);
+  }
+
+  .body {
+    padding-inline: var(--space-md);
+    padding-block-end: var(--space-icon-md);
+  }
+
+  .title {
+    font: var(--detail-page-compact-title-typography);
+  }
+
+  .actions {
+    --detail-page-actions-compact: 1;
+
+    margin-inline: 0;
+  }
+
+  .inlineActions[data-collapsible] {
+    display: none;
+  }
+}
+
+/* Large text leaves no room beside the title, so the actions wrap below it. */
+@container detail-page (width < 12rem) {
+  .titleRow {
+    flex-wrap: wrap;
+  }
+}
+
+@media (pointer: coarse) {
+  .actions button {
+    min-block-size: var(--space-target-touch);
+  }
+}

@@ -1,0 +1,176 @@
+.root {
+  --bulk-slide: var(--space-xs);
+  --bulk-duration: var(--bulk-action-bar-motion-size);
+  --bulk-slide-duration: var(--bulk-action-bar-motion-size);
+  --bulk-collapse-duration: var(--bulk-action-bar-motion-size);
+  --bulk-collapse-delay: var(--bulk-reduced-collapse-delay, 0ms);
+
+  z-index: 6;
+  pointer-events: none;
+}
+
+.root[data-variant="docked"] {
+  position: sticky;
+  inset-block-end: calc(var(--space-sm) + env(safe-area-inset-bottom));
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--bulk-collapse-duration) var(--easing-out)
+    var(--bulk-collapse-delay);
+}
+
+.root[data-variant="docked"][data-active] {
+  --bulk-collapse-delay: 0ms;
+
+  grid-template-rows: 1fr;
+}
+
+.clip {
+  min-block-size: 0;
+  padding-block-start: var(--radius-lg);
+  overflow: clip;
+  overflow-clip-margin: var(--space-lg);
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  translate: 0 var(--bulk-slide);
+  transition:
+    opacity var(--bulk-duration) var(--easing-out),
+    translate var(--bulk-slide-duration) var(--easing-out);
+}
+
+.root[data-active] .bar {
+  opacity: 1;
+  translate: none;
+  pointer-events: auto;
+}
+
+.root[data-variant="docked"] .bar {
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-block-size: var(--bulk-action-bar-docked-height);
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--bulk-action-bar-docked-rounded);
+  background: var(--color-surface-overlay);
+  box-shadow: var(--shadow-float);
+}
+
+.count {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-label-md);
+}
+
+.root[data-variant="docked"] .bar:not([data-complete]) .count {
+  margin-inline-end: auto;
+}
+
+.quantity {
+  font: var(--type-mono-sm);
+  font-weight: 600;
+}
+
+.phone {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+  block-size: 100%;
+  background: var(--color-surface);
+}
+
+.phoneHeader {
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(min-content, 1fr);
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: calc(
+    var(--bulk-action-bar-phone-header-height) + env(safe-area-inset-top)
+  );
+  padding: calc(var(--radius-md) + env(safe-area-inset-top))
+    max(var(--space-md), env(safe-area-inset-right)) 0
+    max(var(--space-md), env(safe-area-inset-left));
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.phoneHeader strong {
+  font: var(--type-body-lg);
+  font-weight: 600;
+  text-align: center;
+}
+
+.phoneHeader > button {
+  --button-height: var(--space-target-touch);
+  --button-padding: 0px;
+  --button-typography: var(--type-label-button-touch);
+  --button-ghost-text-color: var(--color-primary);
+
+  justify-self: start;
+}
+
+.phoneHeader > button:last-child {
+  justify-self: end;
+}
+
+.phoneBody {
+  flex: 1;
+  min-block-size: 0;
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.phoneActions {
+  display: flex;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  padding-block-end: env(safe-area-inset-bottom);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+}
+
+.phoneActions > button {
+  --button-height: var(--space-2xl);
+  --button-padding: var(--space-2xs);
+  --button-typography: var(--type-label-md);
+  --button-ghost-text-color: var(--color-on-surface);
+  --button-disabled-background-color: transparent;
+  --button-spinner-size: var(--bulk-action-bar-phone-icon-size);
+
+  flex: 1;
+  min-inline-size: var(--space-target-touch);
+}
+
+.phoneActions > button svg {
+  inline-size: var(--bulk-action-bar-phone-icon-size);
+  block-size: var(--bulk-action-bar-phone-icon-size);
+}
+
+.announcement {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root {
+    --bulk-slide: 0px;
+    --bulk-slide-duration: 0ms;
+    --bulk-duration: var(--duration-fast);
+    --bulk-collapse-duration: 0ms;
+    --bulk-reduced-collapse-delay: var(--bulk-duration);
+  }
+}
+
+:global(:root[data-motion="reduce"]) .root {
+  --bulk-slide: 0px;
+  --bulk-slide-duration: 0ms;
+  --bulk-duration: var(--duration-fast);
+  --bulk-collapse-duration: 0ms;
+  --bulk-reduced-collapse-delay: var(--bulk-duration);
+}

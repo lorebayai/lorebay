@@ -3396,6 +3396,7 @@ components:
   not-me-action-track: {height: 3px}
   not-me-action-history: {width: 80px}
   cta-section: {backgroundColor: "{colors.surface-sunken}", rounded: "{rounded.xl}", padding: "{spacing.xl}"}
+  pricing-section-card: {width: 256px}
   site-footer-group: {width: 160px}
 ```
 

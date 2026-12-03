@@ -1,0 +1,23 @@
+.divider {
+  display: grid;
+  grid-template-columns:
+    minmax(var(--space-xs), 1fr) minmax(0, auto)
+    minmax(var(--space-xs), 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+.divider::before,
+.divider::after {
+  content: "";
+  height: var(--space-border);
+  background: var(--color-outline-subtle);
+}
+
+.label {
+  min-width: 0;
+}

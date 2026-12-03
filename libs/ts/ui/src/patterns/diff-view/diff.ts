@@ -1,0 +1,323 @@
+type Match = { before: number; after: number };
+
+const maxAlignmentCells = 250_000;
+
+type AlignmentBudget = { remaining: number };
+
+function matchingItems(
+  before: readonly string[],
+  after: readonly string[],
+  budget: AlignmentBudget,
+) {
+  const matches: Match[] = [];
+  let start = 0;
+  let beforeEnd = before.length;
+  let afterEnd = after.length;
+
+  while (
+    start < beforeEnd &&
+    start < afterEnd &&
+    before[start] === after[start]
+  ) {
+    matches.push({ before: start, after: start });
+    start++;
+  }
+  while (
+    beforeEnd > start &&
+    afterEnd > start &&
+    before[beforeEnd - 1] === after[afterEnd - 1]
+  ) {
+    beforeEnd--;
+    afterEnd--;
+  }
+
+  const rows = beforeEnd - start;
+  const columns = afterEnd - start;
+  const stride = columns + 1;
+  const cells = (rows + 1) * stride;
+  if (rows && columns && cells <= budget.remaining) {
+    budget.remaining -= cells;
+    const ids = new Map<string, number>();
+    function id(text: string) {
+      const existing = ids.get(text);
+      if (existing !== undefined) return existing;
+      const next = ids.size;
+      ids.set(text, next);
+      return next;
+    }
+
+    const left = before.slice(start, beforeEnd).map(id);
+    const right = after.slice(start, afterEnd).map(id);
+    const lengths = new Uint32Array(cells);
+    for (let row = rows - 1; row >= 0; row--) {
+      for (let column = columns - 1; column >= 0; column--) {
+        const offset = row * stride + column;
+        lengths[offset] =
+          left[row] === right[column]
+            ? (lengths[offset + stride + 1] ?? 0) + 1
+            : Math.max(lengths[offset + stride] ?? 0, lengths[offset + 1] ?? 0);
+      }
+    }
+
+    let row = 0;
+    let column = 0;
+    while (row < rows && column < columns) {
+      const offset = row * stride + column;
+      if (left[row] === right[column]) {
+        matches.push({ before: start + row++, after: start + column++ });
+      } else if (
+        (lengths[offset + stride] ?? 0) >= (lengths[offset + 1] ?? 0)
+      ) {
+        row++;
+      } else {
+        column++;
+      }
+    }
+  } else if (rows && columns) {
+    // Large rewrites use ordered anchors so exact alignment cannot monopolize rendering.
+    const positions = new Map<string, { indices: number[]; cursor: number }>();
+    for (let index = start; index < afterEnd; index++) {
+      const text = after[index];
+      if (text === undefined) continue;
+      const occurrence = positions.get(text);
+      if (occurrence) occurrence.indices.push(index);
+      else positions.set(text, { indices: [index], cursor: 0 });
+    }
+
+    let nextAfter = start;
+    for (
+      let beforeIndex = start;
+      beforeIndex < beforeEnd && nextAfter < afterEnd;
+      beforeIndex++
+    ) {
+      const text = before[beforeIndex];
+      const occurrence = text === undefined ? undefined : positions.get(text);
+      if (!occurrence) continue;
+      let afterIndex = occurrence.indices[occurrence.cursor];
+      while (afterIndex !== undefined && afterIndex < nextAfter) {
+        afterIndex = occurrence.indices[++occurrence.cursor];
+      }
+      if (afterIndex !== undefined) {
+        matches.push({ before: beforeIndex, after: afterIndex });
+        nextAfter = afterIndex + 1;
+        occurrence.cursor++;
+      }
+    }
+  }
+
+  for (let index = 0; beforeEnd + index < before.length; index++) {
+    matches.push({ before: beforeEnd + index, after: afterEnd + index });
+  }
+  return matches;
+}
+
+const heading = /^(#{1,3})\s+/u;
+const listItem = /^\s*([-*]|\d+[.)])\s+/u;
+const quote = /^>\s?/u;
+const fence = /^```/u;
+const table = /^\s*\|/u;
+
+type BlockKind = "heading" | "item" | "quote" | "code" | "table" | "paragraph";
+
+type Block = {
+  kind: BlockKind;
+  source: string;
+  text: string;
+  lines: number;
+};
+
+function blockKind(line: string): BlockKind {
+  if (heading.test(line)) return "heading";
+  if (listItem.test(line)) return "item";
+  if (quote.test(line)) return "quote";
+  if (fence.test(line)) return "code";
+  if (table.test(line)) return "table";
+  return "paragraph";
+}
+
+function blocks(markdown: string): Block[] {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const result: Block[] = [];
+  let cursor = 0;
+  for (
+    let current = lines[cursor];
+    current !== undefined;
+    current = lines[cursor]
+  ) {
+    const start = cursor++;
+    if (!current.trim()) continue;
+    const kind = blockKind(current);
+
+    if (kind === "code") {
+      while (cursor < lines.length && !fence.test(lines[cursor] ?? ""))
+        cursor++;
+      const text = lines.slice(start + 1, cursor).join("\n");
+      if (cursor < lines.length) cursor++;
+      result.push({
+        kind,
+        source: lines.slice(start, cursor).join("\n"),
+        text,
+        lines: cursor - start,
+      });
+      continue;
+    }
+
+    if (kind === "quote" || kind === "table" || kind === "paragraph") {
+      let next = lines[cursor];
+      while (next?.trim() && blockKind(next) === kind) {
+        cursor++;
+        next = lines[cursor];
+      }
+    }
+
+    const source = lines
+      .slice(start, cursor)
+      .join(kind === "paragraph" ? " " : "\n");
+    const text =
+      kind === "heading"
+        ? source.replace(heading, "")
+        : kind === "item"
+          ? source.replace(listItem, "")
+          : kind === "quote"
+            ? source.replace(/^>\s?/gmu, "").replaceAll("\n", " ")
+            : source;
+    result.push({
+      kind,
+      source,
+      text,
+      lines: kind === "paragraph" ? 1 : cursor - start,
+    });
+  }
+  return result;
+}
+
+export function blockMarkdown(blocks: readonly Block[]) {
+  return blocks
+    .map((block, index) => {
+      const separator =
+        index && block.kind === "item" && blocks[index - 1]?.kind === "item"
+          ? "\n"
+          : "\n\n";
+      return index ? separator + block.source : block.source;
+    })
+    .join("");
+}
+
+type Span = { same: string } | { removed: string; added: string };
+
+// Keep formatted inline spans together so each run can render its Markdown safely.
+const word =
+  /!?\[[^\[\]]*\]\([^()[\]\s]*\)|\*\*[^*]+\*\*|\*[^*\n]+\*|`[^`]+`|[$#@]?[\p{L}\p{N}]+(?:['’.,:/-][\p{L}\p{N}]+)*%?|\s+|\S/gu;
+
+function wordDiff(
+  before: string,
+  after: string,
+  budget: AlignmentBudget,
+): Span[] {
+  const left = before.match(word) ?? [];
+  const right = after.match(word) ?? [];
+  const matches = matchingItems(left, right, budget);
+  matches.push({ before: left.length, after: right.length });
+  const spans: Span[] = [];
+  let i = 0;
+  let j = 0;
+
+  for (const [index, match] of matches.entries()) {
+    const removed = left.slice(i, match.before).join("");
+    const added = right.slice(j, match.after).join("");
+    if (removed || added) spans.push({ removed, added });
+    const same = left[match.before];
+    const next = matches[index + 1];
+    const preceding = spans.at(-1);
+
+    if (same !== undefined) {
+      if (
+        preceding &&
+        "removed" in preceding &&
+        /^\s+$/u.test(same) &&
+        next &&
+        (next.before > match.before + 1 || next.after > match.after + 1)
+      ) {
+        // A shared space between edits belongs to both redline runs.
+        preceding.removed += same;
+        preceding.added += same;
+      } else {
+        spans.push({ same });
+      }
+    }
+    i = match.before + 1;
+    j = match.after + 1;
+  }
+
+  const merged: Span[] = [];
+  for (const span of spans) {
+    const previous = merged.at(-1);
+    if (previous && "same" in previous && "same" in span) {
+      previous.same += span.same;
+    } else if (previous && "removed" in previous && "removed" in span) {
+      previous.removed += span.removed;
+      previous.added += span.added;
+    } else {
+      merged.push(span);
+    }
+  }
+  return merged;
+}
+
+export type DiffRow =
+  | { kind: "unchanged"; blocks: Block[] }
+  | { kind: "changed"; before: Block; after: Block; spans: Span[] }
+  | { kind: "added" | "removed"; block: Block };
+
+export function diffMarkdown(previous: string, next: string) {
+  const budget = { remaining: maxAlignmentCells };
+  const before = blocks(previous);
+  const after = blocks(next);
+  const matches = matchingItems(
+    before.map(({ source }) => source),
+    after.map(({ source }) => source),
+    budget,
+  );
+  matches.push({ before: before.length, after: after.length });
+  const rows: DiffRow[] = [];
+  let i = 0;
+  let j = 0;
+
+  for (const match of matches) {
+    while (i < match.before || j < match.after) {
+      const left = i < match.before ? before[i] : undefined;
+      const right = j < match.after ? after[j] : undefined;
+      if (
+        left &&
+        right &&
+        left.kind === right.kind &&
+        left.text !== right.text
+      ) {
+        rows.push({
+          kind: "changed",
+          before: left,
+          after: right,
+          spans: wordDiff(left.text, right.text, budget),
+        });
+        i++;
+        j++;
+      } else if (left && (!right || match.before - i >= match.after - j)) {
+        rows.push({ kind: "removed", block: left });
+        i++;
+      } else if (right) {
+        rows.push({ kind: "added", block: right });
+        j++;
+      }
+    }
+
+    const same = before[match.before];
+    if (same) {
+      const previous = rows.at(-1);
+      if (previous?.kind === "unchanged") previous.blocks.push(same);
+      else rows.push({ kind: "unchanged", blocks: [same] });
+    }
+    i = match.before + 1;
+    j = match.after + 1;
+  }
+  return rows;
+}

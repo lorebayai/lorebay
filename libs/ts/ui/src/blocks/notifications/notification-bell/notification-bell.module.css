@@ -1,0 +1,95 @@
+.triggerWrap {
+  --target-inset: calc(
+    (var(--icon-button-size) - var(--space-target-touch)) / 2
+  );
+  --badge-inset: calc(-1 * var(--space-2xs));
+  --badge-inline-size: calc(2ch + 2 * var(--space-3xs));
+  --badge-block-size: max(var(--badge-height), 1lh);
+  --badge-top: calc(var(--space-sm) - var(--badge-block-size));
+  display: inline-flex;
+  position: relative;
+  flex: none;
+  font: var(--badge-typography);
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.triggerWrap:has(> .badge[data-capped]) {
+  --badge-inset: var(--target-inset);
+  --badge-inline-size: calc(3ch + 2 * var(--space-3xs));
+}
+
+.triggerWrap .trigger[data-size="md"] {
+  justify-content: center;
+  min-width: var(--icon-button-size);
+  width: var(--icon-button-size);
+  height: var(--icon-button-size);
+  min-height: var(--icon-button-size);
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  /* The composed Button can override IconButton's inset in a later chunk. */
+  .triggerWrap .trigger[data-size="md"]::before {
+    inset: var(--target-inset);
+    width: auto;
+    height: auto;
+    transform: none;
+  }
+}
+
+.trigger > svg {
+  color: var(--color-on-surface-muted);
+}
+
+/* Keep the visible badge tappable without including it in the button's name. */
+.trigger:has(+ .badge)::after {
+  position: absolute;
+  inset-block-start: var(--badge-top);
+  inset-inline-end: var(--badge-inset);
+  width: min(var(--space-target-touch), var(--badge-inline-size));
+  height: var(--badge-block-size);
+  font: var(--badge-typography);
+  line-height: 1;
+  content: "";
+}
+
+.triggerWrap .badge {
+  position: absolute;
+  inset-block-start: var(--badge-top);
+  inset-inline-end: var(--badge-inset);
+  justify-content: center;
+  max-width: var(--space-target-touch);
+  padding: 0 var(--space-3xs);
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.content[data-presentation] {
+  gap: 0;
+  overflow: hidden;
+}
+
+.content[data-presentation="popover"] {
+  width: var(--inbox-panel-width);
+  border-radius: var(--radius-lg);
+  padding: 0;
+}
+
+.content[data-presentation="sheet"] {
+  height: calc(100dvh - var(--space-xl));
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--sheet-rounded) var(--sheet-rounded) 0 0;
+  padding-top: var(--sheet-padding);
+  padding-right: env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  background: var(--sheet-background-color);
+}
+
+.content[data-presentation="sheet"]::before {
+  width: var(--sheet-handle-width);
+  height: var(--sheet-handle-height);
+  margin-bottom: var(--space-md);
+}

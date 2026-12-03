@@ -1,0 +1,458 @@
+"use client";
+
+import { GripVertical, LayoutGrid, Plus, RotateCcw } from "lucide-react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { Button } from "../../primitives/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../../primitives/dialog";
+import { IconButton } from "../../primitives/icon-button";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { WidgetGridControls } from "./widget-grid-controls";
+import { useColumnWidgetReorder } from "./column-reorder";
+import { widgetGridLabels } from "./labels";
+import type { WidgetGridItem } from "./layout";
+import css from "./widget-page.module.css";
+
+export type PageWidget = {
+  id: string;
+  kind: string;
+  size: WidgetGridItem["size"];
+};
+type LayoutChooser = {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  content: ReactNode;
+};
+export type WidgetPageEdit = {
+  afterToolbar?: ReactNode;
+  items: readonly PageWidget[];
+  onItemsChange: (items: PageWidget[]) => void;
+  onCancel: () => void;
+  onSave: () => void;
+  onReset?: () => void;
+  gallery?: LayoutChooser;
+  templates?: LayoutChooser;
+  conflict?: {
+    title: string;
+    onDismiss: () => void;
+    onUseLatest: () => void;
+    onSaveMine: () => void;
+  };
+};
+export type WidgetPageProps = {
+  header: (editAction: ReactNode) => ReactNode;
+  before?: ReactNode;
+  items: readonly PageWidget[];
+  name: (kind: string) => string;
+  renderWidget: (item: PageWidget, editing: boolean) => ReactNode;
+  onEdit?: () => void;
+  edit?: WidgetPageEdit;
+  phone?: boolean;
+  variant: "configurable" | "reorder-only";
+};
+
+function Columns({
+  items,
+  name,
+  renderWidget,
+  edit,
+  phone,
+  variant,
+  saveRef,
+}: Pick<
+  WidgetPageProps,
+  "items" | "name" | "renderWidget" | "edit" | "phone" | "variant"
+> & { saveRef: RefObject<HTMLButtonElement | null> }) {
+  const instructions = useId();
+  const [announcement, say] = useState("");
+  const {
+    root,
+    line,
+    lift,
+    startPointer,
+    movePointer,
+    endPointer,
+    keyboard,
+    cancelKeyboard,
+    recoverFocus,
+  } = useColumnWidgetReorder({
+    items,
+    title: name,
+    update: (items) => edit?.onItemsChange(items),
+    say,
+    saveRef,
+  });
+  const labels = widgetGridLabels("overview");
+  const arranged =
+    variant === "configurable" && items.every(({ size }) => size === "M");
+  const canStack = !edit && !phone && arranged;
+  useLayoutEffect(() => {
+    const grid = root.current;
+    if (!canStack || !grid || items.length < 3) return;
+    const tiles = Array.from(
+      grid.querySelectorAll<HTMLElement>(":scope > [data-column-item]"),
+    );
+    const measure = () => {
+      const style = getComputedStyle(grid);
+      const stacked = style.gridTemplateColumns.split(" ").length === 2;
+      if (stacked) {
+        const gap = Number.parseFloat(style.rowGap);
+        const offsets: [number, number] = [0, 0];
+        const positions = tiles.map((tile, index) => {
+          const column = index % 2 === 0 ? 0 : 1;
+          const start = offsets[column];
+          offsets[column] += tile.getBoundingClientRect().height + gap;
+          return { tile, offset: `${String(start)}px` };
+        });
+        for (const { tile, offset } of positions) {
+          if (tile.style.getPropertyValue("--widget-stack-offset") !== offset)
+            tile.style.setProperty("--widget-stack-offset", offset);
+        }
+      }
+      grid.toggleAttribute("data-stacked", stacked);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(grid);
+    for (const tile of tiles) observer.observe(tile, { box: "border-box" });
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+      grid.removeAttribute("data-stacked");
+      for (const tile of tiles)
+        tile.style.removeProperty("--widget-stack-offset");
+    };
+  }, [canStack, items, root]);
+  return (
+    <div
+      className={css.grid}
+      data-layout={phone ? "phone" : arranged ? "columns" : "rows"}
+      ref={root}
+      onPointerMove={movePointer}
+      onPointerUp={(event) => {
+        endPointer(event, true);
+      }}
+      onPointerCancel={(event) => {
+        endPointer(event, false);
+      }}
+      onLostPointerCapture={(event) => {
+        endPointer(event, false);
+      }}
+    >
+      {items.map((item) => {
+        const active = lift?.id === item.id;
+        return (
+          <div
+            className={css.widget}
+            key={item.id}
+            data-size={item.size}
+            data-column-item={item.id}
+            data-lifted={active || undefined}
+          >
+            <div data-column-surface="" className={css.cell}>
+              {edit && (
+                <div className={css.controls}>
+                  <IconButton
+                    icon={GripVertical}
+                    label={labels.move(name(item.kind))}
+                    data-column-grip=""
+                    className={css.grip}
+                    aria-describedby={instructions}
+                    aria-pressed={active}
+                    onPointerDown={(event) => {
+                      startPointer(event, item);
+                    }}
+                    onKeyDown={(event) => {
+                      keyboard(event, item);
+                    }}
+                    onBlur={() => {
+                      cancelKeyboard(item.id);
+                    }}
+                  />
+                  {variant === "configurable" && (
+                    <WidgetGridControls
+                      variant="columns"
+                      item={{ key: item.id, id: item.kind, size: item.size }}
+                      title={name(item.kind)}
+                      labels={labels}
+                      allowedSizes={["S", "M", "L"]}
+                      spaces={[]}
+                      disabled={active}
+                      onResize={(size) => {
+                        edit.onItemsChange(
+                          edit.items.map((other) =>
+                            other.id === item.id ? { ...other, size } : other,
+                          ),
+                        );
+                      }}
+                      onScope={() => {}}
+                      onRemove={() => {
+                        const index = edit.items.indexOf(item);
+                        recoverFocus(
+                          (edit.items[index + 1] ?? edit.items[index - 1])
+                            ?.id ?? "",
+                        );
+                        edit.onItemsChange(
+                          edit.items.filter((other) => other.id !== item.id),
+                        );
+                      }}
+                    />
+                  )}
+                </div>
+              )}
+              <div inert={!!edit}>{renderWidget(item, !!edit)}</div>
+            </div>
+          </div>
+        );
+      })}
+      <span
+        ref={line}
+        className={css.dropLine}
+        hidden={!lift}
+        aria-hidden="true"
+      />
+      <VisuallyHidden id={instructions}>
+        Press Space or Enter to lift, then use arrows to move. Press Space or
+        Enter to drop, or Escape to cancel.
+      </VisuallyHidden>
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+    </div>
+  );
+}
+
+export function WidgetPage({
+  header,
+  before,
+  items,
+  name,
+  renderWidget,
+  onEdit,
+  edit,
+  phone,
+  variant,
+}: WidgetPageProps) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const addTrigger = useRef<HTMLButtonElement>(null);
+  const templateTrigger = useRef<HTMLButtonElement>(null);
+  const saveTrigger = useRef<HTMLButtonElement>(null);
+  const editing = phone ? undefined : edit;
+  const current = editing?.items ?? items;
+  const gallery = editing?.gallery;
+  const templates = editing?.templates;
+  const conflict = editing?.conflict;
+  const chooser = gallery?.open
+    ? {
+        ...gallery,
+        title: "Add a widget",
+        close: "Close the gallery",
+      }
+    : templates?.open
+      ? {
+          ...templates,
+          title: "Templates",
+          close: "Close templates",
+        }
+      : undefined;
+  const saving = useRef(false);
+  const isEditing = editing !== undefined;
+  useEffect(() => {
+    if (saving.current && !isEditing) {
+      saving.current = false;
+      returnFocus();
+    }
+  }, [isEditing]);
+  function returnFocus() {
+    requestAnimationFrame(() =>
+      trigger.current?.focus({ preventScroll: true }),
+    );
+  }
+  return (
+    <div
+      className={css.page}
+      data-variant={variant}
+      data-phone={phone || undefined}
+    >
+      {header(
+        !phone && onEdit && !editing && (
+          <Button
+            variant="ghost"
+            leadingIcon={LayoutGrid}
+            size="page-action"
+            ref={trigger}
+            onClick={onEdit}
+          >
+            Edit layout
+          </Button>
+        ),
+      )}
+      {before}
+      {editing && (
+        <div className={css.toolbar}>
+          <h2>Edit layout</h2>
+          <div className={css.actions}>
+            {templates && (
+              <Button
+                variant="ghost"
+                size="page-action"
+                leadingIcon={LayoutGrid}
+                aria-haspopup="dialog"
+                ref={templateTrigger}
+                onClick={() => {
+                  templates.onOpenChange(true);
+                }}
+              >
+                Templates
+              </Button>
+            )}
+            {editing.onReset && (
+              <Button
+                variant="ghost"
+                size="page-action"
+                leadingIcon={RotateCcw}
+                onClick={editing.onReset}
+              >
+                Reset to template
+              </Button>
+            )}
+            {gallery && (
+              <Button
+                variant="ghost"
+                size="page-action"
+                leadingIcon={Plus}
+                aria-haspopup="dialog"
+                ref={addTrigger}
+                onClick={() => {
+                  gallery.onOpenChange(true);
+                }}
+              >
+                Add widget
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              size="page-action"
+              onClick={() => {
+                editing.onCancel();
+                returnFocus();
+              }}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="page-action"
+              ref={saveTrigger}
+              onClick={() => {
+                saving.current = true;
+                editing.onSave();
+              }}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
+      )}
+      {editing?.afterToolbar}
+      <div className={css.work} data-editing={editing ? "" : undefined}>
+        <Columns
+          items={current}
+          name={name}
+          renderWidget={renderWidget}
+          edit={editing}
+          phone={phone}
+          variant={variant}
+          saveRef={saveTrigger}
+        />
+        {editing && (
+          <aside className={css.phoneOrder} aria-label="Phone order">
+            <h3>On a phone</h3>
+            <ol>
+              {current.map((item) => (
+                <li key={item.id}>{name(item.kind)}</li>
+              ))}
+            </ol>
+          </aside>
+        )}
+      </div>
+      {chooser && (
+        <Dialog open onOpenChange={chooser.onOpenChange}>
+          <DialogBackdrop />
+          <DialogContent
+            className={css.chooser}
+            initialFocus="content"
+            finalFocus={() =>
+              gallery?.open ? addTrigger.current : templateTrigger.current
+            }
+          >
+            <DialogHeader>
+              <DialogTitle>{chooser.title}</DialogTitle>
+              <DialogClose aria-label={chooser.close} />
+            </DialogHeader>
+            {chooser.content}
+          </DialogContent>
+        </Dialog>
+      )}
+      {conflict && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) conflict.onDismiss();
+          }}
+        >
+          <DialogBackdrop />
+          <DialogContent
+            className={css.conflict}
+            initialFocus="content"
+            finalFocus={() => saveTrigger.current ?? trigger.current}
+          >
+            <DialogHeader>
+              <DialogTitle>{conflict.title}</DialogTitle>
+              <DialogClose />
+              <DialogDescription>
+                Choose which layout everyone will see.
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button
+                size="page-action"
+                onClick={() => {
+                  conflict.onUseLatest();
+                  returnFocus();
+                }}
+              >
+                See theirs
+              </Button>
+              <Button
+                size="page-action"
+                variant="primary"
+                onClick={() => {
+                  conflict.onSaveMine();
+                  returnFocus();
+                }}
+              >
+                Save mine
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </div>
+  );
+}

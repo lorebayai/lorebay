@@ -1,0 +1,333 @@
+.gridContent,
+.listContent {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-rows: auto repeat(
+      var(--period-rows),
+      minmax(var(--space-control-md), auto)
+    );
+  grid-template-columns:
+    minmax(min(100%, var(--period-grid-label-width)), 1fr)
+    repeat(
+      var(--period-columns),
+      minmax(var(--period-grid-week-min-width), var(--space-row-table))
+    );
+  column-gap: var(--space-3xs);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.grid[data-empty] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.grid[data-no-checks] {
+  grid-template-rows: auto;
+}
+
+.date {
+  grid-row: 1;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+  padding-block: 6px var(--space-2xs);
+  color: var(--color-on-surface-muted);
+}
+
+.date small {
+  min-block-size: var(--period-grid-month-height);
+  max-inline-size: 100%;
+  font: var(--type-body-xs);
+  font-size: var(--period-grid-month-height);
+  line-height: 1;
+  overflow-wrap: anywhere;
+}
+
+.date b {
+  font: var(--type-mono-md);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.date[data-current] b {
+  color: var(--color-on-surface);
+}
+
+.current {
+  grid-row: 1 / -1;
+  align-self: stretch;
+  border-radius: var(--period-grid-current-rounded);
+  box-shadow: inset 0 0 0 var(--period-grid-current-width) var(--color-primary);
+  pointer-events: none;
+}
+
+.label {
+  display: -webkit-box;
+  grid-column: 1;
+  padding-inline-end: 10px;
+  overflow: hidden;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.cell,
+.anchor {
+  display: grid;
+  place-items: center;
+}
+
+.cell {
+  block-size: var(--space-control-md);
+}
+
+.anchor {
+  inline-size: var(--period-grid-focus-size);
+  block-size: var(--period-grid-focus-size);
+  border-radius: var(--radius-full);
+}
+
+.indicator {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--period-grid-indicator-size);
+  block-size: var(--period-grid-indicator-size);
+  color: var(--color-on-surface-muted);
+}
+
+.indicator[data-size="lg"] {
+  --period-grid-indicator-size: var(--period-grid-indicator-lg-size);
+}
+
+.indicator[data-size="sm"] {
+  --period-grid-indicator-size: var(--period-grid-indicator-sm-size);
+}
+
+.indicator > svg[data-size] {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.indicator[data-state="passed"] {
+  color: var(--color-primary);
+}
+
+.indicator[data-state="failed"] {
+  color: var(--color-danger);
+}
+
+.dot {
+  inline-size: 76%;
+  block-size: 76%;
+  border-radius: var(--radius-full);
+  box-shadow: inset 0 0 0 var(--check-pips-hatch-width)
+    var(--color-outline-strong);
+}
+
+.indicator[data-state="says"] .dot {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-primary) 0 var(--check-pips-hatch-width),
+    var(--color-primary-subtle) var(--check-pips-hatch-width)
+      var(--check-pips-hatch-size)
+  );
+  box-shadow: inset 0 0 0 var(--check-pips-hatch-width) var(--color-primary);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) 14px;
+  margin: 6px 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.listContent {
+  container: period-grid-list / inline-size;
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-areas:
+    "name chip"
+    "line line";
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px var(--space-sm);
+  padding-block: 10px;
+}
+
+.list > .row + .row,
+.earlier,
+.earlier .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.rowName {
+  grid-area: name;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.rowName b {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+}
+
+.rowName small {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.chip {
+  display: inline-flex;
+  grid-area: chip;
+  justify-self: end;
+}
+
+.rowLine {
+  display: flex;
+  grid-area: line;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+}
+
+.pips {
+  display: inline-flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  gap: 3px;
+  min-inline-size: 0;
+  max-inline-size: 50%;
+}
+
+.pips > span {
+  display: inline-flex;
+}
+
+.count {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.row:is([data-state="failed"], [data-state="missing"]) .count {
+  color: var(--color-on-surface);
+}
+
+/* Large text leaves no room beside the name, so the chip goes below it. */
+@container period-grid-list (width < 12rem) {
+  .row {
+    grid-template-areas:
+      "name"
+      "chip"
+      "line";
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .chip {
+    justify-self: start;
+  }
+}
+
+@container period-grid-list (width >= 460px) {
+  .row {
+    grid-template-areas: "name line chip";
+    grid-template-columns: minmax(120px, 0.8fr) minmax(0, 1.4fr) auto;
+  }
+}
+
+.earlier > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--space-row-table);
+  border-radius: var(--radius-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.earlier > summary::-webkit-details-marker {
+  display: none;
+}
+
+.earlier > summary:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.chevron[data-size] {
+  inline-size: var(--period-grid-indicator-sm-size);
+  block-size: var(--period-grid-indicator-sm-size);
+  transition: rotate var(--duration-figure-tip) var(--easing-out);
+}
+
+.earlier[open] .chevron {
+  rotate: 180deg;
+}
+
+.earlier[open] .show,
+.earlier:not([open]) .hide {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .earlier > summary:hover {
+    color: var(--color-on-surface);
+  }
+}
+
+@media (pointer: coarse) {
+  .earlier > summary {
+    position: relative;
+  }
+
+  .earlier > summary::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline: 0;
+    block-size: var(--space-target-touch);
+    translate: 0 -50%;
+    content: "";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chevron[data-size] {
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) .chevron[data-size] {
+  transition: none;
+}

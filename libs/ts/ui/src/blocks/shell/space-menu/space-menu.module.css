@@ -1,0 +1,78 @@
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  padding-inline: var(--space-2xs);
+}
+
+.counts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.sheet {
+  display: grid;
+  gap: var(--space-border);
+}
+
+.title {
+  padding: var(--space-2xs) var(--menu-item-padding) var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.sheet .counts {
+  align-items: center;
+  font: var(--type-body-md);
+}
+
+.sheet .row {
+  padding-inline: var(--menu-item-padding) 0;
+}
+
+/* Outranks the menu's gutter for icon-less items, so the count lines up with the title. */
+.sheet .row .people[role="menuitem"]:not(:has(> svg)) {
+  min-inline-size: 0;
+  padding-inline: 0;
+  color: var(--color-primary);
+  font: inherit;
+}
+
+.sheet .copy[role="menuitem"] {
+  justify-content: center;
+  inline-size: var(--space-target-touch);
+  padding-inline: 0;
+}
+
+.sheet .copy[role="menuitem"] > svg {
+  color: var(--color-on-surface-muted);
+}
+
+.computer {
+  display: flex;
+  align-items: start;
+  gap: 10px;
+  margin: 0;
+  padding: var(--space-xs) var(--menu-item-padding);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.computerIcon {
+  flex: none;
+  margin-block-start: 2px;
+}

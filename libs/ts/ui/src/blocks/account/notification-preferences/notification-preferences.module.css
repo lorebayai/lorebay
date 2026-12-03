@@ -1,0 +1,20 @@
+.preferences {
+  --field-row-gap: var(--space-xs);
+  --field-label-typography: var(--type-label-md);
+  --field-description-typography: var(--type-body-sm);
+
+  display: grid;
+  position: relative;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+@media (pointer: coarse) {
+  .category {
+    align-content: start;
+    min-block-size: var(--space-target-touch);
+  }
+}

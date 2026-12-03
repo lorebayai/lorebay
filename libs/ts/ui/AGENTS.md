@@ -41,7 +41,7 @@ Follow these playbook fragments:
   `<component>-<variant-or-state>`; use the format's supported properties and
   token references wherever a token exists. CSS reads `--<entry>-<property>`.
 - Add a component only with a screen that uses it.
-- Product stories take their people, agents, spaces and records from
+- Stories under `src/product/` take their people, agents, spaces and records from
   `src/product/story-data/`, never from data of their own. A primitive's or
   pattern's story that shows product parts lives in
   `src/product/compositions/`.

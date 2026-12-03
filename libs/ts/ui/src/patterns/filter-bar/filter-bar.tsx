@@ -1,0 +1,521 @@
+"use client";
+
+import { MenuCheckboxItem } from "@ui-sdk/react/menu";
+import { ChevronDown, ListFilter, Search, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "../../icon";
+import { Button } from "../../primitives/button";
+import { Checkbox, CheckboxIndicator } from "../../primitives/checkbox";
+import { IconButton } from "../../primitives/icon-button";
+import { Input } from "../../primitives/input";
+import { Kbd } from "../../primitives/kbd";
+import {
+  Menu,
+  MenuContent,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItemIndicator,
+  MenuTrigger,
+} from "../../primitives/menu";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { cx } from "../../styles/cx";
+import { InlineOverflow } from "../../styles/inline-overflow";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+  PhoneSheetTrigger,
+} from "../phone-sheet";
+import styles from "./filter-bar.module.css";
+
+export type FilterSelections = Readonly<Record<string, readonly string[]>>;
+
+export type FilterOption = {
+  value: string;
+  label?: string;
+  /** Number available before applying the current selection. */
+  count: number;
+};
+
+export type FilterField = {
+  id: string;
+  label: string;
+  triggerLabel?: string;
+  options: readonly FilterOption[];
+};
+
+export type FilterSearch = {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+};
+
+export interface FilterBarLabels {
+  /** The bar's accessible name, and the staged trigger and sheet title. */
+  filters: string;
+  /** A result count with its noun, such as "12 tasks". */
+  results: (count: number) => string;
+  /** Announced after a change, given the `results` text. */
+  shown: (results: string) => string;
+  /** Announced after a change when the bar has no result count. */
+  changed: string;
+  cleared: string;
+  clearAll: string;
+  /** Names a field's remove button, given the field label. */
+  removeField: (field: string) => string;
+  /** Names a staged chip's remove button, given its caption. */
+  removeSelection: (caption: string) => string;
+  /** Heads the staged sheet's applied selections. */
+  selected: string;
+  /** The staged apply button, given the `results` text. */
+  show: (results: string) => string;
+  /** The disabled staged apply button when nothing matches. */
+  noMatches: string;
+}
+
+const defaultLabels: FilterBarLabels = {
+  filters: "Filters",
+  results: (count) =>
+    `${count.toLocaleString()} ${count === 1 ? "result" : "results"}`,
+  shown: (results) => `${results} shown`,
+  changed: "Filters changed",
+  cleared: "Filters cleared",
+  clearAll: "Clear all",
+  removeField: (field) => `Remove ${field} filter`,
+  removeSelection: (caption) => `Remove ${caption}`,
+  selected: "Selected",
+  show: (results) => `Show ${results}`,
+  noMatches: "No results match",
+};
+
+type SharedProps = {
+  className?: string;
+  fields: readonly FilterField[];
+  value: FilterSelections;
+  onValueChange: (value: FilterSelections) => void;
+  labels?: Partial<FilterBarLabels>;
+};
+
+type InlineProps = SharedProps & {
+  variant?: "inline";
+  search?: FilterSearch;
+  getResultCount?: (value: FilterSelections) => number;
+};
+
+type StagedProps = SharedProps & {
+  variant: "staged";
+  /** Applied fields shown as removable chips without an option section. */
+  selectionOnlyFields?: readonly FilterField[];
+  /** Visible trigger label. An empty label uses the filter name on an icon button. */
+  triggerLabel?: string;
+  defaultOpen?: boolean;
+  /** Count results for the current draft, including any search applied by the caller. */
+  getResultCount: (value: FilterSelections) => number;
+};
+
+export type FilterBarProps = InlineProps | StagedProps;
+
+function selectionCount(value: FilterSelections) {
+  return Object.values(value).reduce((sum, values) => sum + values.length, 0);
+}
+
+function select(
+  value: FilterSelections,
+  field: string,
+  option: string,
+  checked: boolean,
+): FilterSelections {
+  const selected = value[field] ?? [];
+  return {
+    ...value,
+    [field]: checked
+      ? [...selected, option]
+      : selected.filter((entry) => entry !== option),
+  };
+}
+
+function optionLabel(field: FilterField, value: string) {
+  return field.options.find((option) => option.value === value)?.label ?? value;
+}
+
+function InlineField({
+  field,
+  value,
+  onChange,
+  onClear,
+  removeLabel,
+}: {
+  field: FilterField;
+  value: readonly string[];
+  onChange: (option: string, checked: boolean) => void;
+  onClear: () => void;
+  removeLabel: string;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const active = value.length > 0;
+  const first = value[0];
+  const caption =
+    first === undefined
+      ? (field.triggerLabel ?? field.label)
+      : `${field.label}: ${optionLabel(field, first)}${value.length > 1 ? ` +${String(value.length - 1)}` : ""}`;
+  return (
+    <div className={styles.field} data-active={active ? "" : undefined}>
+      <Menu presentation="popover">
+        <MenuTrigger
+          render={
+            <Button
+              ref={trigger}
+              size="sm"
+              trailingIcon={active ? undefined : ChevronDown}
+              className={styles.trigger}
+            />
+          }
+        >
+          <InlineOverflow
+            as="span"
+            className={styles.caption}
+            scrollFromControl
+          >
+            {caption}
+          </InlineOverflow>
+        </MenuTrigger>
+        <MenuContent aria-label={field.label} className={styles.menu}>
+          <MenuGroup>
+            {field.triggerLabel && (
+              <MenuGroupLabel>{field.label}</MenuGroupLabel>
+            )}
+            {field.options.map(({ value: option, label = option, count }) => (
+              <MenuCheckboxItem
+                className={styles.option}
+                value={option}
+                key={option}
+                label={label}
+                checked={value.includes(option)}
+                disabled={count === 0}
+                closeOnSelect={false}
+                onCheckedChange={(checked) => {
+                  onChange(option, checked);
+                }}
+              >
+                <InlineOverflow
+                  as="span"
+                  className={styles.caption}
+                  scrollFromControl
+                >
+                  {label}
+                </InlineOverflow>
+                <span className={styles.count}>{count.toLocaleString()}</span>
+                <MenuItemIndicator keepMounted />
+              </MenuCheckboxItem>
+            ))}
+          </MenuGroup>
+        </MenuContent>
+      </Menu>
+      {active && (
+        <IconButton
+          size="sm"
+          icon={X}
+          className={styles.remove}
+          label={removeLabel}
+          onClick={() => {
+            trigger.current?.focus();
+            onClear();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function InlineFilterBar({
+  className,
+  fields,
+  value,
+  onValueChange,
+  search,
+  getResultCount,
+  labels: customLabels,
+}: InlineProps) {
+  const labels = { ...defaultLabels, ...customLabels };
+  const input = useRef<HTMLInputElement>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const hasSearch = search !== undefined;
+  const showClearAll =
+    (selectionCount(value) > 0 || Boolean(search?.value)) &&
+    getResultCount?.(value) !== 0;
+
+  useEffect(() => {
+    if (!hasSearch) return;
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.key === "/" &&
+        !event.defaultPrevented &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !(
+          event.target instanceof HTMLElement &&
+          event.target.closest(
+            "input, textarea, select, [contenteditable], [role='dialog'], [role='menu']",
+          )
+        ) &&
+        input.current?.getClientRects().length
+      ) {
+        event.preventDefault();
+        input.current.focus();
+      }
+    }
+    // Capture runs before the CommandPalette's document listener claims `/`.
+    window.addEventListener("keydown", shortcut, true);
+    return () => {
+      window.removeEventListener("keydown", shortcut, true);
+    };
+  }, [hasSearch]);
+
+  function update(next: FilterSelections) {
+    onValueChange(next);
+    setAnnouncement(
+      getResultCount
+        ? labels.shown(labels.results(getResultCount(next)))
+        : labels.changed,
+    );
+  }
+
+  return (
+    <div
+      className={cx(styles.bar, className)}
+      data-variant="inline"
+      role="group"
+      aria-label={labels.filters}
+    >
+      {search && (
+        <div className={styles.search}>
+          <Icon icon={Search} className={styles.searchIcon} />
+          <Input
+            ref={input}
+            type="search"
+            autoComplete="off"
+            placeholder={search.label}
+            aria-label={search.label}
+            aria-keyshortcuts="/"
+            value={search.value}
+            onChange={(event) => {
+              search.onChange(event.currentTarget.value);
+            }}
+          />
+          <Kbd className={styles.shortcut} aria-hidden="true" hideOnTouch>
+            /
+          </Kbd>
+        </div>
+      )}
+      {fields.map((field) => (
+        <InlineField
+          key={field.id}
+          field={field}
+          value={value[field.id] ?? []}
+          onChange={(option, checked) => {
+            update(select(value, field.id, option, checked));
+          }}
+          onClear={() => {
+            update({ ...value, [field.id]: [] });
+          }}
+          removeLabel={labels.removeField(field.label)}
+        />
+      ))}
+      {showClearAll && (
+        <button
+          className={styles.clear}
+          type="button"
+          onClick={(event) => {
+            const fallback =
+              event.currentTarget.parentElement?.querySelector("button");
+            (
+              input.current ??
+              (fallback !== event.currentTarget ? fallback : null)
+            )?.focus();
+            search?.onChange("");
+            onValueChange({});
+            setAnnouncement(labels.cleared);
+          }}
+        >
+          {labels.clearAll}
+        </button>
+      )}
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+    </div>
+  );
+}
+
+function StagedFilterBar({
+  className,
+  fields,
+  selectionOnlyFields = [],
+  value,
+  onValueChange,
+  labels: customLabels,
+  triggerLabel = customLabels?.filters ?? defaultLabels.filters,
+  defaultOpen = false,
+  getResultCount,
+}: StagedProps) {
+  const labels = { ...defaultLabels, ...customLabels };
+  const [open, setOpen] = useState(defaultOpen);
+  const [draft, setDraft] = useState(value);
+  const matches = getResultCount(draft);
+  const active = selectionCount(value);
+  const selected = [...fields, ...selectionOnlyFields].flatMap((field) =>
+    (draft[field.id] ?? []).map((option) => ({
+      field: field.id,
+      option,
+      caption: `${field.label}: ${optionLabel(field, option)}`,
+    })),
+  );
+
+  return (
+    <PhoneSheet
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setDraft(value);
+        setOpen(next);
+      }}
+    >
+      {triggerLabel ? (
+        <PhoneSheetTrigger
+          className={cx(styles.sheetTrigger, className)}
+          data-variant="staged"
+          render={<Button size="md" leadingIcon={ListFilter} />}
+        >
+          {active ? `${triggerLabel} · ${String(active)}` : triggerLabel}
+        </PhoneSheetTrigger>
+      ) : (
+        <PhoneSheetTrigger
+          className={cx(styles.sheetTrigger, className)}
+          data-variant="staged"
+          render={
+            <IconButton
+              icon={ListFilter}
+              size="md"
+              label={
+                active
+                  ? `${labels.filters} · ${String(active)}`
+                  : labels.filters
+              }
+            />
+          }
+        />
+      )}
+      <PhoneSheetContent
+        className={styles.sheet}
+        variant="question"
+        title={labels.filters}
+        initialFocus="content"
+        detail={
+          <>
+            {selected.length > 0 && (
+              <fieldset className={styles.section}>
+                <legend>{labels.selected}</legend>
+                <div className={styles.chips}>
+                  {selected.map(({ field, option, caption }) => (
+                    <span
+                      className={styles.chip}
+                      key={`${String(field.length)}:${field}${option}`}
+                    >
+                      <InlineOverflow as="span" className={styles.caption}>
+                        {caption}
+                      </InlineOverflow>
+                      <IconButton
+                        size="sm"
+                        icon={X}
+                        className={styles.remove}
+                        label={labels.removeSelection(caption)}
+                        onClick={(event) => {
+                          const chip = event.currentTarget.parentElement;
+                          const next =
+                            chip?.nextElementSibling ??
+                            chip?.previousElementSibling;
+                          const target =
+                            next?.querySelector("button") ??
+                            chip
+                              ?.closest("[role='dialog']")
+                              ?.querySelector(
+                                "[role='checkbox']:not(:disabled)",
+                              );
+                          if (target instanceof HTMLElement) target.focus();
+                          setDraft((current) =>
+                            select(current, field, option, false),
+                          );
+                        }}
+                      />
+                    </span>
+                  ))}
+                </div>
+              </fieldset>
+            )}
+            {fields.map((field) => (
+              <fieldset key={field.id} className={styles.section}>
+                <legend>{field.label}</legend>
+                {field.options.map(
+                  ({ value: option, label = option, count }) => (
+                    <label
+                      key={option}
+                      className={styles.choice}
+                      data-disabled={count === 0 ? "" : undefined}
+                      title={label}
+                    >
+                      <Checkbox
+                        className={styles.checkbox}
+                        checked={draft[field.id]?.includes(option) ?? false}
+                        disabled={count === 0}
+                        onCheckedChange={(checked) => {
+                          setDraft((current) =>
+                            select(current, field.id, option, checked === true),
+                          );
+                        }}
+                      >
+                        <CheckboxIndicator />
+                      </Checkbox>
+                      <InlineOverflow as="span" className={styles.caption}>
+                        {label}
+                      </InlineOverflow>
+                      <span className={styles.count}>
+                        {count.toLocaleString()}
+                      </span>
+                    </label>
+                  ),
+                )}
+              </fieldset>
+            ))}
+          </>
+        }
+      >
+        <PhoneSheetAction
+          variant="primary"
+          disabled={matches === 0}
+          onClick={() => {
+            onValueChange(draft);
+          }}
+        >
+          {matches === 0
+            ? labels.noMatches
+            : labels.show(labels.results(matches))}
+        </PhoneSheetAction>
+        <Button
+          size="touch"
+          variant="ghost"
+          onClick={() => {
+            setDraft({});
+          }}
+        >
+          {labels.clearAll}
+        </Button>
+      </PhoneSheetContent>
+    </PhoneSheet>
+  );
+}
+
+export function FilterBar(props: FilterBarProps) {
+  return props.variant === "staged" ? (
+    <StagedFilterBar {...props} />
+  ) : (
+    <InlineFilterBar {...props} />
+  );
+}

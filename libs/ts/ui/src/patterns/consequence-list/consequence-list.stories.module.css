@@ -1,0 +1,45 @@
+.stage {
+  box-sizing: border-box;
+  inline-size: min(calc(100vw - var(--space-xl)), 562px);
+}
+
+.stage[data-context="dialog"] {
+  inline-size: min(calc(100vw - var(--space-xl)), 446px);
+}
+
+.number {
+  font: var(--type-mono-md);
+  font-weight: 500;
+}
+
+.handoff {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--color-on-surface-muted);
+}
+
+.requests {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 6px 0 0;
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  list-style: none;
+}
+
+.requests li::before {
+  content: "· ";
+}
+
+@media (max-width: 640px) {
+  .stage {
+    inline-size: min(calc(100vw - var(--space-xl)), 306px);
+  }
+
+  .stage[data-context="dialog"] {
+    inline-size: min(calc(100vw - var(--space-xl)), 326px);
+  }
+}

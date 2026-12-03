@@ -1,0 +1,347 @@
+.firstUseExample {
+  margin: var(--space-md);
+}
+
+.firstUseExample .stateSwitch {
+  width: fit-content;
+  margin-bottom: 14px;
+}
+
+.stateSwitch[data-orientation="horizontal"] > .stateOption {
+  flex: 0 1 auto;
+}
+
+.firstUseFrame,
+.sealFrame {
+  max-width: 754px;
+}
+
+.sample,
+.loading {
+  container-type: inline-size;
+  min-width: 0;
+}
+
+.sample {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.sampleLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.previewRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "status age"
+    "text text";
+  align-items: center;
+  gap: var(--space-xs) 10px;
+  padding: 10px 0;
+}
+
+.previewRow + .previewRow {
+  border-top: var(--space-border) dashed var(--color-outline);
+}
+
+.previewText {
+  grid-area: text;
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.previewDetail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sample
+  :is(
+    .statusShape,
+    .titleShape,
+    .agentShape,
+    .personShape,
+    .detailShape,
+    .ageShape
+  ) {
+  border: 1.5px dashed var(--color-outline-strong);
+}
+
+.statusShape {
+  grid-area: status;
+  width: 84px;
+  height: var(--space-lg);
+  border-radius: var(--radius-full);
+}
+
+.titleShape {
+  height: 10px;
+  border-radius: var(--radius-full);
+}
+
+.agentShape {
+  flex: none;
+  width: var(--empty-state-sample-mark-size);
+  height: var(--empty-state-sample-mark-size);
+  border-radius: var(--radius-sm);
+}
+
+.personShape {
+  flex: none;
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+  border-radius: var(--radius-full);
+}
+
+.detailShape {
+  width: 90px;
+  max-width: 40%;
+  height: var(--space-xs);
+  border-radius: var(--radius-full);
+}
+
+.ageShape {
+  grid-area: age;
+  justify-self: end;
+  width: var(--space-row-table);
+  height: var(--space-xs);
+  border-radius: var(--radius-full);
+}
+
+.loading .previewRow {
+  min-height: var(--space-3xl);
+}
+
+.loading [aria-hidden="true"] {
+  --skeleton-background-color: color-mix(
+    in oklab,
+    var(--color-on-surface) 8%,
+    transparent
+  );
+
+  animation: show-skeleton var(--duration-loading-delay) step-end both;
+}
+
+@keyframes show-skeleton {
+  from {
+    visibility: hidden;
+  }
+}
+
+.loading .titleShape {
+  height: 14px;
+}
+
+.loading .detailShape {
+  max-width: 100%;
+  height: var(--space-sm);
+}
+
+.loading .ageShape {
+  height: 10px;
+}
+
+.loading .previewText > *,
+.loading .ageShape {
+  border-radius: var(--radius-sm);
+}
+
+@container (width >= 560px) {
+  .previewRow {
+    grid-template-columns: 132px minmax(0, 1fr) var(--space-3xl);
+    grid-template-areas: "status text age";
+    gap: var(--space-sm);
+  }
+}
+
+.sealFrame {
+  margin: var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-card);
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  height: var(--space-sidebar-collapsed);
+  padding-inline: var(--space-control-sm) var(--space-icon-md);
+  font: var(--type-label-md);
+}
+
+.filteredFrame {
+  margin: var(--space-md);
+}
+
+.filteredCard {
+  min-height: 220px;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  min-height: var(--space-control-sm);
+  padding-inline: 10px var(--space-2xs);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.filter[data-leaving] {
+  animation: remove-filter var(--empty-state-filter-exit-duration-size)
+    var(--easing-out) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter[data-leaving] {
+    animation: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .filter[data-leaving] {
+  animation: none;
+}
+
+@keyframes remove-filter {
+  to {
+    opacity: 0;
+    transform: scale(var(--empty-state-filter-exit-scale-size));
+  }
+}
+
+.filter .removeFilter {
+  width: var(--space-icon-md);
+  height: var(--space-icon-md);
+  color: var(--color-on-surface-muted);
+}
+
+.removeFilter svg {
+  width: var(--empty-state-filter-remove-icon-size);
+  height: var(--empty-state-filter-remove-icon-size);
+}
+
+.clearFilters {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.count {
+  font: var(--type-mono-sm);
+}
+
+.results {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.result {
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  min-height: var(--space-target-touch);
+  padding-block: var(--space-xs);
+}
+
+.result + .result {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.resultStatus {
+  justify-self: start;
+}
+
+.resultTitle {
+  min-width: 0;
+}
+
+.resultDetail,
+.mono {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.mono {
+  font: var(--type-mono-sm);
+}
+
+.filteredFrame,
+.widgets {
+  width: max(calc(100% - 90px), min(310px, 100% - 2 * var(--space-md)));
+  max-width: 1162px;
+}
+
+.widgets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 14px;
+  margin: var(--space-md);
+}
+
+.widgetCard {
+  justify-content: center;
+  min-height: 92px;
+}
+
+@media (width < 640px) {
+  .firstUseFrame {
+    border: 0;
+    border-radius: 0;
+    padding: var(--space-xs) var(--space-md) var(--space-md);
+    background: var(--color-surface);
+  }
+
+  .firstUseFrame .firstUseHeader {
+    padding: 0;
+    margin-bottom: 10px;
+    color: var(--color-on-surface);
+    font: var(--type-headline-md);
+    line-height: 1.2;
+  }
+
+  .firstUseFrame .firstUseCard {
+    border-radius: 0;
+    padding: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .firstUseHeader svg,
+  .crumb {
+    display: none;
+  }
+
+  .sealFrame {
+    border: 0;
+    box-shadow: none;
+  }
+
+  .result {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .resultTitle {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}

@@ -1,0 +1,96 @@
+.link {
+  display: flex;
+  position: relative;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--nav-item-height);
+  border-radius: var(--nav-item-rounded);
+  padding: var(--space-2xs) var(--nav-item-padding);
+  color: var(--nav-item-text-color);
+  font: var(--nav-item-typography);
+  text-decoration: var(--link-decoration, none);
+  overflow-wrap: anywhere;
+}
+
+.link[aria-current="page"] {
+  background: var(--nav-item-current-background-color);
+  color: var(--nav-item-current-text-color);
+}
+
+.link[aria-current="page"] .icon {
+  color: var(--color-primary);
+}
+
+.link[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+@media (hover: hover) {
+  .link:hover {
+    background: var(--nav-item-hover-background-color);
+    color: var(--nav-item-hover-text-color);
+  }
+}
+
+@media (pointer: coarse) {
+  .link {
+    min-height: var(--space-target-touch);
+  }
+}
+
+@media (640px <= width < 1024px) {
+  [data-layout="auto"] > .link {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  [data-layout="auto"] > .link .label {
+    position: absolute;
+    width: var(--visually-hidden-size);
+    height: var(--visually-hidden-size);
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.tooltip[data-layout="full"] {
+  display: none;
+}
+
+.example {
+  width: min(100%, var(--sidebar-width));
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (width < 640px) or (width >= 1024px) {
+  .tooltip[data-layout="auto"] {
+    display: none;
+  }
+}
+
+[data-layout="shell"] > .link {
+  gap: 10px;
+  min-height: 36px;
+  border-radius: var(--radius-lg);
+  padding: 0 10px;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+[data-layout="shell"] > .link .icon {
+  color: var(--color-on-surface-muted);
+}
+
+[data-layout="shell"] > .link[aria-current="page"] {
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+}
+
+@media (pointer: coarse) {
+  [data-layout="shell"] > .link {
+    min-height: var(--space-target-touch);
+  }
+}

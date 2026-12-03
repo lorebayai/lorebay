@@ -1,0 +1,28 @@
+.frame {
+  inline-size: min(calc(100% - 62px), 390px);
+  margin-inline: auto;
+  border-radius: var(--radius-xl);
+  overflow: clip;
+}
+
+.phone {
+  block-size: min(720px, 100dvh);
+}
+
+.footer {
+  display: block;
+  padding: var(--space-sm);
+  text-align: center;
+}
+
+.orgFrame {
+  display: flex;
+  max-inline-size: 320px;
+  min-block-size: 100dvh;
+  margin-inline: auto;
+  padding-inline: var(--space-sm);
+}
+
+.orgFrame[data-zoom] {
+  zoom: 2;
+}

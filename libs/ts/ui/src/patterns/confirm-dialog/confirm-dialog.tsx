@@ -1,0 +1,610 @@
+"use client";
+
+import {
+  DrawerClose,
+  DrawerDescription,
+  DrawerTitle,
+  DrawerTrigger,
+} from "@ui-sdk/react/drawer";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
+import { X } from "lucide-react";
+import {
+  AlertDialog,
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+  type AlertDialogProps,
+} from "../../primitives/alert-dialog";
+import { Button } from "../../primitives/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+  type DialogCloseProps,
+  type DialogContentProps,
+  type DialogProps,
+} from "../../primitives/dialog";
+import { PointerSheetSurface } from "../../primitives/dialog/form-sheet";
+import { Drawer } from "../../primitives/drawer";
+import { Field, FieldLabel } from "../../primitives/field";
+import { IconButton } from "../../primitives/icon-button";
+import { Input } from "../../primitives/input";
+import { Notice } from "../../primitives/notice";
+import {
+  usePhonePreference,
+  useSheetPreference,
+} from "../../primitives/popover/use-opens-as-sheet";
+import { cx } from "../../styles/cx";
+import { nativeFocusOriginProps } from "../../styles/focus-origin";
+import { InlineOverflow } from "../../styles/inline-overflow";
+import { useOverflowProps } from "../../styles/overflow";
+import styles from "./confirm-dialog.module.css";
+
+export function DialogBody({ children }: { children: ReactNode }) {
+  const overflow = useOverflowProps();
+
+  return (
+    <div className={styles.body} {...nativeFocusOriginProps} {...overflow}>
+      {children}
+    </div>
+  );
+}
+
+export interface ConfirmDialogSection {
+  id?: string;
+  heading: string;
+  content?: ReactNode;
+  contentStyle?: "plain";
+  rows?: readonly (
+    | readonly [label: string, value: ReactNode, id?: string]
+    | readonly [label: ReactElement, value: ReactNode, id: string]
+  )[];
+}
+
+interface TypedConfirmation {
+  confirmationText: string;
+  exactConfirmation?: boolean;
+  confirmationLabel: ReactNode;
+  mismatchMessage: ReactNode;
+  blockedLabel: ReactNode;
+  inputMode?: "email";
+  required?: boolean;
+  confirmationDescription?: ReactNode;
+}
+
+type ConfirmationCase =
+  | { variant?: "with-consequences" }
+  | {
+      variant: "counted-effects";
+      sections: readonly ConfirmDialogSection[];
+      confirmation?: TypedConfirmation;
+    }
+  | ({ variant: "type-to-confirm" } & TypedConfirmation)
+  | {
+      variant: "required-reason";
+      reason: ReactNode;
+      reasonFilled: boolean;
+      blockedLabel: ReactNode;
+    };
+
+type ConfirmDialogBodyProps = ConfirmationCase & {
+  title: ReactNode;
+  description?: ReactNode;
+  consequences?: ReactNode;
+  secondaryAction?: ReactNode;
+  children?: ReactNode;
+  confirmLabel: ReactNode;
+  confirmDisabled?: boolean;
+  cancelLabel: ReactNode;
+  tone?: "default" | "danger";
+  layout?: "sectioned" | "membership-departure";
+  onConfirm?: DialogCloseProps["action"];
+};
+
+export type ConfirmDialogProps = Omit<AlertDialogProps, "children"> &
+  Pick<DialogProps, "presentation"> &
+  Pick<DialogContentProps, "finalFocus"> &
+  ConfirmDialogBodyProps & {
+    className?: string;
+    trigger?: ReactElement;
+  };
+
+type OpenChange = NonNullable<DialogProps["onOpenChange"]>;
+
+export function ConfirmDialog(props: ConfirmDialogProps) {
+  const {
+    className,
+    trigger,
+    presentation,
+    finalFocus,
+    onOpenChange,
+    open,
+    defaultOpen,
+    controller,
+    dismissible,
+    onDismissAttempt,
+    onOpenChangeComplete,
+    onPayloadChange,
+    pendingAnnouncement,
+    persistentElements,
+    container,
+    debug,
+  } = props;
+  const smallTouchScreen = useSheetPreference();
+  const phone = usePhonePreference();
+  const automatic = !presentation || presentation === "auto";
+  const wantsSheet =
+    presentation === "sheet" || (automatic && smallTouchScreen === true);
+  const [localOpen, setLocalOpen] = useState(defaultOpen ?? false);
+  const visible = open ?? localOpen;
+  const [openAsSheet, setOpenAsSheet] = useState<boolean>();
+  if (
+    !controller &&
+    visible &&
+    openAsSheet === undefined &&
+    (!automatic || smallTouchScreen !== undefined)
+  ) {
+    setOpenAsSheet(wantsSheet);
+  }
+  const sheet = openAsSheet ?? wantsSheet;
+  const focusReplacement = useRef(false);
+  const bindTrigger = useCallback((button: HTMLButtonElement | null) => {
+    if (button && focusReplacement.current) {
+      focusReplacement.current = false;
+      button.focus({ preventScroll: true });
+    }
+  }, []);
+  const useOwnedTriggerFocus =
+    !!trigger && (finalFocus === undefined || finalFocus === "trigger");
+  const surface = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const dialog = surface.current;
+    if (
+      !dialog ||
+      !container ||
+      !("getBoundingClientRect" in container) ||
+      presentation !== "dialog" ||
+      open === false
+    )
+      return;
+    const target = container;
+    const viewport = target.ownerDocument.defaultView;
+    if (!viewport) return;
+
+    const position = () => {
+      const bounds = target.getBoundingClientRect();
+      const { clientWidth, clientHeight } =
+        target.ownerDocument.documentElement;
+      const visibleLeft = Math.max(0, bounds.left);
+      const visibleRight = Math.min(clientWidth, bounds.right);
+      const visibleTop = Math.max(0, bounds.top);
+      const visibleBottom = Math.min(clientHeight, bounds.bottom);
+      const availableWidth = visibleRight - visibleLeft;
+      const availableHeight = visibleBottom - visibleTop;
+      if (availableWidth <= 0 || availableHeight <= 0) return;
+      dialog.style.maxInlineSize = `min(calc(100% - 2 * var(--space-gutter-phone)), max(0px, calc(${String(availableWidth)}px - 2 * var(--space-sm))))`;
+      dialog.style.maxBlockSize = `min(calc(min(100dvh, var(--visual-viewport-height, 100dvh)) - 2 * var(--space-gutter-phone)), max(0px, calc(${String(availableHeight)}px - 2 * var(--space-sm))))`;
+      const { offsetWidth, offsetHeight } = dialog;
+      const x = Math.min(
+        clientWidth - offsetWidth / 2,
+        Math.max(offsetWidth / 2, (visibleLeft + visibleRight) / 2),
+      );
+      const y = Math.min(
+        clientHeight - offsetHeight / 2,
+        Math.max(offsetHeight / 2, (visibleTop + visibleBottom) / 2),
+      );
+      dialog.style.translate = `${String(x - clientWidth / 2)}px ${String(y - clientHeight / 2)}px`;
+    };
+
+    position();
+    const resize = new ResizeObserver(position);
+    resize.observe(target);
+    resize.observe(dialog);
+    viewport.addEventListener("resize", position);
+    viewport.addEventListener("scroll", position, true);
+    return () => {
+      resize.disconnect();
+      viewport.removeEventListener("resize", position);
+      viewport.removeEventListener("scroll", position, true);
+      dialog.style.removeProperty("max-inline-size");
+      dialog.style.removeProperty("max-block-size");
+      dialog.style.removeProperty("translate");
+    };
+  }, [container, open, presentation]);
+  const forwardOpenChange: OpenChange = (nextOpen, details) => {
+    if (details.reason === "outside-press") {
+      details.cancel();
+      return;
+    }
+    if (details.reason === "swipe") {
+      // A sheet swipe is a cancellation in the AlertDialog callback contract.
+      onOpenChange?.(nextOpen, {
+        reason: "close-press",
+        source: details.source,
+        cancel: details.cancel,
+        get canceled() {
+          return details.canceled;
+        },
+      });
+    } else {
+      onOpenChange?.(nextOpen, details);
+    }
+    if (!details.canceled && open === undefined) setLocalOpen(nextOpen);
+  };
+
+  function completeOpenChange(nextOpen: boolean) {
+    if (!nextOpen) {
+      focusReplacement.current = useOwnedTriggerFocus && sheet !== wantsSheet;
+      setOpenAsSheet(undefined);
+    }
+    onOpenChangeComplete?.(nextOpen);
+  }
+  const initialFocus =
+    props.variant === "type-to-confirm"
+      ? "[data-confirm-input]"
+      : "[data-confirm-cancel]";
+
+  const rootProps = {
+    debug,
+    container,
+    dismissible,
+    onDismissAttempt,
+    onPayloadChange,
+    pendingAnnouncement,
+    persistentElements,
+  };
+  const triggerRender = trigger as
+    ReactElement<Record<string, unknown>> | undefined;
+  const contentProps = {
+    ref: surface,
+    className: cx(styles.content, className),
+    "data-variant": props.variant ?? "with-consequences",
+    "data-layout": props.layout,
+    "data-typed":
+      props.variant === "counted-effects" && !!props.confirmation
+        ? ""
+        : undefined,
+    initialFocus,
+    finalFocus,
+  };
+  // AlertDialog controllers expose a result type that excludes sheet dismissals.
+  if (controller) {
+    return (
+      <AlertDialog
+        {...rootProps}
+        open={open}
+        defaultOpen={defaultOpen}
+        controller={controller}
+        onOpenChange={onOpenChange}
+        onOpenChangeComplete={onOpenChangeComplete}
+      >
+        {triggerRender && <AlertDialogTrigger render={triggerRender} />}
+        <AlertDialogBackdrop />
+        <AlertDialogContent {...contentProps} data-presentation="dialog">
+          <ConfirmDialogBody
+            {...props}
+            alertController
+            stackedActions={phone === true}
+          />
+        </AlertDialogContent>
+      </AlertDialog>
+    );
+  }
+
+  if (sheet) {
+    return (
+      <Drawer
+        {...rootProps}
+        open={visible}
+        side="bottom"
+        driver="pointer"
+        modal
+        closeOnOutsidePress={false}
+        onOpenChange={forwardOpenChange}
+        onOpenChangeComplete={completeOpenChange}
+      >
+        {triggerRender && (
+          <DrawerTrigger ref={bindTrigger} render={triggerRender} />
+        )}
+        <PointerSheetSurface
+          {...contentProps}
+          render={<div role="alertdialog" />}
+        >
+          <ConfirmDialogBody
+            {...props}
+            sheet
+            showSheetClose={presentation === "sheet"}
+          />
+        </PointerSheetSurface>
+      </Drawer>
+    );
+  }
+
+  return (
+    <Dialog
+      {...rootProps}
+      open={visible}
+      presentation="dialog"
+      modal
+      closeOnOutsidePress={false}
+      onOpenChange={forwardOpenChange}
+      onOpenChangeComplete={completeOpenChange}
+    >
+      {triggerRender && (
+        <DialogTrigger ref={bindTrigger} render={triggerRender} />
+      )}
+      <DialogBackdrop />
+      <DialogContent {...contentProps} render={<div role="alertdialog" />}>
+        <ConfirmDialogBody {...props} stackedActions={phone === true} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ConfirmDialogBody(
+  props: ConfirmDialogBodyProps & {
+    alertController?: boolean;
+    sheet?: boolean;
+    stackedActions?: boolean;
+    showSheetClose?: boolean;
+  },
+) {
+  const stacked = props.sheet || props.stackedActions;
+  const Close = props.sheet
+    ? DrawerClose
+    : props.alertController
+      ? AlertDialogClose
+      : DialogClose;
+  const Description = props.sheet
+    ? DrawerDescription
+    : props.alertController
+      ? AlertDialogDescription
+      : DialogDescription;
+  const Title = props.sheet
+    ? DrawerTitle
+    : props.alertController
+      ? AlertDialogTitle
+      : DialogTitle;
+  const {
+    title,
+    description,
+    children,
+    consequences,
+    secondaryAction,
+    tone = "default",
+    confirmLabel,
+    confirmDisabled,
+    cancelLabel,
+    onConfirm,
+  } = props;
+  const id = useId();
+  const overflow = useOverflowProps();
+  const confirmButton = useRef<HTMLButtonElement>(null);
+  const [typed, setTyped] = useState("");
+  const [blurred, setBlurred] = useState(false);
+  const confirmation =
+    props.variant === "type-to-confirm"
+      ? props
+      : props.variant === "counted-effects"
+        ? props.confirmation
+        : undefined;
+  const normalize = (value: string) =>
+    confirmation?.exactConfirmation
+      ? value
+      : confirmation?.inputMode === "email"
+        ? value.trim()
+        : value.trim().toLowerCase();
+  const expected = normalize(confirmation?.confirmationText ?? "");
+  const normalized = normalize(typed);
+  const prefixMatches = expected.startsWith(normalized);
+  const blockedLabel =
+    props.variant === "required-reason"
+      ? props.blockedLabel
+      : confirmation?.blockedLabel;
+  const blocked = confirmation
+    ? expected.length === 0 || normalized !== expected
+    : props.variant === "required-reason" && !props.reasonFilled;
+  const showMismatch = blurred && !prefixMatches;
+  const hasDescription = confirmation?.confirmationDescription != null;
+  const describedBy =
+    [
+      hasDescription ? `${id}-description` : undefined,
+      showMismatch ? `${id}-mismatch` : undefined,
+    ]
+      .filter(Boolean)
+      .join(" ") || undefined;
+
+  const cancelAction = (
+    <Close
+      key="cancel"
+      data-confirm-cancel=""
+      render={
+        <Button
+          size="page-action"
+          variant={
+            props.layout === "membership-departure" ? "ghost" : "secondary"
+          }
+        />
+      }
+    >
+      {cancelLabel}
+    </Close>
+  );
+  const confirmAction = (
+    <Close
+      key="confirm"
+      aria-disabled={blocked || undefined}
+      data-blocked={blocked ? "" : undefined}
+      value="confirm"
+      action={onConfirm}
+      onClick={(event) => {
+        if (blocked) event.preventDefault();
+      }}
+      render={
+        <Button
+          ref={confirmButton}
+          size="page-action"
+          disabled={confirmDisabled}
+          variant={
+            blocked ? "secondary" : tone === "danger" ? "danger" : "primary"
+          }
+        />
+      }
+    >
+      {blockedLabel != null ? (
+        <span className={styles.actionLabels}>
+          <span aria-hidden={!blocked}>{blockedLabel}</span>
+          <span aria-hidden={blocked}>{confirmLabel}</span>
+        </span>
+      ) : (
+        confirmLabel
+      )}
+    </Close>
+  );
+
+  return (
+    <>
+      {props.layout === "membership-departure" && props.showSheetClose ? (
+        <DialogHeader className={styles.departureHeader}>
+          <Title className={styles.title}>{title}</Title>
+          <DrawerClose
+            data-drawer-no-drag=""
+            render={<IconButton icon={X} label="Close" size="touch" />}
+          />
+        </DialogHeader>
+      ) : (
+        <Title className={styles.title}>{title}</Title>
+      )}
+      <div className={styles.details} {...nativeFocusOriginProps} {...overflow}>
+        {description != null && (
+          <Description className={styles.summary}>{description}</Description>
+        )}
+        {props.variant === "counted-effects" &&
+          props.sections.map(
+            ({ heading, id = heading, content, contentStyle, rows }) => (
+              <section
+                key={id}
+                className={styles.effects}
+                data-content-style={contentStyle}
+              >
+                {heading && <h3>{heading}</h3>}
+                {content}
+                {rows && rows.length > 0 && (
+                  <dl className={styles.counts}>
+                    {rows.map(([label, value, id]) => (
+                      <div key={typeof label === "string" ? (id ?? label) : id}>
+                        <InlineOverflow as="dt">{label}</InlineOverflow>
+                        <InlineOverflow as="dd">{value}</InlineOverflow>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </section>
+            ),
+          )}
+        {consequences}
+        {secondaryAction}
+        {props.variant === "required-reason" && props.reason}
+        {confirmation && (
+          <div className={styles.confirmation}>
+            <Field>
+              <FieldLabel htmlFor={id}>
+                {confirmation.confirmationLabel}
+              </FieldLabel>
+              <div
+                className={styles.inputFrame}
+                data-exact={confirmation.exactConfirmation || undefined}
+              >
+                {confirmation.inputMode !== "email" && (
+                  <span className={styles.ghost} aria-hidden="true">
+                    <span>
+                      {confirmation.confirmationText.slice(0, typed.length)}
+                    </span>
+                    <span data-dimmed={prefixMatches ? undefined : ""}>
+                      {confirmation.confirmationText.slice(typed.length)}
+                    </span>
+                  </span>
+                )}
+                <Input
+                  id={id}
+                  data-confirm-input=""
+                  className={styles.input}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  inputMode={confirmation.inputMode}
+                  required={confirmation.required}
+                  spellCheck={false}
+                  value={typed}
+                  aria-invalid={showMismatch || undefined}
+                  aria-describedby={describedBy}
+                  onChange={(event) => {
+                    setTyped(event.currentTarget.value);
+                    setBlurred(false);
+                  }}
+                  onBlur={() => {
+                    setBlurred(true);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      props.variant !== "counted-effects" ||
+                      event.key !== "Enter" ||
+                      event.nativeEvent.isComposing
+                    )
+                      return;
+                    event.preventDefault();
+                    if (!blocked) confirmButton.current?.click();
+                  }}
+                />
+              </div>
+            </Field>
+            {hasDescription && (
+              <p
+                className={styles.confirmationDescription}
+                id={`${id}-description`}
+              >
+                {confirmation.confirmationDescription}
+              </p>
+            )}
+            <div role="status">
+              {showMismatch && (
+                <Notice
+                  id={`${id}-mismatch`}
+                  tone="danger"
+                  className={styles.mismatch}
+                >
+                  {confirmation.mismatchMessage}
+                </Notice>
+              )}
+            </div>
+          </div>
+        )}
+        {children}
+      </div>
+      <div
+        className={styles.actions}
+        data-stacked={stacked || undefined}
+        data-drawer-no-drag=""
+      >
+        {stacked
+          ? [confirmAction, cancelAction]
+          : [cancelAction, confirmAction]}
+      </div>
+    </>
+  );
+}

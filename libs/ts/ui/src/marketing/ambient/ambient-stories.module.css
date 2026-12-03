@@ -1,0 +1,45 @@
+.tide {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.water {
+  fill: var(--illustration-water);
+}
+
+.waves {
+  fill: var(--illustration-water-light);
+  transform-box: fill-box;
+  animation: tide-drift calc(var(--duration-loop) * 2) var(--easing-in-out)
+    infinite alternate;
+}
+
+.buoy {
+  fill: var(--illustration-prop);
+  transform-box: fill-box;
+  animation: buoy-bob var(--duration-loop) var(--easing-in-out) infinite
+    alternate;
+}
+
+.offScreenStory {
+  max-width: var(--space-dialog-max);
+  margin-inline: auto;
+  padding: var(--space-gutter-phone);
+}
+
+.firstScreen {
+  min-height: 100dvh;
+}
+
+@keyframes tide-drift {
+  to {
+    translate: var(--space-sm);
+  }
+}
+
+@keyframes buoy-bob {
+  to {
+    translate: 0 calc(-1 * var(--space-xs));
+  }
+}
