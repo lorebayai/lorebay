@@ -23,3 +23,9 @@ tasks:
       - "/.moon/check-layers.sh"
       - "/.moon/layers.toml"
       - "/**/Cargo.toml"
+      - "/libs/rust/core-migration/src/**/*"
+      - "/libs/rust/testkit/src/**/*"
+  test:
+    inputs:
+      - "/libs/rust/core-migration/src/**/*"
+      - "/libs/rust/testkit/src/**/*"

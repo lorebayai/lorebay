@@ -53,8 +53,12 @@ tasks:
     outputs: ["/target/debug/lorebayd"]
   lint:
     deps: ["libs/ts/pages:build"]
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
   test:
     deps: ["libs/ts/pages:build"]
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
   integration:
     deps: ["libs/ts/pages:build"]
     inputs:
