@@ -1,0 +1,32 @@
+.stage {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: var(--space-lg);
+  background: var(--color-surface);
+}
+
+.stage[data-variant="table"] {
+  padding-inline: max(
+    var(--space-lg),
+    calc((100% - var(--member-row-story-width)) / 2)
+  );
+}
+
+.stage[data-variant="phone"] {
+  width: 100%;
+  min-height: 0;
+  background: transparent;
+  margin-inline: auto;
+  padding: 0;
+}
+
+@media (width < 640px) {
+  .stage[data-variant="table"] {
+    padding: var(--space-xs);
+  }
+}
+
+.phone {
+  width: min(100%, 338px);
+  margin-inline: auto;
+}

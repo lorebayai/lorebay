@@ -1,0 +1,79 @@
+.line,
+.run {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.line,
+.summary {
+  display: flex;
+  gap: 6px;
+}
+
+.line {
+  align-items: flex-start;
+}
+
+.words {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.time {
+  font: var(--type-mono-sm);
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.eraser,
+.chevron {
+  flex: none;
+  inline-size: var(--tombstone-icon-size);
+  block-size: var(--tombstone-icon-size);
+}
+
+.eraser {
+  margin-block-start: var(--space-3xs);
+}
+
+.summary {
+  align-items: center;
+  min-block-size: var(--space-control-sm);
+  border-radius: var(--radius-md);
+  list-style: none;
+  cursor: pointer;
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+.summary:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.run[open] > .summary .chevron {
+  transform: rotate(90deg);
+}
+
+.records {
+  display: grid;
+  gap: 6px;
+  padding-block: var(--space-2xs) 6px;
+  padding-inline-start: var(--space-icon-md);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-motion="reduce"])) .chevron {
+    transition: transform var(--tombstone-chevron-motion-size) var(--easing-out);
+  }
+}
+
+@media (pointer: coarse) {
+  .summary {
+    min-block-size: var(--space-target-touch);
+  }
+}

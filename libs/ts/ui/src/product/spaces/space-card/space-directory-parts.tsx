@@ -1,0 +1,415 @@
+"use client";
+
+import { Link } from "../../../primitives/link";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarStack,
+} from "../../../primitives/avatar";
+import { Button } from "../../../primitives/button";
+import { Tile } from "../../../primitives/tile";
+import {
+  Archive,
+  BookOpen,
+  Check,
+  ChevronRight,
+  CircleDashed,
+  Coins,
+  Flag,
+  Layers,
+  LockKeyhole,
+  Pause,
+  Tag,
+  Wrench,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  attention,
+  count,
+  healthCounts,
+  healthWords,
+  number,
+  type Health,
+  type DirectorySpace as Space,
+} from "./space-directory-model";
+import css from "./space-directory-parts.module.css";
+
+const icons: Record<string, LucideIcon> = {
+  book: BookOpen,
+  coins: Coins,
+  flag: Flag,
+  lock: LockKeyhole,
+  tag: Tag,
+  wrench: Wrench,
+};
+const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
+export function SpaceTile({ space, large }: { space: Space; large?: boolean }) {
+  return (
+    <Tile
+      icon={icons[space.icon] ?? Layers}
+      tone={tones[space.tint]}
+      size={large ? "lg" : "md"}
+    />
+  );
+}
+
+export function SpaceIdentity({
+  space,
+  onOpen,
+  large,
+  plain = false,
+}: {
+  space: Space;
+  onOpen: (space: Space) => void;
+  large?: boolean;
+  plain?: boolean;
+}) {
+  const Title = plain ? "h2" : "h3";
+  return (
+    <div className={css.identity}>
+      <SpaceTile space={space} large={large} />
+      <div className={css.identityText}>
+        <Title>
+          <Link
+            className={css.name}
+            variant="ink"
+            href={space.href}
+            onClick={(event) => {
+              if (
+                event.metaKey ||
+                event.altKey ||
+                event.shiftKey ||
+                event.ctrlKey
+              )
+                return;
+              event.preventDefault();
+              onOpen(space);
+            }}
+          >
+            <bdi>{space.name}</bdi>
+            <ChevronRight className={css.chevron} aria-hidden="true" />
+          </Link>
+        </Title>
+        {!plain && (
+          <>
+            {space.archived ? (
+              <ArchiveCredit space={space} />
+            ) : space.visibility === "Private" ? (
+              <p className={css.visibility}>
+                <LockKeyhole size={14} aria-hidden="true" />
+                Private
+              </p>
+            ) : null}
+            {(space.joined || space.visibility === "Open") && space.about && (
+              <p>{space.about}</p>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function initials(name: string) {
+  return name
+    .split(/\s+/u)
+    .slice(0, 2)
+    .map((word) => Array.from(word)[0])
+    .join("");
+}
+
+export function ArchiveCredit({ space }: { space: Space }) {
+  if (!space.archived) return null;
+  const { by, date } = space.archived;
+  return (
+    <p className={css.archive}>
+      <Archive size={14} aria-hidden="true" />
+      <span>Archived by</span>
+      <span className={css.actor}>
+        <Avatar size="xs" aria-hidden="true">
+          <AvatarFallback>{initials(by)}</AvatarFallback>
+        </Avatar>
+        <span>{by}</span>
+      </span>
+      <span className={css.chronology}>· {date.replaceAll(" ", "\u00a0")}</span>
+    </p>
+  );
+}
+
+export function PeopleFacts({
+  space,
+  faces,
+  className,
+  disclose = false,
+}: {
+  space: Space;
+  faces?: boolean;
+  className?: string;
+  disclose?: boolean;
+}) {
+  if (space.people === undefined || space.agents === undefined) return null;
+  return (
+    <div className={[css.people, className].filter(Boolean).join(" ")}>
+      {faces &&
+        !!space.faces?.length &&
+        (disclose ? (
+          <AvatarStack
+            people={space.faces.map((name) => ({
+              id: name,
+              name,
+              initials: initials(name),
+            }))}
+            label={`People in ${space.name}`}
+            summary={count(space.people, "person", "people")}
+          />
+        ) : (
+          <span className={css.faces} aria-hidden="true">
+            {space.faces.slice(0, 4).map((name) => (
+              <Avatar key={name} size="sm">
+                <AvatarFallback>{initials(name)}</AvatarFallback>
+              </Avatar>
+            ))}
+          </span>
+        ))}
+      <span className={css.peopleCounts}>
+        {!(faces && disclose && space.faces?.length) && (
+          <span>{count(space.people, "person", "people")}</span>
+        )}
+        <span>{count(space.agents, "agent")}</span>
+      </span>
+    </div>
+  );
+}
+
+export function SpaceSignal({ space }: { space: Space }) {
+  if (!space.waiting && !space.changed) return null;
+  return (
+    <p className={css.signal}>
+      {space.changed && (
+        <span>
+          <i data-dot="changed" aria-hidden="true" />
+          Changes since you looked
+        </span>
+      )}
+      {space.waiting > 0 && (
+        <span>
+          <i data-dot="waiting" aria-hidden="true" />
+          {number.format(space.waiting)} waiting on you
+        </span>
+      )}
+    </p>
+  );
+}
+
+export function SpaceHolding({
+  space,
+  className,
+}: {
+  space: Space;
+  className?: string;
+}) {
+  return (
+    <div className={[css.holding, className].filter(Boolean).join(" ")}>
+      <BookOpen size={24} aria-hidden="true" />
+      <p>Knowledge · {count(space.entries ?? 0, "entry", "entries")}</p>
+    </div>
+  );
+}
+
+const markIcons: Partial<Record<Health, LucideIcon>> = {
+  "off-track": X,
+  blocked: Pause,
+  "on-track": Check,
+  proposed: CircleDashed,
+};
+
+export function HealthMark({
+  health,
+  boxed = false,
+}: {
+  health: Health;
+  boxed?: boolean;
+}) {
+  const Icon = markIcons[health];
+  return (
+    <span
+      className={css.mark}
+      data-health={health}
+      data-boxed={boxed || undefined}
+      aria-hidden="true"
+    >
+      {Icon ? (
+        <Icon strokeWidth={2.25} />
+      ) : (
+        <span className={css.punctuation}>
+          {health === "at-risk" ? "!" : "?"}
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function HealthFigure({
+  goals,
+  total = goals.length,
+  mode = "marks",
+  className,
+}: {
+  goals: readonly Health[];
+  total?: number;
+  mode?: "marks" | "bar" | "counts";
+  className?: string;
+}) {
+  const counts = healthCounts(goals);
+  const showTotal =
+    mode === "marks" || (mode === "bar" && total !== goals.length);
+  if (!counts.length && (!showTotal || !total)) return null;
+
+  return (
+    <div
+      className={[css.figure, className].filter(Boolean).join(" ")}
+      data-figure={mode}
+    >
+      {showTotal && (
+        <div className={css.plot}>
+          <p className={css.goalTotal}>
+            <strong>{number.format(total)}</strong>{" "}
+            {total === 1 ? "goal" : "goals"}
+          </p>
+          {mode === "marks" &&
+            counts.length > 0 &&
+            (goals.length <= 40 ? (
+              <div className={css.cells} aria-hidden="true">
+                {counts.flatMap(({ health, total }) =>
+                  Array.from({ length: total }, (_, index) => (
+                    <HealthMark
+                      health={health}
+                      boxed
+                      key={`${health}-${String(index)}`}
+                    />
+                  )),
+                )}
+              </div>
+            ) : (
+              <HealthBar counts={counts} />
+            ))}
+        </div>
+      )}
+      {mode === "bar" && counts.length > 0 && <HealthBar counts={counts} />}
+      {counts.length > 0 && (
+        <ul className={css.counts} aria-label="Goals by health">
+          {counts.map(({ health, total }) => (
+            <li key={health}>
+              <HealthMark health={health} />
+              <span>
+                <strong>{number.format(total)}</strong>{" "}
+                {healthWords[health].toLowerCase()}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function HealthBar({ counts }: { counts: ReturnType<typeof healthCounts> }) {
+  return (
+    <div className={css.bar} aria-hidden="true">
+      {counts.map(({ health, total }) => (
+        <span key={health} data-health={health} style={{ flexGrow: total }} />
+      ))}
+    </div>
+  );
+}
+
+export function PortfolioFigure({ spaces }: { spaces: readonly Space[] }) {
+  const goals = spaces.flatMap((space) => space.goals);
+  const total = spaces.reduce(
+    (count, space) => count + (space.goalCount ?? space.goals.length),
+    0,
+  );
+  const needsAttention = spaces.filter((space) =>
+    space.goals.some((health) => attention.includes(health)),
+  ).length;
+  return (
+    <section
+      className={css.overview}
+      data-overview="ledger"
+      aria-label="Health across your spaces"
+    >
+      <div>
+        <p className={css.takeaway}>
+          {spaces.length === 0 ? (
+            "You haven’t joined a space yet"
+          ) : !total ? (
+            "Your spaces have no goals yet"
+          ) : !goals.length ? (
+            "No goals have a health rating yet"
+          ) : needsAttention ? (
+            <>
+              {count(needsAttention, "space")}{" "}
+              <span>{needsAttention === 1 ? "needs" : "need"} attention</span>
+            </>
+          ) : total > goals.length ? (
+            "No rated goals need attention"
+          ) : (
+            "Your spaces are on track"
+          )}
+        </p>
+        {total > 0 && (
+          <p className={css.scope}>
+            {count(total, "goal")} across your {count(spaces.length, "space")}
+          </p>
+        )}
+      </div>
+      {goals.length > 0 && <HealthFigure goals={goals} mode="counts" />}
+    </section>
+  );
+}
+
+export function JoinableRow({
+  space,
+  release,
+  phone,
+  onOpen,
+  onJoin,
+  joinDisabled,
+  joinDescriptionId,
+}: {
+  space: Space;
+  release: 0 | 1;
+  phone: boolean;
+  onOpen: (space: Space) => void;
+  onJoin?: () => void;
+  joinDisabled?: boolean;
+  joinDescriptionId?: string;
+}) {
+  const discoverable = !space.joined;
+  const privateSpace = space.visibility === "Private";
+  return (
+    <li className={css.joinableRow} data-release={release}>
+      <SpaceIdentity space={space} onOpen={onOpen} plain={release === 0} />
+      {release === 1 && !privateSpace && <PeopleFacts space={space} />}
+      {discoverable && onJoin && (
+        <Button
+          size={phone ? "touch" : "lg"}
+          disabled={joinDisabled}
+          aria-describedby={joinDescriptionId}
+          variant="secondary"
+          className={css.join}
+          aria-label={
+            privateSpace
+              ? `Join as Space owner… ${space.name}`
+              : `Join ${space.name}`
+          }
+          onClick={onJoin}
+        >
+          {privateSpace ? "Join as Space owner…" : "Join"}
+        </Button>
+      )}
+    </li>
+  );
+}

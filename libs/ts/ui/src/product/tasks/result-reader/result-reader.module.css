@@ -1,0 +1,361 @@
+.viewer {
+  container: reader / inline-size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-inline-size: 0;
+  overflow: clip;
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+  scroll-margin-block-start: var(--space-sm);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-sm);
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 48px;
+  padding: var(--space-2xs) var(--space-md)
+    calc(var(--space-2xs) - var(--space-border));
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs);
+  align-items: center;
+  margin-inline-start: calc(-1 * var(--space-xs));
+}
+
+.fileName {
+  font: var(--type-label-button);
+}
+
+.filePick {
+  display: none;
+  max-inline-size: 100%;
+}
+
+.files button {
+  box-sizing: border-box;
+  min-block-size: 40px;
+  padding: 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-button);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.files button:hover {
+  background: var(--color-surface-hover);
+}
+
+.files button[aria-pressed="true"] {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.modes {
+  --segmented-control-height: calc(
+    var(--space-control-md) - var(--segmented-control-padding) * 2 -
+      var(--space-border) * 2
+  );
+  --segmented-control-padding: var(--space-3xs);
+  --segmented-control-background-color: var(--color-surface-sunken);
+  --segmented-control-rounded: var(--radius-md);
+
+  min-inline-size: 0;
+}
+
+.filePick .fileTrigger {
+  min-block-size: calc(var(--space-control-lg) + 4px);
+  border-color: var(--color-outline-subtle);
+  font: var(--type-label-button);
+}
+
+.viewer[data-phone] .modes {
+  --segmented-control-height: calc(
+    var(--space-target-touch) - var(--segmented-control-padding) * 2 -
+      var(--space-border) * 2
+  );
+
+  grid-column: 1;
+  justify-self: start;
+  inline-size: fit-content;
+}
+
+.viewer[data-phone] .filePick .fileTrigger {
+  gap: var(--space-3xs);
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-xs);
+}
+
+.viewer[data-phone] .modes .modeItem {
+  min-block-size: var(--segmented-control-height);
+}
+
+@container reader (width >= 18rem) {
+  .viewer[data-phone] .modes .modeItem {
+    white-space: nowrap;
+  }
+}
+
+.viewer[data-file-warning] {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.fileWarning {
+  padding: var(--space-xs) var(--space-lg);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.scroller {
+  min-inline-size: 0;
+  overflow: auto;
+}
+
+.scroller:focus-visible,
+.viewer:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.viewer[data-narrow] .scroller {
+  overflow: visible;
+}
+
+.viewer[data-phone] .bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2xs) var(--space-sm);
+  padding: var(--task-reader-bar-padding, var(--space-2xs)) var(--space-xs);
+}
+
+.viewer[data-phone] .files {
+  display: none;
+}
+
+@container reader (width < 29rem) {
+  .files {
+    display: none;
+  }
+
+  .filePick {
+    display: block;
+  }
+}
+
+.viewer[data-phone] :is(.filePick, .fileName) {
+  display: block;
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+}
+
+.notes {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.viewer[data-phone] .notes {
+  row-gap: var(--space-2xs);
+}
+
+.note {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-xs);
+  margin: 0;
+  font: var(--type-body-sm);
+}
+
+.note strong,
+.thread h4 {
+  display: block;
+  padding-block: 2px;
+  font: var(--type-label-button);
+  text-wrap: pretty;
+}
+
+.note small {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.same {
+  margin: 0;
+  padding: 12px 20px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.next {
+  display: flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  justify-self: start;
+  min-block-size: 40px;
+  padding: 0;
+  color: var(--color-primary);
+  font: var(--type-label-button);
+  text-align: start;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.next > svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+}
+
+.viewer[data-phone] .next {
+  grid-column: 2;
+  justify-self: end;
+  min-block-size: var(--space-target-touch);
+}
+
+.notes:has(> .passageActions) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--space-2xs);
+  align-items: start;
+}
+
+.notes > .note ~ .note,
+.notes > .next,
+.notes > .thread {
+  grid-column: 1 / -1;
+}
+
+@container reader (width < 640px) {
+  .viewer .notes {
+    row-gap: var(--space-2xs);
+  }
+  .viewer .notes > .next {
+    grid-column: 1 / -1;
+    grid-row: auto;
+  }
+}
+
+.passageActions {
+  position: relative;
+}
+
+.viewer:not([data-phone]) .passageActions {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.viewer:not([data-phone])
+  [data-block]:is(:hover, :focus-within)
+  .passageActions,
+.viewer:not([data-phone]) .passageActions:has([aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.passageActions .when {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: 0;
+  inset-inline-end: 100%;
+  inline-size: max-content;
+  min-block-size: var(--space-control-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-control);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.viewer:not([data-phone]) [data-block]:is(:hover, :focus-within) .when,
+.passageActions .when:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.viewer[data-phone] .passageActions > :not(.when) {
+  min-block-size: var(--space-target-touch);
+  min-inline-size: var(--space-target-touch);
+}
+
+.viewer[data-phone] .notes > .passageActions {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
+.viewer[data-phone] .notes:has(> .thread) > .passageActions {
+  grid-row: 2 / span 2;
+}
+
+.viewer[data-phone] .notes:has(> .passageActions) > .note {
+  grid-column: 1;
+}
+
+.viewer[data-phone] .passageActions .when {
+  min-block-size: var(--space-2xl);
+}
+
+.viewer[data-phone] .thread {
+  --type-mono-sm: var(--type-body-sm);
+}
+
+.shortLabel,
+.viewer[data-phone] .fullLabel {
+  display: none;
+}
+
+.viewer[data-phone] .shortLabel {
+  display: inline;
+}
+
+.thread {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding-block-start: var(--space-xs);
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.documentActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block-start: var(--space-md);
+}
+
+.viewer[data-phone] .documentActions {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.documentActions > button {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  white-space: normal;
+}
+
+.viewer[data-phone] .documentActions > button {
+  justify-content: start;
+  min-block-size: 48px;
+}
+
+.empty {
+  padding: var(--space-md);
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+}
+
+.empty h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}

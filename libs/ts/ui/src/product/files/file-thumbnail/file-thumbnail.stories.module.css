@@ -1,0 +1,186 @@
+.stage {
+  container: file-gallery / inline-size;
+  max-width: 1202px;
+  padding: 20px;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--button-stage-rounded);
+  background: var(--color-surface);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm) 20px;
+  margin-block-end: 20px;
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: var(--type-mono-label);
+  letter-spacing: var(--type-mono-label-tracking);
+  text-transform: uppercase;
+  color: var(--color-on-surface-muted);
+}
+
+.gallery {
+  --gallery-width: 240px;
+
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    min(var(--gallery-width), calc(50% - 8px))
+  );
+  gap: 24px var(--space-md);
+  align-items: start;
+}
+
+.gallery[data-width="120"] {
+  --gallery-width: 120px;
+  row-gap: 20px;
+}
+
+.gallery[data-width="120"] .how {
+  display: none;
+}
+
+.gallery[data-width="32"] {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
+  gap: var(--space-sm) 20px;
+}
+
+.item {
+  display: grid;
+  gap: 9px;
+  align-content: start;
+  min-width: 0;
+  margin: 0;
+}
+
+.gallery[data-width="32"] .item {
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.caption {
+  display: grid;
+  gap: var(--space-3xs);
+  min-width: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.35;
+}
+
+.caption strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.filename {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.35;
+}
+
+.compactCover {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  align-items: center;
+  justify-items: start;
+  gap: var(--space-sm);
+  max-inline-size: 320px;
+  overflow-wrap: anywhere;
+}
+
+.filename > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kindCards {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(132px, calc(50% - 6px)), 1fr)
+  );
+  gap: var(--space-sm);
+  max-width: 390px;
+}
+
+.phoneContent h2 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0 0 var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.phoneGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-md) var(--space-sm);
+}
+
+.phoneGrid > div {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+
+.phoneName {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.receipt {
+  max-width: 240px;
+}
+
+@media (max-width: 640px) {
+  .stage {
+    max-width: calc(100% - 30px);
+    padding: 14px;
+    margin-inline: auto;
+  }
+
+  .control {
+    width: 100%;
+  }
+}
+
+.phone {
+  width: min(100%, 338px);
+  margin-inline: auto;
+}
+
+@container file-gallery (inline-size < 16rem) {
+  .control {
+    flex-direction: column;
+    align-items: start;
+  }
+
+  .control .segments {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .segment {
+    flex: 1 0 max-content;
+  }
+
+  .gallery {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

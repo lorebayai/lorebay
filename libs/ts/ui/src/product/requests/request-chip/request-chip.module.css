@@ -1,0 +1,28 @@
+.chip[data-variant="kind"] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.kind.kind > :is(span, button) {
+  gap: 5px;
+  padding-inline-start: 6px;
+}
+
+.kind.kind svg {
+  inline-size: var(--request-chip-icon-size);
+  block-size: var(--request-chip-icon-size);
+  color: var(--color-on-surface-muted);
+}
+
+.blocking {
+  flex: none;
+}
+
+.chip[data-variant="meta"] .blocking {
+  margin-inline-start: var(--space-2xs);
+  vertical-align: middle;
+}

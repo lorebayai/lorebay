@@ -1,0 +1,24 @@
+.sheet {
+  inline-size: var(--agent-quote-story-width);
+}
+
+.sample {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.sample > p {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.rows > * + * {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@media (width < 640px) {
+  .sheet {
+    max-inline-size: var(--agent-quote-narrow-story-width);
+  }
+}

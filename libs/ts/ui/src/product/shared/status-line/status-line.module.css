@@ -1,0 +1,31 @@
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.reason {
+  max-inline-size: 100%;
+}
+
+@media (pointer: fine) {
+  button.phoneTarget::before {
+    position: absolute;
+    inset-inline: 0;
+    inset-block-start: 50%;
+    min-block-size: var(--space-target-touch);
+    content: "";
+    translate: 0 -50%;
+  }
+}

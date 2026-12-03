@@ -1,0 +1,57 @@
+.activityMark {
+  display: grid;
+  position: relative;
+  place-items: center;
+  inline-size: var(--kind-mark-size);
+  block-size: var(--kind-mark-size);
+}
+
+.activityBadge {
+  position: absolute;
+  inset-block-end: -4px;
+  inset-inline-end: -6px;
+  display: grid;
+  place-items: center;
+  inline-size: var(--kind-mark-badge-size);
+  block-size: var(--kind-mark-badge-size);
+  border: 2px solid var(--row-surface, var(--color-surface));
+  border-radius: var(--radius-full);
+  background: var(--color-surface-tray);
+  color: var(--color-on-surface-muted);
+}
+
+.activityBadge .badgeIcon {
+  inline-size: var(--kind-mark-icon-size);
+  block-size: var(--kind-mark-icon-size);
+  stroke-width: 2.5;
+}
+
+.activityBadge[data-verb] {
+  color: var(--color-on-primary);
+}
+
+.activityBadge[data-verb="answer"] {
+  background: var(--color-verb-answer);
+}
+
+.activityBadge[data-verb="approve"] {
+  background: var(--color-verb-approve);
+}
+
+.activityBadge[data-verb="review"] {
+  background: var(--color-verb-review);
+}
+
+.activityMark .actorTile {
+  inline-size: var(--kind-mark-size);
+  block-size: var(--kind-mark-size);
+}
+
+.activityBadge[data-verb="decide"] {
+  background: var(--color-on-surface);
+  color: var(--color-surface);
+}
+
+.actorTile {
+  box-shadow: var(--kind-mark-shadow, none);
+}

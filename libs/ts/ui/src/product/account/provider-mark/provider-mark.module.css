@@ -1,0 +1,118 @@
+.mark {
+  --mark-size: var(--provider-mark-size);
+
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--mark-size);
+  block-size: var(--mark-size);
+  color: var(--color-on-surface-muted);
+}
+
+.mark[data-size="sm"] {
+  --mark-size: var(--provider-mark-chip-size);
+}
+
+.mark > :is(img, svg) {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: contain;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-inline-size: 100%;
+  min-block-size: var(--space-target-min);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3xs) var(--space-xs) var(--space-3xs) 6px;
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  font: var(--type-body-xs);
+  line-height: 1.125rem;
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+  overflow-wrap: anywhere;
+}
+
+.chip > span:last-child {
+  min-inline-size: 0;
+}
+
+.rows {
+  min-inline-size: 0;
+}
+
+.waiting {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-label-sm);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.dialog.dialog {
+  gap: 14px;
+}
+
+.dialog[data-presentation="dialog"] {
+  width: var(--provider-mark-sign-in-width);
+  padding: var(--space-icon-md);
+}
+
+.dialogHeader {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.dialogHeader > .dialogTitle {
+  padding: 0;
+  font: var(--type-headline-sm);
+}
+
+.dialogHeader > .dialogDescription {
+  overflow: visible;
+  border: 0;
+  font: var(--type-body-sm);
+  line-height: 1.1875rem;
+  text-wrap: pretty;
+}
+
+.options {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.option[data-size="lg"] {
+  justify-content: start;
+  text-align: start;
+}
+
+.optionLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.error {
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.dialogFooter {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-block-start: 6px;
+}
+
+@media (width < 640px) {
+  .dialog[data-presentation="dialog"] {
+    padding: var(--space-md);
+  }
+
+  .dialogFooter > button {
+    flex: auto;
+  }
+}

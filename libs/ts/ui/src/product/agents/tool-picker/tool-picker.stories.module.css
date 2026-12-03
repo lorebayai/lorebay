@@ -1,0 +1,45 @@
+.stage {
+  width: min(100%, 350px);
+}
+
+.stepStage {
+  width: min(100%, 566px);
+  padding: var(--space-md);
+}
+
+.connectionSurface.connectionSurface {
+  max-width: min(350px, var(--available-width));
+}
+
+@media (width <= 640px) {
+  .stage {
+    width: min(100%, 310px);
+  }
+
+  .connectionSurface.connectionSurface {
+    max-width: min(310px, var(--available-width));
+  }
+}
+
+.connectionLink {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: var(--type-label-button);
+  cursor: pointer;
+}
+
+.serverControl {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.phoneScreen {
+  width: min(100%, 338px);
+  margin-inline: auto;
+}
+
+.joinTrigger {
+  width: 100%;
+}

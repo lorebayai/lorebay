@@ -1,0 +1,313 @@
+.item + .item {
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.item {
+  position: relative;
+  container: file-list-row / inline-size;
+  display: grid;
+  min-inline-size: 0;
+}
+
+.open {
+  position: absolute;
+  inset: 0;
+  background: none;
+  border: 0;
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.open:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.layout {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: 88px minmax(0, 1fr) minmax(108px, max-content);
+  gap: var(--space-sm);
+  align-items: center;
+  min-block-size: 80px;
+  padding: 7px 46px 7px var(--space-xs);
+}
+
+.item:not(.item + .item) {
+  border-start-start-radius: var(--radius-md);
+  border-start-end-radius: var(--radius-md);
+}
+
+.item:not(:has(+ .item)) {
+  border-end-start-radius: var(--radius-md);
+  border-end-end-radius: var(--radius-md);
+}
+
+.copy {
+  display: grid;
+  min-inline-size: 0;
+  align-content: start;
+  gap: var(--space-3xs);
+}
+
+.copy strong {
+  font: var(--type-label-button);
+}
+
+.title {
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+:is(.title, .description)[data-overflowing] {
+  position: relative;
+  z-index: 1;
+}
+
+.description {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.meta {
+  display: flex;
+  justify-content: end;
+  min-inline-size: 0;
+  text-align: end;
+}
+
+.mark {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  overflow-wrap: normal;
+}
+
+.mark i {
+  flex: none;
+  inline-size: 7px;
+  block-size: 7px;
+  background: var(--color-outline-strong);
+  border-radius: var(--radius-full);
+}
+
+.mark[data-mark="Checked"] i {
+  background: var(--color-dot-success);
+}
+
+.mark[data-mark="Accepted"] i {
+  background: var(--color-success);
+}
+
+.mark:is([data-mark="Returned"], [data-warning]) i {
+  background: var(--color-warning);
+}
+
+.mark[data-mark="To review"] i {
+  background: var(--color-dot-warning);
+}
+
+.menu {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: 50%;
+  inset-inline-end: 6px;
+  transform: translateY(-50%);
+}
+
+@media (hover: hover) {
+  .item[data-secondary-link]:hover,
+  .item:not([data-secondary-link]):hover .layout {
+    background: var(--color-surface-hover);
+  }
+
+  .item:not(:hover, :focus-within) .menu:not([aria-expanded="true"]) {
+    opacity: 0;
+  }
+}
+.item[data-phone] .layout {
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 1px var(--space-xs);
+  align-content: center;
+  padding: 6px 44px 6px var(--space-xs);
+}
+
+.item[data-phone] .layout:has(.mark) > :first-child {
+  grid-row: 1 / span 2;
+}
+
+.item[data-phone] .copy {
+  gap: 1px;
+}
+
+.item[data-phone] :is(.description, .mark) {
+  line-height: 1.25;
+}
+
+.item[data-phone] .meta {
+  grid-column: 2;
+  justify-content: start;
+  text-align: start;
+}
+
+.item[data-phone] .meta:empty {
+  display: none;
+}
+.item[data-phone] .menu {
+  inline-size: 44px;
+  block-size: 44px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  inset-inline-end: 0;
+  opacity: 1;
+}
+
+@container file-list-row (inline-size < 16em) {
+  .item .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .item[data-phone] .layout:has(.mark) > :first-child {
+    grid-row: auto;
+  }
+
+  .item .meta {
+    grid-column: 1;
+    justify-content: start;
+    text-align: start;
+  }
+}
+
+.item[data-review] {
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.item[data-review] .layout {
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  gap: var(--space-xs);
+  min-block-size: 4rem;
+  padding: var(--space-2xs) var(--space-xs);
+}
+
+.reviewCover {
+  display: block;
+  aspect-ratio: 4 / 3;
+}
+
+.item[data-review] .meta {
+  grid-column: 3;
+  align-self: end;
+  justify-content: end;
+  text-align: end;
+  white-space: nowrap;
+}
+
+@container file-list-row (inline-size < 12em) {
+  .item[data-review] .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .item[data-review] .meta {
+    grid-column: 1;
+    justify-content: start;
+  }
+
+  .reviewCover {
+    max-inline-size: 4rem;
+  }
+}
+
+@container file-list-row (inline-size < 30rem) {
+  .item:not([data-review], [data-phone]) .layout {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .item:not([data-review], [data-phone]) .layout > :first-child {
+    grid-row: 1 / span 2;
+  }
+  .item:not([data-review], [data-phone]) .meta {
+    grid-column: 2;
+    justify-content: start;
+    text-align: start;
+  }
+}
+@container file-list-row (inline-size < 19rem) {
+  .item:not([data-review]) .layout {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline-end: var(--space-xs);
+  }
+  .item:not([data-review]) .layout > :first-child {
+    grid-row: auto;
+    max-inline-size: 88px;
+  }
+  .item:not([data-review]) .meta {
+    grid-column: 1;
+    justify-content: start;
+    text-align: start;
+  }
+  .item:not([data-review]) .menu {
+    inset-block-start: var(--space-xs);
+    transform: none;
+  }
+}
+
+.item[data-secondary-link] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+
+.item[data-secondary-link] .layout,
+.actions {
+  grid-column: 1 / -1;
+}
+
+.actions {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-self: end;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.actions .menu {
+  position: static;
+  transform: none;
+}
+
+@container file-list-row (inline-size < 30rem) {
+  .secondaryLink {
+    --button-height: var(--button-touch-height);
+    --button-typography: var(--button-touch-typography);
+  }
+
+  .actions .menu {
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@container file-list-row (inline-size >= 30rem) {
+  .item[data-secondary-link]:not([data-phone]) .layout {
+    grid-column: 1;
+  }
+
+  .item[data-secondary-link]:not([data-phone]) .actions {
+    grid-column: 2;
+    margin-inline-end: 6px;
+  }
+}

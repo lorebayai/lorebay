@@ -1,0 +1,178 @@
+.dock {
+  position: sticky;
+  z-index: 3;
+  inset-block-end: 0;
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  margin-block-start: auto;
+  padding: var(--space-sm) var(--space-md);
+  padding-inline-start: max(
+    var(--dock-inline-spacing, var(--space-md)),
+    env(safe-area-inset-left)
+  );
+  padding-inline-end: max(
+    var(--dock-inline-spacing, var(--space-md)),
+    env(safe-area-inset-right)
+  );
+  padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
+  background: var(--dock-background-color);
+  border-radius: var(--dock-rounded) var(--dock-rounded) 0 0;
+  box-shadow: var(--shadow-float);
+  container-type: inline-size;
+}
+
+/* Pinned, the dock covers rows and leaves short landscape too little to scroll. */
+@media (width <= 1024px) and (height <= 480px) {
+  .dock {
+    position: static;
+  }
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--dock-inline-spacing, var(--space-sm));
+  align-items: center;
+}
+
+.summary,
+.context {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+
+.summary {
+  flex: 1 1 var(--dock-summary-width);
+  column-gap: var(--dock-inline-spacing, var(--space-sm));
+  min-inline-size: 0;
+}
+
+.summary > div,
+.actorName {
+  min-inline-size: 0;
+}
+
+.summary strong,
+.summary small {
+  display: block;
+}
+
+.summary strong {
+  font: var(--type-label-button);
+}
+
+.summary small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.context {
+  flex-wrap: wrap;
+}
+
+.detail {
+  display: grid;
+  gap: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.figure strong {
+  font: var(--type-number-lg);
+}
+
+.row .button {
+  min-block-size: var(--space-target-touch);
+  block-size: auto;
+  max-inline-size: 100%;
+  padding-inline: var(
+    --dock-button-padding-inline,
+    calc(var(--button-padding) + var(--space-border))
+  );
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@container (width < 16rem) {
+  .row .button {
+    flex: 1 1 auto;
+    min-block-size: var(
+      --dock-stacked-button-height,
+      var(--space-target-touch)
+    );
+  }
+}
+
+.actorName {
+  flex: 1 1 auto;
+}
+
+.titleFocus:focus {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-motion="reduce"])) .summary[data-request-arrived] {
+    animation: request-arrive var(--duration-fast) var(--easing-out);
+  }
+}
+
+@keyframes request-arrive {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.dock[data-variant="compact"] .summary {
+  flex: 1000 1 max-content;
+  gap: var(--space-xs);
+}
+
+.dock[data-variant="compact"] .button {
+  flex: 1 0 auto;
+}
+
+@container (width < 16rem) {
+  .dock[data-variant="compact"] .button {
+    flex-basis: 100%;
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@media (max-height: 430px) and (orientation: landscape) {
+  .dock[data-variant="compact"] .summary {
+    display: none;
+  }
+}
+
+.dock[data-variant="workspace"] {
+  position: relative;
+  z-index: auto;
+  margin: 0;
+}
+
+.dock[data-variant="workspace"] .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-sm);
+}
+
+.workspaceAction {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.workspaceAction:only-child {
+  grid-column: 1 / -1;
+}
+
+@container (width < 15rem) {
+  .dock[data-variant="workspace"] .row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

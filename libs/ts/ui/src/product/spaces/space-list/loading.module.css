@@ -1,0 +1,119 @@
+.loading {
+  min-inline-size: 0;
+}
+.rows,
+.card,
+.paper {
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+.row {
+  display: flex;
+  align-items: center;
+  min-block-size: 64px;
+  gap: var(--space-sm);
+  padding: var(--space-xs) var(--space-md);
+}
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+.mark {
+  flex: none;
+  inline-size: 32px;
+  block-size: 32px;
+}
+.lines {
+  display: grid;
+  flex: 1;
+  min-inline-size: 0;
+  gap: var(--space-xs);
+}
+.rowTitle {
+  max-inline-size: 13rem;
+}
+.byline {
+  inline-size: min(100%, 10rem);
+}
+.title {
+  inline-size: min(100%, 17rem);
+  block-size: 2rem;
+}
+.fileTitle,
+.paper,
+.paragraph,
+.card {
+  display: grid;
+  gap: var(--space-sm);
+}
+.fileTitle {
+  margin-block-end: var(--space-lg);
+}
+.paper {
+  align-content: start;
+  min-block-size: 23rem;
+  padding: clamp(var(--space-md), 4vw, var(--space-3xl));
+}
+.paragraph {
+  margin-block-start: var(--space-md);
+}
+.lastLine {
+  max-inline-size: 68%;
+}
+.knowledge,
+.file,
+.cards,
+.recordList,
+.groups {
+  display: grid;
+  min-inline-size: 0;
+  align-items: start;
+  gap: var(--space-md);
+}
+.knowledge {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+}
+.folderSpine,
+.recordPreview {
+  display: none;
+}
+.file {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+.cards {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.card {
+  min-block-size: 8rem;
+  align-content: start;
+  padding: var(--space-md);
+}
+.cardTitle {
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+@media (width <= 1024px) {
+  .cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (width >= 1280px) {
+  .loading:not([data-phone]) .knowledge {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.64fr);
+  }
+  .loading:not([data-phone]) .recordList {
+    grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  }
+  .loading:not([data-phone]) .folderSpine,
+  .loading:not([data-phone]) .recordPreview {
+    display: block;
+  }
+}
+.loading[data-phone] .knowledge,
+.loading[data-phone] .file,
+.loading[data-phone] .cards {
+  grid-template-columns: minmax(0, 1fr);
+}

@@ -1,0 +1,121 @@
+.quote {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.quote[data-variant="block"] {
+  --agent-quote-tint: var(--color-agent-tint-1);
+  --agent-quote-fill: var(--agent-quote-background-color);
+
+  display: grid;
+  gap: 6px;
+  border: var(--space-border) solid
+    color-mix(
+      in oklab,
+      var(--agent-quote-tint) 55%,
+      var(--color-outline-subtle)
+    );
+  border-radius: var(--agent-quote-rounded);
+  padding: var(--agent-quote-padding) var(--space-sm);
+  background: var(--agent-quote-fill);
+}
+
+.quote[data-variant="block"][data-tone="tint-2"] {
+  --agent-quote-tint: var(--color-agent-tint-2);
+  --agent-quote-fill: var(--agent-quote-tint-2-background-color);
+}
+
+.quote[data-variant="block"][data-tone="tint-3"] {
+  --agent-quote-tint: var(--color-agent-tint-3);
+  --agent-quote-fill: var(--agent-quote-tint-3-background-color);
+}
+
+.caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3xs) var(--space-xs);
+}
+
+.label {
+  color: var(--color-on-surface-muted);
+}
+
+.caption .label {
+  font: var(--agent-quote-label-typography);
+}
+
+.words {
+  color: var(--color-on-surface);
+  font: var(--agent-quote-typography);
+}
+
+.quote[data-variant="block"] .words {
+  text-wrap: pretty;
+}
+
+.quote[data-variant="inline"] {
+  padding-block: var(--space-sm);
+}
+
+.disclosure > summary {
+  display: block;
+  border-radius: var(--radius-sm);
+  list-style: none;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.disclosure:not([open]) .expanded,
+.disclosure[open] .collapsed {
+  display: none;
+}
+
+.toggleText,
+.inlineToggle {
+  color: var(--color-primary);
+  font: var(--type-label-button);
+}
+
+.inlineToggle {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .disclosure > summary {
+    position: relative;
+  }
+
+  .disclosure > summary::before {
+    position: absolute;
+    inset: 50% 0 auto;
+    min-block-size: var(--space-target-touch);
+    block-size: 100%;
+    transform: translateY(-50%);
+    content: "";
+  }
+}
+
+.quote[data-variant="reason"] {
+  display: grid;
+  gap: 6px;
+  border-radius: var(--agent-quote-rounded);
+  padding: var(--agent-quote-padding) var(--space-sm);
+  background: var(--color-surface-sunken);
+}
+
+.quote[data-variant="reason"] .words {
+  text-wrap: pretty;
+}
+
+.quote[data-variant="reason"] .toggleText {
+  font: var(--type-body-sm);
+  font-weight: 500;
+}

@@ -1,0 +1,56 @@
+.stage {
+  inline-size: calc(100% - 58px);
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+}
+
+@media (min-width: 1024px) {
+  .stage:not([data-run]) > section {
+    max-inline-size: var(--tombstone-story-context-width);
+  }
+}
+
+.stage[data-run] > section {
+  max-inline-size: var(--tombstone-story-run-width);
+}
+
+.label {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.sheet {
+  display: grid;
+  gap: 10px;
+  padding: 14px var(--space-md);
+}
+
+.record {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.record b {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.status {
+  margin-inline-start: 6px;
+  vertical-align: middle;
+}
+
+.notice {
+  margin-block-start: 14px;
+}
+
+.phoneBody {
+  padding: var(--space-icon-md) var(--space-control-sm) var(--space-md);
+}
+
+.phone[data-tombstone-phone] {
+  inline-size: calc(100% - 90px);
+  container-type: inline-size;
+}

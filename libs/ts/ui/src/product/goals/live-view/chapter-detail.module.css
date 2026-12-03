@@ -1,0 +1,310 @@
+.sheet {
+  --detail-lead: max(36px, 1.25rem);
+  --detail-row-gap: var(--space-xs);
+
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: var(--sheet-x);
+  inset-block: var(--sheet-start) var(--sheet-end);
+  inline-size: var(--sheet-width);
+  max-block-size: var(--sheet-height);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  box-sizing: border-box;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  cursor: default;
+  touch-action: pan-y;
+  user-select: text;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-xs);
+  padding: var(--space-xs) var(--space-lg);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.sheet:not([data-compact-detail]) .header {
+  padding-block: var(--space-2xs);
+}
+
+.header > div:first-child {
+  flex: 1 1 210px;
+  min-inline-size: 0;
+}
+
+.header h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+  overflow-wrap: anywhere;
+}
+
+.sheet[data-compact-detail] .header h2 {
+  font: var(--type-headline-sm);
+}
+
+.header p {
+  margin: var(--space-3xs) 0 0;
+  color: var(--color-on-surface-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.headerAction {
+  min-block-size: var(--space-target-touch);
+  min-inline-size: var(--space-target-touch);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  min-block-size: 0;
+  gap: var(--space-lg);
+  padding: var(--space-2xs) var(--space-lg) var(--space-3xs);
+}
+
+.columns[data-single-column] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sheet[data-compact-detail] .columns {
+  padding-block: var(--space-2xs);
+}
+
+.column {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.lanes {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-xs);
+}
+
+.laneWindow {
+  min-inline-size: 0;
+}
+
+.lane[data-unfitted],
+.lane li[data-unfitted],
+.pagination[data-unfitted] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.pagination[data-unfitted] {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+}
+
+.lane {
+  min-inline-size: 0;
+}
+
+.lane h3 {
+  margin: 0 0 var(--space-3xs);
+  font: var(--type-label-md);
+}
+
+.lane ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lane li + li {
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.record,
+.event summary,
+.eventLine {
+  display: grid;
+  grid-template-columns: var(--detail-lead) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--detail-row-gap);
+  min-block-size: 32px;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+.record,
+.event summary {
+  cursor: pointer;
+}
+
+.record {
+  text-rendering: inherit;
+  inline-size: 100%;
+  border: 0;
+  padding: var(--space-3xs) 0;
+  background: none;
+  text-decoration: none;
+}
+
+.rowLead {
+  display: flex;
+  grid-column: 1;
+  align-items: center;
+}
+
+.rowText {
+  grid-column: 2;
+  min-inline-size: 0;
+  overflow-wrap: normal;
+}
+
+.rowText:first-child {
+  grid-column: 1 / 3;
+}
+
+.rowEnd {
+  grid-column: 3;
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.rowText small {
+  display: block;
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
+}
+
+.actorName {
+  white-space: nowrap;
+}
+
+.event summary {
+  list-style: none;
+}
+
+.event summary,
+.eventLine {
+  grid-template-columns: max-content minmax(0, 1fr) auto;
+  column-gap: var(--space-lg);
+}
+
+.event summary::-webkit-details-marker {
+  display: none;
+}
+
+.event time,
+.eventLine time {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.event p {
+  margin: 0 0 var(--space-xs);
+  padding-inline-start: calc(var(--detail-lead) + var(--detail-row-gap));
+}
+
+.pagination {
+  --full-page-action-typography: var(--type-label-md);
+  display: flex;
+  gap: var(--space-sm);
+  margin-block-start: var(--space-3xs);
+  padding-inline: 0;
+}
+
+.pagination .pageButton {
+  padding-inline: 0;
+}
+
+.empty {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+}
+
+.cover {
+  flex: 0 0 36px;
+  inline-size: 36px;
+  max-inline-size: 36px;
+  block-size: 42px;
+  overflow: clip;
+}
+
+.sheet[data-detail-role="task-checkpoint"] {
+  position: relative;
+  inset: auto;
+  inline-size: 100%;
+  max-block-size: none;
+  grid-template-rows: auto auto;
+  color: var(--color-on-surface);
+}
+.sheet[data-detail-role="task-checkpoint"] .header {
+  padding: var(--space-sm) var(--space-md);
+}
+.sheet[data-detail-role="task-checkpoint"] .header time {
+  font: var(--type-body-xs);
+}
+.sheet[data-detail-role="task-checkpoint"] .columns {
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+}
+.sheet[data-detail-role="task-checkpoint"]:not(:has(> header)) {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.record[data-task-record] {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-block-size: 43px;
+  padding: var(--space-2xs) var(--space-xs);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+.record[data-task-record] .rowText {
+  display: grid;
+  grid-column: 1;
+  gap: var(--space-2xs);
+}
+.record[data-task-record] .rowText > strong {
+  font-weight: 700;
+  font-family: var(--font-instrument-sans);
+}
+.record[data-task-record] .rowEnd {
+  grid-column: 2;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+.rowText .taskRecordByline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-xs);
+}
+.taskRecordActor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+@media (width <= 640px) {
+  .sheet[data-detail-role="task-checkpoint"] .columns {
+    grid-template-columns: minmax(0, 1fr);
+    padding-inline: var(--space-xs);
+  }
+}
+@media (width <= 640px), (pointer: coarse) {
+  .record[data-task-record] {
+    min-block-size: var(--space-2xl);
+  }
+}

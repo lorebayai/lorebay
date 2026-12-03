@@ -1,0 +1,19 @@
+.frame {
+  padding: var(--space-md);
+}
+
+.pane {
+  max-inline-size: 48rem;
+  min-inline-size: 0;
+}
+
+.narrow {
+  container: knowledge-page / inline-size;
+  inline-size: min(100%, 320px);
+}
+
+.receipt {
+  margin-block-end: 0;
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}

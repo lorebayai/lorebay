@@ -1,0 +1,333 @@
+.vendors {
+  display: flex;
+  padding-block: var(--space-xs);
+}
+
+.vendor {
+  display: grid;
+  min-inline-size: 0;
+  flex: var(--vendor-weight) 1 0;
+}
+
+.vendorLabel {
+  color: var(--color-on-surface);
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  font: var(--type-label-md);
+}
+
+.vendor > button {
+  justify-items: start;
+  text-align: start;
+}
+
+.vendor > button[aria-pressed="true"] {
+  --button-ghost-background-color: var(--color-primary-subtle);
+}
+
+.segment {
+  block-size: var(--vendor-bar-height);
+  border-inline-end: var(--space-border) solid var(--color-surface);
+  background: var(--color-primary);
+}
+
+.vendor:first-child .segment {
+  border-start-start-radius: var(--radius-full);
+  border-end-start-radius: var(--radius-full);
+}
+
+.vendor:last-child .segment {
+  border-inline-end: 0;
+  border-start-end-radius: var(--radius-full);
+  border-end-end-radius: var(--radius-full);
+}
+
+.segment[data-selected] {
+  background: var(--color-on-surface);
+}
+
+.list,
+.rowBoundary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) fit-content(55%);
+}
+
+.list {
+  gap: 0;
+  padding: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+}
+
+.list > *,
+.groupTitle {
+  grid-column: 1 / -1;
+}
+
+.list > .group,
+.list > .rowBoundary,
+.list > .group > .rowBoundary {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
+.groupTitle {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-surface);
+  font: var(--type-label-md);
+}
+
+.rowBoundary {
+  align-items: center;
+  padding-inline: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row {
+  inline-size: 100%;
+  min-block-size: 4.25rem;
+  padding: var(--space-sm);
+  border-radius: 0;
+  text-align: start;
+}
+
+.row[data-view="history"] {
+  min-block-size: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row[aria-expanded="true"] {
+  --button-ghost-background-color: var(--color-primary-subtle);
+}
+
+.rowBoundary > .row {
+  --button-ghost-background-color: transparent;
+  --button-ghost-hover-background-color: transparent;
+
+  grid-area: 1 / 2;
+  min-inline-size: 0;
+}
+
+.rowBoundary > .row:not([data-view="history"]) {
+  align-items: end;
+}
+
+.rowSelection {
+  display: flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-inline-end: var(--space-sm);
+}
+
+.rowEnd {
+  display: grid;
+  grid-area: 1 / 3;
+  align-self: end;
+  min-inline-size: 0;
+  margin-block-end: var(--space-sm);
+  margin-inline-start: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+
+.rowSelection:empty,
+.rowEnd:empty {
+  display: none;
+}
+
+.rowBoundary:has(> .row[aria-expanded="true"]) {
+  background: var(--color-primary-subtle);
+}
+
+@media (hover: hover) {
+  .rowBoundary:hover {
+    background: var(--color-primary-subtle);
+  }
+}
+
+.rowLayout {
+  display: grid;
+  grid-template-columns:
+    auto minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 1.4fr)
+    minmax(0, 0.75fr);
+  align-items: center;
+  gap: var(--space-3xs) var(--space-md);
+  min-inline-size: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.rowLayout[data-view="history"] {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.rowLayout > svg {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.mark {
+  display: flex;
+  grid-row: span 2;
+}
+
+.primary,
+.sponsor {
+  font: var(--type-label-md);
+}
+
+.spaces {
+  grid-column: 2 / -1;
+  min-block-size: 1lh;
+}
+
+.primary small,
+.seen,
+.spaces {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font: var(--type-body-sm);
+}
+
+.status::before {
+  content: "";
+  flex: none;
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface-muted);
+}
+
+.status[data-state="Working"]::before {
+  background: var(--color-primary);
+}
+
+.status[data-state^="Waiting"]::before {
+  background: var(--color-accent);
+}
+
+@container settings-page (width < 49rem) {
+  .vendors {
+    flex-wrap: wrap;
+    gap: var(--space-xs);
+  }
+
+  .vendor {
+    flex: 0 1 auto;
+  }
+
+  .vendor > button {
+    box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+  }
+
+  .segment {
+    display: none;
+  }
+}
+
+@container settings-page (width < 30rem) {
+  .rowLayout:not([data-view="history"]) {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2xs) var(--space-xs);
+  }
+
+  .mark {
+    grid-row: 1;
+  }
+
+  .rowLayout:not([data-view="history"]) > :not(.mark, .primary) {
+    grid-column: 1 / -1;
+  }
+}
+
+.badgedTile {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.tileBadge {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-end: 0;
+}
+
+.primary strong {
+  font-weight: 500;
+}
+
+.vendorChoice.vendorChoice[aria-pressed="true"] {
+  background: var(--color-primary-subtle);
+  border-color: var(--color-primary);
+  color: var(--color-on-surface);
+}
+
+.primary strong,
+.status,
+.historyName,
+.historyStatus {
+  color: var(--color-on-surface);
+}
+
+.historyIdentity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.historyName {
+  overflow-wrap: anywhere;
+  font: var(--type-label-md);
+  font-weight: 700;
+}
+
+.historyStatus {
+  font: var(--type-body-md);
+}
+
+.badgedTile .badgedFace {
+  border-radius: var(--radius-md);
+  font: var(--type-label-button);
+  font-weight: 600;
+}
+
+.vendorChoice.vendorChoice {
+  font: var(--type-label-md);
+}
+
+.badgedTile[data-form="pane"] .badgedFace {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+  font: var(--type-headline-sm);
+  font-size: 1.0625rem;
+}
+
+@container settings-page (width < 25rem) {
+  .rowLayout[data-view="history"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-xs) var(--space-sm);
+  }
+
+  .historyIdentity {
+    grid-column: 1 / -1;
+  }
+
+  .rowLayout[data-view="history"] > svg {
+    grid-area: 2 / 2;
+  }
+}

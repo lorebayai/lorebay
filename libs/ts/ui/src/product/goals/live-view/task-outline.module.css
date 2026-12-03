@@ -1,0 +1,117 @@
+.bars {
+  display: flex;
+  gap: 3px;
+  inline-size: 100%;
+}
+.bars i {
+  flex: 1;
+  block-size: var(--bar, 10px);
+  border-radius: 3px;
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 1.5px var(--color-outline);
+}
+.bars i[data-done] {
+  background: var(--color-primary);
+  box-shadow: none;
+}
+.bars i[data-now] {
+  background: var(--color-bar-soft);
+  box-shadow: none;
+}
+.serves svg,
+.outside svg {
+  flex: none;
+  inline-size: 14px;
+  block-size: 14px;
+}
+.panelBody {
+  display: grid;
+  flex: 1;
+  gap: var(--space-lg);
+  align-content: start;
+  padding: var(--space-xs) 20px 20px;
+  overflow: auto;
+}
+.panelBody[data-bare] {
+  padding: 0;
+}
+.panelFigure {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+.panelFigure strong {
+  color: var(--color-on-surface);
+  font: var(--type-number-lg);
+}
+.panelFigure .bars i {
+  block-size: 14px;
+}
+.run {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.run li {
+  position: relative;
+  display: flex;
+  gap: var(--space-sm);
+  padding-block-end: 20px;
+}
+.run li:last-child {
+  padding-block-end: 0;
+}
+.run li:not(:last-child)::before {
+  position: absolute;
+  inset-block: 24px 0;
+  inset-inline-start: 11px;
+  inline-size: 2px;
+  background: var(--color-primary);
+  content: "";
+}
+.runMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: var(--radius-full);
+  color: var(--color-on-primary);
+  background: var(--color-primary);
+}
+.run li[data-state="live"] .runMark {
+  background: none;
+}
+.run li[data-state="stopped"] .runMark {
+  color: var(--color-on-danger-fill);
+  background: var(--color-danger-fill);
+}
+.runMark svg {
+  inline-size: 14px;
+  block-size: 14px;
+}
+.run strong,
+.run small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.run strong {
+  font: var(--type-label-md);
+  line-height: 24px;
+}
+.run small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+.outside {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}

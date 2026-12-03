@@ -1,0 +1,22 @@
+.stage {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: min(100%, var(--storage-bar-story-width));
+}
+
+.stage[data-phone] {
+  inline-size: min(100%, var(--storage-bar-story-phone-width));
+}
+
+@media (width < 640px) {
+  .stage {
+    inline-size: min(100%, var(--storage-bar-story-narrow-width));
+  }
+
+  .stage[data-phone] {
+    inline-size: min(
+      100%,
+      calc(var(--storage-bar-story-narrow-width) - var(--space-2xs))
+    );
+  }
+}

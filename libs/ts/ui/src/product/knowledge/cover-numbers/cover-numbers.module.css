@@ -1,0 +1,74 @@
+.bars {
+  display: inline-flex;
+  align-items: end;
+  gap: var(--space-3xs);
+  inline-size: min(22ch, 132px);
+  max-inline-size: 100%;
+  block-size: var(--space-row-table);
+}
+
+.bars i {
+  flex: 1;
+  background: var(--color-knowledge-chart-muted);
+  border-radius: 1.5px 1.5px 0 0;
+}
+
+.bars i[data-last] {
+  background: var(--color-primary);
+}
+
+.bars[data-variant="cover"] i {
+  background: color-mix(in srgb, var(--cover-ink) 80%, var(--cover));
+}
+
+.bars[data-variant="cover"] i[data-last] {
+  background: var(--cover-ink);
+}
+
+.bars[data-variant="phone"] {
+  flex: 1 1 0;
+  inline-size: auto;
+  min-inline-size: min(100%, var(--space-xl));
+  max-inline-size: 120px;
+  block-size: var(--space-lg);
+}
+
+.bars[data-variant="byline"] {
+  flex: none;
+  inline-size: 82px;
+  block-size: var(--space-xl);
+}
+
+@container knowledge-cover (width > 852px) {
+  .bars[data-variant="cover"] {
+    inline-size: 224px;
+    block-size: var(--space-target-touch);
+  }
+}
+
+@container knowledge-cover (width < 572px) {
+  .bars[data-variant="cover"] {
+    inline-size: 88px;
+    block-size: var(--space-control-sm);
+  }
+}
+
+@container knowledge-cover (width < 332px) {
+  .bars[data-variant="cover"] {
+    display: none;
+  }
+}
+
+@container knowledge-page (width <= 9rem) {
+  .bars[data-variant="phone"] {
+    block-size: var(--space-md);
+  }
+}
+
+@container (width < 440px) {
+  .bars[data-variant="byline"] {
+    flex-basis: auto;
+    gap: var(--space-border);
+    inline-size: var(--space-3xl);
+  }
+}

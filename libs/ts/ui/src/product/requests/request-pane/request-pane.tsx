@@ -1,0 +1,203 @@
+"use client";
+
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { ArrowLeft } from "lucide-react";
+import type { ReactNode, Ref } from "react";
+import { Button } from "../../../primitives/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogTitle,
+  type DialogContentProps,
+} from "../../../primitives/dialog";
+import { Link } from "../../../primitives/link";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { partClassName } from "../../../styles/part-class-name";
+import styles from "./request-pane.module.css";
+
+export type RequestPaneProps = Omit<PartProps<"section">, "children"> & {
+  children?: ReactNode;
+  head?: ReactNode;
+  words?: ReactNode;
+  evidence?: ReactNode;
+  footer?: ReactNode;
+  outcome?: ReactNode;
+  /** Scroll the actions with the words on the phone. */
+  flow?: boolean;
+};
+
+export function RequestPane({
+  children,
+  className,
+  head,
+  words,
+  evidence,
+  footer,
+  outcome,
+  flow,
+  render,
+  ...props
+}: RequestPaneProps) {
+  const foot = outcome ?? footer;
+  return renderElement(
+    "section",
+    mergeProps(
+      {
+        className: partClassName(styles.paneCard, className),
+        "aria-label": "Selected record",
+        "data-flow": flow || undefined,
+        children: (
+          <>
+            <div className={styles.paneBody}>
+              {head}
+              {words}
+              {evidence}
+              {children}
+            </div>
+            {foot != null && <div className={styles.decisionFoot}>{foot}</div>}
+          </>
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}
+
+export type PhonePaneProps = {
+  title: string;
+  back?: string;
+  close: () => void;
+  children: ReactNode;
+  headerStatus?: ReactNode;
+  bodyRef?: Ref<HTMLDivElement>;
+  initialFocus?: DialogContentProps["initialFocus"];
+};
+
+export function PhonePane({
+  title,
+  back = "Back to list",
+  close,
+  children,
+  headerStatus,
+  bodyRef,
+  initialFocus = "content",
+}: PhonePaneProps) {
+  return (
+    <Dialog
+      open
+      presentation="dialog"
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <DialogBackdrop className={styles.phoneDecisionBackdrop} />
+      <DialogContent
+        className={styles.phoneDecision}
+        initialFocus={initialFocus}
+        data-request-phone-pane=""
+      >
+        <VisuallyHidden render={<DialogTitle />}>{title}</VisuallyHidden>
+        <div className={styles.phonePaneHead}>
+          <Button variant="ghost" leadingIcon={ArrowLeft} onClick={close}>
+            {back}
+          </Button>
+          {headerStatus && (
+            <p role="status" className={styles.phoneDestination}>
+              {headerStatus}
+            </p>
+          )}
+        </div>
+        <div className={styles.phonePaneBody} ref={bodyRef}>
+          {children}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export type RequestRefProps = Omit<PartProps<"div">, "children"> & {
+  space: { href: string; label: string };
+  target: { href: string; title: string; objectKey?: string };
+};
+
+export function RequestRef({
+  space,
+  target,
+  className,
+  render,
+  ...props
+}: RequestRefProps) {
+  return renderElement(
+    "div",
+    mergeProps(
+      {
+        className: partClassName(styles.reference, className),
+        children: (
+          <>
+            <Link href={space.href}>{space.label}</Link>
+            <span className={styles.referenceTarget}>
+              <Link href={target.href}>
+                {target.objectKey && (
+                  <>
+                    <span className={styles.referenceKey}>
+                      {target.objectKey}
+                    </span>{" "}
+                  </>
+                )}
+                {target.title}
+              </Link>
+            </span>
+          </>
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}
+
+export type OutcomeLineProps = Omit<PartProps<"div">, "children"> & {
+  words: string;
+  detail?: string;
+  action?: { label: string; run: () => void };
+};
+
+export function OutcomeLine({
+  words,
+  detail,
+  action,
+  className,
+  render,
+  ...props
+}: OutcomeLineProps) {
+  return renderElement(
+    "div",
+    mergeProps(
+      {
+        className: partClassName(styles.outcome, className),
+        "data-outcome": "",
+        children: (
+          <>
+            <span className={styles.outcomeWords}>
+              <strong role="status">{words}</strong>
+              {detail && <span>{detail}</span>}
+            </span>
+            {action && (
+              <Button variant="secondary" onClick={action.run}>
+                {action.label}
+              </Button>
+            )}
+          </>
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}

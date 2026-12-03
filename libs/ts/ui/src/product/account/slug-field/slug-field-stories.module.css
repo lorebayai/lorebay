@@ -1,0 +1,114 @@
+.desktop {
+  max-inline-size: var(--slug-field-story-width);
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.breadcrumb {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  min-block-size: var(--top-bar-height);
+  padding-inline: var(--space-icon-md);
+}
+
+.tray {
+  margin: var(--space-xs) var(--space-lg) var(--space-lg);
+}
+
+.tray .desktopCard {
+  gap: 0;
+  padding-block: var(--space-3xs);
+}
+
+.description,
+.footer {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.description {
+  padding-block: 13px var(--space-3xs);
+  text-wrap: pretty;
+}
+
+.name {
+  max-inline-size: var(--slug-field-story-name-width);
+}
+
+@container settings-row (width > 560px) {
+  .name,
+  .address {
+    margin-block-start: -6px;
+  }
+
+  .name,
+  .orgTile {
+    margin-block-end: -6px;
+  }
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) 14px;
+  padding-block: var(--space-sm) 14px;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.footer > span {
+  flex: 1 1 var(--slug-field-story-footer-width);
+  min-inline-size: 0;
+}
+
+.phone {
+  max-inline-size: var(--slug-field-story-phone-width);
+}
+
+.phoneTitle {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.back[data-variant="ghost"] {
+  color: var(--color-primary);
+}
+
+.phone .phoneCard {
+  display: grid;
+  flex: none;
+  gap: 0;
+  padding: 14px var(--space-md) var(--space-md);
+}
+
+.handle {
+  margin-block-end: var(--space-xs);
+  font: var(--type-label-md);
+}
+
+@media (width <= 640px) {
+  .desktop {
+    margin-inline: min(29px, 7.25vw);
+  }
+
+  .phone {
+    margin-inline: 15px;
+  }
+
+  .breadcrumb {
+    padding-inline: 14px;
+  }
+
+  .tray {
+    margin: 6px 14px var(--space-md);
+  }
+
+  .footer > button {
+    inline-size: 100%;
+  }
+}

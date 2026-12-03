@@ -1,0 +1,101 @@
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { partClassName } from "../../../styles/part-class-name";
+import styles from "./verb-counts.module.css";
+
+const verbs = ["answer", "approve", "review", "decide"] as const;
+
+export type RequestVerb = (typeof verbs)[number];
+
+export type VerbCount = {
+  verb: RequestVerb;
+  count: number;
+  label?: string;
+};
+
+export type VerbCountsProps = Omit<PartProps<"span">, "children"> & {
+  counts: readonly VerbCount[];
+  loading?: boolean;
+  phone?: boolean;
+};
+
+function countItems(counts: readonly VerbCount[]) {
+  return counts.map(({ verb, count, label }) => (
+    <span className={styles.verbCount} data-zero={count === 0} key={verb}>
+      <span className={styles.verbTicks} aria-hidden="true">
+        {Array.from({ length: Math.min(6, count) }, (_, position) => (
+          <span className={styles.tick} key={position} data-verb={verb} />
+        ))}
+      </span>
+      <span>
+        <b className={styles.number}>{count > 99 ? "99+" : count}</b>{" "}
+        {label ?? `to ${verb}`}
+      </span>
+    </span>
+  ));
+}
+
+export function VerbCounts({
+  counts,
+  loading,
+  phone,
+  className,
+  render,
+  ...props
+}: VerbCountsProps) {
+  const visible = counts.filter(({ count }) => count > 0);
+  return renderElement(
+    "span",
+    mergeProps(
+      {
+        className: partClassName(styles.verbCounts, className),
+        "aria-hidden": loading || undefined,
+        "data-loading": loading || undefined,
+        "data-phone": phone || undefined,
+        "data-four-verbs": visible.length === 4 || undefined,
+        children: countItems(visible),
+      },
+      props,
+    ),
+    render,
+  );
+}
+
+export type RequestVerbCountsProps = Omit<PartProps<"div">, "children"> & {
+  /** Nonnegative whole counts. Values above 99 display as 99+. */
+  counts: Readonly<Record<RequestVerb, number>>;
+  variant?: "inline" | "grid";
+  /** Text after each count, such as "to answer". */
+  verbLabel?: (verb: RequestVerb) => string;
+};
+
+export function RequestVerbCounts({
+  counts,
+  variant = "inline",
+  verbLabel = (verb) => `to ${verb}`,
+  className,
+  render,
+  ...props
+}: RequestVerbCountsProps) {
+  return renderElement(
+    "div",
+    mergeProps(
+      {
+        className: partClassName(styles.requestChipCounts, className),
+        "data-variant": variant,
+        children: countItems(
+          verbs.map((verb) => ({
+            verb,
+            count: counts[verb],
+            label: verbLabel(verb),
+          })),
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}

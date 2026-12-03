@@ -1,0 +1,148 @@
+.shelf {
+  display: grid;
+  gap: var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  min-inline-size: 0;
+  padding: var(--space-sm);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+.shelf[data-outline-shelf] {
+  border: 1px solid var(--color-outline-subtle);
+}
+.shelf p {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+}
+.shelfAction {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  justify-self: start;
+  min-block-size: 30px;
+  white-space: nowrap;
+}
+.head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2xs);
+  flex-wrap: wrap;
+}
+.head h2 {
+  font: var(--type-body-md);
+  font-weight: 650;
+  margin: 0;
+}
+.papers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-xs);
+}
+.papers:has(> :only-child) {
+  grid-template-columns: minmax(0, 90px);
+}
+.papers:has(> :nth-child(2):last-child) {
+  grid-template-columns: repeat(2, minmax(0, 100px));
+}
+.paper {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: var(--type-body-xs);
+  text-align: start;
+  padding: 0;
+  cursor: pointer;
+  overflow-wrap: normal;
+}
+.paper strong {
+  font-weight: 600;
+  text-wrap: balance;
+}
+.paper[data-draft] > :first-child {
+  justify-self: start;
+  outline: 1px dashed var(--color-outline-strong);
+  outline-offset: -1px;
+}
+.paper:focus-visible,
+.proposal:focus-visible,
+.child:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+}
+.proposal {
+  display: grid;
+  align-items: center;
+  gap: var(--space-xs);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: inherit;
+  text-align: start;
+  cursor: pointer;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  padding: var(--space-xs);
+  border: var(--space-border) dashed var(--color-outline-strong);
+  font: inherit;
+}
+.child {
+  display: grid;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: var(--space-2xs) var(--space-xs);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  color: inherit;
+  font: var(--type-body-xs);
+  text-align: start;
+  cursor: pointer;
+}
+.child > span:first-child,
+.proposal > span {
+  display: grid;
+}
+.child small {
+  color: var(--color-on-surface-muted);
+  font: inherit;
+}
+.proposal small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  text-wrap: pretty;
+}
+@media (width <= 640px), (pointer: coarse) {
+  .shelf[data-outline-shelf] :is(.shelfAction, .paper, .proposal) {
+    min-block-size: var(--space-target-touch);
+  }
+}
+.stepFigure {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  gap: var(--space-2xs);
+  white-space: nowrap;
+}
+.stepTicks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.stepTicks i {
+  box-sizing: border-box;
+  inline-size: 7px;
+  block-size: 11px;
+  border: 1px solid var(--color-outline-subtle);
+  border-radius: 2px;
+}
+.stepTicks i[data-done] {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}

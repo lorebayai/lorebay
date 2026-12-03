@@ -1,0 +1,141 @@
+.samples {
+  max-inline-size: 350px;
+  gap: 0;
+}
+
+.row {
+  display: grid;
+  min-inline-size: 0;
+  justify-items: start;
+  gap: 6px;
+  padding-block: var(--space-sm);
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row:first-child {
+  padding-block-start: 0;
+}
+
+.row:last-child {
+  padding-block-end: 0;
+}
+
+.label {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.picker {
+  display: grid;
+  max-inline-size: var(--agent-mark-picker-width);
+  gap: var(--space-border);
+  padding: 6px;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--agent-mark-picker-rounded);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-float);
+}
+
+.group {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-border);
+}
+
+.groupLabel {
+  padding: 6px var(--space-xs) var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.5;
+}
+
+.option {
+  display: flex;
+  min-block-size: var(--space-row-list);
+  min-inline-size: 0;
+  align-items: center;
+  gap: 10px;
+  padding: 6px var(--space-xs);
+  border-radius: var(--agent-mark-picker-option-rounded);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.option[data-selected] {
+  background: var(--color-surface-hover);
+}
+
+.option:focus-visible {
+  background: var(--color-surface-hover);
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .option:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.personName {
+  flex: 1 1 min-content;
+  font: var(--type-body-md);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+.personOption {
+  flex-wrap: wrap;
+}
+
+.role {
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  text-align: end;
+}
+
+.separator {
+  block-size: var(--space-border);
+  margin: 5px var(--space-3xs);
+  background: var(--color-outline-subtle);
+}
+
+.phone {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.phone h3 {
+  margin: 0;
+  font: inherit;
+}
+
+.phoneList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@media (width < 640px) {
+  .samples {
+    inline-size: calc(
+      100% - 2 * (var(--space-md) + var(--space-sm) + var(--space-border))
+    );
+  }
+
+  .picker {
+    inline-size: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .option {
+    min-block-size: var(--space-target-touch);
+  }
+}

@@ -1,0 +1,667 @@
+"use client";
+
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { MessageSquare, PencilLine } from "lucide-react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { Icon } from "../../../icon";
+import { Button } from "../../../primitives/button";
+import { Input } from "../../../primitives/input";
+import { Kbd } from "../../../primitives/kbd";
+import { Textarea } from "../../../primitives/textarea";
+import { Tile } from "../../../primitives/tile";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { partClassName } from "../../../styles/part-class-name";
+import { StatusLabel, type StatusLabelValue } from "../../shared/status-label";
+import { RequestRowHeld } from "../request-row/request-row-held";
+import styles from "./answer-options.module.css";
+
+const holdMilliseconds = 10_000;
+const ownAnswer = "Write my own answer";
+const answered = { object: "request", state: "answered" } as const;
+
+const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
+export type AnswerOption = {
+  id: string;
+  label: string;
+  recommended?: boolean;
+  editor?: { placeholder: string; submitLabel: string };
+  outcome?: {
+    verb: string;
+    subject?: string;
+    status: Extract<StatusLabelValue, { object: "request" | "review" }>;
+  };
+};
+
+export type AnswerPick = {
+  option: AnswerOption;
+  text?: string;
+  keyboard: boolean;
+};
+
+export type AnswerOptionsInitialState =
+  | { kind: "editor"; option: AnswerOption }
+  | { kind: "held"; pick: AnswerPick }
+  | { kind: "recorded"; pick: AnswerPick; time: string };
+
+type HeldAnswer = Extract<AnswerOptionsInitialState, { kind: "held" }> & {
+  until: number;
+};
+
+function holdAnswer(pick: AnswerPick): HeldAnswer {
+  return { kind: "held", pick, until: Date.now() + holdMilliseconds };
+}
+
+function remainingHold(answer: HeldAnswer) {
+  return answer.until - Date.now();
+}
+
+type AnswerState =
+  | { kind: "idle" }
+  | { kind: "editor"; option: AnswerOption; keyboard?: boolean }
+  | HeldAnswer
+  | { kind: "recorded"; pick: AnswerPick; time: string; animate?: boolean }
+  | { kind: "lost"; pick?: AnswerPick };
+
+export type AnswerOptionsLabels = {
+  answered: string;
+  ownAnswerPlaceholder: (asker?: string) => string;
+  ownAnswerSubmit: string;
+  /** `answer` reads like "Answered Refund $640". */
+  recorded: (answer: string, time: string) => string;
+  alreadyAnswered: (time: string) => string;
+  notRecorded: (picked: string) => string;
+  nothingLeft: string;
+  undo: string;
+  undoHint: string;
+  undone: string;
+};
+
+const answerOptionsLabels: AnswerOptionsLabels = {
+  answered: "Answered",
+  ownAnswerPlaceholder: (asker) => `Tell ${asker || "them"} what to do instead`,
+  ownAnswerSubmit: "Send",
+  recorded: (answer, time) =>
+    `You ${answer.charAt(0).toLowerCase() + answer.slice(1)} · on the web · ${time}`,
+  alreadyAnswered: (time) => `Already answered by you in chat at ${time}`,
+  notRecorded: (picked) => `your pick, ${picked}, wasn't recorded`,
+  nothingLeft: "nothing left to answer",
+  undo: "Undo",
+  undoHint: "Undo for 10 seconds.",
+  undone: "Undone",
+};
+
+export type AnswerOptionsProps = Omit<PartProps<"div">, "children"> & {
+  options: readonly AnswerOption[];
+  variant?: "inline" | "stacked";
+  layout?: "phone" | "compact";
+  asker?: string | { name: string; tint?: 1 | 2 | 3 };
+  disabled?: boolean;
+  shortcuts?: boolean;
+  canSendWrittenAnswer?: boolean;
+  showKeys?: boolean;
+  /** Extend shortcuts to controls in the containing request row or card. */
+  scopeRef?: RefObject<HTMLElement | null>;
+  /** Read on mount. Key AnswerOptions by request when switching to a different request. */
+  initialState?: AnswerOptionsInitialState;
+  alreadyAnswered?: { answer: string; time: string; picked?: string };
+  labels?: Partial<AnswerOptionsLabels>;
+} & (
+    | {
+        onPick?: never;
+        /** Records a written answer immediately, or a pick after its Undo window. */
+        onRecord?: (pick: AnswerPick) => void;
+      }
+    | {
+        /** Hands the choice to a host that owns recording and the Undo window. */
+        onPick: (pick: AnswerPick) => void;
+        onRecord?: never;
+      }
+  );
+
+function getEditor(
+  option: AnswerOption,
+  labels: AnswerOptionsLabels,
+  asker?: string,
+) {
+  return (
+    option.editor ??
+    (option.label === ownAnswer
+      ? {
+          placeholder: labels.ownAnswerPlaceholder(asker),
+          submitLabel: labels.ownAnswerSubmit,
+        }
+      : null)
+  );
+}
+
+function answerCopy({ option, text }: AnswerPick, labels: AnswerOptionsLabels) {
+  const verb = option.outcome?.verb ?? labels.answered;
+  const subject = option.outcome
+    ? option.outcome.subject
+    : text
+      ? `“${text}”`
+      : option.label;
+  const reason = option.outcome && text ? ` · “${text}”` : "";
+  return { verb, subject, reason };
+}
+
+function spokenAnswer(pick: AnswerPick, labels: AnswerOptionsLabels) {
+  const { verb, subject, reason } = answerCopy(pick, labels);
+  return `${verb}${subject ? ` ${subject}` : ""}${reason}`;
+}
+
+export function AnswerOptions({
+  options,
+  variant = "inline",
+  layout,
+  asker,
+  disabled = false,
+  shortcuts = true,
+  canSendWrittenAnswer = true,
+  showKeys = false,
+  scopeRef,
+  initialState,
+  alreadyAnswered,
+  onPick,
+  onRecord,
+  labels: labelOverrides,
+  className,
+  render,
+  ...props
+}: AnswerOptionsProps) {
+  const labels = { ...answerOptionsLabels, ...labelOverrides };
+  const name = typeof asker === "string" ? asker : asker?.name;
+  const tint = typeof asker === "string" ? 1 : (asker?.tint ?? 1);
+  const recommended = options.find(
+    (option) => option.recommended && option.label !== ownAnswer,
+  );
+  const ordered = recommended
+    ? [recommended, ...options.filter((option) => option !== recommended)]
+    : options;
+  const choices =
+    variant === "stacked"
+      ? [
+          ...ordered.filter((option) => option.label !== ownAnswer),
+          ...ordered.filter((option) => option.label === ownAnswer),
+        ]
+      : ordered;
+  const [state, setState] = useState<AnswerState>(() =>
+    initialState?.kind === "held"
+      ? holdAnswer(initialState.pick)
+      : (initialState ?? { kind: "idle" }),
+  );
+  const [text, setText] = useState("");
+  const [announcement, setAnnouncement] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const hadFocus = useRef(false);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const activeHold = useRef<HeldAnswer>(undefined);
+
+  if (alreadyAnswered && state.kind !== "lost") {
+    setState({
+      kind: "lost",
+      pick: state.kind === "held" ? state.pick : undefined,
+    });
+    setAnnouncement("");
+  } else if (!alreadyAnswered && state.kind === "lost") {
+    setState({ kind: "idle" });
+  }
+
+  const focusTarget = useRef<
+    | { option: string; restoreWithin?: HTMLDivElement }
+    | "editor"
+    | "undo"
+    | "result"
+  >(undefined);
+
+  function commitAnswer(pick: AnswerPick) {
+    setState({
+      kind: "recorded",
+      pick,
+      time: new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(new Date()),
+      animate: true,
+    });
+    setAnnouncement("");
+    onRecord?.(pick);
+  }
+
+  function choose(option: AnswerOption, keyboard: boolean, text?: string) {
+    if (onPick) {
+      const surface = root.current;
+      if (
+        state.kind === "editor" &&
+        surface?.contains(surface.ownerDocument.activeElement)
+      ) {
+        focusTarget.current = { option: option.id, restoreWithin: surface };
+      }
+      setState({ kind: "idle" });
+      onPick({ option, keyboard, text });
+      return;
+    }
+
+    const pick = { option, keyboard, text };
+    if (text !== undefined) {
+      focusTarget.current = "result";
+      commitAnswer(pick);
+      return;
+    }
+    const answer = holdAnswer(pick);
+    activeHold.current = answer;
+    focusTarget.current = "undo";
+    setState(answer);
+    setAnnouncement(`${spokenAnswer(pick, labels)}. ${labels.undoHint}`);
+  }
+
+  function openOption(option: AnswerOption, keyboard: boolean) {
+    if (getEditor(option, labels, name)) {
+      focusTarget.current = "editor";
+      setText("");
+      setState({ kind: "editor", option, keyboard });
+    } else {
+      choose(option, keyboard);
+    }
+  }
+
+  function restoreOptions(option: AnswerOption, isUndo = false) {
+    focusTarget.current = { option: option.id };
+    setState({ kind: "idle" });
+    setAnnouncement(isUndo ? labels.undone : "");
+  }
+
+  const handleShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      alreadyAnswered ||
+      disabled ||
+      state.kind !== "idle" ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      !/^[1-9]$/.test(event.key) ||
+      !(event.target instanceof HTMLElement) ||
+      event.target.isContentEditable ||
+      event.target.closest(
+        "input, textarea, select, [role=textbox], [role=menu], [role=listbox]",
+      )
+    ) {
+      return;
+    }
+    const button = root.current?.querySelectorAll<HTMLButtonElement>(
+      "[data-answer-option]",
+    )[Number(event.key) - 1];
+    if (!button) return;
+    event.preventDefault();
+    button.focus();
+  });
+
+  useEffect(() => {
+    if (!shortcuts) return;
+    const scope = scopeRef?.current ?? root.current;
+    if (!scope) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        scope.contains(scope.ownerDocument.activeElement) &&
+        root.current?.isConnected &&
+        !root.current.closest("[inert]")
+      ) {
+        handleShortcut(event);
+      }
+    };
+
+    scope.addEventListener("keydown", onKeyDown);
+    return () => {
+      scope.removeEventListener("keydown", onKeyDown);
+    };
+  }, [scopeRef, shortcuts]);
+
+  function record(answer: HeldAnswer) {
+    if (activeHold.current !== answer || alreadyAnswered || onPick) return;
+    activeHold.current = undefined;
+    if (undoButton.current?.matches(":focus")) {
+      focusTarget.current = "result";
+    }
+    commitAnswer(answer.pick);
+  }
+
+  function undo(answer: HeldAnswer) {
+    if (activeHold.current !== answer) return;
+    if (!onPick && remainingHold(answer) <= 0) {
+      record(answer);
+      return;
+    }
+    activeHold.current = undefined;
+    restoreOptions(answer.pick.option, true);
+  }
+
+  const recordFromTimer = useEffectEvent(record);
+
+  useLayoutEffect(() => {
+    if (alreadyAnswered || state.kind !== "held") {
+      activeHold.current = undefined;
+      return;
+    }
+    activeHold.current = state;
+    if (onPick) return;
+
+    const hold = state;
+    let timer: ReturnType<typeof setTimeout>;
+    let cancelled = false;
+    function waitForDeadline() {
+      if (cancelled || activeHold.current !== hold) return;
+      const remaining = remainingHold(hold);
+      if (remaining <= 0) recordFromTimer(hold);
+      else timer = setTimeout(waitForDeadline, Math.ceil(remaining));
+    }
+    waitForDeadline();
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [alreadyAnswered, onPick, state]);
+
+  useLayoutEffect(() => {
+    const target =
+      alreadyAnswered && hadFocus.current ? "result" : focusTarget.current;
+    const surface = root.current;
+    if (!target || !surface) return;
+
+    focusTarget.current = undefined;
+    if (
+      typeof target !== "string" &&
+      target.restoreWithin &&
+      (surface !== target.restoreWithin ||
+        !surface.isConnected ||
+        surface.closest("[inert], [hidden], [aria-hidden='true']") ||
+        !surface.getClientRects().length ||
+        surface.ownerDocument.activeElement !== surface.ownerDocument.body)
+    ) {
+      return;
+    }
+
+    const element =
+      target === "undo"
+        ? undoButton.current
+        : typeof target === "string"
+          ? surface.querySelector<HTMLElement>(`[data-answer-${target}]`)
+          : Array.from(
+              surface.querySelectorAll<HTMLElement>("[data-answer-option]"),
+            ).find((button) => button.dataset.answerOption === target.option);
+    element?.focus({ preventScroll: true });
+  }, [state, alreadyAnswered]);
+
+  function renderOption(option: AnswerOption, index: number) {
+    const key = shortcuts && index < 9 ? String(index + 1) : undefined;
+    const isOwn = option.label === ownAnswer;
+    const stacked = variant === "stacked";
+    const primary = stacked ? option === recommended : index === 0;
+    return (
+      <Button
+        key={option.id}
+        size="md"
+        variant={isOwn ? "ghost" : primary ? "primary" : "secondary"}
+        className={styles.option}
+        data-answer-option={option.id}
+        data-own={isOwn || undefined}
+        disabled={disabled}
+        focusableWhenDisabled
+        aria-keyshortcuts={disabled ? undefined : key}
+        onClick={(event) => {
+          openOption(option, event.detail === 0);
+        }}
+      >
+        {key && (
+          <Kbd className={styles.shortcut} aria-hidden="true">
+            {key}
+          </Kbd>
+        )}
+        {stacked ? (
+          <span className={styles.answerRow}>
+            <span className={styles.answerWords}>{option.label}</span>{" "}
+            {primary && name && (
+              <span className={styles.recommends}>
+                <Tile
+                  size="xs"
+                  className={styles.recommendsTile}
+                  letter={Array.from(name)[0] ?? ""}
+                  tone={tones[tint]}
+                />
+                <span>
+                  {name}{" "}
+                  <span className={styles.recommendsWord}>recommends</span>
+                </span>
+              </span>
+            )}
+            {isOwn && <Icon icon={PencilLine} className={styles.answerIcon} />}
+          </span>
+        ) : (
+          <span>{option.label}</span>
+        )}
+      </Button>
+    );
+  }
+
+  function editorKeys(
+    event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>,
+    option: AnswerOption,
+  ) {
+    if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      restoreOptions(option);
+      return;
+    }
+    if (
+      event.key === "Enter" &&
+      event.currentTarget instanceof HTMLTextAreaElement &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
+    }
+  }
+
+  let content;
+  if (alreadyAnswered) {
+    const {
+      answer,
+      time,
+      picked = state.kind === "lost"
+        ? state.pick?.text || state.pick?.option.label
+        : undefined,
+    } = alreadyAnswered;
+    content = (
+      <div
+        className={styles.lost}
+        data-answer-result=""
+        role="status"
+        tabIndex={-1}
+      >
+        <Icon icon={MessageSquare} />
+        <div>
+          <p className={styles.lostTitle}>{labels.alreadyAnswered(time)}</p>
+          <p className={styles.meta}>
+            “{answer}” ·{" "}
+            {picked ? labels.notRecorded(picked) : labels.nothingLeft}
+          </p>
+        </div>
+      </div>
+    );
+  } else if (state.kind === "recorded") {
+    const copy = spokenAnswer(state.pick, labels);
+    content = (
+      <div
+        className={styles.recorded}
+        data-answer-result=""
+        data-enter={state.animate || undefined}
+        role="status"
+        tabIndex={-1}
+      >
+        <StatusLabel {...(state.pick.option.outcome?.status ?? answered)} />
+        <span className={styles.meta}>{labels.recorded(copy, state.time)}</span>
+      </div>
+    );
+  } else if (state.kind === "held") {
+    const { verb, subject, reason } = answerCopy(state.pick, labels);
+    content = (
+      <RequestRowHeld
+        className={styles.held}
+        data-enter={!state.pick.keyboard || undefined}
+        variant="line"
+        verb={subject ? verb : `${verb}${reason}`}
+        detail={subject && `${subject}${reason}`}
+        until={state.until}
+        undoRef={undoButton}
+        undoLabel={labels.undo}
+        undoHint={labels.undoHint}
+        onUndo={() => {
+          undo(state);
+        }}
+      />
+    );
+  } else if (state.kind === "editor") {
+    const { option, keyboard } = state;
+    const editor = getEditor(option, labels, name);
+    if (editor) {
+      const stackedOwn = variant === "stacked" && option.label === ownAnswer;
+      content = (
+        <form
+          className={styles.editor}
+          data-own-editor={stackedOwn || undefined}
+          data-enter={keyboard === false || undefined}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (canSendWrittenAnswer && !disabled && text.trim()) {
+              choose(
+                option,
+                event.currentTarget.ownerDocument.activeElement ===
+                  root.current?.querySelector("[data-answer-editor]"),
+                text.trim(),
+              );
+            }
+          }}
+        >
+          {stackedOwn ? (
+            <label className={styles.editorLabel}>
+              {ownAnswer}
+              <Textarea
+                data-answer-editor=""
+                placeholder={editor.placeholder}
+                disabled={disabled}
+                value={text}
+                onChange={(event) => {
+                  setText(event.currentTarget.value);
+                }}
+                onKeyDown={(event) => {
+                  editorKeys(event, option);
+                }}
+                rows={3}
+                required
+              />
+            </label>
+          ) : (
+            <Input
+              className={styles.input}
+              data-answer-editor=""
+              aria-label={editor.placeholder}
+              placeholder={editor.placeholder}
+              autoComplete="off"
+              enterKeyHint="send"
+              disabled={disabled}
+              value={text}
+              onValueChange={setText}
+              onKeyDown={(event) => {
+                editorKeys(event, option);
+              }}
+            />
+          )}
+          {stackedOwn ? (
+            <div className={styles.editorActions}>
+              <Button
+                type="submit"
+                variant="primary"
+                disabled={disabled || !canSendWrittenAnswer}
+              >
+                {editor.submitLabel}
+              </Button>
+              <Button
+                variant="ghost"
+                onClick={() => {
+                  restoreOptions(option);
+                }}
+              >
+                Cancel
+              </Button>
+            </div>
+          ) : (
+            <Button
+              className={styles.submit}
+              type="submit"
+              variant="primary"
+              size={variant === "inline" ? "md" : "touch"}
+              disabled={disabled || !canSendWrittenAnswer || !text.trim()}
+            >
+              {editor.submitLabel}
+            </Button>
+          )}
+        </form>
+      );
+    }
+  } else {
+    content = <div className={styles.choices}>{choices.map(renderOption)}</div>;
+  }
+
+  return renderElement(
+    "div",
+    mergeProps(
+      {
+        className: partClassName(styles.root, className),
+        "data-variant": variant,
+        "data-layout": variant === "stacked" ? layout : undefined,
+        "data-show-keys": (shortcuts && showKeys) || undefined,
+        children: (
+          <div
+            ref={root}
+            onFocus={() => {
+              hadFocus.current = true;
+            }}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget)) {
+                hadFocus.current = false;
+              }
+            }}
+          >
+            {content}
+            <VisuallyHidden role="status">
+              {alreadyAnswered ? "" : announcement}
+            </VisuallyHidden>
+          </div>
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}

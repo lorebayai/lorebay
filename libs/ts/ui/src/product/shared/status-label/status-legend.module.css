@@ -1,0 +1,94 @@
+.legend {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  width: 100%;
+  min-height: var(--space-row-table);
+  padding: 6px var(--space-xs);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--color-on-surface);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform var(--status-legend-press-duration, var(--duration-button-press))
+      var(--easing-out),
+    background-color
+      var(--status-legend-color-duration, var(--duration-button-hover))
+      var(--easing-button-hover);
+}
+
+.filter:active {
+  transform: var(--status-legend-press, scale(var(--scale-button-press)));
+}
+
+.filter[data-pressed] {
+  background: var(--color-surface-hover);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-primary);
+}
+
+.filter:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-border);
+}
+
+.filter .filterLabel:is([data-variant="word"], [data-variant="failure-word"]) {
+  color: var(--color-on-surface);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .filter:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .filter {
+    min-height: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .filter {
+    --status-legend-press: none;
+    --status-legend-press-duration: 0ms;
+    --status-legend-color-duration: var(--duration-fast);
+  }
+}
+
+:global(:root[data-motion="reduce"]) .filter {
+  --status-legend-press: none;
+  --status-legend-press-duration: 0ms;
+  --status-legend-color-duration: var(--duration-fast);
+}
+
+.count {
+  color: var(--color-on-surface);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.count[data-zero="true"],
+.total {
+  color: var(--color-on-surface-muted);
+}
+
+.total {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin-block-start: var(--space-xs);
+  padding: 10px var(--space-xs) 0;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  font: var(--type-body-xs);
+}

@@ -1,0 +1,27 @@
+.stage {
+  padding: var(--space-md);
+}
+
+.stage > section {
+  max-inline-size: var(--proposal-card-story-width);
+}
+
+.stage[data-compact] > section {
+  max-inline-size: var(--proposal-card-compact-story-width);
+}
+
+.phone {
+  max-inline-size: var(--proposal-card-phone-story-width);
+  margin-inline: auto;
+}
+
+@media (width < 640px) {
+  .stage > section,
+  .stage[data-compact] > section {
+    max-inline-size: var(--proposal-card-narrow-story-width);
+  }
+
+  .phone {
+    max-inline-size: var(--proposal-card-narrow-phone-story-width);
+  }
+}

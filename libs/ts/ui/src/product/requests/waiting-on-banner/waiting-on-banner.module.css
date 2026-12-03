@@ -1,0 +1,139 @@
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  padding: 10px var(--waiting-on-banner-padding);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+}
+
+.banner[data-variant="you"] {
+  background: var(--color-primary-subtle);
+  color: var(--color-on-surface);
+}
+
+.banner[data-variant="answered"] {
+  background: transparent;
+}
+
+.banner[data-size="phone"] {
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+}
+
+.banner:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.banner .chip {
+  background: var(--color-surface-raised);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.banner > .chip,
+.person > .recipientChip {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.age {
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+  white-space: nowrap;
+}
+
+.message {
+  flex: 1 1 var(--waiting-on-banner-message-width);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.banner[data-settling] {
+  animation: waiting-on-settle var(--waiting-on-banner-settle-size)
+    var(--easing-out) both;
+}
+
+@keyframes waiting-on-settle {
+  from {
+    background: color-mix(
+      in oklab,
+      var(--color-primary-subtle) 80%,
+      transparent
+    );
+  }
+
+  to {
+    background: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banner[data-settling] {
+    animation: waiting-on-fade var(--waiting-on-banner-fade-size)
+      var(--easing-button-hover) both;
+  }
+}
+
+@keyframes waiting-on-fade {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.recipients {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  margin-block-end: var(--space-2xs);
+  font: var(--type-label-md);
+  line-height: 1.45;
+}
+
+.people {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.person {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) 10px;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block: 10px;
+}
+
+.person:first-child {
+  border-block-start: 0;
+}
+
+.who {
+  display: grid;
+  flex: 1 1 var(--waiting-on-banner-recipient-width);
+  gap: var(--space-border);
+  min-width: 0;
+  font: var(--type-label-md);
+  line-height: 1.45;
+}
+
+.detail {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}

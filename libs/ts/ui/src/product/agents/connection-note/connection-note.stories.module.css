@@ -1,0 +1,112 @@
+.inlineSpecimen {
+  max-inline-size: var(--connection-note-story-width);
+}
+
+.inlineSpecimen,
+.agentScene {
+  inline-size: min(
+    100%,
+    calc(100vw - var(--connection-note-story-gutter-size))
+  );
+}
+
+.tools {
+  gap: 6px;
+}
+
+.tool + .tool {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.tool:has(.adjacent) {
+  padding-block-end: var(--space-sm);
+}
+
+.adjacent {
+  margin-block-start: calc(-1 * var(--space-2xs));
+  margin-inline-start: calc(var(--space-control-md) + var(--space-sm));
+}
+
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+  font-weight: 500;
+  vertical-align: top;
+}
+
+.agentScene {
+  max-inline-size: var(--connection-note-agent-story-width);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--connection-note-agent-story-height);
+  padding-inline: 14px;
+}
+
+.agentBody {
+  display: grid;
+  gap: var(--space-md);
+  padding: 6px 14px var(--space-md);
+}
+
+.agentHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.agentHeading > div {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.agentHeading h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+  letter-spacing: var(--type-headline-md-tracking);
+  overflow-wrap: anywhere;
+}
+
+.harnessLine {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.phoneBody {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+}
+
+.phoneBody .tools {
+  gap: var(--space-2xs);
+  padding-block: var(--space-2xs);
+}
+
+.lead {
+  margin: 0;
+  font: var(--type-lead);
+  text-wrap: balance;
+}
+
+.lead > span {
+  color: var(--color-on-surface-muted);
+}
+
+.phone {
+  width: min(100%, var(--connection-note-phone-width));
+  margin-inline: auto;
+}

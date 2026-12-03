@@ -1,0 +1,94 @@
+import { ChevronRight, Landmark } from "lucide-react";
+import { Icon } from "../../../icon";
+import { Avatar, AvatarFallback } from "../../../primitives/avatar";
+import { Button } from "../../../primitives/button";
+import { Tile } from "../../../primitives/tile";
+import { HarnessLogo } from "../../agents/harness-logo";
+import styles from "./audit-row.module.css";
+
+export type AuditIdentity = {
+  name: string;
+  initials: string;
+  harness?: string;
+  actorNote?: string;
+  system?: boolean;
+};
+
+function ActorMark({ actor }: { actor: AuditIdentity }) {
+  if (actor.system) return <Icon icon={Landmark} size="md" />;
+  if (actor.harness) return <Tile size="xs" letter={actor.initials} />;
+  return (
+    <Avatar aria-hidden="true">
+      <AvatarFallback>{actor.initials}</AvatarFallback>
+    </Avatar>
+  );
+}
+
+function ActorName({
+  actor,
+  nested,
+}: {
+  actor: AuditIdentity;
+  nested?: boolean;
+}) {
+  return (
+    <strong className={styles.actorName}>
+      {actor.name}
+      {actor.harness && (
+        <>
+          {" "}
+          <HarnessLogo
+            harness={actor.harness}
+            presentation={nested ? "nested" : "icon"}
+          />
+        </>
+      )}
+      {actor.actorNote}
+    </strong>
+  );
+}
+
+export function AuditActor({ actor }: { actor: AuditIdentity }) {
+  return (
+    <span className={styles.actor}>
+      <ActorMark actor={actor} />
+      <ActorName actor={actor} />
+    </span>
+  );
+}
+
+export function AuditRow({
+  actor,
+  description,
+  date,
+  selected,
+  onOpen,
+}: {
+  actor: AuditIdentity;
+  description: string;
+  date: string;
+  selected?: boolean;
+  onOpen: () => void;
+}) {
+  return (
+    <Button
+      className={styles.row}
+      size="lg"
+      variant="ghost"
+      aria-expanded={selected}
+      onClick={onOpen}
+    >
+      <span className={styles.layout}>
+        <span className={styles.mark}>
+          <ActorMark actor={actor} />
+        </span>
+        <span className={styles.words}>
+          <ActorName actor={actor} nested />
+          <span className={styles.description}>{description}</span>
+        </span>
+        <span className={styles.date}>{date}</span>
+        <Icon className={styles.chevron} icon={ChevronRight} />
+      </span>
+    </Button>
+  );
+}

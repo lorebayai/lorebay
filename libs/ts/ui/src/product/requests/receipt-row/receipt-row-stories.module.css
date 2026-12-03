@@ -1,0 +1,78 @@
+.canvas {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-lg) 39px;
+  background: var(--color-surface);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.hint {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.reset {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: 500;
+}
+
+.stage {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(100%, var(--receipt-row-story-column-width)), 1fr)
+  );
+  align-items: start;
+  gap: var(--space-md);
+  border-radius: var(--receipt-row-story-stage-rounded);
+  padding: var(--receipt-row-story-stage-padding);
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.example {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.caption {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.phoneCard {
+  padding: 0;
+  box-shadow: none;
+}
+
+@media (width < 640px) {
+  .canvas {
+    padding-inline: 31px;
+  }
+
+  .canvas[data-phone] {
+    padding-inline: 0;
+  }
+
+  .canvas[data-phone] > .controls {
+    padding-inline: var(--space-md);
+  }
+
+  .stage {
+    padding: 14px;
+  }
+}

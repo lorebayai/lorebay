@@ -1,0 +1,122 @@
+.root {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  color: var(--color-on-surface);
+}
+
+.root:where([data-size="compact"]) {
+  gap: var(--space-2xs);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  font: var(--type-body-md);
+}
+
+.what {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.what strong {
+  font-weight: 600;
+}
+
+.clock {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.detail {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--now-line-grid-column-width)), 1fr)
+  );
+  gap: var(--space-sm) var(--space-md);
+  margin: 0;
+}
+
+.grid > div {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+.grid dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.grid dd {
+  margin: 0;
+  font: var(--type-body-md);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.grid dd.gridTime {
+  font: var(--type-mono-md);
+  font-weight: 500;
+}
+
+.marks {
+  display: flex;
+  gap: min(var(--now-line-step-width), 50% / var(--now-line-step-count));
+}
+
+.mark {
+  flex: 1;
+  height: var(--now-line-step-height);
+  border-radius: var(--now-line-step-rounded);
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-strong);
+}
+
+.mark[data-status="current"] {
+  background: var(--color-bar-soft);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-on-surface-muted);
+}
+
+.mark[data-status="done"] {
+  background: var(--color-primary);
+  box-shadow: none;
+}
+
+.presence {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.faces {
+  display: inline-flex;
+  flex-wrap: wrap;
+  row-gap: var(--space-2xs);
+  max-width: 100%;
+}
+
+.face {
+  box-shadow: 0 0 0 var(--space-3xs) var(--color-surface-raised);
+}
+
+.face + .face {
+  margin-inline-start: -6px;
+}

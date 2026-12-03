@@ -1,0 +1,126 @@
+.item {
+  container: access-record / inline-size;
+}
+
+.item + .item {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--access-record-row-height);
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.row:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.row[aria-expanded="true"] {
+  background: var(--color-primary-subtle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:hover {
+    background: var(--color-primary-subtle);
+  }
+}
+
+.icon {
+  display: grid;
+  place-items: center;
+  inline-size: var(--space-xl);
+  block-size: var(--space-xl);
+  border-radius: var(--radius-md);
+  color: var(--color-primary);
+  background: var(--color-primary-subtle);
+}
+
+.words {
+  display: grid;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.words > span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.end {
+  display: grid;
+  grid-template-columns: minmax(8em, max-content) auto;
+  align-items: center;
+  justify-items: start;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.status::before {
+  content: "";
+  flex: none;
+  inline-size: var(--state-chip-dot-size);
+  block-size: var(--state-chip-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--access-record-dot, var(--color-on-surface-subtle));
+}
+
+.status[data-tone="on"] {
+  --access-record-dot: var(--color-dot-success);
+}
+
+.status[data-tone="risk"] {
+  --access-record-dot: var(--color-dot-warning);
+}
+
+.status[data-tone="info"] {
+  --access-record-dot: var(--color-primary);
+}
+
+@container (width <= 500px) {
+  .row {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .end {
+    grid-column: 2;
+    justify-content: start;
+  }
+}
+
+@container access-record (width <= 17rem) {
+  .row {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: auto;
+  }
+
+  .end {
+    grid-column: 1;
+  }
+
+  .words {
+    overflow-wrap: normal;
+  }
+}

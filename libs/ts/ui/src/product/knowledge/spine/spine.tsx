@@ -1,0 +1,90 @@
+"use client";
+
+import { useLayoutEffect, useRef } from "react";
+import { cx } from "../../../styles/cx";
+import { coverColors, type CoverHue } from "../cover";
+import styles from "./spine.module.css";
+
+export interface PathPart {
+  id: string;
+  name: string;
+  hue: CoverHue;
+}
+
+export interface SpineProps {
+  folder: PathPart;
+  depth: number;
+  onOpen: (keyboard: boolean) => void;
+}
+
+export function Spine({ folder, depth, onOpen }: SpineProps) {
+  return (
+    <button
+      type="button"
+      className={cx(styles.spine, coverColors(folder.hue))}
+      data-trail-track={folder.id}
+      data-spine=""
+      data-depth={depth}
+      aria-label={`Back to ${folder.name}`}
+      onClick={(event) => {
+        onOpen(event.detail === 0);
+      }}
+    >
+      {folder.name}
+    </button>
+  );
+}
+
+export function PathBar({
+  levels,
+  count,
+  onStep,
+}: {
+  levels: readonly PathPart[];
+  count: number;
+  onStep: (depth: number, keyboard: boolean) => void;
+}) {
+  const ref = useRef<HTMLElement>(null);
+  const location = levels.map(({ id }) => id).join("/");
+  useLayoutEffect(() => {
+    const element = ref.current;
+    const current = element?.lastElementChild;
+    if (!element || !current) return;
+    const pin = () => {
+      element.scrollLeft = element.scrollWidth;
+    };
+    pin();
+    const observer = new ResizeObserver(pin);
+    observer.observe(element);
+    observer.observe(current);
+    return () => {
+      observer.disconnect();
+    };
+  }, [location]);
+  return (
+    <nav ref={ref} className={styles.levels} aria-label="Folders above">
+      {levels.map((folder, depth) => {
+        const className = cx(styles.level, coverColors(folder.hue));
+        return depth === levels.length - 1 ? (
+          <span key={folder.id} className={className} aria-current="page">
+            <span className={styles.label}>{folder.name}</span>
+            <small>{count}</small>
+          </span>
+        ) : (
+          <button
+            key={folder.id}
+            type="button"
+            className={className}
+            data-depth={depth}
+            title={folder.name}
+            onClick={(event) => {
+              onStep(depth, event.detail === 0);
+            }}
+          >
+            <span className={styles.label}>{folder.name}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

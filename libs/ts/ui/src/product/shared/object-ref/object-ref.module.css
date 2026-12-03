@@ -1,0 +1,103 @@
+.link.link {
+  display: inline;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 3px;
+}
+
+.context {
+  display: block;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.crumb {
+  margin-inline-end: 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.chevron {
+  display: inline-flex;
+  justify-content: center;
+  inline-size: var(--space-2xs);
+  vertical-align: -1px;
+}
+
+.chevron > .chevronIcon {
+  width: var(--object-ref-chevron-size);
+  height: var(--object-ref-chevron-size);
+  max-width: none;
+}
+
+.chevronIcon:dir(rtl) {
+  transform: scaleX(-1);
+}
+
+.inactive {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.key,
+.headerKey,
+.tipKey {
+  font: var(--type-mono-sm);
+  line-height: 1;
+}
+
+.key {
+  /* The key ends in a space for its accessible text; a mono space is 1ch wide. */
+  margin-inline-end: calc(6px - 1ch);
+  color: var(--color-on-surface-muted);
+}
+
+.deletedTitle {
+  text-decoration-color: var(--color-outline-strong);
+}
+
+.header {
+  display: grid;
+  gap: var(--space-2xs);
+  margin: 0;
+  border-radius: var(--radius-lg);
+  padding: 14px var(--space-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+  font-size: var(--object-ref-header-size);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.headerKey {
+  color: var(--color-on-surface-muted);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .link.link {
+    transition:
+      color var(--duration-button-hover) var(--easing-button-hover),
+      text-decoration-color var(--duration-button-hover)
+        var(--easing-button-hover);
+  }
+
+  .link.link:hover {
+    color: var(--color-primary);
+    text-decoration-color: currentColor;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link.link {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .link.link {
+  transition: none;
+}

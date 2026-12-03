@@ -1,0 +1,8 @@
+.tile[data-size] {
+  inline-size: max(var(--actor-edge, var(--tile-edge)), 1.5em);
+  block-size: max(var(--actor-edge, var(--tile-edge)), 1.5em);
+}
+
+.harness {
+  --harness-logo-size: max(0.875rem, 14px);
+}

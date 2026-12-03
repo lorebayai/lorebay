@@ -1,0 +1,23 @@
+.stage {
+  display: grid;
+  gap: var(--space-md);
+  inline-size: min(100%, var(--track-record-story-width));
+}
+
+.stage[data-phone] {
+  inline-size: min(100%, var(--track-record-story-phone-width));
+}
+
+.rows > * + * {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@media (width < 640px) {
+  .stage:not([data-phone]) {
+    inline-size: min(100%, var(--track-record-story-narrow-width));
+  }
+
+  .stage[data-phone] {
+    inline-size: min(100%, var(--track-record-story-phone-narrow-width));
+  }
+}

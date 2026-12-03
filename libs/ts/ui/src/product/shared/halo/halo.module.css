@@ -1,0 +1,105 @@
+.row {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  padding-block: var(--space-sm);
+}
+
+.open,
+.more {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: start;
+  touch-action: manipulation;
+}
+
+.open {
+  grid-row: 1;
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--halo-name-typography);
+  overflow-wrap: anywhere;
+  cursor: inherit;
+}
+
+.open::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-md);
+}
+
+.open:focus-visible {
+  outline: none;
+}
+
+.open:focus-visible::before,
+.more:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.detail {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--halo-detail-typography);
+}
+
+.first {
+  grid-row: 2;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.line strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.time {
+  font: var(--type-mono-sm);
+}
+
+.more {
+  position: relative;
+  z-index: 1;
+  grid-row: 3;
+  justify-self: start;
+  max-inline-size: 100%;
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  font: var(--halo-more-typography);
+  cursor: pointer;
+}
+
+.extra:not([hidden]) {
+  display: grid;
+  grid-row: 4;
+  gap: 6px;
+}
+
+@media (pointer: coarse) {
+  .row {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .more::before {
+    content: "";
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: max(100%, var(--space-target-touch));
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+  }
+}

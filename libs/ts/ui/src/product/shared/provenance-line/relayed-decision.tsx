@@ -1,0 +1,218 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  PhoneSheet,
+  PhoneSheetContent,
+  PhoneSheetTrigger,
+} from "../../../patterns/phone-sheet";
+import { Button } from "../../../primitives/button";
+import { DrawerClose } from "../../../primitives/drawer";
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverDescription,
+  PopoverTitle,
+  PopoverTrigger,
+} from "../../../primitives/popover";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { cx } from "../../../styles/cx";
+import { StatusLabel } from "../status-label";
+import { ProvenanceLine } from "./provenance-line";
+import { ProvenanceUndo } from "./provenance-undo";
+import styles from "./provenance-line.module.css";
+
+export type RelayedDecisionProps = {
+  title: string;
+  context: string;
+  mark: ReactNode;
+  outcome: "answered" | "approved";
+  actor: string;
+  date: string;
+  takenBackDate: string;
+  channel: string;
+  reply: { relay: ReactNode; label: string; text: string };
+  effect?: { title: string; description: string };
+  confirmationPresentation?: "popover" | "sheet" | "auto";
+  /** Persists the take back after the ten-second undo window elapses. */
+  onTakeBack?: () => void;
+  className?: string;
+};
+
+export function RelayedDecision({
+  title,
+  context,
+  mark,
+  outcome,
+  actor,
+  date,
+  takenBackDate,
+  channel,
+  reply,
+  effect,
+  confirmationPresentation = "auto",
+  onTakeBack,
+  className,
+}: RelayedDecisionProps) {
+  const [phase, setPhase] = useState<"decided" | "held" | "taken">("decided");
+  const [announcement, setAnnouncement] = useState("");
+  const moveFocus = useRef(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const undoRef = useRef<HTMLButtonElement>(null);
+  const takenRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    const target = { decided: triggerRef, held: undoRef, taken: takenRef }[
+      phase
+    ];
+    target.current?.focus({ preventScroll: true });
+  }, [phase]);
+
+  function takeBack() {
+    moveFocus.current = true;
+    setPhase("held");
+    setAnnouncement("Taken back. Undo for 10 seconds");
+  }
+
+  function undo() {
+    moveFocus.current = true;
+    setPhase("decided");
+    setAnnouncement("Take back undone");
+  }
+
+  function commit() {
+    moveFocus.current = document.activeElement === undoRef.current;
+    setPhase("taken");
+    setAnnouncement("");
+    onTakeBack?.();
+  }
+
+  const trigger = (
+    <Button
+      ref={triggerRef}
+      type="button"
+      size="sm"
+      onClick={effect ? undefined : takeBack}
+    >
+      Not me
+    </Button>
+  );
+  const sheet = confirmationPresentation === "sheet";
+  const confirmationButtonSize = sheet ? "touch" : "sm";
+  const cancel = (
+    <Button
+      ref={cancelRef}
+      type="button"
+      size={confirmationButtonSize}
+      data-cancel=""
+    />
+  );
+  const confirm = (
+    <Button
+      type="button"
+      size={confirmationButtonSize}
+      variant="danger"
+      onClick={takeBack}
+    >
+      Take it back
+    </Button>
+  );
+
+  return (
+    <div className={cx(styles.decision, className)}>
+      <div className={styles.decisionHead}>
+        {mark}
+        <div className={styles.decisionTitle}>
+          {title}
+          <small>{context}</small>
+        </div>
+        <StatusLabel
+          object="request"
+          state={phase === "decided" ? outcome : "taken-back"}
+        />
+      </div>
+      {phase === "held" && (
+        <ProvenanceUndo undoRef={undoRef} onUndo={undo} onCommit={commit} />
+      )}
+      {phase === "taken" && (
+        <ProvenanceLine
+          ref={takenRef}
+          tabIndex={-1}
+          segments={[
+            {
+              kind: "action",
+              action: "taken back",
+              actor,
+              date: takenBackDate,
+            },
+          ]}
+        />
+      )}
+      {phase === "decided" && (
+        <>
+          <ProvenanceLine
+            segments={[
+              { kind: "action", action: outcome, actor, date },
+              { kind: "channel", text: channel },
+            ]}
+          />
+          <figure className={styles.reply}>
+            <figcaption>
+              {reply.relay}
+              <span>{reply.label}</span>
+            </figcaption>
+            <blockquote>“{reply.text}”</blockquote>
+          </figure>
+          <div className={styles.actions}>
+            {!effect ? (
+              trigger
+            ) : sheet ? (
+              <PhoneSheet
+                onOpenChangeComplete={(open) => {
+                  const panel = sheetRef.current;
+                  // Touch opens the sheet with focus on its surface.
+                  if (open && panel?.ownerDocument.activeElement === panel) {
+                    cancelRef.current?.focus({ preventScroll: true });
+                  }
+                }}
+              >
+                <PhoneSheetTrigger render={trigger} />
+                <PhoneSheetContent
+                  ref={sheetRef}
+                  title={effect.title}
+                  context={effect.description}
+                  initialFocus="[data-cancel]"
+                >
+                  <div
+                    className={cx(styles.confirmActions, styles.sheetActions)}
+                  >
+                    <DrawerClose render={cancel}>Cancel</DrawerClose>
+                    {confirm}
+                  </div>
+                </PhoneSheetContent>
+              </PhoneSheet>
+            ) : (
+              <Popover presentation={confirmationPresentation}>
+                <PopoverTrigger render={trigger} />
+                <PopoverContent initialFocus="[data-cancel]">
+                  <PopoverTitle>{effect.title}</PopoverTitle>
+                  <PopoverDescription>{effect.description}</PopoverDescription>
+                  <div className={styles.confirmActions}>
+                    <PopoverClose render={cancel}>Cancel</PopoverClose>
+                    {confirm}
+                  </div>
+                </PopoverContent>
+              </Popover>
+            )}
+          </div>
+        </>
+      )}
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+    </div>
+  );
+}

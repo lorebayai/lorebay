@@ -1,0 +1,42 @@
+.example {
+  inline-size: var(--halo-story-width);
+  max-inline-size: 100%;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-2xs);
+  min-block-size: var(--space-control-md);
+  margin-block-end: 10px;
+}
+
+.controls .modes {
+  inline-size: auto;
+}
+
+.controls .modes > .mode {
+  flex: 1 0 auto;
+  white-space: nowrap;
+}
+
+.controls > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.rows > * + * {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.phoneTray {
+  cursor: pointer;
+}
+
+@media (width < 640px) {
+  .example .storyCard {
+    max-inline-size: var(--halo-narrow-story-width);
+  }
+}

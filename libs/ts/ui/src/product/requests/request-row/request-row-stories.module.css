@@ -1,0 +1,323 @@
+.examples {
+  inline-size: 100%;
+  max-inline-size: 652px;
+}
+
+.examples[data-compact] {
+  max-inline-size: 486px;
+}
+
+.examples[data-placement="inbox"] {
+  max-inline-size: 780px;
+}
+
+.homeCard.homeCard {
+  gap: 0;
+  padding-block: 14px 6px;
+}
+
+.inboxCard.inboxCard {
+  gap: 14px;
+  padding-block: var(--space-md);
+}
+
+.list,
+.resolved ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list[data-placement="home"] > :not([data-collapsed]) ~ :not([data-collapsed]),
+.list[data-placement="inbox"] > li + li,
+.state + .state {
+  border-block-start: var(--space-border) solid var(--color-outline);
+}
+
+.list[data-placement="home"] > [data-open],
+.list[data-placement="home"] > [data-open] + li {
+  border-block-start-color: transparent;
+}
+
+.list[data-placement="inbox"] > li:first-child > div {
+  padding-block-start: var(--space-2xs);
+}
+
+.claim {
+  padding-block-end: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-lead);
+}
+
+.countTick {
+  display: inline-block;
+  animation: count-tick var(--duration-base) var(--easing-out);
+}
+
+@keyframes count-tick {
+  from {
+    opacity: 0.35;
+    transform: translateY(3px);
+  }
+}
+
+.claim strong,
+.inboxHead strong,
+.resolved b {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.calm {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  padding-block-end: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.calm .seal {
+  flex: none;
+  inline-size: min(44%, 160px);
+  margin-block: calc(-1 * var(--space-xs));
+}
+
+.resolved {
+  border-block-start: var(--space-border) solid var(--color-outline);
+  padding-block: 10px 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.resolved summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-inline-size: max-content;
+  min-block-size: var(--space-target-min);
+  list-style: none;
+  cursor: pointer;
+}
+
+.resolved summary::-webkit-details-marker {
+  display: none;
+}
+
+.resolved summary svg {
+  inline-size: var(--request-chip-icon-size);
+  block-size: var(--request-chip-icon-size);
+  transition: rotate var(--duration-fast) var(--easing-out);
+}
+
+.resolved[open] summary svg {
+  rotate: 90deg;
+}
+
+.resolved b {
+  font: var(--type-mono-md);
+  font-weight: 500;
+}
+
+.resolved ul {
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
+}
+
+.resolved li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.inboxHead {
+  display: grid;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.group {
+  margin-block-end: 6px;
+  color: var(--request-group-count-text-color);
+  font: var(--type-label-sm);
+}
+
+.choices {
+  min-inline-size: 0;
+}
+
+.choices [data-answer-option] {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.choices[data-placement="home"]:not([data-long]) {
+  inline-size: 216px;
+  max-inline-size: 100%;
+}
+
+.choices[data-placement="home"]:not([data-long]) > div > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.choices[data-placement="home"][data-long] {
+  inline-size: 100%;
+  max-inline-size: 100%;
+}
+
+.choices[data-placement="home"][data-long]
+  [data-answer-option]:not([data-own]) {
+  flex: 1 1 auto;
+}
+
+.choices[data-placement="home"] [data-own][data-size] {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-block-size: 20px;
+}
+
+.choices[data-placement="home"][data-long] [data-own] {
+  flex-basis: 100%;
+  justify-items: start;
+}
+
+.choices[data-placement="phone"] {
+  margin-block-start: var(--space-2xs);
+}
+
+.choices[data-placement="count"] [data-answer-option][data-size] {
+  min-block-size: var(--space-control-sm);
+}
+
+.choices[data-placement="home"] form {
+  inline-size: 290px;
+  max-inline-size: 100%;
+}
+
+.textAction.textAction {
+  background: transparent;
+  color: var(--color-primary);
+}
+
+.phoneList {
+  display: grid;
+  gap: var(--space-sm);
+  padding: 0 var(--space-xs) var(--space-xs);
+}
+
+.phoneList .group {
+  margin-block-end: var(--space-md);
+}
+
+.list[data-placement="phone"] {
+  gap: 10px;
+}
+
+.phoneTitle {
+  position: absolute;
+  inset-inline: 25%;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-label-md);
+  text-align: center;
+}
+
+.states.states {
+  gap: 0;
+  max-inline-size: 352px;
+}
+
+.state {
+  padding-block: var(--space-sm);
+}
+
+.state:first-child {
+  padding-block-start: 0;
+}
+
+.state:last-child {
+  padding-block-end: 0;
+}
+
+.state h3 {
+  margin-block-end: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.state > div > div {
+  padding-block: 0;
+}
+
+.outcome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) 10px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.already {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  border-radius: var(--radius-md);
+  padding: 10px var(--space-sm);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.already strong,
+.byline strong {
+  color: var(--color-on-surface);
+}
+
+.already svg {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  margin-block-start: var(--space-3xs);
+}
+
+.byline {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+@media (pointer: coarse) {
+  .resolved summary,
+  .choices[data-placement="home"] [data-own][data-size] {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .choices[data-placement="count"] [data-answer-option]::before {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: 100%;
+    block-size: var(--space-target-touch);
+    translate: -50% -50%;
+    content: "";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .resolved summary svg {
+    transition: none;
+  }
+
+  .countTick {
+    animation: none;
+  }
+}
+
+:global([data-motion="reduce"]) .countTick {
+  animation: none;
+}

@@ -1,0 +1,52 @@
+.cover {
+  container: knowledge-cover / inline-size;
+  display: flex;
+  gap: var(--space-md);
+  align-items: end;
+  justify-content: space-between;
+  min-block-size: 108px;
+  padding: var(--space-md) var(--space-lg);
+  color: var(--cover-ink);
+  background: var(--cover);
+}
+
+.cover > div {
+  min-inline-size: 0;
+}
+
+.cover:is([data-variant="folder"], [data-variant="empty"]) {
+  flex-wrap: wrap;
+  min-block-size: 124px;
+}
+
+.cover:is([data-variant="folder"], [data-variant="empty"]) > div {
+  flex: 1 1 auto;
+}
+
+.cover p,
+.cover h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.cover p {
+  font: var(--type-body-sm);
+}
+
+.cover h2 {
+  font: var(--type-headline-lg);
+  font-variation-settings: var(--type-headline-lg-variation);
+  text-wrap: balance;
+}
+
+.cover p[data-short] {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@container knowledge-cover (width < 432px) {
+  .cover[data-variant="folder"] > div {
+    flex-basis: 100%;
+  }
+}

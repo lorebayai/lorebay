@@ -1,0 +1,10 @@
+.stage {
+  /* Storybook's centered layout pads both sides by 1rem. */
+  width: min(calc(100vw - 2rem), var(--prompt-copy-story-width));
+}
+
+@media (width < 640px) {
+  .stage {
+    width: min(calc(100vw - 2rem), var(--prompt-copy-narrow-story-width));
+  }
+}

@@ -1,0 +1,178 @@
+.rail,
+.card,
+.body,
+.actions {
+  display: grid;
+}
+
+.rail {
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.card {
+  gap: var(--space-md);
+  padding: var(--space-md);
+  background: var(--waiting-card-background-color);
+  border-radius: var(--waiting-card-rounded);
+  box-shadow: var(--shadow-sheet);
+  overflow-wrap: anywhere;
+}
+
+.card[data-variant="bar"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+}
+
+.summary {
+  flex: 1 1 min(58%, 12ch);
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.summary strong,
+.summary small {
+  display: block;
+}
+
+.summary strong {
+  font: var(--type-label-button);
+}
+
+.summary small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.heading,
+.lead,
+.receipt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin: 0;
+}
+
+.heading {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.heading svg {
+  flex: none;
+  inline-size: var(--waiting-card-icon-size);
+  block-size: var(--waiting-card-icon-size);
+}
+
+.body {
+  gap: var(--space-md);
+}
+
+.lead {
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  font: var(--type-label-button);
+}
+
+.actorName {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+
+.words {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.words h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  text-wrap: pretty;
+}
+
+.detail {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.figure {
+  font: var(--type-body-md);
+}
+
+.figure strong {
+  color: var(--color-on-surface);
+  font: var(--type-number-lg);
+  letter-spacing: var(--type-number-lg-tracking);
+}
+
+.actions {
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.actions > :is(button, a),
+.card[data-variant="bar"] > :is(button, a) {
+  min-block-size: var(--space-control-lg);
+  block-size: auto;
+  max-inline-size: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.actions > :is(button, a) {
+  inline-size: 100%;
+}
+
+.actions[data-phone] > :is(button, a) {
+  min-block-size: var(--space-2xl);
+}
+
+.hint {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.receipt {
+  font: var(--type-body-md);
+}
+
+.receipt > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.receipt > svg {
+  flex: none;
+  color: var(--color-success);
+}
+
+.receipt .undo {
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-xs);
+  font: var(--type-label-button);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-motion="reduce"])) .body[data-request-arrived],
+  :global(:root:not([data-motion="reduce"])) .actions[data-request-arrived] {
+    animation: request-arrive var(--duration-fast) var(--easing-out);
+  }
+}
+
+@keyframes request-arrive {
+  from {
+    opacity: 0.55;
+    transform: translateY(var(--space-3xs));
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}

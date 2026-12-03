@@ -1,0 +1,75 @@
+import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { Icon } from "../../../icon";
+import css from "./road.module.css";
+
+export type NowCanvasLayout = Readonly<{
+  short: boolean;
+  compact: boolean;
+  enlarged: boolean;
+  enlargedText: boolean;
+}>;
+
+export function NowChapterCard({
+  title,
+  label,
+  onOpen,
+  groups = [],
+  more,
+  outline,
+  canvas,
+  taskCheckpoint,
+  children,
+}: {
+  title?: string;
+  label?: string;
+  onOpen?: () => void;
+  groups?: readonly { title: string; rows: ReactNode }[];
+  more?: { count: number; open: () => void };
+  outline?: boolean;
+  canvas?: NowCanvasLayout;
+  taskCheckpoint?: { incoming: boolean };
+  children?: ReactNode;
+}) {
+  return (
+    <article
+      className={css.now}
+      data-outline={outline || undefined}
+      data-canvas={canvas ? "" : undefined}
+      data-short={canvas?.short || undefined}
+      data-compact={canvas?.compact || undefined}
+      data-enlarged={canvas?.enlarged || undefined}
+      data-enlarged-text={canvas?.enlargedText || undefined}
+      data-task-checkpoint={taskCheckpoint ? "" : undefined}
+      data-new-checkpoint={taskCheckpoint?.incoming || undefined}
+      data-story-box=""
+      data-story-now=""
+    >
+      {title && (
+        <div className={css.nowHead}>
+          {onOpen && (
+            <button type="button" className={css.nowLabel} onClick={onOpen}>
+              {label ?? "Now"} <Icon icon={ChevronRight} />
+              {taskCheckpoint?.incoming && (
+                <span className={css.checkpointNew}>New</span>
+              )}
+            </button>
+          )}
+          <h2 className="story-motion-title">{title}</h2>
+        </div>
+      )}
+      {groups.map(({ title: groupTitle, rows }) => (
+        <div className={css.nowGroup} key={groupTitle}>
+          <h3>{groupTitle}</h3>
+          {rows}
+        </div>
+      ))}
+      {children}
+      {more && (
+        <button type="button" className={css.smallMore} onClick={more.open}>
+          {more.count} more <Icon icon={ChevronRight} />
+        </button>
+      )}
+    </article>
+  );
+}

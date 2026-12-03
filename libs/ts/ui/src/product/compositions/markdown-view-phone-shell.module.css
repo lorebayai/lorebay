@@ -1,0 +1,22 @@
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: var(--type-label-button-touch);
+  white-space: nowrap;
+}
+
+.chevron {
+  inline-size: var(--markdown-view-story-back-icon-size);
+  block-size: var(--markdown-view-story-back-icon-size);
+}
+
+@media (pointer: coarse) {
+  .back {
+    min-block-size: var(--space-target-touch);
+  }
+}

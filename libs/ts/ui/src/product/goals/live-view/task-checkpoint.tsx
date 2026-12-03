@@ -1,0 +1,143 @@
+import { ChevronRight, Circle } from "lucide-react";
+import type { ReactNode } from "react";
+import { Icon } from "../../../icon";
+import { Link } from "../../../primitives/link";
+import {
+  FileThumbnail,
+  type FileThumbnailPreview,
+} from "../../files/file-thumbnail";
+import css from "./task-checkpoint.module.css";
+
+export interface ShelfFile {
+  id: string;
+  title: string;
+  draft?: boolean;
+  preview: FileThumbnailPreview;
+}
+
+export function LatestFilesShelf({
+  files,
+  supporting,
+  empty,
+  proposal,
+  outline,
+  onOpen,
+  onFile,
+  onProposal,
+}: {
+  files: readonly ShelfFile[];
+  supporting: number;
+  empty: ReactNode;
+  proposal?: { title: string; target: string };
+  outline?: boolean;
+  onOpen: () => void;
+  onFile: (id: string) => void;
+  onProposal: () => void;
+}) {
+  return (
+    <section
+      className={css.shelf}
+      data-outline-shelf={outline || undefined}
+      aria-label="Latest files"
+    >
+      <div className={css.head}>
+        <h2>Latest files</h2>
+        {files.length + supporting > 0 && (
+          <Link
+            className={css.shelfAction}
+            variant="inline"
+            render={<button type="button" />}
+            onClick={onOpen}
+          >
+            All files <Icon icon={ChevronRight} />
+          </Link>
+        )}
+      </div>
+      {files.length ? (
+        <div className={css.papers}>
+          {files.slice(0, 3).map((file) => (
+            <button
+              type="button"
+              className={css.paper}
+              key={file.id}
+              data-draft={file.draft || undefined}
+              onClick={() => {
+                onFile(file.id);
+              }}
+            >
+              <FileThumbnail preview={file.preview} draft={file.draft} />
+              <strong>{file.title}</strong>
+              {file.draft && <span>Draft</span>}
+            </button>
+          ))}
+        </div>
+      ) : supporting === 0 ? (
+        <p>{empty}</p>
+      ) : null}
+      {supporting > 0 && (
+        <Link
+          className={css.shelfAction}
+          variant="inline"
+          render={<button type="button" />}
+          onClick={onOpen}
+        >
+          {supporting} supporting <Icon icon={ChevronRight} />
+        </Link>
+      )}
+      {proposal && (
+        <button className={css.proposal} type="button" onClick={onProposal}>
+          <Icon icon={Circle} />
+          <span>
+            <strong>{proposal.title}</strong>
+            <small>{proposal.target}</small>
+          </span>
+          <Icon icon={ChevronRight} />
+        </button>
+      )}
+    </section>
+  );
+}
+
+export function ChildTaskStrip({
+  title,
+  headline,
+  status,
+  onOpen,
+}: {
+  title: string;
+  headline: string;
+  status: string;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-child-strip=""
+      className={css.child}
+      onClick={onOpen}
+    >
+      <span>
+        <strong>{title}</strong>
+        <small>{headline}</small>
+      </span>
+      <span>{status}</span>
+    </button>
+  );
+}
+
+export function TaskSteps({ done, total }: { done: number; total: number }) {
+  return (
+    <span className={css.stepFigure}>
+      {total > 0 && total <= 100 && (
+        <span className={css.stepTicks} aria-hidden="true">
+          {Array.from({ length: total }, (_, index) => (
+            <i key={index} data-done={index < done || undefined} />
+          ))}
+        </span>
+      )}
+      <span>
+        {done} of {total}
+      </span>
+    </span>
+  );
+}

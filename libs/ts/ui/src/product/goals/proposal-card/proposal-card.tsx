@@ -1,0 +1,813 @@
+"use client";
+
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { Check, GitCompare } from "lucide-react";
+import {
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Icon } from "../../../icon";
+import { ReasonField } from "../../../patterns/reason-field";
+import { Button } from "../../../primitives/button";
+import { Card } from "../../../primitives/card";
+import { Field, FieldLabel } from "../../../primitives/field";
+import { Input } from "../../../primitives/input";
+import { Link } from "../../../primitives/link";
+import { Tray, TrayHeader } from "../../../primitives/tray";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { partClassName } from "../../../styles/part-class-name";
+import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
+import { AgentQuote } from "../../shared/agent-quote";
+import { StatusLabel, type StatusState } from "../../shared/status-label";
+import {
+  checkEffect,
+  ProposalCheckPreview,
+  ProposalFieldTable,
+  type ProposalChange,
+  type ProposalCheckCount,
+} from "./proposal-card-detail";
+import styles from "./proposal-card.module.css";
+
+const holdMilliseconds = 10_000;
+
+type ProposalAgent = Pick<
+  AgentMarkProps,
+  "name" | "letter" | "tone" | "harness" | "provenance" | "sponsor" | "viewer"
+>;
+
+interface ProposalContext {
+  agent: ProposalAgent;
+  goal: string;
+  decider: string;
+  forViewer?: boolean;
+  rationale: string;
+  baseVersion: number;
+}
+
+export interface GoalProposal extends ProposalContext {
+  id: string;
+  revision: string;
+  space: string;
+  age: string;
+  change: ProposalChange;
+  checks: ProposalCheckCount;
+}
+
+export interface ProposalRedline extends ProposalContext {
+  checkKey: string;
+  impact: "easier" | "harder";
+  words: readonly { id: string; text: string; kind?: "added" | "removed" }[];
+  clears: string;
+}
+
+export type ProposalApproval = {
+  kind: "approved";
+  id: string;
+  revision: string;
+  baseVersion: number;
+  version: number;
+  edits?: { deadline: string; check: string };
+};
+
+export type ProposalDecision =
+  | ProposalApproval
+  | {
+      kind: "declined";
+      id: string;
+      revision: string;
+      baseVersion: number;
+      reason: string;
+    };
+
+type DraftMode = "waiting" | "edit" | "decline";
+type Receipt = { by: string; date: string };
+
+type FieldTableProps = {
+  variant?: "field-table";
+  proposal: GoalProposal;
+  /** The revision available to reread and the goal's version at decision time. */
+  activeRevision: string;
+  activeGoalVersion: number;
+  receipt: Receipt;
+  outcome?: "no-change" | "approved" | "declined";
+  initialView?: DraftMode | "preview";
+  declinePlaceholder?: string;
+  onReadLatest?: () => void;
+  onDismiss?: () => void;
+  /** Receives an approval after ten seconds, or a reasoned decline immediately. */
+  onDecision: (decision: ProposalDecision) => void;
+};
+
+type SentenceProps = {
+  variant: "sentence" | "phone";
+  proposal: GoalProposal;
+  /** Compact actions delegate the decision flow to the host. */
+  actions?: {
+    activeRevision: string;
+    activeGoalVersion: number;
+    onApprove: (approval: ProposalApproval) => void;
+    onDecline: () => void;
+  };
+};
+
+export type ProposalCardProps = Omit<PartProps<"section">, "children"> &
+  (
+    | FieldTableProps
+    | SentenceProps
+    | { variant: "redline"; proposal: ProposalRedline }
+  );
+
+function approvalFor(proposal: GoalProposal): ProposalApproval {
+  return {
+    kind: "approved",
+    id: proposal.id,
+    revision: proposal.revision,
+    baseVersion: proposal.baseVersion,
+    version: proposal.baseVersion + 1,
+  };
+}
+
+function approvalLabel(version: number) {
+  return `Approve version ${String(version)}`;
+}
+
+function ProposalQuote({
+  proposal,
+  label,
+}: {
+  proposal: ProposalContext;
+  label?: string;
+}) {
+  const { name, letter, tone } = proposal.agent;
+  return (
+    <AgentQuote
+      agent={{ name, letter, tone }}
+      text={proposal.rationale}
+      label={label}
+      variant="reason"
+    />
+  );
+}
+
+function ProposalHeader({
+  proposal,
+  state = "waiting",
+}: {
+  proposal: GoalProposal | ProposalRedline;
+  state?: StatusState<"request">;
+}) {
+  const redline = "words" in proposal;
+  return (
+    <header className={styles.head}>
+      <div className={styles.attribution}>
+        <AgentMark {...proposal.agent} />
+        <StatusLabel
+          object="request"
+          state={state}
+          who={proposal.decider}
+          viewer={proposal.forViewer ? proposal.decider.trim() : undefined}
+        />
+      </div>
+      <h3 className={styles.title} data-proposal-focus="title" tabIndex={-1}>
+        Change to {proposal.goal}
+        {redline && `, ${proposal.checkKey}`}
+      </h3>
+      <p className={styles.meta}>
+        Against version {proposal.baseVersion} ·{" "}
+        {redline
+          ? `makes it ${proposal.impact}`
+          : `${proposal.space} · ${proposal.age}`}
+      </p>
+    </header>
+  );
+}
+
+function Sentence({ proposal, variant, actions }: SentenceProps) {
+  const approval = approvalFor(proposal);
+  const active =
+    !actions ||
+    (actions.activeRevision === proposal.revision &&
+      actions.activeGoalVersion === proposal.baseVersion);
+  return (
+    <Card className={styles.card} data-phone={variant === "phone" || undefined}>
+      <ProposalHeader proposal={proposal} />
+      <p className={styles.sentence}>
+        Move the deadline from <b>{proposal.change.deadline.before}</b> to{" "}
+        <b>{proposal.change.deadline.after}</b>, and add{" "}
+        <span className={styles.mono}>{proposal.change.check.key}</span> “
+        {proposal.change.check.text}”.
+      </p>
+      <ProposalQuote proposal={proposal} />
+      <p className={styles.sentence}>
+        <b>{checkEffect(proposal.change.check.key, proposal.checks)}.</b>
+      </p>
+      <div className={styles.actions}>
+        <span inert={!actions}>
+          <Button
+            variant="primary"
+            disabled={!active}
+            onClick={
+              actions &&
+              (() => {
+                actions.onApprove(approval);
+              })
+            }
+          >
+            {approvalLabel(approval.version)}
+          </Button>
+        </span>
+        <span inert={!actions}>
+          <Button
+            variant="ghost"
+            disabled={!active}
+            onClick={actions?.onDecline}
+          >
+            Decline…
+          </Button>
+        </span>
+      </div>
+      {variant === "phone" && <p className={styles.meta}>Edit on a computer</p>}
+    </Card>
+  );
+}
+
+function Redline({ proposal }: { proposal: ProposalRedline }) {
+  return (
+    <Card className={styles.card}>
+      <ProposalHeader proposal={proposal} />
+      <p className={styles.redline}>
+        {proposal.words.map(({ id, text, kind }) =>
+          kind === "added" ? (
+            <ins key={id}>
+              <VisuallyHidden>Added: </VisuallyHidden>
+              {text}
+            </ins>
+          ) : kind === "removed" ? (
+            <del key={id}>
+              <VisuallyHidden>Removed: </VisuallyHidden>
+              {text}
+            </del>
+          ) : (
+            <span key={id}>{text}</span>
+          ),
+        )}
+      </p>
+      <ProposalQuote proposal={proposal} />
+      <p className={styles.sentence}>{proposal.clears}.</p>
+      <p className={styles.meta}>
+        {proposal.decider.trim().split(/\s+/u)[0]} decides
+      </p>
+    </Card>
+  );
+}
+
+type FormProps = {
+  proposal: GoalProposal;
+  label: string;
+  canDecide: boolean;
+  onCancel: () => void;
+} & (
+  | {
+      kind: "edit";
+      onSubmit: (edits: NonNullable<ProposalApproval["edits"]>) => void;
+    }
+  | {
+      kind: "decline";
+      placeholder?: string;
+      onSubmit: (reason: string) => void;
+    }
+);
+
+function ProposalForm(props: FormProps) {
+  const { proposal, label, canDecide, onCancel } = props;
+  const [deadline, setDeadline] = useState(proposal.change.deadline.after);
+  const [check, setCheck] = useState(proposal.change.check.text);
+  const [reason, setReason] = useState("");
+  const edit = props.kind === "edit";
+  const canSubmit =
+    canDecide && (edit ? deadline.trim() && check.trim() : reason.trim());
+
+  return (
+    <form
+      className={styles.form}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!canSubmit) return;
+        if (props.kind === "edit") {
+          props.onSubmit({ deadline, check });
+        } else {
+          props.onSubmit(reason.trim());
+        }
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          event.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      {edit ? (
+        <div className={styles.editFields}>
+          <Field name="deadline">
+            <FieldLabel>Deadline</FieldLabel>
+            <Input
+              data-proposal-focus="editor"
+              className={styles.mono}
+              value={deadline}
+              onValueChange={setDeadline}
+            />
+          </Field>
+          <Field name="check">
+            <FieldLabel>{proposal.change.check.key}</FieldLabel>
+            <Input value={check} onValueChange={setCheck} />
+          </Field>
+        </div>
+      ) : (
+        <ReasonField
+          className={styles.reason}
+          variant="required"
+          label={`Why decline? ${proposal.agent.name} reads this.`}
+          placeholder={props.placeholder}
+          hint="A reason is needed to decline."
+          options={[]}
+          value={{ selectedId: null, text: reason }}
+          onValueChange={({ text }) => {
+            setReason(text);
+          }}
+        />
+      )}
+      <div className={styles.actions}>
+        <Button
+          type="submit"
+          variant={edit ? "primary" : "secondary"}
+          disabled={!canSubmit}
+        >
+          {edit ? `${label} with my edits` : "Decline with this reason"}
+        </Button>
+        <Button variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+type Draft =
+  | { kind: DraftMode | "preview" }
+  | { kind: "held"; decision: ProposalApproval; deadline: number }
+  | { kind: "approved"; decision: ProposalApproval }
+  | { kind: "declined" };
+
+function FieldTable({
+  proposal,
+  activeRevision,
+  activeGoalVersion,
+  receipt,
+  outcome,
+  initialView,
+  declinePlaceholder,
+  onReadLatest,
+  onDismiss,
+  onDecision,
+}: FieldTableProps) {
+  const [draft, setDraft] = useState<Draft>({ kind: initialView ?? "waiting" });
+  const [gate, setGate] = useState({
+    revision: proposal.revision,
+    baseVersion: proposal.baseVersion,
+    activeRevision,
+    activeGoalVersion,
+    outcome,
+  });
+  const [announcement, setAnnouncement] = useState("");
+  const root = useRef<HTMLDivElement>(null);
+  const focusTarget = useRef<string>(undefined);
+  const hadFocus = useRef(false);
+  const heldApproval = useRef<ProposalApproval>(undefined);
+  const changed = proposal.revision !== activeRevision;
+  const stale = proposal.baseVersion !== activeGoalVersion;
+  const ready = !stale && !changed && !outcome;
+  const initial = approvalFor(proposal);
+  const approvalKept =
+    draft.kind === "approved" &&
+    draft.decision.revision === proposal.revision &&
+    draft.decision.baseVersion === proposal.baseVersion &&
+    (outcome === undefined || outcome === "approved");
+  const label = approvalLabel(initial.version);
+
+  if (
+    gate.revision !== proposal.revision ||
+    gate.baseVersion !== proposal.baseVersion ||
+    gate.activeRevision !== activeRevision ||
+    gate.activeGoalVersion !== activeGoalVersion ||
+    gate.outcome !== outcome
+  ) {
+    setGate({
+      revision: proposal.revision,
+      baseVersion: proposal.baseVersion,
+      activeRevision,
+      activeGoalVersion,
+      outcome,
+    });
+    // The active goal version may advance before the host acknowledges approval.
+    if (!approvalKept) {
+      setDraft({ kind: "waiting" });
+      setAnnouncement("");
+    }
+  }
+
+  function focus(selector: string) {
+    root.current?.querySelector<HTMLElement>(selector)?.focus();
+  }
+
+  function transition(next: Draft, target?: string, message = "") {
+    focusTarget.current = target;
+    setDraft(next);
+    setAnnouncement(message);
+  }
+
+  function approve(edits?: ProposalApproval["edits"]) {
+    if (!ready || draft.kind === "held") return;
+    const decision = edits ? { ...initial, edits } : initial;
+    heldApproval.current = decision;
+    transition(
+      { kind: "held", decision, deadline: Date.now() + holdMilliseconds },
+      "undo",
+      `Approved version ${String(decision.version)}. Undo for 10 seconds.`,
+    );
+  }
+
+  const commit = useEffectEvent((decision: ProposalApproval) => {
+    if (!ready || heldApproval.current !== decision) return;
+    heldApproval.current = undefined;
+    const undoFocused = root.current?.querySelector(
+      '[data-proposal-focus="undo"]:focus',
+    );
+    transition(
+      { kind: "approved", decision },
+      undoFocused ? "result" : undefined,
+      "Approval recorded.",
+    );
+    onDecision(decision);
+  });
+
+  useLayoutEffect(() => {
+    if (!ready || draft.kind !== "held") return;
+    const timer = window.setTimeout(
+      () => {
+        commit(draft.decision);
+      },
+      Math.max(0, draft.deadline - Date.now()),
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [draft, ready]);
+
+  useLayoutEffect(() => {
+    const target = focusTarget.current;
+    focusTarget.current = undefined;
+    if (target === "reason") focus("textarea");
+    else if (target) focus(`[data-proposal-focus="${target}"]`);
+
+    const surface = root.current;
+    if (
+      surface &&
+      hadFocus.current &&
+      surface.ownerDocument.activeElement === surface.ownerDocument.body
+    ) {
+      const replacement = surface.querySelector<HTMLElement>(
+        '[data-proposal-focus="reread"]:not(:disabled), [data-proposal-focus="result"], [data-proposal-focus="approve"]:not(:disabled)',
+      );
+      if (replacement) replacement.focus();
+      else focus("[data-proposal-focus='title']");
+    }
+  }, [draft, gate]);
+
+  const editing = draft.kind === "edit" || draft.kind === "decline";
+  const mode =
+    outcome === "approved" || outcome === "declined"
+      ? outcome
+      : stale && !approvalKept
+        ? "stale"
+        : changed
+          ? editing
+            ? draft.kind
+            : "waiting"
+          : (outcome ?? draft.kind);
+  const state =
+    mode === "held" || mode === "approved"
+      ? "approved"
+      : mode === "stale" || mode === "declined"
+        ? mode
+        : "waiting";
+  const approved =
+    draft.kind === "held" || draft.kind === "approved"
+      ? draft.decision
+      : initial;
+  const renderedChange =
+    approved.edits && state === "approved"
+      ? {
+          deadline: {
+            ...proposal.change.deadline,
+            after: approved.edits.deadline,
+          },
+          check: { ...proposal.change.check, text: approved.edits.check },
+        }
+      : proposal.change;
+
+  let content: ReactNode;
+  if (mode === "no-change") {
+    content = (
+      <>
+        <div className={styles.effect}>
+          <p>
+            This change matches version {proposal.baseVersion}, so there is
+            nothing to approve.
+          </p>
+        </div>
+        <div className={styles.actions}>
+          <Button disabled={!onDismiss} onClick={onDismiss}>
+            Dismiss
+          </Button>
+        </div>
+      </>
+    );
+  } else if (mode === "stale") {
+    content = (
+      <>
+        <ProposalFieldTable change={proposal.change} />
+        <p className={styles.result}>
+          {proposal.goal} is on version {activeGoalVersion} now, so this change
+          no longer applies.
+        </p>
+      </>
+    );
+  } else if (state === "approved" || state === "declined") {
+    const approvedCopy = `Approved version ${String(approved.version)}`;
+    content = (
+      <>
+        <ProposalFieldTable change={renderedChange} />
+        {mode === "held" ? (
+          <div className={styles.held}>
+            <span className={styles.heldMark}>
+              <Icon icon={Check} />
+            </span>
+            <strong>
+              {approvedCopy} · {receipt.by} · {receipt.date}
+            </strong>
+            <Link
+              className={styles.undo}
+              render={
+                <button
+                  type="button"
+                  data-proposal-focus="undo"
+                  onClick={() => {
+                    if (
+                      draft.kind !== "held" ||
+                      heldApproval.current !== draft.decision ||
+                      Date.now() >= draft.deadline
+                    )
+                      return;
+                    heldApproval.current = undefined;
+                    transition(
+                      { kind: "waiting" },
+                      draft.decision.edits ? "edit" : "approve",
+                      "Undone",
+                    );
+                  }}
+                />
+              }
+            >
+              Undo
+            </Link>
+            <span className={styles.timer} aria-hidden="true">
+              <span />
+            </span>
+          </div>
+        ) : (
+          <p
+            className={styles.result}
+            data-proposal-focus="result"
+            tabIndex={-1}
+          >
+            {state === "approved" ? <b>{approvedCopy}</b> : "Declined"} ·{" "}
+            {receipt.by} · {receipt.date}
+            {state === "declined" &&
+              ` · ${proposal.agent.name} has your reason.`}
+          </p>
+        )}
+      </>
+    );
+  } else {
+    content = (
+      <>
+        {changed && (
+          <div className={styles.banner}>
+            <span role="status">
+              <b>Changed since you opened it.</b> {proposal.agent.name} edited
+              the proposal, so read it again.
+            </span>
+            <Button
+              className={styles.smallButton}
+              size="sm"
+              data-proposal-focus="reread"
+              disabled={!onReadLatest}
+              onClick={onReadLatest}
+            >
+              Read the new version
+            </Button>
+          </div>
+        )}
+        <ProposalFieldTable change={proposal.change} />
+        <ProposalQuote proposal={proposal} label="Why" />
+        <ProposalCheckPreview
+          key={mode}
+          checkKey={proposal.change.check.key}
+          checks={proposal.checks}
+          defaultOpen={mode === "preview"}
+        />
+        {mode === "edit" ? (
+          <ProposalForm
+            kind="edit"
+            proposal={proposal}
+            label={label}
+            canDecide={ready}
+            onSubmit={approve}
+            onCancel={() => {
+              transition({ kind: "waiting" }, "edit");
+            }}
+          />
+        ) : mode === "decline" ? (
+          <ProposalForm
+            kind="decline"
+            proposal={proposal}
+            label={label}
+            canDecide={ready}
+            placeholder={declinePlaceholder}
+            onSubmit={(reason) => {
+              if (!ready) return;
+              transition(
+                { kind: "declined" },
+                "result",
+                "Declined with a reason",
+              );
+              onDecision({
+                kind: "declined",
+                id: proposal.id,
+                revision: proposal.revision,
+                baseVersion: proposal.baseVersion,
+                reason,
+              });
+            }}
+            onCancel={() => {
+              transition({ kind: "waiting" }, "decline");
+            }}
+          />
+        ) : (
+          <div className={styles.actions}>
+            <Button
+              data-proposal-focus="approve"
+              variant="primary"
+              disabled={!ready}
+              onClick={() => {
+                approve();
+              }}
+            >
+              {label}
+            </Button>
+            <Button
+              data-proposal-focus="edit"
+              onClick={() => {
+                transition({ kind: "edit" }, "editor");
+              }}
+            >
+              Edit, then approve
+            </Button>
+            <Button
+              data-proposal-focus="decline"
+              variant="ghost"
+              onClick={() => {
+                transition({ kind: "decline" }, "reason");
+              }}
+            >
+              Decline…
+            </Button>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return (
+    <Card
+      className={styles.card}
+      ref={root}
+      data-stale={state === "stale" || undefined}
+      onFocusCapture={() => {
+        hadFocus.current = true;
+      }}
+      onBlurCapture={(event) => {
+        if (
+          event.relatedTarget &&
+          !event.currentTarget.contains(event.relatedTarget)
+        )
+          hadFocus.current = false;
+      }}
+    >
+      <ProposalHeader proposal={proposal} state={state} />
+      {content}
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+    </Card>
+  );
+}
+
+function renderProposalSurface(
+  variant: NonNullable<ProposalCardProps["variant"]>,
+  body: ReactNode,
+  { render, className, ...props }: Omit<PartProps<"section">, "children">,
+) {
+  return renderElement(
+    "section",
+    mergeProps(
+      {
+        className: partClassName(styles.root, className),
+        "data-variant": variant,
+        children: (
+          <Tray render={<div />}>
+            <TrayHeader
+              icon={GitCompare}
+              heading={
+                <h2>
+                  {variant === "redline" ? "Check change" : "Goal decision"}
+                </h2>
+              }
+            />
+            {body}
+          </Tray>
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}
+
+export function ProposalCard(props: ProposalCardProps) {
+  if (props.variant === "redline") {
+    const { variant, proposal, ...surface } = props;
+    return renderProposalSurface(
+      variant,
+      <Redline proposal={proposal} />,
+      surface,
+    );
+  }
+
+  if ("activeRevision" in props) {
+    const {
+      variant = "field-table",
+      proposal,
+      activeRevision,
+      activeGoalVersion,
+      receipt,
+      outcome,
+      initialView,
+      declinePlaceholder,
+      onReadLatest,
+      onDismiss,
+      onDecision,
+      ...surface
+    } = props;
+    return renderProposalSurface(
+      variant,
+      <FieldTable
+        key={proposal.id}
+        proposal={proposal}
+        activeRevision={activeRevision}
+        activeGoalVersion={activeGoalVersion}
+        receipt={receipt}
+        outcome={outcome}
+        initialView={initialView}
+        declinePlaceholder={declinePlaceholder}
+        onReadLatest={onReadLatest}
+        onDismiss={onDismiss}
+        onDecision={onDecision}
+      />,
+      surface,
+    );
+  }
+
+  const { variant, proposal, actions, ...surface } = props;
+  return renderProposalSurface(
+    variant,
+    <Sentence proposal={proposal} variant={variant} actions={actions} />,
+    surface,
+  );
+}

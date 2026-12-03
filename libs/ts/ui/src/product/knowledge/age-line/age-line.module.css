@@ -1,0 +1,25 @@
+.line {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+.words {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3xs) var(--space-2xs);
+  white-space: nowrap;
+}
+.bar {
+  display: flex;
+  gap: var(--space-3xs);
+  block-size: 6px;
+}
+.bar span {
+  flex-basis: 0;
+  background: var(--color-primary);
+  border-radius: var(--radius-full);
+}

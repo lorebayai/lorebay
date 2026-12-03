@@ -1,0 +1,33 @@
+.stage {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-md);
+  min-block-size: 100dvh;
+  padding: var(--space-lg);
+  background: var(--color-surface);
+}
+
+.stage[data-variant="dialog"] {
+  justify-items: center;
+}
+
+.card {
+  inline-size: min(100%, var(--finding-form-story-width));
+}
+
+.stage[data-variant="dialog"] .card {
+  inline-size: min(100%, var(--space-reading-max));
+}
+
+.tray {
+  inline-size: min(100%, var(--finding-form-phone-story-width));
+}
+
+.tray .card {
+  inline-size: 100%;
+}
+
+.change {
+  justify-self: start;
+}

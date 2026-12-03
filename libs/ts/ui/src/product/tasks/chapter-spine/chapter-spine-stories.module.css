@@ -1,0 +1,66 @@
+.acrossStage,
+.narrowStage {
+  min-width: 0;
+  padding: var(--chapter-spine-story-stage-padding);
+  margin-inline: auto;
+  border-radius: var(--chapter-spine-story-stage-rounded);
+  background: var(--color-surface-tray);
+}
+
+.acrossStage {
+  display: grid;
+  gap: 14px;
+  max-width: var(--space-content-max);
+}
+
+.narrowStage {
+  max-width: var(--chapter-spine-story-column-width);
+}
+
+.run {
+  min-width: 0;
+}
+
+.runLabel {
+  margin-block-end: 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.key {
+  margin-inline-end: var(--space-xs);
+  font: var(--type-mono-sm);
+}
+
+.acrossCard.acrossCard {
+  padding: 0;
+}
+
+.phoneBody {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.phoneHead {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3xs);
+}
+
+.title {
+  font: var(--type-headline-sm);
+  line-height: 1.3;
+}
+
+.failedTrail {
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@media (width <= 640px) {
+  .acrossStage,
+  .narrowStage {
+    width: calc(100% - 2 * (14px + var(--space-border)));
+    padding: 14px;
+  }
+}

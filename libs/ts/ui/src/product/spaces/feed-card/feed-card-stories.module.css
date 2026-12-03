@@ -1,0 +1,307 @@
+:is(.feed, .compactRows) {
+  margin-inline: auto;
+}
+
+.feed {
+  --feed-card-history-muted: var(--color-on-surface-muted);
+
+  width: min(calc(100vw - var(--space-xl)), var(--feed-card-story-width));
+  border-radius: var(--radius-xl);
+  padding: var(--space-xs) var(--space-lg) var(--space-lg);
+  background: var(--color-surface);
+}
+
+.feed[data-size="phone"] {
+  width: 100%;
+  padding: 0;
+  background: transparent;
+}
+
+.feedHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+  margin-bottom: 14px;
+}
+
+.feedHeader h2 {
+  font: var(--type-headline-lg);
+}
+
+.feedHeader h2:focus {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-2xs);
+}
+
+.divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block: var(--space-3xs) 12px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  font-weight: 500;
+}
+
+.divider::after {
+  flex: 1;
+  height: var(--space-border);
+  background: var(--color-outline-subtle);
+  content: "";
+}
+
+.divider[data-end] {
+  margin-block: 6px var(--space-2xs);
+}
+
+:is(.divider, .earlierButton) svg {
+  width: var(--feed-card-compact-icon-size);
+  height: var(--feed-card-compact-icon-size);
+}
+
+.divider svg {
+  color: var(--color-primary);
+}
+
+.caught {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: var(--space-control-sm) var(--space-md) var(--space-sm);
+  text-align: center;
+}
+
+.caughtMark {
+  display: grid;
+  width: var(--space-target-touch);
+  height: var(--space-target-touch);
+  margin-bottom: 6px;
+  place-items: center;
+  border-radius: var(--radius-full);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.caught p:first-of-type {
+  font: var(--type-headline-sm);
+}
+
+.caught p:last-child {
+  max-width: 36ch;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-wrap: pretty;
+}
+
+.earlier {
+  display: grid;
+  justify-items: center;
+}
+
+.earlierButton[data-open] svg {
+  transform: rotate(180deg);
+}
+
+.earlierPanel {
+  --color-on-surface-muted: light-dark(
+    var(--color-on-surface),
+    var(--feed-card-history-muted)
+  );
+  --tray-header-text-color: var(--color-on-surface-muted);
+
+  width: 100%;
+  padding-top: 10px;
+  opacity: 0.8;
+  animation: earlier-in var(--feed-card-disclosure-size)
+    var(--easing-button-hover);
+}
+
+@keyframes earlier-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.files {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-xs);
+}
+
+.files[data-count="1"] {
+  grid-template-columns: minmax(0, var(--feed-card-single-file-width));
+}
+
+.files[data-count="4"] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2xs);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--color-on-surface-muted);
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform var(--duration-button-press) var(--easing-out);
+}
+
+.file:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.file:active {
+  transform: scale(var(--scale-button-press));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .file:hover {
+    color: var(--color-on-surface);
+  }
+}
+
+@media (pointer: coarse) {
+  .file {
+    min-height: var(--space-target-touch);
+  }
+}
+
+:is(.filename, .caption) {
+  font: var(--type-body-xs);
+  line-height: 1.3;
+}
+
+.filename {
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.filename > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.filename > span:last-child {
+  flex: none;
+}
+
+.caption {
+  text-wrap: pretty;
+  overflow-wrap: normal;
+}
+
+.mono {
+  font: var(--type-mono-sm);
+}
+
+.moreFiles {
+  display: grid;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+}
+
+.roster {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px var(--space-sm);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  font: var(--type-body-md);
+}
+
+.rosterStack {
+  flex: none;
+}
+
+.rosterStack > span > span {
+  outline-color: var(--color-surface-sunken);
+}
+
+.rosterStack > span > span:last-child {
+  box-shadow: 0 0 0 var(--feed-card-newcomer-width) var(--color-primary);
+}
+
+.pebble {
+  margin-inline: var(--space-3xs) 6px;
+}
+
+.redline {
+  padding: 10px var(--space-sm);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  font: var(--type-body-sm);
+  line-height: 1.6;
+  text-wrap: pretty;
+  overflow-wrap: normal;
+}
+
+.redline ins {
+  margin-inline-start: var(--space-2xs);
+  border-radius: var(--space-3xs);
+  background: color-mix(in oklab, var(--color-primary) 14%, transparent);
+  color: var(--color-on-surface);
+  text-decoration: underline var(--color-primary);
+  text-decoration-thickness: var(--feed-card-diff-width);
+  text-underline-offset: 3px;
+  box-decoration-break: clone;
+}
+
+@container feed-card (inline-size >= 12rem) {
+  .redline wbr {
+    display: none;
+  }
+}
+
+.redline del {
+  color: var(--color-on-surface-muted);
+  text-decoration-thickness: var(--feed-card-diff-width);
+}
+
+.checks {
+  display: grid;
+  gap: 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.compactRows {
+  width: min(calc(100vw - var(--space-xl)), var(--space-reading-max));
+}
+
+.compactRows > * + * {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .earlierPanel {
+    animation: none;
+  }
+
+  .file {
+    transition: none;
+  }
+
+  .file:active {
+    transform: none;
+  }
+}
+
+.phone {
+  width: min(100%, var(--feed-card-phone-width));
+  margin-inline: auto;
+}

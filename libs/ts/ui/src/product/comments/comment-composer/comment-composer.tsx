@@ -1,0 +1,797 @@
+"use client";
+
+import { Textarea as UiTextarea } from "@ui-sdk/react/textarea";
+import {
+  TriggerMenu,
+  TriggerMenuContent,
+  TriggerMenuEmpty,
+  TriggerMenuItem,
+  TriggerMenuList,
+  TriggerMenuStatus,
+  createTriggerMenuController,
+  textFieldAdapter,
+  type TextEditorAdapter,
+  type TriggerMenuDataItem,
+} from "@ui-sdk/react/trigger-menu";
+import { Bell, Lock } from "lucide-react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import { Icon } from "../../../icon";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "../../../primitives/avatar";
+import { Button } from "../../../primitives/button";
+import { Kbd } from "../../../primitives/kbd";
+import { Notice } from "../../../primitives/notice";
+import { Spinner } from "../../../primitives/spinner";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { cx } from "../../../styles/cx";
+import { nativeFocusOriginProps } from "../../../styles/focus-origin";
+import {
+  firstName,
+  memberChoices,
+  moveMentions,
+  preserveMentions,
+  selectedMentions,
+  recipientNames,
+  type CommentComposerMember,
+  type Mention,
+  type NativeEdit,
+} from "./mentions";
+import styles from "./comment-composer.module.css";
+
+export type CommentComposerSubmission = {
+  text: string;
+  recipientIds: readonly string[];
+  mentions?: readonly Mention[];
+};
+
+export type CommentComposerProps = {
+  /** Eligible people in this context, excluding the author. */
+  members: readonly CommentComposerMember[];
+  /** Resolve after the comment is committed. Rejection leaves the draft available to retry. */
+  onSend: (submission: CommentComposerSubmission) => void | Promise<void>;
+  variant?: "inline" | "docked";
+  viewer?: boolean;
+  defaultValue?: string;
+  /** "secondary" leaves the filled button to the record's own decision, such as a proposal's Approve. */
+  submitVariant?: "primary" | "secondary";
+  /** The name of the comment's author this replies to, shown in the reply bar. */
+  replyTo?: string;
+  /** Clears the reply target; without it the reply bar has no Cancel. */
+  onCancelReply?: () => void;
+  /** Defaults to "Reply to <first name>" while replying, otherwise "Add a comment". */
+  placeholder?: string;
+  className?: string;
+  textareaRef?: (element: HTMLTextAreaElement | null) => void;
+  draft?: CommentComposerDraft;
+  onDraftChange?: (draft: CommentComposerDraft) => void;
+  /** An already-started post for this draft. Its owner clears the accepted revision. */
+  pendingSend?: Promise<void>;
+  purpose?: "post" | "edit";
+  previousRecipientIds?: readonly string[];
+  readOnlyReason?: string;
+  /** Closes the comment surface from the post footer. */
+  onDone?: () => void;
+};
+
+type TextareaProps = Omit<ComponentProps<typeof UiTextarea>, "className"> & {
+  className?: string;
+};
+
+function Textarea({ className, ...props }: TextareaProps) {
+  return <UiTextarea {...props} className={cx(styles.field, className)} />;
+}
+
+export type CommentComposerDraft = {
+  text: string;
+  mentions: readonly Mention[];
+};
+
+function sameDraft(a: CommentComposerDraft, b: CommentComposerDraft) {
+  return (
+    a.text === b.text &&
+    a.mentions.length === b.mentions.length &&
+    a.mentions.every(({ id, start, end }, index) => {
+      const other = b.mentions[index];
+      return other?.id === id && other.start === start && other.end === end;
+    })
+  );
+}
+
+export function mentionContent(
+  text: string,
+  mentions: readonly Mention[],
+  className: string | undefined,
+  plainText: (text: string) => ReactNode = (text) => text,
+) {
+  let offset = 0;
+  return [
+    ...mentions
+      .toSorted((a, b) => a.start - b.start)
+      .flatMap(({ id, start, end }) => {
+        if (!id || start < offset || end <= start || end > text.length)
+          return [];
+        const prefix = text.slice(offset, start);
+        offset = end;
+        return [
+          <Fragment key={`text-${String(start)}`}>
+            {plainText(prefix)}
+          </Fragment>,
+          <span className={className} key={`mention-${String(start)}`}>
+            {text.slice(start, end)}
+          </span>,
+        ];
+      }),
+    plainText(text.slice(offset)),
+  ];
+}
+
+const subscribeToPlatform = () => () => {};
+const getShortcut = () =>
+  /Mac|iPhone|iPad/u.test(navigator.platform) ? "⌘" : "Ctrl";
+
+function formatRecipients(names: readonly string[]) {
+  return names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1) ?? ""}`;
+}
+
+export function CommentComposer(props: CommentComposerProps) {
+  return <ComposerForm {...props} />;
+}
+
+export function ReadOnlyCommentComposer({
+  reason,
+  variant = "inline",
+  className,
+}: Pick<CommentComposerProps, "variant" | "className"> & { reason?: string }) {
+  return (
+    <div className={cx(styles.viewer, className)} data-variant={variant}>
+      <Icon icon={Lock} />
+      {reason ?? (
+        <span>
+          <b>Viewers can't comment.</b> You can read along.
+        </span>
+      )}
+    </div>
+  );
+}
+
+export function ComposerForm({
+  members,
+  onSend,
+  variant = "inline",
+  viewer = false,
+  defaultValue = "",
+  submitVariant = "primary",
+  replyTo,
+  onCancelReply,
+  placeholder = replyTo ? `Reply to ${firstName(replyTo)}` : "Add a comment",
+  className,
+  textareaRef,
+  draft: controlledDraft,
+  onDraftChange,
+  pendingSend,
+  purpose = "post",
+  previousRecipientIds = [],
+  readOnlyReason,
+  onDone,
+  onCancelEdit,
+}: CommentComposerProps & { onCancelEdit?: () => void }) {
+  const hintId = useId();
+  const focusAfterSend = useRef(false);
+  const sending = useRef(false);
+  const [editor, setEditor] = useState<TextEditorAdapter>();
+  const form = useRef<HTMLFormElement>(null);
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
+  const [menu] = useState(createTriggerMenuController);
+  const suggestionsPopup = useRef<HTMLDivElement>(null);
+  const keyboardCaretMove = useRef(false);
+  const [value, setValue] = useState<CommentComposerDraft>({
+    text: defaultValue,
+    mentions: [],
+  });
+  const [status, setStatus] = useState<"idle" | "sending" | "sent" | "failed">(
+    "idle",
+  );
+  const [settledSend, setSettledSend] = useState<Promise<void>>();
+  const observingSend = useRef<Promise<void>>(undefined);
+  const currentDraft = controlledDraft ?? value;
+  const draft = useRef(currentDraft);
+  const mirror = useRef<HTMLDivElement>(null);
+  const mirrorScroll = useRef<{
+    field: HTMLElement;
+    limit: number;
+    atEnd: boolean;
+  }>(undefined);
+  const [error, setError] = useState<string>();
+  useLayoutEffect(() => {
+    draft.current = currentDraft;
+  }, [currentDraft]);
+  const beforeInput = useRef<(NativeEdit & { text: string }) | null>(null);
+  const { text, mentions } = currentDraft;
+  const pending =
+    status === "sending" || Boolean(pendingSend && pendingSend !== settledSend);
+  useEffect(() => {
+    if (!pendingSend || observingSend.current === pendingSend) return;
+    observingSend.current = pendingSend;
+    const reattached = !sending.current;
+    const submitted = draft.current;
+    const settle = (outcome: "sent" | "failed") => {
+      if (observingSend.current !== pendingSend) return;
+      setSettledSend(pendingSend);
+      if (!reattached || sending.current) return;
+      const current = draft.current;
+      if (
+        sameDraft(current, submitted) ||
+        (outcome === "sent" && !current.text)
+      ) {
+        focusAfterSend.current = true;
+        setStatus(outcome);
+      }
+    };
+    void pendingSend.then(
+      () => {
+        settle("sent");
+      },
+      () => {
+        settle("failed");
+      },
+    );
+  }, [pendingSend]);
+  const memberById = useMemo(() => memberChoices(members), [members]);
+  const editPurpose = purpose === "edit";
+  const pendingLabel = editPurpose ? "Saving" : "Sending";
+  const failedLabel = editPurpose
+    ? "Couldn't save the comment. Try again."
+    : "Couldn't send. Try again.";
+  const visibleMentions = selectedMentions(members, text, mentions, memberById);
+  const recipients = Array.from(
+    new Set(visibleMentions.map(({ id }) => id)),
+  ).filter((id) => !previousRecipientIds.includes(id));
+  const hasMentions = visibleMentions.length > 0;
+  const syncMirror = useCallback(() => {
+    const field = editor?.element;
+    const visible = mirror.current;
+    if (!field || !visible) {
+      mirrorScroll.current = undefined;
+      return;
+    }
+    const limit = field.scrollHeight - field.clientHeight;
+    const previous = mirrorScroll.current;
+    if (
+      previous?.field === field &&
+      previous.limit !== limit &&
+      previous.atEnd &&
+      field instanceof HTMLTextAreaElement &&
+      field.ownerDocument.activeElement === field &&
+      field.selectionStart === field.value.length
+    ) {
+      field.scrollTop = limit;
+    }
+    mirrorScroll.current = {
+      field,
+      limit,
+      atEnd: limit - field.scrollTop <= 1,
+    };
+    visible.scrollTop = field.scrollTop;
+    visible.scrollLeft = field.scrollLeft;
+  }, [editor]);
+  useLayoutEffect(syncMirror, [hasMentions, text, syncMirror]);
+  useLayoutEffect(() => {
+    const field = editor?.element;
+    const visible = mirror.current;
+    const content = visible?.firstElementChild;
+    if (!hasMentions || !field || !visible || !content) return;
+    const resize = new ResizeObserver(syncMirror);
+    resize.observe(field);
+    resize.observe(content);
+    return () => {
+      resize.disconnect();
+    };
+  }, [editor, hasMentions, syncMirror]);
+  const shortcut = useSyncExternalStore(
+    subscribeToPlatform,
+    getShortcut,
+    () => "Ctrl",
+  );
+
+  function update(next: CommentComposerDraft) {
+    draft.current = next;
+    if (controlledDraft === undefined) setValue(next);
+    onDraftChange?.(next);
+    setError(undefined);
+    if (status === "sent" || status === "failed") setStatus("idle");
+  }
+
+  function edit(text: string, event: Event | undefined) {
+    const previous = draft.current;
+    const native = beforeInput.current;
+    beforeInput.current = null;
+    const edit =
+      event instanceof InputEvent &&
+      event.isTrusted &&
+      native?.text === previous.text &&
+      native.inputType === event.inputType
+        ? native
+        : undefined;
+    if (text === previous.text) return;
+    update({
+      text,
+      mentions: preserveMentions(previous.mentions, previous.text, text, edit),
+    });
+  }
+
+  async function submit() {
+    const current = draft.current;
+    const value = current.text.trim();
+    if (!value || viewer || readOnlyReason || pending || sending.current)
+      return;
+    const length = Array.from(value).length;
+    if (length > 5_000) {
+      setError(
+        `A comment holds up to 5,000 characters; yours has ${length.toLocaleString("en-US")}.`,
+      );
+      setStatus("failed");
+      menu.setOpen(false);
+      editor?.element?.focus({ preventScroll: true });
+      return;
+    }
+    const start = current.text.length - current.text.trimStart().length;
+    const mentions = selectedMentions(
+      members,
+      current.text,
+      current.mentions,
+      memberById,
+    )
+      .filter((span) => span.start >= start && span.end <= start + value.length)
+      .map((span) => ({
+        ...span,
+        start: span.start - start,
+        end: span.end - start,
+      }));
+
+    sending.current = true;
+    menu.setOpen(false);
+    setStatus("sending");
+    try {
+      await onSend({
+        text: value,
+        mentions,
+        recipientIds: Array.from(new Set(mentions.map(({ id }) => id))).filter(
+          (id) => !previousRecipientIds.includes(id),
+        ),
+      });
+      if (!editPurpose && sameDraft(draft.current, current)) {
+        update({ text: "", mentions: [] });
+      }
+      focusAfterSend.current = true;
+      setStatus("sent");
+    } catch {
+      focusAfterSend.current = true;
+      setStatus("failed");
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  const setTextarea = useCallback(
+    (node: HTMLTextAreaElement | null) => {
+      setEditor(node ? textFieldAdapter(node) : undefined);
+      textareaRef?.(node);
+    },
+    [textareaRef],
+  );
+
+  useLayoutEffect(() => {
+    const field = editor?.element;
+    if (!(field instanceof HTMLTextAreaElement)) return;
+
+    const rememberSelection = (event: Event) => {
+      beforeInput.current = null;
+      if (
+        event instanceof InputEvent &&
+        event.isTrusted &&
+        /^(?:insertText|insertFromPaste|insertLineBreak|insertParagraph|deleteContentBackward|deleteContentForward|deleteByCut)$/u.test(
+          event.inputType,
+        )
+      ) {
+        beforeInput.current = {
+          inputType: event.inputType,
+          text: field.value,
+          start: field.selectionStart,
+          end: field.selectionEnd,
+        };
+      }
+    };
+
+    field.addEventListener("beforeinput", rememberSelection);
+    return () => {
+      field.removeEventListener("beforeinput", rememberSelection);
+    };
+  }, [editor]);
+
+  useLayoutEffect(() => {
+    if (!pending && focusAfterSend.current) {
+      focusAfterSend.current = false;
+      const active = document.activeElement;
+      if (active === document.body || form.current?.contains(active)) {
+        editor?.element?.focus({ preventScroll: true });
+      }
+    }
+  }, [editor, pending, status]);
+
+  const secondaryAction = (
+    <>
+      {onCancelEdit && (
+        <Button
+          type="button"
+          variant="ghost"
+          size={variant === "docked" ? "page-action" : "sm"}
+          disabled={pending}
+          onClick={onCancelEdit}
+        >
+          Cancel
+        </Button>
+      )}
+      {onDone && (
+        <Button
+          type="button"
+          variant="ghost"
+          size={variant === "docked" ? "page-action" : "sm"}
+          onClick={onDone}
+        >
+          Done
+        </Button>
+      )}
+    </>
+  );
+  const docked = variant === "docked";
+
+  if (viewer || readOnlyReason) {
+    return (
+      <ReadOnlyCommentComposer
+        reason={readOnlyReason}
+        {...{ variant, className }}
+      />
+    );
+  }
+
+  return (
+    <form
+      ref={form}
+      className={cx(styles.composer, className)}
+      data-variant={variant}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          menu.isOpen() ||
+          !onCancelEdit
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!pending && !sending.current) onCancelEdit();
+      }}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void submit();
+      }}
+    >
+      {replyTo && (
+        <p className={styles.replyTo}>
+          <span>
+            Replying to <b>{replyTo}</b>
+          </span>
+          {onCancelReply && (
+            <Button
+              type="button"
+              variant="ghost"
+              size={variant === "docked" ? "touch" : "sm"}
+              disabled={pending}
+              className={styles.cancelReply}
+              aria-label="Cancel reply"
+              onClick={onCancelReply}
+            >
+              Cancel
+            </Button>
+          )}
+        </p>
+      )}
+      <div className={styles.fieldArea} ref={setAnchor}>
+        {hasMentions && (
+          <div className={styles.mirror} ref={mirror} aria-hidden="true">
+            <div>
+              {mentionContent(text, visibleMentions, styles.mentionPill)}
+              {"\u200b"}
+            </div>
+          </div>
+        )}
+        <TriggerMenu
+          controller={menu}
+          editor={editor}
+          onOpenChange={(_, { source, reason }) => {
+            // The text adapter reports caret moves without the originating event.
+            const instant =
+              source === "keyboard" ||
+              reason === "input-change" ||
+              (reason === "caret-move" &&
+                source === "programmatic" &&
+                keyboardCaretMove.current);
+            keyboardCaretMove.current = false;
+            // ui-sdk reads transition styles before the next React render.
+            suggestionsPopup.current?.toggleAttribute("data-instant", instant);
+          }}
+          triggers={[
+            {
+              char: "@",
+              pattern: /[\p{L}\p{M}\p{N}_.'’-]/u,
+              filter: "startsWith",
+              items: Array.from(
+                memberById.values(),
+                ({ id, name, handle }) => ({
+                  value: id,
+                  label: name,
+                  keywords: [
+                    ...name.split(/\s+/u),
+                    ...(handle ? [handle.replace(/^@/u, "")] : []),
+                  ],
+                }),
+              ),
+            },
+          ]}
+          onSelect={(id, { match, insert }) => {
+            const member = memberById.get(id);
+            if (!member) return;
+            const alias = `@${firstName(member.name)}`;
+            const insertion = `${alias} `;
+            const previous = draft.current;
+            const text =
+              previous.text.slice(0, match.start) +
+              insertion +
+              previous.text.slice(match.end);
+            update({
+              text,
+              mentions: [
+                ...moveMentions(
+                  previous.mentions,
+                  match.start,
+                  match.end,
+                  text.length - previous.text.length,
+                ),
+                { id, start: match.start, end: match.start + alias.length },
+              ],
+            });
+            insert(insertion);
+          }}
+        >
+          <Textarea
+            {...nativeFocusOriginProps}
+            ref={setTextarea}
+            autoResize
+            submitShortcut="mod+enter"
+            rows={1}
+            value={text}
+            onValueChange={(text, details) => {
+              edit(text, details.event);
+            }}
+            onScroll={syncMirror}
+            onKeyDownCapture={(event) => {
+              nativeFocusOriginProps.onKeyDownCapture?.(event);
+              keyboardCaretMove.current =
+                menu.isOpen() &&
+                event.nativeEvent.isTrusted &&
+                !event.nativeEvent.isComposing;
+            }}
+            onPointerDownCapture={(event) => {
+              nativeFocusOriginProps.onPointerDownCapture?.(event);
+              keyboardCaretMove.current = false;
+            }}
+            onKeyDown={(event) => {
+              const field = event.currentTarget;
+              if (
+                event.key !== "Backspace" ||
+                event.nativeEvent.isComposing ||
+                field.selectionStart !== field.selectionEnd
+              )
+                return;
+              const caret = field.selectionStart;
+              const beforeCaret = visibleMentions.find(
+                ({ id, end }) =>
+                  id &&
+                  (end === caret || (end + 1 === caret && text[end] === " ")),
+              );
+              if (!beforeCaret) return;
+              event.preventDefault();
+              field.setSelectionRange(beforeCaret.start, beforeCaret.end);
+            }}
+            onClick={(event) => {
+              const field = event.currentTarget;
+              if (
+                !menu.isOpen() &&
+                field.selectionStart === field.selectionEnd &&
+                /(?:^|\s)@[\p{L}\p{M}\p{N}_.'’-]*$/u.test(
+                  field.value.slice(0, field.selectionStart),
+                )
+              ) {
+                void menu.open({ trigger: "@" });
+              }
+            }}
+            placeholder={placeholder}
+            aria-label={placeholder}
+            aria-describedby={hintId}
+            readOnly={pending}
+            data-mentions={hasMentions || undefined}
+            aria-invalid={Boolean(error) || undefined}
+          />
+          <VisuallyHidden render={<div />}>
+            <TriggerMenuStatus />
+          </VisuallyHidden>
+          <TriggerMenuContent
+            ref={suggestionsPopup}
+            anchor={anchor}
+            keepMounted
+            side="top"
+            sideOffset={6}
+            className={styles.popup}
+            data-variant={variant}
+          >
+            <div
+              className={styles.scrollRegion}
+              role="region"
+              aria-label="Member suggestions"
+              tabIndex={0}
+            >
+              <div className={styles.caption} aria-hidden="true">
+                Members
+              </div>
+              <TriggerMenuList
+                aria-label="People to tell"
+                className={styles.list}
+              >
+                {({ items }) =>
+                  (items as TriggerMenuDataItem[]).map(({ value, label }) => {
+                    const member = memberById.get(value);
+                    return (
+                      member && (
+                        <TriggerMenuItem
+                          key={value}
+                          value={value}
+                          label={label}
+                          className={styles.option}
+                        >
+                          <Avatar size="xs" aria-hidden="true">
+                            {member.imageUrl && (
+                              <AvatarImage src={member.imageUrl} alt="" />
+                            )}
+                            <AvatarFallback>
+                              {Array.from(member.name)[0]}
+                            </AvatarFallback>
+                          </Avatar>
+                          <span className={styles.qualifiedName}>
+                            {member.name}
+                            {member.handle && (
+                              <span className={styles.detail}>
+                                @{member.handle.replace(/^@/u, "")}
+                              </span>
+                            )}
+                            {member.detail && (
+                              <span className={styles.detail}>
+                                {member.detail}
+                              </span>
+                            )}
+                          </span>
+                          <span className={styles.role} title={member.role}>
+                            {member.role}
+                          </span>
+                        </TriggerMenuItem>
+                      )
+                    );
+                  })
+                }
+              </TriggerMenuList>
+              <TriggerMenuEmpty className={styles.empty}>
+                {({ query }) => `No one named “${query}”`}
+              </TriggerMenuEmpty>
+            </div>
+          </TriggerMenuContent>
+        </TriggerMenu>
+      </div>
+      {error && (
+        <Notice tone="danger" id={hintId} className={styles.refusal}>
+          {error}
+        </Notice>
+      )}
+      <div className={styles.footer} data-error={error ? "" : undefined}>
+        {!error && (
+          <p id={hintId} className={styles.hint}>
+            {pending ? (
+              pendingLabel
+            ) : status === "failed" ? (
+              failedLabel
+            ) : recipients.length ? (
+              <span className={styles.recipients}>
+                <Icon icon={Bell} />
+                <span>
+                  {formatRecipients(
+                    recipientNames(members, recipients, memberById),
+                  )}{" "}
+                  will be told
+                </span>
+              </span>
+            ) : text.trim() ? (
+              <span>
+                <Kbd label={shortcut === "⌘" ? "Command" : undefined}>
+                  {shortcut}
+                </Kbd>{" "}
+                <Kbd>Enter</Kbd> {editPurpose ? "saves" : "posts"}
+              </span>
+            ) : (
+              <span>
+                Type <Kbd>@</Kbd> to tell someone
+              </span>
+            )}
+          </p>
+        )}
+        {(!docked || error) && secondaryAction}
+        <Button
+          type="submit"
+          className={styles.send}
+          variant={submitVariant}
+          size={variant === "docked" ? "page-action" : "sm"}
+          disabled={pending || !text.trim()}
+          focusableWhenDisabled
+          aria-busy={pending || undefined}
+        >
+          {pending ? (
+            <span className={styles.sending}>
+              <Spinner />
+              {pendingLabel}
+            </span>
+          ) : editPurpose ? (
+            "Save"
+          ) : (
+            "Post comment"
+          )}
+        </Button>
+        {docked && !error && secondaryAction}
+        {status === "failed" && !error && (
+          <Button
+            type="submit"
+            size={variant === "docked" ? "page-action" : "sm"}
+            variant="ghost"
+            className={styles.retry}
+          >
+            Try again
+          </Button>
+        )}
+      </div>
+      <VisuallyHidden role="status">
+        {status === "sent"
+          ? editPurpose
+            ? "Comment edited."
+            : "Comment sent."
+          : status === "failed"
+            ? (error ?? failedLabel)
+            : pending
+              ? pendingLabel
+              : ""}
+      </VisuallyHidden>
+    </form>
+  );
+}

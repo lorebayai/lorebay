@@ -1,0 +1,116 @@
+.view {
+  padding: 1rem;
+}
+
+.stage {
+  border-radius: var(--comment-composer-story-rounded);
+  padding: var(--space-lg) var(--comment-composer-story-padding)
+    var(--comment-composer-story-padding);
+  background: var(--color-surface-tray);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.card {
+  gap: var(--space-md);
+  overflow: visible;
+}
+
+.comments {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comment {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+}
+
+.byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.byline b {
+  font-weight: 600;
+}
+
+.byline span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.text {
+  margin: 0;
+  font: var(--type-body-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.mention {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.phone {
+  display: flex;
+  flex-direction: column;
+  block-size: min(var(--comment-composer-story-phone-height), 100dvh);
+}
+
+.phone .comments {
+  flex: 1 1 auto;
+  align-content: start;
+  min-block-size: 0;
+  padding-block: 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.stage {
+  margin-inline: min(var(--space-lg), 5vw);
+}
+
+@media (width < 640px) {
+  .view {
+    padding: var(--space-xs);
+  }
+
+  .stage {
+    margin-inline: 0;
+    padding-inline: var(--space-xs);
+    padding-block-end: var(--space-sm);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global(:root:not([data-motion="reduce"])) .comment[data-new] {
+    animation: arrive var(--duration-base) var(--easing-out);
+  }
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.standalone {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  max-inline-size: 390px;
+  max-block-size: min(65dvh, var(--comment-composer-story-phone-height));
+  margin-inline: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}

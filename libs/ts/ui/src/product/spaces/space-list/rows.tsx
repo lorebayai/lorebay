@@ -1,0 +1,286 @@
+"use client";
+
+import { Button as UiButton } from "@ui-sdk/react/button";
+import { ChevronRight } from "lucide-react";
+import type { ReactNode } from "react";
+import { Avatar, AvatarFallback } from "../../../primitives/avatar";
+import { Tile } from "../../../primitives/tile";
+import { cx } from "../../../styles/cx";
+import { HarnessLogo } from "../../agents/harness-logo";
+import css from "./space-list.module.css";
+
+export type Tone = "attention" | "risk" | "good" | "quiet";
+
+export function Header({
+  title,
+  detail,
+  actions,
+  menu,
+  reflowTitle,
+  detailFullWidth,
+}: {
+  title: ReactNode;
+  detail?: ReactNode;
+  actions?: ReactNode;
+  menu?: ReactNode;
+  reflowTitle?: boolean;
+  detailFullWidth?: boolean;
+}) {
+  return (
+    <header
+      className={css.header}
+      data-title-reflow={reflowTitle || undefined}
+      data-full-detail={detailFullWidth || undefined}
+    >
+      <div>
+        <h1>{title}</h1>
+        {detail && <div className={css.headerDetail}>{detail}</div>}
+      </div>
+      {(actions || menu) && (
+        <div className={css.headerActions}>
+          {actions}
+          {menu}
+        </div>
+      )}
+    </header>
+  );
+}
+
+export function Dot({
+  word,
+  tone = "quiet",
+  age,
+}: {
+  word: string;
+  tone?: Tone;
+  age?: string;
+}) {
+  return (
+    <span className={css.mark} data-tone={tone}>
+      <i aria-hidden="true" />
+      <span>{word}</span>
+      {age && <span className={css.markAge}>{age}</span>}
+    </span>
+  );
+}
+
+export function Face({
+  name,
+  size = "md",
+  initial,
+}: {
+  name: string;
+  size?: "sm" | "md";
+  initial?: string;
+}) {
+  return (
+    <Avatar
+      size={size}
+      className={css.face}
+      role="img"
+      aria-label={name}
+      title={name}
+    >
+      <AvatarFallback>{initial ?? Array.from(name)[0]}</AvatarFallback>
+    </Avatar>
+  );
+}
+
+export function Agent({
+  name,
+  label = false,
+  small = false,
+  prefix,
+  suffix,
+  harness,
+  tint,
+}: {
+  name: string;
+  label?: boolean;
+  small?: boolean;
+  prefix?: ReactNode;
+  suffix?: ReactNode;
+  harness?: string;
+  tint?: 1 | 2 | 3;
+}) {
+  const tone = tint === 2 ? "tint-2" : tint === 3 ? "tint-3" : "tint-1";
+  return (
+    <span className={css.identity}>
+      <span
+        className={css.agentTile}
+        title={name}
+        role={label ? undefined : "img"}
+        aria-label={label ? undefined : name}
+      >
+        <Tile
+          tone={tone}
+          size={small ? "sm" : "md"}
+          letter={Array.from(name)[0] ?? "?"}
+          aria-hidden="true"
+        />
+        {!small && harness && (
+          <HarnessLogo
+            className={css.tileHarness}
+            harness={harness}
+            presentation="nested"
+          />
+        )}
+      </span>
+      {label && (
+        <span className={css.agentLabel}>
+          {prefix && <>{prefix} </>}
+          {small ? (
+            <span className={css.agentName}>
+              {name}
+              {harness && (
+                <HarnessLogo harness={harness} presentation="nested" />
+              )}
+            </span>
+          ) : (
+            name
+          )}
+          {suffix && <> {suffix}</>}
+        </span>
+      )}
+    </span>
+  );
+}
+
+type RowProps = {
+  title: ReactNode;
+  reason: ReactNode;
+  leading: ReactNode;
+  status?: string;
+  age?: string;
+  tone?: Tone;
+  figure?: ReactNode;
+  onOpen?: () => void;
+  controls?: ReactNode;
+  role?: ReactNode;
+  selected?: boolean;
+  keepEnd?: boolean;
+  wrapReason?: boolean;
+  openLabel?: string;
+};
+
+export function Row(props: RowProps) {
+  return <RowRecord {...props} />;
+}
+
+export function AttachmentRow(
+  props: Pick<RowProps, "title" | "reason" | "leading" | "onOpen">,
+) {
+  return <RowRecord {...props} attachment />;
+}
+
+function RowRecord({
+  title,
+  reason,
+  leading,
+  status,
+  age,
+  tone,
+  figure,
+  onOpen,
+  controls,
+  role,
+  selected,
+  keepEnd,
+  wrapReason,
+  openLabel,
+  attachment,
+}: RowProps & { attachment?: boolean }) {
+  const marker = status && <Dot word={status} tone={tone} age={age} />;
+  const content = (
+    <>
+      {leading != null && (
+        <span className={css.leading} aria-hidden="true">
+          {leading}
+        </span>
+      )}
+      <span className={css.rowText}>
+        <span className={css.rowTitle}>{title}</span>
+        <span className={css.reason}>{reason}</span>
+      </span>
+      {!role && marker}
+      {figure && <span className={css.rowFigure}>{figure}</span>}
+      {role && (
+        <span className={css.rowRole}>
+          {marker}
+          {role}
+        </span>
+      )}
+      {onOpen && <ChevronRight className={css.chevron} aria-hidden="true" />}
+    </>
+  );
+  return (
+    <div
+      className={cx(css.row, attachment && css.attachmentRow)}
+      data-space-list-row
+      data-selected={selected || undefined}
+      data-keep-end={keepEnd || undefined}
+      data-no-leading={leading == null || undefined}
+      data-has-figure={!!figure || undefined}
+      data-wrap-reason={wrapReason || undefined}
+      data-row-role={!!role || undefined}
+    >
+      {onOpen ? (
+        <UiButton
+          type="button"
+          className={css.rowButton}
+          aria-current={selected || undefined}
+          aria-label={openLabel}
+          onClick={onOpen}
+          title={typeof title === "string" ? title : undefined}
+        >
+          {content}
+        </UiButton>
+      ) : (
+        <div className={css.rowButton}>{content}</div>
+      )}
+      {controls && (
+        <div className={css.rowControls}>
+          <div className={css.rowActions}>{controls}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Group({
+  title,
+  count,
+  headingDetail,
+  detail,
+  children,
+}: {
+  title: string;
+  count?: number;
+  headingDetail?: ReactNode;
+  detail?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className={css.group}>
+      <h2>
+        {title}
+        {count !== undefined && <span className={css.count}>{count}</span>}
+        {headingDetail && (
+          <span className={css.headingDetail}>· {headingDetail}</span>
+        )}
+      </h2>
+      {detail && <div className={css.groupDetail}>{detail}</div>}
+      <div className={css.rows}>{children}</div>
+    </section>
+  );
+}
+
+export function RowGroup({
+  children,
+  className,
+}: {
+  children: ReactNode;
+  className?: string;
+}) {
+  return <div className={cx(css.listSheet, className)}>{children}</div>;
+}

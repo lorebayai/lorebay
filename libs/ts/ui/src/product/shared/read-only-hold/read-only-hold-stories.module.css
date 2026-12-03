@@ -1,0 +1,239 @@
+.example {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-md);
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+}
+
+.rowsStage {
+  inline-size: min(100%, 562px);
+}
+
+.rowsStage .rowsTray {
+  padding: 0;
+}
+
+.rowsTray .rows {
+  display: grid;
+  padding: var(--space-2xs) 18px;
+}
+
+.rows > * {
+  min-inline-size: 0;
+}
+
+.rows > * + * {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.request {
+  padding-block: var(--space-2xs) 0;
+}
+
+.canceled {
+  padding-block: var(--space-md) 20px;
+}
+
+.canceled ul > li[data-variant="word"] {
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 6px;
+}
+
+.provenance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-block: var(--space-2xs) 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.provenance strong {
+  color: var(--color-on-surface);
+}
+
+.rows .goal {
+  padding-block: var(--space-md);
+}
+
+.phoneHeader,
+.phoneNav {
+  display: none;
+}
+
+.archive {
+  overflow: hidden;
+  inline-size: min(100%, 1162px);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.archiveBody {
+  padding: 18px 28px 34px;
+}
+
+.archiveContext,
+.breadcrumb,
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.archiveContext {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  margin-inline-end: calc(-1 * var(--space-xs));
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.breadcrumb {
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+}
+
+.breadcrumb span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.breadcrumb svg {
+  flex: none;
+}
+
+.archiveContext > span {
+  flex: none;
+  max-inline-size: 60%;
+  overflow-wrap: anywhere;
+}
+
+.breadcrumb [aria-current] {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.heading {
+  gap: var(--space-sm);
+  margin-block: var(--space-lg) var(--space-md);
+}
+
+.heading h1 {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-headline-lg);
+  letter-spacing: var(--type-headline-lg-tracking);
+}
+
+@media (width < 640px) {
+  .rowsStage,
+  .archive {
+    inline-size: min(100%, 310px);
+  }
+
+  .rowsStage {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    overflow: hidden;
+    border-radius: var(--radius-xl);
+    background: var(--color-surface);
+  }
+
+  .rowsStage .rowsTray {
+    align-self: start;
+    margin: 18px 30px 31px;
+    min-inline-size: 0;
+    padding: var(--space-2xs);
+  }
+
+  .rowsTray .rows {
+    padding-inline: 14px;
+  }
+
+  .archiveBody {
+    padding-block-end: 39px;
+    padding-inline: var(--space-md);
+  }
+
+  .archiveContext {
+    margin-inline-end: calc(-1 * var(--space-2xs));
+  }
+
+  .phoneHeader,
+  .phoneNav {
+    display: block;
+  }
+
+  .phoneTitle {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px var(--space-md) var(--space-2xs);
+    color: var(--color-on-surface-muted);
+    font: var(--type-body-sm);
+  }
+
+  .phoneTitle strong {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2xs);
+    color: var(--color-on-surface);
+    font: var(--type-label-md);
+  }
+
+  .search {
+    margin-inline-start: auto;
+  }
+
+  .phoneSections {
+    display: flex;
+    overflow: hidden;
+    gap: 18px;
+    padding-inline: var(--space-md);
+    border-block-end: var(--space-border) solid var(--color-outline-subtle);
+    color: var(--color-on-surface-muted);
+    font: var(--type-label-md);
+  }
+
+  .phoneSections span {
+    padding-block: var(--space-xs) var(--space-md);
+    white-space: nowrap;
+  }
+
+  .phoneSections span:first-child {
+    border-block-end: var(--space-3xs) solid var(--color-on-surface);
+    color: var(--color-on-surface);
+  }
+
+  .phoneNav {
+    display: flex;
+    justify-content: space-around;
+    padding: var(--space-xs) var(--space-xs)
+      max(var(--space-xs), env(safe-area-inset-bottom));
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+    background: var(--color-surface);
+    color: var(--color-on-surface-muted);
+    font: var(--type-body-xs);
+  }
+
+  .phoneNav > span {
+    display: grid;
+    justify-items: center;
+  }
+
+  .phoneNav > [data-current] {
+    color: var(--color-primary);
+  }
+
+  .navIcon {
+    position: relative;
+    display: inline-flex;
+  }
+}

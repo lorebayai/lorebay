@@ -1,0 +1,36 @@
+.mark {
+  display: inline-block;
+  flex: none;
+  inline-size: var(--pebble-mark-size);
+  block-size: var(--pebble-mark-size);
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  vertical-align: middle;
+}
+
+.mark[data-variant="rule"] {
+  border-radius: var(--space-3xs);
+}
+
+.mark[data-state="changed"] {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.mark[data-state="waiting"] {
+  outline: var(--pebble-mark-outline-size) dashed var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.mark[data-state="proposed"] {
+  border: var(--pebble-mark-outline-size) dashed var(--color-primary);
+  background: none;
+}
+
+.mark[data-state="due"] {
+  background: var(--color-on-surface-subtle);
+}
+
+.mark[data-state="broken"] {
+  mask: conic-gradient(transparent 0 90deg, currentcolor 0);
+}

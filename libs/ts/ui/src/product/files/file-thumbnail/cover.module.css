@@ -1,0 +1,347 @@
+.cover {
+  --tray: var(--color-surface-tray);
+  --paper: var(--color-surface-raised);
+  --drawing: color-mix(
+    in oklab,
+    var(--color-on-surface-muted) 32%,
+    var(--paper)
+  );
+  --edge: var(--color-outline);
+  --blue: var(--color-primary);
+  --wash: var(--color-primary-subtle);
+
+  position: relative;
+  container-type: inline-size;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  inline-size: 88px;
+  min-inline-size: 0;
+  block-size: 66px;
+  overflow: hidden;
+  background: var(--tray);
+  border-radius: var(--radius-sm);
+}
+
+.cover[data-wide] {
+  inline-size: 100%;
+  block-size: 100%;
+}
+
+.page {
+  position: absolute;
+  inset-block-start: 18%;
+  inset-inline-start: 50%;
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  box-sizing: border-box;
+  inline-size: 58%;
+  max-inline-size: 188px;
+  block-size: 110%;
+  padding: 9px 7px;
+  color: var(--color-on-surface);
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 2px 2px 0 0;
+  transform: translateX(-50%);
+}
+
+.cover[data-kind="pdf"] .page {
+  --fold: 12px;
+
+  padding-block-start: 15px;
+  border-radius: 2px 0 0 0;
+  clip-path: polygon(
+    0 0,
+    calc(100% - var(--fold)) 0,
+    100% var(--fold),
+    100% 100%,
+    0 100%
+  );
+}
+
+.fold {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+  inline-size: var(--fold);
+  block-size: var(--fold);
+  background: var(--blue);
+}
+
+.excerpt {
+  position: absolute;
+  inset-block-start: 39%;
+  inset-inline-start: 50%;
+  display: grid;
+  inline-size: max-content;
+  max-inline-size: 96%;
+  gap: var(--space-3xs);
+  padding: var(--space-2xs);
+  border-radius: var(--radius-xs);
+  background: var(--paper);
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  font-size: min(0.8125rem, 7cqi);
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.excerpt > :first-child {
+  font-weight: 700;
+}
+
+.mailExcerpt {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+  overflow-wrap: normal;
+}
+
+.cover[data-draft] .page {
+  background: color-mix(in oklab, var(--paper) 58%, var(--tray));
+  border: 2px dashed var(--color-on-surface-muted);
+}
+
+.lines {
+  display: grid;
+  gap: 4px;
+}
+
+.lines i {
+  display: block;
+  inline-size: 100%;
+  block-size: 2px;
+  background: var(--drawing);
+  border-radius: 1px;
+}
+
+.mailCopy i {
+  display: block;
+  inline-size: 100%;
+  block-size: 3px;
+  background: var(--drawing);
+  border-radius: 1px;
+}
+
+.lines i:first-child {
+  inline-size: 56%;
+  background: var(--blue);
+}
+
+.lines i:last-child,
+.mailCopy i:last-child {
+  inline-size: 73%;
+}
+
+.email {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: 82%;
+  max-inline-size: 290px;
+  min-block-size: 31px;
+  padding: 6px;
+  color: var(--color-on-surface);
+  background: var(--paper);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+
+.sender {
+  display: block;
+  inline-size: 11px;
+  aspect-ratio: 1;
+  background: var(--blue);
+  border-radius: 50%;
+}
+
+.mailCopy {
+  display: grid;
+  gap: 3px;
+}
+
+.deck {
+  position: relative;
+  display: grid;
+  inline-size: min(68%, 190px);
+  aspect-ratio: 16 / 9;
+}
+
+.deck::before {
+  position: absolute;
+  inset: 0;
+  translate: 8% -13%;
+  background: var(--wash);
+  border: 1px solid var(--blue);
+  border-radius: 2px;
+  content: "";
+}
+
+.slide {
+  position: relative;
+  display: flex;
+  gap: 10%;
+  align-items: end;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--blue);
+  border-radius: 2px;
+}
+
+.slide i {
+  inline-size: 17%;
+  block-size: 42%;
+  background: var(--wash);
+  transform: skew(-13deg);
+}
+.slide i:nth-child(2) {
+  block-size: 60%;
+}
+.slide i:nth-child(3) {
+  block-size: 79%;
+}
+
+.sheet {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template-rows: 1.18fr repeat(5, 1fr);
+  gap: 1px;
+  padding: 1px;
+  background: var(--drawing);
+}
+
+.sheetRow {
+  display: grid;
+  grid-template-columns: 1.25fr 1fr 1fr 1fr;
+  gap: 1px;
+}
+.sheetRow i {
+  background: var(--paper);
+}
+.sheetRow i:first-child {
+  background: var(--wash);
+}
+.sheetRow:first-child i {
+  background: var(--blue);
+}
+
+.media {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: center 43%;
+}
+
+.play {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  inline-size: 22px;
+  aspect-ratio: 1;
+  background: var(--color-on-surface);
+  border-radius: 50%;
+}
+
+.play::after {
+  inline-size: 38%;
+  aspect-ratio: 1;
+  margin-inline-start: 4%;
+  background: var(--paper);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+  content: "";
+}
+
+.site {
+  display: grid;
+  place-items: center;
+  inline-size: 34px;
+  aspect-ratio: 1;
+  color: var(--paper);
+  font: var(--type-headline-md);
+  font-size: 19px;
+  background: var(--color-on-surface);
+  border-radius: 8px;
+}
+
+.site svg {
+  inline-size: var(--space-md);
+  block-size: var(--space-md);
+}
+
+.archive {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 46%;
+  max-inline-size: 108px;
+  aspect-ratio: 1.45;
+  margin-block-start: 9px;
+  background: var(--wash);
+  border: 1px solid var(--blue);
+  border-radius: 3px;
+}
+.archive::before {
+  position: absolute;
+  inset-block-start: -9%;
+  inset-inline: -8%;
+  block-size: 30%;
+  background: var(--blue);
+  border-radius: 2px;
+  content: "";
+}
+.archive i {
+  inline-size: 34%;
+  block-size: 11%;
+  background: var(--blue);
+  border-radius: 1px;
+}
+.cover[data-preview="none"] .archive {
+  --blue: var(--color-on-surface-muted);
+  --wash: color-mix(in oklab, var(--blue) 20%, var(--tray));
+
+  opacity: 0.78;
+}
+
+.cover[data-kind="video"] .media {
+  filter: blur(2.5px);
+}
+
+.unavailable {
+  position: absolute;
+  inset: 0;
+}
+
+.unavailable .page {
+  inset-block-start: 50%;
+  max-inline-size: 77px;
+  block-size: 66%;
+  background: color-mix(in oklab, var(--tray) 35%, var(--paper));
+  border-color: var(--color-outline-strong);
+  border-radius: 3px;
+  transform: translate(-50%, -50%);
+}
+
+.unavailable .lines i:first-child {
+  background: var(--drawing);
+}
+
+.cover[data-kind="video"]:not(:has(img)) .page {
+  inset-block-start: 0;
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: 100%;
+  padding: var(--space-md);
+  border: 0;
+  border-block: var(--space-xs) solid var(--color-on-surface);
+  border-radius: var(--radius-sm);
+}

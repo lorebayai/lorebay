@@ -1,0 +1,126 @@
+.line {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+.sentence {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.figure,
+.reading {
+  font: var(--type-mono-md);
+  font-weight: 500;
+}
+
+.separator,
+.reading,
+.consequence {
+  color: var(--color-on-surface-muted);
+}
+
+.action {
+  white-space: nowrap;
+}
+
+.end {
+  display: inline;
+}
+
+.end:not(:empty) {
+  margin-inline-start: var(--space-xs);
+}
+
+.sentence .actionButton {
+  min-block-size: var(--space-control-sm);
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.sentence .actionButton:disabled {
+  color: var(--color-on-surface-muted);
+  cursor: default;
+}
+
+.consequence {
+  margin: 0;
+  font: var(--type-body-sm);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+@container (width < 420px) {
+  .action {
+    display: block;
+    margin-block-start: 2px;
+    white-space: normal;
+  }
+
+  .action > .separator:first-child {
+    display: none;
+  }
+
+  .end:not(:empty) {
+    display: block;
+    margin-block-start: var(--space-3xs);
+    margin-inline-start: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .sentence .actionButton {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.meter {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+}
+
+.meter > .consequence {
+  line-height: 1.5;
+  text-wrap: wrap;
+}
+
+.meterHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-sm);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.meterHead > strong {
+  font-weight: 600;
+}
+
+.track {
+  block-size: var(--limit-line-height);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+}
+
+.used {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--color-on-surface);
+}
