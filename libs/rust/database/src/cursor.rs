@@ -47,7 +47,7 @@ where
             Expr::col(keyset.id.as_column_ref()),
         ]);
         let values = Expr::tuple([Expr::val(sort_value(&after.sort_key)?), Expr::val(after.id)]);
-        query = query.filter(columns.gt(values));
+        query = query.filter(columns.gt(values)).offset(None);
     }
 
     let mut items = query.limit(fetch_limit).all(connection).await?;
