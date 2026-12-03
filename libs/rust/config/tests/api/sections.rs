@@ -41,7 +41,7 @@ impl Default for Telemetry {
 }
 
 #[derive(Debug, Deserialize)]
-struct EnumSettings {
+struct LoggingSettings {
     logs: Logs,
 }
 
@@ -59,10 +59,17 @@ enum Format {
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-enum Store {
-    Files { path: String },
-    S3 { bucket: String },
+struct Store {
+    kind: StoreKind,
+    path: Option<String>,
+    bucket: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum StoreKind {
+    Files,
+    S3,
 }
 
 #[test]
@@ -204,19 +211,23 @@ fn load_sections_refuses_invalid_value_naming_its_key() {
 }
 
 #[test]
-fn load_sections_reads_unit_and_tagged_enums() {
-    let sources = with_environment([
+fn load_sections_reads_a_choice_as_a_kind_struct() {
+    let mut sources = with_environment([
         ("LOREBAY__LOGS__FORMAT", "json"),
         ("LOREBAY__LOGS__STORE__KIND", "files"),
         ("LOREBAY__LOGS__STORE__PATH", "/x"),
     ]);
-    let settings = load_sections::<EnumSettings>(&sources)
+    let settings = load_sections::<LoggingSettings>(&sources)
         .expect("logging can select a format and a storage destination through the environment");
     assert_eq!(
         settings.logs,
         Logs {
             format: Format::Json,
-            store: Store::Files { path: "/x".into() },
+            store: Store {
+                kind: StoreKind::Files,
+                path: Some("/x".into()),
+                bucket: None,
+            },
         },
         "logging needs the selected format and destination"
     );
@@ -224,7 +235,7 @@ fn load_sections_reads_unit_and_tagged_enums() {
     let invalid_enum = |variable: &str, value: &str| {
         let mut sources = sources.clone();
         sources.environment.insert(variable.into(), value.into());
-        let error = load_sections::<EnumSettings>(&sources)
+        let error = load_sections::<LoggingSettings>(&sources)
             .expect_err("each enum has a closed set of choices");
         assert!(
             !format!("{error} {error:?}").contains(value),
@@ -237,8 +248,18 @@ fn load_sections_reads_unit_and_tagged_enums() {
         "an operator can locate the invalid format"
     );
     assert!(
-        matches!(invalid_enum("LOREBAY__LOGS__STORE__KIND", "ftp"), SectionsError::Invalid { key, .. } if key.starts_with("logs.store")),
+        matches!(invalid_enum("LOREBAY__LOGS__STORE__KIND", "ftp"), SectionsError::Invalid { key, .. } if key == "logs.store.kind"),
         "an operator can locate the invalid storage configuration"
+    );
+
+    sources
+        .environment
+        .insert("LOREBAY__LOGS__STORE__BOGUS".into(), "1".into());
+    let error = load_sections::<LoggingSettings>(&sources)
+        .expect_err("typos in the storage settings need correction");
+    assert!(
+        matches!(error, SectionsError::UnknownKey { key } if key == "logs.store.bogus"),
+        "an operator can locate the offending field"
     );
 }
 

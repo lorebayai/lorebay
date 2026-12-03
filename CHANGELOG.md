@@ -43,8 +43,10 @@ that depends on a crate under `libs/rust/` can observe.
   the keyset cursor codec (`encode_keyset_cursor`, `decode_keyset_cursor`,
   `KeysetPosition`, `SortKey`, `CursorBinding`, `CursorError`).
 - `lorebay-config`: `load_sections` loads typed sections from defaults, a JSON
-  file, a dotenv file and the environment; unknown keys in a known section
-  are errors, unknown sections are ignored; `comma_list` reads lists from one
+  file, a dotenv file and the environment. It rejects unknown keys in known
+  sections and ignores unknown top-level sections. Settings use plain structs,
+  unit-variant enums, maps, lists, and scalars. A choice with data uses a
+  struct with a unit-enum `kind` field. `comma_list` reads lists from one
   comma-separated value.
 - `lorebay-telemetry`: `Config` (the `telemetry` section), `Telemetry::start`,
   `init` and `TelemetryGuard`: JSON or text logs, and OTLP/HTTP export of spans

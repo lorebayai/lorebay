@@ -16,6 +16,11 @@ moon run libs/rust/config:format libs/rust/config:lint libs/rust/config:build li
 
 ## Invariants
 
-Every enum in a settings section has unit variants alone or is internally
-tagged (`#[serde(tag = "kind")]`). `config` 0.15 panics when a string names an
-externally tagged variant that carries data.
+Settings use plain structs, unit-variant enums, maps, lists, and scalars. A
+choice with data uses a struct with a unit-enum `kind` field beside its data
+fields. The settings owner checks each kind's rules after loading.
+
+Enums with data, `#[serde(untagged)]`, and `#[serde(flatten)]` are unsupported.
+Serde can buffer content for these shapes and discard unknown keys before the
+loader can report them. `config` 0.15 panics when a string names an externally
+tagged variant with data.
