@@ -42,10 +42,7 @@ impl From<AgentError> for ApiError {
                     ))
                     .build(),
             ]),
-            error @ AgentError::Database(_) => {
-                tracing::error!(%error, "agent operation failed");
-                Self::Internal
-            }
+            error @ AgentError::Database(_) => Self::internal(&error, "agent operation failed"),
         }
     }
 }

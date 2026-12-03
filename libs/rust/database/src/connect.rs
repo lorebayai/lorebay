@@ -8,9 +8,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::{ConnAcquireErr, ConnectOptions, Database, DatabaseConnection, DbErr};
 #[cfg(feature = "sqlite")]
 use tokio::fs;
+use tokio::time::timeout;
 
 pub const DATABASE_FILE: &str = "lorebay.sqlite3";
 
@@ -25,22 +26,23 @@ pub async fn open_database(
         options
             .max_connections(POSTGRES_MAX_CONNECTIONS)
             .sqlx_logging(false)
-            .connect_timeout(DATABASE_CONNECT_TIMEOUT)
-            .acquire_timeout(DATABASE_CONNECT_TIMEOUT);
+            .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT);
         options
     } else {
         sqlite_options(directory).await?
     };
-    let database = Database::connect(options).await.with_context(|| {
-        if database_url.is_some() {
-            "could not open database selected by database_url".to_owned()
-        } else {
-            format!(
-                "could not open database {}",
-                directory.join(DATABASE_FILE).display()
-            )
-        }
-    })?;
+    let database = connect_with_timeout(Database::connect(options))
+        .await
+        .with_context(|| {
+            if database_url.is_some() {
+                "could not open database selected by database_url".to_owned()
+            } else {
+                format!(
+                    "could not open database {}",
+                    directory.join(DATABASE_FILE).display()
+                )
+            }
+        })?;
     Ok(database)
 }
 
@@ -49,7 +51,17 @@ const DATABASE_MODE: u32 = 0o600;
 #[cfg(feature = "sqlite")]
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const DATABASE_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const DATABASE_ACQUIRE_TIMEOUT: Duration = Duration::from_secs(30);
 const POSTGRES_MAX_CONNECTIONS: u32 = 5;
+
+pub(crate) async fn connect_with_timeout(
+    connect: impl Future<Output = Result<DatabaseConnection, DbErr>>,
+) -> Result<DatabaseConnection, DbErr> {
+    // SeaORM maps connect_timeout to acquire_timeout, so startup needs its own bound.
+    timeout(DATABASE_CONNECT_TIMEOUT, connect)
+        .await
+        .unwrap_or(Err(DbErr::ConnectionAcquire(ConnAcquireErr::Timeout)))
+}
 
 #[cfg(feature = "sqlite")]
 pub(crate) async fn create_database(path: &Path) -> IoResult<()> {
@@ -79,6 +91,7 @@ async fn sqlite_options(directory: &Path) -> Result<ConnectOptions> {
     let mut options = ConnectOptions::new("sqlite://");
     options
         .max_connections(1)
+        .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT)
         .sqlx_logging(false)
         .map_sqlx_sqlite_opts(move |options| {
             options

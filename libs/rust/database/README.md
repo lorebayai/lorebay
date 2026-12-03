@@ -1,6 +1,9 @@
 # lorebay-database
 
 `lorebay-database` opens SQLite and Postgres pools from `DatabaseOptions`.
+Pools wait up to 30 seconds for a connection; opening a pool gives up after
+5 seconds. `is_database_timeout` recognizes pool and backend write timeouts
+through an error's sources.
 Use `Database::connection` for reads and `fetch_page` for keyset pages.
 `Database::write` gives work inside each transaction 1 second on either
 backend. A timeout rolls back the write. A commit that starts within the

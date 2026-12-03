@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
 use axum::extract::{Request, State};
@@ -25,10 +26,11 @@ use url::Url;
 use lorebay_core::{
     Caller, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS, LibraryState,
 };
+use lorebay_database::is_database_timeout;
 
 use arguments::Arguments;
 use catalog::catalog;
-use error::ToolError;
+use error::{ToolError, timeout_response};
 
 pub use mcp_tool::*;
 pub use routes::*;
@@ -168,7 +170,17 @@ impl ServerHandler for McpServer {
         };
         let result = match tools::call(&self.state, &caller, *name, arguments).await {
             Ok(result) => result,
-            Err(error) => error.into_result(),
+            Err(error) => {
+                if error.is_timeout()
+                    && let Some(timeout) = context
+                        .extensions
+                        .get::<Parts>()
+                        .and_then(|parts| parts.extensions.get::<PoolTimeout>())
+                {
+                    timeout.0.store(true, Ordering::Relaxed);
+                }
+                error.into_result()
+            }
         };
         Ok(result.into())
     }
@@ -220,6 +232,10 @@ async fn authenticate(
         Ok(Some(caller)) => caller,
         Ok(None) => return challenge(&state),
         Err(error) => {
+            if is_database_timeout(error.as_ref()) {
+                tracing::warn!(%error, "caller resolution failed");
+                return timeout_response();
+            }
             tracing::error!(%error, "caller resolution failed");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
@@ -236,8 +252,18 @@ async fn authenticate(
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    next.run(request).await
+    let timeout = PoolTimeout(Arc::new(AtomicBool::new(false)));
+    request.extensions_mut().insert(timeout.clone());
+    let response = next.run(request).await;
+    if timeout.0.load(Ordering::Relaxed) {
+        timeout_response()
+    } else {
+        response
+    }
 }
+
+#[derive(Clone)]
+struct PoolTimeout(Arc<AtomicBool>);
 
 fn challenge(state: &LibraryState) -> Response {
     let origin = state.settings().public_url.trim_end_matches('/');

@@ -22,10 +22,7 @@ impl From<PersonError> for ApiError {
             PersonError::Caller(error) => error.into(),
             PersonError::InvalidCursor => invalid_query("cursor"),
             PersonError::InvalidPageSize(_) => invalid_query("page_size"),
-            error => {
-                tracing::error!(%error, "user list failed");
-                Self::Internal
-            }
+            error => Self::internal(&error, "user list failed"),
         }
     }
 }

@@ -30,6 +30,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- `lorebayd` waits up to 30 seconds for a pool connection and returns 503
+  `server.timeout` with `Retry-After: 1` when acquisition times out.
+- `lorebay` allows 35 seconds for a server request so it can receive a pool
+  timeout response, while connecting still gives up after 10 seconds.
 - Revoking an unknown agent (`DELETE /api/v1/agents/{name}` and
   `lorebay agent revoke <name>`) returns 404 `agent.not_found` with a `name`
   field error naming the agent and pointing to `lorebay agent list`, instead
@@ -39,7 +43,16 @@ that depends on a crate under `libs/rust/` can observe.
 ### Library
 
 - `lorebay-types` computes SHA-256 with `aws-lc-rs` instead of `sha2`; Hosts
-  building it, or any crate that depends on it, compile AWS-LC and need a C compiler.
+  building it, or any crate that depends on it, compile AWS-LC and need a C
+  compiler.
+- **Breaking:** `lorebay-database` uses a 30-second acquire timeout and a
+  separate 5-second startup connect bound for its pools, and exposes
+  `is_database_timeout` for pool acquisition and backend write timeouts
+  through error sources.
+- **Breaking:** `lorebay-mcp` answers a tool call's database timeout (pool
+  acquisition or a write past its bound) with HTTP 503 `server.timeout` and
+  `Retry-After: 1` instead of a tool error result. A timeout while resolving
+  the caller returns the same 503 instead of a bare 500.
 - **Breaking:** `lorebay-core-migration`'s create migration also creates
   `member`; a database where it already ran lacks the table and must be
   recreated.

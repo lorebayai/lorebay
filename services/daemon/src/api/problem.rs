@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use std::error::Error as StdError;
 
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
@@ -8,6 +8,8 @@ use lorebay_core::{
     PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
     TaskAccessError, TaskChangeError, TaskError,
 };
+use lorebay_database::is_database_timeout;
+use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{
     ABOUT_BLANK, BodyRejection, FieldError, ProblemDetails, invalid_json as body_rejection,
 };
@@ -51,6 +53,8 @@ pub(crate) enum ApiError {
     SpaceMemberAlreadyExists,
     #[error("Space member not found")]
     SpaceMemberNotFound,
+    #[error("{}", SERVER_TIMEOUT.title)]
+    Timeout,
     #[error("Unauthorized")]
     Unauthorized,
     #[error("Service Unavailable")]
@@ -60,17 +64,24 @@ pub(crate) enum ApiError {
 }
 
 impl ApiError {
-    fn library(status: StatusCode, code: &'static str, error: impl Display) -> Self {
-        let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
-            tracing::error!(%error, "library operation failed");
-            "Internal Server Error".to_owned()
+    pub(crate) fn internal(error: &(dyn StdError + 'static), operation: &'static str) -> Self {
+        if is_database_timeout(error) {
+            tracing::warn!(%error, "{operation}");
+            Self::Timeout
         } else {
-            error.to_string()
-        };
+            tracing::error!(%error, "{operation}");
+            Self::Internal
+        }
+    }
+
+    fn library(status: StatusCode, code: &'static str, error: impl StdError + 'static) -> Self {
+        if status == StatusCode::INTERNAL_SERVER_ERROR {
+            return Self::internal(&error, "library operation failed");
+        }
         Self::Library {
             status,
             code,
-            message,
+            message: error.to_string(),
             errors: Vec::new(),
         }
     }
@@ -105,6 +116,11 @@ impl ApiError {
             Self::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request.body_too_large"),
             Self::PersonRequired => (StatusCode::FORBIDDEN, "auth.person_required"),
             Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "auth.rate_limited"),
+            Self::Timeout => (
+                StatusCode::from_u16(SERVER_TIMEOUT.status)
+                    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                SERVER_TIMEOUT.code,
+            ),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "auth.unauthorized"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "server.not_ready"),
             Self::UserNotFound => (StatusCode::NOT_FOUND, "user.not_found"),
@@ -116,10 +132,7 @@ impl From<AccessError> for ApiError {
     fn from(error: AccessError) -> Self {
         match error {
             AccessError::Unauthorized => Self::Unauthorized,
-            error => {
-                tracing::error!(%error, "caller verification failed");
-                Self::Internal
-            }
+            error => Self::internal(&error, "caller verification failed"),
         }
     }
 }
@@ -138,10 +151,7 @@ impl From<LoginError> for ApiError {
             LoginError::Caller(error) => error.into(),
             LoginError::RateLimited(wait) => Self::RateLimited(wait),
             LoginError::Unauthorized => Self::Unauthorized,
-            error => {
-                tracing::error!(%error, "sign-in operation failed");
-                Self::Internal
-            }
+            error => Self::internal(&error, "sign-in operation failed"),
         }
     }
 }
@@ -181,7 +191,12 @@ impl From<LibraryCallerError> for ApiError {
             LibraryCallerError::PersonRequired => "A person's sign-in is required",
             _ => return Self::library(StatusCode::INTERNAL_SERVER_ERROR, error.code(), error),
         };
-        Self::library(StatusCode::FORBIDDEN, error.code(), message)
+        Self::Library {
+            status: StatusCode::FORBIDDEN,
+            code: error.code(),
+            message: message.to_owned(),
+            errors: Vec::new(),
+        }
     }
 }
 
@@ -352,6 +367,7 @@ impl IntoResponse for ApiError {
         let (status, _) = self.parts();
         let wait = match &self {
             Self::RateLimited(wait) => Some(*wait),
+            Self::Timeout => Some(1),
             _ => None,
         };
         let problem = ProblemDetails::from(self);

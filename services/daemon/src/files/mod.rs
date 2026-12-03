@@ -19,6 +19,7 @@ use tokio::fs::File;
 use tokio::io::AsyncReadExt;
 use typed_builder::TypedBuilder;
 
+use crate::api::ApiError;
 use crate::server::ServerState;
 use crate::storage::StorageError;
 
@@ -67,8 +68,7 @@ impl IntoResponse for FileError {
         let (status, code) = match &self {
             Self::Encoding => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "file.content_encoding"),
             Self::Internal(error) => {
-                tracing::error!(%error, "file download failed");
-                (StatusCode::INTERNAL_SERVER_ERROR, "server.internal")
+                return ApiError::internal(error.as_ref(), "file download failed").into_response();
             }
             Self::Header => (StatusCode::FORBIDDEN, "file.headers_required"),
             Self::Length => (StatusCode::BAD_REQUEST, "file.invalid_length"),

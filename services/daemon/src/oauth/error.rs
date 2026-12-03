@@ -1,9 +1,15 @@
+use std::error::Error as StdError;
+
 use axum::Json;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
+
+use lorebay_database::is_database_timeout;
+use lorebay_http::SERVER_TIMEOUT;
+use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
 
 use crate::domain::OAuthClientError;
 use crate::domain::device_sign_in::DeviceError;
@@ -36,6 +42,8 @@ pub(super) enum OAuthError {
     MethodNotAllowed,
     #[error("registration rate limit exceeded")]
     RateLimited(u64),
+    #[error("{}", SERVER_TIMEOUT.title)]
+    Timeout,
     #[error("unsupported grant type")]
     UnsupportedGrantType,
 }
@@ -65,10 +73,7 @@ impl From<DeviceError> for OAuthError {
                 "slow_down",
                 "Increase the polling interval by five seconds.",
             ),
-            error => {
-                tracing::error!(%error, "device sign-in operation failed");
-                Self::Internal
-            }
+            error => Self::internal(&error, "device sign-in operation failed"),
         }
     }
 }
@@ -78,18 +83,14 @@ impl From<TokenError> for OAuthError {
         match error {
             TokenError::Device(error) => error.into(),
             TokenError::AgentNameTaken | TokenError::InvalidGrant => Self::InvalidGrant,
-            error => {
-                tracing::error!(%error, "OAuth token operation failed");
-                Self::Internal
-            }
+            error => Self::internal(&error, "OAuth token operation failed"),
         }
     }
 }
 
 impl From<OAuthClientError> for OAuthError {
     fn from(error: OAuthClientError) -> Self {
-        tracing::error!(%error, "could not register OAuth client");
-        Self::Internal
+        Self::internal(&error, "could not register OAuth client")
     }
 }
 
@@ -103,14 +104,23 @@ impl From<RateLimitError> for OAuthError {
                     .max(1),
             ),
             RateLimitError::Unavailable => {
-                tracing::error!(%error, "could not check registration rate limit");
-                Self::Internal
+                Self::internal(&error, "could not check registration rate limit")
             }
         }
     }
 }
 
 impl OAuthError {
+    fn internal(error: &(dyn StdError + 'static), operation: &'static str) -> Self {
+        if is_database_timeout(error) {
+            tracing::warn!(%error, "{operation}");
+            Self::Timeout
+        } else {
+            tracing::error!(%error, "{operation}");
+            Self::Internal
+        }
+    }
+
     fn details(&self) -> (StatusCode, &'static str, &'static str) {
         match *self {
             Self::DeviceRateLimited(_) => device_rate_limit_details(),
@@ -170,6 +180,7 @@ impl OAuthError {
                 "unsupported_grant_type",
                 "The grant type is not supported.",
             ),
+            Self::Timeout => timeout_details(),
         }
     }
 }
@@ -177,12 +188,31 @@ impl OAuthError {
 impl IntoResponse for OAuthError {
     fn into_response(self) -> Response {
         let (status, code, description) = self.details();
-        let body = ErrorResponse::builder()
-            .error(code)
-            .error_description(description)
-            .build();
-        let mut response = (status, no_store_headers(), Json(body)).into_response();
-        if let Self::RateLimited(seconds) | Self::DeviceRateLimited(seconds) = self
+        let body = if matches!(self, Self::Timeout) {
+            ProblemDetails::builder()
+                .problem_type(ABOUT_BLANK)
+                .title(description)
+                .status(status.as_u16())
+                .code(code)
+                .errors(Vec::new())
+                .build()
+                .into_response()
+        } else {
+            Json(
+                ErrorResponse::builder()
+                    .error(code)
+                    .error_description(description)
+                    .build(),
+            )
+            .into_response()
+        };
+        let mut response = (status, no_store_headers(), body).into_response();
+        let wait = match self {
+            Self::RateLimited(seconds) | Self::DeviceRateLimited(seconds) => Some(seconds),
+            Self::Timeout => Some(1),
+            _ => None,
+        };
+        if let Some(seconds) = wait
             && let Ok(value) = seconds.to_string().parse()
         {
             response.headers_mut().insert(header::RETRY_AFTER, value);
@@ -203,6 +233,14 @@ pub(crate) fn no_store_headers() -> [(header::HeaderName, &'static str); 2] {
 struct ErrorResponse {
     error: &'static str,
     error_description: &'static str,
+}
+
+fn timeout_details() -> (StatusCode, &'static str, &'static str) {
+    (
+        StatusCode::from_u16(SERVER_TIMEOUT.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        SERVER_TIMEOUT.code,
+        SERVER_TIMEOUT.title,
+    )
 }
 
 fn device_rate_limit_details() -> (StatusCode, &'static str, &'static str) {

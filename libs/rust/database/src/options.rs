@@ -10,8 +10,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "sqlite")]
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
-use std::time::Duration;
 #[cfg(feature = "sqlite")]
 use std::time::Instant;
 
@@ -45,6 +43,8 @@ use tracing::instrument::WithSubscriber;
 use crate::WRITE_BOUND;
 #[cfg(feature = "sqlite")]
 use crate::connect::create_database;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use crate::connect::{DATABASE_ACQUIRE_TIMEOUT, connect_with_timeout};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Backend {
@@ -120,15 +120,16 @@ impl DatabaseOptions {
                 };
                 options
                     .max_connections(max_connections)
-                    .connect_timeout(CONNECT_TIMEOUT);
+                    .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT);
                 if let PoolMode::Runtime(..) = mode {
                     options.map_sqlx_postgres_opts(|options| {
                         options.options([("default_transaction_read_only", "on")])
                     });
                 }
-                Ok(SqlxPostgresConnector::connect(options)
-                    .with_subscriber(Dispatch::none())
-                    .await?)
+                Ok(connect_with_timeout(
+                    SqlxPostgresConnector::connect(options).with_subscriber(Dispatch::none()),
+                )
+                .await?)
             }
             #[cfg(feature = "sqlite")]
             (Backend::Sqlite, mode) => {
@@ -138,7 +139,7 @@ impl DatabaseOptions {
                 let mut options = self.connect_options();
                 options
                     .max_connections(1)
-                    .acquire_timeout(CONNECT_TIMEOUT)
+                    .acquire_timeout(DATABASE_ACQUIRE_TIMEOUT)
                     .map_sqlx_sqlite_opts(move |options| {
                         let options = if let Some(filename) = &filename {
                             options.filename(filename)
@@ -153,9 +154,10 @@ impl DatabaseOptions {
                 if let PoolMode::Runtime(deadline) = mode {
                     configure_sqlite_deadline(&mut options, deadline);
                 }
-                Ok(SqlxSqliteConnector::connect(options)
-                    .with_subscriber(Dispatch::none())
-                    .await?)
+                Ok(connect_with_timeout(
+                    SqlxSqliteConnector::connect(options).with_subscriber(Dispatch::none()),
+                )
+                .await?)
             }
             #[cfg(not(feature = "postgres"))]
             (Backend::Postgres, _) => Err(disabled_backend("Postgres", "postgres")),
@@ -187,8 +189,6 @@ impl SqliteWriteDeadline {
     }
 }
 
-#[cfg(any(feature = "postgres", feature = "sqlite"))]
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(feature = "postgres")]
 const POSTGRES_MAX_CONNECTIONS: u32 = 10;
 #[cfg(feature = "sqlite")]

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError};
+use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError, is_database_timeout};
 use sea_orm::sea_query::error::Error as QueryBuildError;
 use sea_orm::sea_query::{
     Alias, CommonTableExpression, Expr, ExprTrait, Func, InsertStatement, Query, UnionType,
@@ -290,6 +290,12 @@ async fn write_refuses_row_naming_missing_parent() {
         matches!(result, Err(WriteError::Operation(_))),
         "the foreign key is checked while inserting the child, before commit"
     );
+    if let Err(WriteError::Operation(error)) = &result {
+        assert!(
+            !is_database_timeout(error),
+            "constraint failures retain their non-timeout classification"
+        );
+    }
     let child = child::Entity::find_by_id(id)
         .one(test.database.connection())
         .await
