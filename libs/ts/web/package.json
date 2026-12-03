@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/host.ts",
     "./views": "./src/views/index.ts",
     "./shell": "./src/shell/index.ts",
     "./routes": "./src/routes/index.ts",

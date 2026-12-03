@@ -1,4 +1,4 @@
-import type { Bases } from "@lorebay/web/server";
+import type { Bases } from "@lorebay/web";
 
 /** The authority the CLI and the browser trust for the server's certificate. */
 export interface Authority {
