@@ -69,7 +69,7 @@ impl JobRunner {
             None
         } else {
             let mut supervisor = Supervisor::new(&settings, stop.clone(), leased);
-            supervisor.round().await;
+            supervisor.start().await;
             Some(tokio::spawn(supervisor.run()))
         };
         let claims = claims

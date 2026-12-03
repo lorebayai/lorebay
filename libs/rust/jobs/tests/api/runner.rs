@@ -6,7 +6,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
 use lorebay_database::Backend;
-use lorebay_jobs::{Job, JobContext, JobRunner, LeaseKey, ProcessRole, RunMode, RunnerError};
+use lorebay_jobs::{
+    InProcessLeases, Job, JobContext, JobLeases, JobLeasesCapabilities, JobRunner, LeaseKey,
+    LeaseSession, ProcessRole, RunMode, RunnerError,
+};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use tokio::sync::Notify;
 use tokio::time::{Instant, sleep, timeout};
@@ -221,6 +224,54 @@ async fn start_runs_only_jobs_for_its_roles() -> Result<()> {
 }
 
 #[tokio::test]
+async fn cancelled_start_releases_lease_without_leaving_job_active() -> Result<()> {
+    let database = test_database().await?;
+    let first_key = LeaseKey::new(900);
+    let next_key = LeaseKey::new(901);
+    let leases = InProcessLeases::default();
+    let mut peer = leases.open().await?;
+    let next_attempt = Arc::new(Notify::new());
+    let blocked_leases = Arc::new(BlockedLeases {
+        leases,
+        key: next_key,
+        requested: next_attempt.clone(),
+    });
+    let first = Arc::new(CountingJob::new("first", RunMode::Leased(first_key)));
+    let next = Arc::new(CountingJob::new("next", RunMode::Leased(next_key)));
+    let mut startup = Box::pin(JobRunner::start(
+        database.settings(blocked_leases),
+        vec![first.clone(), next],
+    ));
+    tokio::select! {
+        result = &mut startup => {
+            result?.stop().await;
+            bail!("startup must wait for the pending lease attempt");
+        }
+        reached = timeout(Duration::from_secs(1), next_attempt.notified()) => reached?,
+    }
+    assert!(
+        !peer.try_take(first_key).await?,
+        "startup holds the first lease while trying the second"
+    );
+    // A prematurely spawned job can start while startup waits for the second lease.
+    let _ = eventually(Duration::from_millis(100), || first.active() == 1).await;
+
+    drop(startup);
+
+    assert!(
+        peer.try_take(first_key).await?,
+        "cancelled startup frees the lease for another session"
+    );
+    assert_eq!(
+        first.active(),
+        0,
+        "an acquired key excludes any earlier job with that lease"
+    );
+    peer.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn stop_holds_lease_until_active_step_finishes() -> Result<()> {
     let database = test_database().await?;
     let (leases, observer) = database.leases_for_two_processes();
@@ -307,6 +358,58 @@ async fn stalled_claims_rows_job_restarts() -> Result<()> {
     );
     runner.stop().await;
     Ok(())
+}
+
+#[derive(Debug)]
+struct BlockedLeases {
+    leases: InProcessLeases,
+    key: LeaseKey,
+    requested: Arc<Notify>,
+}
+
+impl JobLeases for BlockedLeases {
+    fn capabilities(&self) -> JobLeasesCapabilities {
+        self.leases.capabilities()
+    }
+
+    fn open(&self) -> BoxFuture<'_, Result<Box<dyn LeaseSession>>> {
+        Box::pin(async {
+            let session: Box<dyn LeaseSession> = Box::new(BlockedSession {
+                session: self.leases.open().await?,
+                key: self.key,
+                requested: self.requested.clone(),
+            });
+            Ok(session)
+        })
+    }
+}
+
+struct BlockedSession {
+    session: Box<dyn LeaseSession>,
+    key: LeaseKey,
+    requested: Arc<Notify>,
+}
+
+impl LeaseSession for BlockedSession {
+    fn try_take(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
+        if key == self.key {
+            self.requested.notify_one();
+            return Box::pin(pending());
+        }
+        self.session.try_take(key)
+    }
+
+    fn free(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
+        self.session.free(key)
+    }
+
+    fn heartbeat(&mut self) -> BoxFuture<'_, Result<()>> {
+        self.session.heartbeat()
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, Result<()>> {
+        self.session.close()
+    }
 }
 
 struct FailingJob {

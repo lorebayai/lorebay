@@ -41,7 +41,11 @@ impl Supervisor {
         }
     }
 
-    pub(crate) async fn round(&mut self) {
+    pub(crate) async fn start(&mut self) {
+        self.round(Round::Startup).await;
+    }
+
+    async fn round(&mut self, round: Round) {
         if self.session.is_none() && !self.open().await {
             return;
         }
@@ -56,15 +60,21 @@ impl Supervisor {
             .filter(|(_, job)| !job.held && job.ready_at <= now)
             .map(|(&key, _)| key)
             .collect();
+        // Startup can be cancelled at any lease await, so jobs start only once those calls end.
+        let mut staged = Vec::new();
         for key in candidates {
             if self.stop.is_cancelled() {
                 break;
             }
             match self.call(LeaseCall::Take(key)).await {
+                Some(true) if matches!(round, Round::Startup) => staged.push(key),
                 Some(true) => self.start_job(key),
                 Some(false) => {}
-                None => break,
+                None => return,
             }
+        }
+        for key in staged {
+            self.start_job(key);
         }
     }
 
@@ -76,7 +86,7 @@ impl Supervisor {
                 biased;
                 () = self.stop.cancelled() => break,
                 Some(ended) = self.running.join_next_with_id() => self.end_job(ended).await,
-                _ = rounds.tick() => self.round().await,
+                _ = rounds.tick() => self.round(Round::Scheduled).await,
             }
         }
         self.drain(rounds).await;
@@ -206,6 +216,11 @@ enum LeaseCall {
     Free(LeaseKey),
     Heartbeat,
     Take(LeaseKey),
+}
+
+enum Round {
+    Scheduled,
+    Startup,
 }
 
 struct LeasedJob {
