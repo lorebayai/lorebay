@@ -64,6 +64,8 @@ pub enum SectionsError {
 
 // TODO(#347): the server loads its config here, and `load_config` goes.
 /// Loads JSON, dotenv and supplied environment over serde defaults, rejecting unknown nested keys.
+///
+/// Every enum in `T` has unit variants alone or is internally tagged (`#[serde(tag = "kind")]`).
 pub fn load_sections<T: DeserializeOwned>(sources: &SectionSources) -> Result<T, SectionsError> {
     let mut builder = Config::builder();
     if let Some(path) = &sources.json_file {
