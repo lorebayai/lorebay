@@ -5,11 +5,9 @@ javascript:
   inferTasksFromScripts: false
   syncPackageManagerField: true
 
-node:
-  version: "26.13.1"
+node: {}
 
-pnpm:
-  version: "12.21.0"
+pnpm: {}
 
 typescript:
   syncProjectReferences: false

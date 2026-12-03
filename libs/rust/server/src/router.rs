@@ -1,5 +1,6 @@
 use axum::Router;
 
+use crate::previews;
 use crate::{AppState, HostRoute, Listener};
 
 pub(crate) fn router(state: AppState, host_routes: Vec<HostRoute>) -> Router {
@@ -20,5 +21,5 @@ fn oss_routes() -> Router<AppState> {
         .merge(lorebay_mcp::routes())
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes())
-        .merge(lorebay_renderer::routes())
+        .merge(previews::routes())
 }

@@ -9,22 +9,33 @@ change in the repo.
 | --- | --- | --- |
 | `README.md` | The repo root and every project folder | Orientation: what it is, how to use it |
 | `AGENTS.md`, with a `CLAUDE.md` symlink | The repo root and folders with their own agent rules | Rules for agents working in that folder |
-| Manuals | `docs/`, indexed by its `README.md` | How people install, run, administer, use and extend Lorebay |
-| `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | The repo root | How outside contributors propose changes, report vulnerabilities and behave |
+| Design docs | The repo that plans the product: `docs/` for product- and system-wide designs; `<project>/docs/` for one project's. A repo planned elsewhere keeps manuals, not design docs | The current design |
+| Manuals | `docs/` in a repo planned elsewhere, indexed by its `README.md` | How people install, run, administer, use and extend what it ships |
+| `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md` | The root of a public repo | How outside contributors propose changes, report vulnerabilities and behave |
 | Issue forms and the pull request template | `.github/` | What a new issue or pull request asks for |
+| Glossary | `CONTEXT.md` at the root of the repo that plans the product; `<project>/CONTEXT.md` for terms a project owns | Canonical domain terms |
+| Design system | `DESIGN.md` beside the UI library | How every Lorebay interface looks, with its design tokens |
+| Product context | `PRODUCT.md` at the root of the repo that plans the product, beside a `DESIGN.md` symlink to the design system | What design tools read about Lorebay, each line linking the product doc section that owns it |
 | Playbook fragments | `playbook/` | Conventions shared by several folders |
 | Drafts, plans, reviews | `docs/superpowers/` and `.superpowers/` (gitignored) | Local working files |
 
-A **project folder** has its own manifest (`Cargo.toml` or `package.json`).
-It can be a crate or package under `libs/`, a service under `services/`, an
-app under `apps/`, or a test suite under `tests/`.
+A **project folder** is a folder with its own manifest (`Cargo.toml`,
+`package.json` or `pyproject.toml`) under `apps/`, `services/`, `libs/`,
+`tests/` or `tools/`.
 
 - Each fact has one home. Link to it instead of copying it.
-- Write in American English, using the product's terms exactly.
+- Write in American English.
 - Committed docs describe the current state. History lives in git and pull
   requests.
+- Docs carry no planning: no release, milestone, priority, date, estimate,
+  issue or pull request number or link, roadmap, or note of planned or later
+  work. The GitHub Project and its milestones hold them. A design that turns
+  on over time names the release gate or capability that turns it on, never
+  when.
 - A change that makes a doc wrong fixes that doc in the same pull request.
 - Never commit, or link to, files in `docs/superpowers/` or `.superpowers/`.
+- Design docs follow the design-docs fragment that their folder's
+  `AGENTS.md` imports.
 
 ## READMEs
 
@@ -41,14 +52,14 @@ A project README has these sections, in this order, and no others:
 | `## Usage` | The commands to build, test and run it | Yes |
 | `## Configuration` | A table of env vars and config keys | When it reads config |
 | `## Invariants` | Rules contributors must follow that types, tests and lint don't enforce | When there are any |
-| `## Docs` | One link to the manual or playbook fragment that covers it | When there is one |
+| `## Docs` | One link to its design home, or to the doc that covers it | When there is one |
 
 The root README has `# <name>` and one paragraph, `## Getting started`,
-`## Repository layout` (one line per top-level folder), `## Docs` and
-`## License`.
+`## Repository layout` (one line per top-level folder), `## Docs`, and
+`## License` in a public repo.
 
-Other folders with a README, such as `playbook/`, use the project sections
-that apply.
+Other folders with a README, such as `playbook/` or `design/`, use the project
+sections that apply.
 
 ### What stays out
 
@@ -56,10 +67,11 @@ that apply.
 | --- | --- |
 | Change history: "now supports", "previously", "no longer", dates, versions | Git log, the PR description, `CHANGELOG.md` for released artifacts |
 | Issue keys and PR numbers | The PR or issue |
-| Design rationale, trade-offs, findings, benchmarks | The issue or the pull request |
+| Design rationale, trade-offs, findings, benchmarks | A design doc in the repo that plans the product, or else the issue or pull request |
+| Links to individual design docs | One link to the design home's `overview.md` |
 | Why a particular line of code exists | A code comment |
-| Full API reference | Generated docs: rustdoc, typedoc |
-| Debugging notes and troubleshooting history | Nowhere |
+| Full API reference | Generated docs: rustdoc, typedoc, proto comments |
+| Debugging notes and troubleshooting history | The repo's runbooks, or nowhere |
 | Instructions for agents | `AGENTS.md` |
 
 ### Editing
@@ -76,8 +88,7 @@ that apply.
 ## Agent instructions
 
 - `AGENTS.md` is the agent instruction file. The `CLAUDE.md` beside it is a
-  symlink to it (`ln -s AGENTS.md CLAUDE.md`), never a separate file, added
-  in the same change.
+  symlink to it (`ln -s AGENTS.md CLAUDE.md`), never a separate file.
 - Add an `AGENTS.md` to a folder only when that folder needs rules or
   fragments its parents don't give. Claude Code loads a nested one when it
   works in that folder.
@@ -86,7 +97,7 @@ that apply.
   ```markdown
   Follow these playbook fragments:
 
-  - @../playbook/languages/rust.md
+  - @../../playbook/languages/rust.md
 
   ## <Folder> conventions
 

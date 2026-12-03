@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use lorebay_types::Surface;
 use typed_builder::TypedBuilder;
 
 use crate::Config;
@@ -19,10 +20,6 @@ pub trait ReleaseGates: Send + Sync {
 pub struct ReleaseGatesCapabilities {
     pub surfaces: Vec<Surface>,
 }
-
-/// Names a part of the product that release gates turn on or off.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct Surface(pub &'static str);
 
 pub struct AllReleased;
 

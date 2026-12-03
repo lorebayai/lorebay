@@ -1,6 +1,10 @@
 language: "rust"
 layer: "application"
 
+fileGroups:
+  rust:
+    - "/libs/rust/types/src/**/*"
+
 tasks:
   deny:
     command: "python3 -B .moon/release.py deny apps/cli"

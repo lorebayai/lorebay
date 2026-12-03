@@ -41,7 +41,7 @@ jobs:
         run: moon run libs/rust/core-migration:entity-generator
       - name: Run Cargo Warmup
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run libs/rust/base:lint apps/cli:lint services/daemon:lint libs/rust/types:lint libs/rust/core:lint libs/rust/mcp:lint libs/rust/core-migration:lint libs/rust/daemon-migration:lint libs/rust/base:build apps/cli:build services/daemon:build libs/rust/types:build libs/rust/core:build libs/rust/mcp:build libs/rust/core-migration:build libs/rust/daemon-migration:build
+        run: moon run :lint :build --query "taskToolchain=rust"
       - name: Build Test Targets
         if: steps.cargo-cache.outputs.cache-hit != 'true'
-        run: moon run libs/rust/base:test apps/cli:test services/daemon:test libs/rust/types:test libs/rust/core:test libs/rust/mcp:test libs/rust/core-migration:test libs/rust/daemon-migration:test apps/cli:integration services/daemon:integration libs/rust/core:integration -- --no-run
+        run: moon run :test :integration --query "taskToolchain=rust" -- --no-run

@@ -1,9 +1,8 @@
 # Changelog
 
 Lorebay's releases: the `lorebayd` server, the `lorebay` CLI and the agent
-skill, tagged `v<version>`. The Library sections list the changes a product
-that depends on the library crates, `lorebay-types`, `lorebay-core`,
-`lorebay-core-migration` and `lorebay-mcp`, can observe.
+skill, tagged `v<version>`. The Library sections list the changes a Host
+that depends on a crate under `libs/rust/` can observe.
 
 ## Unreleased
 
@@ -43,10 +42,38 @@ that depends on the library crates, `lorebay-types`, `lorebay-core`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
 - `lorebay-types` adds `Parts`, a map holding one value per type, and the
-  `Unsupported` error. `lorebay-core` adds the `Entitlements` port with its
-  `Unlimited` default, the `ChangeConsumer` trait with `Event`, `Config`,
-  `jobs` and `migrations`. `lorebay-mcp` adds `McpState`, `state` and
-  `routes`, which serves nothing yet.
+  `Unsupported` error. `lorebay-core` adds the `Entitlements` port
+  with its `Unlimited` default; the `ChangeConsumer` trait with `Event`;
+  and `Config`, `jobs`, `consumers`, `retention_rules` and `migrations`.
+  Core's `consumers` and `retention_rules` return empty lists.
+  `lorebay-mcp` adds `McpState`, `state` and `routes`, which serves nothing
+  yet.
+- **Breaking:** `Surface` moves from `lorebay_server::Surface` to
+  `lorebay_types::Surface`. Update imports for release-gate implementations
+  and `ServerBuilder::release`.
+- **Breaking:** `McpTool` gains `surface: Option<Surface>` for its release
+  gate. Set `surface: None` on existing struct literals for ungated tools.
+  The builder defaults to `None`, and the field appears in debug output.
+- **Breaking:** `SignInCapabilities::providers` changes from `Vec<String>`
+  to `Vec<OidcProvider>`. Supply an `OidcProvider { id, name }` with a string
+  ID and display name for each configured OIDC provider. Keep the list empty
+  for other sign-in methods.
+- The `BotCheck` trait documentation includes password sign-in alongside
+  sign-up and recovery.
+- **Breaking:** `lorebay_renderer::routes`, `lorebay_renderer::state` and
+  `RendererState` are removed, along with the server's
+  `FromRef<AppState> for RendererState` implementation. Remove the empty
+  renderer router from Host composition and drop its state wiring. Use the
+  `PreviewRenderer` port to supply a renderer adapter.
+- **Breaking:** `lorebay_http::purge_expired_idempotency` is removed. Remove
+  its call sites. The server drops its no-op idempotency purge job.
+- `lorebay_database::RetentionRule` names a `table` and `age_column` and
+  records its retention `window` as a `Duration`. `lorebay-http`, `lorebay-auth`,
+  `lorebay-notifications`, `lorebay-audit` and `lorebay-storage` each export
+  `retention_rules(&Config) -> Vec<RetentionRule>` and return an empty list.
+- **Breaking:** `lorebay_jobs::jobs` takes `Vec<RetentionRule>`. Pass the
+  collected rules, or `Vec::new()` when there are none. The function returns
+  an empty job list.
 - Tenant people have product-supplied records through `Person`, checked
   `PersonDetails` and handed `add_person`, `rename_person` and `remove_person`
   operations. Products add their own removal effects in the handed transaction.

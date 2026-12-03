@@ -4,19 +4,20 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.." || exit
 
 parameters=(
-  at code compare namespace next r request token v view
+  at code compare folder goal list lost namespace next notice org q r request
+  sort task token v view
   client_id code_challenge code_challenge_method error error_description iss
   redirect_uri resource response_type scope state
 )
 areas=(
-  account-deleted agents appearance auth authorize callback checks code confirm
-  connector export f feed files forgot-password g goals history home inbox k
-  knowledge live members new-password notifications oauth profile r requests s
-  second-step security settings setup sign-in sign-up t tasks tokens unsubscribe
-  web webhooks
+  account-deleted agents api appearance audit-log auth authorize c callback
+  checks code confirm connector docs export f feed files forgot-password g goals
+  history home inbox k knowledge live members n new-password notifications oauth
+  profile proposals r requests s second-step security settings setup sign-in
+  sign-up t tasks tokens u unsubscribe username web webhooks
 )
 
-sources=('*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.html' ':(exclude)tests' ':(exclude)*/tests' ':(exclude)*eslint.config.*')
+sources=('*.ts' '*.tsx' '*.js' '*.jsx' '*.mjs' '*.html' ':(exclude)tests' ':(exclude)*/tests' ':(exclude)*eslint.config.*' ':(exclude)libs/ts/web/src/api')
 
 used_parameters() {
   git grep -hoE \

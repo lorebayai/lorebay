@@ -4,5 +4,6 @@ layer: "library"
 fileGroups:
   rust:
     - "/libs/rust/core/src/**/*"
+    - "/libs/rust/database/src/**/*"
     - "/libs/rust/jobs/src/**/*"
     - "/libs/rust/types/src/**/*"

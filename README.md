@@ -52,6 +52,7 @@ Run a job locally as CI does with `moon ci <tasks> --downstream none`, such as `
 
 - `apps/`: `cli/`, the Rust crate that builds the `lorebay` command-line
   client, and `app/`, the web host package of the self-hosted server.
+- `ci/`: CI scripts.
 - `deploy/`: installation guides, shared nginx policy and certificate tools.
 - `docs/`: the user manuals, listed in its README.
 - `libs/`: the Rust crates in `rust/`, among them the library crates and the

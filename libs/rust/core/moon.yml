@@ -3,6 +3,7 @@ layer: "library"
 
 fileGroups:
   rust:
+    - "/libs/rust/database/src/**/*"
     - "/libs/rust/jobs/src/**/*"
     - "/libs/rust/types/src/**/*"
 
@@ -22,3 +23,9 @@ tasks:
       - "/.moon/check-layers.sh"
       - "/.moon/layers.toml"
       - "/**/Cargo.toml"
+      - "/libs/rust/core-migration/src/**/*"
+      - "/libs/rust/testkit/src/**/*"
+  test:
+    inputs:
+      - "/libs/rust/core-migration/src/**/*"
+      - "/libs/rust/testkit/src/**/*"

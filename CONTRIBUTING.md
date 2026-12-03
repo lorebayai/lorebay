@@ -47,7 +47,7 @@ Install moon, then add `~/.moon/bin` to `PATH`:
 bash <(curl -fsSL https://moonrepo.dev/install/moon.sh)
 ```
 
-moon installs the Node.js and pnpm releases that `.moon/toolchains.yml` pins
+moon installs the Node.js and pnpm releases that `.prototools` pins
 the first time a task needs them. Start the Postgres service for the library
 and server integration tests. The tests use the fixed loopback address below
 and create and drop one isolated database per scenario. Entity

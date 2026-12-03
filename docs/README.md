@@ -21,5 +21,6 @@ written.
 - Connect agents: not written yet. <!-- TODO(#358) -->
 - Web guide: not written yet. <!-- TODO(#358) -->
 - Extending Lorebay: ports and the reference host: not written yet. <!-- TODO(#358) -->
+- Contributing: repository layout, project kinds, layers and naming: not written yet. <!-- TODO(#358) -->
 - Data and privacy: not written yet. <!-- TODO(#358) -->
 - Troubleshooting and FAQ: not written yet. <!-- TODO(#358) -->

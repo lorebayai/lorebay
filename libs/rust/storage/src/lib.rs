@@ -5,9 +5,11 @@ pub use config::*;
 pub use jobs::*;
 pub use keys::*;
 pub use migration::*;
+pub use retention::*;
 
 mod blob;
 mod config;
 mod jobs;
 mod keys;
 mod migration;
+mod retention;

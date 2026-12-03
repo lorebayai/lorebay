@@ -1,7 +1,7 @@
 # lorebay-renderer
 
 `lorebay-renderer` holds the preview renderer port, `PreviewRenderer`, with
-its default, its state and routes.
+its default.
 
 ## Usage
 

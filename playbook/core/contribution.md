@@ -1,43 +1,52 @@
 # Contribution
 
-How a change lands and ships in Lorebay: worktrees, pull requests, CI,
-reviews, landing, cleanup and releases. Applies to every change in the repo.
-Issues follow [issues.md](issues.md).
+How a change lands: worktrees, pull requests, CI, reviews, landing and
+cleanup. Applies to every change in the repo. Issues follow
+[issues.md](issues.md).
 
 ## Worktrees
 
 - Every change happens in a git worktree at `.worktrees/<branch>`, branched
   from `origin/main`. The main checkout stays on `main`.
-- Name the branch `<handle>-dev`, where `<handle>` is your short name, such
-  as `fj`. While that name is in use, take the next `<handle>-dev-<n>`.
+- Name the branch `<name>-dev`, where `<name>` is your short name, such as
+  `fj`. While that branch name is in use, take the next `<name>-dev-<n>`.
 - A name is in use when any of these commands lists it. Stale names in
   `git branch -a` and merged PRs in `gh pr list` don't count.
 
   ```bash
-  git ls-remote --heads origin '<handle>-dev' '<handle>-dev-*'
-  git branch --list '<handle>-dev' '<handle>-dev-*'
+  git ls-remote --heads origin '<name>-dev' '<name>-dev-*'
+  git branch --list '<name>-dev' '<name>-dev-*'
   git worktree list
   ```
 
 - Never delete another agent's branch or worktree to free a name; take the
   next number instead.
-- Create the worktree from the main checkout:
+- Create the worktree, then copy the main checkout's gitignored env files
+  into it:
 
   ```bash
   git fetch origin
   git worktree add --no-track -b "$BRANCH" ".worktrees/$BRANCH" origin/main
+  git ls-files -z -o -i --exclude-standard | while IFS= read -r -d '' f; do
+    case "$f" in .worktrees/*) continue ;; *.env|*.env.*) ;; *) continue ;; esac
+    mkdir -p ".worktrees/$BRANCH/$(dirname "$f")"
+    cp "$f" ".worktrees/$BRANCH/$f"
+  done
+  proto trust ".worktrees/$BRANCH/.prototools"
   ```
 
+- Env files are never committed or printed. A missing value comes from the
+  main checkout's env files, never from a guess.
 - Push the branch the first time with `git push -u origin "$BRANCH"`.
 
 ## Pull requests
 
 - Title: `<type>(<scope>): <outcome>`, where `<type>` is a Conventional
   Commits type and the optional `<scope>` names the project or topic:
-  `docs(playbook): state the review rules`.
+  `feat(auth): verify access tokens in services`.
 - The title carries no issue number; the squash merge appends the PR number.
-- The body fills in the sections of the pull request template, and opens
-  with one intent line per linked issue:
+- The body fills in the sections of the repo's pull request template, when
+  it has one, and opens with one intent line per linked issue:
 
   | Line | Intent |
   | --- | --- |
@@ -46,8 +55,6 @@ Issues follow [issues.md](issues.md).
   | `Related to #n` | Context only |
 
 - Open a PR ready for review, not as a draft.
-- Issue, PR and commit text is public. State the full behavior; link nothing
-  that a reader without access can't open.
 
 ## CI
 
@@ -57,13 +64,15 @@ Issues follow [issues.md](issues.md).
 - On a failure, read and classify it before rerunning. Rerun unchanged code
   at most once, and only the failed job; any further run needs a fix or new
   evidence. A passing rerun does not erase the failure.
-- Secrets stay out of logs, comments and commands, including while debugging CI.
+- Secrets stay out of logs, comments and commands, including while
+  debugging CI.
 
 ## Reviews
 
 - Codex reviews a PR when it is opened ready for review. A 👍 reaction with
   no new comments on the latest commit is its clean pass.
-- Watch CI, Codex and human reviews until the PR lands, or the user parks it.
+- Watch CI, Codex and human reviews until the PR lands, or the user parks
+  it.
 - Before each follow-up push, read every new comment and the latest CI run,
   and fold the fixes you accept into that push.
 - Verify a reviewer's claim before acting on it. Every comment ends in a
@@ -74,9 +83,10 @@ Issues follow [issues.md](issues.md).
   List unresolved threads with:
 
   ```bash
-  gh api graphql -f query='query { repository(owner: "lorebayai", name: "lorebay") {
-    pullRequest(number: <N>) { reviewThreads(first: 100) {
-      nodes { id isResolved path line } } } } }'
+  gh api graphql -F owner='{owner}' -F name='{repo}' -F number=<N> -f query='
+    query($owner: String!, $name: String!, $number: Int!) {
+      repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+        reviewThreads(first: 100) { nodes { id isResolved path line } } } } }'
   ```
 
 - A thread with an open objection stays unresolved; escalate in the thread.
@@ -116,18 +126,8 @@ git push origin --delete "$BRANCH" || true
 ```
 
 - `status --short` must print nothing before the worktree is removed.
-- Removing the worktree deletes its ignored files, `docs/superpowers/` and
-  `.superpowers/` included. Copy nothing from it into the main checkout;
-  anything worth keeping lands in the PR, as a doc or as code.
+- Removing the worktree deletes its ignored files, drafts included. Copy
+  nothing from it into the main checkout; anything worth keeping lands in the
+  PR, as a doc or as code.
 - `git branch -D` is expected: a squash-merged branch looks unmerged to git.
 - Clean up only the worktree and branch of the PR you merged.
-
-## Releases
-
-- The release PR sets the workspace version, README and skill tags, every
-  version-bound deployment reference and `CHANGELOG.md`; it merges last.
-- A maintainer runs `moon run services/daemon:deny apps/cli:deny` on `main`'s head, then tags
-  and pushes `v<version>`. The workflow checks dependencies, smokes both images before
-  any push, attests downloads and the manifest, and drafts a release. Each pre-release
-  image push needs the user's word; a failure after any image push burns the version.
-  The user names the next version; never move or reuse tags.

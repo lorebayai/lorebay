@@ -1,112 +1,120 @@
 # SeaORM
 
-How a Rust crate stores data through SeaORM: dependencies, migrations,
-generated entities, repositories, schema, queries and transactions. SQLite
-is the backend the rules are written for; a rule that differs on Postgres,
-the library's other backend, says so. Imported by the `AGENTS.md` of every
-Rust project that uses SeaORM.
+How a Rust service stores data in SQLite or Postgres through SeaORM:
+dependencies, migrations, generated entities, repositories, schema types,
+queries and transactions. Imported by the `AGENTS.md` of every Rust project
+that uses SeaORM.
 
 ## Dependencies
 
-- Workspace dependencies set `default-features = false` and `runtime-tokio`
-  for both crates, plus `macros` for `sea-orm`. They select no driver.
-- A crate that opens SQLite connections enables `sqlx-sqlite`. A Postgres
-  consumer enables `sqlx-postgres`. The library's core and migration
-  crates each expose `sqlite` and `postgres` features for their SeaORM
-  dependency. MCP forwards those features to core.
-- The tables hold only INTEGER and TEXT columns, so no `with-*` feature is
-  needed until a column needs one.
+- `sea-orm` takes `default-features = false` with `runtime-tokio`,
+  `sqlx-postgres`, `macros`, `with-chrono`, `with-json` and `with-uuid`, and
+  `postgres-array` in a crate whose tables hold arrays, such as `uuid[]`.
+  `sea-orm-migration` takes `default-features = false` with the same runtime,
+  driver and `with-*` features, which leaves out its CLI.
+- A crate whose tables also run on SQLite adds `sqlx-sqlite` to both.
+- Database TLS uses the workspace's aws-lc-rs stack: the crate also depends
+  on `sqlx` with `default-features = false` and `tls-rustls-aws-lc-rs`.
+  SeaORM's `runtime-tokio-rustls` and sqlx's `tls-rustls` select ring and
+  must not be enabled.
+- `Config`'s `database` section is lorebay-database's `DatabaseSettings`.
 - `sea-orm-cli` runs at the version of the workspace's `sea-orm`.
 
 ## Layout
 
-- The library owns `libs/rust/core-migration/` and Lorebay owns
-  `libs/rust/daemon-migration/`. Each crate exports its `Migrator`. Its
-  `src/migration/mod.rs` lists its migrations in order. Each migration is one
-  file named `mYYYYMMDD_NNNNNN_<verb>_<table>.rs`, such as
-  `m20261125_000001_create_space_tables.rs`.
+- `src/migration/mod.rs` holds the `Migrator`, which lists every migration in
+  order. Each migration is one file named
+  `mYYYYMMDD_<nn>_<verb>_<subject>.rs`, where `<nn>` keeps one zero-padded
+  width across the set and the subject is the table or domain it creates,
+  such as `m20261201_01_create_tenancy.rs`.
 - `src/entity/` holds the generated entities, one file per table.
-- `src/repository/<table>.rs` holds one table's repository, named for the
-  table without the library's `space_` prefix, such as
-  `src/repository/task.rs` for `space_task`.
+- `src/repository/<table>.rs` holds one table's repository, such as
+  `src/repository/stories.rs`.
 
 ## Migrations
 
-- The migrations are the schema's only definition; no doc repeats their DDL.
 - Migrations use SeaORM's schema builder: `DeriveIden` enums for table and
-  column names, the `schema` helpers and `SchemaManager`. Partial indexes
-  use the index builder's `and_where`, and CHECK constraints the table
-  builder's `check`.
-- Integer columns must use the big integer type (`big_integer`,
-  `big_integer_null` or `ColumnDef::big_integer`), so they are 64-bit on
-  Postgres and remain INTEGER on SQLite.
-- The application must generate every primary key before the insert.
-  Migrations must declare TEXT NOT NULL primary keys with no auto-increment
-  or database default.
-- Until the team's first fixed deployment, migrations may be edited in
-  place and no upgrade path is written. Changes that leave older databases
-  or data directories unusable must say so in the affected artifact's
-  CHANGELOG. After that deployment, applied migrations must never be
-  edited, renamed or reordered; a schema change must use a new migration.
-- `down` reverses `up` and runs only against disposable databases.
-- `run` applies the library migrations first and the product migrations
-  second in one transaction before it serves any request. Each group
-  records its own history. The product opens and locks the startup
-  transaction: SQLite uses its immediate write lock, and a Postgres caller
-  uses a transaction-scoped advisory lock. It calls the library's
-  `Migrator::up_in_transaction` before its own migrations and alone owns
-  commit and rollback. A failed migration rolls back both groups and stops
-  startup.
+  column names, the `schema` helpers and `SchemaManager`.
+- Until its crate's migration set freezes, a schema change edits the
+  table's own migration, and local stacks reset their volumes. An OSS set
+  freezes at the earlier of its first public release and a `frozen` marker
+  in `lorebay-database`; a Host's own set freezes at that Host's first
+  deploy.
+- Once frozen, a migration merged to `main` is never edited, renamed or
+  reordered. A schema change is a new migration.
+- Every migration keeps the previous release working, because both releases
+  run against one schema during a deploy. A table or column is added before
+  code uses it and dropped only after no running release reads it. A rename
+  or type change is an add, a backfill and a later drop.
+- A migration has `up` only. A disposable database is dropped and created
+  again, never migrated down.
+- `run` applies pending migrations through lorebay-database's `migrate`
+  before it marks the service ready. `migrate` holds one lock, a Postgres
+  advisory lock or SQLite's write transaction, so processes that start
+  together on Postgres apply each migration once. A failed migration stops startup.
+- A Host registers its own migrator with the server builder, and `migrate`
+  applies OSS's migrations first and the Host's after, in one transaction
+  under that lock. Each set keeps its own history table.
 
 ## Entities
 
-- Each migration crate runs `sea-orm-cli generate entity` on a disposable
-  Postgres database for its own tables. The library applies only its
-  migrations and generates `libs/rust/core/src/entity/`. Lorebay applies
-  both groups and selects only its tables for `services/daemon/src/entity/`.
-  Generated relations stay within each group.
-- Both backends use the same generated entity files. `DATABASE_URL` selects
-  an empty disposable database; when unset, the script starts a disposable
-  Postgres container. The Postgres generator ignores partial unique indexes
-  when inferring unconditional uniqueness, so generation keeps those indexes.
-  Multi-column unique indexes must have fixed names; migrations define the
-  indexes, and generated entities' `unique_key` attributes are not a schema
-  source. `moon ci` regenerates and checks the diff, column types and library
-  table prefix. Commit the generated entities with the migration and never
-  edit them by hand.
-- Generated entities are exempt from the
-  [data struct rule](../languages/rust.md#errors-and-data-structures), because
-  `sea-orm-cli` owns their definitions.
-- Each migration crate README names its generation command. Run
-  `moon run :generate-entities` to run both. Regenerate the affected entities
-  in the same commit as a migration change and format them with `cargo fmt`.
+- `src/entity/` is generated by `sea-orm-cli generate entity` from a
+  disposable Postgres container with every migration applied, and committed.
+  It is never edited by hand. It is the one generated code that is committed.
+- Entities cover the crate's own tables alone. A Host lists its own tables
+  in `--tables`, so no entity or relation of an OSS table is generated.
+- A change to `src/migration/` regenerates `src/entity/` in the same commit,
+  formatted with `cargo fmt`.
+- The service README's Usage section holds the exact commands that start the
+  container, apply the migrations and generate the entities.
 - Lint exceptions the generated code needs go on the `mod entity;`
   declaration as `#[expect(clippy::<lint>, reason = "...")]`, with
   sea-orm-cli named in the reason. Generated files are never patched to
   satisfy a lint.
 - Entities carry no behavior, so the generated `ActiveModelBehavior` impls
-  stay empty. Domain functions set IDs, keys, timestamps and derived values.
-- Statuses and kinds must remain `String` in generated entities, as
-  sea-orm-cli emits them. Their enum types belong in the domain layer, added
-  with their first consumer. The domain layer must convert between these
-  enums and entity strings at its boundary; CHECK constraints guard the
-  stored values.
+  stay empty. Domain functions set IDs, timestamps and derived values.
 
 ## Repositories
 
-- A **repository** owns one table. It is a struct borrowing a connection,
-  generic over `ConnectionTrait`, so the same methods run on the pool and
-  inside a transaction.
+- A **repository** reads and writes one table. It is a struct borrowing a
+  connection, generic over `ConnectionTrait`, so the same methods run on the
+  pool and inside a transaction.
 - Repository methods take and return entity `Model`s, `ActiveModel`s and
-  plain filter values, except that a read-only listing across several
-  tables may return a projection struct defined beside the repository.
-  They hold no business rule and never commit or roll back.
-- Domain functions build `ActiveModel`s, setting keys and timestamps.
-  Transports never build `ActiveModel`s.
-- `run` opens one `DatabaseConnection` per process and holds it in its
-  state. On SQLite, its connect options turn on foreign keys for every
-  connection and set a busy timeout, so a writer waits for the current one
-  instead of failing.
+  plain filter values. They hold no business rule and never commit or roll
+  back.
+- Domain functions build `ActiveModel`s, generating IDs and setting
+  timestamps. Transports never build `ActiveModel`s.
+- `run` opens one lorebay-database `Database` per process and holds it in
+  `ServiceState`.
+
+## Schema types
+
+| Data | Column | Rule |
+| --- | --- | --- |
+| IDs the service creates | `uuid` primary key | The domain function generates a UUIDv7 before the insert; the database generates none |
+| Account IDs | `uuid`, named `account_id` or `<role>_account_id` | Each names a row of `account`, the one table of accounts |
+| OSS IDs in a Host's own tables | `uuid`, named `<kind>_id`, such as `space_id` | No foreign key into an OSS table |
+| Times | `timestamptz` | Stored in UTC; order is never inferred from IDs |
+| Enumerations | `text` with a CHECK listing the values | `DeriveActiveEnum` with string values on the Rust side |
+| Keys of an open set defined in code, such as notification types | `text` with a CHECK on format and length | Code validates the values, so adding one needs no migration |
+| Bounded text | `text` with a CHECK on its length | The same limit as the API's validation |
+| Opaque structured data | `jsonb` | Only for data no query filters or sorts on |
+
+- CHECKs are portable: none uses a regular expression or a Postgres-only
+  function, such as `uuid_extract_version`, so one migration runs on SQLite
+  and Postgres.
+- A name unique regardless of case gets a second column holding it in
+  lowercase, with the unique constraint on that column, not a collation.
+- On SQLite, every connection turns foreign keys on.
+- A table has `created_at`, and `updated_at` when its rows change. Domain
+  functions set both.
+- Constraints and indexes carry explicit names in Postgres's default style:
+  `<table>_pkey`, `<table>_<columns>_key`, `<table>_<columns>_fkey`,
+  `<table>_<columns>_idx` and `<table>_<columns>_check`.
+- Foreign keys are `ON DELETE NO ACTION`; a domain function deletes children
+  explicitly. No foreign key points at another service's data.
+- Rows are deleted, not flagged. A `deleted_at` column exists only where a
+  contract promises to restore or retain deleted data.
 
 ## Queries
 
@@ -114,8 +122,8 @@ Queries use the first of these that can express them:
 
 1. SeaORM's entity API: `find` and `filter`, `insert` and `insert_many`,
    `update_many`, `delete_many`, and `on_conflict` for upserts.
-2. sea-query's builders, for subqueries, CTEs, `RETURNING`, aggregates and
-   `LIKE` with an `ESCAPE` character.
+2. sea-query's builders, for subqueries, CTEs, row locks, `RETURNING` and
+   aggregates.
 3. Raw SQL, only for a construct neither can express.
 
 - Columns are named through entity `Column`s or `DeriveIden`, and values are
@@ -135,24 +143,23 @@ Queries use the first of these that can express them:
 
 ## Transactions
 
-- Keep file storage calls and outbound HTTP requests outside write
-  transactions, so a slow or failing call never holds the write lock.
-- On SQLite, a transaction that writes must begin with
-  `begin_with_options` and `SqliteTransactionMode::Immediate`, taking the
-  write lock before its first read. A deferred transaction that reads and
-  then writes fails with `SQLITE_BUSY` when another connection writes in
-  between, and the busy timeout cannot recover it. SQLite has no
-  `FOR UPDATE`; the immediate write lock takes its place.
-- On Postgres, a transaction that reads a row and then writes it must lock
-  the row in that read with `FOR UPDATE`. Code that runs on both backends
-  does both: it begins as SQLite requires and locks as Postgres requires.
-- A read that needs one consistent view across several queries runs in a
-  deferred transaction; a single query needs none.
+- A transaction covers only database work. No call to another service or a
+  provider happens while it is open; a call that must follow a write runs
+  after the commit.
+- A read-modify-write locks the rows it changes with `lock_exclusive`
+  (`FOR UPDATE`). Workers claim queued rows with `FOR UPDATE SKIP LOCKED`.
+- A lock on a row that other tables reference, taken without deleting the
+  row or changing its key, is `FOR NO KEY UPDATE`, so inserts whose foreign
+  keys reference the row do not wait for it.
+- Every write runs in a transaction `Database::write` begins, at
+  `READ COMMITTED` and within a 1-second bound.
+  The pool's sessions are read-only, so a write on the pool fails.
+- A read that needs a stronger isolation level sets it, with a comment
+  naming the anomaly it prevents.
 
 ## Tests
 
-- Server integration scenarios must run on both SQLite and Postgres, with a
-  fresh database per scenario ([testing.md](testing.md#black-box)). The start
-  helper must apply migrations through server startup, as production does.
-- The library's scenarios run on both SQLite and Postgres: each creates its
-  own database and applies the library's `Migrator`.
+- Integration scenarios run the service against a fresh database per test,
+  on SQLite and on a Testcontainers Postgres 18 where the crate's tables
+  run on both ([testing.md](testing.md#black-box)). The start helper applies migrations
+  through `run`, as production does.

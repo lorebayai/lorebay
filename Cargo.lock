@@ -1932,6 +1932,7 @@ name = "lorebay-audit"
 version = "0.1.4"
 dependencies = [
  "lorebay-core",
+ "lorebay-database",
  "sea-orm-migration",
 ]
 
@@ -1942,6 +1943,7 @@ dependencies = [
  "anyhow",
  "axum",
  "futures-util",
+ "lorebay-database",
  "lorebay-jobs",
  "lorebay-types",
  "sea-orm-migration",
@@ -1999,6 +2001,7 @@ dependencies = [
  "http",
  "lorebay-core",
  "lorebay-core-migration",
+ "lorebay-database",
  "lorebay-jobs",
  "lorebay-testkit",
  "lorebay-types",
@@ -2076,6 +2079,9 @@ dependencies = [
 [[package]]
 name = "lorebay-database"
 version = "0.1.4"
+dependencies = [
+ "typed-builder",
+]
 
 [[package]]
 name = "lorebay-http"
@@ -2083,8 +2089,8 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "futures-util",
+ "lorebay-database",
  "lorebay-types",
- "sea-orm",
  "sea-orm-migration",
  "typed-builder",
 ]
@@ -2095,6 +2101,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "futures-util",
+ "lorebay-database",
  "lorebay-types",
  "sea-orm",
  "sea-orm-migration",
@@ -2139,6 +2146,7 @@ dependencies = [
  "axum",
  "futures-util",
  "lorebay-core",
+ "lorebay-database",
  "lorebay-jobs",
  "lorebay-types",
  "sea-orm-migration",
@@ -2154,7 +2162,6 @@ name = "lorebay-renderer"
 version = "0.1.4"
 dependencies = [
  "anyhow",
- "axum",
  "futures-util",
  "lorebay-types",
  "typed-builder",
@@ -2172,6 +2179,7 @@ dependencies = [
  "lorebay-base",
  "lorebay-core",
  "lorebay-core-migration",
+ "lorebay-database",
  "lorebay-http",
  "lorebay-jobs",
  "lorebay-live",
@@ -2194,6 +2202,7 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "futures-util",
+ "lorebay-database",
  "lorebay-jobs",
  "lorebay-types",
  "sea-orm-migration",
