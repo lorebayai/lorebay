@@ -9,7 +9,7 @@ import {
   Plug,
   SquareTerminal,
 } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Icon } from "../../../icon";
 import {
   Accordion,
@@ -525,8 +525,16 @@ function CopyButton({
   command?: boolean;
 }) {
   const [feedback, setFeedback] = useState<"success" | "error">();
+  const manual = useRef<HTMLElement>(null);
+  const showManual = command && feedback === "error";
   useEffect(() => {
-    if (!feedback) return;
+    const block = manual.current;
+    if (!block) return;
+    block.focus({ preventScroll: true });
+    window.getSelection()?.selectAllChildren(block);
+  }, [showManual]);
+  useEffect(() => {
+    if (feedback !== "success") return;
     const timeout = window.setTimeout(() => {
       setFeedback(undefined);
     }, 1600);
@@ -536,6 +544,7 @@ function CopyButton({
   }, [feedback]);
   async function copy() {
     if (!value) return;
+    setFeedback(undefined);
     try {
       await navigator.clipboard.writeText(value);
       setFeedback("success");
@@ -571,6 +580,16 @@ function CopyButton({
             ? "Could not copy"
             : ""}
       </span>
+      {showManual && (
+        <code
+          ref={manual}
+          className={styles.manualCommand}
+          tabIndex={0}
+          aria-label="Command to copy by hand"
+        >
+          {value}
+        </code>
+      )}
     </>
   );
 }

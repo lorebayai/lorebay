@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Copy } from "lucide-react";
 import { useId, useState } from "react";
+import { within } from "storybook/test";
 import {
   PhoneSheet,
   PhoneSheetContent,
@@ -199,6 +200,31 @@ export const SetupStep: Story = {
 
 export const ConnectTools: Story = {
   render: () => <ConnectionExample initialTool="claude-code" defaultOpen />,
+};
+
+export const CopyFailed: Story = {
+  ...ConnectTools,
+  globals: phoneViewport,
+  beforeEach: () => {
+    const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error("Clipboard denied")),
+      },
+    });
+    return () => {
+      if (saved) Object.defineProperty(navigator, "clipboard", saved);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    };
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    await userEvent.click(
+      await within(canvasElement.ownerDocument.body).findByRole("button", {
+        name: "Copy the command",
+      }),
+    );
+  },
 };
 
 export const ConnectThreeTools: Story = {
