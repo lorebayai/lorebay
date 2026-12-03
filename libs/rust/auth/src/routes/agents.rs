@@ -5,10 +5,11 @@ use lorebay_problem::FieldError;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, invalid_query, page_options};
+use crate::AuthState;
 use crate::domain::agents::{self, Agent, AgentError};
 use crate::domain::caller::VerifiedCaller;
-use crate::server::ServerState;
+use crate::pagination::invalid_query;
+use crate::{AuthError, list_options};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -28,7 +29,7 @@ impl From<Agent> for AgentResponse {
     }
 }
 
-impl From<AgentError> for ApiError {
+impl From<AgentError> for AuthError {
     fn from(error: AgentError) -> Self {
         match error {
             AgentError::Caller(error) => error.into(),
@@ -48,12 +49,12 @@ impl From<AgentError> for ApiError {
 }
 
 pub(crate) async fn list(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
     query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<AgentResponse>>, ApiError> {
+) -> Result<Envelope<Vec<AgentResponse>>, AuthError> {
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = agents::list(&state.database, &caller, page_options(query)?).await?;
+    let page = agents::list(&state.database, &caller, list_options(query)?).await?;
     Ok(Envelope::builder()
         .data(
             page.items
@@ -66,17 +67,17 @@ pub(crate) async fn list(
 }
 
 pub(crate) async fn revoke(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
     name: Result<Path<String>, PathRejection>,
-) -> Result<Envelope<()>, ApiError> {
+) -> Result<Envelope<()>, AuthError> {
     let Path(name) = name.map_err(invalid_name_path)?;
     agents::revoke(&state.database, &caller, &name).await?;
     Ok(Envelope::builder().data(()).build())
 }
 
-fn invalid_name_path(_error: PathRejection) -> ApiError {
-    ApiError::InvalidPath(vec![
+fn invalid_name_path(_error: PathRejection) -> AuthError {
+    AuthError::InvalidPath(vec![
         FieldError::builder()
             .field("name")
             .code("invalid")

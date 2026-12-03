@@ -10,11 +10,11 @@ use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, invalid_json};
+use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::person_sign_in::{self, Tokens};
+use crate::error::{AuthError, invalid_json};
 use crate::oauth::no_store_headers;
-use crate::server::ServerState;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -52,17 +52,17 @@ impl From<Tokens> for TokenResponse {
 }
 
 impl LoginRequest {
-    fn validate(&self) -> Result<(), ApiError> {
+    fn validate(&self) -> Result<(), AuthError> {
         validate_field("username", &self.username)?;
         validate_field("password", self.password.expose())
     }
 }
 
 pub(crate) async fn log_in(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     Extension(peer): Extension<SocketAddr>,
     request: Result<Json<LoginRequest>, JsonRejection>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, AuthError> {
     let Json(request) = request.map_err(invalid_json)?;
     request.validate()?;
     let tokens = person_sign_in::log_in(
@@ -81,9 +81,9 @@ pub(crate) async fn log_in(
 }
 
 pub(crate) async fn refresh(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     request: Result<Json<RefreshRequest>, JsonRejection>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, AuthError> {
     let Json(request) = request.map_err(invalid_json)?;
     validate_field("refresh_token", request.refresh_token.expose())?;
     let tokens = person_sign_in::refresh(
@@ -100,16 +100,16 @@ pub(crate) async fn refresh(
 }
 
 pub(crate) async fn log_out(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
-) -> Result<Envelope<()>, ApiError> {
+) -> Result<Envelope<()>, AuthError> {
     person_sign_in::log_out(&state.database, caller).await?;
     Ok(Envelope::builder().data(()).build())
 }
 
-fn validate_field(field: &str, value: &str) -> Result<(), ApiError> {
+fn validate_field(field: &str, value: &str) -> Result<(), AuthError> {
     if value.is_empty() {
-        return Err(ApiError::InvalidBody(vec![
+        return Err(AuthError::InvalidBody(vec![
             FieldError::builder()
                 .field(field)
                 .code("required")

@@ -6,7 +6,6 @@ use lorebay_problem::FieldError;
 
 use crate::server::ServerState;
 
-pub(crate) use auth::bearer;
 pub(crate) use pagination::*;
 pub(crate) use problem::*;
 
@@ -32,7 +31,6 @@ pub(crate) async fn not_found(body: Result<Bytes, BytesRejection>) -> ApiError {
     }
 }
 
-mod auth;
 mod pagination;
 mod problem;
 mod v1;

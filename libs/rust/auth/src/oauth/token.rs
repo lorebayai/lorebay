@@ -1,3 +1,4 @@
+use crate::AuthState;
 use axum::extract::State;
 use axum::extract::rejection::FormRejection;
 use axum::http::StatusCode;
@@ -12,7 +13,7 @@ use crate::domain::person_sign_in::Tokens;
 use crate::domain::{authorization_server_metadata, mcp_resource};
 
 use super::error::{OAuthError, no_store_headers};
-use super::{AUTHORIZATION_CODE_GRANT, OAuthState, REFRESH_TOKEN_GRANT};
+use super::{AUTHORIZATION_CODE_GRANT, REFRESH_TOKEN_GRANT};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -72,7 +73,7 @@ impl TokenRequest {
 }
 
 pub(super) async fn token(
-    State(state): State<OAuthState>,
+    State(state): State<AuthState>,
     body: Result<Form<TokenRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
     let Form(request) = body.map_err(|error| {
@@ -83,7 +84,7 @@ pub(super) async fn token(
         };
         OAuthError::InvalidTokenRequest(status)
     })?;
-    let grant = request.validate(&state.public_url)?;
+    let grant = request.validate(&state.config.public_url)?;
     let tokens = grant_tokens(&state.identity, &state.database, grant).await?;
     Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }

@@ -10,14 +10,14 @@ use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, invalid_json};
+use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::device_sign_in::{
     self, DeviceDecision, DeviceDetails, DeviceError, DeviceVerification,
 };
 use crate::domain::person_sign_in::LoginError;
+use crate::error::{AuthError, invalid_json};
 use crate::oauth::no_store_headers;
-use crate::server::ServerState;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -32,7 +32,7 @@ pub(crate) struct DecisionRequest {
     decision: Decision,
 }
 
-impl From<DeviceError> for ApiError {
+impl From<DeviceError> for AuthError {
     fn from(error: DeviceError) -> Self {
         match error {
             DeviceError::Caller(error) => error.into(),
@@ -50,11 +50,11 @@ impl From<DeviceError> for ApiError {
 }
 
 pub(crate) async fn read(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
     Extension(peer): Extension<SocketAddr>,
     body: Result<Json<ReadRequest>, JsonRejection>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, AuthError> {
     let Json(input) = body.map_err(invalid_json)?;
     let details = device_sign_in::read_device_request(
         &state.identity,
@@ -71,11 +71,11 @@ pub(crate) async fn read(
 }
 
 pub(crate) async fn decide(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
     Extension(peer): Extension<SocketAddr>,
     body: Result<Json<DecisionRequest>, JsonRejection>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, AuthError> {
     let Json(input) = body.map_err(invalid_json)?;
     let decision = match input.decision {
         Decision::Approve => DeviceDecision::Approve,

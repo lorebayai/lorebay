@@ -1,3 +1,4 @@
+use anyhow::Result;
 use axum::extract::FromRef;
 use lorebay_auth::AuthState;
 use lorebay_live::LiveState;
@@ -17,14 +18,14 @@ pub struct AppState {
 }
 
 impl AppState {
-    pub(crate) fn new(parts: &Parts) -> Self {
-        Self {
+    pub(crate) fn new(parts: &Parts) -> Result<Self> {
+        Ok(Self {
             api: lorebay_web_api::state(parts),
-            auth: lorebay_auth::state(parts),
+            auth: lorebay_auth::state(parts)?,
             live: lorebay_live::state(parts),
             mcp: lorebay_mcp::state(parts),
             notifications: lorebay_notifications::state(parts),
-        }
+        })
     }
 }
 

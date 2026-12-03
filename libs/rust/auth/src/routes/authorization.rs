@@ -11,15 +11,15 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::api::{ApiError, invalid_json};
+use crate::AuthState;
 use crate::domain::authorization::{
     self, AgentNameConflict, AuthorizationDecision, AuthorizationDetails, AuthorizationError,
     AuthorizationInput,
 };
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::{authorization_server_metadata, mcp_resource};
+use crate::error::{AuthError, invalid_json};
 use crate::oauth::no_store_headers;
-use crate::server::ServerState;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -45,7 +45,7 @@ pub(crate) struct DecisionRequest {
 }
 
 impl AuthorizationRequest {
-    fn validate(self, public_url: &str) -> Result<AuthorizationInput, ApiError> {
+    fn validate(self, public_url: &str) -> Result<AuthorizationInput, AuthError> {
         if self.client_id.is_empty() {
             return Err(invalid_parameter("client_id"));
         }
@@ -83,7 +83,7 @@ impl AuthorizationRequest {
     }
 }
 
-impl From<AuthorizationError> for ApiError {
+impl From<AuthorizationError> for AuthError {
     fn from(error: AuthorizationError) -> Self {
         match error {
             AuthorizationError::Caller(error) => error.into(),
@@ -108,10 +108,10 @@ impl From<AuthorizationError> for ApiError {
 }
 
 pub(crate) async fn read(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
     body: Result<Json<AuthorizationRequest>, JsonRejection>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
     let input = request.validate(&state.identity.config.public_url)?;
     let details =
@@ -123,10 +123,10 @@ pub(crate) async fn read(
 }
 
 pub(crate) async fn decide(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
     body: Result<Json<DecisionRequest>, JsonRejection>,
-) -> Result<Response, ApiError> {
+) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
     let public_url = &state.identity.config.public_url;
     let input = request.authorization.validate(public_url)?;
@@ -181,8 +181,8 @@ impl From<AuthorizationDetails> for AuthorizationResponse {
     }
 }
 
-fn invalid_parameter(field: &str) -> ApiError {
-    ApiError::InvalidBody(vec![
+fn invalid_parameter(field: &str) -> AuthError {
+    AuthError::InvalidBody(vec![
         FieldError::builder()
             .field(field)
             .code("invalid")

@@ -26,10 +26,11 @@ use typed_builder::TypedBuilder;
 use url::Url;
 use uuid::Uuid;
 
-use crate::Config;
+use crate::ServerConfig;
 
+// TODO(#350): replace the URL-based local file store with BlobStore.
 #[derive(Debug, Error)]
-pub(crate) enum StorageError {
+pub enum StorageError {
     #[error("A file already exists at this location")]
     AlreadyExists,
     #[error("The upload was interrupted")]
@@ -50,7 +51,7 @@ pub(crate) enum StorageError {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct LocalDirectory {
+pub struct LocalDirectory {
     files: PathBuf,
     temporary: PathBuf,
     key: Secret<Vec<u8>>,
@@ -61,7 +62,7 @@ pub(crate) struct LocalDirectory {
 }
 
 impl LocalDirectory {
-    pub async fn open(config: &Config, size_limit: u64) -> Result<Self> {
+    pub async fn open(config: &ServerConfig, size_limit: u64) -> Result<Self> {
         let files = config.data_directory.join("agent_files");
         let temporary = config.data_directory.join("uploads");
         create_storage_directory(&files).await?;

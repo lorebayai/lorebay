@@ -20,7 +20,7 @@ pub(crate) enum AccessError {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct AgentCaller {
+pub struct AgentCaller {
     pub account_id: String,
     pub agent_sign_in_id: String,
     pub name: String,
@@ -28,7 +28,7 @@ pub(crate) struct AgentCaller {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct PersonCaller {
+pub struct PersonCaller {
     pub account_id: String,
     pub person_sign_in_id: String,
 }

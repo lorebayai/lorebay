@@ -16,10 +16,13 @@ pub(crate) fn router(state: AppState, host_routes: Vec<HostRoute>) -> Router {
 
 fn oss_routes() -> Router<AppState> {
     Router::new()
-        .merge(lorebay_auth::routes())
+        .nest(API_PREFIX, lorebay_auth::routes())
+        .merge(lorebay_auth::oauth_routes())
         .merge(lorebay_web_api::routes())
         .merge(lorebay_mcp::routes())
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes())
         .merge(previews::routes())
 }
+
+const API_PREFIX: &str = "/api/v1";

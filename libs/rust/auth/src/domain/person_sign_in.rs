@@ -45,14 +45,14 @@ pub(crate) enum LoginError {
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct Identity {
-    pub user_store: Arc<dyn UserStore>,
-    pub signer: TokenSigner,
-    pub config: Config,
-    pub rate_limits: Arc<dyn RateLimitStore>,
-    pub login_window: FixedRateLimit,
-    pub device_window: FixedRateLimit,
-    pub device_verification_window: FixedRateLimit,
+pub struct Identity {
+    pub(crate) user_store: Arc<dyn UserStore>,
+    pub(crate) signer: TokenSigner,
+    pub(crate) config: Config,
+    pub(crate) rate_limits: Arc<dyn RateLimitStore>,
+    pub(crate) login_window: FixedRateLimit,
+    pub(crate) device_window: FixedRateLimit,
+    pub(crate) device_verification_window: FixedRateLimit,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

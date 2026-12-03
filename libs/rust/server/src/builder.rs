@@ -1,10 +1,9 @@
-use std::sync::Arc;
-
 use anyhow::{Context, Result};
 use axum::Router;
 use lorebay_auth::{
-    AccountStore, BotCheck, SignInMethod, SignUpPolicy, TokenVerifier, default_account_store,
-    default_bot_check, default_sign_in_methods, default_sign_up_policy, default_token_verifier,
+    AccountStore, BotCheck, ConsentPages, FileUserStore, Identity, SignInMethod, SignUpPolicy,
+    TokenVerifier, UserStore, caller_resolver, default_account_store, default_bot_check,
+    default_consent_pages, default_sign_in_methods, default_sign_up_policy, default_token_verifier,
 };
 use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
 use lorebay_http::{RateLimitStore, default_rate_limit_store};
@@ -15,16 +14,20 @@ use lorebay_notifications::{NotificationType, Notifier, default_notifier};
 use lorebay_renderer::{PreviewRenderer, default_preview_renderer};
 use lorebay_storage::{BlobStore, KeyProvider, default_blob_store, default_key_provider};
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
+use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigrationTrait;
+use std::sync::Arc;
 use tokio::net::TcpListener;
 
 use crate::consumers::oss_consumers;
 use crate::jobs::oss_jobs;
+use crate::local_files::LocalDirectory;
 use crate::router::router;
 use crate::{
     AppState, HostRoute, OrgDirectory, ReleaseGates, ServerConfig, default_org_directory,
     default_release_gates,
 };
+use crate::{create_data_directory, library_settings, library_state};
 
 /// Where every host builds its server.
 pub struct Server;
@@ -44,7 +47,8 @@ pub struct ServerBuilder {
 }
 
 impl Server {
-    pub fn builder(config: ServerConfig) -> ServerBuilder {
+    pub fn builder(mut config: ServerConfig) -> ServerBuilder {
+        config.auth.public_url.clone_from(&config.public_url);
         let mut parts = Parts::default();
         parts.insert(default_account_store(&config.auth));
         parts.insert(default_blob_store(&config.storage));
@@ -94,7 +98,8 @@ impl ServerBuilder {
     }
 
     /// Returns the router that serves every OSS crate's routes and the host's public routes.
-    pub fn build(mut self) -> Router {
+    pub async fn build(mut self) -> Result<Router> {
+        self.open_parts().await?;
         self.parts
             .insert([oss_consumers(&self.config), self.consumers].concat());
         self.parts
@@ -102,9 +107,14 @@ impl ServerBuilder {
         self.parts.insert(self.mcp_tools);
         self.parts.insert(self.notification_types);
         self.parts.insert(self.surfaces);
-        // TODO(#341): insert the database connection.
         // TODO(#347): insert the surface bases.
-        router(AppState::new(&self.parts), self.routes)
+        Ok(router(AppState::new(&self.parts)?, self.routes))
+    }
+
+    // TODO(#353): remove this hook when the shared web host serves consent.
+    pub fn consent_pages(mut self, pages: Arc<dyn ConsentPages>) -> Self {
+        self.parts.insert(pages);
+        self
     }
 
     pub fn entitlements(mut self, entitlements: Arc<dyn Entitlements>) -> Self {
@@ -200,7 +210,7 @@ impl ServerBuilder {
         let listener = TcpListener::bind(bind)
             .await
             .with_context(|| format!("cannot bind the public listener to {bind}"))?;
-        axum::serve(listener, self.build())
+        axum::serve(listener, self.build().await?)
             .await
             .context("the public listener stopped")
     }
@@ -219,6 +229,64 @@ impl ServerBuilder {
         self.parts.insert(token_verifier);
         self
     }
+
+    async fn open_parts(&mut self) -> Result<()> {
+        create_data_directory(&self.config.data_directory).with_context(|| {
+            format!(
+                "could not create data_directory {}",
+                self.config.data_directory.display()
+            )
+        })?;
+        let database = lorebay_database::open_database(
+            self.config.database_url.as_deref(),
+            &self.config.data_directory,
+        )
+        .await?;
+        self.parts.insert(database.clone());
+        let result = self.open_library(&database).await;
+        if let Err(error) = result {
+            database.close().await.with_context(|| {
+                format!("could not close database after startup failure: {error:#}")
+            })?;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    async fn open_library(&mut self, database: &DatabaseConnection) -> Result<()> {
+        let users: Arc<dyn UserStore> = if let Some(path) = &self.config.users_file {
+            Arc::new(FileUserStore::load(path).await?)
+        } else {
+            Arc::new(EmptyUsers)
+        };
+        let rate_limits = self
+            .parts
+            .get::<Arc<dyn RateLimitStore>>()
+            .context("missing RateLimitStore")?;
+        let identity = Arc::new(Identity::new(
+            self.config.auth.clone(),
+            &self.config.data_directory,
+            users.clone(),
+            rate_limits,
+        )?);
+        self.parts.insert(users);
+        self.parts.insert(identity);
+        if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
+            self.parts.insert(default_consent_pages());
+        }
+        let settings = library_settings(&self.config);
+        let storage =
+            Arc::new(LocalDirectory::open(&self.config, settings.upload_size_limit).await?);
+        let library = library_state(
+            settings,
+            database,
+            caller_resolver(&self.parts, Surface("mcp"))?,
+            storage.clone(),
+        )?;
+        self.parts.insert(storage);
+        self.parts.insert(library);
+        Ok(())
+    }
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
@@ -232,4 +300,17 @@ fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.renderer.clone());
     parts.insert(config.server.clone());
     parts.insert(config.storage.clone());
+}
+
+#[derive(Debug)]
+struct EmptyUsers;
+
+impl UserStore for EmptyUsers {
+    fn usernames(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
+    fn verify(&self, _username: &str, _password: &str) -> Result<bool> {
+        Ok(false)
+    }
 }

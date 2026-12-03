@@ -15,14 +15,12 @@ use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 
 use super::user_store::UserStore;
-use super::{TENANT_ID, initialize_tenant, primary_key};
+use super::{TENANT_ID, primary_key};
+use crate::AuthState;
 
-pub(crate) async fn sync(
-    state: &LibraryState,
-    database: &DatabaseConnection,
-    users: &dyn UserStore,
-    slug: &str,
-) -> Result<()> {
+pub async fn sync_people(state: &AuthState, users: &dyn UserStore, creator: &str) -> Result<()> {
+    let database = &state.database;
+    let state = &state.library;
     let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
     let transaction = database.begin().await?;
     let mut people: BTreeMap<_, _> = people_in_tenant(&transaction, TENANT_ID)
@@ -34,10 +32,6 @@ pub(crate) async fn sync(
     let first = usernames
         .first()
         .context("user store returned no usernames")?;
-    let creator = people
-        .get(first)
-        .map_or_else(primary_key, |person| person.id.clone());
-    initialize_tenant(state, database, slug, &creator).await?;
     // Each person change and its product effects require their own handed transaction.
     for username in &usernames {
         let existing = people.remove(username);
@@ -50,7 +44,7 @@ pub(crate) async fn sync(
         let id = existing.map_or_else(
             || {
                 if username == first {
-                    creator.clone()
+                    creator.to_owned()
                 } else {
                     primary_key()
                 }

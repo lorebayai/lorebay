@@ -14,8 +14,8 @@ use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
 use crate::api::{ApiError, invalid_json};
-use crate::domain::caller::VerifiedCaller;
 use crate::server::ServerState;
+use lorebay_auth::VerifiedCaller;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

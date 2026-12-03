@@ -2,28 +2,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use lorebay_core::{LibraryInterfaces, LibrarySettings, LibraryState};
+use lorebay_core::{CallerResolver, LibraryInterfaces, LibrarySettings, LibraryState};
 use sea_orm::DatabaseConnection;
 
-use crate::Config;
-use crate::domain::MCP_PATH;
-use crate::domain::person_sign_in::Identity;
-use crate::storage::LocalDirectory;
+use crate::ServerConfig;
+use crate::local_files::LocalDirectory;
 
-const MCP_SERVER_NAME: &str = "lorebayd";
-const INLINE_CONTENT_TYPES: [&str; 5] = [
-    "image/gif",
-    "image/jpeg",
-    "image/png",
-    "image/webp",
-    "application/pdf",
-];
-
-pub(crate) fn settings(config: &Config) -> LibrarySettings {
+pub fn library_settings(config: &ServerConfig) -> LibrarySettings {
     let origin = config.public_url.trim_end_matches('/').to_owned();
     LibrarySettings::builder()
         .public_url(origin.clone())
-        .mcp_path(MCP_PATH.to_owned())
+        .mcp_path("/mcp".to_owned())
         .server_name(MCP_SERVER_NAME.to_owned())
         .server_version(env!("CARGO_PKG_VERSION").to_owned())
         .authorization_server(origin)
@@ -36,19 +25,16 @@ pub(crate) fn settings(config: &Config) -> LibrarySettings {
         .build()
 }
 
-pub(crate) fn state(
+pub fn library_state(
     settings: LibrarySettings,
     database: &DatabaseConnection,
-    identity: Arc<Identity>,
+    caller: Arc<dyn CallerResolver>,
     storage: Arc<LocalDirectory>,
 ) -> Result<LibraryState> {
     LibraryState::new(
         settings,
         LibraryInterfaces::builder()
-            .caller(Arc::new(caller::AgentResolver {
-                database: database.clone(),
-                identity,
-            }))
+            .caller(caller)
             .database(Arc::new(database::Transactions(database.clone())))
             .roles(Arc::new(space_roles::Roles))
             .storage(storage)
@@ -56,6 +42,14 @@ pub(crate) fn state(
     )
 }
 
-mod caller;
+const MCP_SERVER_NAME: &str = "lorebayd";
+const INLINE_CONTENT_TYPES: [&str; 5] = [
+    "image/gif",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "application/pdf",
+];
+
 mod database;
 mod space_roles;

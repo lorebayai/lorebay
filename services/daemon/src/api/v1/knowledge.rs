@@ -15,8 +15,8 @@ use serde::{Deserialize, Deserializer};
 use typed_builder::TypedBuilder;
 
 use crate::api::{ApiError, invalid_json, invalid_query};
-use crate::domain::caller::VerifiedCaller;
 use crate::server::ServerState;
+use lorebay_auth::VerifiedCaller;
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =

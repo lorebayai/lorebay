@@ -14,41 +14,29 @@ Follow these playbook fragments:
 - `main.rs` also runs `hash-password`, using sign-in's hash function, and
   `readiness`, which probes the configured HTTP `/readyz`. Neither command
   starts a server.
-- The `lorebay-daemon-migration` crate, in `libs/rust/daemon-migration/`, owns
-  sign-in schema migrations; Core's migrations own spaces and members.
-- Beside the folders of
-  [rust-services.md](../../playbook/topics/rust-services.md#crate), the
-  source has `library/` for Lorebay's implementations of the library
-  interfaces, `oauth/` for the OAuth endpoints and the authorization page,
-  `pages/` for the embedded web pages, `files/` for file content URLs served
-  with the local directory backend, and `storage/` for the file storage
-  layer and its backends.
+- `lorebay-auth` owns sign-in, OAuth, caller verification and user and
+  agent routes. The daemon implements `ConsentPages` with its embedded pages.
+- `lorebay-daemon-migration`, in `libs/rust/daemon-migration/`, owns sign-in
+  schema migrations and generates their entities in `libs/rust/auth/src/entity/`.
+  Core's migrations own spaces and members.
+- The source keeps `api/` for the remaining Web API handlers, `files/` for
+  file content URLs, `pages/` for the embedded consent pages and `domain/`
+  for the tenant bootstrap. `lorebay-server` owns the library adapters and
+  the local file store.
 
 ### Layers
 
-Transports and workers call Lorebay's domain functions and the library's
-operations; the local-directory job calls the storage layer. The domain
-calls the database layer.
-
-| Layer | Lives in | Owns |
-| --- | --- | --- |
-| Transport | `src/api/`, `src/oauth/`, `src/pages/`, `src/files/` | Converting a protocol's requests into domain inputs, and domain results back |
-| Worker | `src/worker/` | The background jobs, calling domain functions, the library's cleanup rounds, or the local directory's own cleanup |
-| Adapter | `src/library/` | Lorebay's implementations of the library's interfaces. They call the domain, data and storage layers; the caller resolver reads the request's credential with the transport's header parsing |
-| Domain | `src/domain/` | Lorebay's own operations: permission checks, data rules and transactions |
-| Data | `src/repository/`, `src/entity/`, `lorebay-daemon-migration` | The database layer |
-| Storage | `src/storage/` | The file storage layer and its backends |
+Transports and workers call the owning crate's rules. The local-directory
+worker calls `lorebay-server`'s local file store.
 
 - Web API operations on shared content call the same public core functions
   as MCP. The embedded MCP router comes from `lorebay-mcp`.
 - Web API handlers convert verified callers to the library's person ID,
-  optional agent name and tenant ID before calling core.
-- Domain functions check permissions for the operations they own, using
-  the library's permission rules and Lorebay's own, in the library's order
-  of space and task checks.
+  optional agent name and tenant ID before calling Core.
 - Space creation and member operations call `lorebay_core::members`;
-  the daemon runs the tenant bootstrap. Library writes use the library's
-  write entry with Lorebay's transaction adapter.
+  the daemon runs the tenant bootstrap before `lorebay_auth::sync_people`.
+- `ServerState` implements `FromRef<ServerState> for AuthState`. Auth's
+  routers extract their own state and keep their current paths and answers.
 
 ### Transports
 

@@ -2,7 +2,7 @@ use std::fmt::Debug;
 
 use anyhow::Result;
 
-pub(crate) trait UserStore: Debug + Send + Sync {
+pub trait UserStore: Debug + Send + Sync {
     /// Lists the snapshot's usernames; failures stop account synchronization before its transaction.
     fn usernames(&self) -> Result<Vec<String>>;
 

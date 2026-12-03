@@ -1,79 +1,47 @@
-use std::num::NonZeroU32;
-use std::sync::Arc;
-use std::time::Duration;
-
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
+use axum::extract::{DefaultBodyLimit, FromRef, State};
+use axum::response::Response;
 use axum::routing::{get, post};
-use lorebay_config::ConfigError;
-use lorebay_types::SystemClock;
-use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
 
-use crate::domain::person_sign_in::Identity;
 use crate::domain::{
     AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, DEVICE_VERIFICATION_PATH, REGISTRATION_PATH,
     TOKEN_PATH,
 };
-use crate::rate_limit::FixedRateLimit;
-use crate::{Config, pages};
-
+use crate::{AuthState, Config};
 use error::OAuthError;
 
-pub(crate) use error::no_store_headers;
+pub use error::no_store_headers;
 
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub(crate) struct OAuthState {
-    database: DatabaseConnection,
-    identity: Arc<Identity>,
-    public_url: String,
-    registration_window: FixedRateLimit,
-    registration_limits: RegistrationLimits,
-    clock: Arc<SystemClock>,
-}
-
-impl OAuthState {
-    pub(crate) fn new(
-        config: &Config,
-        database: DatabaseConnection,
-        identity: Arc<Identity>,
-    ) -> Result<Self, ConfigError> {
-        let limit = NonZeroU32::new(config.registration_rate_limit)
-            .ok_or_else(|| ConfigError::invalid("registration_rate_limit", "must be positive"))?;
-        let clock = Arc::new(SystemClock);
-        Ok(Self::builder()
-            .database(database)
-            .identity(identity)
-            .public_url(config.public_url.clone())
-            .registration_limits(RegistrationLimits::from(config))
-            .registration_window(FixedRateLimit::new(
-                Duration::from_secs(config.registration_rate_window_seconds),
-                limit,
-            ))
-            .clock(clock)
-            .build())
-    }
-}
-
-pub(crate) fn router(state: OAuthState) -> Router {
+pub fn oauth_routes<S>() -> Router<S>
+where
+    AuthState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
     Router::new()
-        .route(AUTHORIZATION_PATH, get(pages::authorization))
-        .route(TOKEN_PATH, post(token::token))
-        .route(DEVICE_AUTHORIZATION_PATH, post(device::request))
-        .route(DEVICE_VERIFICATION_PATH, get(pages::device))
+        .route(
+            AUTHORIZATION_PATH,
+            get(authorization_page).fallback(method_not_allowed),
+        )
+        .route(TOKEN_PATH, post(token::token).fallback(method_not_allowed))
+        .route(
+            DEVICE_AUTHORIZATION_PATH,
+            post(device::request).fallback(method_not_allowed),
+        )
+        .route(
+            DEVICE_VERIFICATION_PATH,
+            get(device_page).fallback(method_not_allowed),
+        )
         .route(
             AUTHORIZATION_METADATA_PATH,
-            get(metadata::authorization_server),
+            get(metadata::authorization_server).fallback(method_not_allowed),
         )
         .route(
             REGISTRATION_PATH,
-            post(register::register).layer(DefaultBodyLimit::max(
-                state.registration_limits.body_limit_bytes,
-            )),
+            post(register::register)
+                .fallback(method_not_allowed)
+                .layer(DefaultBodyLimit::disable()),
         )
-        .method_not_allowed_fallback(|| async { OAuthError::MethodNotAllowed })
-        .with_state(state)
 }
 
 mod device;
@@ -96,7 +64,6 @@ struct RegistrationLimits {
     client_name_max_bytes: usize,
     redirect_uri_limit: usize,
     redirect_uri_max_bytes: usize,
-    body_limit_bytes: usize,
 }
 
 impl From<&Config> for RegistrationLimits {
@@ -105,7 +72,18 @@ impl From<&Config> for RegistrationLimits {
             .client_name_max_bytes(config.registration_client_name_max_bytes)
             .redirect_uri_limit(config.registration_redirect_uri_limit)
             .redirect_uri_max_bytes(config.registration_redirect_uri_max_bytes)
-            .body_limit_bytes(config.registration_body_limit_bytes)
             .build()
     }
+}
+
+async fn authorization_page(State(state): State<AuthState>) -> Response {
+    state.consent_pages.authorization()
+}
+
+async fn device_page(State(state): State<AuthState>) -> Response {
+    state.consent_pages.device()
+}
+
+async fn method_not_allowed() -> OAuthError {
+    OAuthError::MethodNotAllowed
 }

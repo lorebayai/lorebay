@@ -1,18 +1,19 @@
 use lorebay_core::Caller;
 
-use super::TENANT_ID;
 use thiserror::Error;
+
+use super::TENANT_ID;
 
 use super::access::{AgentCaller, PersonCaller};
 
 #[derive(Debug, Error)]
-pub(crate) enum PersonCallerError {
+pub enum PersonCallerError {
     #[error("A person's sign-in is required")]
     PersonRequired,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum VerifiedCaller {
+pub enum VerifiedCaller {
     Agent(AgentCaller),
     Person(PersonCaller),
 }

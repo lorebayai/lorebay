@@ -29,7 +29,7 @@ pub(crate) struct NewOAuthClient {
 pub(crate) async fn register_client(
     database: &DatabaseConnection,
     input: NewOAuthClient,
-    clock: &impl Clock,
+    clock: &dyn Clock,
 ) -> Result<String, OAuthClientError> {
     let client_id = random_id()?;
     let model = ActiveModel {

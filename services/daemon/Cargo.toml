@@ -14,14 +14,12 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-argon2.workspace = true
 aws-lc-rs.workspace = true
 axum = { workspace = true, features = ["form", "query"] }
 base64.workspace = true
 clap.workspace = true
 futures-util.workspace = true
-getrandom.workspace = true
-jsonwebtoken.workspace = true
+lorebay-auth.workspace = true
 lorebay-config.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-core-migration = { workspace = true, features = ["sqlite", "postgres"] }
@@ -31,19 +29,16 @@ lorebay-http.workspace = true
 lorebay-jobs.workspace = true
 lorebay-mcp = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-problem.workspace = true
+lorebay-server = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-storage.workspace = true
 lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
-rustix.workspace = true
-sea-orm-migration.workspace = true
 sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres"] }
+sea-orm-migration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-serde_path_to_error.workspace = true
-serde_yaml_ng.workspace = true
 # Select the system trust store for SeaORM's SQLx TLS connections.
 sqlx = { workspace = true, features = ["tls-rustls-aws-lc-rs-native-roots"] }
-tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing.workspace = true
@@ -52,6 +47,8 @@ url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+argon2.workspace = true
+tempfile.workspace = true
 lorebay-testkit.workspace = true
 reqwest.workspace = true
 tokio = { workspace = true, features = ["process"] }

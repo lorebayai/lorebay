@@ -1,3 +1,4 @@
+use crate::AuthState;
 use std::net::SocketAddr;
 
 use axum::extract::State;
@@ -12,7 +13,6 @@ use typed_builder::TypedBuilder;
 use crate::domain::DEVICE_VERIFICATION_PATH;
 use crate::domain::device_sign_in::request_device_code;
 
-use super::OAuthState;
 use super::error::{OAuthError, no_store_headers};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -22,7 +22,7 @@ pub(super) struct DeviceRequest {
 }
 
 pub(super) async fn request(
-    State(state): State<OAuthState>,
+    State(state): State<AuthState>,
     Extension(peer): Extension<SocketAddr>,
     body: Result<Form<DeviceRequest>, FormRejection>,
 ) -> Result<Response, OAuthError> {
@@ -44,7 +44,7 @@ pub(super) async fn request(
     .await?;
     let verification_uri = format!(
         "{}{DEVICE_VERIFICATION_PATH}",
-        state.public_url.trim_end_matches('/')
+        state.config.public_url.trim_end_matches('/')
     );
     let body = DeviceResponse::builder()
         .verification_uri_complete(format!(

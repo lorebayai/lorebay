@@ -6,8 +6,6 @@ use crate::server::ServerState;
 
 pub(crate) fn router() -> Router<ServerState> {
     Router::new()
-        .route("/agents", get(agents::list))
-        .route("/agents/{name}", delete(agents::revoke))
         .route("/spaces", get(spaces::list).post(spaces::create))
         .route("/spaces/{space}", get(spaces::read).patch(spaces::change))
         .merge(knowledge_router())
@@ -17,7 +15,6 @@ pub(crate) fn router() -> Router<ServerState> {
             get(agent_files::download_url),
         )
         .merge(task_router())
-        .route("/users", get(users::list))
         .route("/spaces/{space}/members", get(space_members::list))
         .route(
             "/spaces/{space}/members/{username}",
@@ -25,28 +22,14 @@ pub(crate) fn router() -> Router<ServerState> {
                 .patch(space_members::change_role)
                 .delete(space_members::remove),
         )
-        .route("/device-sign-in-request", post(device_sign_in::read))
-        .route("/device-sign-in-decision", post(device_sign_in::decide))
-        .route("/authorization-request", post(authorization::read))
-        .route("/authorization-decision", post(authorization::decide))
-        .route(
-            "/sign-in",
-            post(person_sign_in::log_in).delete(person_sign_in::log_out),
-        )
-        .route("/sign-in/refresh", post(person_sign_in::refresh))
 }
 
 mod agent_files;
-mod agents;
-mod authorization;
-mod device_sign_in;
 mod knowledge;
 mod person_requests;
-mod person_sign_in;
 mod space_members;
 mod spaces;
 mod tasks;
-mod users;
 
 fn task_router() -> Router<ServerState> {
     Router::new()

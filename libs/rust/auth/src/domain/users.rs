@@ -15,7 +15,7 @@ use super::user_store::UserStore;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct FileUserStore {
+pub struct FileUserStore {
     hashes: BTreeMap<String, Secret<String>>,
     dummy_hash: Secret<String>,
 }
@@ -33,7 +33,7 @@ impl UserStore for FileUserStore {
 }
 
 impl FileUserStore {
-    pub(crate) async fn load(path: &Path) -> Result<Self> {
+    pub async fn load(path: &Path) -> Result<Self> {
         let content = fs::read_to_string(path).await.with_context(|| {
             format!(
                 "could not read users_file {} (entry and username unavailable)",

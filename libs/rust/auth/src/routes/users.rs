@@ -5,10 +5,11 @@ use lorebay_http::{Envelope, ListQuery, Meta};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
-use crate::api::{ApiError, invalid_query, page_options};
+use crate::AuthState;
 use crate::domain::caller::VerifiedCaller;
 use crate::domain::list_users;
-use crate::server::ServerState;
+use crate::pagination::invalid_query;
+use crate::{AuthError, list_options};
 
 #[derive(Clone, Debug, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -16,7 +17,7 @@ pub(crate) struct UserResponse {
     username: String,
 }
 
-impl From<PersonError> for ApiError {
+impl From<PersonError> for AuthError {
     fn from(error: PersonError) -> Self {
         match error {
             PersonError::Caller(error) => error.into(),
@@ -28,12 +29,12 @@ impl From<PersonError> for ApiError {
 }
 
 pub(crate) async fn list(
-    State(state): State<ServerState>,
+    State(state): State<AuthState>,
     caller: VerifiedCaller,
     query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<UserResponse>>, ApiError> {
+) -> Result<Envelope<Vec<UserResponse>>, AuthError> {
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_users(&state.library, &caller, page_options(query)?).await?;
+    let page = list_users(&state.library, &caller, list_options(query)?).await?;
     Ok(Envelope::builder()
         .data(
             page.items

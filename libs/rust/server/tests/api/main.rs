@@ -5,6 +5,7 @@ use axum::http::{Request, StatusCode};
 use axum::routing::get;
 use lorebay_auth::AuthState;
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
+use tempfile::TempDir;
 use tower::ServiceExt;
 
 const BODY_LIMIT: usize = 1024;
@@ -21,9 +22,15 @@ async fn builder_builds_from_empty_config() {
         .router(host_router)
         .build();
 
-    let router = Server::builder(ServerConfig::default())
-        .routes(vec![host_route])
+    let directory = TempDir::new().unwrap();
+    let config = ServerConfig::builder()
+        .data_directory(directory.path())
         .build();
+    let router = Server::builder(config)
+        .routes(vec![host_route])
+        .build()
+        .await
+        .unwrap();
     let response = router
         .oneshot(Request::get("/host/status").body(Body::empty()).unwrap())
         .await

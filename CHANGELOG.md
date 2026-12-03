@@ -53,6 +53,26 @@ that depends on a crate under `libs/rust/` can observe.
   acquisition or a write past its bound) with HTTP 503 `server.timeout` and
   `Retry-After: 1` instead of a tool error result. A timeout while resolving
   the caller returns the same 503 instead of a bare 500.
+- **Breaking:** `AuthState` no longer implements `Default`;
+  `lorebay_auth::state(&Parts)` returns a `Result` that names a missing
+  part. Supply the database, library, identity, consent pages, rate limits,
+  clock and auth config before constructing it.
+- **Breaking:** `ServerBuilder::build()` is async and returns
+  `Result<Router>`; call `build().await?` to create the data directory and
+  open the database and local stores.
+- **Breaking:** `ServerConfig` gains `database_url`, `data_directory`,
+  `public_url`, `users_file: Option<PathBuf>`, upload settings and file
+  cleanup ages. Use its builder or defaults for the new keys. Auth's
+  `Config` gains the current public URL, token lifetimes and rate limits.
+- **Breaking:** `lorebay-auth` exports its sign-in, user and agent API routes, root OAuth
+  routes, `VerifiedCaller`, per-surface caller resolvers, `sync_people`,
+  `list_options`, and `ConsentPages` with `default_consent_pages`.
+  Its HTTP and OAuth routes return 503 `server.timeout` with `Retry-After: 1`
+  for database pool and write timeouts instead of 500. `AuthError` gains
+  `Timeout`.
+  `lorebay-server` adds `consent_pages` on its builder and the
+  `local_files` module with the current URL-based store.
+
 - **Breaking:** `lorebay-core-migration`'s create migration also creates
   `member`; a database where it already ran lacks the table and must be
   recreated.

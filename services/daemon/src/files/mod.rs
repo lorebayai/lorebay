@@ -21,7 +21,7 @@ use typed_builder::TypedBuilder;
 
 use crate::api::ApiError;
 use crate::server::ServerState;
-use crate::storage::StorageError;
+use lorebay_server::local_files::StorageError;
 
 use headers::download_headers;
 

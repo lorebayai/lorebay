@@ -1,9 +1,14 @@
 //! The server builder, its registries, router and discovery.
 
+// TODO(#350): replace the URL-based store with BlobStore.
+pub mod local_files;
+
 pub use app_state::*;
 pub use builder::*;
 pub use config::*;
+pub use data_directory::*;
 pub use host_route::*;
+pub use library::*;
 pub use migration::*;
 pub use migrations::*;
 pub use org_directory::*;
@@ -13,8 +18,10 @@ mod app_state;
 mod builder;
 mod config;
 mod consumers;
+mod data_directory;
 mod host_route;
 mod jobs;
+mod library;
 mod migration;
 mod migrations;
 mod org_directory;

@@ -1,8 +1,4 @@
-use std::fs::{DirBuilder, Permissions, set_permissions};
 use std::future::Future;
-use std::io::{ErrorKind, Result as IoResult};
-use std::num::NonZeroU32;
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,43 +6,46 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use axum::Router;
-use axum::extract::State;
+use axum::extract::{FromRef, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use lorebay_core::LibraryState;
+use lorebay_auth::{
+    AuthState, ConsentPages, FileUserStore, Identity, UserStore, caller_resolver, sync_people,
+};
+use lorebay_core::{LibraryState, people_in_tenant};
 use lorebay_core_migration::Migrator as LibraryMigrator;
 use lorebay_daemon_migration::Migrator as ProductMigrator;
 use lorebay_database::DATABASE_FILE;
 use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, serve};
+use lorebay_server::{create_data_directory, library_settings, library_state};
+use lorebay_types::{Clock, Parts, Surface, SystemClock};
+use sea_orm::TransactionTrait;
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
+use std::collections::BTreeSet;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::api::{self, ApiError};
-use crate::domain::account;
-use crate::domain::person_sign_in::Identity;
-use crate::domain::token::TokenSigner;
-use crate::domain::user_store::UserStore;
-use crate::domain::users::FileUserStore;
-use crate::oauth::{self, OAuthState};
-use crate::rate_limit::FixedRateLimit;
-use crate::storage::LocalDirectory;
-use crate::{Config, files, library, worker};
+use crate::domain::{TENANT_ID, initialize_tenant};
+use crate::pages::EmbeddedConsentPages;
+use crate::{Config, files, worker};
+use lorebay_server::local_files::LocalDirectory;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub(crate) struct ServerState {
     pub database: DatabaseConnection,
     pub storage: Arc<LocalDirectory>,
-    pub identity: Arc<Identity>,
+    auth: AuthState,
+    config: Config,
     pub library: LibraryState,
     ready: Arc<AtomicBool>,
-    oauth: OAuthState,
 }
 
 /// Applies pending database migrations before serving; the caller owns binding and shutdown signals.
@@ -69,20 +68,38 @@ pub async fn run(
             .as_deref()
             .context("users_file path is required")?;
         let users: Arc<dyn UserStore> = Arc::new(FileUserStore::load(users_path).await?);
-        let identity = Arc::new(identity(config.clone(), users.clone())?);
-        let settings = library::settings(&config);
-        let storage = Arc::new(LocalDirectory::open(&config, settings.upload_size_limit).await?);
-        let library = library::state(settings, &database, identity.clone(), storage.clone())?;
-        account::sync(&library, &database, users.as_ref(), &config.tenant_slug).await?;
+        let server_config = config.server_config();
+        let rate_limits: Arc<dyn RateLimitStore> = Arc::new(MemoryRateLimitStore::default());
+        let identity = Arc::new(Identity::new(
+            server_config.auth.clone(),
+            &config.data_directory,
+            users.clone(),
+            rate_limits.clone(),
+        )?);
+        let mut parts = Parts::default();
+        parts.insert(database.clone());
+        parts.insert(identity);
+        parts.insert(rate_limits);
+        parts.insert(server_config.auth.clone());
+        parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
+        parts.insert::<Arc<dyn ConsentPages>>(Arc::new(EmbeddedConsentPages));
+        let settings = library_settings(&server_config);
+        let storage =
+            Arc::new(LocalDirectory::open(&server_config, settings.upload_size_limit).await?);
+        let library = library_state(
+            settings,
+            &database,
+            caller_resolver(&parts, Surface("mcp"))?,
+            storage.clone(),
+        )?;
+        parts.insert(library.clone());
+        let auth = lorebay_auth::state(&parts)?;
+        sync_accounts(&auth, users.as_ref(), &config.tenant_slug).await?;
         let state = ServerState::builder()
             .library(library)
             .storage(storage)
-            .oauth(OAuthState::new(
-                &config,
-                database.clone(),
-                identity.clone(),
-            )?)
-            .identity(identity)
+            .auth(auth)
+            .config(config)
             .database(database.clone())
             .ready(Arc::new(AtomicBool::new(true)))
             .build();
@@ -100,7 +117,6 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 const HEALTH_PATH: &str = "/healthz";
 const READINESS_PATH: &str = "/readyz";
 const API_PREFIX: &str = "/api/v1";
-const DATA_DIRECTORY_MODE: u32 = 0o700;
 const EARLIER_LIBRARY_MIGRATIONS: &[&str] = &["m20261118_000001_create_space_tables"];
 const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
     "m20261116_000001_create_tables",
@@ -109,53 +125,27 @@ const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
 const EARLIER_FILE_TABLE: &str = "space_artifact";
 const TENANT_TABLE: &str = "space_tenant";
 
-fn identity(config: Config, users: Arc<dyn UserStore>) -> Result<Identity> {
-    let limit =
-        NonZeroU32::new(config.login_rate_limit).context("login_rate_limit must be positive")?;
-    let rate_limits: Arc<dyn RateLimitStore> = Arc::new(MemoryRateLimitStore::default());
-    Ok(Identity::builder()
-        .user_store(users)
-        .signer(TokenSigner::load(
-            &config.data_directory,
-            &config.public_url,
-        )?)
-        .rate_limits(rate_limits)
-        .login_window(FixedRateLimit::new(
-            Duration::from_secs(config.login_rate_window_seconds),
-            limit,
-        ))
-        .device_window(FixedRateLimit::new(
-            Duration::from_secs(config.device_rate_window_seconds),
-            NonZeroU32::new(config.device_rate_limit)
-                .context("device_rate_limit must be positive")?,
-        ))
-        .device_verification_window(FixedRateLimit::new(
-            Duration::from_secs(config.device_verification_rate_window_seconds),
-            NonZeroU32::new(config.device_verification_rate_limit)
-                .context("device_verification_rate_limit must be positive")?,
-        ))
-        .config(config)
-        .build())
+impl FromRef<ServerState> for AuthState {
+    fn from_ref(state: &ServerState) -> Self {
+        state.auth.clone()
+    }
 }
 
-fn create_data_directory(directory: &Path) -> IoResult<()> {
-    match DirBuilder::new()
-        .mode(DATA_DIRECTORY_MODE)
-        .create(directory)
-    {
-        // The umask can clear owner bits, so set the exact mode after creation.
-        Ok(()) => set_permissions(directory, Permissions::from_mode(DATA_DIRECTORY_MODE)),
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            let parent = directory
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .ok_or(error)?;
-            create_data_directory(parent)?;
-            create_data_directory(directory)
-        }
-        Err(error) if error.kind() == ErrorKind::AlreadyExists && directory.is_dir() => Ok(()),
-        Err(error) => Err(error),
-    }
+async fn sync_accounts(state: &AuthState, users: &dyn UserStore, slug: &str) -> Result<()> {
+    let database = &state.database;
+    let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
+    let first = usernames
+        .first()
+        .context("user store returned no usernames")?;
+    let transaction = database.begin().await?;
+    let people = people_in_tenant(&transaction, TENANT_ID).await?;
+    transaction.commit().await?;
+    let creator = people
+        .iter()
+        .find(|person| &person.username == first)
+        .map_or_else(|| Uuid::now_v7().to_string(), |person| person.id.clone());
+    initialize_tenant(&state.library, database, slug, &creator).await?;
+    sync_people(state, users, &creator).await
 }
 
 async fn open_database(config: &Config) -> Result<DatabaseConnection> {
@@ -304,7 +294,7 @@ async fn serve_until_shutdown(
 }
 
 fn start_workers(state: &ServerState, stopped: watch::Receiver<bool>) -> JoinSet<()> {
-    let config = &state.identity.config;
+    let config = &state.config;
     let mut workers = JoinSet::new();
     workers.spawn(worker::remove_expired_credentials(
         state.database.clone(),
@@ -343,15 +333,14 @@ async fn finish_workers(workers: &mut JoinSet<()>) {
 }
 
 fn router(state: ServerState) -> Result<Router> {
-    let oauth = oauth::router(state.oauth.clone());
     let mcp = lorebay_mcp::router_with_display_name(state.library.clone(), "Lorebay")?;
     Ok(Router::new()
         .route(HEALTH_PATH, get(health))
         .route(READINESS_PATH, get(readiness))
-        .nest(API_PREFIX, api::router())
+        .nest(API_PREFIX, api::router().merge(lorebay_auth::routes()))
+        .merge(lorebay_auth::oauth_routes())
         .merge(files::router())
         .with_state(state)
-        .merge(oauth)
         .merge(mcp)
         .fallback(api::not_found)
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed }))

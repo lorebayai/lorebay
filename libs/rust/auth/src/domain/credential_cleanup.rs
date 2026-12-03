@@ -15,7 +15,7 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 
 #[derive(Debug, Error)]
-pub(crate) enum CredentialCleanupError {
+pub enum CredentialCleanupError {
     #[error(transparent)]
     Database(#[from] DbErr),
     #[error(transparent)]
@@ -24,7 +24,7 @@ pub(crate) enum CredentialCleanupError {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub(crate) struct RemovedCredentials {
+pub struct RemovedCredentials {
     pub authorization_codes: u64,
     pub person_sign_ins: u64,
     pub agent_sign_ins: u64,
@@ -33,7 +33,7 @@ pub(crate) struct RemovedCredentials {
     pub device_sign_in_requests: u64,
 }
 
-pub(crate) async fn remove_expired_credentials(
+pub async fn remove_expired_credentials(
     database: &DatabaseConnection,
     unused_client_lifetime: Duration,
 ) -> Result<RemovedCredentials, CredentialCleanupError> {
