@@ -1,0 +1,151 @@
+.surface {
+  display: contents;
+}
+
+.body,
+.main,
+.summary {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+:where([data-state="failed"]) .body:not([data-size="L"]) > .main {
+  gap: 0;
+}
+
+.body[data-size="L"] {
+  grid-template-columns: minmax(0, 1fr) minmax(
+      var(--waiting-on-you-breakdown-min-width),
+      var(--waiting-on-you-breakdown-max-width)
+    );
+  gap: var(--space-md) var(--waiting-on-you-breakdown-gap-width);
+  align-items: start;
+}
+
+@container widget (width < 600px) {
+  .body[data-size="L"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.lead {
+  color: var(--color-on-surface);
+  font: var(--type-lead);
+}
+
+.rows {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.choices,
+.editor {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  inline-size: var(--waiting-on-you-actions-width);
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.editor {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.choice[data-size] {
+  min-inline-size: 0;
+  text-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.open {
+  grid-column: 2;
+}
+
+.textAction[data-variant="ghost"] {
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary);
+  --button-ghost-hover-background-color: transparent;
+
+  padding-inline: 0;
+  font: var(--type-body-sm);
+  font-weight: 500;
+}
+
+.textAction[data-variant="ghost"][data-disabled]:not([data-loading]) {
+  background: transparent;
+}
+
+.own[data-size] {
+  grid-column: 1 / -1;
+  justify-self: start;
+  min-block-size: var(--space-target-min);
+  text-align: start;
+  text-wrap: wrap;
+}
+
+@container request-row (width <= 540px) {
+  .choices,
+  .editor {
+    inline-size: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .choice[data-size],
+  .editor :is(input, button),
+  .textAction[data-size],
+  .open[data-size] {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.story {
+  max-inline-size: var(--waiting-on-you-story-medium-width);
+}
+
+.story[data-size="S"] {
+  max-inline-size: var(--widget-frame-story-width);
+}
+
+.story[data-size="L"] {
+  max-inline-size: var(--widget-frame-story-wide-width);
+}
+
+.story[data-size="phone"] {
+  max-inline-size: var(--waiting-on-you-story-phone-width);
+}
+
+.story[data-specimen="worst-case"] {
+  max-inline-size: var(--waiting-on-you-story-case-width);
+}
+
+:where([data-size="S"])
+  > .card
+  > :where([data-state="loading"], [data-state="failed"]) {
+  min-block-size: calc(
+    var(--widget-frame-story-failed-height) - 2 * var(--card-padding)
+  );
+}
+
+@container widget (width <= 284px) {
+  :where([data-size="S"])
+    > .card
+    > :where([data-state="loading"], [data-state="failed"]) {
+    min-block-size: calc(
+      var(--widget-frame-story-failed-narrow-height) - 2 * var(--card-padding)
+    );
+  }
+}
+
+@media (width < 640px) {
+  .story[data-size],
+  .story[data-specimen="worst-case"] {
+    max-inline-size: var(--widget-frame-story-narrow-width);
+  }
+
+  .story[data-size="phone"] {
+    max-inline-size: var(--waiting-on-you-story-phone-narrow-width);
+  }
+}

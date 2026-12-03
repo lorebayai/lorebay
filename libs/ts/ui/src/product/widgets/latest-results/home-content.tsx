@@ -1,0 +1,233 @@
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { Tile } from "@lorebay/ui/tile";
+import { widgetTint } from "@lorebay/ui/widget-content";
+import { type CSSProperties } from "react";
+
+import {
+  Empty,
+  Pages,
+  inScope,
+  sizeLimit,
+  type WidgetContentProps,
+} from "@lorebay/ui/widget-content";
+import css from "../widget-content/widget-content.module.css";
+type CoverKind = "page" | "letter" | "slide" | "grid";
+
+export type ResultCard = {
+  id: string;
+  title: string;
+  agent: string;
+  spaceId: string;
+  href: string;
+  cover: CoverKind;
+  state: "to-review" | "accepted" | "returned" | "declined" | "delivered";
+  ageMinutes: number;
+  reviewer?: boolean;
+  age: string;
+  goal: string;
+  file: string;
+  version?: string;
+};
+
+const resultStates = {
+  "to-review": "To review",
+  accepted: "Accepted",
+  returned: "Returned",
+  declined: "Declined",
+  delivered: "Delivered",
+} satisfies Record<ResultCard["state"], string>;
+
+function PaperLines() {
+  return (
+    <span className={css.paperLines}>
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
+function ResultCover({ kind }: { kind: CoverKind }) {
+  return (
+    <span className={css.resultCover} data-kind={kind} aria-hidden="true">
+      {kind === "page" && (
+        <span className={css.coverPage}>
+          <PaperLines />
+        </span>
+      )}
+      {kind === "letter" && (
+        <span className={css.coverLetter}>
+          <i />
+          <PaperLines />
+        </span>
+      )}
+      {kind === "slide" && (
+        <span className={css.coverSlide}>
+          <i />
+          <i />
+          <i />
+        </span>
+      )}
+      {kind === "grid" && (
+        <span className={css.coverGrid}>
+          {Array.from({ length: 24 }, (_, index) => (
+            <i key={index} />
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ResultByline({
+  name,
+  contributors,
+}: {
+  name: string;
+  contributors: WidgetContentProps["contributors"];
+}) {
+  const record = contributors[name];
+  return (
+    <span className={css.resultIdentity}>
+      <Tile
+        aria-hidden="true"
+        className={css.resultAgentTile}
+        size="sm"
+        letter={Array.from(name)[0] ?? ""}
+        tone={record?.tint && widgetTint[record.tint]}
+      />
+      <span>
+        <bdi>{name}</bdi>{" "}
+        {record?.harness && (
+          <HarnessLogo
+            harness={record.harness}
+            presentation="nested"
+            size="row"
+          />
+        )}
+      </span>
+    </span>
+  );
+}
+
+export function HomeLatestResults({
+  size,
+  phone,
+  preview,
+  scope,
+  resultReview,
+  fullList,
+  onOpen,
+  data,
+  spaces,
+  contributors,
+  order,
+}: WidgetContentProps & {
+  data: { latestResults: readonly ResultCard[]; reviewedResultId?: string };
+}) {
+  const stateFor = (record: ResultCard) =>
+    record.id === data.reviewedResultId && resultReview
+      ? resultReview
+      : record.state;
+  const records = data.latestResults
+    .filter((record) => inScope(scope, record.spaceId))
+    .sort(
+      (a, b) =>
+        (order === "review"
+          ? Number(b.reviewer && stateFor(b) === "to-review") -
+            Number(a.reviewer && stateFor(a) === "to-review")
+          : 0) ||
+        (order === "space"
+          ? (
+              spaces.find(({ id }) => id === a.spaceId)?.name ?? a.spaceId
+            ).localeCompare(
+              spaces.find(({ id }) => id === b.spaceId)?.name ?? b.spaceId,
+            )
+          : 0) ||
+        a.ageMinutes - b.ageMinutes,
+    );
+  if (!records.length)
+    return (
+      <Empty
+        name="Latest results"
+        message="Results will appear here when agents deliver them."
+      />
+    );
+
+  function shelf(page: readonly ResultCard[]) {
+    const columns = fullList || size === "L" ? 4 : 3;
+    return (
+      <ul
+        className={css.results}
+        data-shelf={(phone && !fullList) || undefined}
+        data-expanded={fullList || (!preview && size !== "S") || undefined}
+        style={
+          { "--result-count": Math.min(columns, page.length) } as CSSProperties
+        }
+      >
+        {page.map((record) => {
+          const state = stateFor(record);
+          const space =
+            spaces.find(({ id }) => id === record.spaceId)?.name ??
+            record.spaceId;
+          const body = (
+            <>
+              <ResultCover kind={record.cover} />
+              <strong className={css.resultTitle}>{record.title}</strong>
+              <ResultByline name={record.agent} contributors={contributors} />
+              <span className={css.resultState} data-review={state}>
+                {resultStates[state]}
+              </span>
+              {fullList && (
+                <span className={css.resultDetails}>
+                  <span>
+                    {space} · {record.goal}
+                  </span>
+                  <span>
+                    {record.file}
+                    {record.version && ` · ${record.version}`}
+                  </span>
+                </span>
+              )}
+            </>
+          );
+          return (
+            <li key={record.id}>
+              {preview ? (
+                <div className={css.resultTile}>{body}</div>
+              ) : (
+                <button
+                  type="button"
+                  className={css.resultTile}
+                  onClick={() => {
+                    onOpen(
+                      record.title,
+                      [
+                        space,
+                        record.goal,
+                        `${record.file}${record.version ? ` ${record.version}` : ""}`,
+                        record.agent,
+                        resultStates[state],
+                        `Delivered ${record.age} ago`,
+                      ].join(" · "),
+                      record.href,
+                      `Open ${space} files`,
+                    );
+                  }}
+                >
+                  {body}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  return fullList ? (
+    <Pages records={records}>{shelf}</Pages>
+  ) : (
+    shelf(records.slice(0, preview ? 3 : sizeLimit[size]))
+  );
+}

@@ -1,0 +1,235 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { ArrowLeftRight, BookOpen, Layers, ShieldCheck } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { Logo } from "../../brand/logo";
+import { Seal } from "../../brand/seal";
+import { Icon } from "../../icon";
+import { FocusedPage, FocusedPageFacts } from "../../patterns/focused-page";
+import styles from "../../patterns/focused-page/focused-page-stories.module.css";
+import { Button } from "../../primitives/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "../../primitives/disclosure";
+import { Link, type LinkProps } from "../../primitives/link";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+} from "../../primitives/select";
+import { cx } from "../../styles/cx";
+import { Tile } from "../../primitives/tile";
+import { HarnessLogo } from "../agents/harness-logo";
+
+const titles = {
+  consent: "Claude Code wants to act for Elena Ortiz in Rowanfield",
+  cli: "Sign the CLI in on this computer?",
+  signed: "You're signed in",
+};
+
+type Page = keyof typeof titles;
+
+type PreviewProps = {
+  initialPage: Page;
+  expanded?: boolean;
+};
+
+function DemoLink({ onClick, ...props }: LinkProps) {
+  return (
+    <Link
+      {...props}
+      href="#"
+      onClick={(event) => {
+        event.preventDefault();
+        onClick?.(event);
+      }}
+    />
+  );
+}
+
+function ConsentParties() {
+  return (
+    <div className={styles.parties}>
+      <div className={styles.party}>
+        <span className={styles.harnessTile}>
+          <HarnessLogo
+            harness="claude-code"
+            variant="brand"
+            presentation="nested"
+          />
+        </span>
+        <span>Claude Code</span>
+      </div>
+      <Icon icon={ArrowLeftRight} className={styles.arrow} />
+      <div className={styles.party}>
+        <Tile className={styles.partyTile} letter="R" tone="inverse" />
+        <span>Rowanfield</span>
+      </div>
+    </div>
+  );
+}
+
+function ConsentDetails({ expanded }: { expanded?: boolean }) {
+  return (
+    <>
+      <ul className={styles.permissions} role="list">
+        <li>
+          <Icon icon={ShieldCheck} />
+          <span>Works only in Rowanfield.</span>
+        </li>
+        <li>
+          <Icon icon={Layers} />
+          <span>
+            Can work in the spaces it joins and pass on your answers, in your
+            words.
+          </span>
+        </li>
+        <li>
+          <Icon icon={BookOpen} />
+          <span>
+            <DemoLink className={styles.terms}>
+              Claude Code receives what it reads there, under Claude's terms ›
+            </DemoLink>
+          </span>
+        </li>
+      </ul>
+      <Disclosure defaultOpen={expanded} className={styles.disclosure}>
+        <DisclosureTrigger variant="row" className={styles.trigger}>
+          What exactly
+        </DisclosureTrigger>
+        <DisclosurePanel className={styles.panel}>
+          <FocusedPageFacts
+            className={styles.facts}
+            rows={[
+              ["Returns to", "this computer"],
+              ["Works in", "Rowanfield only"],
+              ["Posts", "only to you"],
+              [
+                "It can",
+                "do work and propose edits, never approve its own work",
+              ],
+            ]}
+          />
+        </DisclosurePanel>
+      </Disclosure>
+      <p className={cx(styles.copy, styles.footnote)}>
+        You can disconnect it any time on My agents.
+      </p>
+    </>
+  );
+}
+
+function FocusedPagePreview({ initialPage, expanded }: PreviewProps) {
+  const [page, setPage] = useState(initialPage);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousPage = useRef(page);
+  useLayoutEffect(() => {
+    if (previousPage.current !== page) {
+      heading.current?.focus();
+      previousPage.current = page;
+    }
+  }, [page]);
+
+  const cases = {
+    consent: {
+      trust: <ConsentParties />,
+      children: <ConsentDetails expanded={expanded} />,
+      secondaryAction: <Button size="lg">Cancel</Button>,
+      primaryAction: (
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={() => {
+            setPage("signed");
+          }}
+        >
+          Connect Claude Code
+        </Button>
+      ),
+    },
+    cli: {
+      children: (
+        <>
+          <div className={styles.code}>
+            <b>KQ7-4M2</b>
+            <span>Check that your terminal shows this code.</span>
+          </div>
+          <FocusedPageFacts
+            className={styles.facts}
+            rows={[
+              ["Device", "Elena's MacBook Pro"],
+              ["Asked", "just now"],
+              ["Signed in as", "elena@rowanfield.example"],
+            ]}
+          />
+          <div className={styles.picker}>
+            <Select defaultValue="rowanfield">
+              <SelectLabel>Works in</SelectLabel>
+              <SelectTrigger size="lg" />
+              <SelectContent size="lg" sheetTitle="Works in">
+                <SelectItem value="rowanfield">Rowanfield</SelectItem>
+                <SelectItem value="personal">Your personal account</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </>
+      ),
+      secondaryAction: <Button size="lg">Cancel</Button>,
+      primaryAction: (
+        <Button
+          variant="primary"
+          size="lg"
+          onClick={() => {
+            setPage("signed");
+          }}
+        >
+          Sign in the CLI
+        </Button>
+      ),
+    },
+    signed: {
+      trust: <Seal pose="approved" size="moment" className={styles.seal} />,
+      description: "Go back to your terminal. You can close this tab.",
+    },
+  };
+
+  return (
+    <div className={styles.composition}>
+      <FocusedPage
+        {...cases[page]}
+        fullScreen
+        brand={<Logo />}
+        title={
+          <h1 ref={heading} tabIndex={-1}>
+            {titles[page]}
+          </h1>
+        }
+        titleSize={
+          page === "consent" || page === "cli" ? "section" : "headline"
+        }
+      />
+    </div>
+  );
+}
+
+const meta = {
+  title: "Product/Compositions/FocusedPage",
+  component: FocusedPagePreview,
+  parameters: { layout: "fullscreen" },
+  args: { initialPage: "consent" },
+  render: (args) => <FocusedPagePreview key={args.initialPage} {...args} />,
+} satisfies Meta<typeof FocusedPagePreview>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Consent: Story = {};
+export const ConsentExpanded: Story = { args: { expanded: true } };
+export const CliSignIn: Story = { args: { initialPage: "cli" } };
+export const SignedIn: Story = { args: { initialPage: "signed" } };
+export const Phone: Story = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

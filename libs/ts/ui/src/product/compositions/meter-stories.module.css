@@ -1,0 +1,32 @@
+.stage {
+  inline-size: min(350px, calc(100vw - 2 * var(--space-md)));
+}
+
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: grid;
+  gap: 6px;
+  padding-block: 10px;
+  font: var(--type-label-md);
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.detail {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+@media (width < 640px) {
+  .stage {
+    inline-size: min(310px, calc(100vw - 2 * var(--space-md)));
+  }
+}

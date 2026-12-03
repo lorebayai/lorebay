@@ -1,0 +1,288 @@
+"use client";
+
+import { HardDrive } from "lucide-react";
+import type { ReactNode } from "react";
+import { BarList, barListTable } from "../../../patterns/bar-list";
+import { Figure } from "../../../patterns/figure";
+import {
+  LineChart,
+  lineChartTable,
+  type LineChartProps,
+} from "../../../patterns/line-chart";
+import {
+  WidgetFrame,
+  type WidgetFrameProps,
+  type WidgetFrameSeeAll,
+  type WidgetFrameState,
+} from "../../../patterns/widget-frame";
+import { Button } from "../../../primitives/button";
+import { cx } from "../../../styles/cx";
+import {
+  StorageBar,
+  storageLimitConsequence,
+  type StoragePart,
+} from "../../files/storage-bar";
+import styles from "./storage.module.css";
+
+const gigabytes = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+const formatGb = (value: number) => `${gigabytes.format(value)} GB`;
+const partsName = "Storage by part";
+
+export type StorageUsage = { usedGb: number; limitGb?: number };
+
+export interface StorageBreakdown {
+  /** The saved space selection these totals represent. An empty list represents the default selection. */
+  spaceIds: readonly string[];
+  label: string;
+  /** Storage attributed to this selection, excluding the Other spaces row. */
+  totalGb: number;
+  parts: readonly StoragePart[];
+}
+
+export interface StorageWeek {
+  id: string;
+  label: string;
+  gb: number;
+}
+
+export interface StorageProjection {
+  recorded: readonly StorageWeek[];
+  /** Future weeks start after the last recorded point. */
+  projected: readonly StorageWeek[];
+  perWeekGb: number;
+  /** Formatted date when storage is projected to reach the limit. */
+  atLimit?: string;
+}
+
+type StorageSettledState = Extract<
+  WidgetFrameState,
+  { kind: "ready" | "stale" }
+>;
+type StoragePendingState = Extract<
+  WidgetFrameState,
+  { kind: "loading" | "failed" }
+>;
+
+export type StorageProps = Omit<
+  WidgetFrameProps,
+  | "children"
+  | "title"
+  | "icon"
+  | "state"
+  | "seeAll"
+  | "footer"
+  | "loadingPlaceholder"
+> & {
+  orgName: string;
+  breakdowns?: readonly StorageBreakdown[];
+  projection?: StorageProjection;
+  /** A fixed Space Overview or Files context takes precedence over saved scope. */
+  spaceId?: string;
+  /** The saved result scope is independent of the frame's scope controls. */
+  scopeIds?: readonly string[];
+  onTrimOlderVersions?: () => void;
+  footer?: ReactNode;
+  seeAll?:
+    | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
+    | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
+} & (
+    | { state?: StorageSettledState; usage: StorageUsage }
+    | { state: StoragePendingState; usage?: StorageUsage }
+  );
+
+function PartsFigure({ parts }: { parts: readonly StoragePart[] }) {
+  const rows = parts.map(({ id, label, gb }) => ({ id, label, value: gb }));
+  return (
+    <Figure
+      className={styles.chart}
+      name={partsName}
+      table={barListTable(rows, {
+        caption: partsName,
+        rowColumn: "Part",
+        valueColumn: "Stored",
+        unit: "gb",
+      })}
+    >
+      <BarList name={partsName} rows={rows} unit="gb" />
+    </Figure>
+  );
+}
+
+function ProjectionFigure({
+  name,
+  usedGb,
+  limitGb,
+  projection,
+}: {
+  name: string;
+  usedGb: number;
+  limitGb?: number;
+  projection: StorageProjection;
+}) {
+  const { recorded, projected, atLimit, perWeekGb } = projection;
+  const hasProjection = projected.length > 0;
+  const toPoint = ({ id, label, gb }: StorageWeek) => ({
+    id,
+    label,
+    value: gb,
+  });
+  const chart: LineChartProps = {
+    name,
+    points: recorded.map(toPoint),
+    projection: projected.map(toPoint),
+    references:
+      limitGb === undefined
+        ? undefined
+        : [
+            {
+              id: "stop",
+              value: limitGb,
+              label: `New files stop at ${formatGb(limitGb)}`,
+            },
+          ],
+    formatValue: formatGb,
+    end: { value: formatGb(usedGb), label: "stored now" },
+  };
+
+  return (
+    <Figure
+      className={styles.chart}
+      name={`${name}, ${String(recorded.length)} weeks back${hasProjection ? ` and ${String(projected.length)} projected` : ""}`}
+      title="Storage"
+      takeaway={
+        hasProjection && limitGb !== undefined && atLimit
+          ? `Past ${formatGb(limitGb)} around ${atLimit}.`
+          : undefined
+      }
+      continuation={
+        hasProjection
+          ? `Projected at ${formatGb(perWeekGb)} a week.`
+          : undefined
+      }
+      legend={
+        <p className={styles.legend}>
+          <span>
+            <i aria-hidden="true" />
+            Stored
+          </span>
+          {hasProjection && (
+            <span className={styles.projected}>
+              <i aria-hidden="true" />
+              Projected
+            </span>
+          )}
+        </p>
+      }
+      table={lineChartTable(chart, {
+        dateColumn: "Week",
+        valueColumn: "Stored",
+      })}
+    >
+      <LineChart {...chart} />
+    </Figure>
+  );
+}
+
+export function Storage({
+  orgName,
+  usage,
+  breakdowns,
+  projection,
+  spaceId,
+  scopeIds,
+  onTrimOlderVersions,
+  footer,
+  seeAll,
+  size = "M",
+  state,
+  className,
+  cardClassName,
+  ...frameProps
+}: StorageProps) {
+  const pending = state?.kind === "loading" || state?.kind === "failed";
+  const frameState =
+    state?.kind === "stale"
+      ? { ...state, label: state.label ?? `Figures updated ${state.age} ago` }
+      : state;
+  const selected = new Set(spaceId === undefined ? scopeIds : [spaceId]);
+  const breakdown = breakdowns?.find(
+    ({ spaceIds }) =>
+      spaceIds.length === selected.size &&
+      spaceIds.every((id) => selected.has(id)),
+  );
+
+  const name = `Storage in ${orgName}`;
+  const { usedGb = 0, limitGb } = usage ?? {};
+  const fullness = limitGb ? usedGb / limitGb : undefined;
+  // Decimal GB readings can round an exact 80% ratio slightly below 0.8.
+  const nearLimit = fullness !== undefined && fullness >= 0.8 - Number.EPSILON;
+  const detail = size !== "phone" && (size !== "S" || nearLimit);
+  const trend = size === "L" && projection && projection.recorded.length > 0;
+  const stale = state?.kind === "stale";
+  const full = limitGb !== undefined && usedGb >= limitGb;
+  const status = full
+    ? "Full."
+    : fullness === undefined
+      ? `${formatGb(usedGb)} stored.`
+      : `${String(Math.round(fullness * 100))}% used.`;
+  const main = usage && !pending && (
+    <div className={styles.main}>
+      <p className={styles.lead}>
+        {status}
+        {detail && breakdown && (
+          <span className={styles.continuation}>
+            {` ${breakdown.label} holds ${formatGb(breakdown.totalGb)}.`}
+          </span>
+        )}
+      </p>
+      <StorageBar
+        {...usage}
+        parts={breakdown?.parts}
+        name={name}
+        consequence={false}
+        stale={stale}
+      />
+      {detail && usedGb > 0 && !!breakdown?.parts.length && (
+        <PartsFigure parts={breakdown.parts} />
+      )}
+      {nearLimit && (
+        <p className={styles.consequence}>{storageLimitConsequence}</p>
+      )}
+      {size !== "phone" && onTrimOlderVersions && (
+        <div className={styles.actions}>
+          <Button size="sm" variant="secondary" onClick={onTrimOlderVersions}>
+            Trim older versions
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <WidgetFrame
+      {...frameProps}
+      title="Storage"
+      icon={HardDrive}
+      size={size}
+      state={frameState}
+      seeAll={seeAll && { ...seeAll, label: "See all in Files" }}
+      className={cx(styles.frame, className)}
+      cardClassName={cx(pending && styles.pending, cardClassName)}
+    >
+      {main && trend ? (
+        <div className={styles.withProjection}>
+          {main}
+          <ProjectionFigure
+            name={name}
+            usedGb={usage.usedGb}
+            limitGb={usage.limitGb}
+            projection={projection}
+          />
+        </div>
+      ) : (
+        main
+      )}
+      {footer}
+    </WidgetFrame>
+  );
+}

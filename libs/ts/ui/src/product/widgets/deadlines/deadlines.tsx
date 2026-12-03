@@ -1,0 +1,336 @@
+import { Hourglass } from "lucide-react";
+import { Figure } from "../../../patterns/figure";
+import {
+  TimelineChart,
+  TimelineChartDraft,
+  calendarDay,
+  relativeDue,
+  timelineChartTable,
+  type TimelineChartHealth,
+  type TimelineChartItem,
+} from "../../../patterns/timeline-chart";
+import {
+  WidgetFrame,
+  type WidgetFrameProps,
+  type WidgetFrameSeeAll,
+} from "../../../patterns/widget-frame";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "../../../primitives/avatar";
+import { Tile, type TileProps } from "../../../primitives/tile";
+import { cx } from "../../../styles/cx";
+import { StatusLabel, type StatusState } from "../../shared/status-label";
+import styles from "./deadlines.module.css";
+
+export type DeadlinePerson = {
+  kind: "person";
+  name: string;
+  initial?: string;
+  imageUrl?: string;
+};
+
+export type DeadlineActor =
+  | DeadlinePerson
+  | {
+      kind: "agent";
+      name: string;
+      letter?: string;
+      tone?: TileProps["tone"];
+    };
+
+type DeadlineRecordBase = { id: string; title: string; spaceId: string };
+type GoalDeadlineDetails = {
+  health: StatusState<"goal">;
+  /** Plain health text for timeline mark labels and the figure table. */
+  healthLabel: string;
+  owner?: DeadlinePerson;
+};
+
+/** Dates are ISO YYYY-MM-DD calendar days. Request times use local HH:mm. */
+export type DeadlineRecord = DeadlineRecordBase &
+  (
+    | ({ kind: "goal"; start?: string; due: string } & GoalDeadlineDetails)
+    | ({
+        kind: "standing-goal";
+        ends: readonly [string, ...string[]];
+      } & GoalDeadlineDetails)
+    | {
+        kind: "request";
+        asker: DeadlineActor;
+        recipient: string;
+        due: string;
+        time: string;
+      }
+  );
+
+export type DeadlinesProps = Omit<
+  WidgetFrameProps,
+  "title" | "icon" | "children" | "footer" | "loadingPlaceholder" | "seeAll"
+> & {
+  /** Open deadlines in the caller's preferred timeline order. The agenda orders by due day. */
+  records: readonly DeadlineRecord[];
+  /** The current ISO calendar day in the space's time zone. */
+  today: string;
+  viewer?: string;
+  /** Saved Space IDs for results, independent of the frame's scope controls. */
+  scopeIds?: readonly string[];
+  seeAll?:
+    | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
+    | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
+};
+
+const name = "Deadlines";
+const emptyState = {
+  kind: "empty",
+  message: "No deadlines in 4 weeks.",
+  illustration: <TimelineChartDraft />,
+} as const;
+const digits = new Intl.NumberFormat("en-US");
+const windowDays = 28;
+const phoneDays = 7;
+const healthMarkers: Partial<Record<StatusState<"goal">, TimelineChartHealth>> =
+  {
+    on: "success",
+    risk: "warning",
+    off: "danger",
+  };
+
+function countLabel(count: number) {
+  return `${digits.format(count)} ${count === 1 ? "deadline" : "deadlines"}`;
+}
+
+function firstName(name: string) {
+  return name.trim().split(/\s+/u)[0] ?? "";
+}
+
+function ownerMark(
+  actor: DeadlineActor,
+  agendaLabel?: string,
+): TimelineChartItem["owner"] {
+  const first = firstName(actor.name);
+  const initial = Array.from(first)[0] ?? "";
+  return actor.kind === "agent"
+    ? {
+        label: actor.name,
+        agendaLabel,
+        shape: "square",
+        mark: (
+          <Tile size="xs" letter={actor.letter ?? initial} tone={actor.tone} />
+        ),
+      }
+    : {
+        label: actor.name,
+        agendaLabel: agendaLabel ?? first,
+        mark: (
+          <Avatar size="xs" aria-hidden="true">
+            {actor.imageUrl && <AvatarImage src={actor.imageUrl} alt="" />}
+            <AvatarFallback>{actor.initial ?? initial}</AvatarFallback>
+          </Avatar>
+        ),
+      };
+}
+
+function chartItem(record: DeadlineRecord, viewer?: string): TimelineChartItem {
+  const item = { id: record.id, label: record.title };
+  if (record.kind === "request") {
+    const recipientName = record.recipient.trim();
+    const recipient =
+      recipientName && recipientName === viewer
+        ? "you"
+        : firstName(recipientName);
+    return {
+      ...item,
+      kind: "point",
+      due: record.due,
+      time: record.time,
+      owner: ownerMark(record.asker, `${record.asker.name} asks ${recipient}`),
+      state: {
+        label: recipient ? `Waiting on ${recipient}` : "Waiting",
+        content: (
+          <StatusLabel
+            object="request"
+            state="waiting"
+            who={record.recipient}
+            viewer={viewer}
+          />
+        ),
+      },
+    };
+  }
+
+  const goal = {
+    ...item,
+    owner: record.owner && ownerMark(record.owner),
+    state: {
+      label: record.healthLabel,
+      content: <StatusLabel object="goal" state={record.health} />,
+      health: healthMarkers[record.health],
+    },
+  };
+  return record.kind === "standing-goal"
+    ? { ...goal, kind: "weekly", ends: record.ends }
+    : { ...goal, kind: "span", start: record.start, due: record.due };
+}
+
+function nextDay(record: DeadlineRecord, today: number) {
+  if (record.kind !== "standing-goal") return calendarDay(record.due);
+  return record.ends.reduce((next, date) => {
+    const day = calendarDay(date);
+    return day >= today && day < next ? day : next;
+  }, Infinity);
+}
+
+type ScheduledRecord = { record: DeadlineRecord; due: number };
+
+function timelineTakeaway(rows: readonly ScheduledRecord[], today: number) {
+  const overdue = rows.find(
+    ({ record, due }) => record.kind === "goal" && due < today,
+  );
+  if (overdue) {
+    return {
+      takeaway: `${overdue.record.title} is ${relativeDue(overdue.due, today)}.`,
+    };
+  }
+
+  const ordered = [...rows].sort((a, b) => a.due - b.due);
+  const nextRequest = rows
+    .filter(({ due }) => due === today)
+    .map(({ record }) => record)
+    .filter((record) => record.kind === "request")
+    .sort((a, b) => a.time.localeCompare(b.time))[0];
+  const next = ordered.find(({ record }) => record.kind !== "request");
+  if (nextRequest) {
+    return {
+      takeaway: `A request is due today, by ${nextRequest.time}.`,
+      continuation: next
+        ? `Then ${next.record.title}, ${relativeDue(next.due, today)}.`
+        : undefined,
+    };
+  }
+
+  const first = ordered[0];
+  return {
+    takeaway: `${countLabel(rows.length)} in 4 weeks.`,
+    continuation: first
+      ? `${first.record.title} is first, ${relativeDue(first.due, today)}.`
+      : undefined,
+  };
+}
+
+export function Deadlines({
+  records,
+  today,
+  viewer,
+  scopeIds,
+  size = "M",
+  state,
+  seeAll,
+  cardClassName,
+  ...frameProps
+}: DeadlinesProps) {
+  const day = calendarDay(today);
+  const scheduled = records
+    .filter(({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId))
+    .map((record) => ({ record, due: nextDay(record, day) }))
+    .filter(
+      ({ record, due }) =>
+        due <= day + windowDays && (due >= day || record.kind === "goal"),
+    );
+  const rows =
+    size === "M"
+      ? scheduled
+          .filter(({ record }) => record.kind !== "standing-goal")
+          .slice(0, 5)
+      : size === "L"
+        ? scheduled.slice(0, 8)
+        : scheduled;
+  const chartItems = rows.map(({ record }) => chartItem(record, viewer));
+  const noRowsState = scheduled.length
+    ? { ...emptyState, message: "Only standing deadlines in 4 weeks." }
+    : emptyState;
+  const frameState =
+    state?.kind === "empty"
+      ? { ...emptyState, ...state }
+      : state?.kind === "loading"
+        ? { shape: "rows" as const, ...state }
+        : (!state || state.kind === "ready") && !rows.length
+          ? noRowsState
+          : state;
+
+  let body;
+  if (rows.length) {
+    if (size === "S") {
+      body = (
+        <>
+          <p className={styles.lead}>
+            {countLabel(rows.length)} <span>in 4 weeks.</span>
+          </p>
+          <TimelineChart
+            name={name}
+            items={chartItems.map((item) => ({ ...item, state: undefined }))}
+            today={today}
+            variant="agenda"
+            agendaLimit={3}
+          />
+        </>
+      );
+    } else if (size === "phone") {
+      const dueSoon = scheduled.filter(
+        ({ due }) => due >= day && due <= day + phoneDays,
+      ).length;
+      body = (
+        <>
+          <TimelineChart
+            name="Next deadline"
+            items={chartItems}
+            today={today}
+            variant="agenda"
+            agendaLimit={1}
+          />
+          <p className={styles.phoneCount}>
+            {digits.format(dueSoon)} due in the next 7 days
+          </p>
+        </>
+      );
+    } else {
+      body = (
+        <Figure
+          className={styles.figure}
+          name="Deadlines, the next 4 weeks"
+          {...timelineTakeaway(rows, day)}
+          table={timelineChartTable(chartItems, { today })}
+        >
+          <TimelineChart
+            name={name}
+            items={chartItems}
+            today={today}
+            markers={size === "M" ? "health" : "owners"}
+          />
+        </Figure>
+      );
+    }
+  }
+
+  return (
+    <WidgetFrame
+      {...frameProps}
+      cardClassName={cx(styles.card, cardClassName)}
+      title={name}
+      icon={Hourglass}
+      size={size}
+      state={frameState}
+      seeAll={
+        size !== "S" && seeAll
+          ? { ...seeAll, label: "See all deadlines" }
+          : undefined
+      }
+      loadingPlaceholder={
+        size !== "S" && frameState?.kind === "loading" ? body : undefined
+      }
+    >
+      {body}
+    </WidgetFrame>
+  );
+}

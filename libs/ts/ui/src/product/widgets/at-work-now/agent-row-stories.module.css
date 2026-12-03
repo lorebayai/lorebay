@@ -1,0 +1,9 @@
+.specimen {
+  max-inline-size: var(--at-work-now-story-medium-width);
+  container-type: inline-size;
+}
+
+.worst {
+  max-inline-size: 320px;
+  font-size: 200%;
+}

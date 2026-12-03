@@ -1,0 +1,185 @@
+.card {
+  container: connected-tools / inline-size;
+  min-inline-size: 0;
+}
+
+.frame[data-size="S"]:is([data-state="loading"], [data-state="failed"])
+  > .card {
+  min-block-size: var(--connected-tools-state-height);
+}
+
+.content,
+.summary {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.content {
+  gap: 14px;
+}
+
+.summary {
+  gap: var(--space-sm);
+}
+
+.lead {
+  color: var(--color-on-surface);
+  font: var(--type-lead);
+  overflow-wrap: anywhere;
+}
+
+.lead > span,
+.off,
+.pending,
+.staleEmpty {
+  color: var(--color-on-surface-muted);
+}
+
+.off,
+.pending {
+  font: var(--type-body-xs);
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: "";
+}
+
+.row {
+  min-inline-size: 0;
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline);
+}
+
+.row:focus-visible {
+  border-radius: var(--radius-md);
+  outline-offset: var(--space-2xs);
+}
+
+.pending,
+.undo,
+.empty,
+.staleEmpty {
+  display: inline-flex;
+  align-items: center;
+}
+
+.pending {
+  min-block-size: var(--space-control-sm);
+  gap: var(--space-xs);
+}
+
+.undo {
+  gap: 6px;
+}
+
+.undoToast::after {
+  position: absolute;
+  inset: auto 0 0;
+  block-size: var(--space-3xs);
+  background: color-mix(
+    in oklab,
+    var(--color-inverse-on-surface-muted) 55%,
+    transparent
+  );
+  transform-origin: left;
+  animation: countdown var(--connected-tools-undo-size) var(--easing-linear)
+    both;
+  pointer-events: none;
+  content: "";
+}
+
+.undoToast:dir(rtl)::after {
+  transform-origin: right;
+}
+
+@keyframes countdown {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .undoToast::after {
+    animation: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .undoToast::after {
+  animation: none;
+}
+
+.undo > svg {
+  inline-size: var(--widget-frame-icon-size);
+  block-size: var(--widget-frame-icon-size);
+  flex: none;
+}
+
+.empty {
+  display: flex;
+  gap: var(--space-2xs);
+}
+
+.empty > span {
+  inline-size: var(--space-target-min);
+  block-size: var(--space-target-min);
+  flex: none;
+  border: var(--connected-tools-draft-size) dashed var(--color-outline-strong);
+  border-radius: var(--radius-md);
+}
+
+.staleEmpty {
+  flex-wrap: wrap;
+  gap: 14px;
+  font: var(--type-body-sm);
+}
+
+.error {
+  margin-block: 0 var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.chip[data-variant] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.frame[data-state="stale"] .counts [data-tone="info"] {
+  --stacked-bar-fill: var(--color-on-surface-subtle);
+}
+
+.frame[data-state="stale"] .approver {
+  --avatar-background-color: color-mix(
+    in oklab,
+    var(--color-on-surface-subtle) 22%,
+    var(--color-surface-raised)
+  );
+  --avatar-text-color: var(--color-on-surface-muted);
+}
+
+.frame[data-size="phone"] .counts {
+  max-inline-size: calc(100% - var(--space-sm));
+}
+
+@container connected-tools (width >= 300px) {
+  .frame[data-size="S"] .signIn > [data-variant="sign-in"] {
+    flex-wrap: nowrap;
+  }
+
+  .frame[data-size="S"] .signIn > [data-variant="sign-in"] > :has(> .chip) {
+    max-inline-size: 50%;
+    flex: none;
+    margin-inline-start: 0;
+  }
+}
+
+@media (width < 640px) {
+  .frame[data-size="S"]:is([data-state="loading"], [data-state="failed"])
+    > .card {
+    min-block-size: var(--connected-tools-state-narrow-height);
+  }
+}

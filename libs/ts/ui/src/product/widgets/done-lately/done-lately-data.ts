@@ -1,0 +1,90 @@
+import { calendarDay } from "../../../patterns/timeline-chart";
+import type { WidgetFrameState } from "../../../patterns/widget-frame";
+
+const dayMs = 86_400_000;
+const shortDate = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+function isoDay(day: number) {
+  return new Date(day * dayMs).toISOString().slice(0, 10);
+}
+
+export function formatDoneLatelyDay(day: number) {
+  return shortDate.format(day * dayMs);
+}
+
+export type DoneLatelyWeek = {
+  spaceId: string;
+  /** ISO calendar date of the Monday that starts this bucket. */
+  weekOf: string;
+  goalsAchieved: number;
+  resultsAccepted: number;
+};
+
+export type DoneLatelyVisibilityInput = {
+  /** The current ISO calendar date in the reader's time zone. */
+  today: string;
+  /** Full totals from visible spaces. The latest bucket is counted through today. */
+  weeks: readonly DoneLatelyWeek[];
+  /** Saved Space IDs, independent of any labels and controls in the frame. */
+  scopeIds?: readonly string[];
+  state?: WidgetFrameState;
+};
+
+export function doneLatelyWeek(today: string) {
+  const end = calendarDay(today);
+  const weekday = new Date(today).getUTCDay();
+  return { start: end - ((weekday + 6) % 7), end };
+}
+
+export function doneLatelyScope(scopeIds?: readonly string[]) {
+  const ids = new Set(scopeIds);
+  return (spaceId: string) => ids.size === 0 || ids.has(spaceId);
+}
+
+function totals(
+  weeks: readonly DoneLatelyWeek[],
+  monday: string,
+  inScope: (spaceId: string) => boolean,
+) {
+  let goalsAchieved = 0;
+  let resultsAccepted = 0;
+  for (const week of weeks) {
+    if (week.weekOf !== monday || !inScope(week.spaceId)) continue;
+    goalsAchieved += week.goalsAchieved;
+    resultsAccepted += week.resultsAccepted;
+  }
+  return { goalsAchieved, resultsAccepted };
+}
+
+export function doneLatelyTotals(input: DoneLatelyVisibilityInput) {
+  const { start } = doneLatelyWeek(input.today);
+  return totals(input.weeks, isoDay(start), doneLatelyScope(input.scopeIds));
+}
+
+export function isDoneLatelyHidden(input: DoneLatelyVisibilityInput) {
+  const state = input.state?.kind ?? "ready";
+  return (
+    state === "empty" ||
+    (state === "ready" && doneLatelyTotals(input).goalsAchieved === 0)
+  );
+}
+
+export function doneLatelySeries(input: DoneLatelyVisibilityInput) {
+  const { start } = doneLatelyWeek(input.today);
+  const inScope = doneLatelyScope(input.scopeIds);
+  return Array.from({ length: 8 }, (_, index) => {
+    const day = start - (7 - index) * 7;
+    const id = isoDay(day);
+    const tick = formatDoneLatelyDay(day);
+    return {
+      id,
+      tick,
+      label: `Week of ${tick}`,
+      value: totals(input.weeks, id, inScope).resultsAccepted,
+    };
+  });
+}

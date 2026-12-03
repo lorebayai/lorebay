@@ -1,0 +1,59 @@
+.frame {
+  container: returned-and-failed / inline-size;
+}
+
+.figure .columns {
+  row-gap: var(--space-sm);
+}
+
+/* The tray's two 6px insets leave 708px of content in a 720px frame. */
+@container returned-and-failed (width >= 708px) {
+  .figure .columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--returned-and-failed-columns-gap-size);
+    align-items: start;
+  }
+}
+
+.reason[data-variant="boxed"] {
+  --tag-width: 100%;
+
+  margin: var(--space-3xs) var(--space-3xs) var(--space-3xs) 0;
+  vertical-align: var(--space-border);
+}
+
+.reason :where(span) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:global([data-state="stale"]) :is(.figure, .stat) {
+  --figure-mark-color: var(--color-on-surface-subtle);
+  --figure-mark-soft: color-mix(
+    in oklab,
+    var(--figure-mark-color) 38%,
+    var(--color-surface-raised)
+  );
+
+  color: var(--color-on-surface-muted);
+}
+
+.story[data-size="S"] {
+  max-inline-size: var(--widget-frame-story-width);
+}
+
+.story[data-size="M"] {
+  max-inline-size: var(--returned-and-failed-story-medium-width);
+}
+
+.story[data-size="L"] {
+  max-inline-size: var(--widget-frame-story-wide-width);
+}
+
+.story[data-size="phone"] {
+  max-inline-size: var(--returned-and-failed-story-phone-width);
+}
+
+.story[data-worst] {
+  max-inline-size: var(--returned-and-failed-story-worst-width);
+}

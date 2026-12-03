@@ -1,0 +1,251 @@
+import { ChevronRight } from "lucide-react";
+import type { CSSProperties, ReactNode } from "react";
+import type { BarSeriesPoint } from "../../../patterns/bar-series";
+import { IconButton } from "../../../primitives/icon-button";
+import { Tile, type TileProps } from "../../../primitives/tile";
+import { HarnessLogo } from "../../agents/harness-logo";
+import home from "../widget-content/records.module.css";
+import styles from "./agent-row.module.css";
+
+export interface AgentIdentity {
+  name: string;
+  harness?: string;
+  tone?: Exclude<TileProps["tone"], "inverse">;
+}
+
+export interface AgentActivity {
+  points: readonly BarSeriesPoint[];
+  max: number;
+}
+
+export type AgentStatusTone = "waiting" | "working" | "failed" | "neutral";
+
+export function AgentFace({
+  agent,
+  size = "roster",
+}: {
+  agent: AgentIdentity;
+  size?: "roster" | "home" | "compact";
+}) {
+  return (
+    <span className={styles.face} data-size={size} aria-hidden="true">
+      <Tile
+        className={styles.tile}
+        size={size === "roster" ? "md" : size === "home" ? "lg" : "sm"}
+        tone={agent.tone}
+        letter={Array.from(agent.name)[0] ?? "?"}
+      />
+      {agent.harness && size !== "compact" && (
+        <span className={styles.harness}>
+          <HarnessLogo harness={agent.harness} presentation="nested" />
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function AgentStatus({
+  label,
+  tone = "neutral",
+  variant = "roster",
+}: {
+  label: string;
+  tone?: AgentStatusTone;
+  variant?: "roster" | "home";
+}) {
+  return (
+    <span className={styles.status} data-tone={tone} data-variant={variant}>
+      <i aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
+
+function Writes({ points, max }: AgentActivity) {
+  return (
+    <span
+      className={styles.todayFigure}
+      role="img"
+      aria-label={`Today's writes by hour: ${points.map(({ value, label }) => `${label}, ${String(value)}`).join("; ")}`}
+      style={{ "--write-buckets": points.length } as CSSProperties}
+    >
+      {points.map(({ value, id }) => (
+        <i
+          key={id}
+          aria-hidden="true"
+          data-zero={value === 0 || undefined}
+          style={{ "--write-share": value / Math.max(max, 1) } as CSSProperties}
+        />
+      ))}
+    </span>
+  );
+}
+
+type AgentRowProps = {
+  agent: AgentIdentity;
+  status?: { label: string; tone?: AgentStatusTone };
+  onOpen?: () => void;
+} & (
+  | { variant: "home"; work?: ReactNode }
+  | { variant: "work-summary"; work?: ReactNode }
+  | {
+      variant: "roster";
+      line?: string;
+      sponsor?: string;
+      vendor?: string;
+      activity?: AgentActivity;
+      phone?: boolean;
+      wrapLine?: boolean;
+      selected?: boolean;
+      requestOpen?: boolean;
+      openerId?: string;
+      onDetails?: (trigger: HTMLElement) => void;
+      action?: ReactNode;
+    }
+);
+
+export function AgentRow(props: AgentRowProps) {
+  const { agent, status, onOpen, variant } = props;
+  const name = <strong dir="auto">{agent.name}</strong>;
+  const faceSize = variant === "work-summary" ? "home" : variant;
+  const statusLabel = status && <AgentStatus {...status} variant={faceSize} />;
+  const face = (
+    <AgentFace
+      agent={agent}
+      size={variant === "work-summary" ? "roster" : faceSize}
+    />
+  );
+
+  if (variant === "work-summary") {
+    const body = (
+      <span className={home.workContent}>
+        <span className={home.workIdentity}>
+          <span className={styles.workFace}>{face}</span>
+          {name}
+        </span>
+        <span className={home.workCaption}>{props.work}</span>
+        <span className={home.workStatus}>{statusLabel}</span>
+      </span>
+    );
+    return onOpen ? (
+      <button
+        type="button"
+        className={home.agentRow}
+        data-variant={variant}
+        onClick={onOpen}
+      >
+        {body}
+      </button>
+    ) : (
+      <div className={home.agentRow} data-variant={variant}>
+        {body}
+      </div>
+    );
+  }
+
+  if (variant === "home") {
+    const body = (
+      <>
+        <span className={home.agentHeading}>
+          {face}
+          <span>
+            {name}
+            {statusLabel}
+          </span>
+        </span>
+        {props.work}
+      </>
+    );
+    return onOpen ? (
+      <button type="button" className={home.agentRow} onClick={onOpen}>
+        {body}
+      </button>
+    ) : (
+      <div className={home.agentRow}>{body}</div>
+    );
+  }
+
+  const {
+    line,
+    sponsor,
+    vendor,
+    activity,
+    phone,
+    selected,
+    requestOpen,
+    openerId,
+    onDetails,
+    action,
+  } = props;
+  const body = (
+    <>
+      <span className={styles.rosterFace}>{face}</span>
+      <span className={styles.agentTitle}>
+        {name}
+        {sponsor && <span className={styles.attribution}>for {sponsor}</span>}
+      </span>
+      {statusLabel && <span className={styles.rosterMark}>{statusLabel}</span>}
+      {line && (
+        <span className={styles.rosterLine} title={line}>
+          {line}
+        </span>
+      )}
+      {activity && <Writes {...activity} />}
+      {onOpen && !onDetails && (
+        <ChevronRight
+          className={styles.rosterChevron}
+          size={16}
+          aria-hidden="true"
+        />
+      )}
+    </>
+  );
+  const attributes = {
+    className: styles.agentRow,
+    "data-phone": phone || undefined,
+    "data-selected": (!onDetails && selected) || undefined,
+    "data-split": Boolean(onDetails) || undefined,
+    "data-figure": Boolean(activity?.points.length) || undefined,
+    "data-plain": status == null || undefined,
+    "data-wrap-line": props.wrapLine || undefined,
+    "data-history": action != null || undefined,
+  };
+
+  if (!onOpen) {
+    return (
+      <div {...attributes}>
+        {body}
+        {action && <span className={styles.historyAction}>{action}</span>}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={onDetails ? styles.splitRow : undefined}
+      data-selected={(onDetails && selected) || undefined}
+    >
+      <button
+        type="button"
+        id={openerId}
+        {...attributes}
+        aria-description={vendor}
+        aria-expanded={requestOpen ?? selected ?? false}
+        onClick={onOpen}
+      >
+        {body}
+      </button>
+      {onDetails && (
+        <IconButton
+          className={styles.details}
+          icon={ChevronRight}
+          label={`Open ${agent.name}’s details`}
+          aria-expanded={Boolean(selected && !requestOpen)}
+          onClick={(event) => {
+            onDetails(event.currentTarget);
+          }}
+        />
+      )}
+    </div>
+  );
+}

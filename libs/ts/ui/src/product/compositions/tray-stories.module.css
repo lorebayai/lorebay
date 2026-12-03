@@ -1,0 +1,34 @@
+.waiting,
+.agents {
+  width: min(100%, 350px, calc(100vw - 90px));
+}
+
+.lead {
+  font: var(--type-lead);
+}
+
+.lead span {
+  color: var(--color-on-surface-muted);
+}
+
+.requests,
+.roster {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 90px), 1fr));
+  gap: var(--space-xs);
+}
+
+.roster {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phoneHeading {
+  font: var(--type-body-md);
+}

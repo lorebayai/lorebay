@@ -1,0 +1,561 @@
+"use client";
+
+import { Radio } from "lucide-react";
+import { useCallback, useState, useSyncExternalStore } from "react";
+import { StackedBar, type StackedBarPart } from "../../../patterns/stacked-bar";
+import {
+  WidgetFrame,
+  type WidgetFrameProps,
+} from "../../../patterns/widget-frame";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "../../../primitives/avatar";
+import { Button } from "../../../primitives/button";
+import { Tag } from "../../../primitives/tag";
+import { Tile } from "../../../primitives/tile";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import {
+  CheckPip,
+  checkPipWords,
+  type CheckPipItem,
+} from "../../goals/check-pips";
+import { AgentMark, type AgentMarkProps } from "../../shared/agent-mark";
+import { StatusLabel } from "../../shared/status-label";
+import styles from "./live-now.module.css";
+
+type Person = { id: string; name: string };
+
+export type LiveNowViewer = Person;
+
+export type LiveNowAgent = Pick<
+  AgentMarkProps,
+  "name" | "letter" | "harness" | "tone"
+> & { sponsor?: Person };
+
+export type LiveNowPresence = Person & { initial?: string; imageUrl?: string };
+
+export type LiveNowRequest = {
+  id: string;
+  question: string;
+  recipient: Person;
+  /** Set to false when the reader can see the request but has no in-place action. */
+  canOpen?: boolean;
+};
+
+export type LiveNowTask = {
+  key: string;
+  title: string;
+  /** Timestamp of the displayed update, in Unix milliseconds. */
+  reportedAt: number;
+} & (
+  | { headline: string; waitingOn?: never }
+  | { waitingOn: Person; headline?: never }
+);
+
+export type LiveNowTally = {
+  chapters: readonly { number: number; label: string }[];
+  checks: readonly CheckPipItem[];
+  counts: { done: number; failed: number; working: number };
+};
+
+export type LiveNowItem = {
+  key: string;
+  title: string;
+  spaceId: string;
+  agent: LiveNowAgent;
+  /** Start time and latest activity in Unix milliseconds. */
+  startedAt: number;
+  reportedAt: number;
+  viewers?: readonly LiveNowPresence[];
+  request?: LiveNowRequest;
+  /** Distinct pending requests for the reader across this run and its folded tasks. */
+  readerRequestCount?: number;
+  tally?: LiveNowTally;
+} & (
+  | { kind: "goal"; headline: string; tasks: readonly LiveNowTask[] }
+  | { kind: "task"; headline: string }
+  | { kind: "quiet"; headline?: never }
+);
+
+export type LiveNowOrder = "asks-first" | "started-earliest";
+
+export type LiveNowProps = Omit<
+  WidgetFrameProps,
+  "title" | "icon" | "children" | "footer" | "seeAll" | "loadingPlaceholder"
+> & {
+  items: readonly LiveNowItem[];
+  viewer: LiveNowViewer;
+  /** Space IDs for results. Frame scope controls can be supplied independently. */
+  scopeIds?: readonly string[];
+  defaultOrder?: LiveNowOrder;
+  order?: LiveNowOrder;
+  onOrderChange?: (order: LiveNowOrder) => void;
+  onOpen?: (item: LiveNowItem, request: LiveNowRequest) => void;
+  seeAll?:
+    { href: string; onClick?: never } | { onClick: () => void; href?: never };
+  /** Reference time in Unix milliseconds for server-rendered age labels. */
+  initialNow?: number;
+};
+
+const minute = 60_000;
+const orders = [
+  { value: "asks-first", label: "Asks you first" },
+  { value: "started-earliest", label: "Started earliest" },
+] as const;
+const limits = { S: 3, M: 5, L: 8, phone: 1 };
+const words = [
+  "No",
+  "One",
+  "Two",
+  "Three",
+  "Four",
+  "Five",
+  "Six",
+  "Seven",
+  "Eight",
+];
+
+function ageLabel(timestamp: number, now: number | null) {
+  if (now === null) return undefined;
+  const minutes = Math.floor((now - timestamp) / minute);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${String(minutes)} min`;
+  if (minutes < 1440) return `${String(Math.floor(minutes / 60))} h`;
+  return `${String(Math.floor(minutes / 1440))} d`;
+}
+
+function Age({ timestamp, now }: { timestamp: number; now: number | null }) {
+  return (
+    <time dateTime={new Date(timestamp).toISOString()}>
+      {ageLabel(timestamp, now) ?? "—"}
+    </time>
+  );
+}
+
+function RequestStatus({ viewer }: { viewer: LiveNowViewer }) {
+  return (
+    <StatusLabel
+      object="request"
+      state="waiting"
+      who={viewer.name}
+      viewer={viewer.name}
+    />
+  );
+}
+
+function Here({ viewers }: { viewers: readonly LiveNowPresence[] }) {
+  return (
+    <span className={styles.here}>
+      <VisuallyHidden>
+        Looking now: {viewers.map(({ name }) => name).join(", ")}
+      </VisuallyHidden>
+      <span className={styles.faces} aria-hidden="true">
+        {viewers.slice(0, 3).map(({ id, name, initial, imageUrl }) => (
+          <Avatar key={id} size="xs">
+            {imageUrl && <AvatarImage src={imageUrl} alt="" />}
+            <AvatarFallback>
+              {initial ?? Array.from(name.trim())[0]}
+            </AvatarFallback>
+          </Avatar>
+        ))}
+        {viewers.length > 3 && <span>+{viewers.length - 3}</span>}
+        <span>here</span>
+      </span>
+    </span>
+  );
+}
+
+function RunTally({
+  tally,
+  title,
+  showBar,
+}: {
+  tally: LiveNowTally;
+  title: string;
+  showBar: boolean;
+}) {
+  const { chapters, checks, counts } = tally;
+  const parts: readonly StackedBarPart[] = [
+    { id: "done", label: "Done", tone: "success", count: counts.done },
+    { id: "failed", label: "Failed", tone: "danger", count: counts.failed },
+    { id: "working", label: "Working", tone: "info", count: counts.working },
+  ];
+  return (
+    <>
+      {chapters.length > 0 && (
+        <ul className={styles.chapters} role="list" aria-label="Chapters">
+          {chapters.map(({ number, label }) => (
+            <li key={number}>
+              <Tag>{String(number)}</Tag> <span>{label}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {showBar && (
+        <StackedBar
+          className={styles.span}
+          name={`${title}, its tasks by state`}
+          parts={parts}
+          variant="state"
+          legend={false}
+        />
+      )}
+      {checks.length > 0 && (
+        <p className={styles.checks}>
+          {checks.map((check) => (
+            <CheckPip
+              key={check.key}
+              state={check.state}
+              size="md"
+              aria-label={`${check.key} ${check.text}. ${checkPipWords(check)}`}
+            />
+          ))}
+          <span>
+            Checks {checks.filter(({ state }) => state === "passed").length} of{" "}
+            {checks.length}
+          </span>
+        </p>
+      )}
+    </>
+  );
+}
+
+function Dot() {
+  return (
+    <span className={styles.dot} aria-hidden="true">
+      {" "}
+      ·{" "}
+    </span>
+  );
+}
+
+function Update({ item, now }: { item: LiveNowItem; now: number | null }) {
+  return item.kind === "quiet" ? (
+    <StatusLabel
+      object="task"
+      state="quiet"
+      since={ageLabel(item.reportedAt, now)}
+    />
+  ) : (
+    <span className={styles.quote}>“{item.headline}”</span>
+  );
+}
+
+function FoldedTasks({
+  tasks,
+  now,
+  viewer,
+}: {
+  tasks: readonly LiveNowTask[];
+  now: number | null;
+  viewer: LiveNowViewer;
+}) {
+  return (
+    <ul className={styles.tasks} role="list" aria-label="Live tasks">
+      {tasks.map(({ key, title, reportedAt, waitingOn, headline }) => (
+        <li key={key}>
+          <Tag>{key}</Tag> {title}
+          <Dot />
+          {waitingOn ? (
+            <StatusLabel
+              object="task"
+              state="waiting"
+              who={waitingOn.name}
+              viewer={waitingOn.id === viewer.id ? viewer.name : undefined}
+            />
+          ) : (
+            <>“{headline}”</>
+          )}
+          <Dot />
+          <Age timestamp={reportedAt} now={now} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+type RunProps = {
+  item: LiveNowItem;
+  request?: LiveNowRequest;
+  viewer: LiveNowViewer;
+  now: number | null;
+};
+
+function CompactRun({
+  item,
+  request,
+  viewer,
+  now,
+  onOpen,
+}: RunProps & { onOpen: LiveNowProps["onOpen"] }) {
+  const { agent } = item;
+  return (
+    <li className={styles.compact}>
+      <Tile
+        aria-hidden="true"
+        letter={agent.letter ?? Array.from(agent.name.trim())[0] ?? ""}
+        tone={agent.tone}
+        size="sm"
+      />
+      <div className={styles.compactText}>
+        <p className={styles.compactTitle}>
+          <strong>{item.title}</strong>
+          <VisuallyHidden>, {agent.name}</VisuallyHidden>
+          {request && (
+            <>
+              <Dot />
+              <RequestStatus viewer={viewer} />
+            </>
+          )}
+        </p>
+        <p className={styles.compactUpdate}>
+          <Update item={item} now={now} />
+        </p>
+      </div>
+      <span className={styles.age}>
+        <Age timestamp={item.reportedAt} now={now} />
+      </span>
+      {request && request.canOpen !== false && onOpen && (
+        <button
+          type="button"
+          className={styles.compactOpen}
+          aria-label={`Open ${item.title} request: ${request.question}`}
+          onClick={() => {
+            onOpen(item, request);
+          }}
+        />
+      )}
+    </li>
+  );
+}
+
+function DetailedRun({
+  item,
+  request,
+  viewer,
+  now,
+  wide,
+  onOpen,
+}: RunProps & { wide: boolean; onOpen: LiveNowProps["onOpen"] }) {
+  const { agent, viewers } = item;
+  return (
+    <li className={styles.run}>
+      <div className={styles.byline}>
+        <strong className={styles.title}>{item.title}</strong>
+        <Tag>{item.key}</Tag>
+        <AgentMark
+          name={agent.name}
+          letter={agent.letter}
+          tone={agent.tone}
+          harness={agent.harness}
+          sponsor={agent.sponsor?.id === viewer.id ? viewer.name : undefined}
+          viewer={viewer.name}
+        />
+        {viewers && viewers.length > 0 && <Here viewers={viewers} />}
+      </div>
+      {item.tally && (
+        <RunTally
+          tally={item.tally}
+          title={item.title}
+          showBar={wide && item.kind === "goal"}
+        />
+      )}
+      {request && (
+        <div className={styles.request}>
+          <RequestStatus viewer={viewer} />
+          <span>“{request.question}”</span>
+          {request.canOpen !== false && onOpen && (
+            <Button
+              size="sm"
+              className={styles.open}
+              aria-label={`Open ${item.title}`}
+              onClick={() => {
+                onOpen(item, request);
+              }}
+            >
+              Open
+            </Button>
+          )}
+        </div>
+      )}
+      {item.kind === "quiet" ? (
+        <div className={styles.quiet}>
+          <Update item={item} now={now} />
+        </div>
+      ) : (
+        <p className={styles.report}>
+          <span className={styles.reportLine}>
+            <Update item={item} now={now} />
+            <span className={styles.reportAge}>
+              <Dot />
+              <Age timestamp={item.reportedAt} now={now} />
+            </span>
+          </span>
+        </p>
+      )}
+      {item.kind === "goal" && item.tasks.length > 0 && (
+        <FoldedTasks tasks={item.tasks} now={now} viewer={viewer} />
+      )}
+    </li>
+  );
+}
+
+const emptyState = {
+  kind: "empty",
+  content: (
+    <div className={styles.empty}>
+      <span aria-hidden="true" />
+      <p>Nothing running now</p>
+    </div>
+  ),
+} as const;
+
+function useMinuteClock(active: boolean, initialNow?: number) {
+  const [origin] = useState(Date.now);
+  const snapshot = useCallback(() => {
+    return origin + Math.floor((Date.now() - origin) / minute) * minute;
+  }, [origin]);
+  const fallback = useCallback(() => initialNow ?? null, [initialNow]);
+  const subscribe = useCallback(
+    (update: () => void) => {
+      if (!active) return () => {};
+      let timer: number;
+      const schedule = () => {
+        timer = window.setTimeout(
+          () => {
+            schedule();
+            update();
+          },
+          Math.max(1, snapshot() + minute - Date.now()),
+        );
+      };
+      schedule();
+      return () => {
+        window.clearTimeout(timer);
+      };
+    },
+    [active, snapshot],
+  );
+  return useSyncExternalStore(subscribe, snapshot, fallback);
+}
+
+export function LiveNow({
+  items,
+  scopeIds,
+  viewer,
+  size = "M",
+  state,
+  defaultOrder = "asks-first",
+  order,
+  onOrderChange,
+  onOpen,
+  initialNow,
+  seeAll,
+  menu,
+  ...frameProps
+}: LiveNowProps) {
+  const [localOrder, setLocalOrder] = useState(defaultOrder);
+  const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
+  const activeOrder = order ?? frameOrder?.value ?? localOrder;
+  const rows = items
+    .filter(({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId))
+    .map((item) => {
+      const request =
+        item.request?.recipient.id === viewer.id ? item.request : undefined;
+      return {
+        item,
+        request,
+        askCount: item.readerRequestCount ?? Number(Boolean(request)),
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.askCount > 0) - Number(a.askCount > 0) ||
+        (activeOrder === "started-earliest"
+          ? a.item.startedAt - b.item.startedAt
+          : b.item.reportedAt - a.item.reportedAt),
+    );
+  const now = useMinuteClock(
+    rows.length > 0 &&
+      (state == null || state.kind === "ready" || state.kind === "stale"),
+    initialNow,
+  );
+  const askCount = rows.reduce((total, row) => total + row.askCount, 0);
+  const compact = size === "S" || size === "phone";
+  const displayState =
+    !rows.length && (state == null || state.kind === "ready")
+      ? emptyState
+      : state;
+  const body = (
+    <>
+      <p className={styles.lead}>
+        {rows.length} running.{" "}
+        <span>
+          {askCount
+            ? `${words[askCount] ?? String(askCount)} ${askCount === 1 ? "asks" : "ask"} you.`
+            : "Nothing asks you."}
+        </span>
+      </p>
+      <ul className={styles.rows} role="list" aria-label="Running work">
+        {rows
+          .slice(0, limits[size])
+          .map(({ item, request }) =>
+            compact ? (
+              <CompactRun
+                key={`${item.spaceId}/${item.kind}/${item.key}`}
+                item={item}
+                request={request}
+                now={now}
+                viewer={viewer}
+                onOpen={onOpen}
+              />
+            ) : (
+              <DetailedRun
+                key={`${item.spaceId}/${item.kind}/${item.key}`}
+                item={item}
+                request={request}
+                now={now}
+                viewer={viewer}
+                wide={size === "L"}
+                onOpen={onOpen}
+              />
+            ),
+          )}
+      </ul>
+    </>
+  );
+
+  return (
+    <WidgetFrame
+      {...frameProps}
+      title="Live now"
+      icon={Radio}
+      size={size}
+      state={
+        displayState?.kind === "loading"
+          ? { shape: "rows", ...displayState }
+          : displayState
+      }
+      menu={{
+        ...menu,
+        order: {
+          value: activeOrder,
+          options: orders,
+          onChange: (value) => {
+            const next = orders.find((item) => item.value === value)?.value;
+            if (!next) return;
+            setLocalOrder(next);
+            onOrderChange?.(next);
+            menu?.order?.onChange(next);
+          },
+        },
+      }}
+      seeAll={seeAll && { ...seeAll, label: "See all working tasks" }}
+      loadingPlaceholder={rows.length > 0 ? body : undefined}
+    >
+      {body}
+    </WidgetFrame>
+  );
+}

@@ -1,0 +1,78 @@
+.desktop {
+  inline-size: max(calc(100% - 118px), min(100%, 720px));
+  margin-inline: auto;
+}
+
+.phoneFrame {
+  inline-size: max(20rem, calc(100% - 62px));
+  max-inline-size: min(100%, 390px);
+  margin-inline: auto;
+  border-radius: var(--app-shell-phone-rounded);
+  overflow: clip;
+}
+
+.phoneFrame :has(> nav[aria-label="Areas"]) {
+  block-size: min(720px, 100dvh);
+}
+
+.phoneFrame div:has(> main) {
+  position: relative;
+  min-block-size: 0;
+  overflow: clip;
+}
+
+.phoneFrame main {
+  flex: 1;
+  min-block-size: 0;
+  padding: 0;
+}
+
+.localLayout {
+  block-size: 100%;
+}
+
+.localLayout [data-slot="settings-phone-viewport"] {
+  position: static;
+  overflow: visible;
+}
+
+.localLayout [data-slot="settings-phone-detail"] {
+  z-index: 2;
+}
+
+.phoneHandoff {
+  display: flex;
+  min-inline-size: 0;
+}
+
+.phoneFrame:has([data-slot="settings-phone-detail"])
+  nav[aria-label="Sections"] {
+  interactivity: inert;
+}
+
+.appearanceControl {
+  vertical-align: middle;
+}
+
+@container settings-row (width > 560px) {
+  .appearanceControl {
+    margin-block: -6px;
+  }
+}
+
+.signOut.signOut {
+  min-block-size: var(--space-target-touch);
+}
+
+.openLink {
+  display: inline-flex;
+  align-items: center;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.openLink > svg {
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}

@@ -1,0 +1,50 @@
+.frame {
+  --app-shell-phone-height: var(--copy-button-phone-preview-height);
+
+  width: min(100%, 390px);
+  margin-inline: auto;
+}
+
+.frame[data-context="menu"] {
+  --app-shell-phone-height: 720px;
+}
+
+.frame[data-context="select"] {
+  --app-shell-phone-height: var(--space-breakpoint-sm);
+}
+
+.frame :has(> nav[aria-label="Sections"]) {
+  block-size: var(--app-shell-phone-height);
+}
+
+.frame main {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block-start: var(--space-sm);
+}
+
+.frame[data-context="tabs"] main {
+  padding-inline: calc(var(--space-md) + env(safe-area-inset-left))
+    calc(var(--space-md) + env(safe-area-inset-right));
+}
+
+.copyFrame {
+  max-inline-size: calc(100% - 2 * var(--space-xl));
+}
+
+@media (width <= 640px) {
+  .copyFrame {
+    max-inline-size: 100%;
+  }
+}
+
+.copyBody {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.shareBack {
+  color: var(--color-primary);
+}

@@ -1,0 +1,37 @@
+.stage,
+.largeText,
+.marks,
+.largeMarks {
+  display: grid;
+  align-content: start;
+  max-inline-size: var(--space-reading-max);
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+}
+
+:global(html):has(.largeText, .largeMarks) {
+  font-size: 200%;
+}
+
+.marks,
+.largeMarks {
+  list-style: none;
+  margin: 0;
+}
+
+.marks li,
+.largeMarks li {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.words {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: grid;
+  gap: var(--space-xs);
+}

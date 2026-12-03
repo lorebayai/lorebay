@@ -1,0 +1,135 @@
+.lead {
+  font: var(--type-lead);
+  text-wrap: balance;
+}
+
+.lead span,
+.pastTitle,
+.pastEmpty {
+  color: var(--color-on-surface-muted);
+}
+
+.week {
+  --week-accent: var(--color-primary);
+
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: var(--space-2xs);
+}
+
+.day {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+  gap: 3px;
+  padding-block: var(--space-xs) 7px;
+  border-radius: var(--this-week-day-rounded);
+  font: var(--this-week-day-typography);
+}
+
+.day[data-today] {
+  box-shadow: inset 0 0 0 var(--this-week-today-width) var(--week-accent);
+}
+
+.weekday {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.day b {
+  font-weight: inherit;
+}
+
+.dots {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  max-inline-size: calc(100% - 2 * var(--this-week-today-width));
+  block-size: var(--this-week-dot-size);
+}
+
+.dot {
+  inline-size: var(--this-week-dot-size);
+  aspect-ratio: 1;
+  border-radius: var(--radius-full);
+  background: var(--week-accent);
+}
+
+.dot[data-health="on"] {
+  background: var(--color-dot-success);
+}
+
+.dot[data-health="risk"] {
+  background: var(--color-dot-warning);
+}
+
+.dot[data-health="off"] {
+  background: var(--color-dot-danger);
+}
+
+.split {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr)
+    minmax(var(--this-week-past-min-width), var(--this-week-past-max-width));
+  gap: var(--space-md) var(--this-week-column-gap-width);
+  align-items: start;
+}
+
+@container widget (width < 672px) {
+  .split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.main,
+.past {
+  display: grid;
+  align-content: start;
+  min-inline-size: 0;
+}
+
+.main {
+  gap: var(--space-sm);
+}
+
+.past {
+  gap: var(--space-xs);
+}
+
+.pastTitle {
+  font: var(--type-label-sm);
+}
+
+.pastEmpty,
+.empty {
+  font: var(--type-body-xs);
+}
+
+.empty {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  min-block-size: var(--space-icon-md);
+  color: var(--color-on-surface-muted);
+}
+
+.empty > svg {
+  flex: none;
+}
+
+:where([data-state="stale"]) .card .week {
+  --week-accent: var(--color-on-surface-subtle);
+}
+
+:where([data-size="S"]:is([data-state="loading"], [data-state="failed"]))
+  .card {
+  min-block-size: var(--this-week-small-state-height);
+}
+
+@media (width < 640px) {
+  :where([data-size="S"]:is([data-state="loading"], [data-state="failed"]))
+    .card {
+    min-block-size: var(--this-week-small-state-narrow-height);
+  }
+}
