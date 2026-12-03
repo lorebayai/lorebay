@@ -24,11 +24,10 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::Config;
-use crate::time::now_millis;
+use lorebay_types::now_millis;
 
-use super::listing::{list_files, storage_directory};
-use super::signature::{load_key, sign, verify};
 use super::{FileOperation, LocalFile, StoredFileKind};
+use lorebay_storage::{list_files, load_key, sign, storage_directory, verify};
 
 #[derive(Debug, Error)]
 pub(crate) enum StorageError {
@@ -195,7 +194,8 @@ impl LocalDirectory {
         lifetime: Duration,
     ) -> Result<(Url, i64)> {
         self.resolve(location)?;
-        let expiry = now_millis()?
+        let expiry = now_millis()
+            .map_err(anyhow::Error::from)?
             .checked_add(i64::try_from(lifetime.as_millis())?)
             .context("file URL expiry overflow")?;
         let signature = sign(self.key.expose(), operation, location, expiry)?;

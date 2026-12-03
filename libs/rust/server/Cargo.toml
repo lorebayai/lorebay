@@ -14,7 +14,6 @@ axum = { workspace = true, features = ["http1", "tokio"] }
 futures-util.workspace = true
 lorebay-audit.workspace = true
 lorebay-auth.workspace = true
-lorebay-base.workspace = true
 lorebay-core.workspace = true
 lorebay-core-migration.workspace = true
 lorebay-database.workspace = true

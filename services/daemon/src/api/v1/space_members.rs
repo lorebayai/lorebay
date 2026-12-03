@@ -1,3 +1,4 @@
+use crate::api::page_options;
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -90,7 +91,7 @@ pub(crate) async fn list(
 ) -> Result<Envelope<Vec<SpaceMemberResponse>>, ApiError> {
     let Path(key) = key.map_err(invalid_path)?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_space_members(&state.database, &caller, &key, query.try_into()?).await?;
+    let page = list_space_members(&state.database, &caller, &key, page_options(query)?).await?;
     Ok(Envelope::builder()
         .data(
             page.items

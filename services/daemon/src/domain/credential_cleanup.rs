@@ -6,7 +6,7 @@ use sea_orm::{
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::time::now_millis;
+use lorebay_types::now_millis;
 
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -38,7 +38,7 @@ pub(crate) async fn remove_expired_credentials(
     database: &DatabaseConnection,
     unused_client_lifetime: Duration,
 ) -> Result<RemovedCredentials, CredentialCleanupError> {
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let transaction = database
         .begin_with_options(TransactionOptions {
             sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),

@@ -19,7 +19,7 @@ use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use lorebay_core::Person as Account;
 
-use crate::time::now_millis;
+use lorebay_types::now_millis;
 
 use super::People;
 use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
@@ -108,7 +108,7 @@ async fn exchange_code(
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let code = repository
         .by_hash(&sha256_hex(input.code.expose()))
         .await?
@@ -215,7 +215,7 @@ async fn refresh_agent(
     let repository = AgentSignInRepository::builder()
         .connection(transaction)
         .build();
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let sign_in = repository
         .by_refresh_hash(hash.expose())
         .await?
@@ -259,7 +259,7 @@ async fn refresh_tokens(
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(input.refresh_token.expose()));
     person_sign_in::lock_refresh(&transaction, &hash).await?;
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let history = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)
         .build()

@@ -1,3 +1,0 @@
-# TODO(#341): split this package's contents into the crates that own them, then delete it.
-language: "rust"
-layer: "library"

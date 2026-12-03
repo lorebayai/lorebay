@@ -1,3 +1,4 @@
+// TODO(#350): replace URL-based local file storage with the blob store.
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -7,7 +8,7 @@ use tokio::fs::{self, DirEntry, ReadDir};
 
 use super::{LocalFile, StoredFileKind};
 
-pub(super) fn list_files(
+pub fn list_files(
     directory: PathBuf,
     kind: StoredFileKind,
 ) -> impl Stream<Item = Result<LocalFile>> + Send {
@@ -32,7 +33,7 @@ pub(super) fn list_files(
     )
 }
 
-pub(super) async fn storage_directory(path: &Path) -> Result<()> {
+pub async fn storage_directory(path: &Path) -> Result<()> {
     if !fs::symlink_metadata(path).await?.is_dir() {
         bail!("file storage directory must be a directory, not a symbolic link");
     }

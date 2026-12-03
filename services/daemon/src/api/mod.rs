@@ -5,7 +5,8 @@ use axum::extract::rejection::BytesRejection;
 use axum::http::StatusCode;
 
 pub(crate) use auth::bearer;
-pub(crate) use envelope::*;
+pub(crate) use lorebay_http::{Envelope, ListQuery, Meta};
+pub(crate) use lorebay_problem::{FieldError, ProblemDetails};
 pub(crate) use pagination::*;
 pub(crate) use problem::*;
 
@@ -32,7 +33,6 @@ pub(crate) async fn not_found(body: Result<Bytes, BytesRejection>) -> ApiError {
 }
 
 mod auth;
-mod envelope;
 mod pagination;
 mod problem;
 mod v1;

@@ -19,16 +19,19 @@ axum = { workspace = true, features = ["form", "query"] }
 base64.workspace = true
 clap.workspace = true
 futures-util.workspace = true
-hmac.workspace = true
 getrandom.workspace = true
-hyper-util.workspace = true
-hyper.workspace = true
 jsonwebtoken.workspace = true
-lorebay-base.workspace = true
+lorebay-config.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-core-migration = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-daemon-migration.workspace = true
+lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
+lorebay-http.workspace = true
+lorebay-jobs.workspace = true
 lorebay-mcp = { workspace = true, features = ["sqlite", "postgres"] }
+lorebay-problem.workspace = true
+lorebay-storage.workspace = true
+lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
 reqwest.workspace = true
 rustix.workspace = true

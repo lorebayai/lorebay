@@ -8,14 +8,15 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::entity::member;
-use crate::repository::begin_read;
 use crate::repository::member::{MemberRecord, MemberRepository, RosterAfter};
+use lorebay_database::begin_read;
 
-use crate::time::now_millis;
+use lorebay_types::now_millis;
 
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::pagination::{Page, PageOptions, decode_cursor, encode_cursor};
 use super::{People, TENANT_ID, primary_key};
+use lorebay_core::{Page, PageOptions};
+use lorebay_types::{decode_cursor, encode_cursor};
 
 #[derive(Debug, Error)]
 pub(crate) enum SpaceMemberError {
@@ -189,7 +190,7 @@ pub(crate) async fn add_space_member(
     {
         return Err(SpaceMemberError::AlreadyExists);
     }
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     repository
         .insert(member::ActiveModel {
             id: Set(primary_key()),
@@ -225,7 +226,7 @@ pub(crate) async fn change_space_member_role(
     let model = mutation_target(&transaction, caller, key, username, Some(role)).await?;
     let mut model = model.into_active_model();
     model.role = Set(role.as_str().to_owned());
-    model.updated_at = Set(now_millis()?);
+    model.updated_at = Set(now_millis().map_err(anyhow::Error::from)?);
     MemberRepository::builder()
         .connection(&transaction)
         .build()

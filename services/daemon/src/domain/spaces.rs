@@ -7,7 +7,7 @@ use sea_orm::{DatabaseConnection, Set, TransactionTrait};
 use crate::entity::member;
 use crate::repository::member::MemberRepository;
 
-use crate::time::now_millis;
+use lorebay_types::now_millis;
 
 use super::TENANT_ID;
 use super::caller::VerifiedCaller;
@@ -56,7 +56,7 @@ pub(crate) async fn create_space(
         .run_write(async |write| {
             let role = SpaceRole::Owner;
             let (space, reference) = insert_space(write, &caller, role, input).await?;
-            let now = now_millis()?;
+            let now = now_millis().map_err(anyhow::Error::from)?;
             MemberRepository::builder()
                 .connection(write.transaction())
                 .build()

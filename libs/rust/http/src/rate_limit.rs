@@ -1,87 +1,102 @@
 use std::collections::HashMap;
-use std::hash::Hash;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::{IpAddr, Ipv6Addr};
-use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use thiserror::Error;
+use anyhow::{Result, anyhow};
+use futures_util::future::BoxFuture;
+use lorebay_types::{Clock, SystemClock};
 use typed_builder::TypedBuilder;
 
-use crate::Clock;
+use crate::{Decision, RateLimitCapabilities, RateLimitStore, RateWindow};
 
-pub trait RateLimitKey: Eq + Hash {
-    fn normalized(self) -> Self;
-}
-
-#[derive(Debug, Error)]
-pub enum RateLimitError {
-    #[error("rate limit exceeded")]
-    Exceeded { retry_after: Duration },
-    #[error("rate limiter is unavailable")]
-    Unavailable,
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct RateLimiter<K, C> {
-    clock: Arc<C>,
-    limit: NonZeroU32,
-    window: Duration,
-    state: Arc<Mutex<LimiterState<K>>>,
+pub struct MemoryRateLimitStore {
+    clock: Arc<dyn Clock>,
+    state: Arc<Mutex<LimiterState>>,
 }
 
-impl RateLimitKey for IpAddr {
-    fn normalized(self) -> Self {
-        match self {
-            Self::V4(_) => self,
-            Self::V6(address) => address.to_ipv4_mapped().map_or_else(
-                || Self::V6(Ipv6Addr::from(u128::from(address) & IPV6_PREFIX_MASK)),
-                Self::V4,
-            ),
-        }
+impl Debug for MemoryRateLimitStore {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("MemoryRateLimitStore")
     }
 }
 
-impl<K: RateLimitKey, C: Clock> RateLimiter<K, C> {
-    /// Counts attempts per normalized key; expired entries are swept at most once per window.
-    pub fn new(limit: NonZeroU32, window: Duration, clock: Arc<C>) -> Self {
-        let state = LimiterState::builder()
-            .entries(HashMap::new())
-            .swept_at(clock.now())
-            .build();
+impl MemoryRateLimitStore {
+    /// Clones share counters; the clock controls fixed-window expiration.
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        let swept_at = clock.now();
         Self::builder()
             .clock(clock)
-            .limit(limit)
-            .window(window)
-            .state(Arc::new(Mutex::new(state)))
+            .state(Arc::new(Mutex::new(
+                LimiterState::builder()
+                    .entries(HashMap::new())
+                    .swept_at(swept_at)
+                    .build(),
+            )))
             .build()
     }
 
-    pub fn check(&self, key: K) -> Result<(), RateLimitError> {
+    fn count(&self, key: &str, window: &RateWindow) -> Result<Decision> {
         let now = self.clock.now();
-        let mut state = self.state.lock().map_err(|_| RateLimitError::Unavailable)?;
-        if elapsed(now, state.swept_at) >= self.window {
+        let mut state = self
+            .state
+            .lock()
+            .map_err(|_| anyhow!("rate limiter is unavailable"))?;
+        if elapsed(now, state.swept_at) >= window.length {
             state
                 .entries
-                .retain(|_, entry| elapsed(now, entry.started_at) < self.window);
+                .retain(|_, entry| elapsed(now, entry.started_at) < entry.length);
             state.swept_at = now;
         }
-        let entry = state
-            .entries
-            .entry(key.normalized())
-            .or_insert_with(|| Window::builder().started_at(now).attempts(0_u32).build());
-        if elapsed(now, entry.started_at) >= self.window {
+        let entry = state.entries.entry(key.to_owned()).or_insert_with(|| {
+            Window::builder()
+                .started_at(now)
+                .attempts(0_u32)
+                .length(window.length)
+                .build()
+        });
+        if elapsed(now, entry.started_at) >= window.length {
             entry.started_at = now;
             entry.attempts = 0;
+            entry.length = window.length;
         }
-        if entry.attempts >= self.limit.get() {
-            return Err(RateLimitError::Exceeded {
-                retry_after: self.window.saturating_sub(elapsed(now, entry.started_at)),
+        if entry.attempts >= window.limit {
+            return Ok(Decision::Limited {
+                retry_after: window.length.saturating_sub(elapsed(now, entry.started_at)),
             });
         }
         entry.attempts += 1;
-        Ok(())
+        Ok(Decision::Allowed)
+    }
+}
+
+impl Default for MemoryRateLimitStore {
+    fn default() -> Self {
+        Self::new(Arc::new(SystemClock))
+    }
+}
+
+impl RateLimitStore for MemoryRateLimitStore {
+    fn capabilities(&self) -> RateLimitCapabilities {
+        RateLimitCapabilities { shared: false }
+    }
+
+    fn hit<'a>(&'a self, key: &'a str, window: &'a RateWindow) -> BoxFuture<'a, Result<Decision>> {
+        Box::pin(async move { self.count(key, window) })
+    }
+}
+
+/// Preserves IPv4 (including mapped IPv6) and groups native IPv6 addresses by /64.
+pub fn address_key(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => address.to_ipv4_mapped().map_or_else(
+            || Ipv6Addr::from(u128::from(address) & IPV6_PREFIX_MASK).to_string(),
+            |address| address.to_string(),
+        ),
     }
 }
 
@@ -89,8 +104,8 @@ const IPV6_PREFIX_MASK: u128 = u128::MAX << 64;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct LimiterState<K> {
-    entries: HashMap<K, Window>,
+struct LimiterState {
+    entries: HashMap<String, Window>,
     swept_at: SystemTime,
 }
 
@@ -99,6 +114,7 @@ struct LimiterState<K> {
 struct Window {
     started_at: SystemTime,
     attempts: u32,
+    length: Duration,
 }
 
 fn elapsed(now: SystemTime, started_at: SystemTime) -> Duration {

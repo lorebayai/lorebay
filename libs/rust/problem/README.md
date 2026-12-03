@@ -4,7 +4,9 @@
 route answers an error with. A `Problem` pairs an `ErrorCode` with
 occurrence-specific details and any invalid input fields. Its
 `ProblemDocument` is the response body and includes the CLI exit code when
-the router requests it.
+the router requests it. `ProblemDetails`, `FieldError` and JSON body rejection
+helpers support each transport's error map; `ProblemDetails` responds as
+`application/problem+json`.
 
 ## Usage
 

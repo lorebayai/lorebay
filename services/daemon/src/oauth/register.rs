@@ -15,6 +15,7 @@ use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, OAuthState, PUBLIC_CLIENT_AUTH_METHOD,
     REFRESH_TOKEN_GRANT, RegistrationLimits,
 };
+use crate::rate_limit::check_rate_limit;
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -43,7 +44,13 @@ impl FromRequestParts<OAuthState> for RegistrationAttempt {
             .extensions
             .get::<SocketAddr>()
             .ok_or(OAuthError::Internal)?;
-        state.registration_limiter.check(peer.ip())?;
+        check_rate_limit(
+            state.identity.rate_limits.as_ref(),
+            "registration",
+            peer.ip(),
+            &state.registration_window,
+        )
+        .await?;
         Ok(Self)
     }
 }

@@ -15,6 +15,7 @@ lorebay-database.workspace = true
 lorebay-types.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
+tokio = { workspace = true, features = ["time"] }
 typed-builder.workspace = true
 
 [lints]

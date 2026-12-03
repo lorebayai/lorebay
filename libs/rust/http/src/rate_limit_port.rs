@@ -2,12 +2,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, ready};
-use lorebay_types::Unsupported;
+use futures_util::future::BoxFuture;
 use typed_builder::TypedBuilder;
 
-use crate::Config;
+use crate::{Config, MemoryRateLimitStore};
 
 /// Counts attempts per key within a window.
 pub trait RateLimitStore: Send + Sync {
@@ -37,23 +35,6 @@ pub struct RateWindow {
     pub limit: u32,
 }
 
-// TODO(#341): replace with the in-memory store.
-pub struct RefusingLimiter;
-
-impl RateLimitStore for RefusingLimiter {
-    fn capabilities(&self) -> RateLimitCapabilities {
-        RateLimitCapabilities { shared: false }
-    }
-
-    fn hit<'a>(
-        &'a self,
-        _key: &'a str,
-        _window: &'a RateWindow,
-    ) -> BoxFuture<'a, Result<Decision>> {
-        ready(Err(Unsupported("rate limiter").into())).boxed()
-    }
-}
-
 pub fn default_rate_limit_store(_config: &Config) -> Arc<dyn RateLimitStore> {
-    Arc::new(RefusingLimiter)
+    Arc::new(MemoryRateLimitStore::default())
 }

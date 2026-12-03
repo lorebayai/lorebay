@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use lorebay_base::run_job;
+use lorebay_jobs::run_job;
 use tokio::sync::watch;
 
 use crate::storage::LocalDirectory;

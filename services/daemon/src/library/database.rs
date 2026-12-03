@@ -5,7 +5,7 @@ use sea_orm::{
     TransactionTrait,
 };
 
-use crate::repository::begin_read;
+use lorebay_database::begin_read;
 
 pub(super) struct Transactions(pub DatabaseConnection);
 

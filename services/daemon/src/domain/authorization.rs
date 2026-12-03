@@ -15,7 +15,7 @@ use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 
-use crate::time::now_millis;
+use lorebay_types::now_millis;
 
 use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
@@ -156,7 +156,7 @@ async fn issue_code<C: ConnectionTrait>(
         (existing, _) => existing.map(|sign_in| sign_in.id),
     };
     let code = Secret::from(random_id().map_err(anyhow::Error::from)?);
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     let model = ActiveModel {
         id: Set(primary_key()),
         code_hash: Set(sha256_hex(code.expose())),

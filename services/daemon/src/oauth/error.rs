@@ -1,7 +1,7 @@
+use crate::rate_limit::RateLimitError;
 use axum::Json;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_base::RateLimitError;
 use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;

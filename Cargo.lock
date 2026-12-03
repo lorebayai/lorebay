@@ -2750,22 +2750,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "lorebay-base"
-version = "0.1.4"
-dependencies = [
- "config",
- "mise-dotenv",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "thiserror",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "typed-builder",
-]
-
-[[package]]
 name = "lorebay-cli"
 version = "0.1.4"
 dependencies = [
@@ -2832,6 +2816,7 @@ name = "lorebay-core-migration"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "lorebay-database",
  "sea-orm-migration",
  "tokio",
 ]
@@ -2847,15 +2832,18 @@ dependencies = [
  "clap",
  "futures-util",
  "getrandom 0.4.3",
- "hmac",
- "hyper",
- "hyper-util",
  "jsonwebtoken",
- "lorebay-base",
+ "lorebay-config",
  "lorebay-core",
  "lorebay-core-migration",
  "lorebay-daemon-migration",
+ "lorebay-database",
+ "lorebay-http",
+ "lorebay-jobs",
  "lorebay-mcp",
+ "lorebay-problem",
+ "lorebay-storage",
+ "lorebay-telemetry",
  "lorebay-testkit",
  "lorebay-types",
  "reqwest",
@@ -2891,6 +2879,10 @@ dependencies = [
 name = "lorebay-database"
 version = "0.1.4"
 dependencies = [
+ "anyhow",
+ "sea-orm",
+ "sea-orm-migration",
+ "tokio",
  "typed-builder",
 ]
 
@@ -2899,10 +2891,18 @@ name = "lorebay-http"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "axum",
  "futures-util",
+ "hyper",
+ "hyper-util",
  "lorebay-database",
+ "lorebay-problem",
  "lorebay-types",
+ "reqwest",
  "sea-orm-migration",
+ "serde",
+ "tokio",
+ "tracing",
  "typed-builder",
 ]
 
@@ -2916,6 +2916,7 @@ dependencies = [
  "lorebay-types",
  "sea-orm",
  "sea-orm-migration",
+ "tokio",
  "typed-builder",
 ]
 
@@ -2968,8 +2969,11 @@ dependencies = [
 name = "lorebay-problem"
 version = "0.1.4"
 dependencies = [
+ "axum",
  "serde",
  "serde_json",
+ "serde_path_to_error",
+ "thiserror",
  "typed-builder",
  "utoipa",
 ]
@@ -2993,7 +2997,6 @@ dependencies = [
  "futures-util",
  "lorebay-audit",
  "lorebay-auth",
- "lorebay-base",
  "lorebay-core",
  "lorebay-core-migration",
  "lorebay-database",
@@ -3020,14 +3023,19 @@ dependencies = [
  "anyhow",
  "aws-config",
  "aws-sdk-s3",
+ "base64 0.23.1",
  "bytes",
  "futures-util",
+ "getrandom 0.4.3",
+ "hmac",
  "http",
  "lorebay-database",
  "lorebay-jobs",
  "lorebay-testkit",
  "lorebay-types",
  "sea-orm-migration",
+ "sha2",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",
@@ -3039,6 +3047,7 @@ dependencies = [
 name = "lorebay-telemetry"
 version = "0.1.4"
 dependencies = [
+ "lorebay-config",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",

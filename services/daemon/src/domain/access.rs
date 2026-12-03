@@ -4,7 +4,7 @@ use typed_builder::TypedBuilder;
 
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
-use crate::time::now_millis;
+use lorebay_types::now_millis;
 
 use super::People;
 use super::token::{Claims, TokenKind};
@@ -38,7 +38,7 @@ pub(crate) async fn verify_agent(
     database: &DatabaseConnection,
     claims: Claims,
 ) -> Result<AgentCaller, AccessError> {
-    let now = now_millis()?;
+    let now = now_millis().map_err(anyhow::Error::from)?;
     if claims.kind != TokenKind::AgentSignIn || claims.exp <= (now / 1000) as u64 {
         return Err(AccessError::Unauthorized);
     }

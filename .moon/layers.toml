@@ -1,6 +1,5 @@
 # A crate's normal dependencies sit in its own layer or lower.
 [layers]
-lorebay-base = 1
 lorebay-config = 1
 lorebay-database = 1
 lorebay-http = 1

@@ -2,8 +2,9 @@ use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use lorebay_base::{ConfigError, ConfigSources, LoggingConfig, load_config};
+use lorebay_config::{ConfigError, ConfigSources, load_config};
 use lorebay_core::{TENANT_SLUG_MAX_BYTES, TENANT_SLUG_MIN_BYTES, TenantSlug};
+use lorebay_telemetry::LoggingConfig;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 use url::Url;

@@ -13,8 +13,8 @@ use tokio::fs;
 use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 
-use super::super::listing::storage_directory;
 use super::valid_location;
+use lorebay_storage::storage_directory;
 
 pub(super) async fn list(directory: PathBuf, page: FilePage<'_>) -> Result<StoredFilePage> {
     let started = Instant::now();

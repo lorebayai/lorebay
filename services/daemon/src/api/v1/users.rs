@@ -1,3 +1,4 @@
+use crate::api::page_options;
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
 use serde::Serialize;
@@ -35,7 +36,7 @@ pub(crate) async fn list(
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Envelope<Vec<UserResponse>>, ApiError> {
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_users(&state.library, &caller, query.try_into()?).await?;
+    let page = list_users(&state.library, &caller, page_options(query)?).await?;
     Ok(Envelope::builder()
         .data(
             page.items

@@ -1,4 +1,4 @@
-use lorebay_base::Clock;
+use lorebay_types::Clock;
 use lorebay_types::{UnixMillisError, unix_millis};
 use sea_orm::{
     DatabaseConnection, DbErr, Set, SqliteTransactionMode, TransactionOptions, TransactionTrait,
