@@ -15,10 +15,9 @@ use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep, timeout};
 use typed_builder::TypedBuilder;
 
-use crate::helpers::CREDENTIALS_FILE;
 use crate::helpers::{
-    DeviceSigningIn, Server, SigningIn, WAIT, assert_success, assert_usage, body, create,
-    path_commands,
+    CREDENTIALS_FILE, DeviceSigningIn, Server, SigningIn, WAIT, api, assert_success, assert_usage,
+    body, create, oauth, path_commands,
 };
 
 #[tokio::test]
@@ -577,14 +576,15 @@ fn assert_minimum_spacing(requests: &[Value], milliseconds: u64) {
 async fn forward(mut socket: TcpStream, state: ProxyState) -> io::Result<()> {
     let (request, headers, body) = read_request(&mut socket).await?;
     state.calls.fetch_add(1, Ordering::SeqCst);
-    let refresh =
-        headers.starts_with("POST /oauth/token ") && body.starts_with(b"grant_type=refresh_token");
+    let refresh = headers.starts_with(&format!("POST {} ", oauth("/token")))
+        && body.starts_with(b"grant_type=refresh_token");
     if refresh {
         state.refreshes.fetch_add(1, Ordering::SeqCst);
     }
-    let device = headers.starts_with("POST /oauth/token ") && body.starts_with(b"grant_type=urn");
+    let device = headers.starts_with(&format!("POST {} ", oauth("/token")))
+        && body.starts_with(b"grant_type=urn");
     let started = Instant::now();
-    if headers.starts_with("POST /oauth/device ") {
+    if headers.starts_with(&format!("POST {} ", oauth("/device"))) {
         *state.last_poll.lock().await = Some(started);
     }
     let response = upstream(&state.upstream, &request, &body).await?;
@@ -722,15 +722,21 @@ fn server_error_response(fault: &AtomicU8) -> Option<Vec<u8>> {
 }
 
 fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::Result<Vec<u8>> {
-    if headers.starts_with("GET /api/v1/agents") && take_fault(&state.fault, CALENDAR_TIMES) {
+    if headers.starts_with(&format!("GET {}", api("/agents")))
+        && take_fault(&state.fault, CALENDAR_TIMES)
+    {
         let body = calendar_body().to_string();
         return Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with("GET /api/v1/agents") && take_fault(&state.fault, CONTROL_CHARACTERS) {
+    if headers.starts_with(&format!("GET {}", api("/agents")))
+        && take_fault(&state.fault, CONTROL_CHARACTERS)
+    {
         let body = control_character_error().to_string();
         return Ok(format!("HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes());
     }
-    if headers.starts_with("GET /api/v1/agents") && take_fault(&state.fault, REDIRECT_CALL) {
+    if headers.starts_with(&format!("GET {}", api("/agents")))
+        && take_fault(&state.fault, REDIRECT_CALL)
+    {
         let location = fs::read_to_string(&state.redirect_path)?;
         return Ok(format!("HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes());
     }
@@ -750,7 +756,7 @@ fn change_response(state: &ProxyState, headers: &str, response: Vec<u8>) -> io::
         .unwrap_or(response.len());
     let mut metadata: Value =
         serde_json::from_slice(&response[start.saturating_add(4).min(response.len())..])?;
-    metadata[field] = json!("http://127.0.0.1:1/oauth/device");
+    metadata[field] = json!(format!("http://127.0.0.1:1{}", oauth("/device")));
     let body = metadata.to_string();
     Ok(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -775,7 +781,8 @@ fn take_fault(fault: &AtomicU8, value: u8) -> bool {
 }
 
 async fn record_request(requests: &Mutex<Vec<Value>>, headers: &str, body: &[u8], response: &[u8]) {
-    if headers.starts_with("DELETE /api/v1/agents/") || headers.starts_with("POST /api/v1/spaces ")
+    if headers.starts_with(&format!("DELETE {}", api("/agents/")))
+        || headers.starts_with(&format!("POST {} ", api("/spaces")))
     {
         let status = String::from_utf8_lossy(response)
             .split_whitespace()

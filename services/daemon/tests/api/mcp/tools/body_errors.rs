@@ -1,11 +1,12 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, assert_problem, authorize_for, create_space, list_page, request};
-use crate::person_requests::helpers::{PATH as REQUESTS, task_path};
-use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{NEWEST_VERSION, call_error, invoke};
+use crate::helpers::{
+    NEWEST_VERSION, Server, assert_problem, authorize_for, call_error, create_space, invoke,
+    knowledge_key, list_page, request, task_key,
+};
+use crate::person_requests::helpers::{requests_path, task_path};
+use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
 async fn create_task_names_invalid_body_fields() {
@@ -41,7 +42,7 @@ async fn create_task_names_invalid_body_fields() {
         arguments["space"] = json!(SPACE);
         let error = call_error(&server, &agent, "create_task", arguments).await;
         assert_error(&error, field, code, message);
-        let response = request(&server, &agent, Method::POST, TASKS, body).await;
+        let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let problem = response.json::<Value>().await.unwrap();
         assert_eq!(problem["code"], error["code"]);
@@ -65,7 +66,7 @@ async fn create_task_names_invalid_body_fields() {
         ])
     );
     assert_eq!(
-        list_page(&server, &person, TASKS, &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -75,7 +76,7 @@ async fn create_task_names_invalid_body_fields() {
 async fn create_request_names_invalid_action_fields() {
     let (server, person, agent) = setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
-    let original = tasks::read(&server, &person, "TK-1").await;
+    let original = tasks::read(&server, &person, &task_key(1)).await;
     for (body, field, code, message) in [
         (json!({}), "action", "required", "`action` is required."),
         (
@@ -109,13 +110,13 @@ async fn create_request_names_invalid_action_fields() {
             "`target_key` is not accepted.",
         ),
         (
-            json!({"action":"delete", "target_key":"KN-1", "name":"private-sentinel"}),
+            json!({"action":"delete", "target_key":knowledge_key(1), "name":"private-sentinel"}),
             "name",
             "invalid",
             "`name` is not accepted.",
         ),
         (
-            json!({"action":"delete", "target_key":"KN-1", "a`b":"private-sentinel"}),
+            json!({"action":"delete", "target_key":knowledge_key(1), "a`b":"private-sentinel"}),
             "a`b",
             "invalid",
             "`a`b` is not accepted.",
@@ -125,9 +126,9 @@ async fn create_request_names_invalid_action_fields() {
         assert_error(&error, field, code, message);
     }
     assert_refused_request_fields(&server, &agent, &task).await;
-    assert_eq!(tasks::read(&server, &person, "TK-1").await, original);
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
     assert_eq!(
-        list_page(&server, &person, REQUESTS, &[]).await["data"],
+        list_page(&server, &person, &requests_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -137,7 +138,7 @@ async fn create_request_names_invalid_action_fields() {
 async fn create_request_names_wrongly_typed_body_fields() {
     let (server, person, agent) = setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
-    let original = tasks::read(&server, &person, "TK-1").await;
+    let original = tasks::read(&server, &person, &task_key(1)).await;
     for (body, field) in [
         (json!({"action":5}), "action"),
         (json!({"action":false}), "action"),
@@ -156,7 +157,7 @@ async fn create_request_names_wrongly_typed_body_fields() {
             "target_key",
         ),
         (
-            json!({"action":"change", "target_key":"KN-1", "summary":false}),
+            json!({"action":"change", "target_key":knowledge_key(1), "summary":false}),
             "summary",
         ),
     ] {
@@ -168,9 +169,9 @@ async fn create_request_names_wrongly_typed_body_fields() {
             &format!("`{field}` must be a string."),
         );
     }
-    assert_eq!(tasks::read(&server, &person, "TK-1").await, original);
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
     assert_eq!(
-        list_page(&server, &person, REQUESTS, &[]).await["data"],
+        list_page(&server, &person, &requests_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -180,8 +181,8 @@ async fn create_request_names_wrongly_typed_body_fields() {
 async fn update_task_names_invalid_body_fields() {
     let (server, person, agent) = setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
-    let original = tasks::read(&server, &person, "TK-1").await;
-    let path = format!("{TASKS}/{}", task["task_id"].as_str().unwrap());
+    let original = tasks::read(&server, &person, &task_key(1)).await;
+    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
     for changes in [
         json!({"title":"Must not apply", "result_version":0}),
         json!({"title":"Must not apply", "result_version":-1}),
@@ -213,7 +214,7 @@ async fn update_task_names_invalid_body_fields() {
     )
     .await;
     assert_error(&error, "task_id", "required", "`task_id` is required.");
-    assert_eq!(tasks::read(&server, &person, "TK-1").await, original);
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
     server.stop().await;
 }
 
@@ -226,7 +227,7 @@ async fn create_task_reports_body_when_json_is_not_object() {
         json!("private-sentinel"),
         Value::Null,
     ] {
-        let response = request(&server, &agent, Method::POST, TASKS, body.clone()).await;
+        let response = request(&server, &agent, Method::POST, &tasks_path(), body.clone()).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let problem = response.json::<Value>().await.unwrap();
         assert_error(
@@ -246,7 +247,7 @@ async fn create_task_reports_body_when_json_is_not_object() {
     }
     let response = server
         .client
-        .post(format!("http://{}{TASKS}", server.address))
+        .post(format!("http://{}{}", server.address, tasks_path()))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("content-type", "application/json")
         .body("{\"title\":\"private-sentinel\"")
@@ -261,7 +262,7 @@ async fn create_task_reports_body_when_json_is_not_object() {
         "Expected a JSON object with the required fields.",
     );
     assert_eq!(
-        list_page(&server, &person, TASKS, &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -277,7 +278,7 @@ async fn request_errors(
     let mut arguments = body.clone();
     arguments["task_id"] = task["task_id"].clone();
     let error = call_error(server, agent, "create_request", arguments).await;
-    for (caller, path) in [(agent, task_path(task)), (person, REQUESTS.to_owned())] {
+    for (caller, path) in [(agent, task_path(task)), (person, requests_path())] {
         let response = request(server, caller, Method::POST, &path, body.clone()).await;
         let problem =
             assert_problem(response, StatusCode::BAD_REQUEST, "request.invalid_body").await;
@@ -293,7 +294,7 @@ async fn assert_refused_request_fields(server: &Server, agent: &Value, task: &Va
         server,
         agent,
         "create_request",
-        json!({"task_id":task["task_id"], "action":"delete", "target_key":"KN-1",
+        json!({"task_id":task["task_id"], "action":"delete", "target_key":knowledge_key(1),
             "name":"private-sentinel", "summary":"private-sentinel", "content":"private-sentinel"}),
     )
     .await;

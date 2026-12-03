@@ -13,6 +13,7 @@ use tokio::process::{Child, ChildStderr, Command};
 use tokio::time::{Instant, sleep, timeout};
 use url::Url;
 
+mod addresses;
 mod agent_files;
 mod device;
 mod knowledge;
@@ -24,6 +25,7 @@ mod task_deletion;
 mod task_filters;
 mod tasks;
 mod team;
+pub use addresses::*;
 pub use agent_files::*;
 pub use device::*;
 pub use knowledge::*;
@@ -39,7 +41,6 @@ pub use team::*;
 pub const SECOND_USERNAME: &str = "teammate /?#+%";
 
 pub const CREDENTIALS_FILE: &str = "credentials.json";
-pub const SIGN_IN_PATH: &str = "/api/v1/sign-in";
 pub const WAIT: Duration = Duration::from_secs(30);
 pub const HTTP_WAIT: Duration = Duration::from_secs(10);
 pub const PASSWORD: &str = "scenario password";
@@ -208,7 +209,7 @@ impl Server {
         let read = self
             .json(
                 Method::POST,
-                "/api/v1/device-sign-in-request",
+                &api("/device-sign-in-request"),
                 json!({"user_code": login.code}),
                 person["access_token"].as_str(),
             )
@@ -216,14 +217,14 @@ impl Server {
         assert_eq!(read["data"]["user_code"], login.code);
         self.json(
             Method::POST,
-            "/api/v1/device-sign-in-decision",
+            &api("/device-sign-in-decision"),
             json!({"user_code": login.code, "decision": decision}),
             person["access_token"].as_str(),
         )
         .await;
         self.json(
             Method::DELETE,
-            SIGN_IN_PATH,
+            &api("/sign-in"),
             Value::Null,
             person["access_token"].as_str(),
         )
@@ -266,7 +267,7 @@ impl Server {
     async fn person_as(&self, username: &str) -> Value {
         self.json(
             Method::POST,
-            SIGN_IN_PATH,
+            &api("/sign-in"),
             json!({"username": username, "password": PASSWORD}),
             None,
         )
@@ -287,7 +288,7 @@ impl Server {
         let mut request = parameters(link);
         self.json(
             Method::POST,
-            "/api/v1/authorization-request",
+            &api("/authorization-request"),
             request.clone(),
             person["access_token"].as_str(),
         )
@@ -296,14 +297,14 @@ impl Server {
         let body = self
             .json(
                 Method::POST,
-                "/api/v1/authorization-decision",
+                &api("/authorization-decision"),
                 request,
                 person["access_token"].as_str(),
             )
             .await;
         self.json(
             Method::DELETE,
-            SIGN_IN_PATH,
+            &api("/sign-in"),
             Value::Null,
             person["access_token"].as_str(),
         )
@@ -323,7 +324,7 @@ impl Server {
         let client = self
             .json(
                 Method::POST,
-                "/oauth/register",
+                &oauth("/register"),
                 json!({"client_name": "Scenario client",
             "redirect_uris": [REDIRECT], "token_endpoint_auth_method": "none"}),
                 None,
@@ -333,7 +334,7 @@ impl Server {
         let body = self
             .json(
                 Method::POST,
-                "/api/v1/authorization-decision",
+                &api("/authorization-decision"),
                 json!({
             "client_id": client["client_id"], "redirect_uri": REDIRECT, "response_type": "code",
             "code_challenge": CHALLENGE, "code_challenge_method": "S256", "decision": "approve",
@@ -356,7 +357,7 @@ impl Server {
     pub async fn token(&self, form: &[(&str, &str)]) -> Value {
         let response = self
             .client
-            .post(format!("{}/oauth/token", self.url))
+            .post(format!("{}{}", self.url, oauth("/token")))
             .form(form)
             .send()
             .await
@@ -568,7 +569,7 @@ async fn ready(client: &Client, url: &str, process: &mut Daemon, username: &str)
 
 async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
     let Ok(response) = client
-        .post(format!("{url}/api/v1/sign-in"))
+        .post(format!("{url}{}", api("/sign-in")))
         .json(&json!({"username": username, "password": PASSWORD}))
         .send()
         .await
@@ -585,7 +586,7 @@ async fn owns_server(client: &Client, url: &str, username: &str) -> bool {
         return false;
     };
     client
-        .delete(format!("{url}/api/v1/sign-in"))
+        .delete(format!("{url}{}", api("/sign-in")))
         .bearer_auth(token)
         .send()
         .await

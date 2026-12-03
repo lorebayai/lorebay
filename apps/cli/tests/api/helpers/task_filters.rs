@@ -7,7 +7,7 @@ use tokio::time::timeout;
 
 use super::{
     SECOND_USERNAME, Server, WAIT, assert_success, assert_task_error, assert_usage, body,
-    create_task, task_context,
+    create_task, space_path, task_context, task_key,
 };
 
 pub const FILTER_AGENT: &str = "Filter agent 'home' /?#+%";
@@ -39,7 +39,7 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     arguments.extend(["--page-size", "2", "--output", mode]);
     let first = server.run(&arguments).await;
     assert_success(&first);
-    assert_eq!(page_keys(&first, mode), ["TK-3", "TK-2"]);
+    assert_eq!(page_keys(&first, mode), [task_key(3), task_key(2)]);
     let hint = String::from_utf8(first.stderr.clone()).unwrap();
     assert!(hint.starts_with(&format!("Next page: lorebay task list '{space}'")));
     assert!(hint.contains(" --page-size 2 --cursor '"));
@@ -54,7 +54,7 @@ pub async fn assert_filtered_pages(server: &Server, space: &str, filters: &[&str
     let last = run_list_hint(server, &hint).await;
     assert_success(&last);
     assert!(last.stderr.is_empty());
-    assert_eq!(page_keys(&last, mode), ["TK-1"]);
+    assert_eq!(page_keys(&last, mode), [task_key(1)]);
     if mode == "json" {
         assert_eq!(body(&last)["meta"], json!({}));
     }
@@ -141,7 +141,7 @@ async fn create_filter_fixtures(
             server
                 .json(
                     Method::PATCH,
-                    &format!("/api/v1/spaces/{space}/tasks/{id}"),
+                    &format!("{}/tasks/{id}", space_path(space)),
                     changes,
                     tokens["access_token"].as_str(),
                 )

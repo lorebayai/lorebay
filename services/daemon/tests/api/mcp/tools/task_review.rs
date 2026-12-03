@@ -1,10 +1,10 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, login, request};
-use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{call, call_error};
+use crate::helpers::{
+    Server, authorize_for, call, call_error, login, request, space_path, task_key,
+};
+use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
 async fn claim_task_names_other_party_and_explains_final_states() {
@@ -69,13 +69,14 @@ async fn update_task_repeats_state_without_clearing_request_wait() {
     let proposed = call(&server, &agent, "create_request", json!({"task_id":task["task_id"],"wait":true,"action":"create","name":"approved-guide","summary":"Guide","content":"Guide body"})).await;
     repeat_state(&server, &agent, &task, "waiting").await;
     let path = format!(
-        "/api/v1/spaces/{SPACE}/requests/{}/approve",
+        "{}/requests/{}/approve",
+        space_path(SPACE),
         proposed["key"].as_str().unwrap()
     );
     let approved = request(&server, &person, Method::POST, &path, json!({"revision":1})).await;
     assert_eq!(approved.status(), StatusCode::OK);
     assert_eq!(
-        tasks::read(&server, &person, "TK-1").await["state"],
+        tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
     );
     repeat_state(&server, &agent, &task, "working").await;
@@ -187,7 +188,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
         "Operation is not allowed while the task is working; release it instead"
     );
     assert_eq!(
-        tasks::read(&server, &person, "TK-1").await["state"],
+        tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
     );
     call(
@@ -197,7 +198,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
         json!({"task_id":task["task_id"], "content":"Recorded work"}),
     )
     .await;
-    let after_checkpoint = tasks::read(&server, &person, "TK-1").await;
+    let after_checkpoint = tasks::read(&server, &person, &task_key(1)).await;
     let after_work = call_error(
         &server,
         &agent,
@@ -211,7 +212,7 @@ async fn update_task_to_planned_hints_release_before_work_and_end_after_work() {
         "Operation is not allowed while the task is working; end the task instead because it already has recorded work"
     );
     assert_eq!(
-        tasks::read(&server, &person, "TK-1").await,
+        tasks::read(&server, &person, &task_key(1)).await,
         after_checkpoint
     );
     let ended = call(
@@ -255,7 +256,7 @@ async fn release_task_records_planner_before_cross_party_claim() {
     let other = authorize_for(&server, &bob, "Other worker").await;
     tasks::space_member(&server, &person, Method::POST, "contributor").await;
     let task = tasks::create(&server, &agent, SPACE, "Started work").await;
-    assert!(tasks::read(&server, &person, "TK-1").await["planner"].is_null());
+    assert!(tasks::read(&server, &person, &task_key(1)).await["planner"].is_null());
     hold(&server, &peer, &task, "claim_task").await;
     let released = hold(&server, &peer, &task, "release_task").await;
     assert_eq!(released["state"], "planned");
@@ -264,7 +265,7 @@ async fn release_task_records_planner_before_cross_party_claim() {
     let claimed = hold(&server, &other, &task, "claim_task").await;
     assert_eq!(claimed["person"], "bob");
     hold(&server, &other, &task, "release_task").await;
-    let after = tasks::read(&server, &person, "TK-1").await;
+    let after = tasks::read(&server, &person, &task_key(1)).await;
     assert_eq!(after["state"], "planned");
     assert_eq!(after["person"], "alice");
     assert_eq!(after["planner"], "alice");
@@ -301,7 +302,7 @@ async fn repeat_state(server: &Server, agent: &Value, task: &Value, state: &str)
 }
 
 async fn complete_deployment_step(server: &Server, agent: &Value, task: &Value) {
-    let path = format!("{TASKS}/{}", task["task_id"].as_str().unwrap());
+    let path = format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap());
     let changed = request(
         server,
         agent,

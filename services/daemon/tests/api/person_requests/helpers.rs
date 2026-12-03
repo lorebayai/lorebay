@@ -1,11 +1,19 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, create_space, list_page, request};
+use crate::helpers::{
+    Server, create_space, knowledge_key, list_page, request, request_key, space_path,
+};
 
-pub const PATH: &str = "/api/v1/spaces/SPACE-1/requests";
-pub const KNOWLEDGE: &str = "/api/v1/spaces/SPACE-1/knowledge";
 pub const BODY_LIMIT: usize = 6 * 1024 * 1024 + 12 * (200 + 500 + 200) + 6 + 1024;
+
+pub fn knowledge_path() -> String {
+    format!("{}/knowledge", space_path("SPACE-1"))
+}
+
+pub fn requests_path() -> String {
+    format!("{}/requests", space_path("SPACE-1"))
+}
 
 pub async fn setup() -> (Server, Value) {
     let server = Server::executable().await;
@@ -26,12 +34,12 @@ pub fn creation(name: &str) -> Value {
 }
 
 pub fn by_key(key: &str) -> String {
-    format!("{PATH}/{key}")
+    format!("{}/{key}", requests_path())
 }
 
 pub async fn submit(server: &Server, caller: &Value, body: Value) -> Value {
     data(
-        request(server, caller, Method::POST, PATH, body).await,
+        request(server, caller, Method::POST, &requests_path(), body).await,
         StatusCode::CREATED,
     )
     .await
@@ -75,19 +83,27 @@ pub async fn seed(server: &Server, owner: &Value, name: &str) -> Value {
     let mut body = creation(name);
     body.as_object_mut().unwrap().remove("action");
     data(
-        request(server, owner, Method::POST, KNOWLEDGE, body).await,
+        request(server, owner, Method::POST, &knowledge_path(), body).await,
         StatusCode::CREATED,
     )
     .await
 }
 
 pub async fn entry(server: &Server, caller: &Value, key: &str) -> Value {
-    list_page(server, caller, &format!("{KNOWLEDGE}/by-key/{key}"), &[]).await["data"].clone()
+    list_page(
+        server,
+        caller,
+        &format!("{}/by-key/{key}", knowledge_path()),
+        &[],
+    )
+    .await["data"]
+        .clone()
 }
 
 pub fn task_path(task: &Value) -> String {
     format!(
-        "/api/v1/spaces/SPACE-1/tasks/{}/requests",
+        "{}/tasks/{}/requests",
+        space_path("SPACE-1"),
         task["task_id"].as_str().unwrap()
     )
 }
@@ -126,7 +142,7 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
             server,
             owner,
             Method::DELETE,
-            &format!("{KNOWLEDGE}/by-key/KN-1?version=1"),
+            &format!("{}/by-key/{}?version=1", knowledge_path(), knowledge_key(1)),
             Value::Null,
         )
         .await,
@@ -148,18 +164,18 @@ pub async fn submit_deleted_targets(server: &Server, owner: &Value, agent: &Valu
     assert_eq!(result["base_version"], 2);
     assert_eq!(
         result["target"],
-        json!({"key":"KN-1","name":"Deleted guide"})
+        json!({"key":knowledge_key(1),"name":"Deleted guide"})
     );
     assert_eq!(result["task_title"], "Improve guide");
     assert_eq!(
-        read(server, owner, "RQ-2").await["new_summary"],
+        read(server, owner, &request_key(2)).await["new_summary"],
         "Restore summary"
     );
     assert_eq!(
         submit(
             server,
             owner,
-            json!({"action":"delete","target_key":"KN-1"})
+            json!({"action":"delete","target_key":knowledge_key(1)})
         )
         .await["base_version"],
         2
@@ -170,7 +186,7 @@ pub async fn versions(server: &Server, caller: &Value, key: &str) -> Value {
     list_page(
         server,
         caller,
-        &format!("{KNOWLEDGE}/by-key/{key}/versions"),
+        &format!("{}/by-key/{key}/versions", knowledge_path()),
         &[("page_size", "100")],
     )
     .await["data"]
@@ -181,7 +197,7 @@ pub async fn old_entry(server: &Server, caller: &Value, key: &str, version: i64)
     list_page(
         server,
         caller,
-        &format!("{KNOWLEDGE}/by-key/{key}/versions/{version}"),
+        &format!("{}/by-key/{key}/versions/{version}", knowledge_path()),
         &[],
     )
     .await["data"]
@@ -195,7 +211,7 @@ pub async fn change_entry(server: &Server, owner: &Value, key: &str, mut changes
             server,
             owner,
             Method::PATCH,
-            &format!("{KNOWLEDGE}/by-key/{key}"),
+            &format!("{}/by-key/{key}", knowledge_path()),
             changes,
         )
         .await,
@@ -211,7 +227,7 @@ pub async fn delete_entry(server: &Server, owner: &Value, key: &str) -> Value {
             server,
             owner,
             Method::DELETE,
-            &format!("{KNOWLEDGE}/by-key/{key}?version={version}"),
+            &format!("{}/by-key/{key}?version={version}", knowledge_path()),
             Value::Null,
         )
         .await,

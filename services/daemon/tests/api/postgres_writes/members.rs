@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{assert_problem, list, login};
-use crate::space_members::helpers::{SPACE_MEMBERS, add, assert_target_role, change, setup};
+use crate::space_members::helpers::{add, assert_target_role, change, members_path, setup};
 
 use super::helpers::{Gate, postgres, responses, send, wait};
 
@@ -23,7 +23,7 @@ async fn add_space_member_returns_conflict_when_admins_add_same_person() {
                 &server,
                 person,
                 Method::POST,
-                &format!("{SPACE_MEMBERS}/bob"),
+                &format!("{}/bob", members_path()),
                 json!({"role":"contributor"}),
             )
         })
@@ -55,7 +55,7 @@ async fn change_space_member_returns_not_found_when_removal_commits_first() {
         &server,
         &owner,
         Method::DELETE,
-        &format!("{SPACE_MEMBERS}/bob"),
+        &format!("{}/bob", members_path()),
         Value::Null,
     );
     wait(&server, 1).await;
@@ -63,7 +63,7 @@ async fn change_space_member_returns_not_found_when_removal_commits_first() {
         &server,
         &owner,
         Method::PATCH,
-        &format!("{SPACE_MEMBERS}/bob"),
+        &format!("{}/bob", members_path()),
         json!({"role":"viewer"}),
     );
     wait(&server, 2).await;
@@ -77,7 +77,7 @@ async fn change_space_member_returns_not_found_when_removal_commits_first() {
     )
     .await;
     assert!(
-        !list(&server, &owner, SPACE_MEMBERS)
+        !list(&server, &owner, &members_path())
             .await
             .as_array()
             .unwrap()
@@ -101,7 +101,7 @@ async fn remove_space_member_returns_not_found_when_removal_is_repeated_concurre
                 &server,
                 &owner,
                 Method::DELETE,
-                &format!("{SPACE_MEMBERS}/bob"),
+                &format!("{}/bob", members_path()),
                 Value::Null,
             )
         })
@@ -118,7 +118,7 @@ async fn remove_space_member_returns_not_found_when_removal_is_repeated_concurre
     )
     .await;
     assert!(
-        !list(&server, &owner, SPACE_MEMBERS)
+        !list(&server, &owner, &members_path())
             .await
             .as_array()
             .unwrap()
@@ -143,7 +143,7 @@ async fn change_space_member_refuses_admin_write_when_owner_promotes_target() {
         &server,
         &owner,
         Method::PATCH,
-        &format!("{SPACE_MEMBERS}/bob"),
+        &format!("{}/bob", members_path()),
         json!({"role":"admin"}),
     );
     wait(&server, 1).await;
@@ -151,7 +151,7 @@ async fn change_space_member_refuses_admin_write_when_owner_promotes_target() {
         &server,
         &admin,
         Method::PATCH,
-        &format!("{SPACE_MEMBERS}/bob"),
+        &format!("{}/bob", members_path()),
         json!({"role":"viewer"}),
     );
     wait(&server, 2).await;
@@ -183,7 +183,7 @@ async fn change_space_member_refuses_write_when_owner_demotes_caller() {
         &server,
         &owner,
         Method::PATCH,
-        &format!("{SPACE_MEMBERS}/carol"),
+        &format!("{}/carol", members_path()),
         json!({"role":"contributor"}),
     );
     wait(&server, 1).await;
@@ -191,7 +191,7 @@ async fn change_space_member_refuses_write_when_owner_demotes_caller() {
         &server,
         &admin,
         Method::PATCH,
-        &format!("{SPACE_MEMBERS}/bob"),
+        &format!("{}/bob", members_path()),
         json!({"role":"viewer"}),
     );
     wait(&server, 2).await;

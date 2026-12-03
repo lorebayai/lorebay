@@ -4,7 +4,7 @@ use crate::helpers::{
     SECOND_USERNAME, Server, append_checkpoint, assert_planned_task_output, assert_success,
     assert_task_error, assert_usage, assert_waiting_task_listed, body, create, create_task,
     human_files, human_time, read_task, take_over_task, task_after_takeover, task_context,
-    task_id_from_show, task_pages, task_with_agent_files, team,
+    task_id_from_show, task_key, task_pages, task_with_agent_files, team,
 };
 
 #[tokio::test]
@@ -20,13 +20,13 @@ async fn task_list_returns_tasks_in_activity_order() {
         let (first, last, cursor) = task_pages(&server, &["task", "list", &space], mode).await;
         if mode == "json" {
             assert_eq!(body(&first)["data"].as_array().unwrap().len(), 2);
-            assert_eq!(body(&first)["data"][0]["key"], "TK-1");
+            assert_eq!(body(&first)["data"][0]["key"], task_key(1));
             assert_eq!(body(&first)["data"][0]["title"], title);
             assert_eq!(body(&first)["data"][0]["last_activity_at"], time);
-            assert_eq!(body(&first)["data"][1]["key"], "TK-3");
+            assert_eq!(body(&first)["data"][1]["key"], task_key(3));
             assert_eq!(body(&first)["meta"]["next_cursor"], cursor);
             assert_eq!(body(&last)["data"].as_array().unwrap().len(), 1);
-            assert_eq!(body(&last)["data"][0]["key"], "TK-2");
+            assert_eq!(body(&last)["data"][0]["key"], task_key(2));
             assert_eq!(body(&last)["meta"], json!({}));
         } else {
             let text = String::from_utf8(first.stdout).unwrap();
@@ -52,13 +52,13 @@ async fn task_show_prints_result_task_id_and_agent_files() {
     let result = "# Findings\nTask ID: another-task\n\n- **Done**\tcode\u{1b}[0m\r\u{7}\u{202e}\n";
     let expected = task_after_takeover(&server, &space, &agent, title, result).await;
     let shown = server
-        .run(&["task", "show", &space, "TK-1", "--output", "json"])
+        .run(&["task", "show", &space, &task_key(1), "--output", "json"])
         .await;
     assert_success(&shown);
     assert!(shown.stderr.is_empty());
     assert_eq!(body(&shown), json!({"data": expected, "meta": {}}));
     assert_eq!(body(&shown)["data"]["files"].as_array().unwrap().len(), 3);
-    let human = server.run(&["task", "show", &space, "TK-1"]).await;
+    let human = server.run(&["task", "show", &space, &task_key(1)]).await;
     assert_success(&human);
     assert!(human.stderr.is_empty());
     let id = expected["task_id"].as_str().unwrap();
@@ -199,6 +199,7 @@ async fn task_cancel_fails_with_server_error_when_task_belongs_to_another_person
 
 #[tokio::test]
 async fn task_scratchpad_prints_checkpoints_in_time_order() {
+    let key = task_key(2);
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Checkpoints").await;
     let contents = [
@@ -216,7 +217,7 @@ async fn task_scratchpad_prints_checkpoints_in_time_order() {
     assert!(times.windows(2).all(|pair| pair[0] < pair[1]));
     for mode in ["human", "json"] {
         let (first, last, cursor) =
-            task_pages(&server, &["task", "scratchpad", &space, "TK-1"], mode).await;
+            task_pages(&server, &["task", "scratchpad", &space, &task_key(1)], mode).await;
         if mode == "json" {
             assert_eq!(
                 body(&first)["data"],
@@ -250,7 +251,7 @@ async fn task_scratchpad_prints_checkpoints_in_time_order() {
     }
     create_task(&server, &space, &agent, "Empty checkpoints").await;
     let empty = server
-        .run(&["task", "scratchpad", &space, "TK-2", "--output", "json"])
+        .run(&["task", "scratchpad", &space, &key, "--output", "json"])
         .await;
     assert_success(&empty);
     assert_eq!(body(&empty), json!({"data": [], "meta": {}}));
@@ -259,12 +260,16 @@ async fn task_scratchpad_prints_checkpoints_in_time_order() {
 
 #[tokio::test]
 async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
+    let key = task_key(1);
     let (server, space, agent) = task_context().await;
     create_task(&server, &space, &agent, "Keep task").await;
     server.login_as(SECOND_USERNAME).await;
     for mode in ["human", "json"] {
         for (arguments, code) in [
-            (vec!["task", "show", &space, "TK-99"], "task.not_found"),
+            (
+                vec!["task", "show", &space, &task_key(99)],
+                "task.not_found",
+            ),
             (
                 vec!["task", "show", &space, "TK-1/../TK-1?query#fragment%"],
                 "task.not_found",
@@ -282,7 +287,7 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
                 "request.invalid_query",
             ),
             (
-                vec!["task", "scratchpad", &space, "TK-1", "--cursor", "invalid"],
+                vec!["task", "scratchpad", &space, &key, "--cursor", "invalid"],
                 "request.invalid_query",
             ),
         ] {
@@ -292,8 +297,8 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
         }
         for mut arguments in [
             vec!["task", "list", &space],
-            vec!["task", "show", &space, "TK-1"],
-            vec!["task", "scratchpad", &space, "TK-1"],
+            vec!["task", "show", &space, &key],
+            vec!["task", "scratchpad", &space, &key],
         ] {
             arguments.extend(["--output", mode]);
             assert_task_error(
@@ -304,7 +309,7 @@ async fn task_reads_preserve_server_errors_and_encoded_path_segments() {
         }
     }
     let shown = server
-        .run(&["task", "show", &space, "TK-1", "--output", "json"])
+        .run(&["task", "show", &space, &key, "--output", "json"])
         .await;
     assert_success(&shown);
     assert_eq!(body(&shown)["data"]["title"], "Keep task");
@@ -330,7 +335,7 @@ async fn task_plan_lists_queue_and_cancel_requires_reason() {
         .as_str()
         .unwrap()
         .to_owned();
-    let shown = read_task(&server, &space, "TK-1").await;
+    let shown = read_task(&server, &space, &task_key(1)).await;
     assert_eq!(shown["state"], "planned");
     assert_planned_task_output(&server, &space, &shown).await;
     assert_eq!(shown["planner"], server.username);
@@ -340,7 +345,7 @@ async fn task_plan_lists_queue_and_cancel_requires_reason() {
         args.extend(filters);
         let listed = server.run(&args).await;
         assert_success(&listed);
-        assert_eq!(body(&listed)["data"][0]["key"], "TK-1");
+        assert_eq!(body(&listed)["data"][0]["key"], task_key(1));
     }
     let open = server
         .run(&["task", "list", &space, "--own-open", "--output", "json"])

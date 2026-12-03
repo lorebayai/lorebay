@@ -2,11 +2,11 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, create_space, list_page, list_response, login, request,
+    Server, api, assert_problem, authorize_for, call as call_tool, create_space, list_page,
+    list_response, login, request, task_key,
 };
-use crate::mcp::tools::call as call_tool;
 
-use super::helpers::{SPACE, TASKS, append, create, read, setup, space_member};
+use super::helpers::{SPACE, append, create, read, setup, space_member, tasks_path};
 
 #[tokio::test]
 async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_and_status() {
@@ -30,21 +30,18 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
     create(&server, &shared, "SPACE-2", "Outside list").await;
     for tokens in [&person, &agent] {
         for (query, expected) in [
-            (vec![("person", "alice")], vec!["TK-5", "TK-2", "TK-1"]),
-            (vec![("agent", "Shared")], vec!["TK-5", "TK-3", "TK-2"]),
-            (
-                vec![("person", "alice"), ("agent", "Shared")],
-                vec!["TK-5", "TK-2"],
-            ),
+            (vec![("person", "alice")], vec![5, 2, 1]),
+            (vec![("agent", "Shared")], vec![5, 3, 2]),
+            (vec![("person", "alice"), ("agent", "Shared")], vec![5, 2]),
             (
                 vec![
                     ("person", "alice"),
                     ("agent", "Shared"),
                     ("state", "working"),
                 ],
-                vec!["TK-2"],
+                vec![2],
             ),
-            (vec![("state", "canceled")], vec!["TK-5"]),
+            (vec![("state", "canceled")], vec![5]),
             (vec![("person", "missing")], vec![]),
             (vec![("agent", "missing")], vec![]),
         ] {
@@ -54,17 +51,17 @@ async fn list_tasks_returns_only_matching_tasks_when_filtered_by_person_agent_an
     let page = list_page(
         &server,
         &person,
-        TASKS,
+        &tasks_path(),
         &[("agent", "Shared"), ("page_size", "1")],
     )
     .await;
-    assert_eq!(keys(&page), ["TK-5"]);
+    assert_eq!(keys(&page), [task_key(5)]);
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     assert_keys(
         &server,
         &person,
         &[("agent", "Shared"), ("cursor", cursor)],
-        &["TK-3", "TK-2"],
+        &[3, 2],
     )
     .await;
     server.stop().await;
@@ -79,12 +76,12 @@ async fn list_tasks_returns_persons_tasks_when_person_was_removed_from_space() {
     create(&server, &other, SPACE, "Historical task").await;
     create(&server, &agent, SPACE, "Alice task").await;
     space_member(&server, &person, Method::DELETE, "").await;
-    assert_keys(&server, &agent, &[("person", "bob")], &["TK-1"]).await;
+    assert_keys(&server, &agent, &[("person", "bob")], &[1]).await;
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let person = server.tokens().await;
-    assert_keys(&server, &person, &[("person", "bob")], &["TK-1"]).await;
-    let page = list_page(&server, &person, TASKS, &[("person", "bob")]).await;
+    assert_keys(&server, &person, &[("person", "bob")], &[1]).await;
+    let page = list_page(&server, &person, &tasks_path(), &[("person", "bob")]).await;
     assert_eq!(page["data"][0]["person"], "bob");
     assert_eq!(page["data"][0]["agent_name"], "Bob agent");
     server.stop().await;
@@ -103,7 +100,7 @@ async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
     create(&server, &other, SPACE, "Bob current").await;
     end_task(&server, &person, 3).await;
     for tokens in [&person, &agent, &second] {
-        assert_keys(&server, tokens, &[("own_open", "true")], &["TK-2", "TK-1"]).await;
+        assert_keys(&server, tokens, &[("own_open", "true")], &[2, 1]).await;
         assert_keys(
             &server,
             tokens,
@@ -112,12 +109,12 @@ async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
                 ("agent", "Second"),
                 ("keyword", "SECOND"),
             ],
-            &["TK-2"],
+            &[2],
         )
         .await;
     }
     for tokens in [&bob, &other] {
-        assert_keys(&server, tokens, &[("own_open", "true")], &["TK-4"]).await;
+        assert_keys(&server, tokens, &[("own_open", "true")], &[4]).await;
     }
     call_tool(
         &server,
@@ -129,14 +126,8 @@ async fn list_tasks_returns_own_party_tasks_not_ended_when_asked() {
     append(&server, &agent, &task, "Found and continued").await;
     append(&server, &agent, &task, "Still working").await;
     space_member(&server, &person, Method::PATCH, "viewer").await;
-    assert_keys(&server, &other, &[("own_open", "true")], &["TK-4"]).await;
-    assert_keys(
-        &server,
-        &agent,
-        &[("own_open", "false")],
-        &["TK-2", "TK-4", "TK-3", "TK-1"],
-    )
-    .await;
+    assert_keys(&server, &other, &[("own_open", "true")], &[4]).await;
+    assert_keys(&server, &agent, &[("own_open", "false")], &[2, 4, 3, 1]).await;
     server.stop().await;
 }
 
@@ -159,18 +150,18 @@ async fn list_tasks_matches_keyword_in_title_literally() {
         "a_b 50%",
         "\u{00c9}",
     ] {
-        assert_keys(&server, &agent, &[("keyword", keyword)], &["TK-1"]).await;
+        assert_keys(&server, &agent, &[("keyword", keyword)], &[1]).await;
     }
     for keyword in ["Plan 50%", "another Words", "\u{00e9}", "' OR 1=1 --"] {
         assert_keys(&server, &person, &[("keyword", keyword)], &[]).await;
     }
     let maximum = "\u{4e2d}".repeat(200);
     create(&server, &agent, SPACE, &maximum).await;
-    assert_keys(&server, &person, &[("keyword", &maximum)], &["TK-4"]).await;
+    assert_keys(&server, &person, &[("keyword", &maximum)], &[4]).await;
     let space = create(&server, &agent, SPACE, "a b").await;
     let underscore = create(&server, &agent, SPACE, "a_b").await;
     assert_ne!(space["key"], underscore["key"]);
-    assert_keys(&server, &person, &[("keyword", "a_b")], &["TK-6", "TK-1"]).await;
+    assert_keys(&server, &person, &[("keyword", "a_b")], &[6, 1]).await;
     server.stop().await;
 }
 
@@ -189,13 +180,7 @@ async fn list_tasks_matches_keyword_in_result() {
     .await;
     change(&server, &agent, &decoy, json!({"result":"axb 500 cd"})).await;
     for tokens in [&person, &agent] {
-        assert_keys(
-            &server,
-            tokens,
-            &[("keyword", "SEARCHABLE")],
-            &["TK-2", "TK-1"],
-        )
-        .await;
+        assert_keys(&server, tokens, &[("keyword", "SEARCHABLE")], &[2, 1]).await;
         for keyword in [
             "a_b",
             "50%",
@@ -205,7 +190,7 @@ async fn list_tasks_matches_keyword_in_result() {
             "a_b 50%",
             "\u{00c9}",
         ] {
-            assert_keys(&server, tokens, &[("keyword", keyword)], &["TK-2"]).await;
+            assert_keys(&server, tokens, &[("keyword", keyword)], &[2]).await;
         }
         for keyword in ["a_b c\\d", "\u{00e9}"] {
             assert_keys(&server, tokens, &[("keyword", keyword)], &[]).await;
@@ -220,7 +205,7 @@ async fn list_tasks_matches_keyword_in_result() {
             ("state", "working"),
             ("keyword", "50%"),
         ],
-        &["TK-2"],
+        &[2],
     )
     .await;
     replace_search_result(&server, &person, &agent, &result_task).await;
@@ -236,19 +221,19 @@ async fn list_tasks_filters_revoked_agent_tasks_by_copied_name() {
         &server,
         &person,
         Method::DELETE,
-        "/api/v1/agents/Shared",
+        &api("/agents/Shared"),
         Value::Null,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    assert_keys(&server, &person, &[("agent", "Shared")], &["TK-1"]).await;
+    assert_keys(&server, &person, &[("agent", "Shared")], &[1]).await;
     let second = authorize_for(&server, &person, "Shared").await;
     create(&server, &second, SPACE, "After revocation").await;
     assert_keys(
         &server,
         &second,
         &[("person", "alice"), ("agent", "Shared")],
-        &["TK-2", "TK-1"],
+        &[2, 1],
     )
     .await;
     server.stop().await;
@@ -268,7 +253,7 @@ async fn list_tasks_fails_when_cursor_came_from_other_filters() {
     ];
     let mut query = filters.to_vec();
     query.push(("page_size", "1"));
-    let page = list_page(&server, &person, TASKS, &query).await;
+    let page = list_page(&server, &person, &tasks_path(), &query).await;
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     for (field, value) in [
         ("person", "bob"),
@@ -292,7 +277,7 @@ async fn list_tasks_fails_when_cursor_came_from_other_filters() {
     query.pop();
     query.reverse();
     query.push(("cursor", cursor));
-    assert_keys(&server, &person, &query, &["TK-2", "TK-1"]).await;
+    assert_keys(&server, &person, &query, &[2, 1]).await;
     assert_own_open_cursors(&server, &person).await;
     server.stop().await;
 }
@@ -312,16 +297,16 @@ async fn list_tasks_omits_deleted_tasks_when_reusing_filtered_cursor() {
     ];
     let mut query = filters.to_vec();
     query.push(("page_size", "1"));
-    let page = list_page(&server, &person, TASKS, &query).await;
-    assert_eq!(keys(&page), ["TK-3"]);
+    let page = list_page(&server, &person, &tasks_path(), &query).await;
+    assert_eq!(keys(&page), [task_key(3)]);
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     for task in [&tasks[2], &tasks[1]] {
         remove(&server, &person, task).await;
     }
-    assert_keys(&server, &person, &filters, &["TK-1"]).await;
+    assert_keys(&server, &person, &filters, &[1]).await;
     query.pop();
     query.push(("cursor", cursor));
-    assert_keys(&server, &person, &query, &["TK-1"]).await;
+    assert_keys(&server, &person, &query, &[1]).await;
     assert_keys(
         &server,
         &agent,
@@ -330,7 +315,7 @@ async fn list_tasks_omits_deleted_tasks_when_reusing_filtered_cursor() {
             ("agent", "Research agent"),
             ("keyword", "Matching"),
         ],
-        &["TK-1"],
+        &[1],
     )
     .await;
     remove(&server, &person, &tasks[0]).await;
@@ -343,7 +328,7 @@ async fn assert_own_open_cursors(server: &Server, person: &Value) {
     let page = list_page(
         server,
         person,
-        TASKS,
+        &tasks_path(),
         &[("own_open", "true"), ("page_size", "1")],
     )
     .await;
@@ -353,10 +338,10 @@ async fn assert_own_open_cursors(server: &Server, person: &Value) {
         server,
         person,
         &[("own_open", "true"), ("cursor", cursor)],
-        &["TK-2", "TK-1"],
+        &[2, 1],
     )
     .await;
-    let page = list_page(server, person, TASKS, &[("page_size", "1")]).await;
+    let page = list_page(server, person, &tasks_path(), &[("page_size", "1")]).await;
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     assert_query_error(
         server,
@@ -384,19 +369,20 @@ async fn list_tasks_fails_when_status_is_unknown() {
     for keyword in ["x".repeat(201), "\u{4e2d}".repeat(201)] {
         assert_query_error(&server, &agent, &[("keyword", &keyword)], "keyword").await;
     }
-    assert_keys(&server, &person, &[], &["TK-1"]).await;
+    assert_keys(&server, &person, &[], &[1]).await;
     server.stop().await;
 }
 
-async fn assert_keys(server: &Server, tokens: &Value, query: &[(&str, &str)], expected: &[&str]) {
-    let page = list_page(server, tokens, TASKS, query).await;
+async fn assert_keys(server: &Server, tokens: &Value, query: &[(&str, &str)], expected: &[u32]) {
+    let page = list_page(server, tokens, &tasks_path(), query).await;
+    let expected: Vec<String> = expected.iter().map(task_key).collect();
     assert_eq!(keys(&page), expected, "query: {query:?}");
     assert_eq!(page["meta"], json!({}));
 }
 
 async fn assert_query_error(server: &Server, tokens: &Value, query: &[(&str, &str)], field: &str) {
     let error = assert_problem(
-        list_response(TASKS, server, tokens, query).await,
+        list_response(&tasks_path(), server, tokens, query).await,
         StatusCode::BAD_REQUEST,
         "request.invalid_query",
     )
@@ -409,7 +395,7 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
         server,
         tokens,
         Method::PATCH,
-        &format!("{TASKS}/{}", task["task_id"].as_str().unwrap()),
+        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
         changes,
     )
     .await;
@@ -425,7 +411,7 @@ async fn change(server: &Server, tokens: &Value, task: &Value, changes: Value) -
 }
 
 async fn end_task(server: &Server, tokens: &Value, number: i64) {
-    let task = read(server, tokens, &format!("TK-{number}")).await;
+    let task = read(server, tokens, &task_key(number)).await;
     let ended = change(
         server,
         tokens,
@@ -442,7 +428,7 @@ async fn remove(server: &Server, tokens: &Value, task: &Value) {
         server,
         tokens,
         Method::DELETE,
-        &format!("{TASKS}/{}", task["task_id"].as_str().unwrap()),
+        &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
         Value::Null,
     )
     .await;
@@ -471,7 +457,7 @@ async fn replace_search_result(server: &Server, person: &Value, agent: &Value, t
     )
     .await;
     assert_keys(server, person, &[("keyword", "a_b")], &[]).await;
-    assert_keys(server, person, &[("keyword", "replacement")], &["TK-2"]).await;
+    assert_keys(server, person, &[("keyword", "replacement")], &[2]).await;
     change(
         server,
         agent,
@@ -480,5 +466,5 @@ async fn replace_search_result(server: &Server, person: &Value, agent: &Value, t
     )
     .await;
     assert_keys(server, person, &[("keyword", "replacement")], &[]).await;
-    assert_keys(server, person, &[("keyword", "searchable")], &["TK-1"]).await;
+    assert_keys(server, person, &[("keyword", "searchable")], &[1]).await;
 }

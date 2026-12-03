@@ -1,7 +1,7 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::Server;
+use crate::helpers::{Server, api};
 
 #[tokio::test]
 async fn call_web_api_fails_with_not_found_when_path_is_unknown() {
@@ -13,9 +13,9 @@ async fn call_web_api_fails_with_not_found_when_path_is_unknown() {
         "code": "http.not_found", "errors": []
     });
     for path in [
-        "/api/v1/unknown",
-        "/api/v1/agents/unknown/extra",
-        "/api/v1",
+        &api("/unknown"),
+        &api("/agents/unknown/extra"),
+        &api(""),
         "/unknown",
     ] {
         for response in [

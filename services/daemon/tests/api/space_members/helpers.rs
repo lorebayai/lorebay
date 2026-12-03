@@ -2,16 +2,18 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::super::helpers::{Server, TEST_PASSWORD, create_space, list, request};
+use super::super::helpers::{Server, TEST_PASSWORD, api, create_space, list, request, space_path};
 
-pub const SPACE: &str = "/api/v1/spaces/SPACE-1";
-pub const SPACE_MEMBERS: &str = "/api/v1/spaces/SPACE-1/members";
 pub const USERS: &[(&str, &str)] = &[
     ("alice", TEST_PASSWORD),
     ("bob", TEST_PASSWORD),
     ("carol", TEST_PASSWORD),
     ("dave", TEST_PASSWORD),
 ];
+
+pub fn members_path() -> String {
+    format!("{}/members", space_path("SPACE-1"))
+}
 
 pub async fn setup() -> (Server, Value) {
     let server = Server::restart_with_users(TempDir::new().unwrap(), USERS).await;
@@ -31,7 +33,7 @@ pub async fn mutation(
         server,
         tokens,
         method,
-        &format!("{SPACE_MEMBERS}/{username}"),
+        &format!("{}/{username}", members_path()),
         json!({"role":role}),
     )
     .await
@@ -56,16 +58,23 @@ pub async fn change(server: &Server, tokens: &Value, username: &str, role: &str)
 }
 
 pub async fn assert_role(server: &Server, tokens: &Value, role: &str) {
-    let response = request(server, tokens, Method::GET, SPACE, Value::Null).await;
+    let response = request(
+        server,
+        tokens,
+        Method::GET,
+        &space_path("SPACE-1"),
+        Value::Null,
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let space = response.json::<Value>().await.unwrap()["data"].clone();
     assert_eq!(space["role"], role);
     assert_eq!(space["key"], "SPACE-1");
-    assert_eq!(list(server, tokens, "/api/v1/spaces").await, json!([space]));
+    assert_eq!(list(server, tokens, &api("/spaces")).await, json!([space]));
 }
 
 pub async fn assert_target_role(server: &Server, tokens: &Value, username: &str, role: &str) {
-    let roster = list(server, tokens, SPACE_MEMBERS).await;
+    let roster = list(server, tokens, &members_path()).await;
     let person = roster
         .as_array()
         .unwrap()

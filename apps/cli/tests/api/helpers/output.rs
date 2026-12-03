@@ -4,7 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use httpdate::fmt_http_date;
 use serde_json::Value;
 
-use super::{Server, assert_success};
+use super::{Server, assert_success, task_key};
 
 pub fn human_time(value: &Value) -> String {
     let milliseconds = value.as_u64().unwrap();
@@ -75,7 +75,7 @@ pub async fn assert_usage_lines(server: &Server, arguments: &[&str], output: &Ou
 }
 
 pub async fn assert_planned_task_output(server: &Server, space: &str, planned: &Value) {
-    let output = server.run(&["task", "show", space, "TK-1"]).await;
+    let output = server.run(&["task", "show", space, &task_key(1)]).await;
     assert_success(&output);
     assert!(output.stderr.is_empty());
     let text = String::from_utf8(output.stdout).unwrap();

@@ -5,7 +5,7 @@ use reqwest::{Response, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::helpers::Server;
+use crate::helpers::{Server, mcp_path, oauth};
 
 #[tokio::test]
 async fn get_authorization_server_metadata_returns_endpoints_under_public_url() {
@@ -30,10 +30,10 @@ async fn get_authorization_server_metadata_returns_endpoints_under_public_url() 
         response.json::<Value>().await.unwrap(),
         json!({
             "issuer": "https://lorebay.test:8443",
-            "authorization_endpoint": "https://lorebay.test:8443/oauth/authorize",
-            "token_endpoint": "https://lorebay.test:8443/oauth/token",
-            "registration_endpoint": "https://lorebay.test:8443/oauth/register",
-            "device_authorization_endpoint": "https://lorebay.test:8443/oauth/device",
+            "authorization_endpoint": format!("https://lorebay.test:8443{}", oauth("/authorize")),
+            "token_endpoint": format!("https://lorebay.test:8443{}", oauth("/token")),
+            "registration_endpoint": format!("https://lorebay.test:8443{}", oauth("/register")),
+            "device_authorization_endpoint": format!("https://lorebay.test:8443{}", oauth("/device")),
             "response_types_supported": ["code"],
             "grant_types_supported": ["authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"],
             "code_challenge_methods_supported": ["S256"],
@@ -48,14 +48,17 @@ async fn get_authorization_server_metadata_returns_endpoints_under_public_url() 
 async fn get_protected_resource_metadata_names_authorization_server() {
     let server = Server::start().await;
     let response = server
-        .get("/.well-known/oauth-protected-resource/mcp")
+        .get(&format!(
+            "/.well-known/oauth-protected-resource{}",
+            mcp_path()
+        ))
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(response.headers()["content-type"], "application/json");
     assert_eq!(
         response.json::<Value>().await.unwrap(),
         json!({
-            "resource": format!("http://{}/mcp", server.address),
+            "resource": format!("http://{}{}", server.address, mcp_path()),
             "authorization_servers": [format!("http://{}", server.address)]
         })
     );
@@ -213,7 +216,7 @@ async fn register_client_fails_when_rate_limit_is_exceeded() {
     let body = registration("Codex", "http://127.0.0.1:46137/callback");
     let response = server
         .client
-        .post(format!("http://{}/oauth/register", server.address))
+        .post(format!("http://{}{}", server.address, oauth("/register")))
         .header("x-forwarded-for", "192.0.2.1")
         .header("forwarded", "for=192.0.2.2")
         .json(&body)
@@ -245,7 +248,7 @@ fn registration(name: &str, redirect: &str) -> Value {
 async fn register(server: &Server, body: &Value) -> Response {
     server
         .client
-        .post(format!("http://{}/oauth/register", server.address))
+        .post(format!("http://{}{}", server.address, oauth("/register")))
         .json(body)
         .send()
         .await

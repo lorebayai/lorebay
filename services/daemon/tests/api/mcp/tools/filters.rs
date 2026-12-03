@@ -1,10 +1,11 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, create_space, list_page, list_response, login};
-use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{call, call_error};
+use crate::helpers::{
+    Server, authorize_for, call, call_error, create_space, list_page, list_response, login,
+    task_key,
+};
+use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
 async fn call_list_tasks_returns_only_planned_tasks_when_claimable() {
@@ -154,7 +155,7 @@ async fn call_list_tasks_applies_filters_and_binds_cursors() {
 async fn call_list_tasks_fails_when_filters_are_invalid() {
     let (server, person, agent) = tasks::setup().await;
     tasks::create(&server, &agent, SPACE, "Unchanged").await;
-    let original = tasks::read(&server, &person, "TK-1").await;
+    let original = tasks::read(&server, &person, &task_key(1)).await;
     for filters in [
         json!({"keyword":""}),
         json!({"keyword":"   "}),
@@ -173,7 +174,7 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
             .iter()
             .map(|(key, value)| (key.as_str(), value.as_str()))
             .collect::<Vec<_>>();
-        let response = list_response(TASKS, &server, &agent, &pairs).await;
+        let response = list_response(&tasks_path(), &server, &agent, &pairs).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let problem = response.json::<Value>().await.unwrap();
         assert_eq!(error["code"], problem["code"]);
@@ -181,7 +182,7 @@ async fn call_list_tasks_fails_when_filters_are_invalid() {
         assert_eq!(error["errors"], problem["errors"]);
         assert!(!error.to_string().contains("private-sentinel"));
     }
-    assert_eq!(tasks::read(&server, &person, "TK-1").await, original);
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
     server.stop().await;
 }
 
@@ -241,7 +242,7 @@ async fn assert_api_page(server: &Server, agent: &Value, arguments: &Value, page
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
         .collect::<Vec<_>>();
-    assert_eq!(*page, list_page(server, agent, TASKS, &pairs).await);
+    assert_eq!(*page, list_page(server, agent, &tasks_path(), &pairs).await);
 }
 
 fn query(arguments: &Value) -> Vec<(String, String)> {
@@ -279,7 +280,7 @@ async fn recover_own_task(server: &Server, person: &Value, agent: &Value, task: 
     .await;
     assert_eq!(checkpoint["task_title"], "Own second");
     assert_eq!(
-        tasks::scratchpad(server, person, "TK-2").await,
+        tasks::scratchpad(server, person, &task_key(2)).await,
         json!([{"time":checkpoint["time"], "agent_name":"Research agent", "content":"Recovered own task"}])
     );
 }

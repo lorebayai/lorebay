@@ -16,8 +16,8 @@ use tokio::time::{sleep, timeout};
 use url::Url;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for, create_space, login,
-    request,
+    Server, TEST_PASSWORD, TEST_TIMEOUT, assert_problem, authorize_for, create_space, file_key,
+    held_upload, login, raw_upload, read_headers, request, space_path, task_key, upload, upload_ok,
 };
 use crate::tasks::helpers::{SPACE, append, create, read, setup, space_member};
 
@@ -34,7 +34,7 @@ async fn register_agent_file_returns_key_upload_url_and_headers() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "File title").await;
     let first = register(&server, &agent, &task).await;
-    assert_eq!(first["key"], "FL-1");
+    assert_eq!(first["key"], file_key(1));
     assert_eq!(first["task_title"], "File title");
     assert_eq!(first["method"], "PUT");
     assert_eq!(first["headers"], json!({"If-None-Match":"*"}));
@@ -51,7 +51,7 @@ async fn register_agent_file_returns_key_upload_url_and_headers() {
         third["key"].as_str().unwrap(),
     ];
     keys.sort_unstable();
-    assert_eq!(keys, ["FL-2", "FL-3"]);
+    assert_eq!(keys, [file_key(2), file_key(3)]);
     assert!(second["upload_url"] != third["upload_url"]);
     create_space(&server, &person, "Other", "Other work").await;
     let other = create(&server, &agent, "SPACE-2", "Other task").await;
@@ -65,7 +65,7 @@ async fn register_agent_file_returns_key_upload_url_and_headers() {
     .await;
     assert_eq!(
         response.json::<Value>().await.unwrap()["data"]["key"],
-        "FL-1"
+        file_key(1)
     );
     upload_ok(&server, &first, "Persisted file").await;
     let directory = server.stop().await;
@@ -75,10 +75,12 @@ async fn register_agent_file_returns_key_upload_url_and_headers() {
     )
     .await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1").await.status(),
+        complete(&server, &agent, &task, &file_key(1))
+            .await
+            .status(),
         StatusCode::OK
     );
-    assert_eq!(register(&server, &agent, &task).await["key"], "FL-4");
+    assert_eq!(register(&server, &agent, &task).await["key"], file_key(4));
     server.stop().await;
 }
 
@@ -87,14 +89,18 @@ async fn complete_agent_file_lists_agent_file_on_task_with_size() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "File title").await;
     let registered = register(&server, &agent, &task).await;
-    let before = read(&server, &person, "TK-1").await;
+    let before = read(&server, &person, &task_key(1)).await;
     assert_eq!(before["files"], json!([]));
     upload_ok(&server, &registered, "The file").await;
-    assert_eq!(read(&server, &person, "TK-1").await["files"], json!([]));
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["files"],
+        json!([])
+    );
     let other = authorize_for(&server, &person, "Completing agent").await;
+    let key = file_key(1);
     let (first, concurrent) = tokio::join!(
-        complete(&server, &other, &task, "FL-1"),
-        complete(&server, &agent, &task, "FL-1")
+        complete(&server, &other, &task, &key),
+        complete(&server, &agent, &task, &key)
     );
     assert_eq!(first.status(), StatusCode::OK);
     assert_eq!(concurrent.status(), StatusCode::OK);
@@ -105,29 +111,29 @@ async fn complete_agent_file_lists_agent_file_on_task_with_size() {
     assert!(
         completed["completed_at"].as_i64().unwrap() >= completed["created_at"].as_i64().unwrap()
     );
-    let after = read(&server, &person, "TK-1").await;
+    let after = read(&server, &person, &task_key(1)).await;
     assert!(after["last_activity_at"].as_i64() >= before["last_activity_at"].as_i64());
     assert_eq!(after["last_activity_at"], completed["completed_at"]);
     assert_eq!(after["files"][0]["file_name"], "report.txt");
     assert_eq!(after["files"][0]["summary"], "The report");
     append(&server, &agent, &task, "Later activity").await;
     append(&server, &agent, &task, "Still later").await;
-    let after = read(&server, &person, "TK-1").await;
+    let after = read(&server, &person, &task_key(1)).await;
     assert!(after["last_activity_at"].as_i64() > completed["completed_at"].as_i64());
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1")
+        complete(&server, &agent, &task, &file_key(1))
             .await
             .json::<Value>()
             .await
             .unwrap()["data"],
         completed
     );
-    assert_eq!(read(&server, &person, "TK-1").await, after);
+    assert_eq!(read(&server, &person, &task_key(1)).await, after);
     let bob = login(&server, "bob").await;
     space_member(&server, &person, Method::POST, "viewer").await;
-    assert_eq!(read(&server, &bob, "TK-1").await, after);
+    assert_eq!(read(&server, &bob, &task_key(1)).await, after);
     let bob_agent = authorize_for(&server, &bob, "Reader").await;
-    assert_eq!(read(&server, &bob_agent, "TK-1").await, after);
+    assert_eq!(read(&server, &bob_agent, &task_key(1)).await, after);
     server.stop().await;
 }
 
@@ -196,7 +202,7 @@ async fn upload_file_fails_with_precondition_failed_when_file_already_uploaded()
     )
     .await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1")
+        complete(&server, &agent, &task, &file_key(1))
             .await
             .json::<Value>()
             .await
@@ -228,7 +234,7 @@ async fn upload_file_succeeds_on_retry_when_first_attempt_was_interrupted() {
     .await
     .unwrap();
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1")
+        complete(&server, &agent, &task, &file_key(1))
             .await
             .json::<Value>()
             .await
@@ -272,14 +278,14 @@ async fn upload_file_fails_when_file_exceeds_size_limit() {
     assert!(headers.contains("application/problem+json"));
     drop(chunked);
     assert_problem(
-        complete(&server, &agent, &task, "FL-1").await,
+        complete(&server, &agent, &task, &file_key(1)).await,
         StatusCode::CONFLICT,
         "agent_file.not_uploaded",
     )
     .await;
     upload_ok(&server, &registered, "fits").await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1")
+        complete(&server, &agent, &task, &file_key(1))
             .await
             .json::<Value>()
             .await
@@ -339,7 +345,7 @@ async fn upload_file_fails_when_url_is_expired() {
     )
     .await;
     assert_problem(
-        complete(&server, &agent, &task, "FL-1").await,
+        complete(&server, &agent, &task, &file_key(1)).await,
         StatusCode::CONFLICT,
         "agent_file.not_uploaded",
     )
@@ -379,12 +385,12 @@ async fn complete_agent_file_fails_when_file_was_not_uploaded() {
     let (_, agent, task) = prepare(&server).await;
     register(&server, &agent, &task).await;
     assert_problem(
-        complete(&server, &agent, &task, "FL-1").await,
+        complete(&server, &agent, &task, &file_key(1)).await,
         StatusCode::CONFLICT,
         "agent_file.not_uploaded",
     )
     .await;
-    for key in ["FL-999", "FL-01", "TK-1"] {
+    for key in [&*file_key(999), "FL-01", &*task_key(1)] {
         assert_problem(
             complete(&server, &agent, &task, key).await,
             StatusCode::NOT_FOUND,
@@ -394,9 +400,9 @@ async fn complete_agent_file_fails_when_file_was_not_uploaded() {
     }
     let second = create(&server, &agent, SPACE, "Second task").await;
     let agent_file = register(&server, &agent, &second).await;
-    assert_eq!(agent_file["key"], "FL-2");
+    assert_eq!(agent_file["key"], file_key(2));
     assert_problem(
-        complete(&server, &agent, &task, "FL-2").await,
+        complete(&server, &agent, &task, &file_key(2)).await,
         StatusCode::NOT_FOUND,
         "agent_file.not_found",
     )
@@ -427,23 +433,23 @@ async fn register_agent_file_fails_with_reopen_hint_when_task_is_done() {
         refusal["title"],
         "Operation is not allowed while the task is done; reopen it first"
     );
-    assert_eq!(read(&server, &person, "TK-1").await, ended);
+    assert_eq!(read(&server, &person, &task_key(1)).await, ended);
     upload_ok(&server, &registered, "Before ending").await;
-    let response = complete(&server, &agent, &task, "FL-1").await;
+    let response = complete(&server, &agent, &task, &file_key(1)).await;
     assert_eq!(response.status(), StatusCode::OK);
     let completed = response.json::<Value>().await.unwrap()["data"].clone();
-    assert_eq!(completed["key"], "FL-1");
+    assert_eq!(completed["key"], file_key(1));
     assert_eq!(completed["task_title"], "Paused file work");
     assert_eq!(completed["size"], 13);
-    let after = read(&server, &person, "TK-1").await;
+    let after = read(&server, &person, &task_key(1)).await;
     assert_eq!(after["state"], "done");
     assert_eq!(after["ended_at"], ended["ended_at"]);
-    assert_eq!(after["files"][0]["key"], "FL-1");
+    assert_eq!(after["files"][0]["key"], file_key(1));
     assert_eq!(after["files"][0]["completed_at"], completed["completed_at"]);
     let reopened = set_status(&server, &agent, &task, "working").await;
     assert_eq!(reopened["files"], after["files"]);
-    assert_eq!(read(&server, &person, "TK-1").await, reopened);
-    assert_eq!(register(&server, &agent, &task).await["key"], "FL-2");
+    assert_eq!(read(&server, &person, &task_key(1)).await, reopened);
+    assert_eq!(register(&server, &agent, &task).await["key"], file_key(2));
     server.stop().await;
 }
 
@@ -473,7 +479,7 @@ async fn register_agent_file_fails_when_caller_is_person() {
                     tokens,
                     space,
                     task["task_id"].as_str().unwrap(),
-                    "FL-1",
+                    &file_key(1),
                 )
                 .await,
                 StatusCode::FORBIDDEN,
@@ -529,7 +535,7 @@ async fn register_agent_file_fails_when_file_name_is_too_long() {
     let registered = response.json::<Value>().await.unwrap()["data"].clone();
     upload_ok(&server, &registered, "").await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1")
+        complete(&server, &agent, &task, &file_key(1))
             .await
             .json::<Value>()
             .await
@@ -617,7 +623,7 @@ async fn assert_refusals(
     )
     .await;
     assert_problem(
-        completion(server, tokens, space, id, "FL-1").await,
+        completion(server, tokens, space, id, &file_key(1)).await,
         status,
         code,
     )
@@ -633,7 +639,9 @@ async fn complete_agent_file_fails_with_not_found_when_registration_was_abandone
     upload_ok(&server, &abandoned, "Abandoned file").await;
     upload_ok(&server, &completed, "Complete file").await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-2").await.status(),
+        complete(&server, &agent, &task, &file_key(2))
+            .await
+            .status(),
         StatusCode::OK
     );
     assert_problem(
@@ -642,8 +650,8 @@ async fn complete_agent_file_fails_with_not_found_when_registration_was_abandone
         "file.already_exists",
     )
     .await;
-    age_registration(&server, "FL-2").await;
-    age_registration(&server, "FL-1").await;
+    age_registration(&server, &file_key(2)).await;
+    age_registration(&server, &file_key(1)).await;
     timeout(TEST_TIMEOUT, async {
         loop {
             let response = upload(&server, &abandoned, "Retry").await;
@@ -658,19 +666,21 @@ async fn complete_agent_file_fails_with_not_found_when_registration_was_abandone
     .await
     .unwrap();
     assert_problem(
-        complete(&server, &agent, &task, "FL-1").await,
+        complete(&server, &agent, &task, &file_key(1)).await,
         StatusCode::NOT_FOUND,
         "agent_file.not_found",
     )
     .await;
     let fresh = register(&server, &agent, &task).await;
-    assert_eq!(fresh["key"], "FL-3");
+    assert_eq!(fresh["key"], file_key(3));
     upload_ok(&server, &fresh, "Fresh file").await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-3").await.status(),
+        complete(&server, &agent, &task, &file_key(3))
+            .await
+            .status(),
         StatusCode::OK
     );
-    let read_back = read(&server, &person, "TK-1").await;
+    let read_back = read(&server, &person, &task_key(1)).await;
     assert_eq!(
         read_back["files"]
             .as_array()
@@ -678,7 +688,7 @@ async fn complete_agent_file_fails_with_not_found_when_registration_was_abandone
             .iter()
             .map(|agent_file| agent_file["key"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["FL-2", "FL-3"]
+        [file_key(2), file_key(3)]
     );
     server.stop().await;
 }
@@ -725,15 +735,19 @@ async fn upload_file_releases_slot_when_upload_stalls() {
     upload_ok(&server, &second, "next").await;
     upload_ok(&server, &first, "done").await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1").await.status(),
+        complete(&server, &agent, &task, &file_key(1))
+            .await
+            .status(),
         StatusCode::OK
     );
     assert_eq!(
-        complete(&server, &agent, &task, "FL-2").await.status(),
+        complete(&server, &agent, &task, &file_key(2))
+            .await
+            .status(),
         StatusCode::OK
     );
     assert_eq!(
-        read(&server, &agent, "TK-1").await["files"]
+        read(&server, &agent, &task_key(1)).await["files"]
             .as_array()
             .unwrap()
             .len(),
@@ -753,18 +767,21 @@ async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
     let server =
         Server::restart_configured(directory, |config| config.upload_size_limit_bytes = 4).await;
     assert_problem(
-        complete(&server, &agent, &task, "FL-1").await,
+        complete(&server, &agent, &task, &file_key(1)).await,
         StatusCode::CONFLICT,
         "agent_file.too_large",
     )
     .await;
-    assert_eq!(read(&server, &person, "TK-1").await["files"], json!([]));
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["files"],
+        json!([])
+    );
     assert_problem(
         request(
             &server,
             &person,
             Method::GET,
-            "/api/v1/spaces/SPACE-1/files/FL-1/url",
+            &format!("{}/files/{}/url", space_path("SPACE-1"), file_key(1)),
             Value::Null,
         )
         .await,
@@ -773,7 +790,7 @@ async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
     )
     .await;
     assert_problem(
-        complete(&server, &agent, &task, "FL-1").await,
+        complete(&server, &agent, &task, &file_key(1)).await,
         StatusCode::CONFLICT,
         "agent_file.refused",
     )
@@ -789,7 +806,9 @@ async fn orphan_cleanup_removes_old_unreferenced_regular_files() {
     let registration = register(&server, &agent, &task).await;
     upload_ok(&server, &registration, "Referenced").await;
     assert_eq!(
-        complete(&server, &agent, &task, "FL-1").await.status(),
+        complete(&server, &agent, &task, &file_key(1))
+            .await
+            .status(),
         StatusCode::OK
     );
     let stored = server.directory.path().join("data/agent_files");
@@ -827,8 +846,8 @@ async fn orphan_cleanup_removes_old_unreferenced_regular_files() {
     assert!(fs::symlink_metadata(link).unwrap().is_symlink());
     assert_eq!(fs::read(referenced).unwrap(), b"Referenced");
     assert_eq!(
-        read(&server, &person, "TK-1").await["files"][0]["key"],
-        "FL-1"
+        read(&server, &person, &task_key(1)).await["files"][0]["key"],
+        file_key(1)
     );
     server.stop().await;
 }

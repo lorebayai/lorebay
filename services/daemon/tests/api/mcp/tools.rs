@@ -1,12 +1,11 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, create_space, list_page, login, request};
-use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{
-    ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, VERSION_HEADER, notify_initialized, request_body,
+use crate::helpers::{
+    NEWEST_VERSION, api, authorize_for, call, call_error, call_version, create_space, initialize,
+    list_page, login, request, task_key,
 };
+use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 mod agent_files;
 mod body_errors;
@@ -31,7 +30,7 @@ async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
         let mut arguments = body.clone();
         arguments["space"] = json!(SPACE);
         let error = call_error(&server, &agent, "create_task", arguments).await;
-        let response = request(&server, &agent, Method::POST, TASKS, body).await;
+        let response = request(&server, &agent, Method::POST, &tasks_path(), body).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         let problem = response.json::<Value>().await.unwrap();
         assert_eq!(error["code"], problem["code"]);
@@ -40,7 +39,7 @@ async fn call_create_task_fails_with_error_result_when_argument_is_unknown() {
         assert!(!error.to_string().contains("do not echo this"));
     }
     assert_eq!(
-        list_page(&server, &person, TASKS, &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -61,7 +60,7 @@ async fn call_list_spaces_returns_spaces_with_capped_role() {
         }
         assert_eq!(
             page,
-            list_page(&server, &agent, "/api/v1/spaces", &query).await
+            list_page(&server, &agent, &api("/spaces"), &query).await
         );
         assert_eq!(page["data"][0]["role"], "contributor");
         assert_eq!(page["data"][0]["caller_person"], "alice");
@@ -107,10 +106,10 @@ async fn call_create_task_returns_task_id_and_key() {
         json!({"space":SPACE, "title":title}),
     )
     .await;
-    assert_eq!(created["key"], "TK-1");
+    assert_eq!(created["key"], task_key(1));
     assert_eq!(created["task_title"], title);
     assert_eq!(created["task_id"].as_str().unwrap().len(), 26);
-    let task = tasks::read(&server, &person, "TK-1").await;
+    let task = tasks::read(&server, &person, &task_key(1)).await;
     assert_eq!(task["task_id"], created["task_id"]);
     assert_eq!(task["title"], title);
     assert_eq!(task["agent_name"], "Research agent");
@@ -120,7 +119,7 @@ async fn call_create_task_returns_task_id_and_key() {
             &server,
             &agent,
             "get_task",
-            json!({"space":SPACE, "key":"TK-1"})
+            json!({"space":SPACE, "key":task_key(1)})
         )
         .await,
         task
@@ -198,7 +197,10 @@ async fn call_add_checkpoint_fails_when_content_is_invalid() {
         assert_eq!(error["code"], problem["code"]);
         assert_eq!(error["errors"], problem["errors"]);
     }
-    assert_eq!(tasks::scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(
+        tasks::scratchpad(&server, &person, &task_key(1)).await,
+        json!([])
+    );
     server.stop().await;
 }
 
@@ -218,7 +220,7 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
     .await;
     assert_eq!(unknown["code"], "task.not_found");
     for id in [
-        "TK-1".to_owned(),
+        task_key(1),
         task["task_id"].as_str().unwrap().to_uppercase(),
     ] {
         assert_eq!(
@@ -243,7 +245,10 @@ async fn call_add_checkpoint_fails_when_task_id_does_not_exist() {
         .await,
         unknown
     );
-    assert_eq!(tasks::scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(
+        tasks::scratchpad(&server, &person, &task_key(1)).await,
+        json!([])
+    );
     server.stop().await;
 }
 
@@ -275,8 +280,14 @@ async fn call_add_checkpoint_fails_when_task_belongs_to_another_party() {
         .await["code"],
         "space.permission_required"
     );
-    assert_eq!(tasks::scratchpad(&server, &person, "TK-1").await, json!([]));
-    assert_eq!(tasks::scratchpad(&server, &person, "TK-2").await, json!([]));
+    assert_eq!(
+        tasks::scratchpad(&server, &person, &task_key(1)).await,
+        json!([])
+    );
+    assert_eq!(
+        tasks::scratchpad(&server, &person, &task_key(2)).await,
+        json!([])
+    );
     server.stop().await;
 }
 
@@ -295,7 +306,10 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        assert_eq!(page, list_page(&server, &agent, TASKS, &query).await);
+        assert_eq!(
+            page,
+            list_page(&server, &agent, &tasks_path(), &query).await
+        );
         if let Some(cursor) = page["meta"]["next_cursor"].as_str() {
             arguments["cursor"] = json!(cursor);
         } else {
@@ -319,7 +333,7 @@ async fn call_list_tasks_returns_tasks_with_reusable_ids() {
     .await;
     assert_eq!(checkpoint["task_title"], "Third");
     assert_eq!(
-        tasks::scratchpad(&server, &person, "TK-3").await[0]["content"],
+        tasks::scratchpad(&server, &person, &task_key(3)).await[0]["content"],
         "Recovered ID"
     );
     server.stop().await;
@@ -336,7 +350,7 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
             .push(json!({"time":added["time"], "agent_name":"Research agent", "content":content}));
     }
     let mut arguments =
-        json!({"space":SPACE, "key":"TK-1", "include_scratchpad":true, "page_size":2});
+        json!({"space":SPACE, "key":task_key(1), "include_scratchpad":true, "page_size":2});
     let mut rows = Vec::new();
     loop {
         let page = call(&server, &agent, "get_task", arguments.clone()).await;
@@ -346,7 +360,13 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
         }
         assert_eq!(
             page,
-            list_page(&server, &person, &format!("{TASKS}/TK-1"), &query).await["data"]
+            list_page(
+                &server,
+                &person,
+                &format!("{}/{}", tasks_path(), task_key(1)),
+                &query
+            )
+            .await["data"]
         );
         rows.extend(
             page["scratchpad"]["data"]
@@ -364,7 +384,7 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
     }
     assert_eq!(rows, expected);
     for field in ["page_size", "cursor"] {
-        let mut arguments = json!({"space":SPACE, "key":"TK-1"});
+        let mut arguments = json!({"space":SPACE, "key":task_key(1)});
         arguments[field] = if field == "page_size" {
             json!(1)
         } else {
@@ -375,95 +395,4 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
         assert_eq!(error["errors"][0]["field"], field);
     }
     server.stop().await;
-}
-
-pub(crate) async fn call(server: &Server, tokens: &Value, name: &str, arguments: Value) -> Value {
-    call_version(server, tokens, name, arguments, NEWEST_VERSION).await
-}
-
-async fn call_version(
-    server: &Server,
-    tokens: &Value,
-    name: &str,
-    arguments: Value,
-    version: &str,
-) -> Value {
-    let result = invoke(server, tokens, name, arguments, version).await;
-    assert_eq!(result["isError"], false, "{result}");
-    result["structuredContent"].clone()
-}
-
-pub(crate) async fn call_error(
-    server: &Server,
-    tokens: &Value,
-    name: &str,
-    arguments: Value,
-) -> Value {
-    let result = invoke(server, tokens, name, arguments, NEWEST_VERSION).await;
-    assert_eq!(result["isError"], true, "{result}");
-    result["structuredContent"].clone()
-}
-
-async fn invoke(
-    server: &Server,
-    tokens: &Value,
-    name: &str,
-    arguments: Value,
-    version: &str,
-) -> Value {
-    let mut body = request_body("tools/call", version);
-    body["params"]["name"] = json!(name);
-    body["params"]["arguments"] = arguments;
-    let response = server
-        .client
-        .post(format!("http://{}/mcp", server.address))
-        .bearer_auth(tokens["access_token"].as_str().unwrap())
-        .header("accept", ACCEPT_TYPES)
-        .header(VERSION_HEADER, version)
-        .header("mcp-method", "tools/call")
-        .header("mcp-name", name)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status();
-    assert!(!response.headers().contains_key(SESSION_HEADER));
-    let text = response.text().await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let body: Value = serde_json::from_str(&text).unwrap();
-    assert!(body.get("error").is_none(), "{body}");
-    let result = &body["result"];
-    let text_record =
-        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    let mut structured_record = result["structuredContent"].clone();
-    if result["isError"] == false
-        && matches!(name, "create_request" | "get_request" | "revise_request")
-    {
-        let fields = structured_record.as_object_mut().unwrap();
-        for key in ["space_key", "space_name"] {
-            assert!(fields.remove(key).unwrap().is_string());
-        }
-    }
-    assert_eq!(text_record, structured_record);
-    if version == NEWEST_VERSION {
-        assert_eq!(result["resultType"], "complete");
-    } else {
-        assert!(result.get("resultType").is_none());
-    }
-    result.clone()
-}
-
-async fn initialize(server: &Server, tokens: &Value, version: &str) {
-    let response = server.client.post(format!("http://{}/mcp", server.address))
-        .bearer_auth(tokens["access_token"].as_str().unwrap()).header("accept", ACCEPT_TYPES)
-        .json(&json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{
-            "protocolVersion":version, "capabilities":{}, "clientInfo":{"name":"integration", "version":"1"}
-        }})).send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(!response.headers().contains_key(SESSION_HEADER));
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["result"]["protocolVersion"],
-        version
-    );
-    notify_initialized(server, version, tokens["access_token"].as_str().unwrap()).await;
 }

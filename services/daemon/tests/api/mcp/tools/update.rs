@@ -1,10 +1,11 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, login, request};
-use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{NEWEST_VERSION, call, call_error, call_version, initialize};
+use crate::helpers::{
+    NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, initialize, login,
+    request, task_key,
+};
+use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
 async fn call_update_task_returns_task_title_and_sets_status() {
@@ -38,7 +39,7 @@ async fn call_update_task_returns_task_title_and_sets_status() {
 async fn call_update_task_fails_when_arguments_are_invalid() {
     let (server, person, agent) = tasks::setup().await;
     let task = tasks::create(&server, &agent, SPACE, "Original").await;
-    let original = tasks::read(&server, &person, "TK-1").await;
+    let original = tasks::read(&server, &person, &task_key(1)).await;
     for changes in [
         json!({}),
         json!({"unknown":"private-sentinel"}),
@@ -62,7 +63,7 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
             &server,
             &agent,
             Method::PATCH,
-            &format!("{TASKS}/{}", task["task_id"].as_str().unwrap()),
+            &format!("{}/{}", tasks_path(), task["task_id"].as_str().unwrap()),
             changes,
         )
         .await;
@@ -73,15 +74,17 @@ async fn call_update_task_fails_when_arguments_are_invalid() {
         assert_eq!(error["errors"], problem["errors"]);
         assert!(!error.to_string().contains("private-sentinel"));
     }
-    assert_eq!(tasks::read(&server, &person, "TK-1").await, original);
+    assert_eq!(tasks::read(&server, &person, &task_key(1)).await, original);
     server.stop().await;
 }
 
 #[tokio::test]
 async fn call_update_task_fails_when_task_is_outside_writable_party() {
+    let first = task_key(1);
+    let second = task_key(2);
     let (server, person, owner_agent) = tasks::setup().await;
     let alice_task = tasks::create(&server, &owner_agent, SPACE, "Alice task").await;
-    let alice_original = tasks::read(&server, &person, "TK-1").await;
+    let alice_original = tasks::read(&server, &person, &first).await;
     let bob = login(&server, "bob").await;
     let bob_agent = authorize_for(&server, &bob, "Bob agent").await;
     let unknown = call_error(
@@ -102,7 +105,7 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
             &server,
             &owner_agent,
             "update_task",
-            json!({"task_id":"TK-1", "state":"done"})
+            json!({"task_id":task_key(1), "state":"done"})
         )
         .await,
         unknown
@@ -113,7 +116,7 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
         "space.permission_required"
     );
     let bob_task = tasks::create(&server, &bob_agent, SPACE, "Bob task").await;
-    let bob_original = tasks::read(&server, &person, "TK-2").await;
+    let bob_original = tasks::read(&server, &person, &second).await;
     let bob_close = json!({"task_id":bob_task["task_id"], "state":"done"});
     assert_eq!(
         call_error(&server, &owner_agent, "update_task", bob_close.clone()).await["code"],
@@ -134,8 +137,8 @@ async fn call_update_task_fails_when_task_is_outside_writable_party() {
         call_error(&server, &bob_agent, "update_task", bob_close).await,
         unknown
     );
-    assert_eq!(tasks::read(&server, &person, "TK-1").await, alice_original);
-    assert_eq!(tasks::read(&server, &person, "TK-2").await, bob_original);
+    assert_eq!(tasks::read(&server, &person, &first).await, alice_original);
+    assert_eq!(tasks::read(&server, &person, &second).await, bob_original);
     server.stop().await;
 }
 

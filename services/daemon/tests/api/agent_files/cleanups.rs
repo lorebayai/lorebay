@@ -6,9 +6,9 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use url::Url;
 
-use crate::helpers::{Server, assert_problem};
+use crate::helpers::{Server, assert_problem, file_key, upload_ok};
 
-use super::helpers::{complete, prepare, register, upload_ok};
+use super::helpers::{complete, prepare, register};
 
 const FILE_COUNT: usize = 101;
 const INTERVAL_SECONDS: u64 = 5;
@@ -57,9 +57,9 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
     for location in &locations {
         assert!(!files.join(location).exists());
     }
-    for key in ["FL-1", "FL-101"] {
+    for key in [file_key(1), file_key(101)] {
         assert_problem(
-            complete(&server, &agent, &task, key).await,
+            complete(&server, &agent, &task, &key).await,
             StatusCode::NOT_FOUND,
             "agent_file.not_found",
         )

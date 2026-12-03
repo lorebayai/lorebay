@@ -1,13 +1,13 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, list_page, login};
+use crate::helpers::{
+    ACCEPT_TYPES, NEWEST_VERSION, Server, VERSION_HEADER, authorize_for, call, call_error,
+    knowledge_key, list_page, login, mcp_path, request_body, request_key, task_key,
+};
 use crate::knowledge::helpers::{CONTENT_LIMIT, padded_body};
-use crate::person_requests::helpers::{self as person_requests, PATH};
+use crate::person_requests::helpers::{self as person_requests, requests_path};
 use crate::tasks::helpers::{self as tasks, SPACE};
-
-use super::super::{ACCEPT_TYPES, NEWEST_VERSION, VERSION_HEADER, request_body};
-use super::{call, call_error};
 
 #[tokio::test]
 async fn call_create_person_request_returns_task_title_and_pending_person_request() {
@@ -24,7 +24,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
     for (index, body) in [
         person_requests::creation("New guide"),
         json!({"action":"change", "target_name":"Existing", "name":"Renamed", "summary":"New summary", "content":"New content"}),
-        json!({"action":"delete", "target_key":"KN-1"}),
+        json!({"action":"delete", "target_key":knowledge_key(1)}),
     ].into_iter().enumerate() {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
@@ -33,8 +33,8 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         assert_eq!(result["status"], "pending");
         assert_eq!(result["requester_agent_name"], "Research agent");
         assert_eq!(result["requested_by"], "alice");
-        assert_eq!(result["from_task_key"], "TK-1");
-        let key = format!("RQ-{}", index + 1);
+        assert_eq!(result["from_task_key"], task_key(1));
+        let key = request_key(index + 1);
         let mut read = person_requests::read(&server, &person, &key).await;
         read["task_title"] = json!("Improve guide");
         read["space_key"] = json!(SPACE);
@@ -42,13 +42,16 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         assert_eq!(result, read);
     }
     assert_eq!(
-        person_requests::entry(&server, &person, "KN-1").await["name"],
+        person_requests::entry(&server, &person, &knowledge_key(1)).await["name"],
         "Existing"
     );
-    assert_eq!(tasks::read(&server, &person, "TK-1").await["state"], "done");
+    assert_eq!(
+        tasks::read(&server, &person, &task_key(1)).await["state"],
+        "done"
+    );
     assert_invalid_person_requests(&server, &agent, &task).await;
     assert_eq!(
-        list_page(&server, &person, PATH, &[]).await["data"]
+        list_page(&server, &person, &requests_path(), &[]).await["data"]
             .as_array()
             .unwrap()
             .len(),
@@ -71,7 +74,7 @@ async fn call_create_person_request_fails_when_task_belongs_to_another_party() {
         "space.permission_required"
     );
     assert_eq!(
-        list_page(&server, &person, PATH, &[]).await["data"],
+        list_page(&server, &person, &requests_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -96,7 +99,7 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
     let result = response.json::<Value>().await.unwrap()["result"].clone();
     assert_eq!(result["isError"], false, "{result}");
     assert_eq!(result["structuredContent"]["task_title"], "Large request");
-    let stored = person_requests::read(&server, &person, "RQ-1").await;
+    let stored = person_requests::read(&server, &person, &request_key(1)).await;
     assert_eq!(stored["new_content"], "x".repeat(CONTENT_LIMIT));
     assert_eq!(stored["new_name"], "\u{1f601}".repeat(200));
     assert_eq!(stored["new_summary"], "\u{1f600}".repeat(500));
@@ -125,7 +128,7 @@ async fn call_create_person_request_accepts_content_at_size_limit() {
     assert_eq!(error["code"], "request.invalid_body");
     assert_eq!(error["errors"][0]["field"], "content");
     assert_eq!(
-        list_page(&server, &person, PATH, &[]).await["data"]
+        list_page(&server, &person, &requests_path(), &[]).await["data"]
             .as_array()
             .unwrap()
             .len(),
@@ -141,7 +144,7 @@ async fn call_list_person_requests_matches_keyword() {
     for body in [
         person_requests::creation("Needle name"),
         json!({"action":"create", "name":"Other", "summary":"Needle summary", "content":"Body"}),
-        json!({"action":"change", "target_key":"KN-1", "content":"Body"}),
+        json!({"action":"change", "target_key":knowledge_key(1), "content":"Body"}),
         json!({"action":"create", "name":"Unrelated", "summary":"Summary", "content":"Needle in content only"}),
     ] {
         person_requests::submit(&server, &person, body).await;
@@ -154,7 +157,10 @@ async fn call_list_person_requests_matches_keyword() {
         if let Some(cursor) = arguments["cursor"].as_str() {
             query.push(("cursor", cursor));
         }
-        assert_eq!(page, list_page(&server, &person, PATH, &query).await);
+        assert_eq!(
+            page,
+            list_page(&server, &person, &requests_path(), &query).await
+        );
         assert!(page["data"][0].get("new_content").is_none());
         rows.push(page["data"][0]["key"].clone());
         let Some(cursor) = page["meta"]["next_cursor"].as_str() else {
@@ -163,7 +169,14 @@ async fn call_list_person_requests_matches_keyword() {
         assert!(rows.len() < 3);
         arguments["cursor"] = json!(cursor);
     }
-    assert_eq!(rows, vec![json!("RQ-3"), json!("RQ-2"), json!("RQ-1")]);
+    assert_eq!(
+        rows,
+        vec![
+            json!(request_key(3)),
+            json!(request_key(2)),
+            json!(request_key(1))
+        ]
+    );
     assert_invalid_filters(&server, &agent).await;
     server.stop().await;
 }
@@ -174,12 +187,12 @@ async fn call_list_person_requests_returns_only_matching_status() {
     for name in ["Pending guide", "Approved guide", "Rejected guide"] {
         person_requests::submit(&server, &person, person_requests::creation(name)).await;
     }
-    person_requests::approve(&server, &person, "RQ-2").await;
-    person_requests::reject(&server, &person, "RQ-3").await;
+    person_requests::approve(&server, &person, &request_key(2)).await;
+    person_requests::reject(&server, &person, &request_key(3)).await;
     for (status, key) in [
-        ("pending", "RQ-1"),
-        ("approved", "RQ-2"),
-        ("rejected", "RQ-3"),
+        ("pending", request_key(1)),
+        ("approved", request_key(2)),
+        ("rejected", request_key(3)),
     ] {
         let result = call(
             &server,
@@ -193,7 +206,7 @@ async fn call_list_person_requests_returns_only_matching_status() {
             list_page(
                 &server,
                 &person,
-                PATH,
+                &requests_path(),
                 &[("status", status), ("keyword", "guide")]
             )
             .await
@@ -212,23 +225,31 @@ async fn call_get_person_request_returns_rejection_reason() {
     person_requests::submit(
         &server,
         &person,
-        json!({"action":"change", "target_key":"KN-1", "content":"Proposed content"}),
+        json!({"action":"change", "target_key":knowledge_key(1), "content":"Proposed content"}),
     )
     .await;
-    let arguments = json!({"space":SPACE, "key":"RQ-1"});
+    let arguments = json!({"space":SPACE, "key":request_key(1)});
     let pending = call(&server, &agent, "get_request", arguments.clone()).await;
     assert_eq!(pending["outdated"], false);
     assert_eq!(pending["space_key"], SPACE);
     assert_eq!(pending["space_name"], "Team");
-    assert_eq!(pending["target"], json!({"key":"KN-1","name":"Guide"}));
+    assert_eq!(
+        pending["target"],
+        json!({"key":knowledge_key(1),"name":"Guide"})
+    );
     assert!(pending["created_at"].as_i64().unwrap() > 0);
-    person_requests::change_entry(&server, &person, "KN-1", json!({"content":"Direct change"}))
-        .await;
+    person_requests::change_entry(
+        &server,
+        &person,
+        &knowledge_key(1),
+        json!({"content":"Direct change"}),
+    )
+    .await;
     let changed = call(&server, &agent, "get_request", arguments.clone()).await;
     assert_eq!(changed["outdated"], true);
-    person_requests::reject(&server, &person, "RQ-1").await;
+    person_requests::reject(&server, &person, &request_key(1)).await;
     let rejected = call(&server, &agent, "get_request", arguments).await;
-    let mut read = person_requests::read(&server, &person, "RQ-1").await;
+    let mut read = person_requests::read(&server, &person, &request_key(1)).await;
     read["space_key"] = json!(SPACE);
     read["space_name"] = json!("Team");
     assert_eq!(rejected, read);
@@ -243,7 +264,7 @@ async fn call_get_person_request_returns_rejection_reason() {
             &server,
             &agent,
             "get_request",
-            json!({"space":SPACE, "key":"RQ-99"})
+            json!({"space":SPACE, "key":request_key(99)})
         )
         .await["code"],
         "person_request.not_found"
@@ -253,7 +274,7 @@ async fn call_get_person_request_returns_rejection_reason() {
             &server,
             &agent,
             "get_request",
-            json!({"space":SPACE, "key":"RQ-1", "unknown":"refused"})
+            json!({"space":SPACE, "key":request_key(1), "unknown":"refused"})
         )
         .await["code"],
         "request.invalid_body"
@@ -272,13 +293,13 @@ async fn assert_invalid_person_requests(server: &Server, agent: &Value, task: &V
         json!({"action":"create", "name":"Guide", "summary":"x".repeat(501), "content":"Content"}),
         json!({"action":"create", "name":"Guide", "summary":"Summary", "content":""}),
         json!({"action":"create", "name":"Guide", "summary":"Summary", "content":false}),
-        json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_key":"KN-1"}),
-        json!({"action":"change", "target_key":"KN-1"}),
-        json!({"action":"change", "target_key":"KN-1", "target_name":"Existing", "content":"Content"}),
+        json!({"action":"create", "name":"Guide", "summary":"Summary", "content":"Content", "target_key":knowledge_key(1)}),
+        json!({"action":"change", "target_key":knowledge_key(1)}),
+        json!({"action":"change", "target_key":knowledge_key(1), "target_name":"Existing", "content":"Content"}),
         json!({"action":"delete"}),
-        json!({"action":"delete", "target_key":"KN-1", "content":"Content"}),
-        json!({"action":"delete", "target_key":"KN-1", "space":SPACE}),
-        json!({"action":"delete", "target_key":"KN-1", "unknown":"refused"}),
+        json!({"action":"delete", "target_key":knowledge_key(1), "content":"Content"}),
+        json!({"action":"delete", "target_key":knowledge_key(1), "space":SPACE}),
+        json!({"action":"delete", "target_key":knowledge_key(1), "unknown":"refused"}),
     ] {
         let mut arguments = body;
         arguments["task_id"] = task["task_id"].clone();
@@ -342,7 +363,7 @@ fn escaped_person_request(task: &Value) -> String {
 async fn raw(server: &Server, agent: &Value, method: &str, body: String) -> Response {
     let mut request = server
         .client
-        .post(format!("http://{}/mcp", server.address))
+        .post(format!("http://{}{}", server.address, mcp_path()))
         .bearer_auth(agent["access_token"].as_str().unwrap())
         .header("content-type", "application/json")
         .header("accept", ACCEPT_TYPES)

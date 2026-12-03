@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, list_response,
-    login, request,
+    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, knowledge_key, list_page,
+    list_response, login, request, request_key, space_path, task_key,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -17,7 +17,7 @@ mod revisions;
 async fn submit_person_request_returns_pending_person_request_with_key() {
     let (server, owner) = setup().await;
     let person_request = submit(&server, &owner, creation("Guide")).await;
-    assert_eq!(person_request["key"], "RQ-1");
+    assert_eq!(person_request["key"], request_key(1));
     assert_eq!(person_request["action"], "create");
     assert_eq!(person_request["status"], "pending");
     assert_eq!(person_request["requested_by"], "alice");
@@ -26,24 +26,24 @@ async fn submit_person_request_returns_pending_person_request_with_key() {
     assert_eq!(person_request["new_content"], "Content");
     assert_eq!(person_request["from_task_key"], Value::Null);
     assert_eq!(person_request["outdated"], false);
-    assert_eq!(read(&server, &owner, "RQ-1").await, person_request);
+    assert_eq!(read(&server, &owner, &request_key(1)).await, person_request);
     assert_eq!(
         submit(&server, &owner, creation("Next")).await["key"],
-        "RQ-2"
+        request_key(2)
     );
     for target in [
         json!({"action":"delete","target_name":"Missing"}),
-        json!({"action":"delete","target_key":"KN-99"}),
+        json!({"action":"delete","target_key":knowledge_key(99)}),
     ] {
         assert_problem(
-            request(&server, &owner, Method::POST, PATH, target).await,
+            request(&server, &owner, Method::POST, &requests_path(), target).await,
             StatusCode::NOT_FOUND,
             "knowledge.not_found",
         )
         .await;
     }
     assert_eq!(
-        list_page(&server, &owner, KNOWLEDGE, &[]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
         json!([])
     );
 }
@@ -60,9 +60,9 @@ async fn submit_person_request_records_source_task_when_agent_submits() {
     assert_eq!(result["requested_by"], "alice");
     let mut expected = result;
     expected.as_object_mut().unwrap().remove("task_title");
-    assert_eq!(read(&server, &owner, "RQ-1").await, expected);
+    assert_eq!(read(&server, &owner, &request_key(1)).await, expected);
     for (caller, path, code) in [
-        (&agent, PATH.to_owned(), "auth.person_required"),
+        (&agent, requests_path(), "auth.person_required"),
         (&owner, task_path(&task), "auth.agent_required"),
     ] {
         assert_problem(
@@ -101,7 +101,8 @@ async fn submit_person_request_succeeds_when_task_is_done() {
             &agent,
             Method::PATCH,
             &format!(
-                "/api/v1/spaces/SPACE-1/tasks/{}",
+                "{}/tasks/{}",
+                space_path("SPACE-1"),
                 task["task_id"].as_str().unwrap()
             ),
             json!({"state":"done"}),
@@ -114,7 +115,10 @@ async fn submit_person_request_succeeds_when_task_is_done() {
         submit_from_task(&server, &agent, &task).await["status"],
         "pending"
     );
-    assert_eq!(read(&server, &owner, "RQ-1").await["from_task_key"], "TK-1");
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["from_task_key"],
+        task_key(1)
+    );
 }
 
 #[tokio::test]
@@ -125,7 +129,7 @@ async fn submit_person_request_fails_when_person_is_viewer() {
     let agent = authorize_for(&server, &bob, "Viewer").await;
     let task = create_task(&server, &agent, "SPACE-1", "Existing task").await;
     space_member(&server, &owner, Method::PATCH, "viewer").await;
-    for (caller, path) in [(&bob, PATH.to_owned()), (&agent, task_path(&task))] {
+    for (caller, path) in [(&bob, requests_path()), (&agent, task_path(&task))] {
         assert_problem(
             request(&server, caller, Method::POST, &path, creation("Denied")).await,
             StatusCode::FORBIDDEN,
@@ -133,10 +137,13 @@ async fn submit_person_request_fails_when_person_is_viewer() {
         )
         .await;
     }
-    assert_eq!(list_page(&server, &bob, PATH, &[]).await["data"], json!([]));
+    assert_eq!(
+        list_page(&server, &bob, &requests_path(), &[]).await["data"],
+        json!([])
+    );
     submit(&server, &owner, creation("Visible")).await;
     assert_eq!(
-        read(&server, &agent, "RQ-1").await["new_content"],
+        read(&server, &agent, &request_key(1)).await["new_content"],
         "Content"
     );
 }
@@ -146,9 +153,9 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
     for body in [
-        json!({"action":"change","target_key":"KN-1"}),
-        json!({"action":"change","target_key":"KN-1","content":null}),
-        json!({"action":"change","target_name":"Guide","target_key":"KN-1","content":"New"}),
+        json!({"action":"change","target_key":knowledge_key(1)}),
+        json!({"action":"change","target_key":knowledge_key(1),"content":null}),
+        json!({"action":"change","target_name":"Guide","target_key":knowledge_key(1),"content":"New"}),
         json!({"action":"change","target_name":null,"target_key":null,"name":"Other"}),
         json!({"action":"delete","target_name":"Guide","content":"Forbidden"}),
         json!({"action":"create","name":"a/../b","summary":"Summary","content":"Body"}),
@@ -156,14 +163,14 @@ async fn submit_person_request_fails_when_change_carries_no_field() {
         json!({"action":"create","name":"Guide","summary":"Summary","content":"a".repeat(1024*1024+1)}),
     ] {
         assert_problem(
-            request(&server, &owner, Method::POST, PATH, body).await,
+            request(&server, &owner, Method::POST, &requests_path(), body).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_body",
         )
         .await;
     }
     assert_eq!(
-        list_page(&server, &owner, PATH, &[]).await["data"],
+        list_page(&server, &owner, &requests_path(), &[]).await["data"],
         json!([])
     );
 }
@@ -204,13 +211,27 @@ async fn submit_person_request_fails_when_task_belongs_to_another_party() {
     )
     .await;
     assert_problem(
-        request(&server, &bob, Method::POST, PATH, creation("Denied")).await,
+        request(
+            &server,
+            &bob,
+            Method::POST,
+            &requests_path(),
+            creation("Denied"),
+        )
+        .await,
         StatusCode::NOT_FOUND,
         "space.not_found",
     )
     .await;
     assert_problem(
-        request(&server, &bob, Method::GET, &by_key("RQ-1"), Value::Null).await,
+        request(
+            &server,
+            &bob,
+            Method::GET,
+            &by_key(&request_key(1)),
+            Value::Null,
+        )
+        .await,
         StatusCode::NOT_FOUND,
         "space.not_found",
     )
@@ -223,26 +244,26 @@ async fn list_person_requests_returns_only_matching_status() {
     for name in ["First", "Second", "Third", "Fourth"] {
         submit(&server, &owner, creation(name)).await;
     }
-    approve(&server, &owner, "RQ-1").await;
-    reject(&server, &owner, "RQ-2").await;
+    approve(&server, &owner, &request_key(1)).await;
+    reject(&server, &owner, &request_key(2)).await;
     let page = list_page(
         &server,
         &owner,
-        PATH,
+        &requests_path(),
         &[("status", "pending"), ("page_size", "1")],
     )
     .await;
-    assert_eq!(page["data"][0]["key"], "RQ-4");
+    assert_eq!(page["data"][0]["key"], request_key(4));
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     assert_eq!(
         list_page(
             &server,
             &owner,
-            PATH,
+            &requests_path(),
             &[("status", "pending"), ("cursor", cursor)]
         )
         .await["data"][0]["key"],
-        "RQ-3"
+        request_key(3)
     );
     for query in [
         vec![("status", "approved"), ("cursor", cursor)],
@@ -256,20 +277,20 @@ async fn list_person_requests_returns_only_matching_status() {
         vec![("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(PATH, &server, &owner, &query).await,
+            list_response(&requests_path(), &server, &owner, &query).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_query",
         )
         .await;
     }
-    for (status, key) in [("approved", "RQ-1"), ("rejected", "RQ-2")] {
-        let page = list_page(&server, &owner, PATH, &[("status", status)]).await;
+    for (status, key) in [("approved", request_key(1)), ("rejected", request_key(2))] {
+        let page = list_page(&server, &owner, &requests_path(), &[("status", status)]).await;
         assert_eq!(page["data"].as_array().unwrap().len(), 1);
         assert_eq!(page["data"][0]["key"], key);
     }
-    let all = list_page(&server, &owner, PATH, &[]).await;
-    assert_eq!(all["data"][0]["key"], "RQ-4");
-    assert_eq!(all["data"][3]["key"], "RQ-1");
+    let all = list_page(&server, &owner, &requests_path(), &[]).await;
+    assert_eq!(all["data"][0]["key"], request_key(4));
+    assert_eq!(all["data"][3]["key"], request_key(1));
 }
 
 #[tokio::test]
@@ -277,14 +298,20 @@ async fn list_person_requests_shows_target_and_proposed_summary() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
     submit(&server,&owner,json!({"action":"change","target_name":"guide","name":"Renamed","summary":"Proposed summary"})).await;
-    let page = list_page(&server, &owner, PATH, &[]).await;
+    let page = list_page(&server, &owner, &requests_path(), &[]).await;
     let row = &page["data"][0];
-    assert_eq!(row["target"], json!({"key":"KN-1","name":"Guide"}));
+    assert_eq!(
+        row["target"],
+        json!({"key":knowledge_key(1),"name":"Guide"})
+    );
     assert_eq!(row["new_name"], "Renamed");
     assert_eq!(row["new_summary"], "Proposed summary");
     assert_eq!(row["requested_by"], "alice");
     assert!(row.get("new_content").is_none());
-    assert_eq!(read(&server, &owner, "RQ-1").await["base_version"], 1);
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["base_version"],
+        1
+    );
 }
 
 #[tokio::test]
@@ -298,7 +325,7 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
     submit(
         &server,
         &owner,
-        json!({"action":"change","target_key":"KN-1","content":"Unrelated"}),
+        json!({"action":"change","target_key":knowledge_key(1),"content":"Unrelated"}),
     )
     .await;
     submit(&server, &owner, creation("Unrelated")).await;
@@ -313,7 +340,7 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
         if let Some(cursor) = cursor.as_deref() {
             query.push(("cursor", cursor));
         }
-        let page = list_page(&server, &owner, PATH, &query).await;
+        let page = list_page(&server, &owner, &requests_path(), &query).await;
         keys.push(page["data"][0]["key"].as_str().unwrap().to_owned());
         let Some(next) = page["meta"]["next_cursor"].as_str() else {
             break;
@@ -321,18 +348,18 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
         cursor = Some(next.to_owned());
         assert!(keys.len() < 4);
     }
-    assert_eq!(keys, ["RQ-3", "RQ-2", "RQ-1"]);
+    assert_eq!(keys, [request_key(3), request_key(2), request_key(1)]);
     for keyword in ["%", "_", "\\", "a%_b\\"] {
-        let page = list_page(&server, &owner, PATH, &[("keyword", keyword)]).await;
+        let page = list_page(&server, &owner, &requests_path(), &[("keyword", keyword)]).await;
         assert_eq!(page["data"].as_array().unwrap().len(), 1);
-        assert_eq!(page["data"][0]["key"], "RQ-2");
+        assert_eq!(page["data"][0]["key"], request_key(2));
     }
-    reject(&server, &owner, "RQ-2").await;
+    reject(&server, &owner, &request_key(2)).await;
     assert_eq!(
         list_page(
             &server,
             &owner,
-            PATH,
+            &requests_path(),
             &[("status", "pending"), ("keyword", "a%_b\\")]
         )
         .await["data"],
@@ -340,7 +367,7 @@ async fn list_person_requests_matches_keyword_in_proposed_name_summary_and_targe
     );
     for keyword in [String::new(), " ".to_owned(), "a".repeat(201)] {
         assert_problem(
-            list_response(PATH, &server, &owner, &[("keyword", &keyword)]).await,
+            list_response(&requests_path(), &server, &owner, &[("keyword", &keyword)]).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_query",
         )
@@ -354,7 +381,7 @@ async fn submit_person_request_accepts_content_at_size_limit() {
     let agent = authorize_for(&server, &owner, "Writer").await;
     let task = create_task(&server, &agent, "SPACE-1", "Large request").await;
     seed(&server, &owner, &"\u{1f680}".repeat(200)).await;
-    for (caller, path) in [(&owner, PATH.to_owned()), (&agent, task_path(&task))] {
+    for (caller, path) in [(&owner, requests_path()), (&agent, task_path(&task))] {
         for action in ["create", "change"] {
             let target = if action == "change" {
                 format!(",\"target_name\":\"{}\"", "\\ud83d\\ude80".repeat(200))
@@ -401,7 +428,7 @@ async fn read_person_request_marks_outdated_when_entry_has_newer_version() {
     submit(
         &server,
         &owner,
-        json!({"action":"change","target_key":"KN-1","content":"Proposed"}),
+        json!({"action":"change","target_key":knowledge_key(1),"content":"Proposed"}),
     )
     .await;
     data(
@@ -409,30 +436,36 @@ async fn read_person_request_marks_outdated_when_entry_has_newer_version() {
             &server,
             &owner,
             Method::PATCH,
-            &format!("{KNOWLEDGE}/by-key/KN-1"),
+            &format!("{}/by-key/{}", knowledge_path(), knowledge_key(1)),
             json!({"version":1,"name":"Renamed"}),
         )
         .await,
         StatusCode::OK,
     )
     .await;
-    assert_eq!(read(&server, &owner, "RQ-1").await["outdated"], true);
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["outdated"],
+        true
+    );
     data(
         request(
             &server,
             &owner,
             Method::PATCH,
-            &format!("{KNOWLEDGE}/by-key/KN-1"),
+            &format!("{}/by-key/{}", knowledge_path(), knowledge_key(1)),
             json!({"version":1,"summary":"Changed"}),
         )
         .await,
         StatusCode::OK,
     )
     .await;
-    assert_eq!(read(&server, &owner, "RQ-1").await["outdated"], true);
-    reject(&server, &owner, "RQ-1").await;
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["outdated"],
+        true
+    );
+    reject(&server, &owner, &request_key(1)).await;
     assert!(
-        read(&server, &owner, "RQ-1")
+        read(&server, &owner, &request_key(1))
             .await
             .get("outdated")
             .is_none()
@@ -443,30 +476,42 @@ async fn read_person_request_marks_outdated_when_entry_has_newer_version() {
 async fn read_person_request_marks_outdated_when_create_name_exists() {
     let (server, owner) = setup().await;
     submit(&server, &owner, creation("Guide")).await;
-    assert_eq!(read(&server, &owner, "RQ-1").await["outdated"], false);
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["outdated"],
+        false
+    );
     seed(&server, &owner, "GUIDE").await;
-    assert_eq!(read(&server, &owner, "RQ-1").await["outdated"], true);
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["outdated"],
+        true
+    );
     data(
         request(
             &server,
             &owner,
             Method::DELETE,
-            &format!("{KNOWLEDGE}/by-key/KN-1?version=1"),
+            &format!("{}/by-key/{}?version=1", knowledge_path(), knowledge_key(1)),
             Value::Null,
         )
         .await,
         StatusCode::OK,
     )
     .await;
-    assert_eq!(read(&server, &owner, "RQ-1").await["outdated"], true);
-    reject(&server, &owner, "RQ-1").await;
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["outdated"],
+        true
+    );
+    reject(&server, &owner, &request_key(1)).await;
     assert!(
-        read(&server, &owner, "RQ-1")
+        read(&server, &owner, &request_key(1))
             .await
             .get("outdated")
             .is_none()
     );
-    assert_eq!(entry(&server, &owner, "KN-1").await["kind"], "deletion");
+    assert_eq!(
+        entry(&server, &owner, &knowledge_key(1)).await["kind"],
+        "deletion"
+    );
 }
 
 #[tokio::test]
@@ -480,14 +525,15 @@ async fn read_person_request_keeps_person_request_when_source_task_was_deleted()
         &owner,
         Method::DELETE,
         &format!(
-            "/api/v1/spaces/SPACE-1/tasks/{}",
+            "{}/tasks/{}",
+            space_path("SPACE-1"),
             task["task_id"].as_str().unwrap()
         ),
         Value::Null,
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let person_request = read(&server, &owner, "RQ-1").await;
+    let person_request = read(&server, &owner, &request_key(1)).await;
     assert_eq!(person_request["from_task_key"], Value::Null);
     assert_eq!(person_request["new_content"], "Content");
     assert_eq!(person_request["requester_agent_name"], "Writer");
@@ -504,9 +550,15 @@ async fn approve_person_request_creates_entry_that_agents_can_read() {
     assert_eq!(approved["status"], "approved");
     assert_eq!(approved["decided_by"], "alice");
     assert!(approved["decided_at"].as_i64().unwrap() > 0);
-    assert_eq!(approved["target"], json!({"key":"KN-1","name":"Guide"}));
-    assert_eq!(entry(&server, &agent, "KN-1").await["content"], "Content");
-    assert_eq!(read(&server, &bob, "RQ-1").await, approved);
+    assert_eq!(
+        approved["target"],
+        json!({"key":knowledge_key(1),"name":"Guide"})
+    );
+    assert_eq!(
+        entry(&server, &agent, &knowledge_key(1)).await["content"],
+        "Content"
+    );
+    assert_eq!(read(&server, &bob, &request_key(1)).await, approved);
 }
 
 #[tokio::test]
@@ -518,13 +570,13 @@ async fn approve_person_request_fails_when_contributor_approves_own_partys_perso
     let agent = authorize_for(&server, &bob, "Writer").await;
     let task = create_task(&server, &agent, "SPACE-1", "Work").await;
     submit_from_task(&server, &agent, &task).await;
-    for key in ["RQ-1", "RQ-2"] {
+    for key in [request_key(1), request_key(2)] {
         assert_problem(
             request(
                 &server,
                 &bob,
                 Method::POST,
-                &format!("{}/approve", by_key(key)),
+                &format!("{}/approve", by_key(&key)),
                 json!({"revision":1}),
             )
             .await,
@@ -532,7 +584,7 @@ async fn approve_person_request_fails_when_contributor_approves_own_partys_perso
             "person_request.own_party",
         )
         .await;
-        assert_eq!(read(&server, &bob, key).await["status"], "pending");
+        assert_eq!(read(&server, &bob, &key).await["status"], "pending");
     }
 }
 
@@ -543,8 +595,14 @@ async fn approve_person_request_succeeds_when_admin_approves_own_person_request(
     space_member(&server, &owner, Method::PATCH, "admin").await;
     let bob = login(&server, "bob").await;
     submit(&server, &bob, creation("Admin guide")).await;
-    assert_eq!(approve(&server, &bob, "RQ-1").await["decided_by"], "bob");
-    assert_eq!(entry(&server, &bob, "KN-1").await["applied_by"], "bob");
+    assert_eq!(
+        approve(&server, &bob, &request_key(1)).await["decided_by"],
+        "bob"
+    );
+    assert_eq!(
+        entry(&server, &bob, &knowledge_key(1)).await["applied_by"],
+        "bob"
+    );
 }
 
 #[tokio::test]
@@ -566,7 +624,7 @@ async fn approve_person_request_succeeds_when_another_contributor_approves() {
                 &server,
                 &owner,
                 Method::POST,
-                &format!("/api/v1/spaces/SPACE-1/members/{person}"),
+                &format!("{}/members/{person}", space_path("SPACE-1")),
                 json!({"role":"contributor"}),
             )
             .await,
@@ -578,10 +636,13 @@ async fn approve_person_request_succeeds_when_another_contributor_approves() {
     let charlie = login(&server, "charlie").await;
     submit(&server, &bob, creation("Guide")).await;
     assert_eq!(
-        approve(&server, &charlie, "RQ-1").await["decided_by"],
+        approve(&server, &charlie, &request_key(1)).await["decided_by"],
         "charlie"
     );
-    assert_eq!(entry(&server, &bob, "KN-1").await["applied_by"], "charlie");
+    assert_eq!(
+        entry(&server, &bob, &knowledge_key(1)).await["applied_by"],
+        "charlie"
+    );
 }
 
 #[tokio::test]
@@ -598,7 +659,7 @@ async fn approve_person_request_fails_when_caller_is_agent() {
                 &server,
                 &agent,
                 Method::POST,
-                &format!("{}/{action}", by_key("RQ-1")),
+                &format!("{}/{action}", by_key(&request_key(1))),
                 body,
             )
             .await,
@@ -607,7 +668,10 @@ async fn approve_person_request_fails_when_caller_is_agent() {
         )
         .await;
     }
-    assert_eq!(read(&server, &owner, "RQ-1").await["status"], "pending");
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["status"],
+        "pending"
+    );
 }
 
 #[tokio::test]
@@ -625,7 +689,7 @@ async fn approve_person_request_fails_when_person_is_viewer() {
                 &server,
                 &bob,
                 Method::POST,
-                &format!("{}/{action}", by_key("RQ-1")),
+                &format!("{}/{action}", by_key(&request_key(1))),
                 body,
             )
             .await,
@@ -634,7 +698,10 @@ async fn approve_person_request_fails_when_person_is_viewer() {
         )
         .await;
     }
-    assert_eq!(read(&server, &bob, "RQ-1").await["status"], "pending");
+    assert_eq!(
+        read(&server, &bob, &request_key(1)).await["status"],
+        "pending"
+    );
 }
 
 #[tokio::test]
@@ -655,7 +722,7 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
                     &server,
                     &owner,
                     Method::DELETE,
-                    &format!("{KNOWLEDGE}/by-key/KN-2?version=1"),
+                    &format!("{}/by-key/{}?version=1", knowledge_path(), knowledge_key(2)),
                     Value::Null,
                 )
                 .await,
@@ -668,7 +735,7 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
                 &server,
                 &owner,
                 Method::POST,
-                &format!("{}/approve", by_key("RQ-1")),
+                &format!("{}/approve", by_key(&request_key(1))),
                 json!({"revision":1}),
             )
             .await,
@@ -677,8 +744,11 @@ async fn approve_person_request_fails_when_rename_target_belongs_to_another_entr
         )
         .await;
         assert!(!error["title"].as_str().unwrap().contains("roll it back"));
-        assert_eq!(read(&server, &owner, "RQ-1").await["status"], "pending");
-        assert_eq!(entry(&server, &owner, "KN-1").await, original);
+        assert_eq!(
+            read(&server, &owner, &request_key(1)).await["status"],
+            "pending"
+        );
+        assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, original);
     }
 }
 
@@ -687,14 +757,19 @@ async fn approve_person_request_fails_when_person_request_is_already_decided() {
     let (server, owner) = setup().await;
     submit(&server, &owner, creation("First")).await;
     submit(&server, &owner, creation("Second")).await;
-    approve(&server, &owner, "RQ-1").await;
-    reject(&server, &owner, "RQ-2").await;
-    for key in ["RQ-1", "RQ-2", "RQ-99", "invalid"] {
+    approve(&server, &owner, &request_key(1)).await;
+    reject(&server, &owner, &request_key(2)).await;
+    for key in [
+        &*request_key(1),
+        &*request_key(2),
+        &*request_key(99),
+        "invalid",
+    ] {
         for (action, body) in [
             ("approve", json!({"revision":1})),
             ("reject", json!({"revision":1,"reason":"Again"})),
         ] {
-            let (status, code) = if key == "RQ-1" || key == "RQ-2" {
+            let (status, code) = if key == request_key(1) || key == request_key(2) {
                 (StatusCode::CONFLICT, "person_request.decided")
             } else {
                 (StatusCode::NOT_FOUND, "person_request.not_found")
@@ -715,7 +790,14 @@ async fn approve_person_request_fails_when_person_request_is_already_decided() {
         }
     }
     assert_problem(
-        request(&server, &owner, Method::GET, &by_key("RQ-99"), Value::Null).await,
+        request(
+            &server,
+            &owner,
+            Method::GET,
+            &by_key(&request_key(99)),
+            Value::Null,
+        )
+        .await,
         StatusCode::NOT_FOUND,
         "person_request.not_found",
     )
@@ -726,7 +808,7 @@ async fn approve_person_request_fails_when_person_request_is_already_decided() {
 async fn reject_person_request_keeps_person_request_with_reason() {
     let (server, owner) = setup().await;
     submit(&server, &owner, creation("Guide")).await;
-    let rejected = reject(&server, &owner, "RQ-1").await;
+    let rejected = reject(&server, &owner, &request_key(1)).await;
     assert_eq!(rejected["status"], "rejected");
     assert_eq!(rejected["new_content"], "Content");
     assert_eq!(rejected["reject_reason"], "Superseded");
@@ -735,9 +817,9 @@ async fn reject_person_request_keeps_person_request_with_reason() {
     assert!(rejected["decided_at"].as_i64().unwrap() > 0);
     space_member(&server, &owner, Method::POST, "viewer").await;
     let bob = login(&server, "bob").await;
-    assert_eq!(read(&server, &bob, "RQ-1").await, rejected);
+    assert_eq!(read(&server, &bob, &request_key(1)).await, rejected);
     assert_eq!(
-        list_page(&server, &owner, KNOWLEDGE, &[]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
         json!([])
     );
 }
@@ -757,7 +839,7 @@ async fn reject_person_request_fails_when_reason_is_missing() {
                 &server,
                 &owner,
                 Method::POST,
-                &format!("{}/reject", by_key("RQ-1")),
+                &format!("{}/reject", by_key(&request_key(1))),
                 body,
             )
             .await,
@@ -766,14 +848,17 @@ async fn reject_person_request_fails_when_reason_is_missing() {
         )
         .await;
     }
-    assert_eq!(read(&server, &owner, "RQ-1").await["status"], "pending");
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["status"],
+        "pending"
+    );
     let reason = "\u{1f680}".repeat(2000);
     let result = data(
         request(
             &server,
             &owner,
             Method::POST,
-            &format!("{}/reject", by_key("RQ-1")),
+            &format!("{}/reject", by_key(&request_key(1))),
             json!({"revision":1,"reason":reason}),
         )
         .await,
@@ -792,12 +877,12 @@ async fn reject_person_request_withdraws_own_partys_person_request() {
     let agent = authorize_for(&server, &bob, "Writer").await;
     let task = create_task(&server, &agent, "SPACE-1", "Work").await;
     submit_from_task(&server, &agent, &task).await;
-    for key in ["RQ-1", "RQ-2"] {
-        assert_eq!(reject(&server, &bob, key).await["status"], "rejected");
-        assert_eq!(read(&server, &agent, key).await["decided_by"], "bob");
+    for key in [request_key(1), request_key(2)] {
+        assert_eq!(reject(&server, &bob, &key).await["status"], "rejected");
+        assert_eq!(read(&server, &agent, &key).await["decided_by"], "bob");
     }
     assert_eq!(
-        list_page(&server, &owner, KNOWLEDGE, &[]).await["data"],
+        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
         json!([])
     );
 }
@@ -806,7 +891,7 @@ async fn reject_person_request_withdraws_own_partys_person_request() {
 async fn approve_person_request_adds_version_with_approver_and_person_request() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
-    let before = versions(&server, &owner, "KN-1").await;
+    let before = versions(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(before.as_array().unwrap().len(), 1);
     assert_version(&before[0], 1, "content", "alice", None);
     space_member(&server, &owner, Method::POST, "contributor").await;
@@ -814,21 +899,24 @@ async fn approve_person_request_adds_version_with_approver_and_person_request() 
     let agent = authorize_for(&server, &owner, "Writer").await;
     let task = create_task(&server, &agent, "SPACE-1", "Revise guide").await;
     let person_request = data(request(&server, &agent, Method::POST, &task_path(&task),
-        json!({"action":"change","target_key":"KN-1","summary":"Approved summary","content":"Approved content"})).await,
+        json!({"action":"change","target_key":knowledge_key(1),"summary":"Approved summary","content":"Approved content"})).await,
         StatusCode::CREATED).await;
     assert_eq!(person_request["requested_by"], "alice");
     assert_eq!(person_request["task_title"], "Revise guide");
-    assert_eq!(approve(&server, &bob, "RQ-1").await["decided_by"], "bob");
-    let latest = entry(&server, &agent, "KN-1").await;
+    assert_eq!(
+        approve(&server, &bob, &request_key(1)).await["decided_by"],
+        "bob"
+    );
+    let latest = entry(&server, &agent, &knowledge_key(1)).await;
     assert_eq!(latest["content"], "Approved content");
     assert_eq!(latest["summary"], "Approved summary");
-    let history = versions(&server, &bob, "KN-1").await;
+    let history = versions(&server, &bob, &knowledge_key(1)).await;
     assert_eq!(history.as_array().unwrap().len(), 2);
-    assert_version(&history[0], 2, "content", "bob", Some("RQ-1"));
+    assert_version(&history[0], 2, "content", "bob", Some(&request_key(1)));
     assert_eq!(history[0]["applied_at"], latest["applied_at"]);
     assert_eq!(history[1], before[0]);
     assert_eq!(
-        old_entry(&server, &bob, "KN-1", 1).await["content"],
+        old_entry(&server, &bob, &knowledge_key(1), 1).await["content"],
         "Content"
     );
 }
@@ -846,20 +934,23 @@ async fn approve_person_request_applies_reconciled_content_after_revision() {
     change_entry(
         &server,
         &owner,
-        "KN-1",
+        &knowledge_key(1),
         json!({"content":"Intervening content","summary":"Current summary"}),
     )
     .await;
-    let before = versions(&server, &owner, "KN-1").await;
+    let before = versions(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(before.as_array().unwrap().len(), 2);
     assert_version(&before[0], 2, "content", "alice", None);
-    assert_eq!(read(&server, &owner, "RQ-1").await["outdated"], true);
+    assert_eq!(
+        read(&server, &owner, &request_key(1)).await["outdated"],
+        true
+    );
     assert_problem(
         request(
             &server,
             &owner,
             Method::POST,
-            &format!("{}/approve", by_key("RQ-1")),
+            &format!("{}/approve", by_key(&request_key(1))),
             json!({"revision":1}),
         )
         .await,
@@ -867,23 +958,23 @@ async fn approve_person_request_applies_reconciled_content_after_revision() {
         "person_request.outdated",
     )
     .await;
-    revise(&server, &owner, "RQ-1", json!({})).await;
-    approve_revision(&server, &owner, "RQ-1", 2).await;
-    let latest = entry(&server, &owner, "KN-1").await;
+    revise(&server, &owner, &request_key(1), json!({})).await;
+    approve_revision(&server, &owner, &request_key(1), 2).await;
+    let latest = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(latest["content"], "Proposed content");
     assert_eq!(latest["summary"], "Current summary");
-    let history = versions(&server, &owner, "KN-1").await;
+    let history = versions(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(history.as_array().unwrap().len(), 3);
-    assert_version(&history[0], 3, "content", "alice", Some("RQ-1"));
+    assert_version(&history[0], 3, "content", "alice", Some(&request_key(1)));
     assert_eq!(
         &history.as_array().unwrap()[1..],
         before.as_array().unwrap()
     );
-    let intervening = old_entry(&server, &owner, "KN-1", 2).await;
+    let intervening = old_entry(&server, &owner, &knowledge_key(1), 2).await;
     assert_eq!(intervening["content"], "Intervening content");
     assert_eq!(intervening["summary"], "Current summary");
     assert_eq!(
-        old_entry(&server, &owner, "KN-1", 1).await["content"],
+        old_entry(&server, &owner, &knowledge_key(1), 1).await["content"],
         "Content"
     );
 }
@@ -895,31 +986,31 @@ async fn approve_person_request_restores_deleted_entry_with_person_request_conte
     submit(
         &server,
         &owner,
-        json!({"action":"change","target_key":"KN-1","content":"Restored content"}),
+        json!({"action":"change","target_key":knowledge_key(1),"content":"Restored content"}),
     )
     .await;
-    delete_entry(&server, &owner, "KN-1").await;
-    let before = versions(&server, &owner, "KN-1").await;
+    delete_entry(&server, &owner, &knowledge_key(1)).await;
+    let before = versions(&server, &owner, &knowledge_key(1)).await;
     assert_version(&before[0], 2, "deletion", "alice", None);
-    revise(&server, &owner, "RQ-1", json!({})).await;
-    approve_revision(&server, &owner, "RQ-1", 2).await;
+    revise(&server, &owner, &request_key(1), json!({})).await;
+    approve_revision(&server, &owner, &request_key(1), 2).await;
     let agent = authorize_for(&server, &owner, "Reader").await;
-    let restored = entry(&server, &agent, "KN-1").await;
+    let restored = entry(&server, &agent, &knowledge_key(1)).await;
     assert_eq!(restored["content"], "Restored content");
     assert_eq!(restored["summary"], "Summary");
-    let history = versions(&server, &owner, "KN-1").await;
+    let history = versions(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(history.as_array().unwrap().len(), 3);
-    assert_version(&history[0], 3, "content", "alice", Some("RQ-1"));
+    assert_version(&history[0], 3, "content", "alice", Some(&request_key(1)));
     assert_eq!(
         &history.as_array().unwrap()[1..],
         before.as_array().unwrap()
     );
     assert_eq!(
-        old_entry(&server, &owner, "KN-1", 2).await["kind"],
+        old_entry(&server, &owner, &knowledge_key(1), 2).await["kind"],
         "deletion"
     );
-    delete_entry(&server, &owner, "KN-1").await;
-    let before_rename = versions(&server, &owner, "KN-1").await;
+    delete_entry(&server, &owner, &knowledge_key(1)).await;
+    let before_rename = versions(&server, &owner, &knowledge_key(1)).await;
     let person_request = submit(
         &server,
         &owner,
@@ -927,20 +1018,26 @@ async fn approve_person_request_restores_deleted_entry_with_person_request_conte
     )
     .await;
     assert_eq!(person_request["base_version"], 4);
-    approve(&server, &owner, "RQ-2").await;
-    let renamed = entry(&server, &agent, "KN-1").await;
+    approve(&server, &owner, &request_key(2)).await;
+    let renamed = entry(&server, &agent, &knowledge_key(1)).await;
     assert_eq!(renamed["name"], "docs/Guide");
     assert_eq!(renamed["content"], "Restored content");
     assert_eq!(renamed["summary"], "Summary");
-    let history = versions(&server, &owner, "KN-1").await;
+    let history = versions(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(history.as_array().unwrap().len(), 5);
-    assert_version(&history[0], 5, "content", "alice", Some("RQ-2"));
+    assert_version(&history[0], 5, "content", "alice", Some(&request_key(2)));
     assert_eq!(
         &history.as_array().unwrap()[1..],
         before_rename.as_array().unwrap()
     );
     assert_eq!(
-        list_page(&server, &owner, &format!("{KNOWLEDGE}/deleted"), &[]).await["data"],
+        list_page(
+            &server,
+            &owner,
+            &format!("{}/deleted", knowledge_path()),
+            &[]
+        )
+        .await["data"],
         json!([])
     );
 }
@@ -949,20 +1046,20 @@ async fn approve_person_request_restores_deleted_entry_with_person_request_conte
 async fn approve_person_request_refuses_create_name_of_live_or_deleted_entry() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
-    for (key, deleted) in [("RQ-1", false), ("RQ-2", true)] {
+    for (key, deleted) in [(request_key(1), false), (request_key(2), true)] {
         if deleted {
-            delete_entry(&server, &owner, "KN-1").await;
+            delete_entry(&server, &owner, &knowledge_key(1)).await;
         }
-        let current = entry(&server, &owner, "KN-1").await;
-        let history = versions(&server, &owner, "KN-1").await;
+        let current = entry(&server, &owner, &knowledge_key(1)).await;
+        let history = versions(&server, &owner, &knowledge_key(1)).await;
         submit(&server, &owner, creation("GUIDE")).await;
-        assert_eq!(read(&server, &owner, key).await["outdated"], true);
+        assert_eq!(read(&server, &owner, &key).await["outdated"], true);
         assert_problem(
             request(
                 &server,
                 &owner,
                 Method::POST,
-                &format!("{}/approve", by_key(key)),
+                &format!("{}/approve", by_key(&key)),
                 json!({"revision":1}),
             )
             .await,
@@ -970,9 +1067,9 @@ async fn approve_person_request_refuses_create_name_of_live_or_deleted_entry() {
             "person_request.outdated",
         )
         .await;
-        assert_eq!(entry(&server, &owner, "KN-1").await, current);
-        assert_eq!(versions(&server, &owner, "KN-1").await, history);
-        assert_eq!(read(&server, &owner, key).await["status"], "pending");
+        assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, current);
+        assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, history);
+        assert_eq!(read(&server, &owner, &key).await["status"], "pending");
     }
 }
 
@@ -980,15 +1077,15 @@ async fn approve_person_request_refuses_create_name_of_live_or_deleted_entry() {
 async fn approve_person_request_renames_entry_without_version() {
     let (server, owner) = setup().await;
     let original = seed(&server, &owner, "Guide").await;
-    let before = versions(&server, &owner, "KN-1").await;
+    let before = versions(&server, &owner, &knowledge_key(1)).await;
     submit(
         &server,
         &owner,
         json!({"action":"change","target_name":"Guide","name":"docs/Guide"}),
     )
     .await;
-    approve(&server, &owner, "RQ-1").await;
-    let renamed = entry(&server, &owner, "KN-1").await;
+    approve(&server, &owner, &request_key(1)).await;
+    let renamed = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(renamed["name"], "docs/Guide");
     for field in [
         "key",
@@ -1000,11 +1097,11 @@ async fn approve_person_request_renames_entry_without_version() {
     ] {
         assert_eq!(renamed[field], original[field]);
     }
-    assert_eq!(versions(&server, &owner, "KN-1").await, before);
+    assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, before);
     let by_name = list_page(
         &server,
         &owner,
-        &format!("{KNOWLEDGE}/entry/versions"),
+        &format!("{}/entry/versions", knowledge_path()),
         &[("name", "docs/Guide")],
     )
     .await;
@@ -1016,24 +1113,24 @@ async fn approve_person_request_renames_entry_without_version() {
 async fn approve_person_request_deletes_entry_when_action_is_delete() {
     let (server, owner) = setup().await;
     seed(&server, &owner, "Guide").await;
-    let before = versions(&server, &owner, "KN-1").await;
+    let before = versions(&server, &owner, &knowledge_key(1)).await;
     submit(
         &server,
         &owner,
-        json!({"action":"delete","target_key":"KN-1"}),
+        json!({"action":"delete","target_key":knowledge_key(1)}),
     )
     .await;
-    approve(&server, &owner, "RQ-1").await;
-    let deleted = entry(&server, &owner, "KN-1").await;
+    approve(&server, &owner, &request_key(1)).await;
+    let deleted = entry(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(deleted["kind"], "deletion");
     assert_eq!(deleted["content"], Value::Null);
     assert_eq!(deleted["summary"], Value::Null);
-    let history = versions(&server, &owner, "KN-1").await;
+    let history = versions(&server, &owner, &knowledge_key(1)).await;
     assert_eq!(history.as_array().unwrap().len(), 2);
-    assert_version(&history[0], 2, "deletion", "alice", Some("RQ-1"));
+    assert_version(&history[0], 2, "deletion", "alice", Some(&request_key(1)));
     assert_eq!(history[1], before[0]);
     assert_eq!(
-        old_entry(&server, &owner, "KN-1", 1).await["content"],
+        old_entry(&server, &owner, &knowledge_key(1), 1).await["content"],
         "Content"
     );
     let agent = authorize_for(&server, &owner, "Reader").await;
@@ -1042,7 +1139,7 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
             &server,
             &agent,
             Method::GET,
-            &format!("{KNOWLEDGE}/by-key/KN-1"),
+            &format!("{}/by-key/{}", knowledge_path(), knowledge_key(1)),
             Value::Null,
         )
         .await,
@@ -1057,11 +1154,14 @@ async fn approve_person_request_deletes_entry_when_action_is_delete() {
     )
     .await;
     assert_eq!(second["base_version"], 2);
-    assert_eq!(approve(&server, &owner, "RQ-2").await["status"], "approved");
-    assert_eq!(versions(&server, &owner, "KN-1").await, history);
-    assert_eq!(entry(&server, &owner, "KN-1").await, deleted);
     assert_eq!(
-        list_page(&server, &owner, KNOWLEDGE, &[]).await["data"],
+        approve(&server, &owner, &request_key(2)).await["status"],
+        "approved"
+    );
+    assert_eq!(versions(&server, &owner, &knowledge_key(1)).await, history);
+    assert_eq!(entry(&server, &owner, &knowledge_key(1)).await, deleted);
+    assert_eq!(
+        list_page(&server, &owner, &knowledge_path(), &[]).await["data"],
         json!([])
     );
 }

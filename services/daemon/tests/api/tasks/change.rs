@@ -6,17 +6,18 @@ use tokio::time::sleep;
 
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, login, request,
+    space_path, task_key,
 };
 
 use super::helpers::{
-    SPACE, TASKS, append, checkpoint_request, create, read, scratchpad, setup, space_member,
+    SPACE, append, checkpoint_request, create, read, scratchpad, setup, space_member, tasks_path,
 };
 
 #[tokio::test]
 async fn change_task_sets_end_time_and_persists_done() {
     let (server, person, agent) = setup().await;
     let created = create(&server, &agent, SPACE, "Original").await;
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     change(
         &server,
         &agent,
@@ -35,7 +36,7 @@ async fn change_task_sets_end_time_and_persists_done() {
         &[("alice", TEST_PASSWORD), ("bob", TEST_PASSWORD)],
     )
     .await;
-    assert_eq!(read(&server, &person, "TK-1").await, done);
+    assert_eq!(read(&server, &person, &task_key(1)).await, done);
     server.stop().await;
 }
 
@@ -68,9 +69,9 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     let first = create(&server, &agent, SPACE, "First").await;
     sleep(Duration::from_millis(2)).await;
     let second = create(&server, &agent, SPACE, "Second").await;
-    let before = list_page(&server, &person, TASKS, &[]).await;
+    let before = list_page(&server, &person, &tasks_path(), &[]).await;
     assert_eq!(before["data"][0]["key"], second["key"]);
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     sleep(Duration::from_millis(2)).await;
     let changed = change(
         &server,
@@ -85,14 +86,14 @@ async fn change_task_replaces_result_and_updates_last_activity() {
     expected["last_activity_at"] = changed["last_activity_at"].clone();
     assert_eq!(changed, expected);
     assert!(changed["last_activity_at"].as_i64() > before["data"][0]["last_activity_at"].as_i64());
-    let after = list_page(&server, &person, TASKS, &[("page_size", "1")]).await;
+    let after = list_page(&server, &person, &tasks_path(), &[("page_size", "1")]).await;
     assert_eq!(after["data"][0]["key"], first["key"]);
     assert_eq!(
         after["data"][0]["last_activity_at"],
         changed["last_activity_at"]
     );
     let cursor = after["meta"]["next_cursor"].as_str().unwrap();
-    let tail = list_page(&server, &person, TASKS, &[("cursor", cursor)]).await;
+    let tail = list_page(&server, &person, &tasks_path(), &[("cursor", cursor)]).await;
     assert_eq!(tail["data"][0]["key"], second["key"]);
     assert!(tail["meta"]["next_cursor"].is_null());
     change(&server, &agent, &first, json!({"state":"done"})).await;
@@ -122,7 +123,7 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Paused work").await;
     append(&server, &agent, &task, "Before ending").await;
-    let checkpoints = scratchpad(&server, &person, "TK-1").await;
+    let checkpoints = scratchpad(&server, &person, &task_key(1)).await;
     let ended = change(&server, &agent, &task, json!({"state":"done"})).await;
     let refusal = assert_problem(
         checkpoint_request(
@@ -141,18 +142,21 @@ async fn add_checkpoint_fails_with_reopen_hint_when_task_is_done() {
         refusal["title"],
         "Operation is not allowed while the task is done; reopen it first"
     );
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, checkpoints);
-    assert_eq!(read(&server, &person, "TK-1").await, ended);
+    assert_eq!(
+        scratchpad(&server, &person, &task_key(1)).await,
+        checkpoints
+    );
+    assert_eq!(read(&server, &person, &task_key(1)).await, ended);
     change(&server, &agent, &task, json!({"state":"working"})).await;
     let added = append(&server, &agent, &task, "After reopening").await;
     assert_eq!(added["task_title"], "Paused work");
-    let checkpoints = scratchpad(&server, &person, "TK-1").await;
+    let checkpoints = scratchpad(&server, &person, &task_key(1)).await;
     assert_eq!(checkpoints.as_array().unwrap().len(), 2);
     assert_eq!(
         checkpoints[1],
         json!({"time":added["time"], "agent_name":"Research agent","content":"After reopening"})
     );
-    let reopened = read(&server, &person, "TK-1").await;
+    let reopened = read(&server, &person, &task_key(1)).await;
     assert_eq!(reopened["last_activity_at"], added["time"]);
     assert_eq!(reopened["state"], "working");
     assert!(reopened["ended_at"].is_null());
@@ -185,7 +189,7 @@ async fn cancel_task_fails_without_claim_or_reopen_hint_when_task_is_done() {
         refusal["title"],
         "Operation is not allowed while the task is done; a finished task cannot be canceled"
     );
-    assert_eq!(read(&server, &person, "TK-1").await, done);
+    assert_eq!(read(&server, &person, &task_key(1)).await, done);
     server.stop().await;
 }
 
@@ -196,7 +200,7 @@ async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
         &server,
         &person,
         Method::POST,
-        TASKS,
+        &tasks_path(),
         json!({"title":"Planned work", "planned":true}),
     )
     .await;
@@ -210,7 +214,10 @@ async fn add_checkpoint_fails_with_state_hint_for_planned_and_final_tasks() {
         "Operation is not allowed while the task is planned; claim it first",
     )
     .await;
-    assert_eq!(read(&server, &person, "TK-1").await["state"], "planned");
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["state"],
+        "planned"
+    );
     for state in ["failed", "canceled"] {
         assert_final_task_writes_refused(&server, &person, &agent, state).await;
     }
@@ -232,9 +239,12 @@ async fn change_task_to_planned_hints_release_before_work_and_end_after_work() {
         before_work["title"],
         "Operation is not allowed while the task is working; release it instead"
     );
-    assert_eq!(read(&server, &person, "TK-1").await["state"], "working");
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["state"],
+        "working"
+    );
     append(&server, &agent, &task, "Recorded work").await;
-    let after_checkpoint = read(&server, &person, "TK-1").await;
+    let after_checkpoint = read(&server, &person, &task_key(1)).await;
     let after_work = assert_problem(
         change_request(&server, &agent, SPACE, id, json!({"state":"planned"})).await,
         StatusCode::CONFLICT,
@@ -245,7 +255,7 @@ async fn change_task_to_planned_hints_release_before_work_and_end_after_work() {
         after_work["title"],
         "Operation is not allowed while the task is working; end the task instead because it already has recorded work"
     );
-    assert_eq!(read(&server, &person, "TK-1").await, after_checkpoint);
+    assert_eq!(read(&server, &person, &task_key(1)).await, after_checkpoint);
     change(&server, &agent, &task, json!({"state":"done"})).await;
     server.stop().await;
 }
@@ -343,8 +353,14 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
             assert_task_hidden(&server, tokens, task).await;
         }
     }
-    assert_eq!(read(&server, &person, "TK-1").await["state"], "working");
-    assert_eq!(read(&server, &person, "TK-2").await["state"], "working");
+    assert_eq!(
+        read(&server, &person, &task_key(1)).await["state"],
+        "working"
+    );
+    assert_eq!(
+        read(&server, &person, &task_key(2)).await["state"],
+        "working"
+    );
     server.stop().await;
 }
 
@@ -352,14 +368,14 @@ async fn change_task_fails_when_task_belongs_to_another_party() {
 async fn change_task_fails_when_path_names_task_by_key() {
     let (server, person, agent) = setup().await;
     let task = create(&server, &agent, SPACE, "Original").await;
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     create_space(&server, &person, "Other", "Other work").await;
     let id = task["task_id"].as_str().unwrap();
     let uppercase = id.to_uppercase();
     let mut expected = None;
     for tokens in [&person, &agent] {
         for (space, id) in [
-            (SPACE, "TK-1"),
+            (SPACE, &*task_key(1)),
             (SPACE, "unknown"),
             (SPACE, uppercase.as_str()),
             ("SPACE-2", id),
@@ -377,7 +393,7 @@ async fn change_task_fails_when_path_names_task_by_key() {
             }
         }
     }
-    assert_eq!(read(&server, &person, "TK-1").await, original);
+    assert_eq!(read(&server, &person, &task_key(1)).await, original);
     server.stop().await;
 }
 
@@ -390,8 +406,8 @@ async fn change_task_cancels_another_persons_task_when_caller_is_admin() {
     space_member(&server, &person, Method::PATCH, "admin").await;
     let alice_task = create(&server, &agent, SPACE, "Alice task").await;
     let bob_task = create(&server, &bob_agent, SPACE, "Bob task").await;
-    let alice_original = read(&server, &person, "TK-1").await;
-    let bob_original = read(&server, &person, "TK-2").await;
+    let alice_original = read(&server, &person, &task_key(1)).await;
+    let bob_original = read(&server, &person, &task_key(2)).await;
     let ended = change(
         &server,
         &bob,
@@ -496,7 +512,7 @@ async fn change_task_fails_when_no_field_is_given() {
     create_space(&server, &person, "Team", "Shared work").await;
     let agent = authorize_for(&server, &person, "Research agent").await;
     let task = create(&server, &agent, SPACE, "Original").await;
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     for (body, field, code) in [
         (json!({}), "body", "required"),
         (json!({"state":"unknown"}), "state", "invalid"),
@@ -529,7 +545,7 @@ async fn change_task_fails_when_no_field_is_given() {
         .await;
         assert_eq!(error["errors"][0]["field"], field);
         assert_eq!(error["errors"][0]["code"], code);
-        assert_eq!(read(&server, &person, "TK-1").await, original);
+        assert_eq!(read(&server, &person, &task_key(1)).await, original);
     }
     assert_task_text_limits(&server, &agent, &task).await;
     server.stop().await;
@@ -546,7 +562,7 @@ async fn change_request(
         server,
         tokens,
         Method::PATCH,
-        &format!("/api/v1/spaces/{space}/tasks/{id}"),
+        &format!("{}/tasks/{id}", space_path(space)),
         changes,
     )
     .await
@@ -667,5 +683,5 @@ async fn clear_result(server: &Server, agent: &Value, task: &Value, mut expected
     expected["result_version"] = json!(3);
     expected["last_activity_at"] = cleared["last_activity_at"].clone();
     assert_eq!(cleared, expected);
-    assert_eq!(scratchpad(server, agent, "TK-1").await, json!([]));
+    assert_eq!(scratchpad(server, agent, &task_key(1)).await, json!([]));
 }
