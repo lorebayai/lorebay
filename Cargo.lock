@@ -2091,7 +2091,6 @@ dependencies = [
  "futures-util",
  "lorebay-database",
  "lorebay-types",
- "sea-orm",
  "sea-orm-migration",
  "typed-builder",
 ]
