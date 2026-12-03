@@ -149,6 +149,7 @@ async fn runner_takes_newly_available_key_between_slow_releases() -> Result<()> 
         calls,
         round_delay: Duration::ZERO,
         free_delay: Duration::from_secs(3),
+        extra_grant: None,
     });
     let mut jobs: Vec<Arc<dyn Job>> = (900..905)
         .map(|key| {
@@ -192,6 +193,64 @@ async fn runner_takes_newly_available_key_between_slow_releases() -> Result<()> 
     );
     eventually(Duration::from_secs(2), || waiting.active() == 1).await?;
     runner.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn runner_ignores_duplicate_grants_and_keys_outside_the_requested_batch() -> Result<()> {
+    let database = test_database().await?;
+    let failed_key = LeaseKey::new(900);
+    let waiting_key = LeaseKey::new(901);
+    let leases = InProcessLeases::default();
+    let mut peer = leases.open().await?;
+    peer.try_take(&[waiting_key]).await?;
+    let (calls, mut observed) = unbounded_channel();
+    let adapter = Arc::new(ObservedLeases {
+        leases: Arc::new(leases),
+        calls,
+        round_delay: Duration::from_secs(3),
+        free_delay: Duration::from_secs(3),
+        extra_grant: Some(failed_key),
+    });
+    let failed = Arc::new(FailingJob {
+        attempts: CountingJob::new("retry", RunMode::Leased(failed_key)),
+        first_failure: OnceLock::new(),
+        retry_started: Notify::new(),
+    });
+    let waiting = Arc::new(CountingJob::new("waiting", RunMode::Leased(waiting_key)));
+    let runner = JobRunner::start(
+        database.settings(adapter),
+        vec![failed.clone(), waiting.clone()],
+    )
+    .await?;
+    peer.close().await?;
+    assert_eq!(
+        next_call(&mut observed).await?.1,
+        SessionCall::Take(vec![failed_key, waiting_key]),
+        "both jobs are candidates at startup"
+    );
+    assert_eq!(
+        next_call(&mut observed).await?.1,
+        SessionCall::Free(failed_key),
+        "the failed run releases its lease before backoff"
+    );
+    assert_eq!(
+        failed.attempts.runs.load(Ordering::SeqCst),
+        1,
+        "a repeated grant in one batch starts a single run"
+    );
+    assert_eq!(
+        next_call(&mut observed).await?.1,
+        SessionCall::Take(vec![waiting_key]),
+        "the next batch omits the job whose release just started its backoff"
+    );
+    eventually(Duration::from_secs(5), || waiting.active() == 1).await?;
+    runner.stop().await;
+    assert_eq!(
+        failed.attempts.runs.load(Ordering::SeqCst),
+        1,
+        "a returned key outside the requested batch cannot bypass backoff"
+    );
     Ok(())
 }
 
@@ -516,6 +575,7 @@ async fn start_observed_runner(
         calls,
         round_delay,
         free_delay: Duration::ZERO,
+        extra_grant: None,
     });
     let runner = JobRunner::start(database.settings(leases), registered).await?;
     Ok((runner, observed))
@@ -565,6 +625,7 @@ struct ObservedLeases {
     calls: UnboundedSender<(Instant, SessionCall)>,
     round_delay: Duration,
     free_delay: Duration,
+    extra_grant: Option<LeaseKey>,
 }
 
 impl JobLeases for ObservedLeases {
@@ -579,6 +640,7 @@ impl JobLeases for ObservedLeases {
                 calls: self.calls.clone(),
                 round_delay: self.round_delay,
                 free_delay: self.free_delay,
+                extra_grant: self.extra_grant,
             });
             Ok(session)
         })
@@ -590,6 +652,7 @@ struct ObservedSession {
     calls: UnboundedSender<(Instant, SessionCall)>,
     round_delay: Duration,
     free_delay: Duration,
+    extra_grant: Option<LeaseKey>,
 }
 
 impl LeaseSession for ObservedSession {
@@ -599,7 +662,9 @@ impl LeaseSession for ObservedSession {
                 .calls
                 .send((Instant::now(), SessionCall::Take(keys.to_vec())));
             sleep(self.round_delay).await;
-            self.session.try_take(keys).await
+            let mut granted = self.session.try_take(keys).await?;
+            granted.extend(self.extra_grant);
+            Ok(granted)
         })
     }
 

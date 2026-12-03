@@ -9,8 +9,8 @@ use lorebay_jobs::{
     InProcessLeases, Job, JobContext, JobRunner, ProcessRole, RETENTION_BATCH, RunMode, jobs,
 };
 use sea_orm::sea_query::{
-    Alias, Asterisk, CommonTableExpression, Expr, ExprTrait, ForeignKey, ForeignKeyAction, Func,
-    Index, LockType, Query, Table, UnionType, WithClause,
+    Alias, Asterisk, ColumnDef, CommonTableExpression, Expr, ExprTrait, ForeignKey,
+    ForeignKeyAction, Func, Index, LockType, Query, Table, UnionType, WithClause,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
 use sea_orm_migration::SchemaManager;
@@ -75,7 +75,7 @@ async fn retention_keeps_parent_until_declared_child_can_be_deleted() -> Result<
             None
         }
     };
-    sweep_until_parent_removed(&fixture, "unrelated").await?;
+    sweep_until_parent_removed(&fixture, rule(CHILDREN), "unrelated").await?;
     assert!(
         has_row(reader, PARENT, Expr::val("protected")).await?,
         "the retained parent identifies its remaining child in the next sweep"
@@ -95,10 +95,35 @@ async fn retention_keeps_parent_until_declared_child_can_be_deleted() -> Result<
             .await?;
     }
 
-    sweep_until_parent_removed(&fixture, "protected").await?;
+    sweep_until_parent_removed(&fixture, rule(CHILDREN), "protected").await?;
     assert!(
         !has_row(reader, CHILD, Expr::val(1)).await?,
         "the next sweep removes the released child"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retention_sweeps_later_rules_after_an_earlier_rule_fails() -> Result<()> {
+    let fixture = test_database().await?;
+    let admin = &fixture.admin;
+    create_logical_link(admin).await?;
+    insert_parent(admin, "expired", Utc::now() - TimeDelta::days(2)).await?;
+    insert_parent(admin, "current", Utc::now()).await?;
+    insert_child(admin, CHILD, 1, "current").await?;
+    let rejected = RetentionRule {
+        table: CHILD,
+        ..rule(&[])
+    };
+    wait_for_failed_sweep(&fixture, vec![rejected, rule(&[])]).await?;
+    assert!(
+        !has_row(admin, PARENT, Expr::val("expired")).await?,
+        "later rules still remove expired rows in a sweep that reports an error"
+    );
+    assert!(
+        has_row(admin, PARENT, Expr::val("current")).await?
+            && has_row(admin, CHILD, Expr::val(1)).await?,
+        "current rows and data owned by the rejected rule survive"
     );
     Ok(())
 }
@@ -111,6 +136,236 @@ async fn retention_keeps_children_when_parent_has_no_identifiable_rows() -> Resu
 #[tokio::test]
 async fn retention_keeps_children_when_later_child_has_no_identifiable_rows() -> Result<()> {
     reject_target_without_pruning(LATER_CHILD).await
+}
+
+#[tokio::test]
+async fn retention_prunes_expired_batch_when_many_children_reference_one_current_parent()
+-> Result<()> {
+    let key = Alias::new("parent_id");
+    let (column, value) = match backend() {
+        Backend::Sqlite => (integer(key), Expr::val(1)),
+        Backend::Postgres => (text(key), Expr::val("1")),
+    };
+    check_expired_batch(column, value, "1", "01").await
+}
+
+#[tokio::test]
+async fn retention_prunes_parents_with_a_different_child_key_collation() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let mut column = text(Alias::new("parent_id"));
+    column.extra("COLLATE NOCASE");
+    check_expired_batch(column, Expr::val("current"), "current", "CURRENT").await
+}
+
+async fn check_expired_batch(
+    column: ColumnDef,
+    child_key: Expr,
+    current: &str,
+    expired: &str,
+) -> Result<()> {
+    let fixture = test_database().await?;
+    let admin = &fixture.admin;
+    create_parent(admin, false).await?;
+    SchemaManager::new(admin)
+        .create_table(Table::create().table(Alias::new(CHILD)).col(column).take())
+        .await?;
+    seed_parents_with_many_current_children(admin, child_key, current, expired).await?;
+
+    let completion = sweep_until_parent_removed(&fixture, rule(CHILDREN), expired).await;
+    let reader = fixture.database.connection();
+    for (table, expected) in [(PARENT, 1_i64), (CHILD, 120_000)] {
+        let remaining = row_count(reader, table).await?;
+        assert_eq!(
+            remaining, expected,
+            "only the current parent and its children survive expiry"
+        );
+    }
+    assert!(
+        has_row(reader, PARENT, Expr::val(current)).await?,
+        "the remaining parent owns the surviving children"
+    );
+    completion
+}
+
+async fn seed_parents_with_many_current_children(
+    admin: &DatabaseConnection,
+    child_key: Expr,
+    current: &str,
+    expired_key: &str,
+) -> Result<()> {
+    let number = Expr::col(Alias::new("number"));
+    let expired = Utc::now() - TimeDelta::days(2);
+    let parents = Query::select()
+        .expr(
+            Expr::case(number.clone().eq(1), expired_key)
+                .finally(number.cast_as(Alias::new("text"))),
+        )
+        .expr(Expr::val(expired))
+        .from(Alias::new("sequence"))
+        .take();
+    let mut insert = Query::insert();
+    insert
+        .into_table(Alias::new(PARENT))
+        .columns([Alias::new("id"), Alias::new("ended_at")])
+        .select_from(parents)?
+        .with_cte(row_numbers(1_000));
+    admin.execute(&insert).await?;
+    insert_parent(admin, current, Utc::now()).await?;
+    let mut insert = Query::insert();
+    insert
+        .into_table(Alias::new(CHILD))
+        .columns([Alias::new("parent_id")])
+        .select_from(
+            Query::select()
+                .expr(child_key)
+                .from(Alias::new("sequence"))
+                .take(),
+        )?
+        .with_cte(row_numbers(120_000));
+    admin.execute(&insert).await?;
+    prepare_sparse_indexes(admin).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retention_prunes_sparse_parents_with_distinct_child_keys_in_another_collation()
+-> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let fixture = test_database().await?;
+    let admin = &fixture.admin;
+    SchemaManager::new(admin)
+        .create_table(
+            Table::create()
+                .table(Alias::new(PARENT))
+                .col(text(Alias::new("id")).extra("COLLATE NOCASE").primary_key())
+                .col(timestamp_with_time_zone(Alias::new("ended_at")))
+                .take(),
+        )
+        .await?;
+    create_child(admin, CHILD, false).await?;
+    insert_parent(admin, "expired", Utc::now() - TimeDelta::days(2)).await?;
+    let now = Utc::now();
+    let number = Expr::col(Alias::new("number"));
+    // Distinct keys in unsorted order expose the cost of building the full child-key set.
+    let key = Func::cust(Alias::new("printf"))
+        .args([Expr::val("%032x"), number.mul(1_000_003).modulo(1_500_007)]);
+    let parents = Query::select()
+        .expr(key)
+        .expr(Expr::val(now))
+        .from(Alias::new("sequence"))
+        .take();
+    let mut insert = Query::insert();
+    insert
+        .into_table(Alias::new(PARENT))
+        .columns([Alias::new("id"), Alias::new("ended_at")])
+        .select_from(parents)?
+        .with_cte(row_numbers(1_500_000));
+    admin.execute(&insert).await?;
+    let current = Query::select()
+        .column(Alias::new("id"))
+        .from(Alias::new(PARENT))
+        .and_where(Expr::col(Alias::new("ended_at")).eq(now))
+        .take();
+    let mut insert = Query::insert();
+    insert
+        .into_table(Alias::new(CHILD))
+        .columns([Alias::new("parent_id")])
+        .select_from(current)?;
+    admin.execute(&insert).await?;
+    prepare_sparse_indexes(admin).await?;
+
+    let completion = sweep_until_parent_removed(&fixture, rule(CHILDREN), "expired").await;
+    assert!(
+        !has_row(admin, PARENT, Expr::val("expired")).await?,
+        "a sparse expired parent can be removed among many distinct current child keys"
+    );
+    for table in [PARENT, CHILD] {
+        assert_eq!(
+            row_count(admin, table).await?,
+            1_500_000,
+            "all current parent and child pairs survive sparse expiry"
+        );
+    }
+    completion
+}
+
+#[tokio::test]
+async fn retention_prunes_children_of_implicit_rowid_keys() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    const LINKS: &[RetentionChild] = &[
+        RetentionChild {
+            table: CHILD,
+            foreign_key: "parent_id",
+            parent_key: "RoWiD",
+        },
+        RetentionChild {
+            table: CHILD,
+            foreign_key: "parent_id",
+            parent_key: "_rowid_",
+        },
+        RetentionChild {
+            table: CHILD,
+            foreign_key: "parent_id",
+            parent_key: "oid",
+        },
+    ];
+    let fixture = test_database().await?;
+    let admin = &fixture.admin;
+    seed_children_of_rowid(admin).await?;
+
+    let completion = sweep_until_parent_removed(&fixture, rule(LINKS), "expired").await;
+    assert!(
+        !has_row(admin, PARENT, Expr::val("expired")).await?,
+        "the indexed child of an expired implicit rowid can be removed within bounded writes"
+    );
+    assert_eq!(
+        row_count(admin, CHILD).await?,
+        5_000_000,
+        "children of the current rowid survive expiry"
+    );
+    completion
+}
+
+async fn seed_children_of_rowid(admin: &DatabaseConnection) -> Result<()> {
+    create_parent(admin, false).await?;
+    insert_parent(admin, "current", Utc::now()).await?;
+    insert_parent(admin, "expired", Utc::now() - TimeDelta::days(2)).await?;
+    SchemaManager::new(admin)
+        .create_table(
+            Table::create()
+                .table(Alias::new(CHILD))
+                .col(integer(Alias::new("parent_id")))
+                .take(),
+        )
+        .await?;
+    let rows = Query::select()
+        .expr(Expr::val(1))
+        .from(Alias::new("sequence"))
+        .from_values(0..10, Alias::new("slots"))
+        .take();
+    let mut children = Query::insert();
+    children
+        .into_table(Alias::new(CHILD))
+        .columns([Alias::new("parent_id")])
+        .select_from(rows)?
+        .with_cte(row_numbers(500_000));
+    admin.execute(&children).await?;
+    admin
+        .execute(
+            Query::insert()
+                .into_table(Alias::new(CHILD))
+                .columns([Alias::new("parent_id")])
+                .values_panic([2.into()]),
+        )
+        .await?;
+    prepare_sparse_indexes(admin).await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -312,23 +567,17 @@ async fn retention_advances_dense_batches_with_different_key_collations() -> Res
         jobs(vec![rule(CHILDREN)]),
     )
     .await?;
-    let count = Query::select()
-        .expr(Func::count(Expr::col(Asterisk)))
-        .from(Alias::new(CHILD))
-        .take();
-    let remaining = || async {
-        fixture
-            .admin
-            .query_one(&count)
-            .await?
-            .context("a row count requires an aggregate result")?
-            .try_get_by_index::<i64>(0)
-            .map_err(anyhow::Error::from)
-    };
     let after_two_batches = i64::from(CHILD_COUNT) - 2 * i64::try_from(RETENTION_BATCH)?;
-    let completion = timeout(Duration::from_secs(20), async {
-        while remaining().await? > after_two_batches {
+    let child_progress = timeout(Duration::from_secs(20), async {
+        while row_count(&fixture.admin, CHILD).await? > after_two_batches {
             sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), anyhow::Error>(())
+    })
+    .await;
+    let parent_progress = timeout(Duration::from_secs(180), async {
+        while row_count(&fixture.admin, PARENT).await? > 1 {
+            sleep(Duration::from_millis(100)).await;
         }
         Ok::<(), anyhow::Error>(())
     })
@@ -336,14 +585,21 @@ async fn retention_advances_dense_batches_with_different_key_collations() -> Res
     runner.stop().await;
 
     assert!(
-        remaining().await? <= after_two_batches,
+        row_count(&fixture.admin, CHILD).await? <= after_two_batches,
         "dense expiry advances through multiple committed child batches"
     );
-    assert!(
-        has_row(&fixture.admin, CHILD, Expr::val(PARENTS)).await?,
-        "the child linked to the current parent survives"
+    assert_eq!(
+        row_count(&fixture.admin, PARENT).await?,
+        1,
+        "all expired parents are removed after the child batches finish"
     );
-    completion??;
+    assert!(
+        has_row(&fixture.admin, CHILD, Expr::val(PARENTS)).await?
+            && has_row(&fixture.admin, PARENT, Expr::val(format!("k-{PARENTS}"))).await?,
+        "the current parent and its child survive dense expiry"
+    );
+    child_progress??;
+    parent_progress??;
     Ok(())
 }
 
@@ -395,10 +651,14 @@ async fn seed_dense_foreign_keys(
     Ok(())
 }
 
-async fn sweep_until_parent_removed(fixture: &TestDatabase, id: &str) -> Result<()> {
+async fn sweep_until_parent_removed(
+    fixture: &TestDatabase,
+    rule: RetentionRule,
+    id: &str,
+) -> Result<()> {
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
-        jobs(vec![rule(CHILDREN)]),
+        jobs(vec![rule]),
     )
     .await?;
     let removed = timeout(Duration::from_secs(8), async {
@@ -429,24 +689,7 @@ async fn reject_target_without_pruning(invalid_table: &str) -> Result<()> {
         insert_child(&fixture.admin, table, 2, "current").await?;
     }
 
-    let (report, mut failures) = unbounded_channel();
-    let observed: Vec<Arc<dyn Job>> = jobs(vec![rule(TWO_CHILDREN)])
-        .into_iter()
-        .map(|job| -> Arc<dyn Job> {
-            Arc::new(ObservedJob {
-                job,
-                report: report.clone(),
-            })
-        })
-        .collect();
-    let runner = JobRunner::start(
-        fixture.settings(Arc::new(InProcessLeases::default())),
-        observed,
-    )
-    .await?;
-    let failure = timeout(Duration::from_secs(5), failures.recv()).await;
-    runner.stop().await;
-    failure?.context("a target without an identity rejects its rule")?;
+    wait_for_failed_sweep(&fixture, vec![rule(TWO_CHILDREN)]).await?;
 
     let connection = fixture.database.connection();
     for parent in ["old", "current"] {
@@ -463,6 +706,29 @@ async fn reject_target_without_pruning(invalid_table: &str) -> Result<()> {
             );
         }
     }
+    Ok(())
+}
+
+async fn wait_for_failed_sweep(fixture: &TestDatabase, rules: Vec<RetentionRule>) -> Result<()> {
+    let (report, mut failures) = unbounded_channel();
+    let observed: Vec<Arc<dyn Job>> = jobs(rules)
+        .into_iter()
+        .map(|job| -> Arc<dyn Job> {
+            Arc::new(ObservedJob {
+                job,
+                report: report.clone(),
+            })
+        })
+        .collect();
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        observed,
+    )
+    .await?;
+    let failure = timeout(Duration::from_secs(5), failures.recv()).await;
+    runner.stop().await;
+    failure?.context("a failed retention rule reports its error to the runner")?;
+
     Ok(())
 }
 
@@ -712,9 +978,24 @@ async fn prepare_sparse_indexes(admin: &DatabaseConnection) -> Result<(), DbErr>
             .await?;
     }
     admin
-        .execute_raw(Statement::from_string(DbBackend::Sqlite, "ANALYZE"))
+        .execute_raw(Statement::from_string(
+            admin.get_database_backend(),
+            "ANALYZE",
+        ))
         .await?;
     Ok(())
+}
+
+async fn row_count(connection: &DatabaseConnection, table: &str) -> Result<i64> {
+    let count = Query::select()
+        .expr(Func::count(Expr::col(Asterisk)))
+        .from(Alias::new(table))
+        .take();
+    Ok(connection
+        .query_one(&count)
+        .await?
+        .context("a row count requires an aggregate result")?
+        .try_get_by_index(0)?)
 }
 
 async fn has_row(connection: &DatabaseConnection, table: &str, id: Expr) -> Result<bool, DbErr> {

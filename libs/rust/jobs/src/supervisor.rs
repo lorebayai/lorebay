@@ -72,7 +72,9 @@ impl Supervisor {
         // A cancelled startup releases its session safely because no jobs start before this await.
         if let Some(keys) = self.finish_call(result).await {
             for key in keys {
-                self.start_job(key);
+                if candidates.binary_search(&key).is_ok() {
+                    self.start_job(key);
+                }
             }
         }
     }
@@ -145,7 +147,7 @@ impl Supervisor {
     }
 
     fn start_job(&mut self, key: LeaseKey) {
-        let Some(leased) = self.jobs.get_mut(&key) else {
+        let Some(leased) = self.jobs.get_mut(&key).filter(|job| !job.held) else {
             return;
         };
         leased.held = true;

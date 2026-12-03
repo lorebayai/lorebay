@@ -41,4 +41,4 @@ The Postgres scenarios use Docker.
 Hosts can use `default_job_leases` for the in-process adapter and share the
 adapter across runners in the same process. For `postgres`, the Host passes
 its Postgres database URL to `PostgresLeases::new`. Opening a `PostgresLeases`
-session requires the `postgres` Cargo feature, enabled by default.
+session requires the `postgres` Cargo feature of `lorebay-database`.

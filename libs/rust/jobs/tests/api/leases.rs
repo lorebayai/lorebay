@@ -3,10 +3,6 @@ use std::time::Duration;
 use anyhow::{Error, Result};
 use lorebay_database::{Backend, LeaseConnection};
 use lorebay_jobs::LeaseKey;
-#[cfg(not(feature = "postgres"))]
-use lorebay_jobs::{JobLeases, PostgresLeases};
-#[cfg(not(feature = "postgres"))]
-use lorebay_types::Secret;
 use tokio::time::{sleep, timeout};
 
 use crate::helpers::{backend, test_database};
@@ -137,19 +133,4 @@ async fn lease_connection_expires_when_positive_idle_timeout_is_below_millisecon
     unbounded.heartbeat().await?;
     unbounded.close().await?;
     Ok(())
-}
-
-#[cfg(not(feature = "postgres"))]
-#[tokio::test]
-async fn postgres_leases_report_missing_feature() {
-    let leases = PostgresLeases::new(Secret::from(
-        "postgres://lorebay.example.com/example".to_owned(),
-    ));
-
-    let result = leases.open().await;
-
-    assert!(
-        matches!(result, Err(error) if error.to_string().contains("lorebay-database/postgres")),
-        "the error names the feature needed to open a Postgres lease session"
-    );
 }

@@ -15,7 +15,7 @@ tasks:
     options:
       cache: false
   integration-postgres:
-    command: "cargo test --test api --locked"
+    command: "cargo test --test api --features lorebay-database/postgres --locked"
     env:
       LOREBAY_TEST_DATABASE: postgres
     inputs:

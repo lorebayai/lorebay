@@ -8,27 +8,23 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
-[features]
-default = ["postgres"]
-postgres = ["lorebay-database/postgres"]
-
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
 futures-util.workspace = true
 lorebay-database.workspace = true
 lorebay-types.workspace = true
-sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-json", "with-uuid"] }
-sea-orm-migration = { workspace = true, features = ["runtime-tokio", "sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-json", "with-uuid"] }
+sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
+sea-orm-migration = { workspace = true, features = ["runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
 serde = { workspace = true, features = ["derive"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
-tokio-util = { workspace = true, features = ["rt"] }
+tokio-util.workspace = true
 tracing.workspace = true
 typed-builder.workspace = true
 
 [dev-dependencies]
-lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
+lorebay-database = { workspace = true, features = ["sqlite"] }
 lorebay-testkit.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 uuid.workspace = true
