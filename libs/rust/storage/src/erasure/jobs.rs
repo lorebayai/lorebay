@@ -338,9 +338,9 @@ impl PurgeJob {
             })?;
         let ranges = function.split(tx, scope, after, SPLIT_ROWS).await?;
         if !ranges.is_empty() {
-            let after = insert_children(tx, row, function.name(), ranges, after).await?;
+            let progress = insert_children(tx, row, function.name(), ranges, after).await?;
             return Ok(Outcome {
-                progress: Progress::Planning { after },
+                progress,
                 done: false,
                 blocked: false,
             });
@@ -456,14 +456,16 @@ async fn insert_children(
     function: &str,
     ranges: Vec<KeyRange>,
     after: Option<&str>,
-) -> Result<String, StorageError> {
+) -> Result<Progress, StorageError> {
     let mut previous = after.map(str::to_owned);
-    for range in ranges {
-        let to = range
-            .to
-            .ok_or_else(|| anyhow::anyhow!("split range requires an upper key"))?;
+    let mut ranges = ranges.into_iter().peekable();
+    while let Some(range) = ranges.next() {
         if range.from.as_deref() != previous.as_deref()
-            || previous.as_ref().is_some_and(|key| key >= &to)
+            || previous
+                .as_ref()
+                .zip(range.to.as_ref())
+                .is_some_and(|(from, to)| from >= to)
+            || (range.to.is_none() && ranges.peek().is_some())
         {
             return Err(anyhow::anyhow!("split ranges must advance contiguously").into());
         }
@@ -476,13 +478,18 @@ async fn insert_children(
         row.class = Set(parent.class.clone());
         row.due_at = Set(parent.due_at);
         row.key_from = Set(previous);
-        row.key_to = Set(Some(to.clone()));
+        row.key_to = Set(range.to.clone());
         row.progress = Set(Some(
             serde_json::to_value(Progress::Purging { last_key: None })
                 .map_err(anyhow::Error::from)?,
         ));
         Rows::insert(row).exec(tx).await.map_err(database_error)?;
-        previous = Some(to);
+        if range.to.is_none() {
+            return Ok(Progress::Waiting);
+        }
+        previous = range.to;
     }
-    previous.ok_or(StorageError::Corrupt)
+    previous
+        .map(|after| Progress::Planning { after })
+        .ok_or(StorageError::Corrupt)
 }

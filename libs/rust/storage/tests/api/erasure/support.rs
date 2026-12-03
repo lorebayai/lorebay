@@ -284,7 +284,11 @@ impl PurgeFunction for Records {
             }
             Ok(vec![KeyRange {
                 from: after.map(str::to_owned),
-                to: keys.into_iter().take(limit as usize).next_back(),
+                to: if after.is_some() && keys.len() as u64 <= limit {
+                    None
+                } else {
+                    keys.into_iter().take(limit as usize).next_back()
+                },
             }])
         }
         .boxed()

@@ -9,7 +9,7 @@ use typed_builder::TypedBuilder;
 use super::key_rows::KeyPurge;
 use crate::{ErasureCause, PurgeClass, Scope, ScopeKind, StorageError};
 
-/// A lexicographic key interval, exclusive at `from` and inclusive at `to`.
+/// Exclusive at `from` and inclusive at `to`; a missing bound leaves that end unbounded.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KeyRange {
@@ -42,7 +42,8 @@ pub trait PurgeFunction: Send + Sync {
     fn scope_kind(&self) -> ScopeKind;
     fn cause(&self) -> ErasureCause;
 
-    /// Returns ordered, disjoint ranges of at most `limit` keys; empty initially if no split is needed.
+    /// Splits into ordered ranges of at most `limit` keys; empty initially if no split is needed.
+    /// An unbounded upper end finishes the split; otherwise the next call resumes after the last upper key.
     fn split<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,

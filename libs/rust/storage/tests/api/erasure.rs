@@ -684,13 +684,12 @@ async fn assert_child_ranges(fixture: &Fixture, scope: Scope) {
                 ])
                 .from(Alias::new("purge_rows"))
                 .and_where(Expr::col(Alias::new("parent_id")).is_not_null())
-                .order_by(Alias::new("key_to"), sea_orm::Order::Asc),
+                .order_by(Alias::new("id"), sea_orm::Order::Asc),
         )
         .await
         .unwrap();
     assert_eq!(children.len(), 2);
     let first_to = format!("09999-{}", scope.id);
-    let last_to = format!("10001-{}", scope.id);
     assert_eq!(
         children[0]
             .try_get::<Option<String>>("", "key_from")
@@ -709,6 +708,6 @@ async fn assert_child_ranges(fixture: &Fixture, scope: Scope) {
     );
     assert_eq!(
         children[1].try_get::<Option<String>>("", "key_to").unwrap(),
-        Some(last_to)
+        None
     );
 }
