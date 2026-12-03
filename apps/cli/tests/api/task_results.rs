@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, assert_success, assert_task_error, body, create_task, human_time, read_task,
-    take_over_task, task_context, task_pages,
+    space_path, take_over_task, task_context, task_key, task_pages,
 };
 
 #[tokio::test]
@@ -11,7 +11,7 @@ async fn task_results_prints_version_history_with_each_writer() {
     let (server, space, agent) = task_context().await;
     let task = create_task(&server, &space, &agent, "Results").await;
     let empty = server
-        .run(&["task", "results", &space, "TK-1", "--output", "json"])
+        .run(&["task", "results", &space, &task_key(1), "--output", "json"])
         .await;
     assert_success(&empty);
     assert_eq!(body(&empty), json!({"data":[],"meta":{}}));
@@ -32,7 +32,8 @@ async fn task_results_prints_version_history_with_each_writer() {
             .json(
                 Method::PATCH,
                 &format!(
-                    "/api/v1/spaces/{space}/tasks/{}",
+                    "{}/tasks/{}",
+                    space_path(&space),
                     task["task_id"].as_str().unwrap()
                 ),
                 json!({"result":result,"result_version":(index > 0).then_some(index)}),
@@ -47,12 +48,12 @@ async fn task_results_prints_version_history_with_each_writer() {
     }
     expected.reverse();
     assert_eq!(
-        read_task(&server, &space, "TK-1").await["result_version"],
+        read_task(&server, &space, &task_key(1)).await["result_version"],
         3
     );
     for mode in ["human", "json"] {
         let (first, last, _) =
-            task_pages(&server, &["task", "results", &space, "TK-1"], mode).await;
+            task_pages(&server, &["task", "results", &space, &task_key(1)], mode).await;
         if mode == "json" {
             assert_eq!(body(&first)["data"], json!(expected[..2]));
             assert_eq!(body(&last), json!({"data":[expected[2]],"meta":{}}));
@@ -60,7 +61,7 @@ async fn task_results_prints_version_history_with_each_writer() {
             assert_human_history(&server, &first.stdout, &last.stdout, &expected);
         }
         let missing = server
-            .run(&["task", "results", &space, "TK-999", "--output", mode])
+            .run(&["task", "results", &space, &task_key(999), "--output", mode])
             .await;
         assert_task_error(&missing, mode, "task.not_found");
     }

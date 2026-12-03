@@ -1,11 +1,11 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::agent_files::helpers::upload_ok;
-use crate::helpers::{Server, assert_problem, authorize_for, list_page, login, request};
-use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{call, call_error};
+use crate::helpers::{
+    Server, assert_problem, authorize_for, call, call_error, list_page, login, request, space_path,
+    task_key, upload_ok,
+};
+use crate::tasks::helpers::{self as tasks, SPACE, tasks_path};
 
 #[tokio::test]
 async fn update_task_follows_allowed_transitions_and_keeps_final_states() {
@@ -91,7 +91,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
             &server,
             &person,
             Method::PATCH,
-            &format!("{TASKS}/{id}"),
+            &format!("{}/{id}", tasks_path()),
             json!({"state":"done"}),
         )
         .await,
@@ -100,7 +100,7 @@ async fn update_task_requires_one_line_reason_before_waiting_or_stopping() {
     )
     .await;
     assert_eq!(
-        tasks::read(&server, &person, "TK-1").await["state"],
+        tasks::read(&server, &person, &task_key(1)).await["state"],
         "working"
     );
     transition(
@@ -132,13 +132,13 @@ async fn claim_task_moves_planned_task_and_release_restores_planner() {
         &server,
         &person,
         Method::POST,
-        TASKS,
+        &tasks_path(),
         json!({"title":"Queued by a person","planned":true}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let task = response.json::<Value>().await.unwrap()["data"].clone();
-    let before = tasks::read(&server, &person, "TK-1").await;
+    let before = tasks::read(&server, &person, &task_key(1)).await;
     assert_attribution(&before, "alice", None);
     assert_eq!(before["state_changed_at"], before["created_at"]);
     assert_eq!(before["state"], "planned");
@@ -186,7 +186,7 @@ async fn claim_task_takes_over_and_old_holder_completes_upload() {
         json!({"space":SPACE,"title":"Agent's queue","planned":true}),
     )
     .await;
-    let planned = tasks::read(&server, &person, "TK-1").await;
+    let planned = tasks::read(&server, &person, &task_key(1)).await;
     assert_eq!(planned["planner_agent_name"], "Research agent");
     hold(&server, &agent, &task, "claim_task").await;
     assert_waiting_release_requires_resume(&server, &person, &agent, &task).await;
@@ -224,7 +224,7 @@ async fn claim_task_takes_over_and_old_holder_completes_upload() {
     .await;
     assert_eq!(complete["size"], 12);
     assert_eq!(
-        tasks::read(&server, &person, "TK-1").await["files"][0]["key"],
+        tasks::read(&server, &person, &task_key(1)).await["files"][0]["key"],
         file["key"]
     );
     assert_result_prevents_release(&server, &peer, &task).await;
@@ -255,7 +255,8 @@ async fn create_request_waits_until_approved_or_withdrawn() {
             transition(&server, &agent, &task, "done", None).await;
         }
         let path = format!(
-            "/api/v1/spaces/{SPACE}/requests/{}/{decision}",
+            "{}/requests/{}/{decision}",
+            space_path(SPACE),
             proposed["key"].as_str().unwrap()
         );
         let body = if decision == "reject" {
@@ -347,12 +348,12 @@ async fn claim_task_refuses_viewer_and_person_cancels_planned_task() {
         &server,
         &person,
         Method::PATCH,
-        &format!("{TASKS}/{id}"),
+        &format!("{}/{id}", tasks_path()),
         json!({"state":"canceled","state_reason":"No longer needed"}),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let after = tasks::read(&server, &person, "TK-1").await;
+    let after = tasks::read(&server, &person, &task_key(1)).await;
     assert_eq!(after["state"], "canceled");
     assert_eq!(after["state_reason"], "No longer needed");
     assert!(after["holder"].is_null());
@@ -453,7 +454,7 @@ async fn assert_waiting_request_refused(
     let requests = list_page(
         server,
         person,
-        &format!("/api/v1/spaces/{SPACE}/requests"),
+        &format!("{}/requests", space_path(SPACE)),
         &[],
     )
     .await;

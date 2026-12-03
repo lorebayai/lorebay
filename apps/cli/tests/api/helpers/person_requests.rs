@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::{
     SECOND_USERNAME, Server, assert_success, assert_usage, body, content_input, create_entry,
-    human_time, knowledge_json, run_list_hint,
+    human_time, knowledge_json, knowledge_key, request_key, run_list_hint, space_path,
 };
 
 pub async fn contributor(server: &Server, space: &str) {
@@ -67,7 +67,7 @@ pub async fn show_person_request(server: &Server, space: &str, key: &str) -> Val
     let api = server
         .json(
             Method::GET,
-            &format!("/api/v1/spaces/{space}/requests/{key}"),
+            &format!("{}/requests/{key}", space_path(space)),
             Value::Null,
             server.credentials()["access_token"].as_str(),
         )
@@ -86,7 +86,7 @@ pub async fn submit_agent_person_request(
     server
         .json(
             Method::POST,
-            &format!("/api/v1/spaces/{space}/tasks/{task_id}/requests"),
+            &format!("{}/tasks/{task_id}/requests", space_path(space)),
             json!({
                 "action": "create", "name": "agent.md", "summary": "Agent guide",
                 "content": "# Shared\n\tcontent",
@@ -151,15 +151,16 @@ pub fn assert_person_request_fields(output: &Output, person_request: &Value, tar
 pub async fn assert_person_request_pages(
     server: &Server,
     command: &[&str],
-    expected: &[(&str, &str)],
+    expected: &[(u32, &str)],
 ) {
     for mode in ["human", "json"] {
         let mut arguments = command.to_vec();
         arguments.extend(["--page-size", "1", "--output", mode]);
         let mut output = server.run(&arguments).await;
-        for (index, (key, target)) in expected.iter().enumerate() {
+        for (index, (number, target)) in expected.iter().enumerate() {
+            let key = request_key(number);
             assert_success(&output);
-            let person_request = show_person_request(server, command[2], key).await;
+            let person_request = show_person_request(server, command[2], &key).await;
             if mode == "json" {
                 let row = &body(&output)["data"][0];
                 for field in [
@@ -182,7 +183,7 @@ pub async fn assert_person_request_pages(
                 assert!(
                     text.starts_with("Key\tAction\tStatus\tOutdated\tTarget\tProposed summary\n")
                 );
-                assert_eq!(text.lines().nth(1).unwrap().split('\t').next(), Some(*key));
+                assert_eq!(text.lines().nth(1).unwrap().split('\t').next(), Some(&*key));
                 assert_eq!(
                     text.lines().nth(1).unwrap().split('\t').nth(4),
                     Some(*target)
@@ -244,7 +245,7 @@ pub async fn assert_person_request_usage(server: &mut Server, space: &str) {
     server.stop();
     for mut command in [
         vec!["list", space, "--status", "decided"],
-        vec!["change", space, "KN-1"],
+        vec!["change", space, &knowledge_key(1)],
         vec!["create", space, "missing.md", "--summary", "Summary"],
         vec![
             "create",
@@ -260,13 +261,13 @@ pub async fn assert_person_request_usage(server: &mut Server, space: &str) {
         vec![
             "change",
             space,
-            "KN-1",
+            &knowledge_key(1),
             "--content",
             "Text",
             "--content-file",
             "-",
         ],
-        vec!["reject", space, "RQ-1"],
+        vec!["reject", space, &request_key(1)],
     ] {
         command.insert(0, "request");
         command.extend(["--output", "json"]);
@@ -282,7 +283,7 @@ pub async fn assert_person_request_sources(server: &Server, space: &str, path: &
         &[
             "change",
             space,
-            "KN-1",
+            &knowledge_key(1),
             "--content-file",
             path.to_str().unwrap(),
         ],
@@ -328,7 +329,7 @@ pub async fn assert_person_request_sources(server: &Server, space: &str, path: &
     assert_person_request_file_limits(server, space, path).await;
     assert_invalid_person_request_files(server, space, path).await;
     assert_eq!(
-        knowledge_json(server, &["show", space, "KN-1"]).await["content"],
+        knowledge_json(server, &["show", space, &knowledge_key(1)]).await["content"],
         "Original"
     );
 }
@@ -367,7 +368,7 @@ pub async fn propose_rollback(server: &Server, space: &str) -> (Value, Value) {
                 "knowledge",
                 "show",
                 space,
-                "KN-1",
+                &knowledge_key(1),
                 "--version",
                 "1",
                 "--output",
@@ -384,7 +385,7 @@ pub async fn propose_rollback(server: &Server, space: &str) -> (Value, Value) {
                 "request",
                 "change",
                 space,
-                "KN-1",
+                &knowledge_key(1),
                 "--summary",
                 old["summary"].as_str().unwrap(),
                 "--content",
@@ -398,7 +399,7 @@ pub async fn propose_rollback(server: &Server, space: &str) -> (Value, Value) {
     assert!(output.stderr.is_empty());
     let person_request = body(&output)["data"].clone();
     assert_eq!(
-        show_person_request(server, space, "RQ-1").await,
+        show_person_request(server, space, &request_key(1)).await,
         person_request
     );
     (old, person_request)
@@ -413,7 +414,7 @@ async fn assert_person_request_file_limits(server: &Server, space: &str, path: &
         fs::write(path, &bytes).unwrap();
         for mut arguments in [
             vec!["create", space, "limit.md", "--summary", "Limit"],
-            vec!["change", space, "KN-1"],
+            vec!["change", space, &knowledge_key(1)],
         ] {
             arguments.insert(0, "request");
             arguments.extend(["--content-file", path.to_str().unwrap(), "--output", "json"]);
@@ -460,8 +461,9 @@ async fn person_request_problem(server: &Server, request: (&str, &str, &str, Val
     let response = server
         .client
         .post(format!(
-            "{}/api/v1/spaces/{space}/requests/{key}/{action}",
-            server.url
+            "{}{}/requests/{key}/{action}",
+            server.url,
+            space_path(space)
         ))
         .bearer_auth(credentials["access_token"].as_str().unwrap())
         .json(&input)
@@ -497,7 +499,7 @@ async fn assert_invalid_person_request_files(server: &Server, space: &str, path:
     ] {
         for mut arguments in [
             vec!["create", space, "invalid.md", "--summary", "Summary"],
-            vec!["change", space, "KN-1"],
+            vec!["change", space, &knowledge_key(1)],
         ] {
             arguments.insert(0, "request");
             arguments.extend([

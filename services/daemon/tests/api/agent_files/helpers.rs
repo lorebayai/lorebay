@@ -2,12 +2,8 @@ use reqwest::{Method, Response, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
-use tokio::time::timeout;
-use url::Url;
 
-use crate::helpers::{Server, TEST_TIMEOUT, authorize_for, create_space, request};
+use crate::helpers::{Server, authorize_for, create_space, file_key, request, space_path};
 use crate::tasks::helpers::{SPACE, create};
 
 pub async fn prepare(server: &Server) -> (Value, Value, Value) {
@@ -24,7 +20,7 @@ pub async fn set_status(server: &Server, tokens: &Value, task: &Value, status: &
         server,
         tokens,
         Method::PATCH,
-        &format!("/api/v1/spaces/{SPACE}/tasks/{task_id}"),
+        &format!("{}/tasks/{task_id}", space_path(SPACE)),
         json!({"state":status}),
     )
     .await;
@@ -58,7 +54,7 @@ pub async fn registration(
         server,
         agent,
         Method::POST,
-        &format!("/api/v1/spaces/{space}/tasks/{task}/files"),
+        &format!("{}/tasks/{task}/files", space_path(space)),
         body,
     )
     .await
@@ -79,82 +75,19 @@ pub async fn completion(
         server,
         agent,
         Method::POST,
-        &format!("/api/v1/spaces/{space}/tasks/{task}/files/{key}/complete"),
+        &format!("{}/tasks/{task}/files/{key}/complete", space_path(space)),
         Value::Null,
     )
     .await
 }
 
-pub fn file_url(server: &Server, url: &str) -> Url {
-    let mut url = Url::parse(url).unwrap();
-    url.set_port(Some(server.address.port())).unwrap();
-    url
-}
-
-pub async fn upload(server: &Server, registered: &Value, bytes: &'static str) -> Response {
-    let mut request = server
-        .client
-        .put(file_url(server, registered["upload_url"].as_str().unwrap()))
-        .body(bytes);
-    for (name, value) in registered["headers"].as_object().unwrap() {
-        request = request.header(name, value.as_str().unwrap());
-    }
-    request
-        .send()
-        .await
-        .map_err(|_| "upload request failed")
-        .unwrap()
-}
-
-pub async fn upload_ok(server: &Server, registered: &Value, bytes: &'static str) {
-    let response = upload(server, registered, bytes).await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    assert!(response.bytes().await.unwrap().is_empty());
-}
-
-pub async fn raw_upload(server: &Server, url: &str, extra: &str) -> TcpStream {
-    let url = Url::parse(url).unwrap();
-    let mut stream = TcpStream::connect(server.address).await.unwrap();
-    let path = format!("{}?{}", url.path(), url.query().unwrap());
-    let headers = format!(
-        "PUT {path} HTTP/1.1\r\nHost: {}\r\nIf-None-Match: *\r\nExpect: 100-continue\r\n{extra}\r\n",
-        server.address
-    );
-    stream.write_all(headers.as_bytes()).await.unwrap();
-    stream
-}
-
-pub async fn read_headers(stream: &mut TcpStream) -> String {
-    timeout(TEST_TIMEOUT, async {
-        let mut bytes = Vec::new();
-        while !bytes.ends_with(b"\r\n\r\n") {
-            let byte = stream.read_u8().await.unwrap();
-            bytes.push(byte);
-        }
-        String::from_utf8(bytes).unwrap()
-    })
-    .await
-    .unwrap()
-}
-
-pub async fn held_upload(server: &Server, registered: &Value) -> TcpStream {
-    let mut stream = raw_upload(
-        server,
-        registered["upload_url"].as_str().unwrap(),
-        "Content-Length: 4\r\n",
-    )
-    .await;
-    assert!(
-        read_headers(&mut stream)
-            .await
-            .starts_with("HTTP/1.1 100 Continue")
-    );
-    stream
-}
-
 pub async fn age_registration(server: &Server, key: &str) {
     let database = server.open_database().await;
-    let number = key.strip_prefix("FL-").unwrap().parse::<i64>().unwrap();
+    let number = key
+        .strip_prefix(&file_key(""))
+        .unwrap()
+        .parse::<i64>()
+        .unwrap();
     let statement = Query::update()
         .table(Alias::new("space_agent_file"))
         .value(Alias::new("created_at"), Expr::value(0_i64))

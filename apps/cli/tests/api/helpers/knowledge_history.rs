@@ -2,7 +2,7 @@ use serde_json::{Value, json};
 
 use super::{
     SECOND_USERNAME, Server, assert_knowledge_error, assert_success, assert_usage, body,
-    human_time, run_list_hint, show_entry,
+    human_time, knowledge_key, run_list_hint, show_entry,
 };
 
 pub async fn knowledge_json(server: &Server, arguments: &[&str]) -> Value {
@@ -91,11 +91,25 @@ pub async fn assert_history_errors(server: &Server, space: &str) {
     for mode in ["human", "json"] {
         for (mut arguments, code) in [
             (
-                vec!["knowledge", "show", space, "KN-1", "--version", "99"],
+                vec![
+                    "knowledge",
+                    "show",
+                    space,
+                    &knowledge_key(1),
+                    "--version",
+                    "99",
+                ],
                 "knowledge.version_not_found",
             ),
             (
-                vec!["knowledge", "show", space, "KN-1", "--version", "-1"],
+                vec![
+                    "knowledge",
+                    "show",
+                    space,
+                    &knowledge_key(1),
+                    "--version",
+                    "-1",
+                ],
                 "knowledge.version_not_found",
             ),
             (
@@ -103,7 +117,14 @@ pub async fn assert_history_errors(server: &Server, space: &str) {
                 "knowledge.not_found",
             ),
             (
-                vec!["knowledge", "history", space, "KN-1", "--cursor", "invalid"],
+                vec![
+                    "knowledge",
+                    "history",
+                    space,
+                    &knowledge_key(1),
+                    "--cursor",
+                    "invalid",
+                ],
                 "request.invalid_query",
             ),
             (
@@ -129,7 +150,7 @@ pub async fn assert_rollback_refusals(server: &Server, space: &str, deleted: &Va
                     "knowledge",
                     "rollback",
                     space,
-                    "KN-1",
+                    &knowledge_key(1),
                     version,
                     "--output",
                     mode,
@@ -138,7 +159,7 @@ pub async fn assert_rollback_refusals(server: &Server, space: &str, deleted: &Va
                 ])
                 .await;
             assert_knowledge_error(&output, mode, "request.invalid_body");
-            assert_eq!(&show_entry(server, space, "KN-1").await, deleted);
+            assert_eq!(&show_entry(server, space, &knowledge_key(1)).await, deleted);
         }
     }
 }
@@ -157,7 +178,7 @@ pub async fn assert_viewer_reads_history(server: &Server, space: &str, original:
             .await,
     );
     for arguments in [
-        vec!["knowledge", "history", space, "KN-1"],
+        vec!["knowledge", "history", space, &knowledge_key(1)],
         vec!["knowledge", "show", space, "guide.md", "--version", "1"],
         vec!["knowledge", "deleted", space],
     ] {
@@ -185,7 +206,7 @@ pub async fn assert_version_usage(server: &mut Server, space: &str) {
                 "knowledge",
                 "rollback",
                 space,
-                "KN-1",
+                &knowledge_key(1),
                 version,
                 "--output",
                 "json",
@@ -196,7 +217,7 @@ pub async fn assert_version_usage(server: &mut Server, space: &str) {
                 "knowledge",
                 "show",
                 space,
-                "KN-1",
+                &knowledge_key(1),
                 "--version",
                 version,
                 "--output",
@@ -210,7 +231,7 @@ pub async fn assert_version_usage(server: &mut Server, space: &str) {
 
 pub async fn assert_key_history(server: &Server, space: &str) {
     for entry in [
-        "KN-2",
+        &*knowledge_key(2),
         "kn-1",
         "KN-01",
         "KN-0",

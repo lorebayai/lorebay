@@ -3,11 +3,14 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     Server, assert_problem, authorize_for, create_space, list_page, list_response, request,
-    two_people,
+    space_path, task_key, two_people,
 };
 
 pub const SPACE: &str = "SPACE-1";
-pub const TASKS: &str = "/api/v1/spaces/SPACE-1/tasks";
+
+pub fn tasks_path() -> String {
+    format!("{}/tasks", space_path(SPACE))
+}
 
 pub async fn setup() -> (Server, Value, Value) {
     let server = two_people().await;
@@ -22,7 +25,7 @@ pub async fn create(server: &Server, tokens: &Value, space: &str, title: &str) -
         server,
         tokens,
         Method::POST,
-        &format!("/api/v1/spaces/{space}/tasks"),
+        &format!("{}/tasks", space_path(space)),
         json!({"title":title}),
     )
     .await;
@@ -43,7 +46,7 @@ pub async fn checkpoint_request(
         server,
         tokens,
         Method::POST,
-        &format!("/api/v1/spaces/{space}/tasks/{id}/checkpoints"),
+        &format!("{}/tasks/{id}/checkpoints", space_path(space)),
         json!({"content":content}),
     )
     .await
@@ -63,14 +66,14 @@ pub async fn append(server: &Server, tokens: &Value, task: &Value, content: &str
 }
 
 pub async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
-    list_page(server, tokens, &format!("{TASKS}/{key}"), &[]).await["data"].clone()
+    list_page(server, tokens, &format!("{}/{key}", tasks_path()), &[]).await["data"].clone()
 }
 
 pub async fn scratchpad(server: &Server, tokens: &Value, key: &str) -> Value {
     list_page(
         server,
         tokens,
-        &format!("{TASKS}/{key}/scratchpad"),
+        &format!("{}/{key}/scratchpad", tasks_path()),
         &[("page_size", "100")],
     )
     .await["data"]
@@ -82,7 +85,7 @@ pub async fn space_member(server: &Server, owner: &Value, method: Method, role: 
         server,
         owner,
         method.clone(),
-        "/api/v1/spaces/SPACE-1/members/bob",
+        &format!("{}/members/bob", space_path("SPACE-1")),
         json!({"role":role}),
     )
     .await;
@@ -94,7 +97,7 @@ pub async fn space_member(server: &Server, owner: &Value, method: Method, role: 
 }
 
 pub async fn read_checkpoint_pages(server: &Server, tokens: &Value, key: &str, expected: &[Value]) {
-    let path = format!("{TASKS}/{key}");
+    let path = format!("{}/{key}", tasks_path());
     let mut rows = Vec::new();
     let mut cursor: Option<String> = None;
     loop {
@@ -127,7 +130,7 @@ pub async fn assert_checkpoint_cursors(
     bob: &Value,
     expected: &[Value],
 ) {
-    let path = format!("{TASKS}/TK-1");
+    let path = format!("{}/{}", tasks_path(), task_key(1));
     let page = list_page(
         server,
         person,
@@ -172,7 +175,11 @@ pub async fn assert_checkpoint_cursors(
     }
     let agent = authorize_for(server, person, "Paging agent").await;
     let other = create(server, &agent, SPACE, "Other task").await;
-    let other_path = format!("{TASKS}/{}/scratchpad", other["key"].as_str().unwrap());
+    let other_path = format!(
+        "{}/{}/scratchpad",
+        tasks_path(),
+        other["key"].as_str().unwrap()
+    );
     assert_problem(
         list_response(&other_path, server, person, &[("cursor", cursor)]).await,
         StatusCode::BAD_REQUEST,
@@ -182,10 +189,10 @@ pub async fn assert_checkpoint_cursors(
 }
 
 pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
-    let page = list_page(server, person, TASKS, &[("page_size", "2")]).await;
+    let page = list_page(server, person, &tasks_path(), &[("page_size", "2")]).await;
     let cursor = page["meta"]["next_cursor"].as_str().unwrap();
     assert_problem(
-        list_response(TASKS, server, bob, &[("cursor", cursor)]).await,
+        list_response(&tasks_path(), server, bob, &[("cursor", cursor)]).await,
         StatusCode::BAD_REQUEST,
         "request.invalid_query",
     )
@@ -193,7 +200,7 @@ pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
     create_space(server, person, "Other", "Other work").await;
     assert_problem(
         list_response(
-            "/api/v1/spaces/SPACE-2/tasks",
+            &format!("{}/tasks", space_path("SPACE-2")),
             server,
             person,
             &[("cursor", cursor)],
@@ -209,7 +216,7 @@ pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
         [("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(TASKS, server, person, &query).await,
+            list_response(&tasks_path(), server, person, &query).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_query",
         )

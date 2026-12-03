@@ -1,4 +1,4 @@
-use super::{Server, assert_usage, knowledge_json, show_entry};
+use super::{Server, assert_usage, knowledge_json, knowledge_key, request_key, show_entry};
 use serde_json::{Value, from_slice};
 
 pub async fn assert_outdated_approval(
@@ -7,13 +7,13 @@ pub async fn assert_outdated_approval(
     approver: Option<&str>,
     guidance: &str,
 ) {
-    let current = show_entry(server, space, "KN-1").await;
+    let current = show_entry(server, space, &knowledge_key(1)).await;
     for mode in ["human", "json"] {
         let arguments = [
             "request",
             "approve",
             space,
-            "RQ-1",
+            &request_key(1),
             "--revision",
             "1",
             "--output",
@@ -35,17 +35,31 @@ pub async fn assert_outdated_approval(
             text.trim_end().to_owned()
         };
         assert!(message.ends_with(guidance), "{message}");
-        assert_eq!(show_entry(server, space, "KN-1").await, current);
+        assert_eq!(show_entry(server, space, &knowledge_key(1)).await, current);
     }
 }
 
 pub async fn require_seen_versions(server: &Server, space: &str) {
     for args in [
-        vec!["request", "approve", space, "RQ-1"],
-        vec!["request", "reject", space, "RQ-1", "--reason", "Read first"],
-        vec!["knowledge", "change", space, "KN-1", "--content", "Changed"],
-        vec!["knowledge", "delete", space, "KN-1", "--yes"],
-        vec!["knowledge", "rollback", space, "KN-1", "1"],
+        vec!["request", "approve", space, &request_key(1)],
+        vec![
+            "request",
+            "reject",
+            space,
+            &request_key(1),
+            "--reason",
+            "Read first",
+        ],
+        vec![
+            "knowledge",
+            "change",
+            space,
+            &knowledge_key(1),
+            "--content",
+            "Changed",
+        ],
+        vec!["knowledge", "delete", space, &knowledge_key(1), "--yes"],
+        vec!["knowledge", "rollback", space, &knowledge_key(1), "1"],
     ] {
         let mut args = args;
         args.extend(["--output", "json"]);
@@ -66,7 +80,7 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
         &[
             "change",
             space,
-            "KN-1",
+            &knowledge_key(1),
             "--version",
             "1",
             "--content",
@@ -80,7 +94,7 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
             "knowledge",
             "change",
             space,
-            "KN-1",
+            &knowledge_key(1),
             "--version",
             "1",
             "--content",
@@ -90,7 +104,7 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
             "knowledge",
             "delete",
             space,
-            "KN-1",
+            &knowledge_key(1),
             "--version",
             "1",
             "--yes",
@@ -99,7 +113,7 @@ pub async fn refuse_stale_knowledge(server: &Server, space: &str) {
             "knowledge",
             "rollback",
             space,
-            "KN-1",
+            &knowledge_key(1),
             "1",
             "--version",
             "1",

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 
-use super::{SECOND_USERNAME, Server, WAIT, assert_success, body, create};
+use super::{SECOND_USERNAME, Server, WAIT, assert_success, body, create, knowledge_key};
 
 pub async fn knowledge_context() -> (Server, String) {
     let server = Server::start().await;
@@ -173,7 +173,14 @@ pub async fn assert_viewer_reads_knowledge(server: &Server, space: &str, entry: 
     let shown = server
         .run_as(
             SECOND_USERNAME,
-            &["knowledge", "show", space, "KN-1", "--output", "json"],
+            &[
+                "knowledge",
+                "show",
+                space,
+                &knowledge_key(1),
+                "--output",
+                "json",
+            ],
         )
         .await;
     assert_success(&shown);
@@ -204,13 +211,15 @@ pub async fn assert_content_file_limits(server: &Server, space: &str, path: &Pat
         if bytes.len() == 1024 * 1024 {
             assert_success(&output);
             assert_eq!(
-                show_entry(server, space, "KN-2").await["content"]
+                show_entry(server, space, &knowledge_key(2)).await["content"]
                     .as_str()
                     .unwrap()
                     .as_bytes(),
                 bytes
             );
-            let shown = server.run(&["knowledge", "show", space, "KN-2"]).await;
+            let shown = server
+                .run(&["knowledge", "show", space, &knowledge_key(2)])
+                .await;
             assert_success(&shown);
             assert!(shown.stderr.is_empty());
             let text = String::from_utf8(shown.stdout).unwrap();
@@ -241,7 +250,7 @@ pub async fn assert_other_content_sources(server: &Server, space: &str) {
     .await;
     assert_success(&created);
     assert_eq!(
-        show_entry(server, space, "KN-2").await["content"],
+        show_entry(server, space, &knowledge_key(2)).await["content"],
         "stdin\r\n\tcontent\n"
     );
     let path = server.directory.path().join("changed.md");
@@ -261,7 +270,7 @@ pub async fn assert_other_content_sources(server: &Server, space: &str) {
             .await,
     );
     assert_eq!(
-        show_entry(server, space, "KN-1").await["content"],
+        show_entry(server, space, &knowledge_key(1)).await["content"],
         "File change\r\n"
     );
 }
@@ -314,7 +323,7 @@ pub async fn rollback_second_version(server: &Server, space: &str) {
             "knowledge",
             "rollback",
             space,
-            "KN-1",
+            &knowledge_key(1),
             "2",
             "--version",
             "4",

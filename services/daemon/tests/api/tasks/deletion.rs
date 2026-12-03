@@ -2,11 +2,12 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, create_space, list_page, login, request,
+    Server, assert_problem, authorize_for, create_space, list_page, login, request, space_path,
+    task_key,
 };
 
 use super::helpers::{
-    SPACE, TASKS, append, checkpoint_request, create, read, scratchpad, setup, space_member,
+    SPACE, append, checkpoint_request, create, read, scratchpad, setup, space_member, tasks_path,
 };
 
 #[tokio::test]
@@ -20,12 +21,12 @@ async fn delete_task_removes_task_and_scratchpad() {
     let agent_file = prepare_agent_files(&server, &agent, &task).await;
     let id = task["task_id"].as_str().unwrap();
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await[0]["time"],
+        scratchpad(&server, &person, &task_key(1)).await[0]["time"],
         checkpoint["time"]
     );
     for time in [None, Some(checkpoint["time"].to_string())] {
         assert_problem(
-            remove(&server, &person, SPACE, "TK-1", time.as_deref()).await,
+            remove(&server, &person, SPACE, &task_key(1), time.as_deref()).await,
             StatusCode::NOT_FOUND,
             "task.not_found",
         )
@@ -33,10 +34,13 @@ async fn delete_task_removes_task_and_scratchpad() {
     }
     assert_deleted(remove(&server, &person, SPACE, id, None).await).await;
     assert_eq!(
-        list_page(&server, &person, TASKS, &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["data"],
         json!([])
     );
-    for path in [format!("{TASKS}/TK-1"), format!("{TASKS}/TK-1/scratchpad")] {
+    for path in [
+        format!("{}/{}", tasks_path(), task_key(1)),
+        format!("{}/{}/scratchpad", tasks_path(), task_key(1)),
+    ] {
         assert_problem(
             request(&server, &person, Method::GET, &path, Value::Null).await,
             StatusCode::NOT_FOUND,
@@ -53,9 +57,9 @@ async fn delete_task_removes_task_and_scratchpad() {
         .await;
     }
     let next = create(&server, &agent, SPACE, "Replacement").await;
-    assert_eq!(next["key"], "TK-2");
+    assert_eq!(next["key"], task_key(2));
     assert_ne!(next["task_id"], task["task_id"]);
-    assert_eq!(scratchpad(&server, &person, "TK-2").await, json!([]));
+    assert_eq!(scratchpad(&server, &person, &task_key(2)).await, json!([]));
     assert_eq!(
         upload_agent_file(&server, &agent_file).await.status(),
         StatusCode::CREATED
@@ -76,7 +80,7 @@ async fn add_checkpoint_fails_with_not_found_when_task_was_deleted() {
     )
     .await;
     assert_eq!(
-        list_page(&server, &person, TASKS, &[]).await["data"],
+        list_page(&server, &person, &tasks_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -89,7 +93,7 @@ async fn delete_task_fails_when_caller_is_agent() {
     let checkpoint = append(&server, &agent, &task, "Retained checkpoint").await;
     let id = task["task_id"].as_str().unwrap();
     let time = checkpoint["time"].to_string();
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     for space in [SPACE, "SPACE-999"] {
         for task_id in [id, "unknown"] {
             for time in [None, Some(time.as_str())] {
@@ -102,9 +106,9 @@ async fn delete_task_fails_when_caller_is_agent() {
             }
         }
     }
-    assert_eq!(read(&server, &person, "TK-1").await, original);
+    assert_eq!(read(&server, &person, &task_key(1)).await, original);
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await[0]["time"],
+        scratchpad(&server, &person, &task_key(1)).await[0]["time"],
         checkpoint["time"]
     );
     server.stop().await;
@@ -118,7 +122,7 @@ async fn delete_task_fails_when_task_belongs_to_another_person() {
     let checkpoint = append(&server, &agent, &task, "Alice checkpoint").await;
     let id = task["task_id"].as_str().unwrap();
     let time = checkpoint["time"].to_string();
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     space_member(&server, &person, Method::POST, "contributor").await;
     for time in [None, Some(time.as_str())] {
         assert_problem(
@@ -153,9 +157,9 @@ async fn delete_task_fails_when_task_belongs_to_another_person() {
             unknown
         );
     }
-    assert_eq!(read(&server, &person, "TK-1").await, original);
+    assert_eq!(read(&server, &person, &task_key(1)).await, original);
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await[0]["time"],
+        scratchpad(&server, &person, &task_key(1)).await[0]["time"],
         checkpoint["time"]
     );
     server.stop().await;
@@ -169,7 +173,7 @@ async fn delete_task_fails_when_person_became_viewer() {
     let agent = authorize_for(&server, &person, "Bob agent").await;
     let task = create(&server, &agent, SPACE, "Bob task").await;
     let checkpoint = append(&server, &agent, &task, "Bob checkpoint").await;
-    let original = read(&server, &person, "TK-1").await;
+    let original = read(&server, &person, &task_key(1)).await;
     space_member(&server, &owner, Method::PATCH, "viewer").await;
     for time in [None, Some(checkpoint["time"].to_string())] {
         assert_problem(
@@ -186,9 +190,9 @@ async fn delete_task_fails_when_person_became_viewer() {
         )
         .await;
     }
-    assert_eq!(read(&server, &person, "TK-1").await, original);
+    assert_eq!(read(&server, &person, &task_key(1)).await, original);
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await[0]["time"],
+        scratchpad(&server, &person, &task_key(1)).await[0]["time"],
         checkpoint["time"]
     );
     server.stop().await;
@@ -208,7 +212,7 @@ async fn delete_task_removes_another_persons_task_when_caller_is_owner() {
     space_member(&server, &owner, Method::DELETE, "").await;
     assert_deleted(remove(&server, &owner, SPACE, id, None).await).await;
     assert_eq!(
-        list_page(&server, &owner, TASKS, &[]).await["data"],
+        list_page(&server, &owner, &tasks_path(), &[]).await["data"],
         json!([])
     );
     space_member(&server, &owner, Method::POST, "contributor").await;
@@ -218,11 +222,11 @@ async fn delete_task_removes_another_persons_task_when_caller_is_owner() {
     let id = task["task_id"].as_str().unwrap();
     let time = checkpoint["time"].to_string();
     assert_deleted(remove(&server, &person, SPACE, id, Some(&time)).await).await;
-    assert_eq!(scratchpad(&server, &owner, "TK-2").await, json!([]));
-    assert_eq!(read(&server, &owner, "TK-2").await["person"], "alice");
+    assert_eq!(scratchpad(&server, &owner, &task_key(2)).await, json!([]));
+    assert_eq!(read(&server, &owner, &task_key(2)).await["person"], "alice");
     assert_deleted(remove(&server, &person, SPACE, id, None).await).await;
     assert_eq!(
-        list_page(&server, &owner, TASKS, &[]).await["data"],
+        list_page(&server, &owner, &tasks_path(), &[]).await["data"],
         json!([])
     );
     server.stop().await;
@@ -238,13 +242,13 @@ async fn delete_checkpoint_removes_one_checkpoint_from_scratchpad() {
     for content in ["First", "Middle", "Last"] {
         append(&server, &agent, &task, content).await;
     }
-    let checkpoints = scratchpad(&server, &person, "TK-1").await;
-    let original = read(&server, &person, "TK-1").await;
+    let checkpoints = scratchpad(&server, &person, &task_key(1)).await;
+    let original = read(&server, &person, &task_key(1)).await;
     let id = task["task_id"].as_str().unwrap();
     let time = checkpoints[1]["time"].to_string();
     assert_deleted(remove(&server, &person, SPACE, id, Some(&time)).await).await;
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await,
+        scratchpad(&server, &person, &task_key(1)).await,
         json!([checkpoints[0], checkpoints[2]])
     );
     for missing in [time, "0".to_owned()] {
@@ -257,10 +261,10 @@ async fn delete_checkpoint_removes_one_checkpoint_from_scratchpad() {
     }
     assert_invalid_times(&server, &person, id).await;
     assert_eq!(
-        scratchpad(&server, &person, "TK-1").await,
+        scratchpad(&server, &person, &task_key(1)).await,
         json!([checkpoints[0], checkpoints[2]])
     );
-    assert_eq!(read(&server, &person, "TK-1").await, original);
+    assert_eq!(read(&server, &person, &task_key(1)).await, original);
     for checkpoint in [&checkpoints[0], &checkpoints[2]] {
         assert_deleted(
             remove(
@@ -274,7 +278,7 @@ async fn delete_checkpoint_removes_one_checkpoint_from_scratchpad() {
         )
         .await;
     }
-    assert_eq!(scratchpad(&server, &person, "TK-1").await, json!([]));
+    assert_eq!(scratchpad(&server, &person, &task_key(1)).await, json!([]));
     update_result(&server, &agent, id).await;
     let next = append(&server, &agent, &task, "After deletion").await;
     assert!(next["time"].as_i64().unwrap() > checkpoints[2]["time"].as_i64().unwrap());
@@ -298,7 +302,7 @@ async fn update_result(server: &Server, tokens: &Value, id: &str) {
         server,
         tokens,
         Method::PATCH,
-        &format!("{TASKS}/{id}"),
+        &format!("{}/{id}", tasks_path()),
         json!({"result":"Checkpoints removed"}),
     )
     .await;
@@ -317,7 +321,8 @@ async fn prepare_agent_files(server: &Server, agent: &Value, task: &Value) -> Va
         agent,
         Method::POST,
         &format!(
-            "{TASKS}/{}/files/{}/complete",
+            "{}/{}/files/{}/complete",
+            tasks_path(),
             task["task_id"].as_str().unwrap(),
             completed["key"].as_str().unwrap()
         ),
@@ -336,7 +341,11 @@ async fn register_agent_file(server: &Server, agent: &Value, task: &Value) -> Va
         server,
         agent,
         Method::POST,
-        &format!("{TASKS}/{}/files", task["task_id"].as_str().unwrap()),
+        &format!(
+            "{}/{}/files",
+            tasks_path(),
+            task["task_id"].as_str().unwrap()
+        ),
         json!({"file_name":"retained.txt", "summary":"Retained task file"}),
     )
     .await;
@@ -362,7 +371,7 @@ async fn remove(
     id: &str,
     time: Option<&str>,
 ) -> Response {
-    let mut path = format!("/api/v1/spaces/{space}/tasks/{id}");
+    let mut path = format!("{}/tasks/{id}", space_path(space));
     if let Some(time) = time {
         path.push_str(&format!("/checkpoints/{time}"));
     }

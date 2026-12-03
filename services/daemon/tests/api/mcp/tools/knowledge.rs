@@ -3,13 +3,12 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, authorize_for, create_space, list_page, login, request,
+    Server, TEST_PASSWORD, authorize_for, call, call_error, create_space, knowledge_key, list_page,
+    login, request, request_key, space_path,
 };
-use crate::knowledge::helpers::{self as knowledge, PATH};
+use crate::knowledge::helpers::{self as knowledge, knowledge_path};
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers::{self as tasks, SPACE};
-
-use super::{call, call_error};
 
 #[tokio::test]
 async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
@@ -21,11 +20,11 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     let first = call(&server, &agent, "list_knowledge", arguments.clone()).await;
     assert_eq!(
         first,
-        list_page(&server, &person, PATH, &[("page_size", "1")]).await
+        list_page(&server, &person, &knowledge_path(), &[("page_size", "1")]).await
     );
     assert_eq!(
         first["data"],
-        json!([{"name":"Guide", "key":"KN-1", "summary":"Overview"}])
+        json!([{"name":"Guide", "key":knowledge_key(1), "summary":"Overview"}])
     );
     arguments["cursor"] = first["meta"]["next_cursor"].clone();
     let second = call(&server, &agent, "list_knowledge", arguments).await;
@@ -39,7 +38,7 @@ async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {
     .await;
     assert_eq!(
         nested,
-        list_page(&server, &person, PATH, &[("prefix", "Team/")]).await
+        list_page(&server, &person, &knowledge_path(), &[("prefix", "Team/")]).await
     );
     assert_eq!(nested["data"].as_array().unwrap().len(), 2);
     for extra in [
@@ -113,12 +112,15 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_key() {
     let latest = person_requests::change_entry(
         &server,
         &person,
-        "KN-1",
+        &knowledge_key(1),
         json!({"name":"Team/Guide", "summary":"Current", "content":"Version two"}),
     )
     .await;
     assert_eq!(latest["version"], 2);
-    for target in [json!({"name":"team/GUIDE"}), json!({"key":"KN-1"})] {
+    for target in [
+        json!({"name":"team/GUIDE"}),
+        json!({"key":knowledge_key(1)}),
+    ] {
         let mut arguments = target;
         arguments["space"] = json!(SPACE);
         assert_eq!(
@@ -127,10 +129,10 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_key() {
         );
     }
     for target in [
-        json!({"name":"Team/Guide", "key":"KN-1"}),
+        json!({"name":"Team/Guide", "key":knowledge_key(1)}),
         json!({}),
         json!({"name":false}),
-        json!({"key":"KN-1", "unknown":"refused"}),
+        json!({"key":knowledge_key(1), "unknown":"refused"}),
         json!({"name":"x".repeat(201)}),
     ] {
         let mut arguments = target;
@@ -147,8 +149,8 @@ async fn call_read_knowledge_returns_latest_version_by_name_or_key() {
 async fn call_read_knowledge_fails_when_entry_is_deleted() {
     let (server, person, agent) = tasks::setup().await;
     knowledge::create(&server, &person, "Guide", "Summary", "Content").await;
-    person_requests::delete_entry(&server, &person, "KN-1").await;
-    for target in [json!({"name":"Guide"}), json!({"key":"KN-1"})] {
+    person_requests::delete_entry(&server, &person, &knowledge_key(1)).await;
+    for target in [json!({"name":"Guide"}), json!({"key":knowledge_key(1)})] {
         let mut arguments = target;
         arguments["space"] = json!(SPACE);
         assert_eq!(
@@ -189,7 +191,7 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
         .await["code"],
         "knowledge.not_found"
     );
-    let approved = person_requests::approve(&server, &bob, "RQ-1").await;
+    let approved = person_requests::approve(&server, &bob, &request_key(1)).await;
     assert_eq!(approved["status"], "approved");
     let entry = call(
         &server,
@@ -200,13 +202,13 @@ async fn call_read_knowledge_returns_approved_content_to_another_agent() {
     .await;
     assert_eq!(
         entry,
-        person_requests::entry(&server, &charlie, "KN-1").await
+        person_requests::entry(&server, &charlie, &knowledge_key(1)).await
     );
     assert_eq!(entry["content"], "Content");
     assert_eq!(entry["applied_by"], "bob");
     assert_eq!(
-        person_requests::versions(&server, &charlie, "KN-1").await[0]["request_key"],
-        "RQ-1"
+        person_requests::versions(&server, &charlie, &knowledge_key(1)).await[0]["request_key"],
+        request_key(1)
     );
     server.stop().await;
 }
@@ -229,7 +231,7 @@ async fn three_people_with_space() -> (Server, Value, Value, Value) {
                 &server,
                 &owner,
                 Method::POST,
-                &format!("/api/v1/spaces/{SPACE}/members/{person}"),
+                &format!("{}/members/{person}", space_path(SPACE)),
                 json!({"role":"contributor"}),
             )
             .await,

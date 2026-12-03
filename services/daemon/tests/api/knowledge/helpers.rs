@@ -2,11 +2,14 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 use url::form_urlencoded::Serializer;
 
-use crate::helpers::{Server, assert_problem, create_space, list_page, request};
+use crate::helpers::{Server, assert_problem, create_space, list_page, request, space_path};
 
-pub const PATH: &str = "/api/v1/spaces/SPACE-1/knowledge";
 pub const CONTENT_LIMIT: usize = 1024 * 1024;
 pub const ENTRY_BODY_LIMIT: usize = 6 * CONTENT_LIMIT + 12 * (200 + 500 + 200) + 6 + 1024;
+
+pub fn knowledge_path() -> String {
+    format!("{}/knowledge", space_path("SPACE-1"))
+}
 
 pub async fn setup() -> (Server, Value) {
     let server = Server::executable().await;
@@ -35,7 +38,7 @@ pub async fn create(
             server,
             owner,
             Method::POST,
-            PATH,
+            &knowledge_path(),
             json!({"name": name, "summary": summary, "content": content}),
         )
         .await,
@@ -49,14 +52,14 @@ pub async fn seed(server: &Server, owner: &Value, name: &str) -> Value {
 }
 
 pub fn by_key(key: &str) -> String {
-    format!("{PATH}/by-key/{key}")
+    format!("{}/by-key/{key}", knowledge_path())
 }
 
 pub fn by_name(name: &str) -> String {
     let query = Serializer::new(String::new())
         .append_pair("name", name)
         .finish();
-    format!("{PATH}/entry?{query}")
+    format!("{}/entry?{query}", knowledge_path())
 }
 
 pub fn resource(path: &str, suffix: &str) -> String {
@@ -163,7 +166,7 @@ pub async fn keyword_pages(
         if let Some(cursor) = &cursor {
             query.push(("cursor", cursor));
         }
-        let page = list_page(server, owner, PATH, &query).await;
+        let page = list_page(server, owner, &knowledge_path(), &query).await;
         let items = page["data"].as_array().unwrap();
         assert!(items.len() <= 1);
         rows.extend(items.iter().cloned());
@@ -181,10 +184,10 @@ pub async fn keyword_pages(
 
 pub async fn unicode_level(server: &Server, owner: &Value, prefix: &str) {
     let entry = seed(server, owner, &format!("{prefix}/Next/entry")).await;
-    let page = list_page(server, owner, PATH, &[("prefix", prefix)]).await;
+    let page = list_page(server, owner, &knowledge_path(), &[("prefix", prefix)]).await;
     assert_eq!(page["data"], json!([{"name":format!("{prefix}/Next/")} ]));
     let next = page["data"][0]["name"].as_str().unwrap();
-    let page = list_page(server, owner, PATH, &[("prefix", next)]).await;
+    let page = list_page(server, owner, &knowledge_path(), &[("prefix", next)]).await;
     assert_eq!(page["data"][0]["key"], entry["key"]);
 }
 

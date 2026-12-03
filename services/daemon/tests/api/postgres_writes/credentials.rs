@@ -3,7 +3,7 @@ use sea_orm::ConnectionTrait;
 use serde_json::{Value, json};
 use url::Url;
 
-use crate::helpers::{REDIRECT_URI, Server, create_space, request};
+use crate::helpers::{REDIRECT_URI, Server, api, create_space, oauth, request, space_path};
 
 use super::helpers::{Gate, postgres, send, wait, wait_for_cleanup};
 
@@ -25,7 +25,7 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
         &server,
         &person,
         Method::POST,
-        "/api/v1/authorization-decision",
+        &api("/authorization-decision"),
         json!({"client_id":client, "redirect_uri":REDIRECT_URI, "response_type":"code",
             "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
             "code_challenge_method":"S256", "decision":"approve", "agent_name":"Concurrent agent"}),
@@ -50,7 +50,7 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
         &server,
         &tokens,
         Method::GET,
-        "/api/v1/spaces/SPACE-1",
+        &space_path("SPACE-1"),
         Value::Null,
     )
     .await;
@@ -83,7 +83,7 @@ async fn request_device_code_recovers_when_first_allocation_collides() {
 async fn device_request(server: &Server) -> reqwest::Response {
     server
         .client
-        .post(format!("http://{}/oauth/device", server.address))
+        .post(format!("http://{}{}", server.address, oauth("/device")))
         .form(&[("client_id", "lorebay-cli")])
         .send()
         .await

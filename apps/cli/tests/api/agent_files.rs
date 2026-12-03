@@ -3,8 +3,8 @@ use serde_json::{Value, json};
 
 use crate::helpers::{
     AGENT_FILE_BYTES, assert_agent_file_delete_refusals, assert_deletion, assert_success,
-    assert_task_error, body, download_url, fetch_agent_file, printed_agent_file_url, task_context,
-    task_with_agent_files,
+    assert_task_error, body, download_url, fetch_agent_file, file_key, printed_agent_file_url,
+    task_context, task_with_agent_files,
 };
 
 #[tokio::test]
@@ -30,7 +30,11 @@ async fn agent_file_url_prints_url_that_serves_uploaded_bytes() {
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.bytes().await.unwrap(), AGENT_FILE_BYTES.as_bytes());
-        for invalid in ["FL-3", "FL-999", "FL-1/../FL-1?query#fragment%"] {
+        for invalid in [
+            &*file_key(3),
+            &*file_key(999),
+            "FL-1/../FL-1?query#fragment%",
+        ] {
             let refused = server
                 .run(&["file", "url", &space, invalid, "--output", mode])
                 .await;
