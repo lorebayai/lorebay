@@ -81,6 +81,12 @@ that depends on a crate under `libs/rust/` can observe.
   and local file listing and URL signature helpers in `lorebay-storage`.
   Enable `sqlite` and/or `postgres` on `lorebay-database` for the backends
   the Host uses.
+- **Breaking:** `lorebay-http`: the Web API contract layer: `Page`, `PageQuery`,
+  `ApiTime`, `ProblemResponse` with the router's codes and `apply_problems`,
+  `apply_limits` with `RouteLimits`, `apply_listener` with `ClientIp`, and
+  `public_openapi`/`openapi_route`. Nothing mounts them yet. `Config` gains
+  `trusted_proxies` (`http.trusted_proxies`); build it with `Config::builder()`
+  or `Default`.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

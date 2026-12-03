@@ -2387,6 +2387,9 @@ name = "ipnet"
 version = "2.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -2891,17 +2894,29 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "futures-util",
+ "http",
+ "http-body",
  "hyper",
  "hyper-util",
+ "ipnet",
+ "lorebay-config",
  "lorebay-database",
+ "lorebay-problem",
  "lorebay-types",
+ "percent-encoding",
+ "pin-project-lite",
  "reqwest",
  "sea-orm-migration",
  "serde",
+ "serde_json",
  "tokio",
+ "tower",
  "tracing",
  "typed-builder",
+ "utoipa",
+ "uuid",
 ]
 
 [[package]]
