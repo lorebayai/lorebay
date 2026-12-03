@@ -1,0 +1,138 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use futures_util::future::BoxFuture;
+use sea_orm::DatabaseTransaction;
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+
+use super::key_rows::KeyPurge;
+use crate::{ErasureCause, PurgeClass, Scope, ScopeKind, StorageError};
+
+/// A lexicographic key interval, exclusive at `from` and inclusive at `to`.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct KeyRange {
+    pub from: Option<String>,
+    pub to: Option<String>,
+}
+
+/// Purges a stable key interval; progress resumes strictly after `from`.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PurgeRequest<'a> {
+    pub scope: &'a Scope,
+    pub from: Option<&'a str>,
+    pub to: Option<&'a str>,
+    /// Freed locations get bytes rows due immediately in this class.
+    pub class: PurgeClass,
+}
+
+/// `last_key` advances the exclusive lower bound; `done` ends this interval.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct PurgeStep {
+    pub done: bool,
+    pub last_key: Option<String>,
+}
+
+/// A table's indexed purge and its extra replay state; names stay stable across processes.
+pub trait PurgeFunction: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn scope_kind(&self) -> ScopeKind;
+    fn cause(&self) -> ErasureCause;
+
+    /// Returns ordered, disjoint ranges of at most `limit` keys; empty initially if no split is needed.
+    fn split<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        scope: &'a Scope,
+        after: Option<&'a str>,
+        limit: u64,
+    ) -> BoxFuture<'a, Result<Vec<KeyRange>, StorageError>>;
+
+    /// Removes at most 1,000 rows, recording bytes rows for their locations in this transaction.
+    fn purge<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        request: &'a PurgeRequest<'a>,
+    ) -> BoxFuture<'a, Result<PurgeStep, StorageError>>;
+
+    /// Re-applies this function's extra state inside the journal replay transaction.
+    fn replay<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        part: &'a Value,
+    ) -> BoxFuture<'a, Result<(), StorageError>>;
+}
+
+/// A crate whose rows name locations; all reads use the scan's snapshot.
+pub trait LocationOwner: Send + Sync {
+    /// Returns the subset of `locations` named by this owner's rows.
+    fn names<'a>(
+        &'a self,
+        tx: &'a DatabaseTransaction,
+        locations: &'a [String],
+    ) -> BoxFuture<'a, Result<HashSet<String>, StorageError>>;
+}
+
+/// Rejects duplicate scope-kind/cause registrations and retains every location owner.
+#[derive(Clone)]
+pub struct ErasureRegistry {
+    pub(super) functions: HashMap<(ScopeKind, ErasureCause), Arc<dyn PurgeFunction>>,
+    pub(super) owners: Vec<Arc<dyn LocationOwner>>,
+}
+
+impl ErasureRegistry {
+    /// Refuses a second function for any scope-kind/cause pair.
+    pub fn new(
+        functions: Vec<Arc<dyn PurgeFunction>>,
+        owners: Vec<Arc<dyn LocationOwner>>,
+    ) -> Result<Self, StorageError> {
+        let mut registered = HashMap::new();
+        for function in functions {
+            let key = (function.scope_kind(), function.cause());
+            if registered.insert(key, function).is_some() {
+                return Err(StorageError::DuplicatePurgeFunction {
+                    scope_kind: key.0,
+                    cause: key.1,
+                });
+            }
+        }
+        Ok(Self {
+            functions: registered,
+            owners,
+        })
+    }
+
+    pub(super) fn function(
+        &self,
+        scope: &Scope,
+        cause: ErasureCause,
+    ) -> Option<&Arc<dyn PurgeFunction>> {
+        self.functions.get(&(scope.kind, cause))
+    }
+}
+
+/// Storage's key-row purges; a consumer may compose one with its own handler for the same pair.
+pub fn purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
+    [
+        ScopeKind::Account,
+        ScopeKind::File,
+        ScopeKind::Record,
+        ScopeKind::Space,
+        ScopeKind::Tenant,
+        ScopeKind::Version,
+    ]
+    .into_iter()
+    .flat_map(|kind| {
+        [
+            ErasureCause::Deletion,
+            ErasureCause::Erasure,
+            ErasureCause::Removal,
+        ]
+        .into_iter()
+        .map(move |cause| Arc::new(KeyPurge { kind, cause }) as Arc<dyn PurgeFunction>)
+    })
+    .collect()
+}

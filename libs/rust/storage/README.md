@@ -6,8 +6,11 @@ and `KeyProvider`, with their defaults, its jobs and its create migration.
 key chains with zeroed-on-drop material and a five-minute root cache.
 `seal`, `open` and `open_range` stream location-bound AES-256-GCM frames.
 `S3BlobStore` keeps blobs in an S3-compatible bucket, and `write` streams
-bytes into any blob store. Its `retention_rules` provider returns an empty
-list.
+bytes into any blob store. `erase` commits permanent tombstones, erased
+keys and purge obligations in a caller's write. `PurgeJob` clears those
+obligations every second in each work process. `OrphanScan` runs at startup
+and daily under its lease, keeping locations named by purge rows or owners. `retention_rules` removes done purge rows
+at the next retention run.
 
 ## Usage
 
@@ -20,6 +23,14 @@ moon run libs/rust/storage:integration libs/rust/storage:integration-postgres
 
 The scenarios start an S3-compatible test service in Docker. Postgres
 scenarios also need the test server described in [testkit](../testkit/README.md).
+
+Register `purge_functions()` and each location owner with `ErasureRegistry`.
+Compose handlers for the same scope kind and cause into one function; the
+registry refuses duplicate pairs. Before writing an object, call
+`record_bytes`; a save calls `lock_scope_for_publish` and `take_bytes` in
+its transaction. Row readers and writers check `covering_tombstones` for
+all their scopes, including a person's account. Run both jobs through `JobRunner` in the Work role, using
+`JobContext` for the database. Both jobs take the same `Clock` as the key store.
 
 ## Configuration
 

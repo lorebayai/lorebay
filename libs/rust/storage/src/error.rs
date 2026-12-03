@@ -3,7 +3,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::{KeyProviderError, Scope};
+use crate::{ErasureCause, KeyProviderError, Scope, ScopeKind};
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -16,6 +16,11 @@ pub enum StorageError {
     Conflict(#[source] BoxError),
     #[error("the sealed bytes or scope key are corrupt")]
     Corrupt,
+    #[error("a purge function is already registered for {scope_kind:?} {cause:?}")]
+    DuplicatePurgeFunction {
+        scope_kind: ScopeKind,
+        cause: ErasureCause,
+    },
     #[error("invalid storage location: {0}")]
     InvalidLocation(String),
     #[error("invalid plaintext byte range {range:?} for {plain_len} bytes")]

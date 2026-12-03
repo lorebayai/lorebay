@@ -81,6 +81,7 @@ pub(super) async fn list(
         .list_objects_v2()
         .bucket(bucket)
         .prefix(prefix)
+        .max_keys(1_000)
         .set_continuation_token(cursor.map(str::to_owned))
         .send()
         .await

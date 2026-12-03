@@ -9,7 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
-use lorebay_database::{migrate_database, open_database};
+use lorebay_database::{
+    Database as RuntimeDatabase, DatabaseOptions, migrate_database, open_database,
+};
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Part, S3BlobStore, S3Config,
     StorageError, Upload,
@@ -29,6 +31,7 @@ pub const TIMEOUT: Duration = Duration::from_secs(20);
 
 pub struct KeyDatabase {
     pub database: DatabaseConnection,
+    pub runtime: RuntimeDatabase,
     pub directory: TempDir,
     postgres: Option<PostgresDatabase>,
 }
@@ -147,14 +150,27 @@ impl KeyDatabase {
         };
         migrate_database(&database, async |transaction| {
             let manager = SchemaManager::new(transaction);
-            for migration in migrations() {
+            for migration in migrations().into_iter().chain(lorebay_jobs::migrations()) {
                 migration.up(&manager).await?;
             }
             Ok(())
         })
         .await
         .unwrap();
+        let url = postgres.as_ref().map_or_else(
+            || {
+                format!(
+                    "sqlite://{}",
+                    directory.path().join("lorebay.sqlite3").display()
+                )
+            },
+            |postgres| postgres.url().to_owned(),
+        );
+        let runtime = RuntimeDatabase::connect(&DatabaseOptions::from_url(url.into()).unwrap())
+            .await
+            .unwrap();
         Self {
+            runtime,
             database,
             directory,
             postgres,
@@ -170,6 +186,7 @@ impl KeyDatabase {
     }
 
     pub async fn close(self) {
+        self.runtime.connection().clone().close().await.unwrap();
         self.database.close().await.unwrap();
         if let Some(postgres) = self.postgres {
             postgres.remove().await.unwrap();
@@ -178,6 +195,14 @@ impl KeyDatabase {
 }
 
 impl TestClock {
+    pub fn at(time: SystemTime) -> Self {
+        Self(Mutex::new(time))
+    }
+
+    pub fn set(&self, time: SystemTime) {
+        *self.0.lock().unwrap() = time;
+    }
+
     pub fn new() -> Self {
         Self(Mutex::new(UNIX_EPOCH + Duration::from_secs(1_800_000_000)))
     }

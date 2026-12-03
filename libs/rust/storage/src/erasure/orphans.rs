@@ -1,0 +1,153 @@
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_database::begin_read;
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
+use lorebay_types::Clock;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
+
+use super::database_error;
+use crate::entity::purge_rows::{Column, Entity};
+use crate::{BlobObject, BlobStore, ErasureRegistry, Root, StorageError};
+
+/// Key 1 belongs to retention; this scan keeps key 2 across every work process.
+pub const ORPHAN_SCAN_LEASE: LeaseKey = LeaseKey::new(2);
+
+const ORPHAN_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+const ORPHAN_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Scans the configured root at startup and daily under its lease, keeping every named location.
+#[derive(Clone)]
+pub struct OrphanScan {
+    store: Arc<dyn BlobStore>,
+    registry: ErasureRegistry,
+    root: Root,
+    clock: Arc<dyn Clock>,
+}
+
+impl OrphanScan {
+    /// Uses `JobContext`'s database and the runner's lease for this scan.
+    pub fn new(
+        store: Arc<dyn BlobStore>,
+        registry: ErasureRegistry,
+        root: Root,
+        clock: Arc<dyn Clock>,
+    ) -> Self {
+        Self {
+            store,
+            registry,
+            root,
+            clock,
+        }
+    }
+}
+
+impl Job for OrphanScan {
+    fn key(&self) -> &str {
+        "storage.orphan_scan"
+    }
+
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(ORPHAN_SCAN_LEASE)
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
+        let job = self.clone();
+        let tick_context = context.clone();
+        async move {
+            every(context, ORPHAN_INTERVAL, async move || {
+                let context = tick_context.clone();
+                let job = job.clone();
+                job.scan(&context).await.map_err(anyhow::Error::from)
+            })
+            .await
+        }
+        .boxed()
+    }
+}
+
+impl OrphanScan {
+    async fn scan(&self, context: &JobContext) -> Result<(), StorageError> {
+        let prefix = self.root.prefix();
+        let mut cursor = None;
+        while !context.is_stopping() {
+            let page = context
+                .step(self.store.list(&prefix, cursor.as_deref()))
+                .await?;
+            if let Err(error) = self.scan_page(context, page.objects, &prefix).await {
+                tracing::error!(%error, "orphan scan page failed");
+            }
+            if page.cursor.is_none() || page.cursor == cursor {
+                break;
+            }
+            cursor = page.cursor;
+        }
+        Ok(())
+    }
+
+    async fn scan_page(
+        &self,
+        context: &JobContext,
+        objects: Vec<BlobObject>,
+        prefix: &str,
+    ) -> Result<(), StorageError> {
+        let old: Vec<_> = objects
+            .into_iter()
+            .filter(|object| {
+                object.location.starts_with(prefix)
+                    && self
+                        .clock
+                        .now()
+                        .duration_since(object.modified_at)
+                        .unwrap_or_default()
+                        > ORPHAN_AGE
+            })
+            .map(|object| object.location)
+            .collect();
+        if context.is_stopping() {
+            return Ok(());
+        }
+        let named = context
+            .step(self.named(context.database().connection(), &old))
+            .await?;
+        for location in old.iter().filter(|location| !named.contains(*location)) {
+            if context.is_stopping() {
+                break;
+            }
+            context.step(self.store.delete(location)).await?;
+        }
+        Ok(())
+    }
+
+    async fn named(
+        &self,
+        database: &DatabaseConnection,
+        locations: &[String],
+    ) -> Result<HashSet<String>, StorageError> {
+        if locations.is_empty() {
+            return Ok(HashSet::new());
+        }
+        // A save moves a location from its bytes row to an owner's row in one commit.
+        let tx = begin_read(database).await.map_err(database_error)?;
+        let rows: Vec<Option<String>> = Entity::find()
+            .select_only()
+            .column(Column::Location)
+            .filter(Column::Location.is_in(locations.iter().cloned()))
+            .into_tuple()
+            .all(&tx)
+            .await
+            .map_err(database_error)?;
+        let mut named: HashSet<_> = rows.into_iter().flatten().collect();
+        for owner in &self.registry.owners {
+            named.extend(owner.names(&tx, locations).await?);
+        }
+        tx.commit().await.map_err(database_error)?;
+        Ok(named)
+    }
+}

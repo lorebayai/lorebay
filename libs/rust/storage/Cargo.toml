@@ -21,8 +21,9 @@ http.workspace = true
 lorebay-database.workspace = true
 lorebay-jobs.workspace = true
 lorebay-types.workspace = true
+opentelemetry.workspace = true
 rustix.workspace = true
-sea-orm = { workspace = true, features = ["sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-uuid"] }
+sea-orm = { workspace = true, features = ["sqlx-postgres", "sqlx-sqlite", "with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -37,7 +38,9 @@ zeroize.workspace = true
 [dev-dependencies]
 lorebay-database = { workspace = true, features = ["sqlite"] }
 lorebay-testkit.workspace = true
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tracing-subscriber.workspace = true
 wiremock.workspace = true
 
 [[test]]

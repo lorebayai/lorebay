@@ -21,7 +21,23 @@ impl MigrationTrait for Migration {
                 )
                 .await?;
         }
-        // TODO(#343): create `erasure_entries`, `erasure_tombstones`, `purge_rows` and `erasure_journal_mark`.
+        manager
+            .create_index(
+                Index::create()
+                    .name("scope_keys_parent_idx")
+                    .table(ScopeKeys::Table)
+                    .col(ScopeKeys::ParentKind)
+                    .col(ScopeKeys::ParentId)
+                    .to_owned(),
+            )
+            .await?;
+        manager.create_table(entries_table()).await?;
+        manager.create_table(tombstones_table()).await?;
+        manager.create_table(purge_table()).await?;
+        for index in erasure_indexes() {
+            manager.create_index(index).await?;
+        }
+        // TODO(#343): create and seed `erasure_journal_mark` with the journal.
         Ok(())
     }
 }
@@ -29,6 +45,57 @@ impl MigrationTrait for Migration {
 const SCOPE_KINDS: [&str; 7] = [
     "account", "export", "file", "record", "space", "tenant", "version",
 ];
+const TOMBSTONE_KINDS: [&str; 6] = ["account", "file", "record", "space", "tenant", "version"];
+const PURGE_KINDS: [&str; 7] = [
+    "account", "file", "location", "record", "space", "tenant", "version",
+];
+const CAUSES: [&str; 3] = ["deletion", "erasure", "removal"];
+
+#[derive(DeriveIden)]
+enum ErasureEntries {
+    CreatedAt,
+    Id,
+    JournaledAt,
+    Parts,
+    Table,
+}
+
+#[derive(DeriveIden)]
+enum ErasureTombstones {
+    Cause,
+    Class,
+    CreatedAt,
+    EntryId,
+    Id,
+    ScopeId,
+    ScopeKind,
+    Table,
+    TenantId,
+}
+
+#[derive(DeriveIden)]
+enum PurgeRows {
+    Attempts,
+    Cause,
+    Claim,
+    ClaimedUntil,
+    Class,
+    CreatedAt,
+    DoneAt,
+    DueAt,
+    Function,
+    Id,
+    KeyFrom,
+    KeyTo,
+    Location,
+    ParentId,
+    Progress,
+    ScopeId,
+    ScopeKind,
+    Table,
+    TombstoneId,
+    UpdatedAt,
+}
 
 #[derive(DeriveIden)]
 enum ScopeKeys {
@@ -90,4 +157,173 @@ fn scope_keys_table() -> TableCreateStatement {
                     .and(Expr::col(ScopeKeys::ParentId).is_not_null())),
         ))
         .to_owned()
+}
+
+fn entries_table() -> TableCreateStatement {
+    Table::create()
+        .table(ErasureEntries::Table)
+        .col(
+            ColumnDef::new(ErasureEntries::Id)
+                .uuid()
+                .not_null()
+                .primary_key(),
+        )
+        .col(
+            ColumnDef::new(ErasureEntries::Parts)
+                .json_binary()
+                .not_null(),
+        )
+        .col(ColumnDef::new(ErasureEntries::JournaledAt).timestamp_with_time_zone())
+        .col(
+            ColumnDef::new(ErasureEntries::CreatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .to_owned()
+}
+
+fn tombstones_table() -> TableCreateStatement {
+    Table::create()
+        .table(ErasureTombstones::Table)
+        .col(
+            ColumnDef::new(ErasureTombstones::Id)
+                .uuid()
+                .not_null()
+                .primary_key(),
+        )
+        .col(ColumnDef::new(ErasureTombstones::EntryId).uuid().not_null())
+        .col(ColumnDef::new(ErasureTombstones::TenantId).uuid())
+        .col(
+            ColumnDef::new(ErasureTombstones::ScopeKind)
+                .text()
+                .not_null(),
+        )
+        .col(ColumnDef::new(ErasureTombstones::ScopeId).uuid().not_null())
+        .col(ColumnDef::new(ErasureTombstones::Class).text().not_null())
+        .col(ColumnDef::new(ErasureTombstones::Cause).text().not_null())
+        .col(
+            ColumnDef::new(ErasureTombstones::CreatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .check(Expr::col(ErasureTombstones::ScopeKind).is_in(TOMBSTONE_KINDS))
+        .check(Expr::col(ErasureTombstones::Class).is_in(["day", "hour"]))
+        .check(Expr::col(ErasureTombstones::Cause).is_in(CAUSES))
+        .to_owned()
+}
+
+fn purge_table() -> TableCreateStatement {
+    Table::create()
+        .table(PurgeRows::Table)
+        .col(
+            ColumnDef::new(PurgeRows::Id)
+                .uuid()
+                .not_null()
+                .primary_key(),
+        )
+        .col(ColumnDef::new(PurgeRows::ScopeKind).text().not_null())
+        .col(ColumnDef::new(PurgeRows::ScopeId).uuid())
+        .col(ColumnDef::new(PurgeRows::ParentId).uuid())
+        .col(ColumnDef::new(PurgeRows::Class).text().not_null())
+        .col(ColumnDef::new(PurgeRows::Location).text())
+        .col(ColumnDef::new(PurgeRows::KeyFrom).text())
+        .col(ColumnDef::new(PurgeRows::KeyTo).text())
+        .col(ColumnDef::new(PurgeRows::Function).text())
+        .col(ColumnDef::new(PurgeRows::Cause).text().not_null())
+        .col(ColumnDef::new(PurgeRows::TombstoneId).uuid().unique_key())
+        .col(
+            ColumnDef::new(PurgeRows::DueAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .col(ColumnDef::new(PurgeRows::Claim).big_integer())
+        .col(ColumnDef::new(PurgeRows::ClaimedUntil).timestamp_with_time_zone())
+        .col(ColumnDef::new(PurgeRows::Attempts).integer().not_null())
+        .col(ColumnDef::new(PurgeRows::Progress).json_binary())
+        .col(ColumnDef::new(PurgeRows::DoneAt).timestamp_with_time_zone())
+        .col(
+            ColumnDef::new(PurgeRows::CreatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(PurgeRows::UpdatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .check(Expr::col(PurgeRows::ScopeKind).is_in(PURGE_KINDS))
+        .check(Expr::col(PurgeRows::Class).is_in(["day", "hour"]))
+        .check(Expr::col(PurgeRows::Cause).is_in(["bytes", "deletion", "erasure", "removal"]))
+        .check(
+            Expr::col(PurgeRows::Cause)
+                .eq("bytes")
+                .and(Expr::col(PurgeRows::ScopeKind).eq("location"))
+                .and(Expr::col(PurgeRows::ScopeId).is_null())
+                .and(Expr::col(PurgeRows::Location).is_not_null())
+                .or(Expr::col(PurgeRows::Cause)
+                    .ne("bytes")
+                    .and(Expr::col(PurgeRows::ScopeKind).ne("location"))
+                    .and(Expr::col(PurgeRows::ScopeId).is_not_null())
+                    .and(Expr::col(PurgeRows::Location).is_null())),
+        )
+        .to_owned()
+}
+
+fn erasure_indexes() -> Vec<IndexCreateStatement> {
+    use ErasureTombstones as T;
+    use PurgeRows as P;
+
+    vec![
+        Index::create()
+            .name("erasure_entries_created_at_idx")
+            .table(ErasureEntries::Table)
+            .col(ErasureEntries::CreatedAt)
+            .and_where(Expr::col(ErasureEntries::JournaledAt).is_null())
+            .to_owned(),
+        Index::create()
+            .name("erasure_tombstones_cause_scope_key")
+            .table(T::Table)
+            .col(T::Cause)
+            .col(T::ScopeKind)
+            .col(T::ScopeId)
+            .unique()
+            .to_owned(),
+        Index::create()
+            .name("erasure_tombstones_scope_idx")
+            .table(T::Table)
+            .col(T::ScopeKind)
+            .col(T::ScopeId)
+            .to_owned(),
+        Index::create()
+            .name("erasure_tombstones_tenant_created_idx")
+            .table(T::Table)
+            .col(T::TenantId)
+            .col(T::CreatedAt)
+            .to_owned(),
+        Index::create()
+            .name("erasure_tombstones_created_id_idx")
+            .table(T::Table)
+            .col(T::CreatedAt)
+            .col(T::Id)
+            .to_owned(),
+        Index::create()
+            .name("purge_rows_parent_idx")
+            .table(P::Table)
+            .col(P::ParentId)
+            .to_owned(),
+        Index::create()
+            .name("purge_rows_class_due_idx")
+            .table(P::Table)
+            .col(P::Class)
+            .col(P::DueAt)
+            .and_where(Expr::col(P::DoneAt).is_null())
+            .to_owned(),
+        Index::create()
+            .name("purge_rows_bytes_location_key")
+            .table(P::Table)
+            .col(P::Location)
+            .unique()
+            .and_where(Expr::col(P::Cause).eq("bytes"))
+            .to_owned(),
+    ]
 }

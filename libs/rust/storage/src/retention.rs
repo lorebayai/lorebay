@@ -1,9 +1,15 @@
+use std::time::Duration;
+
 use lorebay_database::RetentionRule;
 
 use crate::Config;
 
-/// Returns the storage crate's retention rules, currently an empty list.
+/// Done purge rows leave at retention's next run; tombstones remain permanently.
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
-    // TODO(#343): register retention for completed `purge_rows`.
-    Vec::new()
+    vec![RetentionRule {
+        table: "purge_rows",
+        age_column: "done_at",
+        window: Duration::ZERO,
+        children: &[],
+    }]
 }
