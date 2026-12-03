@@ -298,10 +298,10 @@ function confirmInput(value: string, blur = false): NonNullable<Story["play"]> {
   };
 }
 
-export const Typing: Story = { ...TypeToConfirm, play: confirmInput("ac") };
+export const Typing: Story = { ...TypeToConfirm, play: confirmInput("row") };
 export const Mismatch: Story = {
   ...TypeToConfirm,
-  play: confirmInput("acx", true),
+  play: confirmInput("rowx", true),
 };
 export const Matched: Story = {
   ...TypeToConfirm,
@@ -487,10 +487,6 @@ export const LeaveWithCountedEffectsOnPhone: Story = {
           ["2 goals", "Jordan Ellis"],
           ["1 space request", "Its space owner"],
         ],
-      },
-      {
-        heading: "Access",
-        content: <p>Your access stays open until Dec 9.</p>,
       },
     ],
   },

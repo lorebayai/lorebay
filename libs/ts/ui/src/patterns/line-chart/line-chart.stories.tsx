@@ -141,7 +141,7 @@ function Storage({ chart }: { chart: LineChartProps }) {
       <Figure
         name="Storage in Ops, 12 weeks back and 12 ahead"
         takeaway="42 GB stored."
-        continuation="At 1.5 GB a week, 50 GB around Dec 28."
+        continuation="At 1.5 GB a week, 60 GB around Feb 13."
         table={lineChartTable(chart, {
           dateColumn: "Week",
           valueColumn: "Stored",

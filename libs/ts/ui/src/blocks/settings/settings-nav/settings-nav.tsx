@@ -118,10 +118,6 @@ export function SettingsNav({
   const titleId = useId();
   const developerId = useId();
 
-  if (sections.length === 0 && entries.length === 0 && externals.length === 0) {
-    return null;
-  }
-
   const isPerson = account.kind === "person";
   const title = isPerson ? "Settings" : `${account.name} settings`;
   const subtitle = isPerson ? account.name : account.caption;
@@ -137,6 +133,10 @@ export function SettingsNav({
   const showDeveloper =
     isPerson &&
     (visibleDeveloperSections.length > 0 || visibleExternals.length > 0);
+
+  if (visibleSections.length === 0 && entries.length === 0 && !showDeveloper) {
+    return null;
+  }
 
   function renderEntry({ id, label, icon }: SettingsNavEntry, tag?: ReactNode) {
     return (
