@@ -374,6 +374,22 @@ Version 0.1.0, the first version, not yet tagged.
   and `postgres` features.
 - `lorebay-lib-mcp`: the router of the MCP tools, which forwards the same
   two features to core.
+- **Breaking:** `lorebay_storage::ByteStream` yields `bytes::Bytes` with
+  `StorageError` in place of `Vec<u8>` with `anyhow::Error`.
+- **Breaking:** `BlobStore` is reshaped: `get` and `put` give way to
+  `create`, which refuses a taken location with `AlreadyExists` or
+  `Conflict`; the multipart calls `create_multipart`, `put_part`, `complete`
+  and `abort`; and `read`, which takes a byte limit and refuses a larger
+  object with `TooLarge`. `delete` also aborts a multipart write left at its
+  location. Every call fails with `StorageError` in place of
+  `anyhow::Error`. `BlobPage` lists `BlobObject`s, each with its location
+  and modification time. Implement the new calls in a Host's blob store.
+- **Breaking:** `lorebay_storage::Config` gains `s3`, the `storage.s3.*`
+  keys; build it with `Config::default()` or its builder.
+- `lorebay-storage` adds `S3BlobStore`, a blob store in an S3-compatible
+  bucket that writes every location once, and `write`, which streams bytes
+  into a blob store as one object or a multipart write and aborts the
+  multipart write on failure or when dropped.
 
 ## 0.1.4
 

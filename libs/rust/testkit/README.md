@@ -2,7 +2,9 @@
 
 `lorebay-testkit` holds helpers for tests. `database::sqlite` gives a fresh
 SQLite file and `database::postgres` a fresh database on the test Postgres
-server. Crates take it as a dev-dependency only.
+server. `object_store::object_store` gives a fresh bucket on an
+S3-compatible test service, SeaweedFS, which one test run shares in a Docker
+container. Crates take it as a dev-dependency only.
 
 ## Usage
 
@@ -10,4 +12,11 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/testkit:format libs/rust/testkit:lint libs/rust/testkit:build
+```
+
+A killed test run leaves its object store container behind. Remove such
+containers with:
+
+```bash
+docker rm -f $(docker ps -aq --filter label=org.lorebay.testkit=object-store)
 ```

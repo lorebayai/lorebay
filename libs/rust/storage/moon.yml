@@ -6,3 +6,28 @@ fileGroups:
     - "/libs/rust/database/src/**/*"
     - "/libs/rust/jobs/src/**/*"
     - "/libs/rust/types/src/**/*"
+
+tasks:
+  integration:
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
+    env:
+      LOREBAY_TEST_DATABASE: sqlite
+    options:
+      cache: false
+  integration-postgres:
+    command: "cargo test --test api --locked"
+    env:
+      LOREBAY_TEST_DATABASE: postgres
+    inputs:
+      - "@group(rust)"
+      - "@group(rust-tests)"
+      - "/libs/rust/testkit/src/**/*"
+    options:
+      cache: false
+  lint:
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
+  test:
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
