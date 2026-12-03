@@ -29,6 +29,7 @@ import {
   PopoverTrigger,
 } from "../../../primitives/popover";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { ManualCopy } from "../../shared/manual-copy";
 import { ToolPicker, type ToolId } from "../tool-picker";
 import {
   prefersReducedMotion,
@@ -161,6 +162,11 @@ export function SetupPicture({
   const [feedback, setFeedback] = useState<
     Partial<Record<CopyKey, CopyResult>>
   >({});
+  const [manual, setManual] = useState<{
+    attempt: number;
+    label: string;
+    value: string;
+  }>();
   const [typing, setTyping] = useState<ConnectorTyping>({});
   const [page, setPage] = useState<0 | 1>(0);
   const [skillOpen, setSkillOpen] = useState(false);
@@ -352,6 +358,22 @@ export function SetupPicture({
     )
       return;
 
+    const unseen =
+      key === "command" ||
+      key === "prompt" ||
+      (key === "admin" && path === "waiting");
+    setManual(
+      result === "failed" && unseen
+        ? {
+            attempt,
+            label:
+              key === "prompt"
+                ? "Join prompt to copy by hand"
+                : "Text to copy by hand",
+            value,
+          }
+        : undefined,
+    );
     setFeedback((prior) => ({ ...prior, [key]: result }));
     later(`feedback-${key}`, 1600, () => {
       setFeedback((prior) => ({ ...prior, [key]: undefined }));
@@ -748,6 +770,13 @@ export function SetupPicture({
             <p className={styles.copyError} role="status">
               Could not copy. Try again.
             </p>
+          )}
+          {manual && (
+            <ManualCopy
+              key={manual.attempt}
+              value={manual.value}
+              label={manual.label}
+            />
           )}
         </div>
       </PopoverContent>

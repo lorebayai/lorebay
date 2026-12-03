@@ -100,6 +100,8 @@ export const rosterStates = {
       kind: "copy",
       label: "Copy a prompt to retry",
       quote: task("T-29").now,
+      prompt:
+        "Retry opening crew-launch-preview.key for T-29 Crew launch preview.",
       onCopy: () =>
         copyPrompt(
           "Retry opening crew-launch-preview.key for T-29 Crew launch preview.",
@@ -120,6 +122,7 @@ export const rosterStates = {
       kind: "copy",
       label: "Copy a prompt for Tide",
       note: "Paste it into Tide's chat.",
+      prompt: "Tide, resume T-46 Support macros and report what is next.",
       onCopy: () =>
         copyPrompt("Tide, resume T-46 Support macros and report what is next."),
     },

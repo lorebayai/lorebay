@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Input } from "../../../primitives/input";
+import { ManualCopy } from "../../shared/manual-copy";
 import styles from "./agent-row.module.css";
 
 export type AgentRowDecision =
@@ -20,6 +21,8 @@ export type AgentRowDecision =
       label: string;
       quote?: string;
       note?: string;
+      /** The text `onCopy` copies, shown for copying by hand when the clipboard refuses it. */
+      prompt?: string;
       onCopy: () => Promise<void> | void;
     }
   | { kind: "quote"; quote: string; age?: string };
@@ -38,7 +41,7 @@ function DecisionCopy({
   );
 
   useEffect(() => {
-    if (copyState === "ready") return;
+    if (copyState !== "copied") return;
     const timer = window.setTimeout(() => {
       setCopyState("ready");
     }, 1600);
@@ -61,6 +64,7 @@ function DecisionCopy({
           successLabel="Copied"
           successful={copyState === "copied"}
           onClick={async () => {
+            setCopyState("ready");
             try {
               await decision.onCopy();
               setCopyState("copied");
@@ -80,6 +84,9 @@ function DecisionCopy({
             ? "Could not copy the prompt."
             : ""}
       </span>
+      {copyState === "failed" && decision.prompt && (
+        <ManualCopy value={decision.prompt} label="Prompt to copy by hand" />
+      )}
     </div>
   );
 }

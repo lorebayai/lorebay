@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type ReactNode } from "react";
+import { within } from "storybook/test";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
 import { ProposalCard, type GoalProposal } from "./proposal-card";
@@ -95,6 +96,36 @@ export const Decided: Story = {
 };
 export const ChangedSinceYouOpenedIt: Story = {
   render: () => <FieldExample frame="changed" />,
+};
+function VersionAdvances() {
+  const [version, setVersion] = useState(2);
+  return (
+    <Stage>
+      <ProposalCard
+        proposal={launchProposal}
+        activeRevision={launchProposal.revision}
+        activeGoalVersion={version}
+        receipt={{ by: "Elena", date: "Nov 21" }}
+        declinePlaceholder="For example: keep Nov 30, the offer is ready"
+        onReadLatest={() => undefined}
+        onDismiss={() => undefined}
+        onDecision={() => {
+          setVersion(3);
+        }}
+      />
+    </Stage>
+  );
+}
+
+export const VersionAdvancesAfterApproval: Story = {
+  render: () => <VersionAdvances />,
+  play: async ({ canvasElement, userEvent }) => {
+    await userEvent.click(
+      await within(canvasElement).findByRole("button", {
+        name: /^Approve version/u,
+      }),
+    );
+  },
 };
 export const Stale: Story = { render: () => <FieldExample frame="stale" /> };
 export const ChangesNothing: Story = {

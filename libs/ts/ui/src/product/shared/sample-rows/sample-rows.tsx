@@ -11,6 +11,7 @@ import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
+import { ManualCopy } from "../manual-copy";
 import styles from "./sample-rows.module.css";
 
 const descriptions = {
@@ -131,6 +132,8 @@ export interface SamplePromptActionLabels {
   retry: string;
   copiedAnnouncement: string;
   failedAnnouncement: string;
+  /** Names the prompt text shown for copying by hand. */
+  manual: string;
 }
 
 const defaultPromptLabels: SamplePromptActionLabels = {
@@ -139,6 +142,7 @@ const defaultPromptLabels: SamplePromptActionLabels = {
   retry: "Try again",
   copiedAnnouncement: "Prompt copied",
   failedAnnouncement: "Couldn't copy the prompt. Try again.",
+  manual: "Prompt to copy by hand",
 };
 
 export type SamplePromptActionProps = {
@@ -185,8 +189,11 @@ function CopyPrompt({
       outcome = "failed";
     }
     if (pending.current !== request) return;
-    if (outcome === "failed") pending.current = null;
     setFeedback(outcome);
+    if (outcome === "failed") {
+      pending.current = null;
+      return;
+    }
     timer.current = window.setTimeout(() => {
       pending.current = null;
       setFeedback(undefined);
@@ -216,6 +223,9 @@ function CopyPrompt({
             ? labels.failedAnnouncement
             : ""}
       </VisuallyHidden>
+      {feedback === "failed" && (
+        <ManualCopy value={prompt} label={labels.manual} />
+      )}
     </>
   );
 }

@@ -159,14 +159,17 @@ export function UnassignedNotice({
       setShowPrompt(true);
       return;
     }
-    void navigator.clipboard.writeText(text).then(
-      () => {
-        setCopied(true);
-      },
-      () => {
-        setShowPrompt(true);
-      },
-    );
+    // `navigator.clipboard` can be undefined, which throws before a promise exists.
+    void Promise.resolve()
+      .then(() => navigator.clipboard.writeText(text))
+      .then(
+        () => {
+          setCopied(true);
+        },
+        () => {
+          setShowPrompt(true);
+        },
+      );
   };
   return (
     <section

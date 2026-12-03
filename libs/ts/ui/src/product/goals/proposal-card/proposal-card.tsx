@@ -395,6 +395,11 @@ function FieldTable({
   const stale = proposal.baseVersion !== activeGoalVersion;
   const ready = !stale && !changed && !outcome;
   const initial = approvalFor(proposal);
+  const approvalKept =
+    draft.kind === "approved" &&
+    draft.decision.revision === proposal.revision &&
+    draft.decision.baseVersion === proposal.baseVersion &&
+    (outcome === undefined || outcome === "approved");
   const label = approvalLabel(initial.version);
 
   if (
@@ -412,12 +417,7 @@ function FieldTable({
       outcome,
     });
     // The active goal version may advance before the host acknowledges approval.
-    const keepApproval =
-      draft.kind === "approved" &&
-      draft.decision.revision === proposal.revision &&
-      draft.decision.baseVersion === proposal.baseVersion &&
-      (outcome === undefined || outcome === "approved");
-    if (!keepApproval) {
+    if (!approvalKept) {
       setDraft({ kind: "waiting" });
       setAnnouncement("");
     }
@@ -495,7 +495,7 @@ function FieldTable({
   const mode =
     outcome === "approved" || outcome === "declined"
       ? outcome
-      : stale
+      : stale && !approvalKept
         ? "stale"
         : changed
           ? editing

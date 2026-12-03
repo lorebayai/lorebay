@@ -16,6 +16,7 @@ import { Link } from "../../../primitives/link";
 import { Spinner } from "../../../primitives/spinner";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { cx } from "../../../styles/cx";
+import { ManualCopy } from "../../shared/manual-copy";
 import styles from "./connection-note.module.css";
 
 const stateLabels = {
@@ -242,6 +243,9 @@ function RemedyButton({
         <p className={styles.failure} aria-hidden="true">
           {failure}
         </p>
+      )}
+      {phase === "failed" && action.kind === "copy" && (
+        <ManualCopy value={action.command} label="Command to copy by hand" />
       )}
     </div>
   );
