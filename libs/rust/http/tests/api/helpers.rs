@@ -1,16 +1,16 @@
 use axum::body::{Body, to_bytes};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::DateTime;
 use http::{HeaderMap, HeaderValue, Request, StatusCode};
 use lorebay_http::{
-    ApiTime, Page, PageQuery, ProblemResponse, ProblemSettings, apply_problems, openapi_route,
-    public_openapi,
+    ApiTime, Page, PageQuery, ProblemResponse, ProblemSettings, RouteLimits, apply_limits,
+    apply_problems, idempotency_layer, openapi_route, public_openapi,
 };
 use lorebay_problem::{ErrorCode, ExitCodes, Problem, ProblemDocument};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
 use utoipa::openapi::OpenApi as OpenApiDocument;
@@ -41,6 +41,21 @@ pub fn example_router() -> Router {
         .build();
 
     apply_problems(api, api_settings).merge(apply_problems(session, session_settings))
+}
+
+pub fn notes_router(state: ()) -> Router {
+    let notes = Router::new()
+        .route("/v1/notes", post(create_note))
+        .layer(idempotency_layer())
+        .with_state(state);
+    let settings = ProblemSettings::builder()
+        .exit_codes(ExitCodes::Include)
+        .host(HOST)
+        .build();
+    apply_problems(
+        apply_limits(notes, RouteLimits::builder().build()),
+        settings,
+    )
 }
 
 pub fn example_openapi_router() -> Router {
@@ -124,6 +139,10 @@ struct Item {
     id: Uuid,
     name: &'static str,
     updated_at: ApiTime,
+}
+
+async fn create_note() -> (StatusCode, Json<Value>) {
+    (StatusCode::CREATED, Json(json!({})))
 }
 
 #[utoipa::path(

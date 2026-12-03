@@ -3,6 +3,7 @@
 pub use config::*;
 pub use contract::*;
 pub use envelope::*;
+pub use idempotency::*;
 pub use migration::*;
 pub use pagination::*;
 pub use rate_limit::*;
@@ -23,6 +24,7 @@ mod contract;
 )]
 mod entity;
 mod envelope;
+mod idempotency;
 mod migration;
 mod pagination;
 mod rate_limit;
