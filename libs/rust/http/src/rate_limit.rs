@@ -1,59 +1,106 @@
-use std::sync::Arc;
-use std::time::Duration;
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::net::{IpAddr, Ipv6Addr};
+use std::num::NonZeroU32;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
-use futures_util::FutureExt;
-use futures_util::future::{BoxFuture, ready};
-use lorebay_types::Unsupported;
+use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::Config;
+use crate::Clock;
 
-/// Counts attempts per key within a window.
-pub trait RateLimitStore: Send + Sync {
-    fn capabilities(&self) -> RateLimitCapabilities;
-
-    /// Counts one attempt for `key` and decides whether it stays within `window`'s limit.
-    fn hit<'a>(&'a self, key: &'a str, window: &'a RateWindow) -> BoxFuture<'a, Result<Decision>>;
+pub trait RateLimitKey: Eq + Hash {
+    fn normalized(self) -> Self;
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum Decision {
-    Allowed,
-    Limited { retry_after: Duration },
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct RateLimitCapabilities {
-    /// Whether every process sees the same counts.
-    pub shared: bool,
+#[derive(Debug, Error)]
+pub enum RateLimitError {
+    #[error("rate limit exceeded")]
+    Exceeded { retry_after: Duration },
+    #[error("rate limiter is unavailable")]
+    Unavailable,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-pub struct RateWindow {
-    pub length: Duration,
-    pub limit: u32,
+pub struct RateLimiter<K, C> {
+    clock: Arc<C>,
+    limit: NonZeroU32,
+    window: Duration,
+    state: Arc<Mutex<LimiterState<K>>>,
 }
 
-// TODO(#341): replace with the in-memory store.
-pub struct RefusingLimiter;
-
-impl RateLimitStore for RefusingLimiter {
-    fn capabilities(&self) -> RateLimitCapabilities {
-        RateLimitCapabilities { shared: false }
-    }
-
-    fn hit<'a>(
-        &'a self,
-        _key: &'a str,
-        _window: &'a RateWindow,
-    ) -> BoxFuture<'a, Result<Decision>> {
-        ready(Err(Unsupported("rate limiter").into())).boxed()
+impl RateLimitKey for IpAddr {
+    fn normalized(self) -> Self {
+        match self {
+            Self::V4(_) => self,
+            Self::V6(address) => address.to_ipv4_mapped().map_or_else(
+                || Self::V6(Ipv6Addr::from(u128::from(address) & IPV6_PREFIX_MASK)),
+                Self::V4,
+            ),
+        }
     }
 }
 
-pub fn default_rate_limit_store(_config: &Config) -> Arc<dyn RateLimitStore> {
-    Arc::new(RefusingLimiter)
+impl<K: RateLimitKey, C: Clock> RateLimiter<K, C> {
+    /// Counts attempts per normalized key; expired entries are swept at most once per window.
+    pub fn new(limit: NonZeroU32, window: Duration, clock: Arc<C>) -> Self {
+        let state = LimiterState::builder()
+            .entries(HashMap::new())
+            .swept_at(clock.now())
+            .build();
+        Self::builder()
+            .clock(clock)
+            .limit(limit)
+            .window(window)
+            .state(Arc::new(Mutex::new(state)))
+            .build()
+    }
+
+    pub fn check(&self, key: K) -> Result<(), RateLimitError> {
+        let now = self.clock.now();
+        let mut state = self.state.lock().map_err(|_| RateLimitError::Unavailable)?;
+        if elapsed(now, state.swept_at) >= self.window {
+            state
+                .entries
+                .retain(|_, entry| elapsed(now, entry.started_at) < self.window);
+            state.swept_at = now;
+        }
+        let entry = state
+            .entries
+            .entry(key.normalized())
+            .or_insert_with(|| Window::builder().started_at(now).attempts(0_u32).build());
+        if elapsed(now, entry.started_at) >= self.window {
+            entry.started_at = now;
+            entry.attempts = 0;
+        }
+        if entry.attempts >= self.limit.get() {
+            return Err(RateLimitError::Exceeded {
+                retry_after: self.window.saturating_sub(elapsed(now, entry.started_at)),
+            });
+        }
+        entry.attempts += 1;
+        Ok(())
+    }
+}
+
+const IPV6_PREFIX_MASK: u128 = u128::MAX << 64;
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct LimiterState<K> {
+    entries: HashMap<K, Window>,
+    swept_at: SystemTime,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Window {
+    started_at: SystemTime,
+    attempts: u32,
+}
+
+fn elapsed(now: SystemTime, started_at: SystemTime) -> Duration {
+    now.duration_since(started_at).unwrap_or_default()
 }
