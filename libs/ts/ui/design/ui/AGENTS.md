@@ -28,9 +28,10 @@ Screen orientation:
   in its own folder with `overview.md` linking each state's heading and
   `wireframes.md` holding the states. Open `wireframes.md` with `# <Screen>`
   and one line, then give each state a `##` heading.
-- For a web screen, its view's stories are its visual frames. Give each
-  state one story named after its heading. Keep every state's heading and
-  description in `wireframes.md` and draw only states without a story.
+- For a web screen, the stories of its view in `@lorebay/web` are its
+  visual frames: one story per state, named after the state's heading. Each
+  state's heading and description in `wireframes.md` are its spec. Draw a
+  text frame only for a state no story covers.
 - Fix every link affected by a rename or move in the same change. Run
   `lychee --offline 'libs/ts/ui/design/ui/**/*.md'` from the repository root
   and require zero broken links.

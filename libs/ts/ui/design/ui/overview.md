@@ -1,7 +1,7 @@
 # Product screens
 
-`design/ui/` holds the agreed screens in two groups. Where a page's view has
-stories, they fix what each state holds. The wireframe fixes what a state
+`design/ui/` holds the agreed screens in two groups. Where a page's view in
+`@lorebay/web` has stories, they fix what each state holds. The wireframe fixes what a state
 without a story holds. [DESIGN.md](../DESIGN.md) sets how it looks.
 
 Each area has a folder, with a folder per screen. Sections that cover one
