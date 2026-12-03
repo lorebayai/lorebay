@@ -3,14 +3,20 @@ use axum::routing::get;
 use axum::{Json, Router};
 use chrono::DateTime;
 use http::{HeaderMap, HeaderValue, Request, StatusCode};
-use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, ProblemSettings, apply_problems};
-use lorebay_problem::{ErrorCode, ExitCodes, Problem};
+use lorebay_http::{
+    ApiTime, Page, PageQuery, ProblemResponse, ProblemSettings, apply_problems, openapi_route,
+    public_openapi,
+};
+use lorebay_problem::{ErrorCode, ExitCodes, Problem, ProblemDocument};
 use lorebay_types::{CursorBinding, KeysetPosition, SortKey};
 use serde::Serialize;
 use serde_json::Value;
 use tower::ServiceExt;
 use typed_builder::TypedBuilder;
-use utoipa::ToSchema;
+use utoipa::openapi::extensions::ExtensionsBuilder;
+use utoipa::openapi::path::{HttpMethod, OperationBuilder};
+use utoipa::openapi::response::ResponseBuilder;
+use utoipa::{OpenApi, ToSchema};
 use uuid::Uuid;
 
 pub const HOST: &str = "lorebay.example.com";
@@ -21,7 +27,9 @@ pub fn example_router() -> Router {
         .route("/v1/missing", get(missing))
         .route("/v1/broken", get(broken))
         .route("/v1/items", get(items));
-    let session = Router::new().route("/v1/session/missing", get(missing));
+    let session = Router::new()
+        .route("/v1/session/missing", get(missing))
+        .route("/v1/session/items", get(session_items));
     let api_settings = ProblemSettings::builder()
         .exit_codes(ExitCodes::Include)
         .host(HOST)
@@ -32,6 +40,23 @@ pub fn example_router() -> Router {
         .build();
 
     apply_problems(api, api_settings).merge(apply_problems(session, session_settings))
+}
+
+pub fn example_openapi_router() -> Router {
+    let mut full = ExampleApi::openapi();
+    full.paths.add_path_operation(
+        "/v1/items",
+        vec![HttpMethod::Post],
+        OperationBuilder::new()
+            .response("204", ResponseBuilder::new().description("Updated"))
+            .extensions(Some(
+                ExtensionsBuilder::new().add("x-internal", true).build(),
+            )),
+    );
+    let public = public_openapi(&full);
+    Router::new()
+        .route("/openapi.json", openapi_route(full))
+        .route("/v1/openapi.json", openapi_route(public))
 }
 
 #[expect(
@@ -83,6 +108,10 @@ const BROKEN: ErrorCode = ErrorCode {
     exit_code: 2,
 };
 
+#[derive(OpenApi)]
+#[openapi(paths(items, session_items))]
+struct ExampleApi;
+
 #[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct Item {
@@ -92,6 +121,12 @@ struct Item {
     updated_at: ApiTime,
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/items",
+    params(PageQuery),
+    responses((status = 200, body = Page<Item>), (status = 422, body = ProblemDocument))
+)]
 async fn items(headers: HeaderMap, query: PageQuery) -> Result<Json<Page<Item>>, ProblemResponse> {
     let caller = headers
         .get(EXAMPLE_CALLER)
@@ -125,6 +160,20 @@ async fn items(headers: HeaderMap, query: PageQuery) -> Result<Json<Page<Item>>,
         None
     };
     Ok(Json(Page::new(items, next.as_ref(), &binding)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/session/items",
+    params(PageQuery),
+    responses((status = 200, body = Page<Item>), (status = 422, body = ProblemDocument)),
+    extensions(("x-internal" = json!(true)))
+)]
+async fn session_items(
+    headers: HeaderMap,
+    query: PageQuery,
+) -> Result<Json<Page<Item>>, ProblemResponse> {
+    items(headers, query).await
 }
 
 #[expect(

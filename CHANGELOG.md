@@ -81,19 +81,12 @@ that depends on a crate under `libs/rust/` can observe.
   and local file listing and URL signature helpers in `lorebay-storage`.
   Enable `sqlite` and/or `postgres` on `lorebay-database` for the backends
   the Host uses.
-- `lorebay-http` adds shared router error codes and `apply_problems` to render
-  `ProblemResponse` as RFC 9457 JSON, with per-router CLI exit codes, host
-  details for server errors, and `Retry-After` for problems with retry delays
-  and all 503 responses carrying a problem.
-- `lorebay-http` adds `PageQuery` and `Page` for list limits and caller-bound
-  cursors, and `ApiTime` for RFC 3339 timestamps in UTC with milliseconds
-  and a `Z` suffix.
-- `lorebay-http` adds `apply_limits` and `RouteLimits` for request media
-  types, body size, body read deadlines, and route timeouts after the body ends.
-- **Breaking:** `lorebay-http::Config` adds `trusted_proxies` for CIDR networks
-  and individual IP addresses. Set `trusted_proxies: Vec::new()` on existing
-  struct literals for direct connections. `apply_listener` resolves `ClientIp`
-  and strips forwarding, cookie, and hop-by-hop request headers.
+- **Breaking:** `lorebay-http`: the Web API contract layer: `Page`, `PageQuery`,
+  `ApiTime`, `ProblemResponse` with the router's codes and `apply_problems`,
+  `apply_limits` with `RouteLimits`, `apply_listener` with `ClientIp`, and
+  `public_openapi`/`openapi_route`. Nothing mounts them yet. `Config` gains
+  `trusted_proxies` (`http.trusted_proxies`); build it with `Config::builder()`
+  or `Default`.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.
