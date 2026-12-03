@@ -97,6 +97,7 @@ export function SetupCard({
   const [hidden, setHidden] = useState(defaultHidden);
   const [activity, setActivity] = useState<SetupActivity>();
   const [message, setMessage] = useState("");
+  const [manualPrompt, setManualPrompt] = useState<string>();
   const [announcement, setAnnouncement] = useState("");
   const [toaster] = useState(() => createToaster({ duration: 10_000 }));
   const fold = useRef<HTMLDivElement>(null);
@@ -231,12 +232,14 @@ export function SetupCard({
     busy.current = true;
     const resumeActivity = activity === "waiting" ? activity : undefined;
     setMessage("");
+    setManualPrompt(undefined);
     setActivity("copying");
     try {
       await navigator.clipboard.writeText(joinPrompt);
     } catch {
       setActivity(resumeActivity);
-      setMessage("Couldn’t copy the join prompt. Try again.");
+      setMessage("Couldn’t copy the join prompt. Copy it from below.");
+      setManualPrompt(joinPrompt);
       return;
     } finally {
       busy.current = false;
@@ -294,6 +297,7 @@ export function SetupCard({
                 }}
                 actionRef={actionRef}
                 message={message}
+                manualPrompt={manualPrompt}
               />
             </Card>
           </Tray>

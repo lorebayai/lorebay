@@ -246,23 +246,28 @@ export function TrackRecord(props: TrackRecordProps) {
     full,
   } = props;
   const empty = current.reviewed === 0;
+  const outcomes =
+    full === true &&
+    (current.failed !== undefined || !!current.canceled?.length);
   const few = !empty && current.reviewed < rateFrom;
   const columns = Math.max(current.reviewed, previous?.reviewed ?? 0);
   const windows = (
     <>
       {empty ? (
-        <div className={styles.window}>
-          <div className={styles.draft} aria-hidden="true">
-            {Array.from({ length: rateFrom }, (_, index) => (
-              <span className={styles.cell} key={index} />
-            ))}
+        outcomes ? null : (
+          <div className={styles.window}>
+            <div className={styles.draft} aria-hidden="true">
+              {Array.from({ length: rateFrom }, (_, index) => (
+                <span className={styles.cell} key={index} />
+              ))}
+            </div>
+            <p className={styles.empty}>
+              {currentLabel === defaultCurrentLabel
+                ? "No results in the last 30 days"
+                : `No results · ${currentLabel}`}
+            </p>
           </div>
-          <p className={styles.empty}>
-            {currentLabel === defaultCurrentLabel
-              ? "No results in the last 30 days"
-              : `No results · ${currentLabel}`}
-          </p>
-        </div>
+        )
       ) : (
         <WindowRow
           window={current}
@@ -294,7 +299,9 @@ export function TrackRecord(props: TrackRecordProps) {
       ) : (
         windows
       )}
-      {!empty && <RecordDetails {...{ current, previous, full }} />}
+      {(!empty || outcomes) && (
+        <RecordDetails {...{ current, previous, full }} />
+      )}
       {!empty && !previous && (
         <p className={styles.note}>First 30 days, nothing to compare yet</p>
       )}

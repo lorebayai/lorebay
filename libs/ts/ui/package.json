@@ -167,6 +167,7 @@
     "./halo": "./src/product/shared/halo/index.ts",
     "./pin-button": "./src/product/shared/pin-button/index.ts",
     "./prompt-copy": "./src/product/shared/prompt-copy/index.ts",
+    "./manual-copy": "./src/product/shared/manual-copy/index.ts",
     "./request-chip": "./src/product/requests/request-chip/index.ts",
     "./request-row": "./src/product/requests/request-row/index.ts",
     "./kind-mark": "./src/product/requests/kind-mark/index.ts",

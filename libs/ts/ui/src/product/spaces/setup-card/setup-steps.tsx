@@ -11,6 +11,7 @@ import { Icon } from "../../../icon";
 import { Button } from "../../../primitives/button";
 import { Spinner } from "../../../primitives/spinner";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { ManualCopy } from "../../shared/manual-copy";
 import styles from "./setup-card.module.css";
 
 export type SetupCardData = {
@@ -36,6 +37,8 @@ export type SetupStepsProps = {
   onCopy?: () => void;
   actionRef?: Ref<HTMLButtonElement>;
   message?: string;
+  /** The join prompt to show for hand copying after the clipboard refuses it. */
+  manualPrompt?: string;
 };
 
 function NextLink({ href, children }: { href: string; children: ReactNode }) {
@@ -125,6 +128,7 @@ export function SetupSteps(props: SetupStepsProps) {
     onCopy,
     actionRef,
     message,
+    manualPrompt,
   } = props;
   if (step === "optional")
     return (
@@ -253,6 +257,9 @@ export function SetupSteps(props: SetupStepsProps) {
         <p className={styles.message} role="status">
           {message}
         </p>
+      )}
+      {manualPrompt && (
+        <ManualCopy value={manualPrompt} label="Join prompt to copy by hand" />
       )}
     </div>
   );

@@ -367,9 +367,13 @@ export function EntityPicker(props: EntityPickerProps) {
           return option ? [option] : [];
         })
       : [];
-  const needle = query.trim().toLowerCase();
-  const matches = (option: EntityPickerOption) =>
-    option.name.toLowerCase().includes(needle);
+  const needles = query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
+  const matches = (option: EntityPickerOption) => {
+    const words = option.name.toLowerCase().split(/\s+/u);
+    return needles.every((needle) =>
+      words.some((word) => word.startsWith(needle)),
+    );
+  };
 
   function requestOpen(next: boolean) {
     if (props.open === undefined) setInternalOpen(next);

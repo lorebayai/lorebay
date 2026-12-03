@@ -3,6 +3,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ChevronRight, Target } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { within } from "storybook/test";
 import { Icon } from "../../../icon";
 import { Card } from "../../../primitives/card";
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
@@ -221,6 +222,29 @@ export const BringYourOwnAgentOpened = setupStory("optional", {
 export const WithSetupCardLine = setupStory("optional", {
   showSetupCardLine: true,
 });
+export const CopyFailed: Story = {
+  ...setupStory("join"),
+  beforeEach: () => {
+    const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error("Clipboard denied")),
+      },
+    });
+    return () => {
+      if (saved) Object.defineProperty(navigator, "clipboard", saved);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    };
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    await userEvent.click(
+      await within(canvasElement).findByRole("button", {
+        name: "Copy the join prompt",
+      }),
+    );
+  },
+};
 export const WorstCase = setupStory("join", { long: true });
 export const OnPhone: Story = {
   ...setupStory("join", { phone: true }),

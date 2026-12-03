@@ -124,6 +124,20 @@ export const NoResults: Story = {
   },
 };
 
+export const OnlyFailedAndCanceled: Story = {
+  args: {
+    current: {
+      firstTime: 0,
+      reviewed: 0,
+      returned: 0,
+      declined: 0,
+      failed: { count: 3, total: 3 },
+      canceled: [{ count: 2, reason: "duplicate" }],
+    },
+    full: true,
+  },
+};
+
 export const Percentage: Story = {
   args: {
     current: { firstTime: 18, reviewed: 22, returned: 3, declined: 1 },
