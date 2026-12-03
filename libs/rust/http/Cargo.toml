@@ -23,6 +23,7 @@ lorebay-config.workspace = true
 lorebay-database.workspace = true
 lorebay-problem.workspace = true
 lorebay-types.workspace = true
+percent-encoding.workspace = true
 pin-project-lite.workspace = true
 reqwest.workspace = true
 sea-orm-migration.workspace = true

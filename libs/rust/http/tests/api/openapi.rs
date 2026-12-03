@@ -54,9 +54,13 @@ async fn public_document_filters_reusable_path_items() {
         "openapi": "3.1.0",
         "info": {"title": "Items", "version": "1"},
         "paths": {
+            "/v1/external": {"$ref": "items.json#/components/pathItems/SessionItems"},
             "/v1/items": {"$ref": "#/components/pathItems/Items", "summary": "Items"},
+            "/v1/unresolved": {"$ref": "#/components/pathItems/SessionItems%2Fmissing"},
             "/v1/session/items": {"$ref": "#/components/pathItems/SessionItems"},
-            "/v1/session/alias": {"$ref": "#/components/pathItems/SessionAlias"}
+            "/v1/session/alias": {"$ref": "#/components/pathItems/SessionAlias"},
+            "/v1/session/encoded-name": {"$ref": "#/components/pathItems/%53essionItems"},
+            "/v1/session/encoded-prefix": {"$ref": "#%2F%63omponents/%70athItems/SessionItems"}
         },
         "components": {"pathItems": {
             "Items": {
@@ -88,8 +92,12 @@ async fn public_document_filters_reusable_path_items() {
 
     assert!(
         public["paths"]
-            == json!({"/v1/items": {"$ref": "#/components/pathItems/Items", "summary": "Items"}}),
-        "paths remain visible when their referenced items contain a public operation"
+            == json!({
+                "/v1/external": {"$ref": "items.json#/components/pathItems/SessionItems"},
+                "/v1/items": {"$ref": "#/components/pathItems/Items", "summary": "Items"},
+                "/v1/unresolved": {"$ref": "#/components/pathItems/SessionItems%2Fmissing"}
+            }),
+        "only public operations and unresolved references belong in the public paths"
     );
     let public_items = &public["components"]["pathItems"];
     assert!(

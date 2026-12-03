@@ -1,9 +1,11 @@
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use axum::Json;
 use axum::response::IntoResponse;
 use axum::routing::{MethodRouter, get};
+use percent_encoding::percent_decode_str;
 use serde_json::Value;
 use utoipa::openapi::OpenApi;
 use utoipa::openapi::path::{Operation, PathItem};
@@ -18,7 +20,12 @@ pub fn public_openapi(full: &OpenApi) -> OpenApi {
     if let Some(components) = &mut public.components {
         for (name, path) in &mut components.path_items {
             let operations = filter_operations(path);
-            path_items.insert(name.as_str(), (operations, path.ref_path.as_deref()));
+            let token = if name.contains(['~', '/']) {
+                Cow::Owned(name.replace('~', "~0").replace('/', "~1"))
+            } else {
+                Cow::Borrowed(name.as_str())
+            };
+            path_items.insert(token, (operations, path.ref_path.as_deref()));
         }
     }
 
@@ -37,9 +44,9 @@ pub fn openapi_route<S: Clone + Send + Sync + 'static>(document: OpenApi) -> Met
     get(move || async move { Json(document.as_ref()).into_response() })
 }
 
-const COMPONENT_PATH_REFERENCE: &str = "#/components/pathItems/";
+const COMPONENT_PATH_POINTER: &str = "/components/pathItems/";
 
-type PathItems<'a> = BTreeMap<&'a str, (Operations, Option<&'a str>)>;
+type PathItems<'a> = BTreeMap<Cow<'a, str>, (Operations, Option<&'a str>)>;
 
 #[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
 enum Operations {
@@ -89,9 +96,11 @@ fn referenced_operations<'a>(
     let mut operations = Operations::Empty;
     let mut visited = HashSet::new();
     while let Some(location) = reference {
-        let name = location.strip_prefix(COMPONENT_PATH_REFERENCE)?;
-        let &(item_operations, next) = path_items.get(name)?;
-        if !visited.insert(name) {
+        let fragment = location.strip_prefix('#')?;
+        let pointer = percent_decode_str(fragment).decode_utf8().ok()?;
+        let token = pointer.strip_prefix(COMPONENT_PATH_POINTER)?;
+        let (key, &(item_operations, next)) = path_items.get_key_value(token)?;
+        if !visited.insert(key) {
             break;
         }
         operations = operations.max(item_operations);

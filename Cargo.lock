@@ -2906,6 +2906,7 @@ dependencies = [
  "lorebay-database",
  "lorebay-problem",
  "lorebay-types",
+ "percent-encoding",
  "pin-project-lite",
  "reqwest",
  "sea-orm-migration",
