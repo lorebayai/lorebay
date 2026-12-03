@@ -62,10 +62,10 @@ fn capped(body: Body, max_bytes: u64) -> ByteStream<'static> {
         else {
             return Ok(None);
         };
-        let read = read + chunk.len() as u64;
-        if read > max_bytes {
-            return Err(StorageError::TooLarge { limit: max_bytes });
-        }
+        let read = read
+            .checked_add(chunk.len() as u64)
+            .filter(|read| *read <= max_bytes)
+            .ok_or(StorageError::TooLarge { limit: max_bytes })?;
         Ok(Some((chunk, (body, read))))
     })
     .boxed()

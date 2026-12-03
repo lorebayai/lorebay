@@ -13,8 +13,6 @@ mod client;
 mod multipart;
 mod reader;
 
-const BUCKET_KEY: &str = "storage.s3.bucket";
-
 /// The `storage.s3.*` keys; `Default` leaves every key unset. With no static key the client
 /// uses the environment's credential chain, and with no region the environment's.
 #[derive(Clone, Debug, Default, TypedBuilder)]
@@ -137,3 +135,5 @@ impl BlobStore for S3BlobStore {
         .boxed()
     }
 }
+
+const BUCKET_KEY: &str = "storage.s3.bucket";

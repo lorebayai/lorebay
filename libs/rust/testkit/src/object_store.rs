@@ -15,21 +15,6 @@ use tokio::sync::oneshot;
 use tokio::time::sleep;
 use uuid::Uuid;
 
-const ACCESS_KEY_ID: &str = "lorebay_test";
-const CONFIG_PATH: &str = "/etc/seaweedfs/s3.json";
-// A run that is killed leaves its container behind; this label finds it.
-const CONTAINER_LABEL: &str = "org.lorebay.testkit";
-const CONTAINER_KIND: &str = "object-store";
-const CREDENTIALS_SOURCE: &str = "lorebay-testkit";
-const IMAGE: &str = "chrislusf/seaweedfs";
-const IMAGE_TAG: &str =
-    "4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d";
-const READY_POLL: Duration = Duration::from_millis(200);
-const READY_TIMEOUT: Duration = Duration::from_secs(60);
-const REGION: &str = "us-east-1";
-const S3_PORT: u16 = 8333;
-const SECRET_ACCESS_KEY: &str = "lorebay_test_secret";
-
 /// A fresh bucket on the S3-compatible test service, which stays up while any is held.
 #[derive(Debug)]
 pub struct TestObjectStore {
@@ -37,24 +22,6 @@ pub struct TestObjectStore {
     client: Client,
     endpoint: String,
     bucket: String,
-}
-
-#[derive(Debug)]
-struct Lease;
-
-struct Running {
-    container: ContainerAsync<GenericImage>,
-    endpoint: String,
-}
-
-struct Service {
-    running: Option<Running>,
-    leases: usize,
-}
-
-enum Request {
-    Acquire(oneshot::Sender<Result<String>>),
-    Release(Sender<()>),
 }
 
 impl TestObjectStore {
@@ -95,6 +62,66 @@ impl TestObjectStore {
             .filter_map(|upload| upload.upload_id().map(str::to_owned))
             .collect())
     }
+}
+
+/// Makes a fresh bucket on the S3-compatible test service, SeaweedFS in a container that one
+/// test run shares.
+pub async fn object_store() -> Result<TestObjectStore> {
+    let (reply, endpoint) = oneshot::channel();
+    service()
+        .send(Request::Acquire(reply))
+        .map_err(|_| anyhow!("the S3-compatible test service has stopped"))?;
+    let endpoint = endpoint
+        .await
+        .context("the S3-compatible test service has stopped")??;
+    let lease = Lease;
+    let client = client(&endpoint);
+    let bucket = format!("scenario-{}", Uuid::now_v7().simple());
+    client
+        .create_bucket()
+        .bucket(&bucket)
+        .send()
+        .await
+        .with_context(|| format!("could not create test bucket {bucket}"))?;
+    Ok(TestObjectStore {
+        _lease: lease,
+        client,
+        endpoint,
+        bucket,
+    })
+}
+
+const ACCESS_KEY_ID: &str = "lorebay_test";
+const CONFIG_PATH: &str = "/etc/seaweedfs/s3.json";
+// A run that is killed leaves its container behind; this label finds it.
+const CONTAINER_LABEL: &str = "org.lorebay.testkit";
+const CONTAINER_KIND: &str = "object-store";
+const CREDENTIALS_SOURCE: &str = "lorebay-testkit";
+const IMAGE: &str = "chrislusf/seaweedfs";
+const IMAGE_TAG: &str =
+    "4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d";
+const READY_POLL: Duration = Duration::from_millis(200);
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
+const REGION: &str = "us-east-1";
+const S3_PORT: u16 = 8333;
+const SECRET_ACCESS_KEY: &str = "lorebay_test_secret";
+
+#[derive(Debug)]
+struct Lease;
+
+struct Running {
+    container: ContainerAsync<GenericImage>,
+    endpoint: String,
+}
+
+struct Service {
+    running: Option<Running>,
+    leases: usize,
+}
+
+enum Request {
+    Acquire(oneshot::Sender<Result<String>>),
+    Release(Sender<()>),
 }
 
 impl Drop for Lease {
@@ -145,33 +172,6 @@ impl Service {
             }
         }
     }
-}
-
-/// Makes a fresh bucket on the S3-compatible test service, SeaweedFS in a container that one
-/// test run shares.
-pub async fn object_store() -> Result<TestObjectStore> {
-    let (reply, endpoint) = oneshot::channel();
-    service()
-        .send(Request::Acquire(reply))
-        .map_err(|_| anyhow!("the S3-compatible test service has stopped"))?;
-    let endpoint = endpoint
-        .await
-        .context("the S3-compatible test service has stopped")??;
-    let lease = Lease;
-    let client = client(&endpoint);
-    let bucket = format!("scenario-{}", Uuid::now_v7().simple());
-    client
-        .create_bucket()
-        .bucket(&bucket)
-        .send()
-        .await
-        .with_context(|| format!("could not create test bucket {bucket}"))?;
-    Ok(TestObjectStore {
-        _lease: lease,
-        client,
-        endpoint,
-        bucket,
-    })
 }
 
 fn client(endpoint: &str) -> Client {

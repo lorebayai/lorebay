@@ -63,9 +63,10 @@ pub trait BlobStore: Send + Sync {
         bytes: Bytes,
     ) -> BoxFuture<'a, Result<Part, StorageError>>;
 
-    /// Streams the object, or the bytes in `range`, where an empty range yields none; `NotFound`
-    /// when absent. Past `max_bytes` it fails with `TooLarge`, checked on the reported length
-    /// and then on each chunk.
+    /// Streams the object, or the bytes in `range`; `NotFound` when absent. An empty range yields
+    /// an empty stream without asking the store, so it never answers `NotFound`. Past
+    /// `max_bytes` it fails with `TooLarge`, checked on the reported length and then on each
+    /// chunk.
     fn read<'a>(
         &'a self,
         location: &'a str,

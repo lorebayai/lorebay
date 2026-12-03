@@ -7,12 +7,6 @@ use lorebay_storage::{BlobStore, ByteStream, S3BlobStore, S3Config, StorageError
 use lorebay_testkit::object_store::TestObjectStore;
 use tokio::time::{Instant, sleep};
 
-pub const ACCESS_KEY_ID: &str = "fake-access-key";
-pub const REGION: &str = "us-east-1";
-pub const SECRET_ACCESS_KEY: &str = "fake-secret-key";
-const POLL: Duration = Duration::from_millis(100);
-const TIMEOUT: Duration = Duration::from_secs(20);
-
 /// The S3 blob store on the test service's fresh bucket.
 pub async fn store(service: &TestObjectStore) -> Arc<dyn BlobStore> {
     let config = S3Config::builder()
@@ -70,3 +64,9 @@ pub async fn wait_for_uploads(
         sleep(POLL).await;
     }
 }
+
+const ACCESS_KEY_ID: &str = "fake-access-key";
+const POLL: Duration = Duration::from_millis(100);
+const REGION: &str = "us-east-1";
+const SECRET_ACCESS_KEY: &str = "fake-secret-key";
+const TIMEOUT: Duration = Duration::from_secs(20);
