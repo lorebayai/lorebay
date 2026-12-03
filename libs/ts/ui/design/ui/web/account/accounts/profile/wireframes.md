@@ -42,7 +42,7 @@ Stories in Storybook
 │ Spaces • │ Appearance         │ Username    lorebay.example.com/[ maya ]                         │
 │ Agents   │ ‹settingsNavItems› │             Old links work until someone else takes it.          │
 │          │                    │             Your agents, tokens and webhooks keep working.       │
-│          │ DEVELOPER          │ Email       maya@acme.com   [ Change ]                           │
+│          │ DEVELOPER          │ Email       maya@acme.example   [ Change ]                       │
 │          │ Tokens             │             A link goes to the new address to confirm.           │
 │          │ Webhooks           │ Time zone   [ Europe/Berlin ▾ ]  for due times and emails        │
 │          │ API reference ›    │ ──────────────────────────────────────────────────────────────── │

@@ -8,8 +8,8 @@ The email at once for a question, in
 [DESIGN.md's email layout](../../../../../DESIGN.md#email): one action, no
 answer buttons, times in the person's time zone. Its button reads Answer in
 Lorebay for a request counted "to answer", a question or a Blocked goal, and
-Open in Lorebay for any other. Every request email follows it, with the subject
-Core's Notifications doc sets, its quote cut at 80 characters, and a footer with
+Open in Lorebay for any other. Every request email follows it, with a subject that
+names the request, its quote cut at 80 characters, and a footer with
 the one-click unsubscribe from Waiting on you. The footer adds "or in your own
 agent's chat" only while the person has a chat for the request.
 

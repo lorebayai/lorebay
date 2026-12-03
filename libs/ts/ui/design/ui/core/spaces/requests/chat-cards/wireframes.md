@@ -2,9 +2,8 @@
 
 The Cards in chat screen's text wireframes, one state per heading. [Core screens](../../../overview.md#reading-a-frame) explains how to read them.
 
-These frames show connections allowed to receive the request's words. Core's
-Requests doc defines what a shared-channel connection receives and when it can
-quote a request.
+These frames show connections allowed to receive the request's words. A
+shared-channel connection receives only what the server allows it to quote.
 
 The person's message comes first. A host that identifies Lorebay puts
 its own Lorebay label above the card and the card's byline starts with the

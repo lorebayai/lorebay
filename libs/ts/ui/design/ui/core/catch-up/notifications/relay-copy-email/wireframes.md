@@ -2,8 +2,8 @@
 
 The Relay copy email screen's text wireframes, one state per heading. [Core screens](../../../overview.md#reading-a-frame) explains how to read them.
 
-The copy covers decisions recorded in the person's name, sent on the schedule
-Core's Notifications doc sets. The subject and heading name the agents, count
+The copy covers decisions recorded in the person's name, sent on the server's
+relay-copy schedule. The subject and heading name the agents, count
 and spaces. Each entry gives the decision first in bold, then the request or
 entry with its key last, then the time and provenance in muted text. Reported
 words appear below only if they differ beyond case. Not me is on the page the

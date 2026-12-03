@@ -19,13 +19,13 @@ Stories in Storybook
 
 ## Your agent's request declined
 
-The product's outcome, such as "Declined by Sam · Nothing sent · Harbor
+The product's outcome, such as "Declined by Sam · Nothing changed · Harbor
 told", replaces the actions.
 
 Stories in Storybook
 
-- Invitations
-- Invitations on a phone
+- Product requests
+- Product requests on a phone
 
 ## Your agent's request withdrawn
 
@@ -35,25 +35,25 @@ told.", and offers no action.
 
 Stories in Storybook
 
-- Invitation
-- Invitation on a phone
+- Product request
+- Product request on a phone
 
 ## Your agent's request already decided
 
-The product's outcome, such as "Lee Park added · Approved by Sam in
-Lorebay · 10:42" or "3 people added", replaces the actions.
+The product's outcome, such as "Dispatch scheduled · Approved by Sam in
+Lorebay · 10:42" or "3 dispatches scheduled", replaces the actions.
 
 Stories in Storybook
 
-- Invitation
-- Invitation on a phone
-- 3 invitations
-- 3 invitations on a phone
+- Product request
+- Product request on a phone
+- 3 product requests
+- 3 product requests on a phone
 
 ## Your agent's request decided on the step-up page
 
 When the step-up page records Sam's decision, its receipt,
-"Lee Park added" and "by Sam on the step-up page · 10:42", takes the
+"Dispatch scheduled" and "by Sam on the step-up page · 10:42", takes the
 place of the actions.
 
 Stories in Storybook
