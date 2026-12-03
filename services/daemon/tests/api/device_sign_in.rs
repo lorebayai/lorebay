@@ -12,6 +12,7 @@ use crate::helpers::{
 };
 
 const CLI_CLIENT: &str = "lorebay-cli";
+const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 fn read_path() -> String {
     api("/device-sign-in-request")
@@ -20,7 +21,6 @@ fn read_path() -> String {
 fn decision_path() -> String {
     api("/device-sign-in-decision")
 }
-const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 #[tokio::test]
 async fn request_device_code_returns_user_code_and_verification_address() {

@@ -67,7 +67,7 @@ async fn create_space_fails_when_caller_is_agent() {
                     &server,
                     &agent.tokens,
                     Method::PATCH,
-                    &format!("{}/{key}", api("/spaces")),
+                    &space_path(key),
                     json!({"name": "Forbidden"})
                 )
                 .await,
@@ -224,14 +224,7 @@ async fn read_space_fails_when_caller_is_not_in_space() {
     for tokens in [&alice, &agent.tokens] {
         for key in ["SPACE-1", "SPACE-999", "SPACE-0", "SPACE-01", "invalid"] {
             let body = assert_problem(
-                request(
-                    &server,
-                    tokens,
-                    Method::GET,
-                    &format!("{}/{key}", api("/spaces")),
-                    Value::Null,
-                )
-                .await,
+                request(&server, tokens, Method::GET, &space_path(key), Value::Null).await,
                 StatusCode::NOT_FOUND,
                 "space.not_found",
             )
@@ -251,7 +244,7 @@ async fn read_space_fails_when_caller_is_not_in_space() {
                     &server,
                     tokens,
                     Method::PATCH,
-                    &format!("{}/{key}", api("/spaces")),
+                    &space_path(key),
                     json!({"name": "Forbidden"}),
                 )
                 .await,
@@ -314,14 +307,7 @@ async fn change_space_updates_name_and_summary_when_caller_is_owner() {
 }
 
 async fn read(server: &Server, tokens: &Value, key: &str) -> Value {
-    let response = request(
-        server,
-        tokens,
-        Method::GET,
-        &format!("{}/{key}", api("/spaces")),
-        Value::Null,
-    )
-    .await;
+    let response = request(server, tokens, Method::GET, &space_path(key), Value::Null).await;
     assert_eq!(response.status(), StatusCode::OK);
     response.json::<Value>().await.unwrap()["data"].clone()
 }

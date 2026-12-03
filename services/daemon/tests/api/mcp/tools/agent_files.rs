@@ -95,7 +95,12 @@ async fn call_create_agent_file_then_upload_then_complete_lists_agent_file() {
         )
         .await;
         assert_eq!(registered["task_title"], version);
-        assert!(registered["key"].as_str().unwrap().starts_with("FL-"));
+        assert!(
+            registered["key"]
+                .as_str()
+                .unwrap()
+                .starts_with(&file_key(""))
+        );
         assert!(registered["expires_at"].as_i64().unwrap() > 0);
         let before = read_task(&server, &agent, &task).await;
         assert_eq!(before["files"], json!([]));

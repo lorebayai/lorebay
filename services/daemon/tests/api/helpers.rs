@@ -11,6 +11,11 @@ pub use server::{
 };
 pub use sign_in::*;
 
+pub const TEST_TIMEOUT: Duration = Duration::from_secs(15);
+pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
+pub const TEST_USERNAME: &str = "alice";
+pub const TEST_PASSWORD: &str = "correct horse battery staple";
+
 mod addresses;
 mod database;
 mod files;
@@ -19,8 +24,3 @@ mod mcp;
 mod server;
 mod sign_in;
 mod worker_events;
-
-pub const TEST_TIMEOUT: Duration = Duration::from_secs(15);
-pub const STARTUP_TIMEOUT: Duration = Duration::from_secs(120);
-pub const TEST_USERNAME: &str = "alice";
-pub const TEST_PASSWORD: &str = "correct horse battery staple";

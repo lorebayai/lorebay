@@ -18,6 +18,7 @@ use crate::helpers::{
 const AGENT_NAME: &str = "Build agent";
 const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback?tenant=example";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+const STATE: &str = "state + /?&=%# unchanged";
 
 fn read_path() -> String {
     api("/authorization-request")
@@ -26,7 +27,6 @@ fn read_path() -> String {
 fn decision_path() -> String {
     api("/authorization-decision")
 }
-const STATE: &str = "state + /?&=%# unchanged";
 
 #[tokio::test]
 async fn read_authorization_request_returns_client_and_default_agent_name() {

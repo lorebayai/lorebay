@@ -3,7 +3,7 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, create_space, request, space_path};
+use crate::helpers::{Server, authorize_for, create_space, file_key, request, space_path};
 use crate::tasks::helpers::{SPACE, create};
 
 pub async fn prepare(server: &Server) -> (Value, Value, Value) {
@@ -83,7 +83,11 @@ pub async fn completion(
 
 pub async fn age_registration(server: &Server, key: &str) {
     let database = server.open_database().await;
-    let number = key.strip_prefix("FL-").unwrap().parse::<i64>().unwrap();
+    let number = key
+        .strip_prefix(&file_key(""))
+        .unwrap()
+        .parse::<i64>()
+        .unwrap();
     let statement = Query::update()
         .table(Alias::new("space_agent_file"))
         .value(Alias::new("created_at"), Expr::value(0_i64))

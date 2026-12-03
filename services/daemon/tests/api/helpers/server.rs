@@ -52,21 +52,6 @@ pub struct Server {
     pub directory: Directory,
 }
 
-pub struct ServerTask {
-    abort: Option<oneshot::Sender<()>>,
-    shutdown: Option<oneshot::Sender<()>>,
-    thread: Option<JoinHandle<Result<()>>>,
-    logs: mpsc::UnboundedReceiver<WorkerEvent>,
-    buffered: VecDeque<WorkerEvent>,
-}
-
-struct Control {
-    abort: oneshot::Receiver<()>,
-    shutdown: oneshot::Receiver<()>,
-    started: oneshot::Sender<SocketAddr>,
-    events: mpsc::UnboundedSender<WorkerEvent>,
-}
-
 impl Default for Settings {
     fn default() -> Self {
         Self::builder().build()
@@ -327,136 +312,6 @@ impl Server {
     }
 }
 
-impl ServerTask {
-    pub async fn executable(
-        config: &Path,
-        listener: BoundListener,
-        umask: Option<u32>,
-    ) -> (Self, SocketAddr) {
-        let config = config.to_owned();
-        let (shutdown, stopped) = oneshot::channel();
-        let (abort, aborted) = oneshot::channel();
-        let (started, listening) = oneshot::channel();
-        let (events, logs) = mpsc::unbounded_channel();
-        let control = Control {
-            abort: aborted,
-            shutdown: stopped,
-            started,
-            events,
-        };
-        let thread = thread::spawn(move || {
-            Builder::new_current_thread()
-                .enable_all()
-                .build()?
-                .block_on(serve(config, listener, umask, control))
-        });
-        let mut task = Self {
-            abort: Some(abort),
-            shutdown: Some(shutdown),
-            thread: Some(thread),
-            logs,
-            buffered: VecDeque::new(),
-        };
-        let address = timeout(STARTUP_TIMEOUT, listening)
-            .await
-            .unwrap()
-            .unwrap_or_else(|_| {
-                let result = task.join();
-                panic!("Server exited before startup: {result:?}");
-            });
-        (task, address)
-    }
-
-    pub async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
-        timeout(
-            TEST_TIMEOUT,
-            self.take_worker_event(|event| {
-                event.get("message").is_some_and(|value| value == message)
-            }),
-        )
-        .await
-        .expect("expected worker event before the deadline")
-    }
-
-    pub async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
-        let event = timeout(
-            STARTUP_TIMEOUT,
-            self.take_worker_event(|event| {
-                event
-                    .get("message")
-                    .is_some_and(|value| value == started || value == finished)
-            }),
-        )
-        .await
-        .expect("worker round did not finish");
-        assert_eq!(
-            event["message"], finished,
-            "a second interval started before all work finished"
-        );
-        event
-    }
-
-    pub fn assert_running(&mut self) {
-        if self.thread.as_ref().unwrap().is_finished() {
-            let result = self.join();
-            panic!("server exited before the expected response: {result:?}");
-        }
-    }
-
-    pub fn begin_shutdown(&mut self) {
-        self.assert_running();
-        self.shutdown.take().unwrap().send(()).unwrap();
-    }
-
-    pub async fn finish_shutdown(&mut self, budget: Duration) {
-        self.wait_for_exit(budget).await.unwrap();
-    }
-
-    pub async fn wait_for_exit(&mut self, budget: Duration) -> Result<()> {
-        let deadline = Instant::now() + budget;
-        while !self.thread.as_ref().unwrap().is_finished() {
-            if Instant::now() >= deadline {
-                self.fail("server did not exit before the deadline");
-            }
-            sleep(POLL_INTERVAL).await;
-        }
-        self.join()
-    }
-
-    pub fn fail(&mut self, message: &str) -> ! {
-        self.assert_running();
-        panic!("{message}");
-    }
-
-    fn join(&mut self) -> Result<()> {
-        self.thread.take().unwrap().join().unwrap()
-    }
-
-    async fn take_worker_event(&mut self, matches: impl Fn(&WorkerEvent) -> bool) -> WorkerEvent {
-        if let Some(position) = self.buffered.iter().position(&matches) {
-            return self.buffered.remove(position).unwrap();
-        }
-        loop {
-            let event = self.logs.recv().await.expect("server log stream closed");
-            if matches(&event) {
-                return event;
-            }
-            self.buffered.push_back(event);
-        }
-    }
-}
-
-impl Drop for ServerTask {
-    fn drop(&mut self) {
-        if let Some(abort) = self.abort.take() {
-            let _ = abort.send(());
-        }
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
-}
-
 pub async fn list_response(
     path: &str,
     server: &Server,
@@ -577,6 +432,151 @@ pub async fn walk(
 
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+struct ServerTask {
+    abort: Option<oneshot::Sender<()>>,
+    shutdown: Option<oneshot::Sender<()>>,
+    thread: Option<JoinHandle<Result<()>>>,
+    logs: mpsc::UnboundedReceiver<WorkerEvent>,
+    buffered: VecDeque<WorkerEvent>,
+}
+
+struct Control {
+    abort: oneshot::Receiver<()>,
+    shutdown: oneshot::Receiver<()>,
+    started: oneshot::Sender<SocketAddr>,
+    events: mpsc::UnboundedSender<WorkerEvent>,
+}
+
+impl ServerTask {
+    async fn executable(
+        config: &Path,
+        listener: BoundListener,
+        umask: Option<u32>,
+    ) -> (Self, SocketAddr) {
+        let config = config.to_owned();
+        let (shutdown, stopped) = oneshot::channel();
+        let (abort, aborted) = oneshot::channel();
+        let (started, listening) = oneshot::channel();
+        let (events, logs) = mpsc::unbounded_channel();
+        let control = Control {
+            abort: aborted,
+            shutdown: stopped,
+            started,
+            events,
+        };
+        let thread = thread::spawn(move || {
+            Builder::new_current_thread()
+                .enable_all()
+                .build()?
+                .block_on(serve(config, listener, umask, control))
+        });
+        let mut task = Self {
+            abort: Some(abort),
+            shutdown: Some(shutdown),
+            thread: Some(thread),
+            logs,
+            buffered: VecDeque::new(),
+        };
+        let address = timeout(STARTUP_TIMEOUT, listening)
+            .await
+            .unwrap()
+            .unwrap_or_else(|_| {
+                let result = task.join();
+                panic!("Server exited before startup: {result:?}");
+            });
+        (task, address)
+    }
+
+    async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
+        timeout(
+            TEST_TIMEOUT,
+            self.take_worker_event(|event| {
+                event.get("message").is_some_and(|value| value == message)
+            }),
+        )
+        .await
+        .expect("expected worker event before the deadline")
+    }
+
+    async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
+        let event = timeout(
+            STARTUP_TIMEOUT,
+            self.take_worker_event(|event| {
+                event
+                    .get("message")
+                    .is_some_and(|value| value == started || value == finished)
+            }),
+        )
+        .await
+        .expect("worker round did not finish");
+        assert_eq!(
+            event["message"], finished,
+            "a second interval started before all work finished"
+        );
+        event
+    }
+
+    fn assert_running(&mut self) {
+        if self.thread.as_ref().unwrap().is_finished() {
+            let result = self.join();
+            panic!("server exited before the expected response: {result:?}");
+        }
+    }
+
+    fn begin_shutdown(&mut self) {
+        self.assert_running();
+        self.shutdown.take().unwrap().send(()).unwrap();
+    }
+
+    async fn finish_shutdown(&mut self, budget: Duration) {
+        self.wait_for_exit(budget).await.unwrap();
+    }
+
+    async fn wait_for_exit(&mut self, budget: Duration) -> Result<()> {
+        let deadline = Instant::now() + budget;
+        while !self.thread.as_ref().unwrap().is_finished() {
+            if Instant::now() >= deadline {
+                self.fail("server did not exit before the deadline");
+            }
+            sleep(POLL_INTERVAL).await;
+        }
+        self.join()
+    }
+
+    fn fail(&mut self, message: &str) -> ! {
+        self.assert_running();
+        panic!("{message}");
+    }
+
+    fn join(&mut self) -> Result<()> {
+        self.thread.take().unwrap().join().unwrap()
+    }
+
+    async fn take_worker_event(&mut self, matches: impl Fn(&WorkerEvent) -> bool) -> WorkerEvent {
+        if let Some(position) = self.buffered.iter().position(&matches) {
+            return self.buffered.remove(position).unwrap();
+        }
+        loop {
+            let event = self.logs.recv().await.expect("server log stream closed");
+            if matches(&event) {
+                return event;
+            }
+            self.buffered.push_back(event);
+        }
+    }
+}
+
+impl Drop for ServerTask {
+    fn drop(&mut self) {
+        if let Some(abort) = self.abort.take() {
+            let _ = abort.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Config {
     let users_file = directory.path().join("users.json");

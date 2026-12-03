@@ -99,7 +99,7 @@ async fn person_request_delete_submits_person_request_without_confirmation() {
             .await;
         assert_success(&output);
         assert!(output.stderr.is_empty());
-        let key = format!("RQ-{}", index + 1);
+        let key = request_key(index + 1);
         let person_request = show_person_request(&server, &space, &key).await;
         assert_eq!(person_request["status"], "pending");
         assert_eq!(person_request["action"], "delete");
@@ -520,7 +520,7 @@ async fn person_request_reject_withdraws_own_person_request() {
             )
             .await;
         assert_success(&created);
-        let key = format!("RQ-{}", index + 1);
+        let key = request_key(index + 1);
         let output = server
             .run_as(
                 SECOND_USERNAME,

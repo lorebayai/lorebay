@@ -84,7 +84,7 @@ async fn approve_request_refuses_changed_content_summary_and_name_until_revised(
     .into_iter()
     .enumerate()
     {
-        let key = format!("RQ-{}", index + 1);
+        let key = request_key(index + 1);
         let initial = submit(
             &server,
             &person,

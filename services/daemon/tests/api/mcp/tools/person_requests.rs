@@ -34,7 +34,7 @@ async fn call_create_person_request_returns_task_title_and_pending_person_reques
         assert_eq!(result["requester_agent_name"], "Research agent");
         assert_eq!(result["requested_by"], "alice");
         assert_eq!(result["from_task_key"], task_key(1));
-        let key = format!("RQ-{}", index + 1);
+        let key = request_key(index + 1);
         let mut read = person_requests::read(&server, &person, &key).await;
         read["task_title"] = json!("Improve guide");
         read["space_key"] = json!(SPACE);

@@ -14,11 +14,11 @@ mod postgres;
 const AGENT_NAME: &str = "Build agent";
 const PKCE_CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const CLI_CLIENT: &str = "lorebay-cli";
+const RENEWAL_WAIT: Duration = Duration::from_millis(1800);
 
 fn decision_path() -> String {
     api("/authorization-decision")
 }
-const RENEWAL_WAIT: Duration = Duration::from_millis(1800);
 
 #[tokio::test]
 async fn exchange_code_returns_access_and_refresh_tokens() {
