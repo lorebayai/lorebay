@@ -1,0 +1,207 @@
+.root {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.35;
+}
+
+.line {
+  --line-padding: 6px;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-inline: calc(-1 * (var(--count-strip-dot-size) + var(--line-padding)));
+  padding-inline-end: var(--count-strip-dot-size);
+  clip-path: inset(calc(-1 * var(--space-xs)) var(--count-strip-dot-size));
+}
+
+.lineEntry {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  padding-inline-start: var(--count-strip-dot-size);
+}
+
+/* The dot on each wrapped line's first entry falls outside the clip. */
+.lineEntry::before {
+  content: "·" / "";
+  flex: 0 0 var(--count-strip-dot-size);
+  margin-inline-start: calc(-1 * var(--count-strip-dot-size));
+  text-align: center;
+}
+
+.item,
+.tile {
+  min-inline-size: 0;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+  overflow-wrap: break-word;
+}
+
+.item {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--space-control-sm);
+  padding: 0 6px;
+  border-radius: var(--radius-md);
+  background: none;
+}
+
+.item b {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.item[data-loud],
+.tile[data-loud] span {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.item[data-zero],
+.item[data-zero] b {
+  color: var(--color-on-surface-muted);
+  font-weight: 500;
+}
+
+.item[data-pressed],
+.tile[data-pressed] {
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+}
+
+.item[data-pressed] {
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+}
+
+.bar {
+  margin-block: var(--space-3xs);
+}
+
+.root[data-variant="tiles"] {
+  gap: var(--space-xs);
+  font: var(--type-body-xs);
+  line-height: 1.3;
+}
+
+.root[data-variant="tiles"] .line {
+  --line-padding: 0px;
+}
+
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-border);
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background: var(--color-outline-subtle);
+  box-shadow: var(--shadow-sheet);
+}
+
+.tileCell {
+  display: grid;
+  flex: 1 1 var(--count-strip-tile-width);
+  min-inline-size: 0;
+  background: var(--color-surface-raised);
+}
+
+.tile {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2xs);
+  padding: var(--space-sm) 14px 11px;
+  background: var(--color-surface-raised);
+}
+
+.tile b {
+  color: var(--color-on-surface);
+  font: var(--type-number-lg);
+  font-variant-numeric: proportional-nums;
+  letter-spacing: var(--type-number-lg-tracking);
+}
+
+.tile[data-zero] :is(b, span) {
+  color: var(--color-on-surface-muted);
+}
+
+:is(button, a):is(.item, .tile) {
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+:is(button, a).item {
+  transition:
+    background-color var(--duration-button-hover) var(--easing-button-hover),
+    color var(--duration-button-hover) var(--easing-button-hover),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+:is(button, a).tile {
+  transition: background-color var(--duration-button-hover)
+    var(--easing-button-hover);
+}
+
+:is(button, a).item:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+:is(button, a).tile:focus-visible {
+  outline-offset: calc(-1 * (var(--space-focus-ring) + var(--space-border)));
+}
+
+:is(button, a):is(.item, .tile)[data-focus-origin="keyboard"] {
+  transition: none;
+}
+
+:is(button, a):is(.item, .tile):active {
+  transform: scale(var(--scale-button-press));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :is(button, a):is(.item, .tile):hover {
+    background: var(--color-surface-hover);
+  }
+
+  :is(button, a).item:hover {
+    color: var(--color-on-surface);
+  }
+
+  :is(button, a):is(.item, .tile)[data-pressed]:hover {
+    background: var(--color-surface-sunken);
+  }
+}
+
+@media (pointer: coarse) {
+  .line {
+    --line-padding: 0px;
+  }
+
+  :is(button, a):is(.item, .tile) {
+    min-block-size: var(--space-target-touch);
+    min-inline-size: min(100%, var(--space-target-touch));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(button, a):is(.item, .tile) {
+    transition: none;
+  }
+
+  :is(button, a):is(.item, .tile):active {
+    transform: none;
+  }
+}
+
+:global([data-motion="reduce"]) :is(button, a):is(.item, .tile) {
+  transition: none;
+}
+
+:global([data-motion="reduce"]) :is(button, a):is(.item, .tile):active {
+  transform: none;
+}

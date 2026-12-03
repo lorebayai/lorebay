@@ -1,0 +1,4 @@
+.example {
+  inline-size: min(100%, 808px);
+  margin-inline: auto;
+}

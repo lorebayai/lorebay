@@ -1,0 +1,19 @@
+.stage {
+  inline-size: 100%;
+  max-inline-size: 553px;
+  margin-inline: auto;
+}
+
+.stage[data-size="phone"] {
+  max-inline-size: 358px;
+}
+
+@media (width <= 640px) {
+  .stage {
+    max-inline-size: 310px;
+  }
+
+  .stage[data-size="phone"] {
+    max-inline-size: 306px;
+  }
+}

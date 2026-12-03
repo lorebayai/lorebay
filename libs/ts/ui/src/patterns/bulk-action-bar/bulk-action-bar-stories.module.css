@@ -1,0 +1,131 @@
+.dockedExample,
+.phoneExample {
+  min-inline-size: 0;
+}
+
+.dockedExample {
+  max-inline-size: var(--bulk-action-bar-story-width);
+}
+
+.path {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.dockedExample h2 {
+  margin: 0;
+  font: var(--type-label-md);
+}
+
+.sheet {
+  padding-block-end: var(--space-sm);
+}
+
+.row {
+  display: grid;
+  grid-template-columns: var(--space-control-sm) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs) var(--radius-lg);
+  min-block-size: var(--bulk-action-bar-story-row-height);
+  padding: var(--space-xs) var(--radius-lg);
+  border-radius: var(--space-xs);
+}
+
+.row + .row {
+  margin-block-start: var(--space-border);
+}
+.row[data-selected] {
+  --entry-row-quiet-mark: light-dark(
+    var(--color-outline-strong),
+    var(--color-on-surface-subtle)
+  );
+
+  background: var(--color-primary-subtle);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:not([data-selected]):hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+.rowText {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.name {
+  overflow-wrap: break-word;
+  font: var(--type-label-md);
+}
+
+.details {
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 14px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.details > span {
+  white-space: nowrap;
+}
+
+.details > span:first-child {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.state {
+  justify-self: end;
+}
+
+.files .row {
+  min-block-size: var(--bulk-action-bar-phone-header-height);
+}
+
+.files .row + .row {
+  margin-block-start: 0;
+}
+
+.files .row[data-phone] {
+  grid-template-columns: var(--space-control-sm) minmax(0, 1fr);
+  min-block-size: var(--space-3xl);
+  padding-inline: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: 0;
+  background: none;
+}
+
+.phoneExample {
+  max-inline-size: var(--bulk-action-bar-story-phone-width);
+}
+
+.phoneFrame {
+  inline-size: 100%;
+  max-inline-size: var(--bulk-action-bar-story-phone-width);
+  block-size: var(--bulk-action-bar-story-phone-height);
+  margin-inline: auto;
+  overflow: clip;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--bulk-action-bar-story-phone-rounded);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+@media (max-width: 640px) {
+  .dockedExample,
+  .phoneExample {
+    /* Storybook's padding grows with text, so the frame's inset gives way. */
+    margin-inline: clamp(
+      0px,
+      100% - 12rem,
+      var(--space-lg) + var(--space-2xs) + var(--space-border)
+    );
+  }
+}

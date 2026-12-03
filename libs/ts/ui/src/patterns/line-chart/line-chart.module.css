@@ -1,0 +1,306 @@
+.chart {
+  --line-mark: var(--figure-mark-color, var(--color-primary));
+  --line-guide: color-mix(
+    in srgb,
+    var(--color-outline-strong) 92%,
+    var(--color-on-surface)
+  );
+  --axis-gap: 6px;
+
+  padding-block-start: var(--line-chart-padding);
+}
+
+.plot {
+  position: relative;
+  block-size: var(--line-chart-height);
+}
+
+.artwork {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: visible;
+}
+
+.artwork *,
+.draft * {
+  vector-effect: non-scaling-stroke;
+}
+
+.baseline {
+  stroke: var(--color-outline-subtle);
+  stroke-width: var(--space-border);
+}
+
+.pace,
+.reference {
+  stroke: var(--line-guide);
+}
+
+.pace {
+  stroke-width: 1.5px;
+}
+
+.reference {
+  stroke-width: var(--space-border);
+}
+
+.reference[data-tone="faint"] {
+  stroke: var(--color-outline);
+}
+
+.wash {
+  fill: var(--line-mark);
+  fill-opacity: 0.1;
+}
+
+.series,
+.projection {
+  fill: none;
+  stroke: var(--line-mark);
+  stroke-width: var(--space-focus-ring);
+}
+
+.series {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.projection {
+  stroke-dasharray: 5 4;
+}
+
+.hit {
+  position: absolute;
+  inset-block: 0;
+  left: var(--point-x);
+  inline-size: var(--point-width);
+}
+
+.hit::before {
+  position: absolute;
+  inset: calc(-1 * var(--line-chart-padding)) 0
+    calc(-1 * (var(--line-chart-axis-height) + var(--axis-gap)));
+  content: "";
+}
+
+.crosshair {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  left: var(--point-x);
+  inline-size: var(--space-border);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+/* Lifts the explored point's anchor and focus ring above an emphasized mark. */
+.chart .hit:is(:focus-visible, [data-figure-active]) {
+  z-index: 2;
+}
+
+.hit[data-figure-active] .crosshair {
+  background: var(--line-guide);
+}
+
+.anchor,
+.endDot,
+.point,
+.paceDot {
+  position: absolute;
+  top: var(--point-y);
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.anchor,
+.endDot,
+.point {
+  background: var(--line-mark);
+  box-shadow: 0 0 0 var(--space-focus-ring) var(--color-surface-raised);
+}
+
+:is(.anchor, .endDot, .point)[data-mark="hollow"] {
+  background: var(--color-surface-raised);
+  box-shadow:
+    inset 0 0 0 var(--space-3xs) var(--line-mark),
+    0 0 0 var(--space-focus-ring) var(--color-surface-raised);
+}
+
+:is(.anchor, .endDot, .point)[data-emphasis] {
+  z-index: 1;
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.point[data-thinned] {
+  visibility: hidden;
+}
+
+.anchor {
+  left: 50%;
+  opacity: 0;
+}
+
+.hit[data-figure-active] .anchor,
+.hit:focus-visible .anchor {
+  opacity: 1;
+}
+
+.endDot,
+.point,
+.paceDot {
+  left: var(--point-x);
+}
+
+.paceDot {
+  background: var(--color-surface-raised);
+  box-shadow:
+    inset 0 0 0 var(--space-focus-ring) var(--color-outline-strong),
+    0 0 0 var(--space-focus-ring) var(--color-surface-raised);
+}
+
+.labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.labels,
+.endDot {
+  transition: opacity var(--duration-figure-hover) var(--easing-out);
+}
+
+.chart[data-active] :is(.labels, .endDot:not([data-emphasis])) {
+  opacity: 0.25;
+}
+
+.chart[data-instant] :is(.labels, .endDot) {
+  transition: none;
+}
+
+.label {
+  position: absolute;
+  inset-block-start: 0;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.label[data-collides] {
+  visibility: hidden;
+}
+
+.endLabel {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.endLabel b {
+  display: block;
+  font: var(--type-mono-sm);
+}
+
+.endLabel:is([data-end-placement="above"], [data-fit-above]) {
+  inset-block: auto calc(100% - var(--point-y) + 10px);
+  left: calc(var(--point-x) + var(--space-3xs));
+  text-align: right;
+  transform: translateX(-100%);
+}
+
+.endLabel[data-end-placement="below"]:not([data-fit-above]) {
+  inset-block-start: calc(var(--point-y) + var(--space-xs));
+  left: calc(var(--point-x) + var(--space-xs));
+  text-align: left;
+}
+
+.paceEnd {
+  inset-block: auto calc(100% - var(--point-y) + 6px);
+  right: 0;
+  text-align: right;
+}
+
+.paceNow {
+  inset-block-start: calc(var(--point-y) + 3px);
+  left: calc(var(--point-x) + 9px);
+  font: var(--type-mono-xs);
+}
+
+.referenceLabel {
+  inset-block: auto calc(100% - var(--point-y) + 3px);
+  left: 0;
+}
+
+.referenceLabel[data-below] {
+  inset-block: calc(var(--point-y) + 3px) auto;
+}
+
+.axis {
+  position: relative;
+  block-size: var(--line-chart-axis-height);
+  margin-block-start: var(--axis-gap);
+  pointer-events: none;
+}
+
+.axis .label {
+  max-inline-size: calc(50% - var(--space-2xs));
+  overflow: hidden;
+  font: var(--type-mono-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.firstTick {
+  left: 0;
+}
+
+.nowTick {
+  left: var(--point-x);
+  transform: translateX(-50%);
+}
+
+.lastTick {
+  right: 0;
+}
+
+.draft {
+  display: block;
+  inline-size: var(--figure-draft-width);
+  block-size: var(--figure-draft-height);
+  overflow: visible;
+}
+
+.draftLine {
+  fill: none;
+  stroke: var(--color-outline-strong);
+  stroke-width: 1.5px;
+  stroke-dasharray: 3 2.5;
+}
+
+.empty {
+  padding-block-start: var(--space-sm);
+}
+
+.empty .draft {
+  inline-size: 100%;
+  block-size: var(--line-chart-height);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .labels,
+  .endDot {
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) :is(.labels, .endDot) {
+  transition: none;
+}

@@ -1,0 +1,146 @@
+.breadcrumb {
+  position: relative;
+  flex: 1;
+  min-inline-size: 0;
+  container: breadcrumb / inline-size;
+}
+
+.list {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: var(--breadcrumb-typography);
+  white-space: nowrap;
+}
+
+.crumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+  border-radius: var(--radius-sm);
+  color: var(--breadcrumb-text-color);
+  text-decoration: none;
+}
+
+.prefix {
+  color: var(--breadcrumb-text-color);
+}
+
+.link > span,
+.prefix,
+.current,
+.back > span {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.current {
+  color: var(--color-on-surface);
+}
+
+.separator[data-size] {
+  inline-size: var(--breadcrumb-chevron-size);
+  block-size: var(--breadcrumb-chevron-size);
+  color: var(--color-on-surface);
+}
+
+.separator:dir(rtl),
+.backIcon:dir(rtl) {
+  transform: scaleX(-1);
+}
+
+.measure {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.measure .list {
+  inline-size: max-content;
+}
+
+.more {
+  display: none;
+  flex: none;
+}
+
+.trigger {
+  margin-inline: calc(-1 * var(--space-3xs));
+}
+
+.menuItem > svg {
+  color: var(--color-on-surface-muted);
+}
+
+.breadcrumb[data-overflow] .middle {
+  display: none;
+}
+
+.breadcrumb[data-overflow] .more {
+  display: flex;
+}
+
+@container breadcrumb (width <= 519px) {
+  .middle {
+    display: none;
+  }
+
+  .more {
+    display: flex;
+  }
+}
+
+.back {
+  display: none;
+  align-items: center;
+  gap: var(--space-3xs);
+  max-inline-size: 60%;
+  min-block-size: var(--space-target-touch);
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  font: var(--type-label-button-touch);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.backIcon[data-size] {
+  inline-size: var(--breadcrumb-back-icon-size);
+  block-size: var(--breadcrumb-back-icon-size);
+}
+
+@media (width < 640px) {
+  .breadcrumb[data-has-parent] > .list {
+    display: none;
+  }
+
+  .back {
+    display: inline-flex;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .link:hover {
+    color: var(--color-on-surface);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+@media (pointer: coarse) {
+  .link {
+    min-block-size: var(--space-target-touch);
+  }
+}

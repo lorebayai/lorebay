@@ -1,0 +1,361 @@
+"use client";
+
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
+import { cx } from "../../styles/cx";
+import { FigureMark, FigureMarks, type FigureTableData } from "../figure";
+import styles from "./bar-series.module.css";
+
+export interface BarSeriesPoint {
+  id: string;
+  label: string;
+  /** Finite, nonnegative amount for a single period. */
+  value: number;
+  tick?: string;
+  incomplete?: boolean;
+  /** A reported interval covers this period without allocating its total to the period. */
+  unallocated?: boolean;
+}
+
+export type BarSeriesUnit =
+  "money" | "count" | "gb" | ((value: number) => string);
+
+export type BarSeriesProps = Omit<
+  PartProps<"div">,
+  "children" | "className"
+> & {
+  className?: string;
+  name: string;
+  /** Oldest period first. */
+  points: readonly BarSeriesPoint[];
+  size?: "widget" | "word";
+  variant?: "one" | "latest";
+  unit?: BarSeriesUnit;
+  /** Supply a reference value or use true to show the series mean. */
+  average?: number | true;
+  values?: "last" | "peak" | "all" | "none";
+  ticks?: "auto" | "all" | "ends" | "none";
+  /** Pass an empty string when the last bucket does not name the current period. */
+  latestLabel?: string;
+  max?: number;
+  /** Widget plot height in pixels, excluding labels and axis. */
+  height?: number;
+};
+
+type BarSeriesTableOptions = Pick<BarSeriesProps, "unit" | "latestLabel"> & {
+  caption: string;
+  periodColumn?: string;
+  valueColumn?: string;
+};
+
+const amounts = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+const dollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+});
+
+function formatValue(unit: BarSeriesUnit, value: number) {
+  if (typeof unit === "function") return unit(value);
+  if (unit === "money") return dollars.format(value);
+  const number = amounts.format(value);
+  return unit === "gb" ? `${number} GB` : number;
+}
+
+function periodLabel(point: BarSeriesPoint, latestLabel: string) {
+  if (point.unallocated) {
+    return `${point.label}${latestLabel ? ` · ${latestLabel}` : ""} · incomplete`;
+  }
+  if (latestLabel) {
+    return `${point.label} · ${latestLabel}${point.incomplete ? ", so far" : ""}`;
+  }
+  return point.incomplete ? `${point.label} · incomplete` : point.label;
+}
+
+export function barSeriesTable(
+  points: readonly BarSeriesPoint[],
+  {
+    caption,
+    unit = "money",
+    latestLabel = "today",
+    periodColumn = "Day",
+    valueColumn = "Value",
+  }: BarSeriesTableOptions,
+): FigureTableData {
+  return {
+    caption,
+    columns: [
+      { id: "period", label: periodColumn },
+      { id: "value", label: valueColumn, numeric: true },
+    ],
+    rows: points.map((point, index) => ({
+      id: point.id,
+      cells: {
+        period: periodLabel(
+          point,
+          index === points.length - 1 ? latestLabel : "",
+        ),
+        value: formatValue(unit, point.value),
+      },
+    })),
+  };
+}
+
+const draftHeights = [40, 68, 30, 54, 82, 46, 60];
+
+function percentage(value: number, max: number) {
+  return `${Math.min(100, (value / max) * 100).toFixed(2)}%`;
+}
+
+function fixedLayout(
+  axis: HTMLDivElement,
+  ticks: NonNullable<BarSeriesProps["ticks"]>,
+) {
+  const root = axis.parentElement;
+  if (!root || !axis.clientWidth) return;
+  const labels = Array.from(
+    axis.querySelectorAll<HTMLElement>(":scope > span"),
+  );
+  const slot = axis.clientWidth / labels.length;
+  const widest = Math.max(
+    ...labels.map(
+      (label) => label.firstElementChild?.getBoundingClientRect().width ?? 0,
+    ),
+  );
+  const last = labels.length - 1;
+  const step =
+    ticks === "all"
+      ? 1
+      : ticks === "ends"
+        ? labels.length
+        : Math.max(1, Math.ceil((widest + 8) / slot));
+  const edge = step > 1 ? (1.5 * widest + 8) / slot - 0.5 : 0;
+  labels.forEach((label, index) => {
+    const show =
+      index === 0 ||
+      index === last ||
+      ((last - index) % step === 0 && index >= edge && last - index >= edge);
+    label.toggleAttribute("data-omitted", !show);
+    label.toggleAttribute(
+      "data-start",
+      index === 0 && (step > 1 || ticks === "ends"),
+    );
+    label.toggleAttribute(
+      "data-end",
+      index === last && index > 0 && (step > 1 || ticks === "ends"),
+    );
+  });
+
+  const columns = Array.from(
+    root.querySelectorAll<HTMLElement>(`.${String(styles.column)}`),
+  );
+  const bounds = columns.map((column) => column.getBoundingClientRect());
+  root.style.setProperty("--bar-plot-width", `${String(axis.clientWidth)}px`);
+  let labelRoom = 0;
+  columns.forEach((column, index) => {
+    const label = column.querySelector<HTMLElement>(`.${String(styles.value)}`);
+    const boundsAtIndex = bounds[index];
+    if (!label || !boundsAtIndex) return;
+    labelRoom = Math.max(labelRoom, label.offsetHeight + 4);
+    const over = label.offsetWidth > boundsAtIndex.width;
+    label.toggleAttribute("data-start", over && index === 0);
+    label.toggleAttribute("data-end", over && index > 0 && index === last);
+    if (!over) {
+      label.style.removeProperty("--bar-value-lift");
+      return;
+    }
+    const { left, right } = label.getBoundingClientRect();
+    // Keep a value wider than its slot clear of the bars it straddles.
+    const lift = Math.max(
+      ...columns.map((neighbor, neighborIndex) => {
+        const box = bounds[neighborIndex];
+        return box && box.right > left && box.left < right
+          ? Number.parseFloat(neighbor.style.getPropertyValue("--bar-height"))
+          : 0;
+      }),
+    );
+    label.style.setProperty("--bar-value-lift", `${String(lift)}%`);
+  });
+  root.style.setProperty("--bar-label-room", `${String(labelRoom)}px`);
+}
+
+export function BarSeries({
+  name,
+  points,
+  size = "widget",
+  variant = "one",
+  unit = "money",
+  average,
+  values = "last",
+  ticks = "auto",
+  latestLabel = "today",
+  max,
+  height,
+  className,
+  render,
+  ...props
+}: BarSeriesProps) {
+  const axisRef = useRef<HTMLDivElement>(null);
+  const word = size === "word";
+  const hasPositiveValue = points.some(({ value }) => value > 0);
+  const draft =
+    !hasPositiveValue && !points.some(({ unallocated }) => unallocated);
+  const last = points.length - 1;
+  const peak = points.reduce(
+    (high, point, index) =>
+      point.value > (points[high]?.value ?? 0) ? index : high,
+    0,
+  );
+
+  useLayoutEffect(() => {
+    const axis = axisRef.current;
+    if (!axis) return;
+    const fit = () => {
+      fixedLayout(axis, ticks);
+    };
+    fit();
+    const resize = new ResizeObserver(fit);
+    resize.observe(axis);
+    for (const label of axis.querySelectorAll(":scope > span > span")) {
+      resize.observe(label);
+    }
+    return () => {
+      resize.disconnect();
+    };
+  }, [draft, word, ticks, points, unit, values, latestLabel]);
+
+  const reference =
+    word || draft
+      ? undefined
+      : average === true
+        ? points.reduce((sum, { value }) => sum + value, 0) / points.length
+        : average;
+  const top =
+    max && max > 0
+      ? max
+      : Math.max(points[peak]?.value ?? 0, reference ?? 0) || 1;
+  const averagePosition =
+    reference === undefined ? undefined : percentage(reference, top);
+  const averageText =
+    reference === undefined ? undefined : `avg ${formatValue(unit, reference)}`;
+
+  const chart = draft ? (
+    <div className={styles.columns}>
+      {Array.from(
+        { length: word ? 14 : Math.max(points.length, 7) },
+        (_, index) => (
+          <div
+            className={styles.column}
+            key={index}
+            style={
+              {
+                "--bar-height": `${String(draftHeights[index % draftHeights.length])}%`,
+              } as CSSProperties
+            }
+          >
+            <span className={styles.bar} />
+          </div>
+        ),
+      )}
+    </div>
+  ) : (
+    <>
+      <FigureMarks
+        className={styles.columns}
+        name={name}
+        initialMark={points[last]?.id}
+        aria-description={averageText}
+      >
+        {points.map((point, index) => {
+          const isLast = index === last;
+          const value = formatValue(unit, point.value);
+          const printed =
+            !word &&
+            hasPositiveValue &&
+            (values === "all" ||
+              (values === "peak" && index === peak) ||
+              (isLast && (values === "last" || values === "peak")));
+          return (
+            <FigureMark
+              className={styles.column}
+              key={point.id}
+              value={point.id}
+              label={periodLabel(point, isLast ? latestLabel : "")}
+              detail={value}
+              style={
+                {
+                  "--bar-height": percentage(point.value, top),
+                } as CSSProperties
+              }
+              data-zero={point.value === 0 || undefined}
+              data-unallocated={point.unallocated || undefined}
+              data-soft={(variant === "latest" && !isLast) || undefined}
+              data-incomplete={
+                point.incomplete || point.unallocated || undefined
+              }
+            >
+              <span
+                className={styles.bar}
+                data-figure-anchor=""
+                data-zero={point.value === 0 || undefined}
+                aria-hidden="true"
+              />
+              {printed && (
+                <span className={styles.value} aria-hidden="true">
+                  {value}
+                </span>
+              )}
+            </FigureMark>
+          );
+        })}
+        {averageText !== undefined && (
+          <span className={styles.averageLine} aria-hidden="true" />
+        )}
+      </FigureMarks>
+      {averageText !== undefined && (
+        <div className={styles.gutter} aria-hidden="true">
+          <span>{averageText}</span>
+        </div>
+      )}
+      {!word && ticks !== "none" && (
+        <div ref={axisRef} className={styles.axis} aria-hidden="true">
+          {points.map((point, index) => (
+            <span key={point.id}>
+              <span>
+                {index === last && latestLabel
+                  ? latestLabel.charAt(0).toUpperCase() + latestLabel.slice(1)
+                  : (point.tick ?? point.label)}
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+    </>
+  );
+
+  return renderElement(
+    "div",
+    mergeProps(
+      {
+        className: cx(styles.series, className),
+        role: draft ? "img" : undefined,
+        "aria-label": draft ? `${name}: nothing yet` : undefined,
+        "data-size": size,
+        "data-variant": variant,
+        "data-draft": draft || undefined,
+        "data-average": averagePosition !== undefined || undefined,
+        style: {
+          "--bar-plot-height":
+            height === undefined ? undefined : `${String(height)}px`,
+          "--bar-average": averagePosition,
+        } as CSSProperties,
+        children: chart,
+      },
+      props,
+    ),
+    render,
+  );
+}

@@ -1,0 +1,76 @@
+import { Undo2 } from "lucide-react";
+import { useCallback, useEffect, useRef } from "react";
+import { Icon } from "../../icon";
+import {
+  Toast,
+  ToastAction,
+  ToastTitle,
+  type ToastRegionProps,
+} from "../../primitives/toast";
+import styles from "./widget-grid.module.css";
+
+const feedbackDuration = 10_000;
+const feedbackKind = "widget-grid-feedback";
+
+function feedbackDeadline() {
+  return performance.now() + feedbackDuration;
+}
+
+export function useWidgetGridFeedback(
+  toaster: NonNullable<ToastRegionProps["toaster"]>,
+  undoLabel = "Undo",
+) {
+  const toast = useRef<{ id: string; timer: number } | undefined>(undefined);
+  const dismiss = useCallback(() => {
+    const pending = toast.current;
+    if (pending) toaster.dismiss(pending.id);
+  }, [toaster]);
+  useEffect(() => dismiss, [dismiss]);
+
+  function notify(message: string, undo?: () => void) {
+    toaster.dismiss();
+    const deadline = feedbackDeadline();
+    const id = toaster(message, {
+      // The Board's deadline keeps running while Undo has keyboard focus.
+      duration: Infinity,
+      data: feedbackKind,
+      onDismiss: () => {
+        const pending = toast.current;
+        if (pending?.id !== id) return;
+        window.clearTimeout(pending.timer);
+        toast.current = undefined;
+      },
+      action: undo && {
+        label: undoLabel,
+        onAction: () => {
+          if (toast.current?.id === id && performance.now() < deadline) undo();
+        },
+      },
+    });
+    toast.current = {
+      id,
+      timer: window.setTimeout(() => {
+        toaster.dismiss(id);
+      }, feedbackDuration),
+    };
+  }
+
+  return { dismiss, notify };
+}
+
+export const renderWidgetGridFeedback: NonNullable<
+  ToastRegionProps["children"]
+> = (notification) =>
+  notification.data === feedbackKind ? (
+    <Toast className={styles.boardToast} data-board-toast-center="">
+      <ToastTitle className={styles.feedbackTitle} />
+      {notification.action && (
+        <ToastAction>
+          <span className={styles.toastUndo}>
+            <Icon icon={Undo2} />
+            {notification.action.label}
+          </span>
+        </ToastAction>
+      )}
+    </Toast>
+  ) : null;

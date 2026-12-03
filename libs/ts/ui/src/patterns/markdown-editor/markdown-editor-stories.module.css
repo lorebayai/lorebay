@@ -1,0 +1,133 @@
+.stage {
+  container: markdown-story / inline-size;
+  min-block-size: 100dvh;
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+}
+
+.stage .panel {
+  inline-size: var(--markdown-editor-story-panel-width);
+  margin-inline: auto;
+  gap: 0;
+  overflow: visible;
+  padding: 18px 20px 20px;
+}
+
+.title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  margin: -4px -8px 14px 0;
+}
+
+.title h2 {
+  min-inline-size: 0;
+  margin: 0;
+  padding-block-start: var(--space-2xs);
+  font: var(--type-headline-sm);
+  overflow-wrap: anywhere;
+}
+
+.title button {
+  flex: none;
+}
+
+.contributor {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  margin: var(--space-md) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.contributor svg {
+  flex: none;
+  margin-block-start: var(--space-border);
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-sm);
+}
+
+.actions[data-lead] {
+  margin-block-start: var(--space-md);
+}
+
+.actions button[aria-busy="true"] {
+  background: var(--button-primary-background-color);
+  color: var(--button-primary-text-color);
+}
+
+.saving {
+  display: inline-block;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+}
+
+.phoneEditor {
+  min-inline-size: 0;
+}
+
+.phoneEditor .actions button {
+  flex: 1;
+  min-block-size: var(--space-target-touch);
+  font: var(--type-label-md);
+}
+
+.phone {
+  width: min(100%, 338px);
+  margin-inline: auto;
+}
+
+.phonePanel {
+  width: min(
+    calc(100% - var(--space-md)),
+    var(--markdown-editor-story-phone-width)
+  );
+  margin-inline: auto;
+  padding: var(--space-md);
+}
+
+.patternBack {
+  --button-ghost-text-color: var(--color-primary);
+
+  align-self: flex-start;
+  margin-block-end: var(--space-sm);
+  margin-inline-start: calc(-1 * var(--space-xs));
+}
+
+@container markdown-story (inline-size < 16rem) {
+  .stage .panel,
+  .phonePanel,
+  .phoneEditor {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+  }
+
+  .stage .panel,
+  .phonePanel {
+    max-block-size: calc(100dvh - 2 * var(--space-md));
+  }
+
+  .editBody {
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    flex: none;
+  }
+
+  .actions button {
+    min-block-size: var(--space-target-touch);
+  }
+}

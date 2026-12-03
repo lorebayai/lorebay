@@ -1,0 +1,152 @@
+.grid {
+  display: grid;
+  gap: var(--widget-page-gap, var(--space-md));
+  min-inline-size: 0;
+  align-items: start;
+  position: relative;
+}
+
+.page {
+  display: grid;
+  gap: var(--widget-page-gap, var(--space-md));
+  min-inline-size: 0;
+}
+
+.page[data-variant="configurable"][data-phone] {
+  --widget-page-gap: var(--space-sm);
+}
+
+.work {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  container: widget-page-work / inline-size;
+}
+
+.work[data-editing] {
+  grid-template-columns: minmax(0, 1fr) minmax(8rem, 11rem);
+  align-items: start;
+}
+
+.grid[data-layout="columns"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.grid[data-layout="rows"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.widget {
+  min-inline-size: 0;
+}
+
+.grid[data-stacked] > .widget {
+  grid-row: 1;
+  grid-column: 1;
+  margin-block-start: var(--widget-stack-offset);
+}
+
+.grid[data-stacked] > .widget:nth-child(even) {
+  grid-column: -2 / -1;
+}
+
+.grid[data-layout="rows"] > .widget[data-size="M"] {
+  grid-column: span 2;
+}
+
+.grid > .widget[data-size="L"] {
+  grid-column: 1 / -1;
+}
+
+.cell {
+  min-inline-size: 0;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  justify-content: space-between;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding-block: var(--space-2xs);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.toolbar h2 {
+  font: var(--type-headline-sm);
+}
+
+.chooser.chooser {
+  inline-size: min(48rem, calc(100% - 2 * var(--space-md)));
+  max-inline-size: none;
+  padding: var(--space-lg);
+}
+
+.conflict.conflict {
+  inline-size: min(36rem, calc(100% - 2 * var(--space-md)));
+}
+
+.grip {
+  touch-action: none;
+  cursor: grab;
+}
+
+.dropLine {
+  position: absolute;
+  z-index: 1;
+  block-size: 2px;
+  background: var(--color-primary);
+  pointer-events: none;
+}
+
+.widget[data-lifted] {
+  z-index: 1;
+}
+
+.phoneOrder {
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.phoneOrder h3 {
+  font: var(--type-headline-sm);
+}
+
+.phoneOrder ol {
+  margin: 0;
+  padding-inline-start: var(--space-lg);
+}
+
+@media (width < 1024px) {
+  .grid[data-layout],
+  .work[data-editing] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .grid[data-layout="rows"] > .widget[data-size] {
+    grid-column: 1 / -1;
+  }
+}
+
+@container widget-page-work (inline-size < 40rem) {
+  .grid[data-layout] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .grid[data-layout="rows"] > .widget[data-size] {
+    grid-column: 1 / -1;
+  }
+}

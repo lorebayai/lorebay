@@ -1,0 +1,99 @@
+.home > a {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+}
+
+.bar > ul,
+.drawer > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bar > ul,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.bar > ul {
+  gap: var(--space-md);
+}
+
+.actions {
+  gap: var(--space-xs);
+}
+
+.drawer {
+  display: grid;
+  gap: var(--space-lg);
+  padding: var(--space-md);
+}
+
+.drawerActions {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.link {
+  display: flex;
+  align-items: center;
+  min-width: var(--space-target-min);
+  color: var(--nav-item-text-color);
+  font: var(--nav-item-typography);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+:where([data-site-header-links="bar"]) .link {
+  min-height: var(--space-target-min);
+}
+
+:where([data-site-header-links="bar"]) .link[aria-current="page"] {
+  color: var(--nav-item-current-text-color);
+  text-decoration: underline var(--color-primary) var(--space-3xs);
+  text-underline-offset: var(--space-2xs);
+}
+
+:where([data-site-header-links="drawer"]) .link {
+  min-height: var(--nav-item-height);
+  border-radius: var(--nav-item-rounded);
+  padding: var(--space-2xs) var(--nav-item-padding);
+}
+
+:where([data-site-header-links="drawer"]) .link[aria-current="page"] {
+  background: var(--nav-item-current-background-color);
+  color: var(--nav-item-current-text-color);
+}
+
+.link[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+@media (hover: hover) {
+  :where([data-site-header-links="bar"]) .link:hover {
+    color: var(--nav-item-hover-text-color);
+    text-decoration-line: underline;
+  }
+
+  :where([data-site-header-links="drawer"]) .link:hover {
+    background: var(--nav-item-hover-background-color);
+    color: var(--nav-item-hover-text-color);
+  }
+}
+
+@media (pointer: coarse) {
+  .home > a,
+  :where([data-site-header-links]) .link {
+    min-height: var(--space-target-touch);
+  }
+}
+
+@media (width < 640px) {
+  .bar,
+  .actions {
+    display: none;
+  }
+}

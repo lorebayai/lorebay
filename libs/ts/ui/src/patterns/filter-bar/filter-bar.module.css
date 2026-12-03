@@ -1,0 +1,212 @@
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.search {
+  position: relative;
+  flex: 1 1 var(--filter-bar-search-basis-size);
+  min-width: min(100%, var(--filter-bar-search-min-size));
+  max-width: var(--filter-bar-search-size);
+}
+
+.search input {
+  padding-inline: 30px var(--space-control-sm);
+}
+
+.searchIcon {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: var(--space-xs);
+  color: var(--color-on-surface-subtle);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.shortcut {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: var(--space-2xs);
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.search:has(input:not(:placeholder-shown)) .shortcut {
+  visibility: hidden;
+}
+
+.field {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: var(--radius-md);
+}
+
+.field[data-active] {
+  background: var(--color-primary-subtle);
+  color: var(--color-on-surface);
+}
+
+.field[data-active] .trigger {
+  box-shadow: none;
+  padding-inline-end: var(--space-2xs);
+  --button-secondary-hover-background-color: transparent;
+
+  background: transparent;
+  color: inherit;
+}
+
+.trigger {
+  min-width: 0;
+}
+
+.caption {
+  display: block;
+  min-width: 0;
+  max-width: var(--filter-bar-chip-size);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  white-space: nowrap;
+}
+
+.remove[data-size] {
+  flex: none;
+  width: var(--filter-bar-remove-size);
+  height: var(--filter-bar-remove-size);
+  margin-inline-end: var(--space-3xs);
+  border-radius: var(--radius-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.clear {
+  padding: var(--space-2xs) 0;
+  border: 0;
+  background: none;
+  color: var(--link-text-color);
+  font: var(--type-body-sm);
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .clear:hover {
+    text-decoration: underline;
+  }
+}
+
+.menu[data-presentation="popover"] {
+  min-width: min(var(--filter-bar-menu-size), var(--available-width));
+  max-height: min(
+    var(--filter-bar-menu-height-size),
+    60dvh,
+    var(--available-height)
+  );
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: var(--menu-item-height);
+  padding: var(--space-2xs) var(--menu-item-padding);
+  border-radius: var(--menu-item-rounded);
+  color: var(--color-on-surface);
+  font: var(--menu-item-typography);
+  cursor: pointer;
+}
+
+.option[data-highlighted]:not([data-disabled]) {
+  background: var(--menu-item-hover-background-color);
+}
+
+.option[data-disabled],
+.choice[data-disabled] {
+  color: var(--color-on-surface-muted);
+  cursor: default;
+}
+
+.count {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.option [data-slot="menu-item-indicator"] {
+  margin-inline-start: 0;
+}
+
+.sheetTrigger {
+  align-self: start;
+  justify-self: start;
+}
+
+.sheet .section {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.section legend {
+  max-width: 100%;
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-start: var(--space-xs);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--space-control-sm);
+  padding-inline-start: 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--space-target-touch);
+  font: var(--type-label-button-touch);
+  cursor: pointer;
+}
+
+.choice .checkbox[data-disabled] {
+  border-color: light-dark(
+    var(--color-outline-strong),
+    var(--color-on-surface-subtle)
+  );
+}
+
+.choice .checkbox::before {
+  content: none;
+}
+
+@media (pointer: coarse) {
+  .option,
+  .clear {
+    min-height: var(--space-target-touch);
+  }
+
+  .remove[data-size] {
+    min-width: var(--space-target-touch);
+    min-height: var(--space-target-touch);
+  }
+}

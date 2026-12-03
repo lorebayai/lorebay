@@ -1,0 +1,272 @@
+"use client";
+
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { Bold, Heading, Link, List } from "lucide-react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Button } from "../../primitives/button";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "../../primitives/segmented-control";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { partClassName } from "../../styles/part-class-name";
+import { MarkdownView } from "../markdown-view";
+import { EntryPicker, type MarkdownEditorEntry } from "./entry-picker";
+import { formatBold, formatLines, insertEntryLink } from "./format-markdown";
+import styles from "./markdown-editor.module.css";
+
+export type MarkdownEditorProps = Omit<
+  PartProps<"div">,
+  "children" | "defaultValue" | "onChange"
+> & {
+  value: string;
+  onValueChange: (value: string) => void;
+  entries?: readonly MarkdownEditorEntry[];
+  defaultMode?: "write" | "preview";
+  placeholder?: string;
+  readOnly?: boolean;
+  variant?: "framed" | "inline";
+};
+
+export function MarkdownEditor({
+  value,
+  onValueChange,
+  entries = [],
+  defaultMode = "write",
+  placeholder,
+  readOnly = false,
+  variant = "framed",
+  render,
+  className,
+  ...props
+}: MarkdownEditorProps) {
+  const fieldId = useId();
+  const hintId = useId();
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  const toolsRef = useRef<HTMLDivElement>(null);
+  const pickerSelection = useRef<[number, number] | null>(null);
+  const [mode, setMode] = useState(defaultMode);
+  const [previewHeight, setPreviewHeight] = useState<number>();
+  const [hasMoreTools, setHasMoreTools] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const preview = mode === "preview";
+  const inactive = preview || readOnly;
+  const validEntries = useMemo(
+    () => entries.filter(({ slug }) => /^[\p{L}\p{N}_-]+$/u.test(slug)),
+    [entries],
+  );
+  const entryLinks = useMemo(
+    () =>
+      Object.fromEntries(
+        validEntries.map(({ slug, name, path, href }) => [
+          slug,
+          { href, title: `${path} › ${name}` },
+        ]),
+      ),
+    [validEntries],
+  );
+
+  useLayoutEffect(() => {
+    pickerSelection.current = null;
+  }, [value, inactive]);
+
+  useLayoutEffect(() => {
+    const tools = toolsRef.current;
+    if (!tools) return;
+    const update = () => {
+      const remaining =
+        tools.scrollWidth - tools.clientWidth - Math.abs(tools.scrollLeft);
+      setHasMoreTools(remaining > 2);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(tools);
+    for (const control of tools.querySelectorAll("button")) {
+      observer.observe(control);
+    }
+    tools.addEventListener("scroll", update, { passive: true });
+    return () => {
+      observer.disconnect();
+      tools.removeEventListener("scroll", update);
+    };
+  }, []);
+
+  const body = (
+    <>
+      <label className={styles.label} htmlFor={fieldId}>
+        Body
+      </label>
+      <div className={styles.editor}>
+        <div className={styles.bar}>
+          <SegmentedControl
+            aria-label="Mode"
+            className={styles.mode}
+            value={mode}
+            onValueChange={(next) => {
+              if (next === "preview") {
+                setPreviewHeight(textRef.current?.offsetHeight);
+              }
+              if (next === "write" || next === "preview") setMode(next);
+            }}
+          >
+            <SegmentedControlItem className={styles.modeItem} value="write">
+              Write
+            </SegmentedControlItem>
+            <SegmentedControlItem className={styles.modeItem} value="preview">
+              Preview
+            </SegmentedControlItem>
+          </SegmentedControl>
+          <div
+            ref={toolsRef}
+            className={styles.tools}
+            data-overflow={hasMoreTools || undefined}
+            role="group"
+            aria-label="Formatting"
+          >
+            <Button
+              className={styles.tool}
+              type="button"
+              size="sm"
+              variant="ghost"
+              leadingIcon={Heading}
+              disabled={inactive}
+              focusableWhenDisabled
+              onClick={() => {
+                formatLines(textRef.current, "## ", /^#{1,6}\s+/);
+              }}
+            >
+              Heading
+            </Button>
+            <Button
+              className={styles.tool}
+              type="button"
+              size="sm"
+              variant="ghost"
+              leadingIcon={Bold}
+              title="Bold (⌘B)"
+              disabled={inactive}
+              focusableWhenDisabled
+              onClick={() => {
+                formatBold(textRef.current);
+              }}
+            >
+              Bold
+            </Button>
+            <Button
+              className={styles.tool}
+              type="button"
+              size="sm"
+              variant="ghost"
+              leadingIcon={List}
+              disabled={inactive}
+              focusableWhenDisabled
+              onClick={() => {
+                formatLines(textRef.current, "- ", /^\s*([-*]|\d+[.)])\s+/);
+              }}
+            >
+              List
+            </Button>
+            <EntryPicker
+              entries={validEntries}
+              disabled={inactive}
+              trigger={
+                <Button
+                  className={styles.tool}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  leadingIcon={Link}
+                  disabled={inactive}
+                  focusableWhenDisabled
+                >
+                  Link to an entry
+                </Button>
+              }
+              onOpen={() => {
+                const field = textRef.current;
+                if (field) {
+                  pickerSelection.current = [
+                    field.selectionStart,
+                    field.selectionEnd,
+                  ];
+                }
+              }}
+              onChoose={(entry) => {
+                const selection = pickerSelection.current;
+                pickerSelection.current = null;
+                if (inactive) return;
+                if (!selection) {
+                  textRef.current?.focus({ preventScroll: true });
+                  return;
+                }
+                insertEntryLink(textRef.current, selection, entry);
+                setAnnouncement(`Linked ${entry.name}`);
+              }}
+            />
+          </div>
+        </div>
+        <div hidden={preview}>
+          <textarea
+            ref={textRef}
+            className={styles.text}
+            id={fieldId}
+            aria-describedby={hintId}
+            placeholder={placeholder}
+            readOnly={readOnly}
+            spellCheck
+            value={value}
+            onChange={(event) => {
+              onValueChange(event.currentTarget.value);
+            }}
+            onKeyDown={(event) => {
+              if (
+                !readOnly &&
+                !event.nativeEvent.isComposing &&
+                (event.metaKey || event.ctrlKey) &&
+                event.key.toLowerCase() === "b"
+              ) {
+                event.preventDefault();
+                formatBold(event.currentTarget);
+              }
+            }}
+          />
+        </div>
+        {preview && (
+          <div className={styles.preview} style={{ minHeight: previewHeight }}>
+            {value.trim() ? (
+              <MarkdownView
+                markdown={value}
+                variant="compact"
+                entries={entryLinks}
+              />
+            ) : (
+              <p className={styles.empty}>Nothing to preview yet.</p>
+            )}
+          </div>
+        )}
+      </div>
+      <p id={hintId} className={styles.hint}>
+        Markdown works here
+      </p>
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+    </>
+  );
+
+  return renderElement(
+    "div",
+    mergeProps(
+      {
+        className: partClassName(styles.root, className),
+        "data-variant": variant,
+        "data-preview": preview || undefined,
+        children: body,
+      },
+      props,
+    ),
+    render,
+  );
+}

@@ -1,0 +1,57 @@
+.stage {
+  inline-size: 100%;
+  max-inline-size: 553px;
+  margin-inline: auto;
+}
+
+.stage[data-size="phone"] {
+  max-inline-size: 358px;
+}
+
+.phone {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.clauses {
+  --clause-gap: 15px;
+
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-inline-start: calc(-1 * var(--clause-gap));
+  clip-path: inset(
+    calc(-1 * var(--space-xs)) calc(-1 * var(--space-xs))
+      calc(-1 * var(--space-xs)) var(--clause-gap)
+  );
+}
+
+.clauses:dir(rtl) {
+  clip-path: inset(
+    calc(-1 * var(--space-xs)) var(--clause-gap) calc(-1 * var(--space-xs))
+      calc(-1 * var(--space-xs))
+  );
+}
+
+.clauses > span {
+  min-inline-size: 0;
+  padding-inline-start: var(--clause-gap);
+}
+
+.clauses > span::before {
+  display: inline-block;
+  inline-size: var(--clause-gap);
+  margin-inline-start: calc(-1 * var(--clause-gap));
+  text-align: center;
+  content: "·" / "";
+}
+
+@media (width <= 640px) {
+  .stage {
+    max-inline-size: 312px;
+  }
+
+  .stage[data-size="phone"] {
+    max-inline-size: 308px;
+  }
+}

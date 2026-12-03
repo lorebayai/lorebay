@@ -1,0 +1,71 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { MarkdownEditor } from "./markdown-editor";
+import {
+  EntryEditorStory,
+  longTitle,
+  worstDraft,
+} from "./markdown-editor.story-fixture";
+
+const meta = {
+  title: "Patterns/MarkdownEditor",
+  component: MarkdownEditor,
+  parameters: { layout: "fullscreen" },
+} satisfies Meta;
+
+export default meta;
+type Story = StoryObj;
+
+export const Write = { render: () => <EntryEditorStory /> } satisfies Story;
+
+export const Preview = {
+  render: () => <EntryEditorStory mode="preview" />,
+} satisfies Story;
+
+export const Empty = {
+  render: () => <EntryEditorStory initial="" title="New entry in Refunds" />,
+} satisfies Story;
+
+export const EmptyPreview = {
+  render: () => (
+    <EntryEditorStory initial="" title="New entry in Refunds" mode="preview" />
+  ),
+} satisfies Story;
+
+export const AsALead = {
+  render: () => <EntryEditorStory lead />,
+} satisfies Story;
+
+export const Saving = {
+  render: () => <EntryEditorStory lead pending />,
+} satisfies Story;
+
+export const Submitting = {
+  render: () => <EntryEditorStory pending />,
+} satisfies Story;
+
+export const ReadOnly = {
+  render: () => <EntryEditorStory readOnly />,
+} satisfies Story;
+
+export const WorstCase = {
+  render: () => (
+    <EntryEditorStory title={`Edit ${longTitle}`} initial={worstDraft} worst />
+  ),
+} satisfies Story;
+
+export const Phone = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <EntryEditorStory phone />,
+} satisfies Story;
+
+export const WorstCaseOnPhone = {
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => (
+    <EntryEditorStory
+      title={`Edit ${longTitle}`}
+      initial={worstDraft}
+      worst
+      phone
+    />
+  ),
+} satisfies Story;

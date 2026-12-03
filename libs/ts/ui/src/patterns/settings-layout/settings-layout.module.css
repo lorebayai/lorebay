@@ -1,0 +1,673 @@
+.layout {
+  container: settings-layout / inline-size;
+  min-inline-size: 0;
+}
+
+.desktop {
+  display: grid;
+  grid-template-columns: var(--settings-layout-sidebar-width) minmax(0, 1fr);
+  min-block-size: var(--settings-layout-height);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.sidebar {
+  min-inline-size: 0;
+  padding: 14px 10px;
+}
+
+.panel {
+  min-inline-size: 0;
+  margin: var(--space-xs) var(--space-xs) var(--space-xs) 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--app-panel-rounded);
+  background: var(--app-panel-background-color);
+  box-shadow: var(--shadow-card);
+}
+
+.breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: var(--top-bar-height);
+  padding-inline: var(--space-icon-md);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  font-weight: 500;
+}
+
+.breadcrumb > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.breadcrumb > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.breadcrumbIcon,
+.noteIcon {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+.breadcrumbIcon.breadcrumbIcon,
+.noteIcon.noteIcon {
+  inline-size: var(--settings-layout-icon-size);
+  block-size: var(--settings-layout-icon-size);
+}
+
+.page {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  min-inline-size: 0;
+  max-inline-size: var(--settings-layout-page-width);
+  padding: var(--space-xs) var(--space-gutter) var(--space-xl);
+}
+
+.title {
+  margin-block-start: var(--space-2xs);
+  font: var(--type-headline-lg);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.description {
+  margin-block-start: -10px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  padding-inline: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.phone {
+  display: none;
+}
+
+@container settings-layout (max-width: 720px) {
+  .desktop {
+    display: none;
+  }
+
+  .phone {
+    display: block;
+  }
+}
+
+.phoneLayout {
+  container: settings-phone / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-inline-size: 0;
+  block-size: 100dvh;
+  background: var(--color-surface);
+}
+
+.phoneViewport {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  min-block-size: 0;
+  position: relative;
+  overflow: clip;
+}
+
+.phoneIndex {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  min-block-size: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.phoneHeader {
+  padding-block-start: calc(14px + env(safe-area-inset-top));
+  padding-block-end: 10px;
+  padding-right: max(var(--space-gutter-phone), env(safe-area-inset-right));
+  padding-left: max(var(--space-gutter-phone), env(safe-area-inset-left));
+}
+
+.phoneBody {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  grid-template-columns: minmax(0, 1fr);
+  grid-row: 2;
+  grid-auto-rows: max-content;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding-block: var(--space-sm) var(--space-md);
+  padding-right: max(var(--space-gutter-phone), env(safe-area-inset-right));
+  padding-left: max(var(--space-gutter-phone), env(safe-area-inset-left));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.phoneBody:focus-visible {
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.phoneFooter {
+  min-inline-size: 0;
+  padding-block-end: env(safe-area-inset-bottom);
+  padding-right: env(safe-area-inset-right);
+  padding-left: env(safe-area-inset-left);
+  background: var(--color-surface-raised);
+}
+
+.phoneTitle {
+  padding-block-start: var(--space-2xs);
+  padding-inline: var(--space-3xs);
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.phoneBody .note {
+  align-items: flex-start;
+  gap: 10px;
+  padding-block: var(--space-3xs);
+}
+
+.phoneBody .noteIcon.noteIcon {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  margin-block-start: var(--space-border);
+}
+
+.detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  min-block-size: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  position: absolute;
+  inset: 0;
+  transform: translateX(var(--settings-detail-offset, 100%));
+  background: var(--color-surface);
+}
+
+.detail:dir(rtl) {
+  --settings-detail-offset: -100%;
+}
+
+.detail[data-open] {
+  transform: none;
+}
+
+.detailHeader {
+  padding-block-start: calc(14px + env(safe-area-inset-top));
+  padding-block-end: 10px;
+  padding-right: max(var(--space-gutter-phone), env(safe-area-inset-right));
+  padding-left: max(var(--space-gutter-phone), env(safe-area-inset-left));
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: var(--space-xs);
+}
+
+.detailTitle {
+  grid-column: 2;
+  max-inline-size: 55vw;
+  font: var(--type-headline-sm);
+  text-align: center;
+  overflow-wrap: break-word;
+}
+
+.back {
+  min-block-size: var(--space-target-min);
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity var(--duration-settings-row-press);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding: 0;
+  color: var(--color-primary);
+  font: var(--type-label-button-touch);
+  overflow-wrap: break-word;
+}
+
+.backIcon.backIcon {
+  inline-size: var(--settings-phone-layout-icon-size);
+  block-size: var(--settings-phone-layout-icon-size);
+  flex: none;
+}
+
+.back > span {
+  min-inline-size: 0;
+}
+
+@container settings-phone (inline-size < 14rem) {
+  .detailHeader {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-2xs);
+  }
+
+  .detailTitle {
+    grid-column: 1;
+    max-inline-size: 100%;
+    text-align: start;
+  }
+}
+
+.phoneRow {
+  min-block-size: var(--space-target-min);
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: opacity var(--duration-settings-row-press);
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--settings-phone-row-height);
+  padding: 9px 0;
+  color: var(--color-on-surface);
+  text-decoration: none;
+}
+
+.phoneRow + .phoneRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.back:active,
+.phoneRow:active:not(:disabled) {
+  opacity: 0.6;
+}
+
+.phoneRow:disabled {
+  color: var(--color-on-surface-muted);
+  cursor: default;
+}
+
+.rowLeading {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--space-target-min);
+  color: var(--color-on-surface-muted);
+}
+
+.rowLeading > svg {
+  inline-size: var(--settings-phone-layout-icon-size);
+  block-size: var(--settings-phone-layout-icon-size);
+}
+
+.rowLabel {
+  display: grid;
+  flex: 1;
+  gap: var(--space-border);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rowLabel > strong {
+  font: var(--type-label-button-touch);
+  line-height: 1.25rem;
+}
+
+.rowLabel > small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rowValue {
+  flex: 0 1 auto;
+  max-inline-size: 40%;
+  color: var(--color-on-surface-muted);
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+.rowChevron {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+@container settings-phone (width <= 16rem) {
+  .phoneTitle {
+    overflow-x: auto;
+    overflow-wrap: normal;
+    scrollbar-width: thin;
+  }
+
+  .phoneRow {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    row-gap: var(--space-3xs);
+  }
+
+  .rowLeading {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .rowLabel {
+    overflow-x: auto;
+    overflow-wrap: normal;
+    scrollbar-width: thin;
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .rowValue {
+    overflow-x: auto;
+    overflow-wrap: normal;
+    scrollbar-width: thin;
+    grid-column: 2;
+    grid-row: 2;
+    max-inline-size: 100%;
+    text-align: start;
+  }
+
+  .rowChevron {
+    grid-column: 3;
+    grid-row: 1;
+  }
+}
+
+.backIcon:dir(rtl),
+.breadcrumbIcon:dir(rtl),
+.rowChevron:dir(rtl) {
+  scale: -1 1;
+}
+
+@media (pointer: coarse) {
+  .back::before {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .detail[data-animate] {
+    transition: transform var(--duration-settings-page-exit) var(--easing-out);
+  }
+
+  :root:not([data-motion="reduce"]) .detail[data-animate][data-open] {
+    transition-duration: var(--duration-slow);
+  }
+
+  @starting-style {
+    :root:not([data-motion="reduce"]) .detail[data-animate][data-open] {
+      transform: translateX(var(--settings-detail-offset, 100%));
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .back,
+  .phoneRow {
+    transition-duration: var(--duration-fast);
+  }
+}
+
+:root[data-motion="reduce"] :is(.back, .phoneRow) {
+  transition-duration: var(--duration-fast);
+}
+.shell {
+  container: settings-page / inline-size;
+  inline-size: 100%;
+  max-inline-size: 1280px;
+  margin-inline: auto;
+  padding-block: var(--space-lg) var(--space-2xl);
+  overflow-wrap: anywhere;
+}
+
+.shell[data-compact] {
+  padding-block-start: var(--space-xs);
+}
+
+.shell[data-hide-heading] {
+  min-block-size: 100%;
+}
+
+.shellBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.shellHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.shellTitle {
+  flex: 1 1 auto;
+  margin: 0;
+  font: var(--type-headline-lg);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
+}
+
+.shell[data-compact] .shellHeading {
+  column-gap: var(--space-xs);
+}
+
+.shell[data-compact] .shellTitle {
+  flex-basis: 10ch;
+  font: var(--type-headline-md);
+  letter-spacing: var(--type-headline-md-tracking);
+}
+
+.shellBack {
+  flex: none;
+  margin-inline-end: calc(
+    (var(--space-icon-sm) - var(--space-target-touch)) / 2
+  );
+}
+
+@container settings-page (width < 16rem) {
+  .shell .shellTitle {
+    min-inline-size: 0;
+    overflow-x: auto;
+    overflow-wrap: normal;
+  }
+
+  .shell[data-compact] .shellTitle {
+    font: var(--type-headline-sm);
+    letter-spacing: var(--type-headline-sm-tracking);
+  }
+}
+
+.shell[data-composition="organization"] {
+  max-inline-size: var(--organization-settings-width);
+}
+
+.shell[data-composition="organization"][data-compact] {
+  padding-block-start: var(--space-sm);
+}
+
+.shell[data-composition="organization"][data-compact] .shellBody {
+  gap: var(--space-md);
+}
+
+.shell[data-composition="organization"][data-compact] .shellBack {
+  margin-inline-end: 0;
+}
+
+.shell:has([data-slot="settings-handoff"]) .shellBody {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.shell:has([data-slot="settings-handoff"]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding-block-end: var(--space-lg);
+}
+
+.indexCard {
+  padding: var(--space-xs) var(--space-sm);
+}
+
+.indexCaption {
+  padding-inline: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.indexCount {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.handoff {
+  container: settings-handoff / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  inline-size: min(100%, var(--organization-settings-handoff-width));
+  min-block-size: 16rem;
+  margin-inline: auto;
+  text-align: center;
+}
+
+.handoffMessage {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-md);
+  padding-block: var(--space-xl);
+  font: var(--type-body-lg);
+}
+
+.handoffMessage p {
+  min-inline-size: 0;
+  max-inline-size: min(100%, 28ch);
+  margin: 0;
+  overflow-x: auto;
+  text-wrap: balance;
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+.handoffLabel {
+  overflow-wrap: normal;
+  word-break: keep-all;
+  display: block;
+}
+
+@container settings-handoff (width <= 6rem) {
+  .handoffButton {
+    overflow-x: auto;
+  }
+
+  .handoffLabel,
+  .handoffMessage p[data-overflowing] {
+    text-align: start;
+  }
+}
+
+.handoffMark.handoffMark {
+  inline-size: var(--space-control-lg);
+  block-size: var(--space-control-lg);
+  color: var(--color-primary);
+}
+
+.handoffActions {
+  --button-touch-height: var(--space-2xl);
+
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.organizationLogo {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+
+.indexRows {
+  display: grid;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.indexRow.indexRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+  padding-inline: var(--space-xs);
+  border-radius: var(--radius-md);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  text-decoration: none;
+}
+
+.indexRow.indexRow:hover {
+  background: var(--color-surface-hover);
+}
+
+@media (height <= 500px) and (orientation: landscape) {
+  .shell:has([data-slot="settings-handoff"]) {
+    padding-block-end: var(--space-xs);
+  }
+
+  .shell:has([data-slot="settings-handoff"]) .shellBody {
+    gap: var(--space-xs);
+  }
+
+  .handoff {
+    min-block-size: 0;
+  }
+
+  .handoffMessage {
+    gap: var(--space-2xs);
+    padding-block: var(--space-3xs);
+    font: var(--type-body-md);
+  }
+
+  .handoffMark.handoffMark {
+    inline-size: var(--space-lg);
+    block-size: var(--space-lg);
+  }
+}

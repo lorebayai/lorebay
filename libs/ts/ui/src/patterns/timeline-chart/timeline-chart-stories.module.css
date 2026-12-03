@@ -1,0 +1,34 @@
+.stage {
+  inline-size: 100%;
+  margin-inline: auto;
+}
+
+.stage[data-size="wide"] {
+  max-inline-size: 1162px;
+}
+
+.stage[data-size="medium"] {
+  max-inline-size: 770px;
+}
+
+.stage[data-size="small"] {
+  max-inline-size: 378px;
+}
+
+.stage[data-size="agenda"] {
+  max-inline-size: 350px;
+}
+
+.stage[data-size="phone"] {
+  max-inline-size: 358px;
+}
+
+@media (width < 640px) {
+  .stage:is([data-size]) {
+    max-inline-size: 310px;
+  }
+
+  .stage[data-size="phone"] {
+    max-inline-size: 306px;
+  }
+}

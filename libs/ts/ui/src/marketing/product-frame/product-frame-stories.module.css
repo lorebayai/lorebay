@@ -1,0 +1,9 @@
+.storyFrame {
+  max-width: var(--space-dialog-max);
+  margin-inline: auto;
+  padding: var(--space-gutter-phone);
+}
+
+.narrowColumn {
+  width: var(--space-sidebar);
+}

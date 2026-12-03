@@ -1,0 +1,134 @@
+:is(.stage, .phone) {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 100dvh;
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+}
+
+.phone {
+  width: min(100%, 390px);
+  margin-inline: auto;
+  background: var(--color-surface-raised);
+}
+
+.phone h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+}
+
+.address {
+  min-inline-size: 0;
+  padding: var(--space-xs) 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  overflow-wrap: normal;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.rows {
+  margin: var(--space-2xs) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 132px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  font: var(--type-body-sm);
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.summary {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font: var(--type-label-md);
+}
+
+:is(.mono, .taskKey) {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.taskKey {
+  margin-inline-end: var(--space-2xs);
+}
+
+.byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.note {
+  color: var(--color-on-surface-muted);
+}
+
+.hidden {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface-muted);
+  padding-block: var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.clear {
+  min-height: var(--space-target-min);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--link-text-color);
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .clear:hover {
+    text-decoration: underline;
+  }
+}
+
+@media (width < 640px) {
+  .row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-2xs) var(--space-xs);
+  }
+
+  .stage {
+    padding-inline: var(--space-lg);
+  }
+
+  .status {
+    grid-area: 1 / 1;
+  }
+
+  .row > :last-child {
+    grid-area: 1 / 2;
+  }
+
+  .summary {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (pointer: coarse) {
+  .clear {
+    min-height: var(--space-target-touch);
+  }
+}

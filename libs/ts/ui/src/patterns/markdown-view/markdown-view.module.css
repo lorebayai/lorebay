@@ -1,0 +1,335 @@
+.view {
+  --prose-line: var(--markdown-view-line-height);
+
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--markdown-view-typography);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.view[data-variant="reading"] {
+  inline-size: 100%;
+  max-inline-size: var(--markdown-view-width);
+  margin-inline: auto;
+}
+
+.view:is([data-variant="compact"], [data-variant="card"]) {
+  --prose-line: var(--markdown-view-compact-line-height);
+
+  font: var(--type-body-md);
+}
+
+.view[data-variant="card"] {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.body {
+  display: flow-root;
+  min-inline-size: 0;
+}
+
+.body > * + * {
+  margin-block-start: calc(var(--prose-line) * 0.5);
+}
+
+.body > .heading {
+  margin-block-start: calc(var(--prose-line) * 1.25);
+  font-family: var(--font-instrument-sans);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+
+.body > :first-child {
+  margin-block-start: 0;
+}
+
+.body > .heading + * {
+  margin-block-start: calc(var(--prose-line) * 0.3);
+}
+
+.heading[data-depth="0"] {
+  font-size: var(--markdown-view-heading-1-size);
+  line-height: 1.3;
+}
+
+.heading[data-depth="1"] {
+  font-size: var(--markdown-view-heading-2-size);
+  line-height: 1.35;
+}
+
+.heading[data-depth="2"] {
+  font-size: 1em;
+}
+
+.body :is(p, li) {
+  text-wrap: pretty;
+}
+
+.body strong {
+  font-weight: 600;
+}
+
+.body :is(ul, ol) {
+  display: grid;
+  gap: calc(var(--prose-line) * 0.18);
+  margin-block-end: 0;
+  padding-inline-start: 22px;
+  list-style: none;
+}
+
+.body ul > li {
+  position: relative;
+}
+
+.body ul > li::before {
+  position: absolute;
+  inset-block-start: calc(
+    (var(--prose-line) - var(--markdown-view-bullet-size)) / 2
+  );
+  inset-inline-start: -15px;
+  inline-size: var(--markdown-view-bullet-size);
+  block-size: var(--markdown-view-bullet-size);
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface-subtle);
+  content: "";
+}
+
+.body ol {
+  counter-reset: item var(--markdown-list-offset, 0);
+}
+
+.body ol > li {
+  position: relative;
+  counter-increment: item;
+}
+
+.body ol > li::before {
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--space-lg));
+  inline-size: var(--markdown-view-list-number-width);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  line-height: var(--prose-line);
+  text-align: end;
+  content: counter(item) ".";
+}
+
+.body blockquote {
+  padding-inline-start: 14px;
+  border-inline-start: var(--space-3xs) solid var(--color-outline);
+  color: var(--color-on-surface-muted);
+}
+
+.body code {
+  padding: 1px var(--space-2xs);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.body pre {
+  margin-block-end: 0;
+  padding: 10px var(--space-sm);
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+  font: var(--type-mono-md);
+  line-height: var(--prose-line);
+}
+
+.body pre code {
+  padding: 0;
+  background: none;
+  font: var(--type-mono-md);
+  font-weight: 500;
+  white-space: pre;
+}
+
+.tableScroll {
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+}
+
+.tableScroll table {
+  min-inline-size: 100%;
+  border-collapse: collapse;
+  font: var(--type-body-md);
+  line-height: 1.4;
+}
+
+.view:is([data-variant="compact"], [data-variant="card"]) .tableScroll table {
+  font: var(--type-body-sm);
+  line-height: 1.4;
+}
+
+.tableScroll :is(th, td) {
+  padding: var(--space-xs) var(--space-sm);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  text-align: start;
+  white-space: nowrap;
+}
+
+.tableScroll th {
+  background: var(--color-surface);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.tableScroll tbody tr:last-child td {
+  border-block-end: 0;
+}
+
+.external {
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(
+    in oklab,
+    var(--color-primary) 45%,
+    transparent
+  );
+  text-decoration-thickness: var(--space-border);
+  text-underline-offset: 3px;
+}
+
+.entry {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: 1.5em;
+  max-inline-size: calc(100% - var(--space-3xs));
+  margin-inline: var(--space-border);
+  padding-inline: 6px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  line-height: 1;
+  text-decoration: none;
+  touch-action: manipulation;
+  vertical-align: 0.06em;
+}
+
+.entry > span {
+  min-inline-size: 0;
+}
+
+.view:is([data-variant="compact"], [data-variant="card"]) .entry {
+  font: var(--type-body-sm);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.entry .entryIcon {
+  flex: none;
+  inline-size: var(--markdown-view-entry-icon-size);
+  block-size: var(--markdown-view-entry-icon-size);
+  color: var(--color-on-surface-muted);
+}
+
+.entry:active {
+  transform: scale(var(--scale-button-press));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .entry:hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .entry::before {
+    position: absolute;
+    inset: 50% 0 auto;
+    block-size: var(--space-target-touch);
+    transform: translateY(-50%);
+    content: "";
+  }
+}
+
+.broken {
+  /* The gap sits on the link, so a label that wraps starts flush with the line. */
+  margin-inline-end: 6px;
+  color: var(--color-on-surface-muted);
+  text-decoration-color: var(--color-on-surface-subtle);
+}
+
+/* A zero-width space lets the label move below when the line can't hold both. */
+.broken::after {
+  content: "\200B";
+}
+
+.brokenLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  white-space: nowrap;
+}
+
+.fold {
+  min-inline-size: 0;
+  overflow: clip;
+  overflow-clip-margin: var(--space-2xs);
+}
+
+.fold[data-faded] {
+  mask-image: linear-gradient(
+    to bottom,
+    var(--color-on-surface) calc(100% - var(--markdown-view-fade-height)),
+    transparent
+  );
+}
+
+.view .disclosure {
+  align-self: flex-start;
+  margin: -8px 0 -4px -10px;
+  color: var(--color-on-surface);
+}
+
+.disclosureLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.disclosure[aria-expanded="true"] .disclosureIcon {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-motion="reduce"]) .fold[data-animate] {
+    transition: block-size var(--duration-slow) var(--easing-out);
+  }
+
+  :root:not([data-motion="reduce"]) .disclosureIcon {
+    transition: transform var(--duration-menu-copy) var(--easing-out);
+  }
+
+  :root:not([data-motion="reduce"]) .entry {
+    transition:
+      background-color var(--duration-button-hover) var(--easing-button-hover),
+      transform var(--duration-button-press) var(--easing-out);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .entry:active {
+    transform: none;
+  }
+}
+
+:root[data-motion="reduce"] .entry:active {
+  transform: none;
+}

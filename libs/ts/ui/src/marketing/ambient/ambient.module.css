@@ -1,0 +1,16 @@
+.ambient {
+  position: relative;
+}
+
+/* Loop parts set their own animation, so the pause must win at any specificity. */
+.ambient:not([data-running]) *,
+.ambient:not([data-running]) *::before,
+.ambient:not([data-running]) *::after {
+  animation-play-state: paused !important;
+}
+
+.ambient .control {
+  position: absolute;
+  inset-block-end: var(--space-xs);
+  inset-inline-end: var(--space-xs);
+}

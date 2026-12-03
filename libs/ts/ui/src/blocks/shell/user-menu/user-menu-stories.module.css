@@ -1,0 +1,51 @@
+.railStage {
+  display: flex;
+  gap: var(--space-sm);
+  min-height: 28rem;
+  padding: var(--space-sm);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-tray);
+}
+
+.rail {
+  display: flex;
+  flex: none;
+  align-items: end;
+  justify-content: center;
+  width: 76px;
+  padding: var(--space-sm) var(--space-2xs);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+
+.page {
+  flex: 1;
+  min-width: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  padding: 14px var(--space-lg);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  overflow-wrap: anywhere;
+}
+
+.phone {
+  min-height: 35rem;
+  max-width: 390px;
+  margin-inline: auto;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.phoneHeader {
+  padding: 14px var(--space-md) 10px;
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.phoneBody {
+  /* Storybook's padding grows with text, so the frame's own side padding gives way. */
+  padding: var(--space-sm) clamp(0px, 100% - 12rem, var(--space-md))
+    var(--space-md);
+}

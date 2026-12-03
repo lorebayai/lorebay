@@ -1,0 +1,115 @@
+.buttons {
+  container-type: inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.buttons > *,
+.button {
+  width: 100%;
+}
+
+.button {
+  --button-padding: var(--provider-button-padding);
+  --button-typography: var(--provider-button-typography);
+  --provider-button-min-height: var(
+    --full-page-control-height,
+    var(--button-lg-height)
+  );
+  --button-secondary-background-color: var(--provider-button-background-color);
+  --button-secondary-text-color: var(--provider-button-text-color);
+  --button-disabled-background-color: var(--provider-button-background-color);
+  --button-disabled-text-color: var(--provider-button-text-color);
+  --button-secondary-hover-background-color: color-mix(
+    in srgb,
+    var(--provider-button-text-color) 8%,
+    var(--provider-button-background-color)
+  );
+}
+
+@media (pointer: coarse) {
+  .button {
+    --provider-button-min-height: var(
+      --full-page-control-height,
+      var(--space-target-touch)
+    );
+  }
+}
+
+.button[data-variant="secondary"],
+.button[data-variant="secondary"][data-size="lg"][data-disabled]:not(
+    [data-loading],
+    [data-pending]
+  ) {
+  padding-block: calc(
+    (var(--provider-button-min-height) - var(--space-icon-md)) / 2
+  );
+  box-shadow: inset 0 0 0 var(--space-border)
+    var(--color-provider-button-outline);
+}
+
+.button[data-disabled]:not([data-loading], [data-pending]) .label {
+  opacity: 0.38;
+}
+
+.button[data-variant="secondary"][data-size="lg"]:active:not(
+    [data-disabled]
+  ):not([data-pending]) {
+  background: color-mix(
+    in srgb,
+    var(--provider-button-text-color) 12%,
+    var(--provider-button-background-color)
+  );
+}
+
+.label {
+  display: flex;
+  position: relative;
+  inset-inline-start: var(--provider-label-offset, 0px);
+  align-items: center;
+  justify-content: center;
+  /* Google's custom sign-in spec sets a 10px gap between the mark and its label. */
+  gap: 10px;
+}
+
+.label > span {
+  min-width: 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+@container (width < 16rem) {
+  .label {
+    inset-inline-start: 0;
+  }
+}
+
+.mark {
+  flex-shrink: 0;
+  width: var(--space-icon-md);
+  height: var(--space-icon-md);
+  object-fit: contain;
+}
+
+.dark {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  :global(:root:not([data-theme="light"])) .light {
+    display: none;
+  }
+
+  :global(:root:not([data-theme="light"])) .dark {
+    display: block;
+  }
+}
+
+:global(:root[data-theme="dark"]) .light {
+  display: none;
+}
+
+:global(:root[data-theme="dark"]) .dark {
+  display: block;
+}

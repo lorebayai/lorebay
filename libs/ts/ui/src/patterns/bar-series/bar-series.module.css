@@ -1,0 +1,249 @@
+.series {
+  container: bar-series / inline-size;
+  --bar-color: var(--figure-mark-color, var(--color-primary));
+  --bar-earlier: var(--figure-mark-soft, var(--color-bar-soft));
+  --bar-word-incomplete-strength: 68%;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  padding-block-start: max(
+    var(--figure-column-plot-padding),
+    var(--bar-label-room, 0px)
+  );
+}
+
+:global([data-theme="dark"]) .series {
+  --bar-word-incomplete-strength: 56%;
+}
+
+/* Stale figures use neutral ink, which needs a stronger blend on the sheet. */
+:global(figure[data-state="stale"]) .series {
+  --bar-word-incomplete-strength: 89%;
+}
+
+:global([data-theme="dark"] figure[data-state="stale"]) .series {
+  --bar-word-incomplete-strength: 75%;
+}
+
+.series[data-average] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+}
+
+.columns {
+  position: relative;
+  grid-column: 1;
+  display: flex;
+  block-size: var(--bar-plot-height, var(--bar-series-height));
+  min-inline-size: 0;
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.column {
+  position: relative;
+  flex: 1;
+  min-inline-size: 0;
+  touch-action: manipulation;
+}
+
+.bar {
+  position: absolute;
+  inset-block-end: 0;
+  inset-inline-start: 50%;
+  inline-size: min(var(--figure-bar-width), 64%);
+  block-size: max(var(--bar-height), var(--space-3xs));
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--bar-color);
+  transform: translateX(-50%);
+}
+
+.bar:dir(rtl),
+.value:dir(rtl) {
+  transform: translateX(50%);
+}
+
+.column[data-soft] .bar {
+  background: var(--bar-earlier);
+}
+
+.column[data-incomplete] .bar {
+  border: var(--bar-series-stroke-size) dashed var(--bar-color);
+  border-block-end: 0;
+  background: color-mix(
+    in oklab,
+    var(--bar-color) 14%,
+    var(--color-surface-raised)
+  );
+}
+
+.value {
+  position: absolute;
+  z-index: 2;
+  inset-block-end: calc(
+    max(var(--bar-value-lift, var(--bar-height)), var(--space-3xs)) +
+      var(--space-2xs)
+  );
+  inset-inline-start: 50%;
+  inline-size: max-content;
+  max-inline-size: var(--bar-plot-width);
+  padding: var(--space-border) var(--space-3xs);
+  border-radius: var(--bar-series-value-rounded);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+  line-height: 1;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.column[data-zero] .value {
+  color: var(--color-on-surface-muted);
+}
+
+.value[data-start] {
+  inset-inline-start: 0;
+  transform: none;
+}
+
+.value[data-end] {
+  inset-inline: auto 0;
+  transform: none;
+}
+
+.averageLine {
+  position: absolute;
+  z-index: 1;
+  inset-block-end: var(--bar-average);
+  inset-inline: 0 -6px;
+  border-block-start: var(--space-border) solid var(--color-outline-strong);
+  pointer-events: none;
+}
+
+.gutter {
+  position: relative;
+  grid-column: 2;
+  block-size: var(--bar-plot-height, var(--bar-series-height));
+  min-inline-size: 0;
+  white-space: nowrap;
+  padding-inline-start: var(--space-xs);
+  font: var(--type-mono-xs);
+  line-height: 1;
+  color: var(--color-on-surface-muted);
+}
+
+.gutter > span {
+  position: relative;
+  inset-block-start: calc(100% - var(--bar-average));
+  display: block;
+  transform: translateY(-50%);
+}
+
+.axis {
+  grid-column: 1;
+  display: flex;
+  min-inline-size: 0;
+  margin-block-start: 6px;
+  font: var(--type-mono-xs);
+  color: var(--color-on-surface-muted);
+}
+
+.axis > span {
+  flex: 1;
+  min-inline-size: 0;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.axis > [data-omitted] {
+  visibility: hidden;
+}
+
+.axis > [data-start] {
+  text-align: start;
+}
+
+.axis > [data-end] {
+  text-align: right;
+  direction: rtl;
+}
+
+.axis > [data-end]:dir(rtl) {
+  text-align: left;
+  direction: ltr;
+}
+
+.axis > span > span {
+  display: inline-block;
+  unicode-bidi: isolate;
+}
+
+@container bar-series (inline-size < 15rem) {
+  .averageLine {
+    inset-inline-end: 0;
+  }
+
+  .gutter {
+    grid-column: 1;
+    grid-row: 4;
+    block-size: auto;
+    padding-inline-start: 0;
+    text-align: end;
+  }
+
+  .gutter > span {
+    inset-block-start: auto;
+    transform: none;
+  }
+}
+
+.series[data-size="word"] {
+  display: inline-grid;
+  inline-size: var(--space-3xl);
+  padding: 0;
+  vertical-align: middle;
+}
+
+.series[data-size="word"] .columns {
+  gap: var(--bar-series-stroke-size);
+  block-size: var(--space-target-min);
+  border: 0;
+}
+
+.series[data-size="word"] .bar {
+  inset-block-end: var(--space-2xs);
+  inline-size: 100%;
+  block-size: max(
+    calc(var(--bar-height) * 2 / 3),
+    var(--bar-series-stroke-size)
+  );
+  border-radius: var(--bar-series-stroke-size) var(--bar-series-stroke-size) 0 0;
+}
+
+.series[data-size="word"] .column[data-incomplete] .bar {
+  border: 0;
+  background: color-mix(
+    in oklab,
+    var(--bar-color) var(--bar-word-incomplete-strength),
+    var(--color-surface-raised)
+  );
+}
+
+.series .column[data-zero]:not([data-unallocated]) .bar {
+  block-size: 0;
+  border: 0;
+}
+
+.series[data-draft] .bar {
+  block-size: var(--bar-height);
+  border: var(--bar-series-stroke-size) dashed var(--color-outline-strong);
+  border-block-end: 0;
+  background: none;
+}
+
+.series[data-draft][data-size="word"] .columns {
+  block-size: var(--space-md);
+}
+
+.series[data-draft][data-size="word"] .bar {
+  inset-block-end: 0;
+}

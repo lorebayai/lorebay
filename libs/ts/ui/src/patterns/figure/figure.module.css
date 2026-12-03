@@ -1,0 +1,482 @@
+.figure {
+  --figure-mark-color: var(--color-primary);
+  --figure-mark-subtle: var(--color-primary-subtle);
+  --figure-mark-soft: var(--color-bar-soft);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.takeaway {
+  font: var(--figure-typography);
+  text-wrap: pretty;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+.continuation,
+.figure[data-state="stale"] .takeaway {
+  color: var(--color-on-surface-muted);
+}
+
+.figure[data-variant="footnote"] .takeaway {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.plot {
+  min-inline-size: 0;
+}
+
+.twin {
+  font: var(--figure-table-typography);
+  color: var(--color-on-surface-muted);
+}
+
+.summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--figure-table-height);
+  padding-inline: 6px;
+  margin-inline-start: -6px;
+  border-radius: var(--radius-md);
+  font: var(--type-label-sm);
+  cursor: pointer;
+  list-style: none;
+  touch-action: manipulation;
+  user-select: none;
+  transition:
+    background-color var(--duration-figure-hover) var(--easing-figure-hover),
+    color var(--duration-figure-hover) var(--easing-figure-hover);
+}
+
+.summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .summary:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-on-surface);
+  }
+}
+
+.summary:active {
+  background: var(--color-surface-hover);
+}
+
+@media (pointer: coarse) {
+  .summary {
+    position: relative;
+  }
+
+  .summary::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline: 0;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    margin-inline: auto;
+    content: "";
+    transform: translateY(-50%);
+  }
+}
+
+.twin[open] .showTable,
+.twin:not([open]) .hideTable {
+  display: none;
+}
+
+.smallIcon[data-size] {
+  inline-size: var(--figure-icon-size);
+  block-size: var(--figure-icon-size);
+  color: var(--color-on-surface-subtle);
+}
+
+.tableScroll {
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+}
+
+.table {
+  inline-size: 100%;
+  margin-block-start: var(--space-2xs);
+  border-collapse: collapse;
+  overflow-wrap: normal;
+  color: var(--color-on-surface);
+}
+
+.table th {
+  border-block-end: var(--space-border) solid var(--color-outline);
+  font: var(--type-label-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.table td {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.table tr:last-child td {
+  border-block-end: 0;
+}
+
+.table [data-numeric] {
+  padding-inline-end: 0;
+  text-align: end;
+  white-space: nowrap;
+  font: var(--type-mono-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.table :is(th, td) {
+  padding-block: 6px;
+  padding-inline: 0 10px;
+  text-align: start;
+  line-height: 1.5625;
+}
+
+.figure[data-state="stale"] {
+  --figure-mark-color: var(--color-on-surface-subtle);
+  --figure-mark-subtle: color-mix(
+    in oklab,
+    var(--figure-mark-color) 22%,
+    var(--color-surface-raised)
+  );
+  --figure-mark-soft: color-mix(
+    in oklab,
+    var(--figure-mark-color) 38%,
+    var(--color-surface-raised)
+  );
+
+  align-content: start;
+  min-block-size: var(--figure-state-height);
+}
+
+.age {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-body-xs);
+  line-height: 1.5;
+  color: var(--color-on-surface-muted);
+}
+
+.age svg {
+  flex: none;
+}
+
+.figure[data-reserved] {
+  grid-template-areas: "state";
+}
+
+.figure[data-reserved] > :is(.content, .failed) {
+  grid-area: state;
+}
+
+.content[inert] {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.loading {
+  min-block-size: var(--figure-state-height);
+  min-inline-size: 0;
+}
+
+.bones {
+  display: grid;
+  gap: 10px;
+}
+
+.bones span {
+  display: block;
+  block-size: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+}
+
+.bones .skeletonLead {
+  inline-size: 60%;
+}
+
+.bones .skeletonTail {
+  inline-size: 35%;
+}
+
+.bones[data-variant="stat"] .skeletonLead {
+  block-size: var(--space-control-sm);
+  inline-size: 40%;
+}
+
+.bones[data-variant="stat"] .skeletonTail {
+  inline-size: 80%;
+}
+
+.skeletonSecondary {
+  inline-size: 30%;
+}
+
+.skeletonBars {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-xs);
+  block-size: var(--figure-skeleton-height);
+  padding-block: var(--space-2xs);
+}
+
+.skeletonBars span {
+  flex: 1;
+  max-inline-size: var(--figure-bar-width);
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.skeletonBars .bar45 {
+  block-size: 45%;
+}
+
+.skeletonBars .bar70 {
+  block-size: 70%;
+}
+
+.skeletonBars .bar35 {
+  block-size: 35%;
+}
+
+.skeletonBars .bar60 {
+  block-size: 60%;
+}
+
+.skeletonBars .bar80 {
+  block-size: 80%;
+}
+
+.skeletonBars .bar50 {
+  block-size: 50%;
+}
+
+.skeletonBars .bar65 {
+  block-size: 65%;
+}
+
+.bones[data-variant="rows"] .skeletonLead {
+  inline-size: 55%;
+}
+
+.skeletonRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: var(--space-2xs);
+}
+
+.skeletonRow > span {
+  flex: none;
+  inline-size: var(--space-control-sm);
+  block-size: var(--space-control-sm);
+  border-radius: var(--radius-md);
+}
+
+.skeletonRow > div {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+}
+
+.skeletonRow > div span:first-child {
+  inline-size: 70%;
+}
+
+.skeletonRow > div span:last-child {
+  inline-size: 40%;
+}
+
+.failed {
+  min-block-size: var(--figure-state-height);
+  min-inline-size: 0;
+  container: figure-failure / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  align-items: center;
+  gap: 10px var(--space-sm);
+}
+
+.failed p {
+  display: flex;
+  flex: 1 1 var(--figure-error-width);
+  align-items: flex-start;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  font: var(--type-label-md);
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: normal;
+}
+
+.failedCopy {
+  min-inline-size: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+@container figure-failure (inline-size < 13rem) {
+  .failed p {
+    flex-basis: 100%;
+  }
+}
+
+.failed p svg {
+  flex: none;
+  margin-block-start: var(--space-border);
+  color: var(--color-danger);
+}
+
+.retry:not([data-loading]) svg {
+  inline-size: var(--figure-icon-size);
+  block-size: var(--figure-icon-size);
+  color: var(--color-on-surface-muted);
+}
+
+.empty {
+  flex-wrap: wrap;
+  min-block-size: var(--figure-state-height);
+  min-inline-size: 0;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.empty > div {
+  flex: none;
+}
+
+.empty p {
+  flex: 1 1 min-content;
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+  text-wrap: pretty;
+  overflow-wrap: normal;
+}
+
+.draft {
+  inline-size: var(--figure-draft-width);
+  block-size: var(--figure-draft-height);
+}
+
+.draft line {
+  stroke: var(--color-outline-subtle);
+}
+
+.draft rect {
+  fill: none;
+  stroke: var(--color-outline-strong);
+  stroke-width: 1.5px;
+  stroke-dasharray: 3 2.5;
+}
+
+.marks {
+  position: relative;
+  min-inline-size: 0;
+}
+
+.marks .mark {
+  transition: opacity var(--duration-figure-hover) var(--easing-figure-hover);
+}
+
+.marks[data-dim][data-active] .mark:not([data-figure-active]) {
+  opacity: 0.55;
+}
+
+.mark:focus-visible {
+  z-index: 1;
+}
+
+.mark:has([data-figure-anchor]:not([data-zero])):focus-visible {
+  outline: none;
+}
+
+.mark:focus-visible [data-figure-anchor]:not([data-zero]) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.tip {
+  --tip-offset: 10px;
+
+  position: absolute;
+  z-index: 5;
+  padding: 7px 10px;
+  border-radius: var(--figure-tip-rounded);
+  background: var(--color-inverse-surface);
+  box-shadow: var(--shadow-float);
+  color: var(--color-inverse-on-surface-muted);
+  font: var(--type-body-xs);
+  inline-size: max-content;
+  overflow-wrap: anywhere;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -100%) translateY(-6px) scale(0.97);
+  transform-origin: 50% 100%;
+  transition:
+    opacity var(--duration-fast) var(--easing-figure-hover),
+    transform var(--duration-figure-tip) var(--easing-out);
+}
+
+.tip b {
+  display: block;
+  color: var(--color-inverse-on-surface);
+  font: 500 var(--figure-tip-value-size) / 1.2 var(--font-ibm-plex-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.marks[data-active] > .tip {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate(-50%, -100%) translateY(calc(-1 * var(--tip-offset)));
+}
+
+/* Keep the tip hoverable across the space between the mark and the tip. */
+.marks[data-active] > .tip::after {
+  position: absolute;
+  inset: 100% 0 auto;
+  block-size: var(--tip-offset);
+  content: "";
+}
+
+.tip[data-below] {
+  transform: translate(-50%, 0) translateY(6px) scale(0.97);
+  transform-origin: 50% 0;
+}
+
+.marks[data-active] > .tip[data-below] {
+  transform: translate(-50%, 0) translateY(var(--tip-offset));
+}
+
+.marks[data-active] > .tip[data-below]::after {
+  inset: auto 0 100%;
+}
+
+.marks[data-instant] :is(.mark, .tip) {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .summary,
+  .marks :is(.mark, .tip) {
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) :is(.summary, .marks .mark, .marks .tip) {
+  transition: none;
+}

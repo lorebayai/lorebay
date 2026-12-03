@@ -1,0 +1,43 @@
+.controls {
+  min-inline-size: 0;
+}
+
+.cards {
+  --pricing-section-two-cards: calc(
+    2 * var(--pricing-section-card-width) + var(--space-md)
+  );
+  /* A capped auto-fit track must fill the grid when a second track cannot fit. */
+  --pricing-section-track: max(
+    min(100%, var(--pricing-section-card-width)),
+    calc(100% * sign(max(0px, var(--pricing-section-two-cards) - 100%)))
+  );
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+@media (width >= 640px) {
+  .cards:has(> :nth-child(2):last-child) {
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(0, var(--pricing-section-track))
+    );
+  }
+}
+
+@media (width >= 1024px) {
+  .cards:has(> :nth-child(3)) {
+    grid-template-columns: repeat(
+      auto-fit,
+      minmax(0, var(--pricing-section-track))
+    );
+  }
+}
+
+.footnote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}

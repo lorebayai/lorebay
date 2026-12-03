@@ -1,0 +1,129 @@
+.nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+  margin-block-end: var(--space-2xs);
+  padding: var(--space-3xs) var(--space-xs) 10px;
+}
+
+.identity {
+  min-inline-size: 0;
+}
+
+.title {
+  display: block;
+  font: var(--settings-nav-title-typography);
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.subtitle {
+  display: block;
+  margin-block-start: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.list {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > li {
+  min-inline-size: 0;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--space-row-table);
+  border: 0;
+  border-radius: var(--settings-nav-item-rounded);
+  padding: 0 10px;
+  background: transparent;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  line-height: 1.25;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--duration-button-hover)
+    var(--easing-button-hover);
+}
+
+.leadingIcon[data-size] {
+  flex: none;
+  inline-size: var(--settings-nav-icon-size);
+  block-size: var(--settings-nav-icon-size);
+  color: var(--color-on-surface-muted);
+}
+
+.label {
+  flex: 1;
+  min-inline-size: 0;
+  padding-block: var(--space-xs);
+}
+
+.externalIcon {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+.item:dir(rtl) .externalIcon {
+  transform: scaleX(-1);
+}
+
+.trailing {
+  display: inline-flex;
+  flex: none;
+}
+
+.item[aria-current="page"] {
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+}
+
+.caption {
+  margin: 0 0 var(--space-3xs);
+  padding: 14px 10px var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.5;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .item:not([aria-current="page"]):hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (pointer: coarse) {
+  .item {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .item {
+  transition: none;
+}

@@ -1,0 +1,85 @@
+.stage {
+  anchor-name: --settings-nav-story;
+  container-type: inline-size;
+  padding: 20px;
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 260px));
+  align-items: start;
+  gap: var(--space-lg);
+}
+
+.column {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.caption {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-label);
+  line-height: 1;
+  letter-spacing: var(--type-mono-label-tracking);
+  text-transform: uppercase;
+}
+
+.panel {
+  min-block-size: 420px;
+  padding: 14px clamp(0px, 100% - 12rem, 10px);
+  border-radius: 14px;
+  background: var(--color-surface-sunken);
+}
+
+.webhooksTag {
+  --tag-height: var(--space-icon-md);
+  --tag-typography: var(--type-mono-xs);
+}
+
+.feedbackRegion[data-align="center"] {
+  inset: auto 0 var(--space-md);
+  inline-size: calc(100% - 2 * var(--space-md));
+  block-size: var(--toast-front-height);
+  margin-inline: auto;
+  padding: 0;
+}
+
+@supports (top: anchor(--settings-nav-story bottom)) {
+  .feedbackRegion[data-align="center"] {
+    inset-block: min(anchor(--settings-nav-story bottom), 100dvh) auto;
+    translate: 0 calc(-100% - var(--space-md));
+  }
+}
+
+.feedback[data-front] {
+  display: block;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  margin-inline: auto;
+  border: 0;
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) 14px;
+}
+
+.feedback .feedbackTitle {
+  padding: 0;
+  font: var(--type-body-md);
+  line-height: 1.35;
+}
+
+@container (max-width: 520px) {
+  .panel {
+    min-block-size: 0;
+  }
+}
+
+@media (width < 640px) {
+  .stage {
+    /* Storybook's padding grows with text, so the frame's own side padding gives way. */
+    padding: 14px clamp(0px, 100% - 12rem, 14px);
+  }
+}

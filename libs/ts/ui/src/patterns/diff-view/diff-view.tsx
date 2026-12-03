@@ -1,0 +1,263 @@
+"use client";
+
+import { BookOpen, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { Icon } from "../../icon";
+import { Card } from "../../primitives/card";
+import { IconButton } from "../../primitives/icon-button";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { cx } from "../../styles/cx";
+import type { MarkdownEntryLink } from "../markdown-view";
+import { diffMarkdown, type DiffRow } from "./diff";
+import { ComparedDiff, DiffMark, InlineDiff } from "./diff-body";
+import styles from "./diff-view.module.css";
+
+type Revision = { before: string; after: string };
+
+export interface DiffChange {
+  /** One adjacent revision pair. Supply the labels exactly as displayed. */
+  version?: Revision;
+  byline: ReactNode;
+  body?: Revision;
+  summary?: Revision;
+}
+
+export interface DiffViewProps {
+  path: string;
+  title: string;
+  /** Changes in chronological order. The latest comparison opens first. */
+  changes: readonly [DiffChange, ...DiffChange[]];
+  labels?: ReactNode;
+  notice?: ReactNode;
+  entries?: Readonly<Record<string, MarkdownEntryLink>>;
+  layout?: "inline" | "side-by-side";
+  context?: "folded" | "full";
+  surface?: "card" | "embedded";
+  headingLevel?: 1 | 2 | 3;
+  /** `legend` leaves the path, title and byline to the text around the diff. */
+  header?: "full" | "legend";
+  className?: string;
+}
+
+function changeCount(rows: readonly DiffRow[]) {
+  const counts = { changed: 0, added: 0, removed: 0 };
+  for (const row of rows) {
+    if (row.kind !== "unchanged") counts[row.kind]++;
+  }
+  return (Object.keys(counts) as (keyof typeof counts)[])
+    .filter((kind) => counts[kind] > 0)
+    .map((kind) => `${String(counts[kind])} ${kind}`)
+    .join(" · ");
+}
+
+function Summary({
+  revision,
+  showBodyState,
+}: {
+  revision: Revision;
+  showBodyState: boolean;
+}) {
+  const samePrefix =
+    revision.after.startsWith(revision.before) &&
+    /^\s/u.test(revision.after.slice(revision.before.length));
+  const addition = samePrefix
+    ? revision.after.slice(revision.before.length)
+    : revision.after;
+  return (
+    <dl className={styles.fields}>
+      <dt>Summary</dt>
+      <dd>
+        {revision.before}{" "}
+        <span className={styles.arrow} aria-hidden="true">
+          →
+        </span>
+        <VisuallyHidden> becomes </VisuallyHidden>{" "}
+        {samePrefix && `${revision.before} `}
+        {addition && (
+          <DiffMark kind="addition">{addition.trimStart()}</DiffMark>
+        )}
+      </dd>
+      {showBodyState && (
+        <>
+          <dt>Body</dt>
+          <dd className={styles.unchanged}>Unchanged</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
+const headings = ["h1", "h2", "h3"] as const;
+
+export function DiffView({
+  path,
+  title,
+  changes,
+  labels,
+  notice,
+  entries,
+  layout = "inline",
+  context = "folded",
+  surface = "card",
+  headingLevel = 1,
+  header = "full",
+  className,
+}: DiffViewProps) {
+  const [distanceFromLatest, setDistance] = useState(0);
+  const [announcement, setAnnouncement] = useState("");
+  const earlier = useRef<HTMLButtonElement>(null);
+  const later = useRef<HTMLButtonElement>(null);
+  const pendingFocus = useRef<"earlier" | "later" | undefined>(undefined);
+  const index = Math.max(0, changes.length - 1 - distanceFromLatest);
+  const change = changes[index] ?? changes[0];
+  const { body, summary, version } = change;
+  const before = body?.before;
+  const after = body?.after;
+  const rows = useMemo(
+    () =>
+      before !== undefined && after !== undefined
+        ? diffMarkdown(before, after)
+        : [],
+    [before, after],
+  );
+  const canStepEarlier = index > 0;
+  const canStepLater = index + 1 < changes.length;
+  const summaryChanged = Boolean(summary && summary.before !== summary.after);
+  const count =
+    [summaryChanged ? "Summary changed" : "", changeCount(rows)]
+      .filter(Boolean)
+      .join(" · ") || "No changes";
+  const Heading = headings[headingLevel - 1] ?? "h1";
+
+  useLayoutEffect(() => {
+    if (pendingFocus.current === "earlier") earlier.current?.focus();
+    if (pendingFocus.current === "later") later.current?.focus();
+    pendingFocus.current = undefined;
+  }, [index]);
+
+  function step(offset: -1 | 1) {
+    const next = index + offset;
+    const target = changes[next];
+    if (!target) return;
+    if (next === 0 && offset === -1) pendingFocus.current = "later";
+    if (next === changes.length - 1 && offset === 1)
+      pendingFocus.current = "earlier";
+    setAnnouncement(
+      target.version
+        ? `${target.version.before} to ${target.version.after}`
+        : `Change ${String(next + 1)} of ${String(changes.length)}`,
+    );
+    setDistance(changes.length - 1 - next);
+  }
+
+  const redlineHeadingLevel =
+    headingLevel === 1 ? 2 : headingLevel === 2 ? 3 : 4;
+  const content = (
+    <div className={styles.content}>
+      <header className={styles.header}>
+        <div className={styles.top} data-variant={header}>
+          {header === "full" && <p className={styles.path}>{path}</p>}
+          <span className={styles.legend} aria-hidden="true">
+            <span className={styles.addition}>Added</span>
+            <span className={styles.removal}>Removed</span>
+          </span>
+        </div>
+        {header === "full" && (
+          <>
+            <div className={styles.title}>
+              <Heading>{title}</Heading>
+              {labels}
+            </div>
+            <div className={styles.byline}>
+              {change.byline}
+              {changes.length > 1 && (
+                <div
+                  className={styles.stepper}
+                  role="group"
+                  aria-label="Versions"
+                >
+                  <IconButton
+                    ref={earlier}
+                    className={styles.step}
+                    size="sm"
+                    icon={ChevronLeft}
+                    label="Earlier change"
+                    disabled={!canStepEarlier}
+                    onClick={() => {
+                      step(-1);
+                    }}
+                  />
+                  <span>
+                    {version
+                      ? `${version.before} → ${version.after}`
+                      : `${String(index + 1)} / ${String(changes.length)}`}
+                  </span>
+                  <IconButton
+                    ref={later}
+                    className={styles.step}
+                    size="sm"
+                    icon={ChevronRight}
+                    label="Later change"
+                    disabled={!canStepLater}
+                    onClick={() => {
+                      step(1);
+                    }}
+                  />
+                </div>
+              )}
+              <span className={styles.count}>{count}</span>
+            </div>
+          </>
+        )}
+        {notice && (
+          <p className={styles.note}>
+            <Icon icon={BookOpen} className={styles.noteIcon} />
+            <span>{notice}</span>
+          </p>
+        )}
+      </header>
+      {summary && summaryChanged && (
+        <Summary
+          revision={summary}
+          showBodyState={rows.every((row) => row.kind === "unchanged")}
+        />
+      )}
+      {body && (
+        <div key={index} className={styles.body} data-variant={layout}>
+          {layout === "side-by-side" && (
+            <ComparedDiff
+              rows={rows}
+              entries={entries}
+              headingLevel={redlineHeadingLevel}
+            />
+          )}
+          <div className={styles.inlineLayout}>
+            <InlineDiff
+              rows={rows}
+              entries={entries}
+              context={context}
+              onReveal={setAnnouncement}
+              headingLevel={redlineHeadingLevel}
+            />
+          </div>
+        </div>
+      )}
+      <VisuallyHidden role="status">{announcement}</VisuallyHidden>
+    </div>
+  );
+
+  const container = cx(styles.view, className);
+  return surface === "card" ? (
+    <Card className={container}>{content}</Card>
+  ) : (
+    <div className={container} data-variant="embedded">
+      {content}
+    </div>
+  );
+}

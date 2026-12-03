@@ -1,0 +1,124 @@
+.pane {
+  container: danger-zone-pane / inline-size;
+  min-inline-size: 0;
+  max-inline-size: var(--danger-zone-story-pane-width);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.paneHeader {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--list-page-breadcrumb-height);
+  padding-inline: var(--space-icon-md);
+}
+
+.paneBody {
+  padding: var(--space-xs) var(--space-lg) var(--space-lg);
+}
+
+@container danger-zone-pane (width <= 520px) {
+  .paneHeader {
+    padding-inline: 14px;
+  }
+
+  .paneBody {
+    padding: 6px 14px var(--space-md);
+  }
+}
+
+.stage {
+  min-inline-size: 0;
+  border-radius: var(--radius-xl);
+  padding: var(--space-icon-md);
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.scopeSwitcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-block-end: var(--space-md);
+}
+
+.scopeLabel {
+  margin-inline-end: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  text-transform: uppercase;
+}
+
+.scopeButton[data-variant="secondary"] {
+  border-radius: var(--radius-full);
+}
+
+.scopeButton[data-variant="secondary"][aria-pressed="true"] {
+  background: var(--color-on-surface);
+  color: var(--color-surface);
+}
+
+.textButton {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
+
+.mono {
+  font-family: var(--font-ibm-plex-mono);
+  font-weight: 500;
+}
+
+.secondary {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.limits,
+.agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3xs) 14px;
+  padding: 0;
+  list-style: none;
+}
+
+.agents {
+  gap: var(--space-2xs) 6px;
+}
+
+.phone {
+  max-inline-size: var(--danger-zone-story-phone-width);
+}
+
+.back {
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary);
+}
+
+.phoneTitle {
+  font: var(--type-headline-sm);
+}
+
+.phoneContents {
+  display: grid;
+  align-content: start;
+  gap: var(--space-md);
+}
+
+.phoneContents > section {
+  min-block-size: 0;
+}
+
+@media (width <= 640px) {
+  .stage {
+    padding: 14px;
+  }
+}

@@ -1,0 +1,98 @@
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import type { ReactNode } from "react";
+import { Card } from "../../primitives/card";
+import { Tray } from "../../primitives/tray";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { partClassName } from "../../styles/part-class-name";
+import { InlineOverflow } from "../../styles/inline-overflow";
+import { FocusedPageActions } from "./focused-page-actions";
+import styles from "./focused-page.module.css";
+
+export type FocusedPageProps = Omit<PartProps<"main">, "title" | "children"> & {
+  brand: ReactNode;
+  title: ReactNode;
+  description?: ReactNode;
+  fullScreen?: boolean;
+  appearance?: "default" | "decision" | "record" | "outcome";
+  width?: "standard" | "wide";
+  variant?: "centered" | "leading";
+  titleSize?: "headline" | "section";
+  trust?: ReactNode;
+  children?: ReactNode;
+  primaryAction?: ReactNode;
+  secondaryAction?: ReactNode;
+  actionLayout?: "row" | "stack";
+  /** Announce a change without making page content or controls a live region. */
+  status?: string;
+};
+
+export function FocusedPage({
+  render,
+  className,
+  brand,
+  title,
+  description,
+  fullScreen = false,
+  appearance = "default",
+  width = "standard",
+  variant = "centered",
+  titleSize = variant === "leading" ? "section" : "headline",
+  trust,
+  children,
+  primaryAction,
+  secondaryAction,
+  actionLayout = "row",
+  status,
+  ...props
+}: FocusedPageProps) {
+  const decision = appearance === "decision";
+  return renderElement(
+    "main",
+    mergeProps(
+      {
+        className: partClassName(styles.page, className),
+        "data-variant": variant,
+        "data-size": titleSize,
+        "data-full-screen": fullScreen || undefined,
+        "data-width": width,
+        "data-appearance": appearance === "default" ? undefined : appearance,
+        children: (
+          <div className={styles.layout}>
+            {!decision && <div className={styles.brand}>{brand}</div>}
+            <div className={styles.center}>
+              <Tray className={styles.tray}>
+                <Card className={styles.card}>
+                  {decision && brand && (
+                    <div className={styles.cardBrand}>{brand}</div>
+                  )}
+                  {trust && <div className={styles.trust}>{trust}</div>}
+                  <InlineOverflow as="div" className={styles.title}>
+                    {title}
+                  </InlineOverflow>
+                  {description != null && (
+                    <div className={styles.description}>{description}</div>
+                  )}
+                  {children}
+                  {(primaryAction || secondaryAction) && (
+                    <FocusedPageActions
+                      layout={actionLayout}
+                      primary={primaryAction}
+                      secondary={secondaryAction}
+                    />
+                  )}
+                  <VisuallyHidden role="status">{status}</VisuallyHidden>
+                </Card>
+              </Tray>
+            </div>
+          </div>
+        ),
+      },
+      props,
+    ),
+    render,
+  );
+}

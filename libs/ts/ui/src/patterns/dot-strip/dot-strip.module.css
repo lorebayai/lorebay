@@ -1,0 +1,184 @@
+.root {
+  --cell-width: var(--space-target-min);
+  --cell-gap: var(--space-3xs);
+  --cell-pitch: var(--dot-strip-pitch-width);
+  --anchor-size: var(--space-icon-md);
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.root[data-size="compact"] {
+  --cell-width: var(--dot-strip-compact-width);
+  --cell-gap: 1px;
+  --cell-pitch: var(--space-icon-md);
+  --anchor-size: var(--dot-strip-icon-size);
+}
+
+.word {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-lead);
+  font-size: var(--dot-strip-word-size);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.word strong {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.root[data-variant="words"] .word {
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.strip {
+  display: grid;
+  gap: var(--space-2xs);
+  inline-size: max-content;
+  max-inline-size: 100%;
+}
+
+.cells {
+  display: flex;
+  gap: var(--cell-gap);
+}
+
+.cell {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--cell-width);
+  block-size: var(--space-control-sm);
+  touch-action: manipulation;
+}
+
+.cell[aria-current="true"]::after {
+  position: absolute;
+  inset-inline: var(--dot-strip-current-padding);
+  inset-block-end: 0;
+  block-size: var(--space-3xs);
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface);
+  content: "";
+}
+
+.anchor {
+  display: grid;
+  place-items: center;
+  inline-size: var(--anchor-size);
+  block-size: var(--anchor-size);
+  border-radius: var(--radius-full);
+}
+
+.glyph {
+  display: grid;
+  flex: none;
+  place-items: center;
+  color: var(--color-primary);
+}
+
+.glyph[data-appearance="cross"] {
+  color: var(--color-danger);
+}
+
+.glyph[data-appearance="missing"] {
+  color: var(--color-on-surface-muted);
+}
+
+.glyph[data-appearance="open"] {
+  color: var(--color-on-surface-subtle);
+}
+
+.icon {
+  inline-size: var(--dot-strip-icon-size);
+  block-size: var(--dot-strip-icon-size);
+}
+
+.glyph[data-appearance="open"] .icon {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
+.glyph:is(
+  [data-appearance="positive"],
+  [data-appearance="caution"],
+  [data-appearance="negative"],
+  [data-appearance="empty"]
+) {
+  inline-size: var(--dot-strip-dot-size);
+  block-size: var(--dot-strip-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--dot-color);
+}
+
+.glyph[data-appearance="positive"] {
+  --dot-color: var(--color-dot-success);
+}
+
+.glyph[data-appearance="caution"] {
+  --dot-color: var(--color-dot-warning);
+}
+
+.glyph[data-appearance="negative"] {
+  --dot-color: var(--color-dot-danger);
+}
+
+.glyph[data-appearance="empty"] {
+  --dot-color: var(--color-on-surface-subtle);
+
+  inline-size: var(--space-xs);
+  block-size: var(--space-3xs);
+}
+
+.ends {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  overflow-wrap: anywhere;
+}
+
+.ends > :last-child {
+  text-align: end;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  list-style: none;
+}
+
+.legend > li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.legend .glyph:not([data-appearance="empty"]) {
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+}
+
+@media (pointer: coarse) {
+  .cell::before {
+    position: absolute;
+    inset: 50% 0 auto;
+    block-size: var(--space-target-touch);
+    translate: 0 -50%;
+    content: "";
+  }
+}

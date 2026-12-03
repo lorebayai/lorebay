@@ -1,0 +1,73 @@
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { Check } from "lucide-react";
+import type { ReactNode } from "react";
+import { Icon } from "../../icon";
+import { VisuallyHidden } from "../../primitives/visually-hidden";
+import { partClassName } from "../../styles/part-class-name";
+import styles from "./steps.module.css";
+
+export type StepState = "done" | "current" | "pending";
+
+export type Step = {
+  id: string;
+  state: StepState;
+  title: ReactNode;
+  status?: ReactNode;
+  children?: ReactNode;
+};
+
+export type StepsProps = Omit<PartProps<"ol">, "children"> & {
+  steps: readonly Step[];
+  /** Announced on a done step without a status. */
+  doneLabel?: string;
+};
+
+export function Steps({
+  steps,
+  doneLabel = "Done",
+  className,
+  render,
+  ...props
+}: StepsProps) {
+  return renderElement(
+    "ol",
+    mergeProps(
+      {
+        className: partClassName(styles.list, className),
+        role: "list",
+        children: steps.map(({ id, state, title, status, children }, index) => (
+          <li
+            key={id}
+            className={styles.step}
+            data-state={state}
+            aria-current={state === "current" ? "step" : undefined}
+          >
+            <span className={styles.marker} aria-hidden="true">
+              {state === "done" ? (
+                <Icon icon={Check} className={styles.check} />
+              ) : (
+                index + 1
+              )}
+            </span>
+            <div className={styles.heading}>
+              <div className={styles.title}>
+                {title}
+                {status != null && <> {status}</>}
+              </div>
+              {state === "done" && status == null && (
+                <VisuallyHidden>{doneLabel}</VisuallyHidden>
+              )}
+            </div>
+            {children != null && <div className={styles.body}>{children}</div>}
+          </li>
+        )),
+      },
+      props,
+    ),
+    render,
+  );
+}

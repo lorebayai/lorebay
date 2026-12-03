@@ -1,0 +1,107 @@
+.stage {
+  inline-size: 100%;
+  margin-inline: auto;
+}
+
+.stage[data-size="graph"] {
+  max-inline-size: 574px;
+}
+
+.stage[data-size="outline"] {
+  max-inline-size: 350px;
+}
+
+.stage[data-size="phone"] {
+  max-inline-size: 358px;
+}
+
+@media (width < 640px) {
+  .stage:not([data-size="phone"]) {
+    max-inline-size: 310px;
+  }
+
+  .stage[data-size="phone"] {
+    max-inline-size: 306px;
+  }
+}
+
+.goal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px var(--space-sm);
+  padding-block: 10px 0;
+  font: var(--type-body-md);
+  overflow-wrap: break-word;
+}
+
+.goal[data-variant="graph"] {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  padding-block: var(--space-xs) 10px;
+}
+
+/* Large text leaves no room beside the goal's name, so its state goes below. */
+@container map-graph (width < 12rem) {
+  .goal {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+}
+
+.goal small {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.goal strong {
+  font-weight: 500;
+}
+
+.progress {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: 1;
+}
+
+.track {
+  display: flex;
+  flex: 1;
+  gap: var(--space-border);
+  min-inline-size: 0;
+  block-size: var(--space-xs);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+}
+
+.track > span:first-child {
+  background: var(--color-primary);
+}
+
+.track > span + span {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--color-primary) 0 var(--space-border),
+    var(--color-primary-subtle) var(--space-border) var(--space-2xs)
+  );
+}
+
+.pip {
+  display: flex;
+}
+
+.pip[data-state="passed"],
+.pip[data-state="says"] {
+  color: var(--color-primary);
+}
+
+.pip[data-state="failed"] {
+  color: var(--color-danger);
+}

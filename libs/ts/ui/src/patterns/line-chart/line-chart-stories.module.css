@@ -1,0 +1,31 @@
+.stage {
+  display: grid;
+  gap: var(--space-md);
+  inline-size: 100%;
+  max-inline-size: 280px;
+  margin-inline: auto;
+}
+
+.stage[data-size="wide"] {
+  max-inline-size: 1162px;
+}
+
+.stage[data-size="meter"] {
+  max-inline-size: 350px;
+}
+
+.stage[data-size="phone"] {
+  max-inline-size: 358px;
+}
+
+@media (max-width: 640px) {
+  .stage,
+  .stage[data-size="wide"],
+  .stage[data-size="meter"] {
+    max-inline-size: 310px;
+  }
+
+  .stage[data-size="phone"] {
+    max-inline-size: 306px;
+  }
+}

@@ -1,0 +1,7 @@
+.questions {
+  max-inline-size: var(--space-reading-max);
+}
+
+.answer[hidden="until-found"] {
+  padding-block: 0;
+}

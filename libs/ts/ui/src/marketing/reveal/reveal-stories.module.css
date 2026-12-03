@@ -1,0 +1,25 @@
+.firstScreen {
+  min-height: 100dvh;
+}
+
+.frameStory,
+.sequenceStory {
+  margin-inline: auto;
+  padding: var(--space-gutter-phone);
+}
+
+.frameStory {
+  max-width: var(--space-dialog-max);
+}
+
+.sequenceStory {
+  max-width: var(--space-content-max);
+}
+
+.terms {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

@@ -1,0 +1,127 @@
+"use client";
+
+import { Toolbar } from "@ui-sdk/react/toolbar";
+import type { ComponentProps, ReactNode } from "react";
+import { Button } from "../../primitives/button";
+import { cx } from "../../styles/cx";
+import styles from "./bulk-action-bar.module.css";
+
+export interface BulkActionBarLabels {
+  /** The selection count, given the formatted count. */
+  selected: (count: ReactNode) => ReactNode;
+  /** Announced when the selection empties. */
+  cleared: string;
+  cancel: string;
+  /** The phone header while nothing is selected. */
+  selectItems: string;
+  selectAll: string;
+  selectNone: string;
+}
+
+const defaultLabels: BulkActionBarLabels = {
+  selected: (count) => <>{count} selected</>,
+  cleared: "Selection cleared",
+  cancel: "Cancel",
+  selectItems: "Select items",
+  selectAll: "Select all",
+  selectNone: "Select none",
+};
+
+export type BulkActionBarProps = Omit<
+  ComponentProps<typeof Toolbar>,
+  "children" | "className"
+> & {
+  className?: string;
+  selectedCount: number;
+  /** Render toolbar buttons or menu triggers through ui-sdk ToolbarButton. */
+  actions: ReactNode;
+  labels?: Partial<BulkActionBarLabels>;
+} & (
+    | { variant?: "docked"; completion?: string }
+    | {
+        variant: "phone";
+        children: ReactNode;
+        allSelected: boolean;
+        onCancel: () => void;
+        onToggleAll: () => void;
+      }
+  );
+
+const number = new Intl.NumberFormat("en-US");
+
+export function BulkActionBar({
+  className,
+  selectedCount,
+  actions,
+  labels: customLabels,
+  ...props
+}: BulkActionBarProps) {
+  const labels = { ...defaultLabels, ...customLabels };
+  const count = number.format(selectedCount);
+
+  if (props.variant === "phone") {
+    const {
+      variant,
+      children,
+      allSelected,
+      onCancel,
+      onToggleAll,
+      ...toolbar
+    } = props;
+    return (
+      <div className={cx(styles.phone, className)} data-variant={variant}>
+        <div className={styles.phoneHeader}>
+          <Button variant="ghost" onClick={onCancel}>
+            {labels.cancel}
+          </Button>
+          <strong role="status">
+            {selectedCount ? labels.selected(count) : labels.selectItems}
+          </strong>
+          <Button variant="ghost" onClick={onToggleAll}>
+            {allSelected ? labels.selectNone : labels.selectAll}
+          </Button>
+        </div>
+        <div className={styles.phoneBody}>{children}</div>
+        <Toolbar
+          aria-label="Selection actions"
+          {...toolbar}
+          className={styles.phoneActions}
+        >
+          {actions}
+        </Toolbar>
+      </div>
+    );
+  }
+
+  const { variant = "docked", completion, ...toolbarProps } = props;
+  const active = selectedCount > 0 || Boolean(completion);
+  const bar = (
+    <Toolbar
+      aria-label="Selection actions"
+      {...toolbarProps}
+      className={styles.bar}
+      inert={!active}
+      aria-hidden={!active || undefined}
+      data-complete={completion ? "" : undefined}
+    >
+      <span className={styles.count}>
+        {completion ??
+          labels.selected(<span className={styles.quantity}>{count}</span>)}
+      </span>
+      {actions}
+    </Toolbar>
+  );
+
+  return (
+    <div
+      className={cx(styles.root, className)}
+      data-variant={variant}
+      data-active={active ? "" : undefined}
+    >
+      <span className={styles.announcement} role="status">
+        {completion ?? (active ? labels.selected(count) : labels.cleared)}
+      </span>
+      <div className={styles.clip}>{bar}</div>
+    </div>
+  );
+}

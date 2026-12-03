@@ -1,0 +1,177 @@
+.topBar {
+  display: flex;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-height: calc(var(--top-bar-height) + env(safe-area-inset-top));
+  border-bottom: var(--space-border) solid var(--color-outline-subtle);
+  padding-top: calc(var(--space-2xs) + env(safe-area-inset-top));
+  padding-right: calc(var(--space-gutter) + env(safe-area-inset-right));
+  padding-bottom: var(--space-2xs);
+  padding-left: calc(var(--space-gutter) + env(safe-area-inset-left));
+  background: var(--top-bar-background-color);
+}
+
+.start,
+.end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.start {
+  font: var(--type-headline-sm);
+}
+
+.startContent {
+  min-width: 0;
+}
+
+.end {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+}
+
+@media (pointer: coarse) {
+  /* Adjacent 44px and 46px hit areas need clearance around compact buttons. */
+  .end:has(> [data-notification-bell]) {
+    column-gap: calc(var(--space-sm) + var(--space-3xs));
+  }
+}
+
+.navigation[data-slot="drawer-content"][data-side] {
+  gap: 0;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+}
+
+.navigation[data-slot="drawer-content"][data-side][data-stationary-touch] {
+  translate: none !important;
+}
+
+.navigation[data-slot="drawer-content"][data-side="left"] {
+  width: calc(var(--sidebar-width) + env(safe-area-inset-left));
+  padding-left: env(safe-area-inset-left);
+}
+
+.navigation[data-slot="drawer-content"][data-side="right"] {
+  width: calc(var(--sidebar-width) + env(safe-area-inset-right));
+  padding-right: env(safe-area-inset-right);
+}
+
+.navigationBody {
+  height: 100%;
+}
+
+.navigationBody:focus {
+  outline: none;
+}
+
+.navigationBody > nav {
+  max-height: 100%;
+}
+
+.shell {
+  display: flex;
+  min-height: 100dvh;
+}
+
+.workspace {
+  flex: 1;
+  min-width: 0;
+}
+
+.page {
+  width: min(100%, var(--space-content-max));
+  margin-inline: auto;
+  padding: var(--space-lg) var(--space-gutter);
+}
+
+@media (width < 640px) {
+  .topBar {
+    flex-wrap: nowrap;
+    gap: var(--space-xs);
+    padding-right: calc(var(--space-gutter-phone) + env(safe-area-inset-right));
+    padding-left: calc(var(--space-gutter-phone) + env(safe-area-inset-left));
+  }
+
+  .start {
+    flex: 1 1 0;
+  }
+
+  .start:has(.navigationTrigger) {
+    min-width: var(--space-target-touch);
+  }
+
+  .startContent {
+    --focus-room: calc(var(--space-focus-offset) + var(--space-focus-ring));
+    overflow: hidden;
+    margin: calc(-1 * var(--focus-room));
+    padding: var(--focus-room);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .startContent :where([popover]) {
+    white-space: normal;
+  }
+
+  .topBar .startContent > [aria-haspopup="menu"] {
+    padding-inline: var(--space-3xs);
+  }
+
+  .end {
+    flex-wrap: nowrap;
+    min-width: min-content;
+    max-width: 70%;
+  }
+
+  .page {
+    padding-inline: var(--space-gutter-phone);
+  }
+}
+
+@media (width >= 640px) {
+  .topBar .navigationTrigger {
+    display: none;
+  }
+}
+
+.topBar[data-variant="shell"] {
+  position: static;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  gap: var(--space-sm);
+  min-height: var(--top-bar-height);
+  border: 0;
+  padding: 0 max(20px, env(safe-area-inset-right)) 0
+    max(20px, env(safe-area-inset-left));
+  background: transparent;
+}
+
+.topBar[data-variant="shell"] .start {
+  flex: 1;
+  font: var(--type-label-md);
+}
+
+.topBar[data-variant="shell"] .startContent {
+  flex: 1;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+}
+
+@container app-shell (width <= 640px) {
+  .topBar[data-variant="shell"] {
+    flex-shrink: 0;
+    min-height: var(--app-shell-phone-header-height);
+    padding-left: max(var(--space-md), env(safe-area-inset-left));
+    padding-right: max(var(--space-sm), env(safe-area-inset-right));
+  }
+}

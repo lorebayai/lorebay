@@ -1,0 +1,65 @@
+.frame {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.background,
+.block[data-tone="raised"] {
+  fill: var(--color-surface-raised);
+  stroke: var(--color-outline-subtle);
+  stroke-width: var(--space-border);
+  vector-effect: non-scaling-stroke;
+}
+
+.line {
+  fill: var(--color-surface-hover);
+}
+
+.avatar {
+  fill: var(--avatar-background-color);
+}
+
+.block[data-tone="sunken"] {
+  fill: var(--color-surface-sunken);
+}
+
+.block[data-tone="hover"] {
+  fill: var(--color-surface-hover);
+}
+
+.block[data-tone="primary-subtle"] {
+  fill: var(--color-primary-subtle);
+}
+
+.chip[data-tone="neutral"] {
+  fill: var(--color-surface-hover);
+  color: var(--color-on-surface-muted);
+}
+
+.chip[data-tone="primary"] {
+  fill: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.chip[data-tone="success"] {
+  fill: var(--color-success-subtle);
+  color: var(--color-success);
+}
+
+.chip[data-tone="warning"] {
+  fill: var(--color-warning-subtle);
+  color: var(--color-warning);
+}
+
+.chipLabel {
+  fill: currentColor;
+  font: var(--type-label-md);
+  font-size: 14px;
+}
+
+.text {
+  fill: var(--color-on-surface);
+  font: var(--type-headline-sm);
+  font-size: 16px;
+}

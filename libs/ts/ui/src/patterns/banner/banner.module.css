@@ -1,0 +1,300 @@
+.container {
+  --banner-fill: var(--color-surface-sunken);
+  --banner-mark: var(--color-on-surface-muted);
+
+  display: grid;
+  grid-template-rows: 1fr;
+  min-inline-size: 0;
+  container-type: inline-size;
+  color: var(--color-on-surface);
+  transition: grid-template-rows var(--banner-dismiss-duration-size)
+    var(--easing-out);
+}
+
+.container[data-dismissed] {
+  grid-template-rows: 0fr;
+}
+
+.clipper {
+  min-block-size: 0;
+  transition: opacity var(--banner-dismiss-duration-size) var(--easing-out);
+}
+
+.container[data-dismissed] > .clipper {
+  overflow: hidden;
+  opacity: 0;
+}
+
+.banner {
+  display: grid;
+  grid-template:
+    "icon text actions dismiss" auto
+    / auto minmax(0, 1fr) minmax(0, auto) auto;
+  align-items: start;
+  gap: var(--space-xs) 10px;
+  min-block-size: var(--space-target-touch);
+  border-radius: var(--radius-lg);
+  padding: 10px var(--space-sm);
+  background: var(--banner-fill);
+}
+
+.container[data-placement="page-edge"] > .clipper > .banner {
+  border-radius: 0;
+  padding-right: max(var(--space-sm), env(safe-area-inset-right));
+  padding-left: max(var(--space-sm), env(safe-area-inset-left));
+}
+
+.container[data-surface="sunken"]:is(
+    [data-variant="neutral"],
+    [data-variant="stale"]
+  ) {
+  --banner-fill: color-mix(
+    in oklab,
+    var(--color-on-surface) 6%,
+    var(--color-surface-sunken)
+  );
+}
+
+.container[data-variant="info"] {
+  --banner-fill: var(--color-primary-subtle);
+  --banner-mark: var(--color-primary);
+
+  color: var(--color-on-primary-subtle);
+}
+
+.container[data-variant="stale"] {
+  --banner-mark: var(--color-on-surface-subtle);
+
+  color: var(--color-on-surface-muted);
+}
+
+.container[data-variant="stale"][data-surface="sunken"] {
+  --banner-mark: light-dark(
+    var(--color-on-surface-muted),
+    var(--color-on-surface-subtle)
+  );
+}
+
+.container[data-variant="success"] {
+  --banner-fill: color-mix(
+    in oklab,
+    var(--color-success) 10%,
+    var(--color-surface)
+  );
+  --banner-mark: var(--color-success);
+}
+
+.container[data-variant="warning"] {
+  --banner-fill: color-mix(
+    in oklab,
+    var(--color-warning) 10%,
+    var(--color-surface)
+  );
+  --banner-mark: var(--color-warning);
+}
+
+.container[data-variant="danger"] {
+  --banner-fill: color-mix(
+    in oklab,
+    var(--color-danger) 10%,
+    var(--color-surface)
+  );
+  --banner-mark: var(--color-danger);
+}
+
+.icon {
+  display: grid;
+  grid-area: icon;
+  place-items: center;
+  block-size: var(--space-lg);
+  color: var(--banner-mark);
+}
+
+.text {
+  grid-area: text;
+  min-inline-size: 0;
+  padding-block-start: var(--space-3xs);
+  font: var(--banner-typography);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--banner-line-height-size);
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+  text-wrap: pretty;
+}
+
+.title {
+  display: inline;
+  font: inherit;
+  font-weight: 600;
+}
+
+.actions {
+  display: flex;
+  grid-area: actions;
+  flex-wrap: wrap;
+  align-items: center;
+  align-self: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.dismiss {
+  grid-area: dismiss;
+  align-self: center;
+  margin-block: calc(-1 * var(--space-3xs));
+  margin-inline-end: calc(-1 * var(--space-2xs));
+}
+
+.banner:not(:has(.actions)) {
+  grid-template:
+    "icon text dismiss" auto
+    / auto minmax(0, 1fr) auto;
+}
+
+.banner:not(:has(.actions, .dismiss)) {
+  grid-template:
+    "icon text" auto
+    / auto minmax(0, 1fr);
+}
+
+@container (inline-size < 480px) {
+  .banner:has(.actions) {
+    grid-template:
+      "icon text dismiss" auto
+      ". actions actions" auto
+      / auto minmax(0, 1fr) auto;
+  }
+
+  .banner:has(.actions):not(:has(.dismiss)) {
+    grid-template:
+      "icon text" auto
+      ". actions" auto
+      / auto minmax(0, 1fr);
+  }
+
+  .container[data-placement="page-edge"][data-tone="danger"]
+    .banner:has(.actions) {
+    grid-template:
+      "icon text" auto
+      "actions actions" auto
+      / auto minmax(0, 1fr);
+  }
+
+  .container[data-placement="page-edge"][data-tone="danger"]
+    .actions:has(> :only-child) {
+    display: grid;
+    justify-self: stretch;
+  }
+
+  .dismiss {
+    align-self: start;
+  }
+
+  .actions {
+    justify-self: start;
+  }
+}
+
+@container (inline-size < 640px) {
+  .spot {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .banner .dismiss {
+    width: var(--space-target-touch);
+    height: var(--space-target-touch);
+    margin-block: -10px;
+    margin-inline-end: calc(-1 * var(--space-sm));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .container,
+  .clipper {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) :is(.container, .clipper) {
+  transition: none;
+}
+
+.stacked {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  min-width: 0;
+  border-radius: var(--notice-rounded);
+  padding: var(--notice-padding);
+  background: var(--banner-fill);
+  color: var(--notice-text-color);
+  font: var(--notice-typography);
+}
+
+.stacked[data-tone="info"] {
+  background: var(--notice-info-background-color);
+  color: var(--notice-info-text-color);
+}
+
+.stacked[data-tone="warning"] {
+  background: var(--notice-warning-background-color);
+}
+
+.stacked[data-tone="danger"] {
+  background: var(--notice-danger-background-color);
+}
+
+.stackedIcon {
+  flex: none;
+  margin-block-start: var(--space-3xs);
+  color: var(--banner-mark);
+}
+
+.stackedMessage {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.stackedContent {
+  display: grid;
+  gap: var(--space-2xs);
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stackedTitle {
+  font: var(--type-headline-sm);
+}
+
+.stackedActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-width: 0;
+  margin-block-start: var(--space-xs);
+}
+
+.stackedSpot {
+  align-self: center;
+  flex: none;
+}
+
+@media (width >= 640px) {
+  .stacked:has(> .stackedSpot) > .stackedContent {
+    flex: 0 1 auto;
+  }
+}
+
+@media (width < 640px) {
+  .stackedActions {
+    flex-direction: column;
+  }
+
+  .stackedSpot {
+    display: none;
+  }
+}
