@@ -1,0 +1,102 @@
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+
+/// Media type for problem documents.
+pub const PROBLEM_JSON: &str = "application/problem+json";
+/// Type URI used for all problem documents.
+pub const ABOUT_BLANK: &str = "about:blank";
+
+/// Controls whether a problem document carries a CLI exit code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExitCodes {
+    Include,
+    Omit,
+}
+
+/// A problem code with its HTTP status, title and CLI exit code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ErrorCode {
+    /// Stable `<category>.<reason>` identifier for clients.
+    pub code: &'static str,
+    pub status: u16,
+    pub title: &'static str,
+    pub exit_code: u8,
+}
+
+/// A client-facing reason why an input field is invalid.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct InvalidField {
+    pub field: String,
+    pub code: String,
+    pub detail: String,
+}
+
+/// The details of one failed request, including any retry delay for the response header.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Problem {
+    pub code: ErrorCode,
+    pub detail: String,
+    #[builder(default = Vec::new())]
+    pub errors: Vec<InvalidField>,
+    #[builder(default = None)]
+    pub retry_after: Option<Duration>,
+}
+
+/// The JSON body of a problem response.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ProblemDocument {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub title: String,
+    pub status: u16,
+    pub code: String,
+    pub detail: String,
+    #[builder(default = Vec::new())]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<InvalidFieldDocument>,
+    #[builder(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<u8>,
+}
+
+/// The JSON members for one invalid input field.
+#[derive(Clone, Debug, Deserialize, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct InvalidFieldDocument {
+    pub field: String,
+    pub code: String,
+    pub detail: String,
+}
+
+impl Problem {
+    /// Builds the RFC 9457 response body with the router's exit-code policy.
+    pub fn document(&self, exit_codes: ExitCodes) -> ProblemDocument {
+        ProblemDocument {
+            kind: ABOUT_BLANK.into(),
+            title: self.code.title.into(),
+            status: self.code.status,
+            code: self.code.code.into(),
+            detail: self.detail.clone(),
+            errors: self
+                .errors
+                .iter()
+                .map(|error| InvalidFieldDocument {
+                    field: error.field.clone(),
+                    code: error.code.clone(),
+                    detail: error.detail.clone(),
+                })
+                .collect(),
+            exit_code: match exit_codes {
+                ExitCodes::Include => Some(self.code.exit_code),
+                ExitCodes::Omit => None,
+            },
+        }
+    }
+}

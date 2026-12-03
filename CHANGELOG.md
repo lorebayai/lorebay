@@ -49,6 +49,8 @@ that depends on a crate under `libs/rust/` can observe.
 - `lorebay-telemetry`: `Config` (the `telemetry` section), `Telemetry::start`,
   `init` and `TelemetryGuard`: JSON or text logs, and OTLP/HTTP export of spans
   and metrics only when `telemetry.otlp_endpoint` is set.
+- `lorebay-problem`: `Problem`, `ErrorCode`, `InvalidField` and `ProblemDocument`
+  (RFC 9457, `type` `about:blank`, `exit_code` per router).
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

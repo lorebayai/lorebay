@@ -1,12 +1,15 @@
 # lorebay-problem
 
 `lorebay-problem` is the crate for the problem details (RFC 9457) that every
-route answers an error with. It exports nothing yet.
+route answers an error with. A `Problem` pairs an `ErrorCode` with
+occurrence-specific details and any invalid input fields. Its
+`ProblemDocument` is the response body and includes the CLI exit code when
+the router requests it.
 
 ## Usage
 
 Run from the repository root:
 
 ```bash
-moon run libs/rust/problem:format libs/rust/problem:lint libs/rust/problem:build
+moon run libs/rust/problem:format libs/rust/problem:lint libs/rust/problem:build libs/rust/problem:integration
 ```
