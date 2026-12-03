@@ -3044,6 +3044,7 @@ dependencies = [
  "sha2",
  "thiserror",
  "typed-builder",
+ "uuid",
 ]
 
 [[package]]
