@@ -15,7 +15,7 @@ use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, Notifier, default_notifier};
 use lorebay_renderer::{PreviewRenderer, default_preview_renderer};
 use lorebay_storage::{BlobStore, KeyProvider, default_blob_store, default_key_provider};
-use lorebay_types::Parts;
+use lorebay_types::{Parts, Surface};
 use sea_orm_migration::MigrationTrait;
 use tokio::net::TcpListener;
 
@@ -23,7 +23,7 @@ use crate::consumers::oss_consumers;
 use crate::jobs::oss_jobs;
 use crate::router::router;
 use crate::{
-    AppState, HostRoute, OrgDirectory, ReleaseGates, ServerConfig, Surface, default_org_directory,
+    AppState, HostRoute, OrgDirectory, ReleaseGates, ServerConfig, default_org_directory,
     default_release_gates,
 };
 

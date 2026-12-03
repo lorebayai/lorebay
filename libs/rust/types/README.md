@@ -2,7 +2,8 @@
 
 Shared primitives for library consumers include the redacted `Secret<T>`,
 `sha256_hex`, the cursor codec, conversion from `SystemTime` to Unix
-milliseconds, `Parts`, a map holding one value per type, and the
+milliseconds, `Parts`, a map holding one value per type, `Surface`, the name
+of a part of the product that release gates turn on or off, and the
 `Unsupported` error a port's adapter returns for an operation it doesn't
 offer.
 The crate has no database, MCP or async dependency.
