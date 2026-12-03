@@ -6,7 +6,6 @@ projects:
     - "libs/*/*/moon.yml"
     - "services/*/moon.yml"
     - "apps/*/moon.yml"
-    - "tools/*/moon.yml"
     - "tests/*/moon.yml"
     - "skill/moon.yml"
     - "deploy/moon.yml"
