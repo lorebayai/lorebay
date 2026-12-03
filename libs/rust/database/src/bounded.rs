@@ -3,7 +3,7 @@ use std::iter::successors;
 use std::time::{Duration, Instant};
 
 use opentelemetry::global;
-use sea_orm::sea_query::{Alias, Func, Query};
+use sea_orm::sea_query::{Alias, Expr, Func, Query};
 use sea_orm::{
     AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, IsolationLevel,
     RuntimeErr, SqliteTransactionMode, SqlxPostgresError, SqlxSqliteError, TransactionOptions,
@@ -77,14 +77,17 @@ impl Database {
         let _timer = WriteTimer(started);
         let deadline = started + WRITE_BOUND;
         match self.backend {
-            Backend::Postgres => set_postgres_bound(&transaction)
+            Backend::Postgres => set_postgres_timeout(&transaction, WRITE_BOUND)
                 .await
                 .map_err(|error| self.database_failure(error))?,
             Backend::Sqlite => self.sqlite_deadline.set(Some(deadline)),
         }
 
         let outcome = match timeout_at(deadline.into(), work(&transaction)).await {
-            Ok(Ok(value)) if Instant::now() < deadline => Ok(value),
+            Ok(Ok(value)) if Instant::now() < deadline => self
+                .prepare_commit(&transaction, deadline)
+                .await
+                .map(|()| value),
             Ok(Err(error)) if !is_timeout(self.backend, &error) => {
                 Err(WriteError::Operation(error))
             }
@@ -106,6 +109,33 @@ impl Database {
             .await
             .map_err(|error| self.database_failure(error))?;
         Ok(value)
+    }
+
+    async fn prepare_commit<E>(
+        &self,
+        transaction: &DatabaseTransaction,
+        deadline: Instant,
+    ) -> Result<(), WriteError<E>> {
+        let prepare = async {
+            match self.backend {
+                Backend::Postgres => {
+                    // Deferred triggers run before Postgres disables its transaction timer.
+                    set_postgres_timeout(transaction, Duration::ZERO).await
+                }
+                Backend::Sqlite => {
+                    // A dropped query future can leave its statement running on SQLite's worker.
+                    transaction
+                        .execute(&Query::select().expr(Expr::val(1)).to_owned())
+                        .await?;
+                    Ok(())
+                }
+            }
+        };
+        match timeout_at(deadline.into(), prepare).await {
+            Ok(Ok(())) if Instant::now() < deadline => Ok(()),
+            Ok(Err(error)) => Err(self.database_failure(error)),
+            _ => Err(WriteError::Timeout),
+        }
     }
 
     async fn begin(&self) -> Result<DatabaseTransaction, DbErr> {
@@ -161,8 +191,11 @@ impl Drop for WriteTimer {
     }
 }
 
-async fn set_postgres_bound(transaction: &DatabaseTransaction) -> Result<(), DbErr> {
-    let timeout = format!("{}ms", WRITE_BOUND.as_millis());
+async fn set_postgres_timeout(
+    transaction: &DatabaseTransaction,
+    timeout: Duration,
+) -> Result<(), DbErr> {
+    let timeout = format!("{}ms", timeout.as_millis());
     let set_config = Func::cust(Alias::new("set_config")).args([
         "transaction_timeout".into(),
         timeout.into(),

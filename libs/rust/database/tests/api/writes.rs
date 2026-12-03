@@ -1,10 +1,14 @@
 use std::time::Duration;
 
 use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError};
-use sea_orm::sea_query::{Alias, Func, Query};
+use sea_orm::sea_query::error::Error as QueryBuildError;
+use sea_orm::sea_query::{
+    Alias, CommonTableExpression, Expr, ExprTrait, Func, InsertStatement, Query, UnionType,
+    WithClause,
+};
 use sea_orm::{
-    ActiveValue::Set, ConnectionTrait, DbErr, EntityTrait, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    ActiveValue::Set, ConnectionTrait, DbBackend, DbErr, EntityTrait, SqliteTransactionMode,
+    Statement, TransactionOptions, TransactionTrait,
 };
 use thiserror::Error;
 use tokio::time::{Instant, sleep, timeout};
@@ -148,6 +152,88 @@ async fn write_ends_work_waiting_past_bound() {
 }
 
 #[tokio::test]
+async fn write_ends_sqlite_work_after_statement_future_is_dropped() {
+    if backend() != Backend::Sqlite {
+        return;
+    }
+    let test = test_database().await;
+    let statement = slow_parent_insert(Uuid::now_v7())
+        .expect("the recursive statement inserts one UUID after consuming the entire sequence");
+
+    let result = test
+        .database
+        .write(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel {
+                id: Set(Uuid::now_v7()),
+            })
+            .exec(transaction)
+            .await?;
+            let pending = timeout(Duration::from_millis(100), transaction.execute(&statement));
+            assert!(
+                pending.await.is_err(),
+                "dropping the SQL future leaves a statement running on the SQLite worker"
+            );
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "commit needs every statement on the transaction to finish within the deadline"
+    );
+    let rows = parent::Entity::find()
+        .all(test.database.connection())
+        .await
+        .expect("reads remain available after the interrupted write");
+    assert!(
+        rows.is_empty(),
+        "interrupting the running statement rolls back the whole write"
+    );
+
+    let retry = test.database.write(async |transaction| {
+        parent::Entity::insert(parent::ActiveModel {
+            id: Set(Uuid::now_v7()),
+        })
+        .exec(transaction)
+        .await
+    });
+    timeout(WRITE_BOUND, retry)
+        .await
+        .expect("the next write can acquire the released lock within the bound")
+        .expect("the interrupted write leaves the pool ready for another write");
+}
+
+#[tokio::test]
+async fn write_commits_postgres_when_deferred_trigger_runs_past_bound() {
+    if backend() != Backend::Postgres {
+        return;
+    }
+    let test = test_database().await;
+    install_deferred_commit_trigger(&test.admin)
+        .await
+        .expect("the commit needs a deferred trigger that runs beyond the work deadline");
+    let id = Uuid::now_v7();
+
+    test.database
+        .write(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel { id: Set(id) })
+                .exec(transaction)
+                .await
+        })
+        .await
+        .expect("a commit started before the deadline can finish its deferred trigger");
+
+    let child = child::Entity::find_by_id(id)
+        .one(test.database.connection())
+        .await
+        .expect("committed trigger effects are visible through the read pool");
+    assert!(
+        child.is_some_and(|child| child.parent_id == id),
+        "the deferred trigger and parent insert commit together"
+    );
+}
+
+#[tokio::test]
 async fn write_refuses_row_naming_missing_parent() {
     let test = test_database().await;
     let id = Uuid::now_v7();
@@ -215,3 +301,60 @@ async fn pool_refuses_write_outside_write_on_postgres() {
 #[derive(Debug, Error)]
 #[error("the operation could not run its query")]
 struct QueryError(#[from] DbErr);
+
+fn slow_parent_insert(id: Uuid) -> Result<InsertStatement, QueryBuildError> {
+    let steps = Alias::new("steps");
+    let step = Alias::new("step");
+    let increment = Query::select()
+        .expr(Expr::col(step.clone()).add(1))
+        .from(steps.clone())
+        .and_where(Expr::col(step.clone()).lt(12_000_000))
+        .to_owned();
+    let sequence = Query::select()
+        .expr(Expr::val(1))
+        .union(UnionType::All, increment)
+        .to_owned();
+    let cte = CommonTableExpression::new()
+        .table_name(steps.clone())
+        .column(step.clone())
+        .query(sequence)
+        .to_owned();
+    let sum = Query::select()
+        .expr(Func::sum(Expr::col(step)))
+        .from(steps)
+        .to_owned();
+    let row = Query::select()
+        .expr(Expr::val(id))
+        .and_where(Expr::SubQuery(None, Box::new(sum.into())).gt(0))
+        .to_owned();
+    let mut statement = Query::insert();
+    statement
+        .into_table(parent::Entity)
+        .columns([parent::Column::Id])
+        .select_from(row)?
+        .with_cte(WithClause::new().recursive(true).cte(cte).to_owned());
+    Ok(statement)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no builder for Postgres functions or deferred constraint triggers"
+)]
+async fn install_deferred_commit_trigger(admin: &impl ConnectionTrait) -> Result<(), DbErr> {
+    for sql in [
+        "CREATE FUNCTION insert_child_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN
+             PERFORM pg_sleep(1.25);
+             INSERT INTO child (id, parent_id) VALUES (NEW.id, NEW.id);
+             RETURN NEW;
+         END
+         $$",
+        "CREATE CONSTRAINT TRIGGER insert_child_at_commit AFTER INSERT ON parent
+         DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION insert_child_at_commit()",
+    ] {
+        admin
+            .execute_raw(Statement::from_string(DbBackend::Postgres, sql.to_owned()))
+            .await?;
+    }
+    Ok(())
+}
