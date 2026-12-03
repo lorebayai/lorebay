@@ -65,17 +65,17 @@ that depends on a crate under `libs/rust/` can observe.
   `public_url`, `users_file: Option<PathBuf>`, upload settings and file
   cleanup ages. Use its builder or defaults for the new keys. Auth's
   `Config` gains token lifetimes and rate limits.
-- **Breaking:** `lorebay-auth` exports its sign-in, user and agent API
-  routes, root OAuth routes, `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
+- **Breaking:** `lorebay_auth::routes()` serves the sign-in, user and
+  agent API routes instead of an empty router, and `oauth_routes()` serves
+  the root OAuth routes. Both answer a database pool or write timeout with
+  503 `server.timeout` and `Retry-After: 1`. `lorebay-auth` also exports
+  `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
   `WEB_API_SURFACE`, `MCP_PATH`, `TENANT_ID`, `sync_people`, `list_options`,
   `ConsentPages` and `default_consent_pages`, `AgentCaller`, `PersonCaller`,
   `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`, `AuthError`,
   `hash_password`, `no_store_headers`, `CredentialCleanupError`,
   `RemovedCredentials` and `remove_expired_credentials`.
-  Its HTTP and OAuth routes return 503 `server.timeout` with `Retry-After: 1`
-  for database pool and write timeouts instead of 500. `AuthError` gains
-  `Timeout`.
-  `lorebay-server` adds `consent_pages` on its builder, `create_data_directory`,
+- `lorebay-server` adds `consent_pages` on its builder, `create_data_directory`,
   `library_settings` (with the host's MCP server name), `library_state`,
   and the `local_files` module with the URL-based store. The builder's MCP
   server name defaults to `Lorebay`; the daemon supplies `lorebayd`.

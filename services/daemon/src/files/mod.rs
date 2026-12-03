@@ -11,6 +11,7 @@ use axum::{Json, Router};
 use futures_util::stream::try_unfold;
 use lorebay_core::{AgentFileError, check_agent_file_download};
 use lorebay_problem::ProblemDetails;
+use lorebay_server::local_files::StorageError;
 use lorebay_storage::FileOperation;
 use lorebay_types::Secret;
 use serde::Deserialize;
@@ -21,7 +22,6 @@ use typed_builder::TypedBuilder;
 
 use crate::api::ApiError;
 use crate::server::ServerState;
-use lorebay_server::local_files::StorageError;
 
 use headers::download_headers;
 
