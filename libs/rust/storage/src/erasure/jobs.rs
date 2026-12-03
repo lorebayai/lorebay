@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use futures_util::{FutureExt, future::BoxFuture};
-use lorebay_database::WriteError;
 use lorebay_jobs::{Job, JobContext, ProcessRole, RunMode, every};
 use lorebay_types::Clock;
 use opentelemetry::{
@@ -200,7 +199,7 @@ impl PurgeJob {
                         .write(async |tx| self.claim_class(tx, blocked, class).await),
                 )
                 .await
-                .map_err(write_error)?;
+                .map_err(StorageError::from)?;
             if claimed.is_some() {
                 return Ok(claimed);
             }
@@ -271,7 +270,7 @@ impl PurgeJob {
                 Ok::<_, StorageError>(())
             }))
             .await
-            .map_err(write_error)
+            .map_err(StorageError::from)
     }
 
     async fn chunk(&self, context: &JobContext, row: &Model) -> Result<Outcome, StorageError> {
@@ -288,7 +287,7 @@ impl PurgeJob {
                     .write(async |tx| self.commit_chunk(tx, row).await),
             )
             .await
-            .map_err(write_error)
+            .map_err(StorageError::from)
     }
 
     async fn commit_chunk(
@@ -513,13 +512,6 @@ async fn insert_children(
     previous
         .map(|after| Progress::Planning { after })
         .ok_or(StorageError::Corrupt)
-}
-
-fn write_error(error: WriteError<StorageError>) -> StorageError {
-    match error {
-        WriteError::Operation(error) => error,
-        error => StorageError::Other(error.into()),
-    }
 }
 
 fn states(row: &Model) -> Result<States, StorageError> {

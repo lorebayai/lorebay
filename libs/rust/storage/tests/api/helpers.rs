@@ -1,4 +1,5 @@
 use std::env;
+use std::io::{self, Write};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,9 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
-use lorebay_database::{
-    Database as RuntimeDatabase, DatabaseOptions, migrate_database, open_database,
-};
+use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, migrate_database};
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Part, S3BlobStore, S3Config,
     StorageError, Upload,
@@ -20,7 +19,7 @@ use lorebay_storage::{LocalKeyFile, Scope, ScopeChain, ScopeKind, migrations};
 use lorebay_testkit::database::{PostgresDatabase, postgres};
 use lorebay_testkit::object_store::TestObjectStore;
 use lorebay_types::Clock;
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::DatabaseConnection;
 use sea_orm_migration::SchemaManager;
 use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
@@ -32,17 +31,31 @@ pub const TIMEOUT: Duration = Duration::from_secs(20);
 pub struct KeyDatabase {
     pub database: DatabaseConnection,
     pub runtime: RuntimeDatabase,
+    pub options: DatabaseOptions,
     pub directory: TempDir,
     postgres: Option<PostgresDatabase>,
 }
 
 pub struct TestClock(Mutex<SystemTime>);
 
+pub struct LogWriter(pub Arc<Mutex<Vec<u8>>>);
+
 /// A blob store whose parts fail and whose first abort never ends; it reports each abort's
 /// number as the abort starts.
 pub struct StallingAborts {
     aborts: AtomicUsize,
     started: UnboundedSender<usize>,
+}
+
+impl Write for LogWriter {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 impl StallingAborts {
@@ -141,22 +154,6 @@ impl KeyDatabase {
         } else {
             None
         };
-        let database = if let Some(postgres) = &postgres {
-            let mut options = ConnectOptions::new(postgres.url());
-            options.sqlx_logging(false).max_connections(5);
-            Database::connect(options).await.unwrap()
-        } else {
-            open_database(None, directory.path()).await.unwrap()
-        };
-        migrate_database(&database, async |transaction| {
-            let manager = SchemaManager::new(transaction);
-            for migration in migrations().into_iter().chain(lorebay_jobs::migrations()) {
-                migration.up(&manager).await?;
-            }
-            Ok(())
-        })
-        .await
-        .unwrap();
         let url = postgres.as_ref().map_or_else(
             || {
                 format!(
@@ -167,10 +164,22 @@ impl KeyDatabase {
             |postgres| postgres.url().to_owned(),
         );
         let options = DatabaseOptions::from_url(url.into()).unwrap();
+        let database = options.connect_for_migrations().await.unwrap();
+        migrate_database(&database, async |transaction| {
+            let manager = SchemaManager::new(transaction);
+            for migration in migrations().into_iter().chain(lorebay_jobs::migrations()) {
+                migration.up(&manager).await?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        database.close().await.unwrap();
         let runtime = RuntimeDatabase::connect(&options).await.unwrap();
         Self {
-            database,
+            database: runtime.connection().clone(),
             runtime,
+            options,
             directory,
             postgres,
         }
@@ -186,7 +195,6 @@ impl KeyDatabase {
 
     pub async fn close(self) {
         self.runtime.connection().clone().close().await.unwrap();
-        self.database.close().await.unwrap();
         if let Some(postgres) = self.postgres {
             postgres.remove().await.unwrap();
         }
