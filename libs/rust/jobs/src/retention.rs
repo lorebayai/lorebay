@@ -121,15 +121,19 @@ async fn child_candidates(
     let mut expired_parents = Query::select();
     expired_parents
         .and_where(column(&parent, rule.age_column).lt(cutoff))
-        .from_as(Alias::new(rule.table), parent);
+        .from_as(Alias::new(rule.table), parent.clone());
     let filter = if backend == Backend::Postgres {
         foreign_key.in_subquery(expired_parents.expr(parent_key).take())
     } else if sqlite_matching_affinity(transaction, rule, child).await? {
-        // Matching affinities allow the child index and still use the parent's collation.
-        return Ok(expired_parents
-            .join(JoinType::InnerJoin, table, parent_key.eq(foreign_key))
-            .distinct()
-            .take());
+        let parent_table = Alias::new(rule.table);
+        let identity =
+            sqlite_identity(transaction, &parent_table, &parent, &expired_parents).await?;
+        return Ok(representative_join(
+            expired_parents,
+            table,
+            parent_key.eq(foreign_key),
+            identity,
+        ));
     } else {
         // SQLite foreign keys compare using the parent key's collation and affinity.
         let value_without_affinity = Func::coalesce([foreign_key.clone(), foreign_key]);
@@ -139,6 +143,26 @@ async fn child_candidates(
         Expr::exists(expired_parents)
     };
     Ok(Query::select().from(table).and_where(filter).take())
+}
+
+fn representative_join(
+    mut parents: SelectStatement,
+    child: Alias,
+    link: Expr,
+    identity: Vec<Expr>,
+) -> SelectStatement {
+    // A first-match lookup keeps duplicate parent keys from multiplying the join.
+    let first = parents
+        .clone()
+        .exprs(identity.iter().cloned())
+        .and_where(link.clone())
+        .limit(1)
+        .take();
+    parents
+        .join(JoinType::InnerJoin, child, link)
+        .and_where(row_handle(identity).eq(Expr::SubQuery(None, Box::new(first.into()))))
+        .distinct()
+        .take()
 }
 
 async fn delete_batches(
@@ -193,17 +217,20 @@ async fn prepare_claim(
     let identity = match backend {
         // Tuple locations can repeat across physical partitions of one table.
         Backend::Postgres => vec![column(&table, "tableoid"), column(&table, "ctid")],
-        Backend::Sqlite => sqlite_identity(transaction, &table, &claim).await?,
+        Backend::Sqlite => sqlite_identity(transaction, &table, &table, &claim).await?,
     };
     claim.exprs(identity.iter().cloned()).limit(RETENTION_BATCH);
     if backend == Backend::Postgres {
         claim.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
     }
-    let handle = match identity.as_slice() {
+    Ok((table, claim, row_handle(identity)))
+}
+
+fn row_handle(identity: Vec<Expr>) -> Expr {
+    match identity.as_slice() {
         [handle] => handle.clone(),
         _ => Expr::tuple(identity),
-    };
-    Ok((table, claim, handle))
+    }
 }
 
 fn column(table: &Alias, name: &str) -> Expr {
@@ -214,6 +241,7 @@ fn column(table: &Alias, name: &str) -> Expr {
 async fn sqlite_identity(
     transaction: &DatabaseTransaction,
     table: &Alias,
+    source: &Alias,
     candidates: &SelectStatement,
 ) -> Result<Vec<Expr>, DbErr> {
     let target = sqlite_target(transaction, table).await?;
@@ -237,9 +265,16 @@ async fn sqlite_identity(
             .into_iter()
             .find(|alias| names.iter().all(|name| !name.eq_ignore_ascii_case(alias)))
     {
-        return Ok(vec![column(table, alias)]);
+        return Ok(vec![column(source, alias)]);
     }
-    sqlite_primary_key(transaction, table, candidates, rows.iter().zip(names)).await
+    sqlite_primary_key(
+        transaction,
+        table,
+        source,
+        candidates,
+        rows.iter().zip(names),
+    )
+    .await
 }
 
 async fn sqlite_columns(
@@ -358,6 +393,7 @@ async fn sqlite_target(
 async fn sqlite_primary_key(
     transaction: &DatabaseTransaction,
     table: &Alias,
+    source: &Alias,
     candidates: &SelectStatement,
     columns: impl IntoIterator<Item = (&QueryResult, String)>,
 ) -> Result<Vec<Expr>, DbErr> {
@@ -365,7 +401,7 @@ async fn sqlite_primary_key(
     let mut missing = Condition::any();
     for (metadata, name) in columns {
         if metadata.try_get::<i64>("", "pk")? > 0 {
-            let key = column(table, &name);
+            let key = column(source, &name);
             if metadata.try_get::<i64>("", "notnull")? == 0 {
                 missing = missing.add(key.clone().is_null());
             }

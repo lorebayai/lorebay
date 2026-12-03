@@ -91,6 +91,54 @@ async fn retention_drains_sparse_expiry_with_indexed_child_keys() -> Result<()> 
     Ok(())
 }
 
+#[tokio::test]
+async fn retention_drains_children_when_expired_parents_share_key() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let fixture = test_database().await?;
+    create_logical_link(&fixture.admin).await?;
+    seed_shared_keys(&fixture.admin).await?;
+    prepare_sparse_indexes(&fixture.admin).await?;
+
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        jobs(vec![rule(CHILDREN)]),
+    )
+    .await?;
+    let connection = fixture.database.connection();
+    let completion = timeout(Duration::from_secs(8), async {
+        while has_row(connection, PARENT, Expr::val("shared")).await? {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), DbErr>(())
+    })
+    .await;
+    runner.stop().await;
+
+    let expired_children = Query::select()
+        .expr(Expr::val(1))
+        .from(Alias::new(CHILD))
+        .and_where(Expr::col(Alias::new("parent_id")).eq("shared"))
+        .limit(1)
+        .to_owned();
+    assert!(
+        connection.query_one(&expired_children).await?.is_none(),
+        "multiple expired parents with the same key qualify each child once"
+    );
+    assert!(
+        !has_row(connection, PARENT, Expr::val("shared")).await?,
+        "expiry continues through all parents that shared the key"
+    );
+    assert!(
+        has_row(connection, PARENT, Expr::val("1")).await?
+            && has_row(connection, CHILD, Expr::val(-1)).await?,
+        "the current parent and its child survive expiry"
+    );
+    completion??;
+    Ok(())
+}
+
 async fn reject_target_without_pruning(invalid_table: &str) -> Result<()> {
     if backend() != Backend::Sqlite {
         return Ok(());
@@ -266,6 +314,84 @@ async fn seed_sparse_rows(admin: &DatabaseConnection) -> Result<()> {
         .select_from(child_rows)?
         .with_cte(row_numbers(PARENTS));
     admin.execute(&children).await?;
+    Ok(())
+}
+
+async fn create_logical_link(admin: &DatabaseConnection) -> Result<(), DbErr> {
+    let schema = SchemaManager::new(admin);
+    schema
+        .create_table(
+            Table::create()
+                .table(Alias::new(PARENT))
+                .col(text(Alias::new("id")))
+                .col(timestamp_with_time_zone(Alias::new("ended_at")))
+                .to_owned(),
+        )
+        .await?;
+    schema
+        .create_table(
+            Table::create()
+                .table(Alias::new(CHILD))
+                .col(integer(Alias::new("id")))
+                .col(text(Alias::new("parent_id")))
+                .primary_key(
+                    Index::create()
+                        .name("retention_child_pkey")
+                        .col(Alias::new("id")),
+                )
+                .to_owned(),
+        )
+        .await?;
+    schema
+        .create_index(
+            Index::create()
+                .name("retention_target_id_idx")
+                .table(Alias::new(PARENT))
+                .col(Alias::new("id"))
+                .to_owned(),
+        )
+        .await
+}
+
+async fn seed_shared_keys(admin: &DatabaseConnection) -> Result<()> {
+    const PARENTS_PER_AGE: i32 = 250_000;
+    const CHILDREN_WITH_SHARED_KEY: i32 = 900;
+    let sequence = Alias::new("sequence");
+    let number = Expr::col(Alias::new("number"));
+    let now = Utc::now();
+    for (key, time) in [
+        (Expr::val("shared"), now - TimeDelta::days(2)),
+        (number.clone().cast_as(Alias::new("text")), now),
+    ] {
+        let rows = Query::select()
+            .expr(key)
+            .expr(Expr::val(time))
+            .from(sequence.clone())
+            .to_owned();
+        let mut insert = Query::insert();
+        insert
+            .into_table(Alias::new(PARENT))
+            .columns([Alias::new("id"), Alias::new("ended_at")]);
+        insert
+            .select_from(rows)?
+            .with_cte(row_numbers(PARENTS_PER_AGE));
+        admin.execute(&insert).await?;
+    }
+
+    let rows = Query::select()
+        .expr(number)
+        .expr(Expr::val("shared"))
+        .from(sequence)
+        .to_owned();
+    let mut insert = Query::insert();
+    insert
+        .into_table(Alias::new(CHILD))
+        .columns([Alias::new("id"), Alias::new("parent_id")]);
+    insert
+        .select_from(rows)?
+        .with_cte(row_numbers(CHILDREN_WITH_SHARED_KEY));
+    admin.execute(&insert).await?;
+    insert_child(admin, CHILD, -1, "1").await?;
     Ok(())
 }
 
