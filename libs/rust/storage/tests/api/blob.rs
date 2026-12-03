@@ -8,7 +8,7 @@ use tokio::join;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-use crate::helpers::{bytes_of, chunks, fake_store, read_all, store, wait_for_uploads};
+use crate::helpers::{bytes_of, chunks, fake_store, poll_until, read_all, store};
 
 const CHUNK_LEN: usize = 1024 * 1024;
 
@@ -176,9 +176,19 @@ async fn delete_aborts_a_multipart_write_left_there() {
     let dropped = "objects/dropped";
     let stalled = chunks(bytes_of(PART_LEN + 1), CHUNK_LEN).chain(stream::pending());
     let writing = tokio::spawn(write(Arc::clone(&store), dropped, stalled.boxed()));
-    let open = wait_for_uploads(&service, dropped, |uploads| !uploads.is_empty()).await;
-    assert_eq!(open.len(), 1);
+    // The abort must not race an in-flight part, which could land after it.
+    let landed = poll_until(
+        async || service.parts(dropped).await.unwrap(),
+        |parts| !parts.is_empty(),
+    )
+    .await;
+    assert_eq!(landed, [1]);
+    assert_eq!(service.uploads(dropped).await.unwrap().len(), 1);
     writing.abort();
-    let open = wait_for_uploads(&service, dropped, <[String]>::is_empty).await;
+    let open = poll_until(
+        async || service.uploads(dropped).await.unwrap(),
+        Vec::is_empty,
+    )
+    .await;
     assert_eq!(open, Vec::<String>::new());
 }

@@ -49,17 +49,13 @@ pub fn chunks(bytes: Vec<u8>, chunk_len: usize) -> ByteStream<'static> {
     stream::iter(chunks).boxed()
 }
 
-/// Polls the multipart writes open at `location` until `done` accepts them.
-pub async fn wait_for_uploads(
-    service: &TestObjectStore,
-    location: &str,
-    done: impl Fn(&[String]) -> bool,
-) -> Vec<String> {
+/// Polls `read` until `done` accepts its value, or the timeout passes, and returns the last value.
+pub async fn poll_until<T>(read: impl AsyncFn() -> T, done: impl Fn(&T) -> bool) -> T {
     let deadline = Instant::now() + TIMEOUT;
     loop {
-        let uploads = service.uploads(location).await.unwrap();
-        if done(&uploads) || Instant::now() > deadline {
-            return uploads;
+        let value = read().await;
+        if done(&value) || Instant::now() > deadline {
+            return value;
         }
         sleep(POLL).await;
     }

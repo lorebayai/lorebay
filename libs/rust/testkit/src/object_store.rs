@@ -37,6 +37,24 @@ impl TestObjectStore {
         &self.endpoint
     }
 
+    /// The numbers of the parts that have landed in the multipart writes open at `location`.
+    pub async fn parts(&self, location: &str) -> Result<Vec<i32>> {
+        let mut numbers = Vec::new();
+        for upload_id in self.uploads(location).await? {
+            let page = self
+                .client
+                .list_parts()
+                .bucket(&self.bucket)
+                .key(location)
+                .upload_id(upload_id)
+                .send()
+                .await
+                .context("could not list a multipart write's parts")?;
+            numbers.extend(page.parts().iter().filter_map(|part| part.part_number()));
+        }
+        Ok(numbers)
+    }
+
     pub fn region(&self) -> &str {
         REGION
     }
