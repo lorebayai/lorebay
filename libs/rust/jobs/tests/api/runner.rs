@@ -8,13 +8,14 @@ use futures_util::future::BoxFuture;
 use lorebay_database::Backend;
 use lorebay_jobs::{
     InProcessLeases, Job, JobContext, JobLeases, JobLeasesCapabilities, JobRunner, LeaseKey,
-    LeaseSession, ProcessRole, RunMode, RunnerError,
+    LeaseSession, ProcessRole, RunMode, RunnerError, RunningJobs,
 };
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use tokio::sync::Notify;
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::helpers::{CountingJob, backend, eventually, test_database};
+use crate::helpers::{CountingJob, TestDatabase, backend, eventually, test_database};
 
 #[tokio::test]
 async fn two_runners_run_a_job_once() -> Result<()> {
@@ -68,10 +69,68 @@ async fn stop_frees_lease_for_other_runner() -> Result<()> {
 }
 
 #[tokio::test]
-#[expect(
-    clippy::disallowed_methods,
-    reason = "the query builder cannot terminate Postgres backends"
-)]
+async fn runner_batches_every_missing_lease_and_checks_an_empty_round() -> Result<()> {
+    let database = test_database().await?;
+    let (leases, holder) = database.leases_for_two_processes();
+    let mut holder = holder.open().await?;
+    let keys: Vec<LeaseKey> = (910..930).map(LeaseKey::new).collect();
+    let held = &keys[10..];
+    assert_eq!(
+        holder.try_take(held).await?,
+        held,
+        "half the keys are held at startup"
+    );
+    let jobs: Vec<_> = keys
+        .iter()
+        .map(|&key| {
+            Arc::new(CountingJob::new(
+                format!("job-{}", key.get()),
+                RunMode::Leased(key),
+            ))
+        })
+        .collect();
+    let (runner, mut observed) = start_observed_runner(&database, leases, &jobs).await?;
+    assert_eq!(
+        next_call(&mut observed).await?,
+        SessionCall::Take(keys.clone()),
+        "startup tries every key in one session call"
+    );
+    eventually(Duration::from_secs(1), || {
+        jobs[..10].iter().all(|job| job.active() == 1)
+    })
+    .await?;
+    assert!(
+        jobs[10..].iter().all(|job| job.active() == 0),
+        "the first batch respects held keys"
+    );
+    holder.close().await?;
+
+    assert_eq!(
+        next_call(&mut observed).await?,
+        SessionCall::Take(held.to_vec()),
+        "the next round tries every missing key in one call"
+    );
+    eventually(Duration::from_secs(5), || {
+        jobs.iter().all(|job| job.active() == 1)
+    })
+    .await?;
+    assert_eq!(
+        next_call(&mut observed).await?,
+        SessionCall::Take(Vec::new()),
+        "a round with no missing keys still checks the session in one call"
+    );
+    if backend() == Backend::Postgres {
+        terminate_lease_connection(&database).await?;
+        eventually(Duration::from_secs(10), || {
+            jobs.iter().all(|job| job.active() == 0)
+        })
+        .await?;
+    }
+    runner.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
 async fn lost_lease_connection_stops_every_job() -> Result<()> {
     if backend() == Backend::Sqlite {
         return Ok(());
@@ -97,19 +156,7 @@ async fn lost_lease_connection_stops_every_job() -> Result<()> {
     })
     .await?;
 
-    let terminated = database
-        .admin
-        .query_all_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
-         WHERE application_name = 'lorebay-job-leases' AND datname = current_database()",
-        ))
-        .await?;
-    assert_eq!(
-        terminated.len(),
-        1,
-        "all the jobs share one lease connection"
-    );
+    terminate_lease_connection(&database).await?;
 
     eventually(Duration::from_secs(10), || {
         first.active() == 0 && second.active() == 0
@@ -209,8 +256,10 @@ async fn start_runs_only_jobs_for_its_roles() -> Result<()> {
         JobRunner::start(database.settings(leases), vec![serve.clone(), work.clone()]).await?;
     eventually(Duration::from_secs(1), || work.active() == 1).await?;
     let mut session = observer.open().await?;
-    assert!(
-        session.try_take(LeaseKey::new(900)).await?,
+    let unused_key = LeaseKey::new(900);
+    assert_eq!(
+        session.try_take(&[unused_key]).await?,
+        [unused_key],
         "the runner leaves leases of other roles free"
     );
     session.close().await?;
@@ -250,7 +299,7 @@ async fn cancelled_start_releases_lease_without_leaving_job_active() -> Result<(
         reached = timeout(Duration::from_secs(1), next_attempt.notified()) => reached?,
     }
     assert!(
-        !peer.try_take(first_key).await?,
+        peer.try_take(&[first_key]).await?.is_empty(),
         "startup holds the first lease while trying the second"
     );
     // A prematurely spawned job can start while startup waits for the second lease.
@@ -258,8 +307,9 @@ async fn cancelled_start_releases_lease_without_leaving_job_active() -> Result<(
 
     drop(startup);
 
-    assert!(
-        peer.try_take(first_key).await?,
+    assert_eq!(
+        peer.try_take(&[first_key]).await?,
+        [first_key],
         "cancelled startup frees the lease for another session"
     );
     assert_eq!(
@@ -294,14 +344,15 @@ async fn stop_holds_lease_until_active_step_finishes() -> Result<()> {
 
     let mut session = observer.open().await?;
     assert!(
-        !session.try_take(key).await?,
+        session.try_take(&[key]).await?.is_empty(),
         "shutdown keeps the lease during the current step"
     );
     job.finish.notify_one();
     timeout(Duration::from_secs(2), stop).await??;
     assert_eq!(job.job.active(), 0, "shutdown joins the completed step");
-    assert!(
-        session.try_take(key).await?,
+    assert_eq!(
+        session.try_take(&[key]).await?,
+        [key],
         "the lease is free after the step finishes"
     );
     session.close().await?;
@@ -360,6 +411,125 @@ async fn stalled_claims_rows_job_restarts() -> Result<()> {
     Ok(())
 }
 
+async fn start_observed_runner(
+    database: &TestDatabase,
+    leases: Arc<dyn JobLeases>,
+    jobs: &[Arc<CountingJob>],
+) -> Result<(RunningJobs, UnboundedReceiver<SessionCall>)> {
+    let registered = jobs
+        .iter()
+        .cloned()
+        .map(|job| job as Arc<dyn Job>)
+        .collect();
+    let (calls, observed) = unbounded_channel();
+    let round_delay = if backend() == Backend::Postgres {
+        Duration::from_secs(3)
+    } else {
+        Duration::ZERO
+    };
+    let leases = Arc::new(ObservedLeases {
+        leases,
+        calls,
+        round_delay,
+    });
+    let runner = JobRunner::start(database.settings(leases), registered).await?;
+    Ok((runner, observed))
+}
+
+async fn next_call(observed: &mut UnboundedReceiver<SessionCall>) -> Result<SessionCall> {
+    timeout(Duration::from_secs(7), observed.recv())
+        .await?
+        .context("the runner keeps its lease session active")
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the query builder cannot terminate Postgres backends"
+)]
+async fn terminate_lease_connection(database: &TestDatabase) -> Result<()> {
+    let terminated = database
+        .admin
+        .query_all_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity \
+         WHERE application_name = 'lorebay-job-leases' AND datname = current_database()",
+        ))
+        .await?;
+    assert_eq!(
+        terminated.len(),
+        1,
+        "all the jobs share one lease connection"
+    );
+
+    Ok(())
+}
+
+#[derive(Debug, Eq, PartialEq)]
+enum SessionCall {
+    Close,
+    Free(LeaseKey),
+    Heartbeat,
+    Take(Vec<LeaseKey>),
+}
+
+#[derive(Debug)]
+struct ObservedLeases {
+    leases: Arc<dyn JobLeases>,
+    calls: UnboundedSender<SessionCall>,
+    round_delay: Duration,
+}
+
+impl JobLeases for ObservedLeases {
+    fn capabilities(&self) -> JobLeasesCapabilities {
+        self.leases.capabilities()
+    }
+
+    fn open(&self) -> BoxFuture<'_, Result<Box<dyn LeaseSession>>> {
+        Box::pin(async {
+            let session: Box<dyn LeaseSession> = Box::new(ObservedSession {
+                session: self.leases.open().await?,
+                calls: self.calls.clone(),
+                round_delay: self.round_delay,
+            });
+            Ok(session)
+        })
+    }
+}
+
+struct ObservedSession {
+    session: Box<dyn LeaseSession>,
+    calls: UnboundedSender<SessionCall>,
+    round_delay: Duration,
+}
+
+impl LeaseSession for ObservedSession {
+    fn try_take<'a>(&'a mut self, keys: &'a [LeaseKey]) -> BoxFuture<'a, Result<Vec<LeaseKey>>> {
+        Box::pin(async move {
+            let _ = self.calls.send(SessionCall::Take(keys.to_vec()));
+            sleep(self.round_delay).await;
+            self.session.try_take(keys).await
+        })
+    }
+
+    fn free(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
+        let _ = self.calls.send(SessionCall::Free(key));
+        self.session.free(key)
+    }
+
+    fn heartbeat(&mut self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async {
+            let _ = self.calls.send(SessionCall::Heartbeat);
+            sleep(self.round_delay).await;
+            self.session.heartbeat().await
+        })
+    }
+
+    fn close(self: Box<Self>) -> BoxFuture<'static, Result<()>> {
+        let _ = self.calls.send(SessionCall::Close);
+        self.session.close()
+    }
+}
+
 #[derive(Debug)]
 struct BlockedLeases {
     leases: InProcessLeases,
@@ -391,12 +561,20 @@ struct BlockedSession {
 }
 
 impl LeaseSession for BlockedSession {
-    fn try_take(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
-        if key == self.key {
-            self.requested.notify_one();
-            return Box::pin(pending());
-        }
-        self.session.try_take(key)
+    fn try_take<'a>(&'a mut self, keys: &'a [LeaseKey]) -> BoxFuture<'a, Result<Vec<LeaseKey>>> {
+        Box::pin(async move {
+            if keys.contains(&self.key) {
+                let available: Vec<_> = keys
+                    .iter()
+                    .copied()
+                    .filter(|&key| key != self.key)
+                    .collect();
+                self.session.try_take(&available).await?;
+                self.requested.notify_one();
+                return pending().await;
+            }
+            self.session.try_take(keys).await
+        })
     }
 
     fn free(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {

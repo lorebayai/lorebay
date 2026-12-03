@@ -2,8 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
+use anyhow::Result;
 use lorebay_database::Database;
 use tokio::task::{Id, JoinError, JoinSet};
+use tokio::time::error::Elapsed;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
 use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
@@ -41,17 +43,13 @@ impl Supervisor {
         }
     }
 
-    pub(crate) async fn start(&mut self) {
-        self.round(Round::Startup).await;
-    }
-
-    async fn round(&mut self, round: Round) {
+    pub(crate) async fn round(&mut self) {
         if self.session.is_none() && !self.open().await {
             return;
         }
-        if self.call(LeaseCall::Heartbeat).await.is_none() {
+        let Some(session) = self.session.as_mut() else {
             return;
-        }
+        };
 
         let now = Instant::now();
         let candidates: Vec<LeaseKey> = self
@@ -60,33 +58,24 @@ impl Supervisor {
             .filter(|(_, job)| !job.held && job.ready_at <= now)
             .map(|(&key, _)| key)
             .collect();
-        // Startup can be cancelled at any lease await, so jobs start only once those calls end.
-        let mut staged = Vec::new();
-        for key in candidates {
-            if self.stop.is_cancelled() {
-                break;
+        let result = timeout(CALL_TIMEOUT, session.try_take(&candidates)).await;
+        // A cancelled startup releases its session safely because no jobs start before this await.
+        if let Some(keys) = self.finish_call(result).await {
+            for key in keys {
+                self.start_job(key);
             }
-            match self.call(LeaseCall::Take(key)).await {
-                Some(true) if matches!(round, Round::Startup) => staged.push(key),
-                Some(true) => self.start_job(key),
-                Some(false) => {}
-                None => return,
-            }
-        }
-        for key in staged {
-            self.start_job(key);
         }
     }
 
     pub(crate) async fn run(mut self) {
         let mut rounds = interval_at(Instant::now() + ROUND_INTERVAL, ROUND_INTERVAL);
-        rounds.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 biased;
                 () = self.stop.cancelled() => break,
                 Some(ended) = self.running.join_next_with_id() => self.end_job(ended).await,
-                _ = rounds.tick() => self.round(Round::Scheduled).await,
+                _ = rounds.tick() => self.round().await,
             }
         }
         self.drain(rounds).await;
@@ -109,23 +98,21 @@ impl Supervisor {
         }
     }
 
-    async fn call(&mut self, call: LeaseCall) -> Option<bool> {
-        let session = self.session.as_mut()?;
-        match timeout(CALL_TIMEOUT, async {
-            match call {
-                LeaseCall::Free(key) => session.free(key).await,
-                LeaseCall::Heartbeat => session.heartbeat().await.map(|()| true),
-                LeaseCall::Take(key) => session.try_take(key).await,
-            }
-        })
-        .await
-        {
+    async fn finish_call<T>(&mut self, result: Result<Result<T>, Elapsed>) -> Option<T> {
+        match result {
             Ok(Ok(answer)) => return Some(answer),
             Ok(Err(error)) => error!(%error, "lost the job lease session"),
             Err(_) => error!("a job lease call timed out"),
         }
         self.lose_session().await;
         None
+    }
+
+    async fn heartbeat(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            let result = timeout(CALL_TIMEOUT, session.heartbeat()).await;
+            self.finish_call(result).await;
+        }
     }
 
     fn start_job(&mut self, key: LeaseKey) {
@@ -167,8 +154,11 @@ impl Supervisor {
             }
             _ => None,
         };
-        if self.call(LeaseCall::Free(key)).await == Some(false) {
-            warn!(key = key.get(), "job lease was no longer held");
+        if let Some(session) = self.session.as_mut() {
+            let result = timeout(CALL_TIMEOUT, session.free(key)).await;
+            if self.finish_call(result).await == Some(false) {
+                warn!(key = key.get(), "job lease was no longer held");
+            }
         }
         if let Some(delay) = delay
             && let Some(leased) = self.jobs.get_mut(&key)
@@ -192,7 +182,7 @@ impl Supervisor {
                 biased;
                 Some(ended) = self.running.join_next_with_id() => self.end_job(ended).await,
                 _ = rounds.tick() => {
-                    self.call(LeaseCall::Heartbeat).await;
+                    self.heartbeat().await;
                 }
             }
         }
@@ -211,17 +201,6 @@ impl Supervisor {
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 const ROUND_INTERVAL: Duration = Duration::from_secs(5);
 const STEP_BACK: Duration = Duration::from_secs(10);
-
-enum LeaseCall {
-    Free(LeaseKey),
-    Heartbeat,
-    Take(LeaseKey),
-}
-
-enum Round {
-    Scheduled,
-    Startup,
-}
 
 struct LeasedJob {
     job: Arc<dyn Job>,

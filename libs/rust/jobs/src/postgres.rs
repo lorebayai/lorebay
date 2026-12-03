@@ -69,18 +69,27 @@ struct PostgresSession {
 
 #[cfg(feature = "postgres")]
 impl LeaseSession for PostgresSession {
-    fn try_take(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
+    fn try_take<'a>(&'a mut self, keys: &'a [LeaseKey]) -> BoxFuture<'a, Result<Vec<LeaseKey>>> {
         Box::pin(async move {
+            let mut seen = HashSet::new();
+            let requested: Vec<_> = keys
+                .iter()
+                .copied()
+                .filter(|&key| seen.insert(key))
+                .collect();
             // Postgres counts repeated acquisitions, but the port releases a key in one call.
-            if self.held.contains(&key) {
-                self.connection.heartbeat().await?;
-                return Ok(true);
-            }
-            let acquired = self.connection.try_take(key.get()).await?;
-            if acquired {
-                self.held.insert(key);
-            }
-            Ok(acquired)
+            let missing: Vec<_> = requested
+                .iter()
+                .copied()
+                .filter(|key| !self.held.contains(key))
+                .map(LeaseKey::get)
+                .collect();
+            let taken = self.connection.try_take(&missing).await?;
+            self.held.extend(taken.into_iter().map(LeaseKey::new));
+            Ok(requested
+                .into_iter()
+                .filter(|key| self.held.contains(key))
+                .collect())
         })
     }
 

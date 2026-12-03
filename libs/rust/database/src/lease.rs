@@ -46,14 +46,20 @@ impl LeaseConnection {
         Ok(Self { connection })
     }
 
-    /// Takes the lease immediately, or returns false if another session holds it.
-    pub async fn try_take(&mut self, key: i32) -> Result<bool, DbErr> {
-        sqlx::query_scalar("SELECT pg_try_advisory_lock($1, $2)")
-            .bind(LEASE_CLASS)
-            .bind(key)
-            .fetch_one(&mut self.connection)
-            .await
-            .map_err(connection_error)
+    /// Tries every key in one statement and answers the keys it took, including a session check for an empty batch.
+    pub async fn try_take(&mut self, keys: &[i32]) -> Result<Vec<i32>, DbErr> {
+        let answers = sqlx::query_as::<_, (i32, bool)>(
+            "SELECT t.k, pg_try_advisory_lock($2, t.k) FROM unnest($1::int4[]) AS t(k)",
+        )
+        .bind(keys)
+        .bind(LEASE_CLASS)
+        .fetch_all(&mut self.connection)
+        .await
+        .map_err(connection_error)?;
+        Ok(answers
+            .into_iter()
+            .filter_map(|(key, taken)| taken.then_some(key))
+            .collect())
     }
 
     /// Frees the lease, or returns false if this session did not hold it.

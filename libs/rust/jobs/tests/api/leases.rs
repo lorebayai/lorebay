@@ -24,22 +24,33 @@ async fn lease_session_releases_only_its_own_keys() -> Result<()> {
     let mut holder = left.open().await?;
     let mut peer = right.open().await?;
     let key = LeaseKey::new(902);
+    let next = LeaseKey::new(903);
 
-    assert!(holder.try_take(key).await?, "the key starts free");
-    assert!(holder.try_take(key).await?, "the holder still owns the key");
+    assert_eq!(holder.try_take(&[key]).await?, [key], "the key starts free");
+    assert_eq!(
+        holder.try_take(&[key, key]).await?,
+        [key],
+        "a repeated key has one lease in the session"
+    );
     assert!(
         !peer.free(key).await?,
         "another session cannot release the lease"
     );
-    assert!(!peer.try_take(key).await?, "only one session holds the key");
+    assert_eq!(
+        peer.try_take(&[key, next, next]).await?,
+        [next],
+        "a batch takes the available key while respecting another session's lease"
+    );
     assert!(holder.free(key).await?, "a holder can release its key");
-    assert!(
-        peer.try_take(key).await?,
+    assert_eq!(
+        peer.try_take(&[key]).await?,
+        [key],
         "one release makes the key available"
     );
     peer.close().await?;
-    assert!(
-        holder.try_take(key).await?,
+    assert_eq!(
+        holder.try_take(&[key, next]).await?,
+        [key, next],
         "closing releases every held key"
     );
     holder.close().await?;
@@ -53,12 +64,12 @@ async fn dropping_lease_session_releases_its_keys() -> Result<()> {
     let mut holder = left.open().await?;
     let mut peer = right.open().await?;
     let key = LeaseKey::new(903);
-    assert!(holder.try_take(key).await?, "the key starts free");
+    assert_eq!(holder.try_take(&[key]).await?, [key], "the key starts free");
 
     drop(holder);
 
     timeout(Duration::from_secs(2), async {
-        while !peer.try_take(key).await? {
+        while peer.try_take(&[key]).await?.is_empty() {
             sleep(Duration::from_millis(20)).await;
         }
         Ok::<(), Error>(())

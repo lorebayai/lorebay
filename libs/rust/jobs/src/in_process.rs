@@ -36,17 +36,18 @@ struct InProcessSession {
 }
 
 impl LeaseSession for InProcessSession {
-    fn try_take(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
+    fn try_take<'a>(&'a mut self, keys: &'a [LeaseKey]) -> BoxFuture<'a, Result<Vec<LeaseKey>>> {
         Box::pin(async move {
-            if self.owned.contains(&key) {
-                return Ok(true);
-            }
             let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            let acquired = held.insert(key);
-            if acquired {
-                self.owned.insert(key);
+            let mut seen = HashSet::new();
+            let mut taken = Vec::new();
+            for key in keys.iter().copied().filter(|&key| seen.insert(key)) {
+                if self.owned.contains(&key) || held.insert(key) {
+                    self.owned.insert(key);
+                    taken.push(key);
+                }
             }
-            Ok(acquired)
+            Ok(taken)
         })
     }
 

@@ -16,8 +16,9 @@ pub trait JobLeases: Debug + Send + Sync {
 }
 
 pub trait LeaseSession: Send {
-    /// Takes the key immediately, or returns false while another session holds it.
-    fn try_take(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>>;
+    /// Tries available keys in one call and answers the requested keys it holds, once per key.
+    /// An empty batch still reaches the session.
+    fn try_take<'a>(&'a mut self, keys: &'a [LeaseKey]) -> BoxFuture<'a, Result<Vec<LeaseKey>>>;
 
     /// Frees the key, or returns false if this session did not hold it.
     fn free(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>>;

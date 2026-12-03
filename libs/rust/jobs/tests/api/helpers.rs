@@ -48,7 +48,7 @@ impl TestDatabase {
 }
 
 pub struct CountingJob {
-    pub key: &'static str,
+    pub key: String,
     pub mode: RunMode,
     pub role: ProcessRole,
     pub running: Arc<AtomicUsize>,
@@ -57,9 +57,9 @@ pub struct CountingJob {
 }
 
 impl CountingJob {
-    pub fn new(key: &'static str, mode: RunMode) -> Self {
+    pub fn new(key: impl Into<String>, mode: RunMode) -> Self {
         Self {
-            key,
+            key: key.into(),
             mode,
             role: ProcessRole::Work,
             running: Arc::default(),
@@ -81,7 +81,7 @@ impl CountingJob {
 
 impl Job for CountingJob {
     fn key(&self) -> &str {
-        self.key
+        &self.key
     }
 
     fn role(&self) -> ProcessRole {
