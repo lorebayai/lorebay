@@ -6,6 +6,7 @@ import { Button } from "../../../primitives/button";
 import { CopyButton } from "../../../primitives/copy-button";
 import { DrawerTrigger } from "../../../primitives/drawer";
 import { cx } from "../../../styles/cx";
+import { ManualCopy } from "../manual-copy";
 import {
   Receipt,
   WaitingActions,
@@ -78,6 +79,7 @@ function WaitingDock({
   onOpenChange,
 }: WaitingDockProps) {
   const [localOpen, setLocalOpen] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const open = openProp ?? localOpen;
   const setOpen = onOpenChange ?? setLocalOpen;
   if (localOpen && !action) setLocalOpen(false);
@@ -134,6 +136,9 @@ function WaitingDock({
                 label={action.openLabel}
                 copiedLabel="Copied"
                 data-decision-dock-button=""
+                onResult={(result) => {
+                  setCopyFailed(result === "failed");
+                }}
               />
             ) : action.openDirect ? (
               <Button
@@ -194,6 +199,9 @@ function WaitingDock({
             </PhoneSheetContent>
           )}
         </PhoneSheet>
+      )}
+      {copyFailed && action?.copyText !== undefined && (
+        <ManualCopy value={action.copyText} label="Text to copy by hand" />
       )}
     </div>
   );

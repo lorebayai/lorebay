@@ -1,5 +1,8 @@
-import type { ReactNode } from "react";
+"use client";
+
+import { useState, type ReactNode } from "react";
 import { CopyButton } from "../../../primitives/copy-button";
+import { ManualCopy } from "../../shared/manual-copy";
 import type { RegistryAgent } from "./agent-registry";
 import css from "./agent-departure-effects.module.css";
 
@@ -22,6 +25,7 @@ export function AgentDepartureEffects({
   departure: AgentDeparture;
 }) {
   const { agents, access, stops, stays, stopPrompt } = departure;
+  const [copyFailed, setCopyFailed] = useState(false);
   const names = agentNames.format(agents.map(({ name }) => name));
 
   return (
@@ -54,7 +58,13 @@ export function AgentDepartureEffects({
         text={stopPrompt}
         size="sm"
         variant="secondary"
+        onResult={(result) => {
+          setCopyFailed(result === "failed");
+        }}
       />
+      {copyFailed && (
+        <ManualCopy value={stopPrompt} label="Stop prompt to copy by hand" />
+      )}
     </div>
   );
 }

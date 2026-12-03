@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Bot, Monitor } from "lucide-react";
 import { useRef, useState } from "react";
+import { within } from "storybook/test";
 import {
   SettingsHandoff,
   SettingsLayout,
@@ -331,6 +332,32 @@ export const RegistryOnPhone: Story = {
 };
 export const DisconnectSelected: Story = {
   render: () => <RegistryExample state="selected" />,
+};
+export const StopPromptCopyFailed: Story = {
+  render: () => <RegistryExample state="selected" />,
+  beforeEach: () => {
+    const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error("Clipboard denied")),
+      },
+    });
+    return () => {
+      if (saved) Object.defineProperty(navigator, "clipboard", saved);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    };
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const [disconnect] = await page.findAllByRole("button", {
+      name: /^Disconnect/u,
+    });
+    if (disconnect) await userEvent.click(disconnect);
+    await userEvent.click(
+      await page.findByRole("button", { name: /Copy a stop prompt/u }),
+    );
+  },
 };
 export const DisconnectedByYou: Story = {
   render: () => <RegistryExample state="disconnected" />,
