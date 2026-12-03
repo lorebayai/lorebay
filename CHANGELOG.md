@@ -45,6 +45,26 @@ that depends on a crate under `libs/rust/` can observe.
   the caller owner, adding, changing and removing members, the roster (which
   reads the Host's `agent_sign_in`), role and membership reads, and membership
   deletion for account removal.
+- **Breaking:** `lorebay-storage` removes `KeyProvider::signing_key` and
+  `SigningKey`; the refusing default key provider is removed. Providers
+  implement `generate` and return `KeyMaterial`/`WrappedKey` through typed
+  `KeyProviderError` errors; `WrappedKey::master_key_id` is a UUID.
+  `default_key_provider` returns `LocalKeyFile`, opened on first use.
+  `Config` gains `key_file` (unset by default) and `root` (`lorebay`). Its
+  create migration includes `scope_keys`; recreate existing databases.
+- **Breaking:** `lorebay-storage::StorageError` adds `Corrupt`,
+  `InvalidLocation`, `InvalidRange`, `InvalidScope`, `KeyFile`, `KeyRefused`,
+  `KeysUnavailable` and `ScopeErased`; update exhaustive matches.
+- `lorebay-storage` adds streaming sealing and range opening, checked scopes
+  and locations, and persistent scope-key chains. Roots share unwraps and
+  expire from a zeroed-on-drop cache after five minutes. Root-key generation
+  and unwrapping get one second per attempt and one retry for throttling,
+  unavailability and timeouts; retryable failures return
+  `StorageError::KeysUnavailable` (`storage.keys_unavailable`) with a retry
+  delay. Refused keys fail immediately, key-file errors return
+  `StorageError::KeyFile`, and internal errors return `StorageError::Other`.
+  A chain that disagrees with stored keys is refused before any key is
+  created, and locations enforce owner kinds.
 - **Breaking:** `lorebay-types`: `Secret`'s `Debug` output is `[redacted]`,
   and `Secret` implements `Display` with the same text. `lorebay-types` adds
   the keyset cursor codec (`encode_keyset_cursor`, `decode_keyset_cursor`,

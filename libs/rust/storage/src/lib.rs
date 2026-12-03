@@ -10,10 +10,17 @@ pub use local_file::*;
 pub use migration::*;
 pub use retention::*;
 pub use s3::*;
+pub use scope::*;
+pub use sealing::*;
 pub use signature::*;
 
 mod blob;
 mod config;
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "sea-orm-cli emits column variants in table order"
+)]
+mod entity;
 mod error;
 mod jobs;
 mod keys;
@@ -22,4 +29,6 @@ mod local_file;
 mod migration;
 mod retention;
 mod s3;
+mod scope;
+mod sealing;
 mod signature;

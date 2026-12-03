@@ -1,4 +1,9 @@
 use std::error::Error;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::{KeyProviderError, Scope};
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
 
@@ -9,6 +14,25 @@ pub enum StorageError {
     AlreadyExists(#[source] BoxError),
     #[error("a concurrent write conflicts at the location")]
     Conflict(#[source] BoxError),
+    #[error("the sealed bytes or scope key are corrupt")]
+    Corrupt,
+    #[error("invalid storage location: {0}")]
+    InvalidLocation(String),
+    #[error("invalid plaintext byte range {range:?} for {plain_len} bytes")]
+    InvalidRange { range: Range<u64>, plain_len: u64 },
+    #[error("invalid scope chain: {0}")]
+    InvalidScope(String),
+    #[error("key file {}: {reason}", path.display())]
+    KeyFile { path: PathBuf, reason: String },
+    #[error("the key provider refused the key")]
+    KeyRefused(#[source] KeyProviderError),
+    /// `storage.keys_unavailable`; retry after 1 second for throttling, 5 otherwise.
+    #[error("storage.keys_unavailable")]
+    KeysUnavailable {
+        retry_after: Duration,
+        #[source]
+        source: BoxError,
+    },
     /// Names the config key that is missing, such as `storage.s3.bucket`.
     #[error("`{0}` is not configured")]
     NotConfigured(&'static str),
@@ -16,6 +40,8 @@ pub enum StorageError {
     NotFound,
     #[error(transparent)]
     Other(#[from] anyhow::Error),
+    #[error("the scope is erased: {0:?}")]
+    ScopeErased(Scope),
     #[error("the object is larger than {limit} bytes")]
     TooLarge { limit: u64 },
     #[error("the {0} is not supported")]

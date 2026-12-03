@@ -1,0 +1,515 @@
+use std::fs::{self, Permissions};
+use std::io;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, join_all, pending};
+use lorebay_storage::{
+    Config, GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
+    LocalKeyFile, Location, RootCache, Scope, ScopeKey, ScopeKeys, StorageError,
+    TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, open, seal,
+};
+use sea_orm::ConnectionTrait;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use serde_json::{Value, json};
+use tempfile::tempdir;
+use tokio::time::sleep;
+use uuid::Uuid;
+
+use super::helpers::{KeyDatabase, TestClock, chain, chunks, read_all, version_scopes};
+
+#[tokio::test]
+async fn key_wrapped_before_rotation_still_unwraps() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("keys");
+    let provider = LocalKeyFile::new(Some(path.clone()));
+    let generated = provider.generate("tenant:a").await.unwrap();
+    let mut document: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let first = Uuid::parse_str(document["current"].as_str().unwrap()).unwrap();
+    assert_eq!(generated.wrapped.master_key_id, first);
+    assert_eq!(first.get_version_num(), 7);
+    let second = Uuid::now_v7();
+    let mut master = document["masters"][0].clone();
+    master["id"] = json!(second);
+    master["key"] = json!("AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=");
+    document["masters"].as_array_mut().unwrap().push(master);
+    document["current"] = json!(second);
+    fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+    let rotated = LocalKeyFile::new(Some(path.clone()));
+    let opened = rotated
+        .unwrap("tenant:a", &generated.wrapped)
+        .await
+        .unwrap();
+    assert_eq!(opened.expose(), generated.key.expose());
+    let signing = KeyMaterial::new(vec![42; 137]);
+    let wrapped = rotated.wrap(TOKEN_SIGNING_CONTEXT, &signing).await.unwrap();
+    assert_eq!(wrapped.master_key_id, second);
+    assert_eq!(
+        rotated
+            .unwrap(TOKEN_SIGNING_CONTEXT, &wrapped)
+            .await
+            .unwrap()
+            .expose(),
+        signing.expose()
+    );
+    assert_ne!(
+        rotated
+            .wrap(TOKEN_SIGNING_CONTEXT, &signing)
+            .await
+            .unwrap()
+            .bytes,
+        wrapped.bytes
+    );
+    assert_eq!(format!("{opened:?}"), "[redacted]");
+    let Err(KeyProviderError::UnknownMaster(id)) =
+        provider.unwrap(TOKEN_SIGNING_CONTEXT, &wrapped).await
+    else {
+        panic!("expected the rotated master to be unknown to the earlier provider");
+    };
+    assert_eq!(id, second);
+    for broken in [
+        json!({"version":2,"current":second,"masters":document["masters"]}),
+        json!({"version":1,"current":second,"masters":[]}),
+        json!({"version":1,"current":second,"masters":[document["masters"][1],document["masters"][1]]}),
+    ] {
+        fs::write(&path, serde_json::to_vec(&broken).unwrap()).unwrap();
+        assert_key_file(
+            LocalKeyFile::new(Some(path.clone()))
+                .generate("tenant:a")
+                .await,
+            &path,
+        );
+    }
+}
+
+#[tokio::test]
+async fn wrapped_key_is_refused_under_another_context() {
+    let directory = tempdir().unwrap();
+    let path = directory.path().join("keys");
+    let providers: Vec<_> = (0..8)
+        .map(|_| LocalKeyFile::new(Some(path.clone())))
+        .collect();
+    let generated = join_all(
+        providers
+            .iter()
+            .map(|provider| provider.generate("tenant:a")),
+    )
+    .await;
+    let generated: Vec<_> = generated.into_iter().map(Result::unwrap).collect();
+    assert!(
+        generated
+            .iter()
+            .all(|key| key.wrapped.master_key_id == generated[0].wrapped.master_key_id)
+    );
+    let provider = &providers[0];
+    let wrapped = &generated[0].wrapped;
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o7777,
+        0o600
+    );
+    for context in ["tenant:b", TOKEN_SIGNING_CONTEXT] {
+        assert!(matches!(
+            provider.unwrap(context, wrapped).await,
+            Err(KeyProviderError::InvalidKey)
+        ));
+    }
+    let mut corrupt = wrapped.clone();
+    corrupt.bytes[12] ^= 1;
+    assert!(matches!(
+        provider.unwrap("tenant:a", &corrupt).await,
+        Err(KeyProviderError::InvalidKey)
+    ));
+    let link = directory.path().join("link");
+    symlink(&path, &link).unwrap();
+    assert_key_file(
+        LocalKeyFile::new(Some(link.clone()))
+            .generate("tenant:a")
+            .await,
+        &link,
+    );
+    fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+    assert_key_file(
+        LocalKeyFile::new(Some(path.clone()))
+            .unwrap("tenant:a", wrapped)
+            .await,
+        &path,
+    );
+    assert!(matches!(
+        default_key_provider(&Config::default())
+            .generate("tenant:a")
+            .await,
+        Err(KeyProviderError::KeyFile { .. })
+    ));
+    assert_eq!(Config::default().root, "lorebay");
+    assert_eq!(Config::builder().build().root, "lorebay");
+}
+
+#[tokio::test]
+async fn concurrent_misses_on_a_root_share_one_unwrap() {
+    let fixture = KeyDatabase::new().await;
+    let clock = Arc::new(TestClock::new());
+    let scopes = version_scopes();
+    let seed = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock.clone());
+    let scope_chain = chain(&scopes);
+    let created: Vec<_> = join_all((0..8).map(|_| seed.for_write(&scope_chain)))
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_same_keys(&created).await;
+    let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
+    let keys = ScopeKeys::new(fixture.database.clone(), provider.clone(), clock);
+    for result in join_all((0..32).map(|_| keys.for_read(&scope_chain))).await {
+        result.unwrap();
+    }
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    let mut changed_parent = scopes.clone();
+    changed_parent[1].id = Uuid::now_v7();
+    assert!(matches!(
+        keys.for_write(&chain(&changed_parent)).await,
+        Err(StorageError::InvalidScope(_))
+    ));
+    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&changed_parent[..2])).await
+    else {
+        panic!("expected the invalid chain to leave its space without a key");
+    };
+    assert_eq!(scope, changed_parent[1]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn cached_root_is_dropped_after_five_minutes() {
+    let fixture = KeyDatabase::new().await;
+    let clock = Arc::new(TestClock::new());
+    let root = version_scopes()[0];
+    let context = format!("tenant:{}", root.id);
+    let local = fixture.provider();
+    let generated = local.generate(&context).await.unwrap();
+    let provider = Arc::new(CountingProvider::new(local.clone(), Failure::None));
+    let cache = RootCache::new(provider.clone(), clock.clone());
+    cache.open(&root, &generated.wrapped).await.unwrap();
+    clock.advance(Duration::from_secs(299));
+    cache.open(&root, &generated.wrapped).await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    clock.advance(Duration::from_secs(1));
+    cache.open(&root, &generated.wrapped).await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+    let rewrapped = local.wrap(&context, &generated.key).await.unwrap();
+    cache.open(&root, &rewrapped).await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
+    cache.evict(&root);
+    cache.open(&root, &rewrapped).await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 4);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn failing_unwrap_answers_keys_unavailable() {
+    let directory = tempdir().unwrap();
+    let local = Arc::new(LocalKeyFile::new(Some(directory.path().join("keys"))));
+    let root = version_scopes()[0];
+    let context = format!("tenant:{}", root.id);
+    let generated = local.generate(&context).await.unwrap();
+    for (failure, retry) in [
+        (Failure::Throttled, 1),
+        (Failure::Unavailable, 5),
+        (Failure::Stalled, 5),
+    ] {
+        let provider = Arc::new(CountingProvider::new(local.clone(), failure));
+        let cache = RootCache::new(provider.clone(), Arc::new(TestClock::new()));
+        for result in join_all((0..16).map(|_| cache.open(&root, &generated.wrapped))).await {
+            let error = result.unwrap_err();
+            assert_eq!(error.to_string(), "storage.keys_unavailable");
+            let StorageError::KeysUnavailable { retry_after, .. } = error else {
+                panic!("expected a retryable key-provider failure");
+            };
+            assert_eq!(retry_after, Duration::from_secs(retry));
+        }
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+    }
+    for failure in [
+        Failure::Invalid,
+        Failure::InvalidLength,
+        Failure::KeyFile,
+        Failure::Other,
+        Failure::UnknownMaster,
+    ] {
+        let provider = Arc::new(CountingProvider::new(local.clone(), failure));
+        let cache = RootCache::new(provider.clone(), Arc::new(TestClock::new()));
+        assert_failure(
+            cache.open(&root, &generated.wrapped).await.unwrap_err(),
+            failure,
+        );
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn generate_answers_typed_errors_without_publishing_a_key() {
+    let fixture = KeyDatabase::new().await;
+    for failure in [
+        Failure::Invalid,
+        Failure::InvalidLength,
+        Failure::KeyFile,
+        Failure::Other,
+        Failure::Stalled,
+        Failure::Throttled,
+        Failure::Unavailable,
+        Failure::UnknownMaster,
+    ] {
+        let provider = Arc::new(CountingProvider {
+            generate_failure: failure,
+            ..CountingProvider::new(fixture.provider(), Failure::None)
+        });
+        let keys = ScopeKeys::new(
+            fixture.database.clone(),
+            provider.clone(),
+            Arc::new(TestClock::new()),
+        );
+        let root = version_scopes()[0];
+        let scope_chain = chain(&[root]);
+        assert_failure(keys.for_write(&scope_chain).await.unwrap_err(), failure);
+        let attempts = if matches!(
+            failure,
+            Failure::Stalled | Failure::Throttled | Failure::Unavailable
+        ) {
+            2
+        } else {
+            1
+        };
+        assert_eq!(provider.generates.load(Ordering::SeqCst), attempts);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+        let Err(StorageError::ScopeErased(scope)) = keys.for_read(&scope_chain).await else {
+            panic!("expected the failed generation to leave its root without a key");
+        };
+        assert_eq!(scope, root);
+    }
+    assert_generated_root_needs_no_unwrap(&fixture).await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn key_is_not_made_under_an_erased_scope() {
+    let fixture = KeyDatabase::new().await;
+    let clock = Arc::new(TestClock::new());
+    let scopes = version_scopes();
+    let keys = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock);
+    keys.for_write(&chain(&scopes)).await.unwrap();
+    erase_key(&fixture, scopes[2], "file").await;
+    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&scopes)).await else {
+        panic!("expected reading the erased file to fail");
+    };
+    assert_eq!(scope, scopes[2]);
+    let mut new_child = scopes.clone();
+    new_child[3].id = Uuid::now_v7();
+    let Err(StorageError::ScopeErased(scope)) = keys.for_write(&chain(&new_child)).await else {
+        panic!("expected the erased file to refuse its new child key");
+    };
+    assert_eq!(scope, scopes[2]);
+    erase_key(&fixture, scopes[0], "tenant").await;
+    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&scopes)).await else {
+        panic!("expected reading the erased tenant to fail");
+    };
+    assert_eq!(scope, scopes[0]);
+    fixture.close().await;
+}
+
+#[derive(Clone, Copy)]
+enum Failure {
+    Invalid,
+    InvalidLength,
+    KeyFile,
+    None,
+    Other,
+    Stalled,
+    Throttled,
+    Unavailable,
+    UnknownMaster,
+}
+
+struct CountingProvider {
+    local: Arc<LocalKeyFile>,
+    calls: AtomicUsize,
+    failure: Failure,
+    generates: AtomicUsize,
+    generate_failure: Failure,
+}
+
+impl CountingProvider {
+    fn new(local: Arc<LocalKeyFile>, failure: Failure) -> Self {
+        Self {
+            local,
+            calls: AtomicUsize::new(0),
+            failure,
+            generates: AtomicUsize::new(0),
+            generate_failure: Failure::None,
+        }
+    }
+}
+
+impl KeyProvider for CountingProvider {
+    fn capabilities(&self) -> KeyProviderCapabilities {
+        self.local.capabilities()
+    }
+
+    fn generate<'a>(
+        &'a self,
+        context: &'a str,
+    ) -> BoxFuture<'a, Result<GeneratedKey, KeyProviderError>> {
+        async move {
+            self.generates.fetch_add(1, Ordering::SeqCst);
+            simulate_failure(self.generate_failure).await?;
+            let mut generated = self.local.generate(context).await?;
+            if matches!(self.generate_failure, Failure::InvalidLength) {
+                generated.key = KeyMaterial::new(vec![0; 31]);
+            }
+            Ok(generated)
+        }
+        .boxed()
+    }
+
+    fn unwrap<'a>(
+        &'a self,
+        context: &'a str,
+        wrapped: &'a WrappedKey,
+    ) -> BoxFuture<'a, Result<KeyMaterial, KeyProviderError>> {
+        async move {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            simulate_failure(self.failure).await?;
+            if matches!(self.failure, Failure::InvalidLength) {
+                return Ok(KeyMaterial::new(vec![0; 31]));
+            }
+            self.local.unwrap(context, wrapped).await
+        }
+        .boxed()
+    }
+
+    fn wrap<'a>(
+        &'a self,
+        context: &'a str,
+        key: &'a KeyMaterial,
+    ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
+        self.local.wrap(context, key)
+    }
+}
+
+async fn simulate_failure(failure: Failure) -> Result<(), KeyProviderError> {
+    sleep(Duration::from_millis(10)).await;
+    match failure {
+        Failure::Invalid => Err(KeyProviderError::InvalidKey),
+        Failure::KeyFile => Err(KeyProviderError::KeyFile {
+            path: "provider-keys".into(),
+            reason: "invalid key file mode".to_owned(),
+        }),
+        Failure::InvalidLength | Failure::None => Ok(()),
+        Failure::Other => Err(KeyProviderError::Other(Box::new(io::Error::other(
+            "provider failure",
+        )))),
+        Failure::Stalled => pending().await,
+        Failure::Throttled => Err(KeyProviderError::Throttled(Box::new(io::Error::other(
+            "throttled",
+        )))),
+        Failure::Unavailable => Err(KeyProviderError::Unavailable(Box::new(io::Error::other(
+            "unavailable",
+        )))),
+        Failure::UnknownMaster => Err(KeyProviderError::UnknownMaster(Uuid::nil())),
+    }
+}
+
+#[expect(
+    clippy::panic,
+    reason = "unexpected error variants must fail the scenario"
+)]
+fn assert_failure(error: StorageError, failure: Failure) {
+    match (failure, error) {
+        (
+            Failure::Invalid | Failure::InvalidLength,
+            StorageError::KeyRefused(KeyProviderError::InvalidKey),
+        ) => {}
+        (Failure::KeyFile, StorageError::KeyFile { path, .. }) => {
+            assert_eq!(path, Path::new("provider-keys"))
+        }
+        (Failure::Other, StorageError::Other(source)) => {
+            assert_eq!(source.to_string(), "provider failure")
+        }
+        (
+            Failure::Stalled | Failure::Unavailable,
+            StorageError::KeysUnavailable { retry_after, .. },
+        ) => assert_eq!(retry_after, Duration::from_secs(5)),
+        (Failure::Throttled, StorageError::KeysUnavailable { retry_after, .. }) => {
+            assert_eq!(retry_after, Duration::from_secs(1))
+        }
+        (Failure::UnknownMaster, StorageError::KeyRefused(KeyProviderError::UnknownMaster(id))) => {
+            assert_eq!(id, Uuid::nil())
+        }
+        (_, error) => panic!("unexpected provider failure: {error:?}"),
+    }
+}
+
+#[expect(
+    clippy::panic,
+    reason = "unexpected error variants must fail the scenario"
+)]
+fn assert_key_file<T>(result: Result<T, KeyProviderError>, expected_path: &Path) {
+    let Err(KeyProviderError::KeyFile { path, .. }) = result else {
+        panic!("expected a key-file error");
+    };
+    assert_eq!(path, expected_path);
+}
+
+async fn assert_same_keys(keys: &[ScopeKey]) {
+    let location = Location::ext("ext/concurrent-key").unwrap();
+    let plain = b"one persisted winner".to_vec();
+    let sealed = read_all(seal(&keys[0], &location, chunks(plain.clone(), 3)))
+        .await
+        .unwrap();
+    for key in keys {
+        assert_eq!(
+            read_all(open(
+                key,
+                &location,
+                sealed.len() as u64,
+                chunks(sealed.clone(), 7)
+            ))
+            .await
+            .unwrap(),
+            plain
+        );
+    }
+}
+
+async fn assert_generated_root_needs_no_unwrap(fixture: &KeyDatabase) {
+    let provider = Arc::new(CountingProvider::new(
+        fixture.provider(),
+        Failure::Unavailable,
+    ));
+    let keys = ScopeKeys::new(
+        fixture.database.clone(),
+        provider.clone(),
+        Arc::new(TestClock::new()),
+    );
+    let scope_chain = chain(&version_scopes());
+    let generated = keys.for_write(&scope_chain).await.unwrap();
+    let read = keys.for_read(&scope_chain).await.unwrap();
+    assert_same_keys(&[generated, read]).await;
+    assert_eq!(provider.generates.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+}
+
+async fn erase_key(fixture: &KeyDatabase, scope: Scope, kind: &str) {
+    fixture
+        .database
+        .execute(
+            Query::update()
+                .table(Alias::new("scope_keys"))
+                .value(Alias::new("wrapped_key"), Option::<Vec<u8>>::None)
+                .and_where(Expr::col(Alias::new("scope_kind")).eq(kind))
+                .and_where(Expr::col(Alias::new("scope_id")).eq(scope.id)),
+        )
+        .await
+        .unwrap();
+}

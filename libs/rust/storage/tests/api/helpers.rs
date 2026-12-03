@@ -1,18 +1,39 @@
+use std::env;
 use std::ops::Range;
-use std::sync::Arc;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
+use lorebay_database::{migrate_database, open_database};
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Part, S3BlobStore, S3Config,
     StorageError, Upload,
 };
+use lorebay_storage::{LocalKeyFile, Scope, ScopeChain, ScopeKind, migrations};
+use lorebay_testkit::database::{PostgresDatabase, postgres};
 use lorebay_testkit::object_store::TestObjectStore;
+use lorebay_types::Clock;
+use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm_migration::SchemaManager;
+use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep};
+use uuid::Uuid;
+
+pub const TIMEOUT: Duration = Duration::from_secs(20);
+
+pub struct KeyDatabase {
+    pub database: DatabaseConnection,
+    pub directory: TempDir,
+    postgres: Option<PostgresDatabase>,
+}
+
+pub struct TestClock(Mutex<SystemTime>);
 
 /// A blob store whose parts fail and whose first abort never ends; it reports each abort's
 /// number as the abort starts.
@@ -108,7 +129,88 @@ impl BlobStore for StallingAborts {
     }
 }
 
-pub const TIMEOUT: Duration = Duration::from_secs(20);
+impl KeyDatabase {
+    pub async fn new() -> Self {
+        let directory = tempdir().unwrap();
+        let uses_postgres = env::var("LOREBAY_TEST_DATABASE").as_deref() == Ok("postgres");
+        let postgres = if uses_postgres {
+            Some(postgres().await.unwrap())
+        } else {
+            None
+        };
+        let database = if let Some(postgres) = &postgres {
+            let mut options = ConnectOptions::new(postgres.url());
+            options.sqlx_logging(false).max_connections(5);
+            Database::connect(options).await.unwrap()
+        } else {
+            open_database(None, directory.path()).await.unwrap()
+        };
+        migrate_database(&database, async |transaction| {
+            let manager = SchemaManager::new(transaction);
+            for migration in migrations() {
+                migration.up(&manager).await?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        Self {
+            database,
+            directory,
+            postgres,
+        }
+    }
+
+    pub fn path(&self) -> PathBuf {
+        self.directory.path().join("keys")
+    }
+
+    pub fn provider(&self) -> Arc<LocalKeyFile> {
+        Arc::new(LocalKeyFile::new(Some(self.path())))
+    }
+
+    pub async fn close(self) {
+        self.database.close().await.unwrap();
+        if let Some(postgres) = self.postgres {
+            postgres.remove().await.unwrap();
+        }
+    }
+}
+
+impl TestClock {
+    pub fn new() -> Self {
+        Self(Mutex::new(UNIX_EPOCH + Duration::from_secs(1_800_000_000)))
+    }
+
+    pub fn advance(&self, duration: Duration) {
+        *self.0.lock().unwrap() += duration;
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap()
+    }
+}
+
+pub fn version_scopes() -> Vec<Scope> {
+    [
+        ScopeKind::Tenant,
+        ScopeKind::Space,
+        ScopeKind::File,
+        ScopeKind::Version,
+    ]
+    .into_iter()
+    .map(|kind| Scope {
+        kind,
+        id: Uuid::now_v7(),
+    })
+    .collect()
+}
+
+pub fn chain(scopes: &[Scope]) -> ScopeChain {
+    ScopeChain::new(scopes.to_vec()).unwrap()
+}
 
 /// The S3 blob store on the test service's fresh bucket.
 pub async fn store(service: &TestObjectStore) -> Arc<dyn BlobStore> {
