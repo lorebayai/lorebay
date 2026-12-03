@@ -1,0 +1,176 @@
+.container {
+  container: connection-note / inline-size;
+  min-inline-size: 0;
+}
+
+.note {
+  display: grid;
+  grid-template-columns: auto minmax(0, max-content) auto;
+  justify-content: start;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+}
+
+.icon,
+.linkIcon,
+.inlineSpinner {
+  inline-size: var(--connection-note-icon-size);
+  block-size: var(--connection-note-icon-size);
+}
+
+.icon {
+  align-self: start;
+  margin-block-start: 3px;
+  color: var(--color-on-surface-subtle);
+}
+
+.detail {
+  min-inline-size: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail strong {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.detail kbd {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.note > .action {
+  justify-self: start;
+  margin-inline-start: var(--space-2xs);
+}
+
+.action {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  font-weight: 500;
+}
+
+.linkIcon {
+  flex: none;
+}
+
+.buttonLabel {
+  display: inline-grid;
+  grid-template-areas: "label";
+  justify-items: center;
+}
+
+.buttonLabel > span {
+  grid-area: label;
+}
+
+.reservedLabel {
+  visibility: hidden;
+}
+
+.opening {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.button[aria-busy="true"] {
+  cursor: progress;
+}
+
+.failure {
+  margin: var(--space-2xs) 0 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-xs);
+}
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) 14px;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-lg);
+  padding: 13px 15px;
+  background: var(--color-surface-sunken);
+}
+
+.bannerMark {
+  display: grid;
+  flex: none;
+  align-self: flex-start;
+  inline-size: var(--connection-note-banner-mark-size);
+  block-size: var(--connection-note-banner-mark-size);
+  place-items: center;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-control);
+  color: var(--color-on-surface-muted);
+}
+
+.bannerIcon {
+  inline-size: var(--connection-note-banner-icon-size);
+  block-size: var(--connection-note-banner-icon-size);
+}
+
+.bannerText {
+  display: grid;
+  flex: 1 1 220px;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.bannerTitle {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.bannerText .detail {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.45;
+}
+
+.banner > .action {
+  flex: none;
+  margin-inline-start: calc(var(--connection-note-banner-mark-size) + 14px);
+}
+
+.container[data-variant="phone"] .note {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.container[data-variant="phone"] .action {
+  grid-column: 2;
+  justify-self: stretch;
+  margin-inline-start: 0;
+}
+
+.container[data-variant="phone"] .button {
+  inline-size: 100%;
+}
+
+@container connection-note (max-width: 440px) {
+  .note {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .note > .action {
+    grid-column: 2;
+    margin-inline-start: 0;
+  }
+}

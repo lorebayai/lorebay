@@ -1,0 +1,162 @@
+.agentScreen {
+  inline-size: min(100%, 574px);
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+}
+
+.crumb {
+  display: flex;
+  min-block-size: var(--connected-tool-row-phone-height);
+  align-items: center;
+  gap: 6px;
+  padding-inline: var(--space-icon-md);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+
+.crumb > span {
+  white-space: nowrap;
+}
+
+.crumb b {
+  overflow: hidden;
+  color: var(--color-on-surface);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.crumb svg {
+  flex: none;
+  color: var(--color-on-surface-subtle);
+}
+
+.agentBody,
+.phoneBody {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.agentBody {
+  padding: 10px var(--space-lg) var(--space-lg);
+}
+
+.heading {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.heading h2 {
+  font: var(--type-headline-md);
+  letter-spacing: var(--type-headline-md-tracking);
+  overflow-wrap: anywhere;
+}
+
+.harnessLine,
+.agentStatus {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.agentStatus {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.statusLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: var(--space-3xs);
+}
+
+.separated {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.separated::before {
+  margin-inline: 6px;
+  content: "·";
+}
+
+.key {
+  font: var(--type-mono-sm);
+}
+
+.rows > * + * {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.byTool {
+  inline-size: min(100%, 350px);
+}
+
+.lead {
+  max-inline-size: 20ch;
+  color: var(--color-on-surface-muted);
+  font: var(--type-lead);
+}
+
+.lead span {
+  white-space: nowrap;
+}
+
+.lead b {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.phoneBody {
+  gap: var(--space-sm);
+}
+
+.phoneBody .phoneCard {
+  padding-block: var(--space-2xs);
+}
+
+.worst {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-md);
+}
+
+.widget {
+  inline-size: min(100%, 500px);
+}
+
+@media (width <= 640px) {
+  .byTool {
+    inline-size: min(100%, 310px);
+  }
+
+  .worst {
+    inline-size: min(100%, 310px);
+  }
+
+  .agentBody {
+    padding: 6px 14px var(--space-md);
+  }
+
+  .crumb {
+    padding-inline: 14px;
+  }
+}
+
+.toastRegion[data-slot="toast-region"] {
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+}
+
+.phoneScreen {
+  width: min(100%, 338px);
+  margin-inline: auto;
+}

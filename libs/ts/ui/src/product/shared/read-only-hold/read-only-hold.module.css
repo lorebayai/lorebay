@@ -1,0 +1,41 @@
+.line {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.line .action[data-variant="ghost"] {
+  display: inline-block;
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: 500;
+  text-align: start;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .line .action[data-variant="ghost"]:hover {
+    color: var(--color-primary-hover);
+    text-decoration: underline;
+  }
+}
+
+@media (pointer: coarse) {
+  .line .action[data-variant="ghost"]::before {
+    position: absolute;
+    inset: 50% auto auto 50%;
+    inline-size: max(100%, var(--space-target-touch));
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+}
+
+.archive {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}

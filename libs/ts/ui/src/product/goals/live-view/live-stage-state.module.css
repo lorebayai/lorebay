@@ -1,0 +1,329 @@
+.offline {
+  display: grid;
+  place-items: center;
+  min-block-size: min(62dvh, 34rem);
+  padding: var(--space-md) var(--space-lg);
+}
+
+.offline > * {
+  inline-size: min(100%, 38rem);
+  box-sizing: border-box;
+}
+
+@media (max-height: 479px) {
+  .offline {
+    --seal-moment-height: 80px;
+
+    min-block-size: 0;
+    padding-block: var(--space-xs);
+  }
+}
+
+.loading {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 40px;
+  min-block-size: max(325px, calc(100dvh - 201px));
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  min-inline-size: 0;
+}
+
+.loadingCanvas {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(96px, 19%) minmax(0, min(40%, 420px)) minmax(
+      70px,
+      17%
+    );
+  align-items: center;
+  justify-content: space-around;
+  padding: var(--space-md);
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.loadingRoad,
+.loadingUpright {
+  position: absolute;
+  inset: 0;
+  block-size: 100%;
+  inline-size: 100%;
+  fill: none;
+  stroke: var(--color-outline-subtle);
+  stroke-width: 6px;
+  pointer-events: none;
+}
+
+.loadingRoad path,
+.loadingUpright path {
+  vector-effect: non-scaling-stroke;
+}
+
+.loadingUpright {
+  display: none;
+}
+
+.loadingStation,
+.loadingNow,
+.loadingFinish {
+  z-index: 1;
+  min-inline-size: 0;
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.loadingStation {
+  justify-items: center;
+  align-self: center;
+  translate: 0 13px;
+}
+
+.loadingStation > :first-child {
+  inline-size: 72px;
+  block-size: 72px;
+}
+
+.loadingStation > :nth-child(2) {
+  inline-size: min(100%, 112px);
+}
+
+.loadingStation > :last-child {
+  inline-size: min(100%, 50px);
+}
+
+.loadingNow {
+  box-sizing: border-box;
+  padding: var(--space-lg);
+  min-block-size: 205px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+}
+
+.loadingNow > * {
+  inline-size: 100%;
+}
+
+.loadingNow > :nth-child(even) {
+  inline-size: 75%;
+}
+
+.loadingHeading {
+  font-size: 1.4rem;
+}
+
+.loadingFinish,
+.loadingFinish > div:last-child {
+  justify-items: center;
+}
+
+.loadingFinish > :first-child {
+  inline-size: min(100%, 96px);
+  block-size: 53px;
+  border-radius: var(--radius-md);
+}
+
+.loadingFinish > :last-child {
+  display: flex;
+  gap: var(--space-2xs);
+}
+
+.loadingFinish > :last-child > * {
+  inline-size: 15px;
+  block-size: 15px;
+}
+
+.loadingStrip {
+  --skeleton-block-height: 6px;
+
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-inline: var(--space-md);
+  border-block-start: 1px solid var(--color-outline-subtle);
+  background: var(--color-surface);
+}
+
+.loadingStrip > * {
+  inline-size: 20px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+}
+
+.loading[data-phone] {
+  grid-template-rows: minmax(0, 1fr);
+  min-block-size: min(565px, 83dvh);
+}
+
+.loading[data-phone] .loadingCanvas {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: center;
+  justify-items: start;
+  gap: var(--space-lg);
+  padding-inline: max(var(--space-sm), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+}
+
+.loading[data-phone] .loadingRoad,
+.loading[data-phone] .loadingStrip {
+  display: none;
+}
+
+.loading[data-phone] .loadingUpright {
+  display: block;
+  inline-size: 48px;
+  inset-inline-start: var(--space-sm);
+}
+
+.loading[data-phone] .loadingStation {
+  display: flex;
+  align-items: center;
+  justify-self: stretch;
+  padding-inline-start: 3px;
+  translate: 0;
+}
+
+.loading[data-phone] .loadingStation > :first-child {
+  flex: none;
+  inline-size: 42px;
+  block-size: 42px;
+}
+
+.loading[data-phone] .loadingStation > :last-child {
+  display: none;
+}
+
+.loading[data-phone] .loadingNow {
+  justify-self: stretch;
+  min-block-size: 160px;
+  margin-inline-start: 45px;
+  padding: var(--space-md);
+}
+
+.loading[data-phone] .loadingFinish {
+  margin-inline-start: 45px;
+}
+
+@media (hover: none), (max-width: 640px) {
+  .stepUpActions :where(button) {
+    min-block-size: 48px;
+  }
+}
+
+.unassigned {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  min-block-size: var(--stage-height, max(376px, calc(100dvh - 202px)));
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+
+.unassigned[data-phone] {
+  justify-items: start;
+  min-block-size: 0;
+  padding: 0 var(--space-lg) var(--space-md);
+  background: transparent;
+}
+
+.unassignedCard {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: min(100%, 365px);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding: var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-sheet);
+}
+
+.unassigned[data-phone] .unassignedCard {
+  inline-size: 100%;
+}
+
+@media (max-width: 640px) {
+  .unassigned[data-phone] {
+    padding-inline: var(--space-xs);
+  }
+}
+
+.unassignedPerson {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-2xs);
+}
+
+.unassignedCard h2,
+.unassignedCard p {
+  margin: 0;
+}
+
+.unassignedCard h2 {
+  font: var(--type-headline-sm);
+}
+
+.unassignedCard p {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.unassignedActions {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.copyFallback {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.loading[data-task-loading] {
+  position: relative;
+  grid-template-rows: auto;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-lg);
+  padding: var(--space-xl);
+  min-block-size: 330px;
+  isolation: isolate;
+}
+.taskLoadingRoad {
+  position: absolute;
+  inset: 50% 6% auto;
+  border-block-start: 7px solid var(--color-outline);
+  border-radius: 50%;
+  z-index: -1;
+}
+.loading[data-task-loading] .loadingNow {
+  min-block-size: 145px;
+  margin: 0;
+  padding: var(--space-lg);
+  gap: var(--space-md);
+}
+.loading[data-task-loading] .loadingNow > :nth-child(even) {
+  inline-size: 100%;
+}
+.taskLoadingFiles {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+.taskLoadingFiles > * {
+  aspect-ratio: 0.82;
+  block-size: auto;
+}
+.loading[data-task-loading][data-phone] {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding: var(--space-md);
+}
+.loading[data-task-loading][data-phone] .taskLoadingRoad {
+  display: none;
+}

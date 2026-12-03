@@ -1,0 +1,91 @@
+.spine,
+.level {
+  color: var(--cover-ink);
+  background: var(--cover);
+  border: 0;
+  border-inline-end: var(--space-border) solid var(--color-surface-raised);
+  font: var(--type-label-md);
+  text-align: start;
+}
+
+.spine {
+  flex: 0 0 var(--space-target-touch);
+  min-inline-size: 0;
+  padding: var(--space-md) 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transform-origin: left center;
+  writing-mode: vertical-rl;
+}
+
+:is(.spine, .level)[data-depth="2"] {
+  background: color-mix(
+    in oklab,
+    var(--cover) 88%,
+    var(--color-knowledge-cover-shade)
+  );
+}
+
+:is(.spine, .level)[data-depth="3"] {
+  background: color-mix(
+    in oklab,
+    var(--cover) 78%,
+    var(--color-knowledge-cover-shade)
+  );
+}
+
+:is(.spine, .level):is([data-depth="4"], [data-depth="5"], [data-depth="6"]) {
+  background: color-mix(
+    in oklab,
+    var(--cover) 72%,
+    var(--color-knowledge-cover-shade)
+  );
+}
+
+.spine:hover {
+  filter: brightness(1.08);
+}
+
+.levels {
+  display: flex;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+}
+
+.level {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-xs);
+  box-sizing: border-box;
+  min-inline-size: 0;
+  max-inline-size: 60%;
+  min-block-size: var(--space-target-touch);
+  padding: 0 var(--space-sm) 0 var(--space-md);
+}
+
+.label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.level[aria-current] {
+  flex: 1 0 auto;
+  max-inline-size: max(60%, calc(100% - 80px));
+  justify-content: space-between;
+  border-inline-end: 0;
+  font: var(--type-headline-sm);
+}
+
+.level small {
+  flex: none;
+  font: var(--type-body-sm);
+}
+
+button.level {
+  cursor: pointer;
+  touch-action: manipulation;
+}

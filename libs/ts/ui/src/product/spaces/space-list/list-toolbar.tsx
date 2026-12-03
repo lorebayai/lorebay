@@ -1,0 +1,331 @@
+"use client";
+
+import { ListFilter } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { Button } from "../../../primitives/button";
+import { Checkbox, CheckboxIndicator } from "../../../primitives/checkbox";
+import { RadioGroup, RadioOption } from "../../../primitives/radio-group";
+import { SearchField } from "../../../primitives/search-field";
+import {
+  FilterBar,
+  type FilterField,
+  type FilterSelections,
+} from "../../../patterns/filter-bar";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+  PhoneSheetTrigger,
+} from "../../../patterns/phone-sheet";
+import { SortControl, type SortOption } from "../../../patterns/sort-control";
+import css from "./space-list.module.css";
+
+type ListGrouping = { value: string; options: readonly SortOption[] };
+type ListSelection = {
+  filters: FilterSelections;
+  sort?: string;
+  grouping?: string;
+};
+type ApplySelection = (value: ListSelection) => void;
+
+export function ListToolbar({
+  phone,
+  label,
+  query,
+  onQueryChange,
+  fields,
+  filters,
+  onFiltersChange,
+  onApply,
+  grouping,
+  sort,
+  onSortChange,
+  sortOptions,
+  sortControl,
+  getResultCount,
+  compactFilters,
+  children,
+}: {
+  phone: boolean;
+  label: string;
+  query: string;
+  onQueryChange: (value: string) => void;
+  fields?: readonly FilterField[];
+  filters?: FilterSelections;
+  onFiltersChange?: (value: FilterSelections) => void;
+  onApply?: ApplySelection;
+  grouping?: ListGrouping;
+  sort?: string;
+  onSortChange?: (value: string) => void;
+  sortOptions?: readonly SortOption[];
+  sortControl?: ReactNode;
+  getResultCount?: (value: FilterSelections) => number;
+  compactFilters?: boolean;
+  children?: ReactNode;
+}) {
+  if (phone) {
+    return (
+      <PhoneToolbar
+        label={label}
+        query={query}
+        onQueryChange={onQueryChange}
+        fields={fields}
+        filters={filters}
+        onFiltersChange={onFiltersChange}
+        onApply={onApply}
+        grouping={grouping}
+        sort={sort}
+        onSortChange={onSortChange}
+        sortOptions={sortOptions}
+        getResultCount={getResultCount}
+      >
+        {children}
+      </PhoneToolbar>
+    );
+  }
+  const filterProps =
+    fields?.length && filters && onFiltersChange
+      ? { fields, value: filters, onValueChange: onFiltersChange }
+      : null;
+  const controls = (
+    <>
+      {filterProps &&
+        (compactFilters && getResultCount ? (
+          <FilterBar
+            {...filterProps}
+            variant="staged"
+            getResultCount={getResultCount}
+          />
+        ) : (
+          <FilterBar {...filterProps} getResultCount={getResultCount} />
+        ))}
+      {sortControl ??
+        (sort && sortOptions && onSortChange && (
+          <SortControl
+            value={sort}
+            options={sortOptions}
+            onValueChange={onSortChange}
+            presentation="popover"
+          />
+        ))}
+    </>
+  );
+  return (
+    <div className={css.listToolbar}>
+      <SearchField
+        className={css.listSearch}
+        label={label}
+        placeholder={label}
+        value={query}
+        onValueChange={onQueryChange}
+      />
+      {controls}
+      {children}
+    </div>
+  );
+}
+
+type PhoneListToolsProps = {
+  label: string;
+  query: string;
+  onQueryChange: (value: string) => void;
+  fields?: readonly FilterField[];
+  filters?: FilterSelections;
+  onFiltersChange?: (value: FilterSelections) => void;
+  onApply?: ApplySelection;
+  grouping?: ListGrouping;
+  sort?: string;
+  onSortChange?: (value: string) => void;
+  sortOptions?: readonly SortOption[];
+  getResultCount?: (value: FilterSelections) => number;
+};
+
+export function PhoneListTools(props: PhoneListToolsProps) {
+  return <PhoneToolbar {...props} />;
+}
+
+function PhoneToolbar({
+  label,
+  query,
+  onQueryChange,
+  fields = [],
+  filters = {},
+  onFiltersChange,
+  onApply,
+  grouping,
+  sort,
+  onSortChange,
+  sortOptions,
+  getResultCount,
+  children,
+}: PhoneListToolsProps & { children?: ReactNode }) {
+  const [draft, setDraft] = useState(filters);
+  const [order, setOrder] = useState(sort);
+  const [grouped, setGrouped] = useState(grouping?.value);
+  const active = Object.values(filters).reduce(
+    (total, selected) => total + selected.length,
+    0,
+  );
+  const matches = getResultCount?.(draft);
+  const canOrder = Boolean(
+    sort && (onApply || onSortChange) && sortOptions?.length,
+  );
+
+  function toggle(field: string, value: string, checked: boolean) {
+    setDraft((previous) => {
+      const selected = previous[field] ?? [];
+      return {
+        ...previous,
+        [field]: checked
+          ? [...selected, value]
+          : selected.filter((entry) => entry !== value),
+      };
+    });
+  }
+
+  return (
+    <div className={css.phoneListTools} data-phone-list-tools="">
+      <SearchField
+        className={css.phoneListSearch}
+        label={label}
+        placeholder="Search"
+        value={query}
+        onValueChange={onQueryChange}
+      />
+      {(fields.length > 0 || canOrder || grouping || children) && (
+        <PhoneSheet
+          onOpenChange={(open) => {
+            if (open) {
+              setDraft(filters);
+              setOrder(sort);
+              setGrouped(grouping?.value);
+            }
+          }}
+        >
+          <PhoneSheetTrigger
+            render={<Button className={css.phoneFilters} size="touch" />}
+          >
+            <span className={css.filterCaption}>
+              <ListFilter className={css.filterIcon} aria-hidden="true" />
+              {active ? `Filters · ${String(active)}` : "Filters"}
+            </span>
+          </PhoneSheetTrigger>
+          <PhoneSheetContent
+            className={css.phoneFilterSheet}
+            title="Filters"
+            variant="question"
+            initialFocus="content"
+            detail={
+              <div className={css.filterFields} data-drawer-no-drag="">
+                {canOrder && (
+                  <fieldset className={css.filterField}>
+                    <legend>Order</legend>
+                    <RadioGroup
+                      aria-label="Order"
+                      size="phone"
+                      value={order}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") setOrder(value);
+                      }}
+                    >
+                      {sortOptions?.map(({ value, label, disabled }) => (
+                        <RadioOption
+                          key={value}
+                          value={value}
+                          label={label}
+                          disabled={disabled}
+                        />
+                      ))}
+                    </RadioGroup>
+                  </fieldset>
+                )}
+                {grouping && (
+                  <fieldset className={css.filterField}>
+                    <legend>Group by</legend>
+                    <RadioGroup
+                      aria-label="Group by"
+                      size="phone"
+                      value={grouped}
+                      onValueChange={(value) => {
+                        if (typeof value === "string") setGrouped(value);
+                      }}
+                    >
+                      {grouping.options.map(({ value, label, disabled }) => (
+                        <RadioOption
+                          key={value}
+                          value={value}
+                          label={label}
+                          disabled={disabled}
+                        />
+                      ))}
+                    </RadioGroup>
+                  </fieldset>
+                )}
+                {children && <div data-drawer-no-drag="">{children}</div>}
+                {fields.map((field) => (
+                  <fieldset className={css.filterField} key={field.id}>
+                    <legend>{field.label}</legend>
+                    {field.options.map(
+                      ({ value, label: name = value, count }) => {
+                        const checked =
+                          draft[field.id]?.includes(value) ?? false;
+                        return (
+                          <label className={css.filterOption} key={value}>
+                            <Checkbox
+                              checked={checked}
+                              disabled={!checked && count === 0}
+                              onCheckedChange={(next) => {
+                                toggle(field.id, value, next === true);
+                              }}
+                            >
+                              <CheckboxIndicator />
+                            </Checkbox>
+                            <span>{name}</span>
+                            <span className={css.count}>{count}</span>
+                          </label>
+                        );
+                      },
+                    )}
+                  </fieldset>
+                ))}
+              </div>
+            }
+          >
+            <PhoneSheetAction
+              data-drawer-no-drag=""
+              variant="primary"
+              disabled={matches === 0}
+              onClick={() => {
+                if (onApply) {
+                  onApply({ filters: draft, sort: order, grouping: grouped });
+                } else {
+                  if (order !== undefined && order !== sort)
+                    onSortChange?.(order);
+                  if (draft !== filters) onFiltersChange?.(draft);
+                }
+              }}
+            >
+              {matches === undefined
+                ? "Show results"
+                : matches > 0
+                  ? `Show ${String(matches)} ${matches === 1 ? "result" : "results"}`
+                  : "No matches"}
+            </PhoneSheetAction>
+            {fields.length > 0 && (
+              <Button
+                data-drawer-no-drag=""
+                size="touch"
+                variant="ghost"
+                onClick={() => {
+                  setDraft({});
+                }}
+              >
+                Clear all
+              </Button>
+            )}
+          </PhoneSheetContent>
+        </PhoneSheet>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,59 @@
+.examples.examples {
+  width: min(352px, calc(100% - 56px));
+  padding-inline: 18px;
+}
+
+.row {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  padding-block: var(--space-sm);
+}
+
+.row + .row {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row:first-child {
+  padding-block-start: 0;
+}
+
+.row:last-child {
+  padding-block-end: 0;
+}
+
+.value {
+  min-width: 0;
+  font: var(--type-body-md);
+}
+
+.label {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.worst {
+  margin-block-start: var(--space-2xs);
+  border-block-start: var(--space-border) solid var(--color-outline);
+  padding-block-start: 14px;
+}
+
+.worst > .label {
+  margin-block-end: var(--space-xs);
+}
+
+.hint {
+  margin: var(--space-sm) 0 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.phone {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.phoneCard.phoneCard {
+  padding-inline: 18px;
+}

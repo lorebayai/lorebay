@@ -1,0 +1,68 @@
+.specimen {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: min(100%, var(--goal-status-story-width));
+  min-inline-size: 0;
+}
+
+.bandCases {
+  display: grid;
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(min(100%, var(--goal-status-story-width)), 1fr)
+  );
+  align-items: start;
+  gap: var(--space-md);
+}
+
+.phoneCard {
+  padding-block: var(--space-2xs);
+}
+
+.tickControl {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.tickControl > :last-child {
+  inline-size: auto;
+}
+
+.stateControl {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.controlLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.stateControl .controlOptions {
+  flex-wrap: wrap;
+}
+
+:is(.tickControl, .stateControl)
+  .controlOptions[data-orientation="horizontal"]
+  > [data-slot] {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.status {
+  position: absolute;
+  inline-size: var(--space-border);
+  block-size: var(--space-border);
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.count {
+  color: var(--color-on-surface);
+  font: var(--type-mono-md);
+  font-weight: 500;
+}

@@ -1,0 +1,310 @@
+.backdrop,
+.dialog[data-slot="dialog-content"][data-presentation="dialog"] {
+  transition-duration: var(
+    --step-up-dialog-duration,
+    var(--confirm-dialog-duration-size)
+  );
+}
+
+.backdrop {
+  transition-property: opacity;
+  transition-timing-function: var(--easing-out);
+}
+
+.backdrop:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+}
+
+.dialog[data-slot="dialog-content"][data-presentation="dialog"] {
+  width: var(--confirm-dialog-width);
+  max-width: calc(100% - 2 * var(--space-md));
+  gap: 0;
+  border-color: var(--color-outline);
+  border-radius: var(--radius-xl);
+  padding: var(--confirm-dialog-padding);
+  background: var(--color-surface-raised);
+  transition-property: var(--motion-transition-properties);
+}
+
+.backdrop[data-ending-style],
+.dialog[data-slot="dialog-content"][data-presentation="dialog"][data-ending-style] {
+  transition-duration: calc(
+    var(--step-up-dialog-duration, var(--confirm-dialog-duration-size)) * 0.75
+  );
+}
+
+.dialog:focus {
+  outline: none;
+}
+
+.dialog .title {
+  margin: 0 0 6px;
+  padding: 0;
+  font: var(--type-headline-sm);
+}
+
+.dialog .description {
+  margin: 0;
+  border: 0;
+  text-wrap: pretty;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block-end: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.identity > :first-child {
+  flex: none;
+}
+
+.verifyActions {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  margin-block-start: 18px;
+}
+
+.verifyActions .provider {
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  font: var(--type-label-button);
+}
+
+.providerLabel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.providerChip {
+  display: inline-grid;
+  place-items: center;
+  padding: var(--space-3xs);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+.providerChip img {
+  inline-size: var(--step-up-gate-provider-size);
+  block-size: var(--step-up-gate-provider-size);
+}
+
+.verifyActions .provider[data-disabled] {
+  background: color-mix(
+    in srgb,
+    var(--color-button-hover) 65%,
+    var(--color-surface-raised)
+  );
+  color: var(--color-on-surface-muted);
+}
+
+.verifyActions .switchAccount {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .verifyActions .switchAccount {
+    position: relative;
+  }
+
+  .switchAccount::before {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: var(--space-target-touch);
+    transform: translateY(-50%);
+  }
+}
+
+.failure {
+  margin-block-start: var(--space-sm);
+}
+
+.confirmActions,
+.decisionActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+  margin-block-start: 20px;
+}
+
+.sheet {
+  --phone-sheet-object-title-typography: var(
+    --step-up-gate-sheet-title-typography
+  );
+}
+
+.sheet[data-side="bottom"] > header {
+  gap: 6px;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 0;
+  padding: var(--space-2xs) 0 0;
+}
+
+.sheet .identity {
+  margin-inline-start: var(--space-xs);
+  margin-block-end: 6px;
+}
+
+.sheet .phoneDescription {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+}
+
+.sheet .failure {
+  margin-inline: var(--space-xs);
+}
+
+.sheet .verifyActions,
+.sheet .confirmActions {
+  padding-inline: var(--space-2xs);
+}
+
+.sheet .provider {
+  min-block-size: var(--confirm-dialog-sheet-action-height);
+  font: var(--type-label-button-touch);
+}
+
+.sheet .confirmActions {
+  flex-direction: column;
+  align-items: stretch;
+  margin-block-start: var(--space-md);
+}
+
+.sheet .confirmActions > * {
+  min-block-size: var(--confirm-dialog-sheet-action-height);
+}
+
+.widePage {
+  --focused-page-height: var(--step-up-gate-page-height);
+}
+
+.decisionHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.decisionHeader h1 {
+  margin: 0;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.decisionBody {
+  display: grid;
+  gap: 14px;
+}
+
+.source {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.decisionActions {
+  margin: var(--space-2xs) 0 0;
+}
+
+.decisionActions > :last-child {
+  flex: 1 1 auto;
+}
+
+.facts {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.fact {
+  display: grid;
+  grid-template-columns: var(--step-up-gate-fact-width) minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-sm);
+  padding-block: 10px;
+}
+
+.fact + .fact {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.fact dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.fact dd {
+  margin: 0;
+  font: var(--type-body-md);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.phonePage .fact {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  padding-block: var(--space-sm);
+}
+
+.phonePage .fact:first-child {
+  padding-block-start: var(--space-2xs);
+}
+
+.phonePage .fact dt {
+  line-height: 1.5;
+}
+
+.phonePage .fact dd {
+  font: var(--full-screen-view-copy-typography);
+  line-height: 1.4;
+}
+
+.outcome {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding-block-start: var(--space-control-lg);
+  text-align: center;
+}
+
+.outcome h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+  text-wrap: balance;
+}
+
+.outcome p,
+.outcomeNote {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: center;
+  text-wrap: pretty;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .backdrop,
+  .dialog {
+    --step-up-dialog-duration: var(--duration-fast);
+  }
+}
+
+:global([data-motion="reduce"]) .backdrop,
+:global([data-motion="reduce"]) .dialog {
+  --step-up-dialog-duration: var(--duration-fast);
+}

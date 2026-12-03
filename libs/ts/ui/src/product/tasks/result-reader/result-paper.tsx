@@ -1,0 +1,399 @@
+"use client";
+
+import { cx } from "../../../styles/cx";
+import { InlineOverflow } from "../../../styles/inline-overflow";
+import { Icon } from "../../../icon";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { ChevronDown } from "lucide-react";
+import { DiffMark } from "../../../patterns/diff-view/diff-body";
+import { renderMarkdownInline } from "../../../patterns/markdown-view/markdown-body";
+import { Fragment, useState, type ReactNode } from "react";
+import { blockChanged, type Block, type Doc, type Text } from "./document";
+import css from "./result-paper.module.css";
+
+/** The type a document is set in, for passages shown outside their file. */
+export const ink = css.ink;
+
+function inlineWords(text: string) {
+  return renderMarkdownInline(text, undefined).map((node, index) =>
+    typeof node === "string" ? (
+      <Fragment key={index}>
+        {node.split(/([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/).map((piece, part) =>
+          part % 2 ? (
+            <InlineOverflow as="span" key={part} className={css.address}>
+              {piece}
+            </InlineOverflow>
+          ) : (
+            piece
+          ),
+        )}
+      </Fragment>
+    ) : (
+      node
+    ),
+  );
+}
+
+export function Words({
+  text,
+  changes,
+  version = 2,
+}: {
+  text: Text;
+  changes?: boolean;
+  version?: number;
+}) {
+  if (typeof text === "string") return inlineWords(text);
+  return (
+    <>
+      {text.map((run, index) => {
+        if (typeof run === "string")
+          return <Fragment key={index}>{inlineWords(run)}</Fragment>;
+        if (!changes)
+          return (
+            <Fragment key={index}>
+              {inlineWords((version === 1 ? run.was : run.now) ?? "")}
+            </Fragment>
+          );
+        return (
+          <Fragment key={index}>
+            {run.was && (
+              <DiffMark kind="removal" variant="passage">
+                {run.was}
+              </DiffMark>
+            )}
+            {run.was && run.now && " "}
+            {run.now && (
+              <DiffMark kind="addition" variant="passage">
+                {run.now}
+              </DiffMark>
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+export function BlockView({
+  block,
+  changes,
+  marked,
+  version,
+  answerLevel = 4,
+}: {
+  block: Block;
+  changes?: boolean;
+  marked?: boolean;
+  version?: number;
+  answerLevel?: 3 | 4;
+}) {
+  const AnswerHeading = answerLevel === 4 ? "h4" : "h3";
+  switch (block.kind) {
+    case "title":
+      return <h2 className={css.title}>{block.text}</h2>;
+    case "lead":
+      return (
+        <p className={css.lead}>
+          <Words text={block.text} changes={changes} version={version} />
+        </p>
+      );
+    case "heading":
+      return <h3 className={css.heading}>{block.text}</h3>;
+    case "table":
+      return (
+        <div
+          className={css.tableScroll}
+          tabIndex={0}
+          role="region"
+          aria-label="Table, scrolls sideways"
+        >
+          <table className={css.table}>
+            <thead>
+              <tr>
+                {block.head.map((cell, index) =>
+                  !cell.trim() && index === 0 ? (
+                    <td key={index} />
+                  ) : (
+                    <th key={index} scope="col">
+                      {cell}
+                    </th>
+                  ),
+                )}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, index) => (
+                <tr key={index}>
+                  {row.map((cell, column) =>
+                    column === 0 ? (
+                      <th key={column} scope="row">
+                        <Words
+                          text={cell}
+                          changes={changes}
+                          version={version}
+                        />
+                      </th>
+                    ) : (
+                      <td key={column}>
+                        <Words
+                          text={cell}
+                          changes={changes}
+                          version={version}
+                        />
+                      </td>
+                    ),
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      );
+    case "answer":
+      return (
+        <section className={css.answer} data-marked={marked || undefined}>
+          <AnswerHeading>
+            <span className={css.number}>{block.n}</span>
+            {block.ask}
+          </AnswerHeading>
+          <p>
+            <Words text={block.text} changes={changes} version={version} />
+          </p>
+        </section>
+      );
+    case "field":
+      return (
+        <p className={css.field}>
+          <span>{block.label}</span>
+          <span>
+            <Words text={block.text} changes={changes} version={version} />
+          </span>
+        </p>
+      );
+    case "text":
+      return (
+        <p className={css.text}>
+          <Words text={block.text} changes={changes} version={version} />
+        </p>
+      );
+    case "list":
+      return (
+        <ul className={css.list}>
+          {block.items.map((item, index) => (
+            <li key={index}>
+              <Words text={item} changes={changes} version={version} />
+            </li>
+          ))}
+        </ul>
+      );
+    case "button":
+      return <p className={css.cta}>{block.text}</p>;
+  }
+}
+
+function foldWords(blocks: readonly Block[]) {
+  const numbers = blocks.flatMap((block) =>
+    block.kind === "answer" ? [block.n] : [],
+  );
+  const first = numbers[0];
+  const last = numbers.at(-1);
+  if (first === undefined || last === undefined) return "Same as before";
+  if (numbers.length === 1) return `Answer ${String(first)}, same as before`;
+  return `Answers ${String(first)} to ${String(last)}, same as before`;
+}
+
+function Run({
+  blocks,
+  draw,
+}: {
+  blocks: readonly Block[];
+  draw: (block: Block, changed: boolean) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Fold
+        open={open}
+        onOpen={() => {
+          setOpen(!open);
+        }}
+      >
+        {foldWords(blocks)}
+      </Fold>
+      {open && blocks.map((block) => draw(block, false))}
+    </>
+  );
+}
+
+/** The places that changed since the version before, with the rest folded between them. */
+export function Redline({
+  doc,
+  draw,
+  keep,
+}: {
+  doc: Doc;
+  draw: (block: Block, changed: boolean) => ReactNode;
+  keep?: (block: Block) => boolean;
+}) {
+  const parts: ReactNode[] = [];
+  let same: Block[] = [];
+  const flush = () => {
+    const first = same[0];
+    if (first && same.some(({ kind }) => kind !== "title" && kind !== "lead"))
+      parts.push(<Run key={first.id} blocks={same} draw={draw} />);
+    same = [];
+  };
+  for (const block of doc.pages.flat()) {
+    const changed = blockChanged(block);
+    if (changed || keep?.(block)) {
+      flush();
+      parts.push(draw(block, changed));
+    } else same.push(block);
+  }
+  flush();
+  return <>{parts}</>;
+}
+
+/** The whole file on paper, page after page. With `folded`, only what changed, on one page. */
+export function Paper({
+  doc,
+  folded,
+  marked,
+  aside,
+  from,
+  after,
+  className,
+  version,
+  keep,
+  phonePassage,
+  focusId,
+}: {
+  doc: Doc;
+  folded?: boolean;
+  marked?: (block: Block) => boolean;
+  aside?: (block: Block) => ReactNode;
+  /** The block the reading starts at; everything before it is left out. */
+  from?: string;
+  /** Closes the last page. */
+  after?: ReactNode;
+  className?: string;
+  version?: number;
+  keep?: (block: Block) => boolean;
+  phonePassage?: boolean;
+  focusId?: string;
+}) {
+  const first = Math.max(
+    0,
+    from
+      ? doc.pages.findIndex((blocks) => blocks.some(({ id }) => id === from))
+      : 0,
+  );
+  const pages = doc.pages
+    .map((blocks, index) => ({
+      index,
+      blocks:
+        from && index === first
+          ? blocks.slice(
+              Math.max(
+                0,
+                blocks.findIndex(({ id }) => id === from),
+              ),
+            )
+          : blocks,
+    }))
+    .slice(first);
+  const titleVisible =
+    !folded && pages[0]?.blocks.some(({ kind }) => kind === "title");
+  const sectionAnswers = new Set<string>();
+  let sectionOpen = false;
+  if (!folded) {
+    for (const { blocks } of pages) {
+      for (const block of blocks) {
+        if (block.kind === "title") sectionOpen = false;
+        if (block.kind === "heading") sectionOpen = true;
+        if (block.kind === "answer" && sectionOpen)
+          sectionAnswers.add(block.id);
+      }
+    }
+  }
+  const draw = (block: Block, changed = false) => {
+    const note = aside?.(block);
+    return (
+      <div
+        key={block.id}
+        className={css.block}
+        data-kind={block.kind}
+        data-block={block.id}
+        tabIndex={note || block.id === focusId ? -1 : undefined}
+      >
+        <BlockView
+          block={block}
+          changes={changed}
+          marked={marked?.(block)}
+          version={version}
+          answerLevel={sectionAnswers.has(block.id) ? 4 : 3}
+        />
+        {note && <div className={css.note}>{note}</div>}
+      </div>
+    );
+  };
+  return (
+    <div
+      className={cx(css.paper, css.ink, className)}
+      data-notes={aside ? "" : undefined}
+      data-passage={Boolean(from) || undefined}
+      data-phone-passage={(phonePassage && Boolean(from)) || undefined}
+      tabIndex={0}
+    >
+      {!titleVisible && (
+        <VisuallyHidden render={<h2 />}>{doc.title}</VisuallyHidden>
+      )}
+      {folded ? (
+        <div className={css.page} data-folded="">
+          <Redline
+            doc={{ ...doc, pages: pages.map(({ blocks }) => blocks) }}
+            draw={draw}
+            keep={keep}
+          />
+          {after}
+        </div>
+      ) : (
+        pages.map(({ blocks, index }) => (
+          <div key={index} className={css.page}>
+            {blocks.map((block) => draw(block))}
+            {doc.pages.length > 1 && (
+              <p className={css.folio}>
+                {index + 1} of {doc.pages.length}
+              </p>
+            )}
+            {index === doc.pages.length - 1 && after}
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+export function Fold({
+  open,
+  onOpen,
+  children,
+}: {
+  open?: boolean;
+  onOpen: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      className={css.fold}
+      data-reader-fold=""
+      aria-expanded={open ?? false}
+      onClick={onOpen}
+    >
+      <Icon icon={ChevronDown} />
+      <span>{children}</span>
+    </button>
+  );
+}

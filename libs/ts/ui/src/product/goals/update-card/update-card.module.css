@@ -1,0 +1,186 @@
+.card[data-variant] {
+  gap: var(--space-sm);
+}
+
+.goal,
+.header,
+.author,
+.recordState {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.goal {
+  align-items: baseline;
+  gap: var(--space-3xs) var(--space-xs);
+}
+
+.goalName {
+  font: var(--type-body-md);
+  font-weight: 600;
+}
+
+.meta {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.header {
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.author {
+  align-items: center;
+  gap: var(--space-2xs);
+  font: var(--type-body-sm);
+  font-weight: 600;
+}
+
+.age,
+.date,
+.recordDate {
+  font: var(--type-mono-sm);
+}
+
+.age {
+  color: var(--color-on-surface-muted);
+  line-height: 1;
+}
+
+.report .age {
+  color: inherit;
+  font: inherit;
+}
+
+.report {
+  font: var(--type-label-button);
+  line-height: 1.45;
+}
+
+.quote {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  border-radius: var(--radius-md);
+  padding: 10px var(--space-sm);
+  background: var(--color-surface-sunken);
+}
+
+.words {
+  margin: 0;
+  font: var(--type-body-md);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+
+.secondary,
+.next {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.next,
+.missing {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.next .date {
+  color: var(--color-on-surface);
+}
+
+.clock {
+  width: var(--update-card-clock-size);
+  height: var(--update-card-clock-size);
+}
+
+.missing {
+  align-items: flex-start;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+}
+
+.missing .clock {
+  margin-block-start: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+}
+
+.slot {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  border: var(--update-card-slot-width) dashed var(--color-outline-strong);
+  border-radius: var(--radius-lg);
+  padding: var(--space-md);
+  font: var(--type-body-md);
+}
+
+.slot strong {
+  font-weight: 600;
+}
+
+.slotDetail {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.next > span,
+.slotDetail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 0.4em;
+}
+
+.date {
+  white-space: nowrap;
+}
+
+.records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.record {
+  display: grid;
+  grid-template-columns: var(--update-card-history-width) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-3xs) var(--space-sm);
+  padding-block: 10px;
+}
+
+.previous,
+.now,
+.afterDue,
+.record + .record {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.recordDate {
+  color: var(--color-on-surface-muted);
+  line-height: 1.6;
+}
+
+.recordState {
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.recordText {
+  grid-column: 2;
+  font: var(--type-body-md);
+}
+
+.dueLabel {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-button);
+  line-height: 1.45;
+}
+
+.now {
+  padding-block-start: 10px;
+}

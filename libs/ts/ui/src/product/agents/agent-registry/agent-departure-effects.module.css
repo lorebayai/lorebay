@@ -1,0 +1,31 @@
+.effects,
+.effects section {
+  display: grid;
+  align-content: start;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.effects {
+  justify-items: start;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.effects section {
+  gap: var(--space-3xs);
+}
+
+.effects :is(h3, p, ul) {
+  margin: 0;
+}
+
+.effects h3 {
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+}
+
+.effects ul {
+  padding-inline-start: var(--space-lg);
+}

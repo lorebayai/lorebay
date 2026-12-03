@@ -1,0 +1,165 @@
+.stage {
+  display: grid;
+  grid-template-rows: 68px minmax(0, 1fr) auto;
+  block-size: var(--task-stage-height, 650px);
+  overflow: clip;
+  border: 1px solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  container-type: inline-size;
+}
+.updateReceipt {
+  display: flow-root;
+}
+.viewport {
+  min-block-size: 0;
+  position: relative;
+  isolation: isolate;
+}
+.camera {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+  cursor: grab;
+  contain: strict;
+}
+.stage[data-measuring] .camera {
+  visibility: hidden;
+}
+.camera[data-dragging] {
+  cursor: grabbing;
+}
+.camera:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+.road {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-width: 8px;
+}
+.road path[data-future] {
+  stroke: var(--color-outline);
+  stroke-dasharray: 12 7;
+}
+.closing {
+  stroke: var(--color-on-surface);
+  stroke-width: 3px;
+}
+.station,
+.now,
+.children,
+.shelf,
+.start {
+  position: absolute;
+}
+.station,
+.now,
+.shelf {
+  translate: -50% -50%;
+}
+.station {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: center;
+}
+.children {
+  inset-block-start: calc(100% + var(--space-2xs));
+  inset-inline: 0;
+}
+.shortChildren {
+  position: absolute;
+  translate: -50% 0;
+}
+.priorChildren {
+  position: absolute;
+  translate: -50% 0;
+  white-space: nowrap;
+}
+.childList {
+  display: grid;
+  gap: var(--space-3xs);
+}
+.childMore {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-block-size: 30px;
+}
+.start {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2xs);
+  translate: -50% -8px;
+  white-space: nowrap;
+  font: var(--type-body-sm);
+  color: var(--color-on-surface);
+}
+.start::before {
+  inline-size: 16px;
+  block-size: 16px;
+  border: 3px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface-sunken);
+  content: "";
+}
+.request {
+  z-index: 2;
+  display: grid;
+  align-items: start;
+  justify-items: center;
+  padding: var(--space-sm) var(--space-md) 0;
+  pointer-events: none;
+}
+.request > * {
+  pointer-events: auto;
+}
+.detail {
+  position: absolute;
+  inset-block-end: var(--detail-bottom);
+  inset-inline-start: var(--space-lg);
+  inline-size: var(--detail-width);
+  max-block-size: calc(100% - var(--detail-bottom) - var(--space-sm));
+  overflow: auto;
+  border-radius: var(--radius-xl);
+}
+.latestFiles {
+  position: absolute;
+  inset-inline-end: var(--space-md);
+  inset-block-end: var(--space-md);
+}
+.arrivals {
+  --button-touch-typography: var(--type-label-button);
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  white-space: nowrap;
+}
+.arrivalCount {
+  font-weight: 400;
+}
+
+.stage[data-with-panel] .request {
+  margin-inline-end: min(420px, 44cqw);
+}
+@container (width < 900px) {
+  .stage[data-with-panel] .request {
+    visibility: hidden;
+  }
+}
+
+.storySurface {
+  min-block-size: 100vh;
+  padding-inline: var(--space-xs);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}

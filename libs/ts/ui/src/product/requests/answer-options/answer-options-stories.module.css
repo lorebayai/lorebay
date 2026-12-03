@@ -1,0 +1,149 @@
+.stage {
+  width: min(100%, 390px);
+  padding: 18px;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface);
+}
+
+.stage .card,
+.phone .card {
+  display: grid;
+  gap: 6px;
+  overflow: visible;
+}
+
+.question {
+  position: relative;
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.measure {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.hint,
+.group {
+  margin: 0;
+  font: var(--type-body-xs);
+}
+
+.hint {
+  color: var(--color-on-surface-muted);
+}
+
+.group {
+  color: var(--request-group-count-text-color);
+  font-weight: 500;
+}
+
+.question .more[data-variant="ghost"] {
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary);
+  --button-ghost-hover-background-color: transparent;
+
+  display: inline;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  vertical-align: baseline;
+}
+
+.question .more[data-variant="ghost"] > span {
+  display: inline;
+}
+
+.question .more[data-variant="ghost"] > span[aria-hidden] {
+  display: none;
+}
+
+.actions {
+  min-width: 0;
+  margin-block-start: var(--space-xs);
+}
+
+.phone {
+  display: grid;
+  align-content: start;
+  gap: var(--space-md);
+  background-color: var(--color-surface);
+}
+
+.examples {
+  display: grid;
+  max-width: 1202px;
+  gap: var(--space-md);
+  background-color: var(--color-surface);
+}
+
+.selectors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.selectors .selector {
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.selectors .selector[data-orientation="horizontal"] > button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.forms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: var(--space-md);
+}
+
+.form {
+  min-width: 0;
+  margin: 0;
+}
+
+.form figcaption {
+  margin-block-end: var(--space-xs);
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .question .more:hover {
+    text-decoration: underline;
+  }
+}
+
+@media (width < 640px) {
+  .stage {
+    width: min(100%, 338px);
+  }
+
+  .stage {
+    padding: var(--space-sm);
+  }
+}
+
+.largeText,
+.narrow {
+  max-inline-size: var(--space-reading-max);
+  min-inline-size: 0;
+}
+
+:global(html):has(.largeText) {
+  font-size: 200%;
+}

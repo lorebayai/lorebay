@@ -1,0 +1,41 @@
+.root {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.earlier {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.version {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.versionName {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-sm);
+}
+
+.list {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.leftOut {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}

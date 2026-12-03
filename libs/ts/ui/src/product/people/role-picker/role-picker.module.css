@@ -1,0 +1,392 @@
+.trigger {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--role-picker-trigger-height);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0 6px 0 var(--space-xs);
+  background: none;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-button-hover) var(--easing-out),
+    transform var(--duration-button-press) var(--easing-out);
+}
+
+.trigger[data-open] {
+  background: var(--color-surface-hover);
+}
+
+.trigger:active {
+  transform: scale(var(--scale-button-press));
+}
+
+.trigger > svg {
+  color: var(--color-on-surface-subtle);
+}
+
+.smallIcon {
+  flex: none;
+  width: var(--role-picker-icon-size);
+  height: var(--role-picker-icon-size);
+}
+
+.menu[data-presentation] {
+  width: min(var(--role-picker-menu-width), var(--available-width));
+  min-width: 0;
+}
+
+.menuItem[data-slot="menu-radio-item"] {
+  gap: var(--space-sm);
+  min-height: var(--space-target-touch);
+  padding: 7px var(--space-xs);
+}
+
+.roleText {
+  display: grid;
+  flex: 1;
+  gap: var(--space-3xs);
+  min-width: 0;
+  text-align: start;
+}
+
+.roleName {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font: var(--type-label-md);
+  line-height: 1.25;
+}
+
+.roleDescription {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.3;
+}
+
+.menuItem[data-disabled] .roleName,
+.radio[data-disabled] .roleName {
+  color: var(--color-on-surface-muted);
+}
+
+.lockedReason {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: var(--space-3xs) var(--space-3xs) 6px;
+  border-radius: var(--space-xs);
+  padding: var(--space-xs) 10px;
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.lockedReason > svg {
+  margin-block-start: 1px;
+  color: var(--color-on-surface-muted);
+}
+
+.radios {
+  display: grid;
+  min-width: 0;
+}
+
+.radio {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: var(--space-xs) var(--space-3xs);
+  background: transparent;
+  color: var(--color-on-surface);
+  cursor: pointer;
+}
+
+.radios[data-variant="list"] .radio {
+  min-height: var(--role-picker-sheet-row-height);
+}
+
+.radios[data-variant="list"] .radio ~ .radio {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.radios[data-variant="list"] .roleName {
+  font-size: var(--role-picker-sheet-label-size);
+}
+
+.radios[data-variant="list"] .lockedReason {
+  margin: 0 0 6px;
+}
+
+.radio[data-disabled] {
+  cursor: not-allowed;
+}
+
+.radioMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--role-picker-radio-size);
+  height: var(--role-picker-radio-size);
+  border: 1.5px solid var(--color-outline-strong);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+}
+
+.radioIndicator {
+  width: var(--space-xs);
+  height: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+}
+
+.radio[data-checked] .radioMark {
+  border-color: var(--color-primary);
+}
+
+.radios[data-variant="cards"] .radio:focus-visible {
+  z-index: 1;
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.radios[data-variant="list"] .radio:focus-visible {
+  outline: none;
+}
+
+.radios[data-variant="list"] .radio:focus-visible .radioMark {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: 0;
+}
+
+.radios[data-variant="cards"] {
+  gap: 6px;
+}
+
+.radios[data-variant="cards"] .radio {
+  min-height: var(--space-target-touch);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-lg);
+  padding: 9px 14px 9px var(--space-sm);
+  background: var(--color-surface-raised);
+}
+
+.radios[data-variant="cards"] .radioMark {
+  order: 1;
+}
+
+.radios[data-variant="cards"] .radio[data-checked] {
+  border-color: var(--color-primary);
+  background: color-mix(
+    in oklab,
+    var(--color-primary) 6%,
+    var(--color-surface-raised)
+  );
+  box-shadow: 0 0 0 var(--space-border) var(--color-primary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .trigger:hover {
+    background: var(--color-surface-hover);
+  }
+
+  .radios[data-variant="cards"]
+    .radio:not([data-checked], [data-disabled]):hover {
+    border-color: var(--color-outline-strong);
+  }
+}
+
+@media (pointer: coarse) {
+  .trigger::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline: 0;
+    min-height: var(--space-target-touch);
+    transform: translateY(-50%);
+    content: "";
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger {
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) .trigger {
+  transition: none;
+}
+
+.impactDetails {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+}
+
+.impactDetails > div {
+  display: grid;
+  grid-template-columns: var(--role-picker-impact-label-width) minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.impactDetails > div + div {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: 10px;
+}
+
+.impactDetails dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 20px;
+}
+
+.impactDetails dd {
+  margin: 0;
+  font: var(--type-body-md);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.impactAgents {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.impactAgent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.onlyReads {
+  color: var(--color-on-surface-muted);
+}
+
+.sheetTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.sheetName,
+.sheetContext {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.sheetContext {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.invite {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font: var(--type-body-md);
+  container-type: inline-size;
+}
+
+.inviteBody {
+  display: contents;
+}
+
+:global([data-slot="dialog-content"][data-presentation="dialog"])
+  .invite[data-variant="desktop"] {
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 0;
+  min-block-size: 0;
+
+  > .inviteBody {
+    display: grid;
+    align-content: start;
+    gap: 14px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    margin-inline: calc(-1 * var(--space-2xs));
+    padding: var(--space-2xs) var(--space-2xs) var(--space-sm);
+    scroll-padding-block: var(--space-2xs);
+  }
+
+  > .inviteActions {
+    position: sticky;
+    inset-block-end: 0;
+    border-block-start: var(--space-border) solid var(--color-outline-subtle);
+    padding-block-start: var(--space-sm);
+    background: var(--dialog-background-color);
+  }
+}
+
+.inviteTitle {
+  margin: 0;
+  font: var(--type-headline-sm);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.inviteChoices {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inviteLabel {
+  font: var(--type-label-sm);
+}
+
+.inviteActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.inviteWhy {
+  margin-inline-end: auto;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.send {
+  min-width: var(--role-picker-send-width);
+}
+
+@container (width <= 440px) {
+  .inviteActions > button {
+    flex: 1 1 auto;
+  }
+}
+
+.invite[data-variant="phone"] .inviteActions {
+  position: sticky;
+  z-index: 1;
+  inset-block-end: 0;
+  flex-direction: column-reverse;
+  align-items: stretch;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-sm);
+  background: var(--color-surface-raised);
+}
+
+.invite[data-variant="phone"] .inviteWhy {
+  margin: 0;
+  text-align: center;
+}

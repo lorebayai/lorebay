@@ -1,0 +1,221 @@
+"use client";
+
+import {
+  useEffect,
+  useId,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import {
+  WidgetFrame,
+  type WidgetFrameProps,
+} from "../../../patterns/widget-frame";
+import { Button } from "../../../primitives/button";
+import { Card } from "../../../primitives/card";
+import { InlineOverflow } from "../../../styles/inline-overflow";
+import { useOverflowProps } from "../../../styles/overflow";
+import { FileThumbnail, type FileThumbnailPreview } from "../file-thumbnail";
+import {
+  FileListRow,
+  FileStatus,
+  type FileListRowProps,
+} from "../file-list-row/file-list-row";
+import css from "./file-shelf.module.css";
+
+export type FileShelfItem = {
+  id: string;
+  title: string;
+  preview: FileThumbnailPreview;
+  author?: ReactNode;
+  state?: string;
+  note?: string;
+  reviewAge?: string;
+  href?: string;
+  onOpen?: () => void;
+};
+
+export function FileShelf({
+  title,
+  items,
+  variant,
+}: {
+  title: string;
+  items: readonly FileShelfItem[];
+  variant?: "deliveries" | "attachments" | "compact-results";
+}) {
+  const shelfId = useId();
+  const scrolling = useOverflowProps("inline");
+  const [shelf, setShelf] = useState<HTMLUListElement | null>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    if (!shelf || (variant !== "deliveries" && variant !== "attachments"))
+      return;
+    const measure = () => {
+      const remaining =
+        shelf.scrollWidth - shelf.clientWidth - Math.abs(shelf.scrollLeft);
+      setMore(remaining > 2);
+    };
+    const resize = new ResizeObserver(measure);
+    resize.observe(shelf);
+    shelf.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      resize.disconnect();
+      shelf.removeEventListener("scroll", measure);
+    };
+  }, [items.length, shelf, variant]);
+  function moveAttachmentFocus(event: KeyboardEvent<HTMLUListElement>) {
+    const links = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>(
+        "[data-open-file-tile]",
+      ),
+    );
+    const index = links.findIndex((link) => link === event.target);
+    if (index < 0 || links.length < 2) return;
+    const forward =
+      getComputedStyle(event.currentTarget).direction === "rtl" ? -1 : 1;
+    const next = {
+      Home: 0,
+      End: links.length - 1,
+      ArrowLeft: (index - forward + links.length) % links.length,
+      ArrowRight: (index + forward + links.length) % links.length,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    links[next]?.focus();
+  }
+
+  return (
+    <ul
+      className={css.shelf}
+      data-variant={variant}
+      data-more={more || undefined}
+      data-short={
+        items.length > 0 && items.length < 4 ? String(items.length) : undefined
+      }
+      aria-label={title}
+      {...scrolling}
+      ref={(element) => {
+        scrolling.ref(element);
+        setShelf(element);
+      }}
+      onKeyDown={moveAttachmentFocus}
+    >
+      {items.map(
+        (
+          { id, title, preview, author, state, note, reviewAge, href, onOpen },
+          index,
+        ) => {
+          const words = `${shelfId}-${String(index)}`;
+          const body = (
+            <>
+              <span className={css.cover}>
+                <FileThumbnail preview={preview} fit="wide" />
+              </span>
+              <InlineOverflow as="span" className={css.title}>
+                <strong>{title}</strong>
+              </InlineOverflow>
+              {(author || state || reviewAge) && (
+                <span className={css.byline}>
+                  {author}
+                  {state && <FileStatus>{state}</FileStatus>}
+                  {reviewAge && <small className={css.age}>{reviewAge}</small>}
+                </span>
+              )}
+              {note && <small>{note}</small>}
+            </>
+          );
+
+          return (
+            <li key={id} data-review={Boolean(reviewAge) || undefined}>
+              {href || onOpen ? (
+                <Card className={css.tile}>
+                  {href ? (
+                    <a
+                      href={href}
+                      className={css.open}
+                      onClick={onOpen}
+                      aria-labelledby={words}
+                      data-open-file-tile=""
+                    />
+                  ) : (
+                    <button
+                      type="button"
+                      className={css.open}
+                      onClick={onOpen}
+                      aria-labelledby={words}
+                      data-open-file-tile=""
+                    />
+                  )}
+                  <div className={css.words} id={words}>
+                    {body}
+                  </div>
+                </Card>
+              ) : (
+                <div className={css.sample}>{body}</div>
+              )}
+            </li>
+          );
+        },
+      )}
+    </ul>
+  );
+}
+
+export type FileReviewQueueProps = Pick<WidgetFrameProps, "size" | "menu"> & {
+  summary?: string;
+  cards: readonly FileShelfItem[];
+  rows: readonly FileListRowProps[];
+  onOpen?: () => void;
+};
+
+export function FileReviewQueue({
+  summary,
+  cards,
+  rows,
+  size = "M",
+  menu,
+  onOpen,
+}: FileReviewQueueProps) {
+  return (
+    <WidgetFrame
+      title="To review"
+      headingLevel={2}
+      size={size}
+      cardClassName={css.reviewQueue}
+      menu={menu}
+      headerActions={
+        onOpen && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onOpen}
+            aria-label="See all · To review"
+          >
+            See all
+          </Button>
+        )
+      }
+    >
+      {summary ? (
+        <p className={css.queueSummary}>{summary}</p>
+      ) : (
+        <p>Nothing waiting for review.</p>
+      )}
+      {size === "phone"
+        ? rows.length > 0 && (
+            <ul
+              className={css.queueRows}
+              aria-label="Results waiting for review"
+            >
+              {rows.map((row) => (
+                <FileListRow key={row.id} {...row} phone />
+              ))}
+            </ul>
+          )
+        : cards.length > 0 && (
+            <FileShelf title="Results waiting for review" items={cards} />
+          )}
+    </WidgetFrame>
+  );
+}

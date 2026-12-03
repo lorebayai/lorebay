@@ -1,0 +1,31 @@
+.frame {
+  container-type: inline-size;
+  padding: var(--space-md);
+}
+
+.specimen {
+  max-inline-size: 330px;
+}
+
+.phone {
+  display: grid;
+  min-block-size: 16rem;
+}
+
+:global(html):has(.enlarged) {
+  font-size: 200%;
+}
+
+.cover {
+  --fact-list-label-color: var(--color-on-primary-subtle);
+  --fact-list-divider: color-mix(
+    in oklab,
+    var(--fact-list-label-color) 26%,
+    transparent
+  );
+
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-subtle);
+  color: var(--fact-list-label-color);
+}

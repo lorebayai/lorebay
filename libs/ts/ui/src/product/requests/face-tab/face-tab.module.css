@@ -1,0 +1,186 @@
+.tab {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.tab[data-variant="tab"] {
+  gap: var(--space-xs);
+  min-block-size: var(--face-tab-height);
+  border-start-start-radius: var(--radius-lg);
+  border-start-end-radius: var(--radius-lg);
+  padding-inline: 6px var(--space-sm);
+  background: var(--color-surface-sunken);
+  vertical-align: bottom;
+}
+
+.tab[data-variant="tab"][data-for-viewer] {
+  background: var(--color-primary-subtle);
+}
+
+.tab[data-variant="tab"][data-size="compact"] {
+  min-block-size: var(--face-tab-compact-height);
+}
+
+.tab[data-variant="tab"] .status {
+  padding-inline-end: 0;
+  background: transparent;
+}
+
+.age,
+.key {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.age {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.task {
+  --face-tab-motion: var(--face-tab-fold-size);
+
+  min-inline-size: 0;
+}
+
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows var(--face-tab-motion) var(--easing-out);
+}
+
+.fold[data-closed] {
+  grid-template-rows: 0fr;
+}
+
+.foldContent {
+  min-block-size: 0;
+  overflow: hidden;
+}
+
+.fold[data-closed] > .foldContent {
+  visibility: hidden;
+  transition: visibility var(--face-tab-motion) step-end;
+}
+
+.tabInset {
+  padding-inline-start: var(--space-md);
+}
+
+.task .card {
+  gap: 0;
+  padding: 0;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) 10px;
+  min-inline-size: 0;
+  padding: var(--space-sm) var(--space-md);
+}
+
+.detail {
+  display: grid;
+  flex: 1 1 var(--face-tab-task-width);
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.title,
+.question p {
+  margin: 0;
+  font: var(--type-label-md);
+  line-height: 1.5;
+}
+
+.key {
+  margin-inline-end: var(--space-3xs);
+}
+
+.progress {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.question {
+  display: grid;
+  gap: 10px;
+  padding: 0 var(--space-md) 14px;
+}
+
+.question p {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.result {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding: 10px var(--space-md) var(--space-sm);
+  font: var(--type-body-sm);
+}
+
+.result:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.result[data-settling] {
+  animation: settle var(--face-tab-motion) var(--easing-out) both;
+}
+
+.check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--space-lg);
+  block-size: var(--space-lg);
+  border-radius: var(--radius-md);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.check .checkIcon[data-size] {
+  inline-size: var(--face-tab-check-size);
+  block-size: var(--face-tab-check-size);
+}
+
+.resultText {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.time {
+  font: var(--type-mono-sm);
+}
+
+@keyframes settle {
+  from {
+    background-color: color-mix(
+      in oklab,
+      var(--color-primary-subtle) 80%,
+      transparent
+    );
+  }
+
+  to {
+    background-color: transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task {
+    --face-tab-motion: 0s;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .task {
+  --face-tab-motion: 0s;
+}

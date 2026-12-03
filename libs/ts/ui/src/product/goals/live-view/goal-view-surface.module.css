@@ -1,0 +1,11 @@
+.page {
+  color: var(--color-on-surface);
+  text-rendering: geometricPrecision;
+}
+
+.availability {
+  margin: 0;
+  padding: var(--space-xs) var(--space-md);
+  border-block-start: 1px solid var(--color-outline-subtle);
+  font: var(--type-body-sm);
+}

@@ -1,0 +1,198 @@
+.control,
+.attribution,
+.triggerLabel {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.control {
+  gap: 6px 10px;
+  font: var(--type-body-xs);
+}
+
+.control,
+.attribution,
+.summary {
+  color: var(--pin-attribution-color, var(--color-on-surface-muted));
+}
+
+.attribution {
+  flex-wrap: nowrap;
+  gap: 6px;
+  font: var(--type-body-sm);
+}
+
+.attribution svg {
+  flex: none;
+}
+
+.pin:is([aria-pressed="true"], [data-pinned]) {
+  --button-secondary-background-color: var(--color-primary-subtle);
+  --button-secondary-hover-background-color: var(--color-primary-subtle);
+  --button-secondary-text-color: var(--color-primary);
+}
+
+.pin:is([aria-pressed="true"], [data-pinned]):not([data-disabled]) {
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-primary);
+}
+
+.pin svg:not(.chevron) {
+  transition: fill var(--duration-fast) var(--easing-out);
+}
+
+.pin:is([aria-pressed="true"], [data-pinned]):not([data-loading]) svg {
+  fill: currentcolor;
+}
+
+.triggerLabel {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.triggerLabel .chevron {
+  flex: none;
+  width: var(--pin-button-chevron-size);
+  height: var(--pin-button-chevron-size);
+}
+
+.targetMenu {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  min-width: 0;
+}
+
+.summary {
+  margin: 0;
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.count {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.listItem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-block: 10px;
+}
+
+.listItem + .listItem {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.listName {
+  /* A rem basis moves the action below once large text leaves no room for the name. */
+  flex: 1 1 8rem;
+  min-width: 0;
+  font: var(--type-label-md);
+  overflow-wrap: break-word;
+}
+
+.listName ~ * {
+  margin-inline-start: auto;
+}
+
+.listName small {
+  display: block;
+}
+
+.listName,
+.listName small {
+  line-height: 1.5;
+}
+
+.empty {
+  margin: 0;
+  padding-block: 14px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.sheetCaption {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.check {
+  flex: none;
+  width: var(--phone-sheet-action-icon-width);
+  height: var(--phone-sheet-action-icon-height);
+  margin-inline-start: auto;
+  color: var(--color-primary);
+}
+
+.timer {
+  grid-column: 4;
+  grid-row: 1;
+  align-self: center;
+  margin-inline-start: var(--space-sm);
+  width: var(--pin-undo-timer-width);
+  height: var(--pin-undo-timer-height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: color-mix(
+    in oklab,
+    var(--color-inverse-on-surface) 25%,
+    transparent
+  );
+}
+
+.timer::after {
+  display: block;
+  height: 100%;
+  background: var(--color-inverse-on-surface);
+  content: "";
+  transform-origin: left center;
+  animation: drain var(--duration-pin-undo) var(--easing-linear) forwards;
+}
+
+.timer:dir(rtl)::after {
+  transform-origin: right center;
+}
+
+.undoRegion:is(:hover, :focus-within) .timer::after,
+.undoRegion :global([data-slot="toast"][data-swiping]) .timer::after,
+.timer[data-page-paused]::after {
+  animation-play-state: paused;
+}
+
+/* ui-sdk unmounts a leaving toast only once its subtree's animations finish, so a paused timer would keep it mounted. */
+.undoRegion :global([data-slot="toast"][data-ending-style]) .timer::after {
+  animation: none;
+}
+
+@keyframes drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* The undo timer shows time left, so it keeps running under reduced motion. */
+@media (prefers-reduced-motion: reduce) {
+  .pin svg:not(.chevron) {
+    transition: none;
+    animation: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .pin svg:not(.chevron) {
+  transition: none;
+  animation: none;
+}

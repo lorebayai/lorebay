@@ -1,0 +1,13 @@
+.slot {
+  display: flex;
+}
+
+.slot .mark {
+  padding-inline: 0;
+  color: var(--color-on-surface);
+  background: transparent;
+}
+
+.mark[data-mark="review"] {
+  --state-chip-dot-color: var(--color-accent);
+}

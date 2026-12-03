@@ -1,0 +1,28 @@
+.word {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--status-label-word-text-color);
+  font: var(--status-label-word-typography);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+
+.wordLabel {
+  min-inline-size: 0;
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+.word[data-variant="failure-word"] {
+  color: var(--color-danger);
+}
+
+.avatar[data-size] {
+  width: var(--status-label-avatar-size);
+  height: var(--status-label-avatar-size);
+  font-size: var(--status-label-avatar-initial-size);
+  font-weight: 600;
+  line-height: 1;
+}

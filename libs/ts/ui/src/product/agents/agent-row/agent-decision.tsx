@@ -1,0 +1,297 @@
+import { Check, Copy } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Icon } from "../../../icon";
+import { Button } from "../../../primitives/button";
+import { Input } from "../../../primitives/input";
+import styles from "./agent-row.module.css";
+
+export type AgentRowDecision =
+  | {
+      kind: "ask";
+      id: string;
+      question: string;
+      options: readonly { label: string; disabled?: boolean }[];
+      allowCustom?: boolean;
+      /** Receives the answer after the 10-second undo window. */
+      onAnswer: (answer: { text: string; custom: boolean }) => void;
+    }
+  | {
+      kind: "copy";
+      label: string;
+      quote?: string;
+      note?: string;
+      onCopy: () => Promise<void> | void;
+    }
+  | { kind: "quote"; quote: string; age?: string };
+
+type Answer = { text: string; custom: boolean };
+
+const undoWindow = 10_000;
+
+function DecisionCopy({
+  decision,
+}: {
+  decision: Extract<AgentRowDecision, { kind: "copy" }>;
+}) {
+  const [copyState, setCopyState] = useState<"ready" | "copied" | "failed">(
+    "ready",
+  );
+
+  useEffect(() => {
+    if (copyState === "ready") return;
+    const timer = window.setTimeout(() => {
+      setCopyState("ready");
+    }, 1600);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [copyState]);
+
+  return (
+    <div className={styles.decisionBody}>
+      {decision.quote && (
+        <p className={styles.reason}>
+          <q>{decision.quote}</q>
+        </p>
+      )}
+      <div className={styles.actions}>
+        <Button
+          leadingIcon={Copy}
+          className={styles.action}
+          successLabel="Copied"
+          successful={copyState === "copied"}
+          onClick={async () => {
+            try {
+              await decision.onCopy();
+              setCopyState("copied");
+            } catch {
+              setCopyState("failed");
+            }
+          }}
+        >
+          {decision.label}
+        </Button>
+        {decision.note && <span className={styles.note}>{decision.note}</span>}
+      </div>
+      <span className={styles.announcement} role="status">
+        {copyState === "copied"
+          ? "Copied."
+          : copyState === "failed"
+            ? "Could not copy the prompt."
+            : ""}
+      </span>
+    </div>
+  );
+}
+
+function DecisionAsk({
+  name,
+  decision,
+  questionId,
+  onComplete,
+}: {
+  name: string;
+  decision: Extract<AgentRowDecision, { kind: "ask" }>;
+  questionId: string;
+  onComplete: (id: string, restoreFocus: boolean) => void;
+}) {
+  const [answer, setAnswer] = useState<Answer>();
+  const [expired, setExpired] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const [announcement, setAnnouncement] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+  const restoreFocus = useRef<"custom" | "first" | undefined>(undefined);
+  const customButton = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const firstAnswer = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(
+    () => () => {
+      window.clearTimeout(timer.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (answer) {
+      undoButton.current?.focus({ preventScroll: true });
+    } else if (writing) {
+      input.current?.focus({ preventScroll: true });
+    } else if (restoreFocus.current) {
+      const target =
+        restoreFocus.current === "custom" ? customButton : firstAnswer;
+      target.current?.focus({ preventScroll: true });
+      restoreFocus.current = undefined;
+    }
+  }, [answer, writing]);
+
+  function record(next: Answer) {
+    setWriting(false);
+    setAnswer(next);
+    setAnnouncement(
+      next.custom ? `You told ${name}: ${next.text}` : `Answered ${next.text}`,
+    );
+    timer.current = window.setTimeout(() => {
+      const undo = undoButton.current;
+      setExpired(true);
+      setAnnouncement(`${name} is working now.`);
+      onComplete(
+        decision.id,
+        undo !== null && undo === undo.ownerDocument.activeElement,
+      );
+      decision.onAnswer(next);
+    }, undoWindow);
+  }
+
+  function undo() {
+    window.clearTimeout(timer.current);
+    restoreFocus.current = decision.options.some(({ disabled }) => !disabled)
+      ? "first"
+      : "custom";
+    setAnswer(undefined);
+    setAnnouncement("Answer undone");
+  }
+
+  const firstEnabled = decision.options.findIndex(({ disabled }) => !disabled);
+  return (
+    <>
+      <span className={styles.announcement} role="status">
+        {announcement}
+      </span>
+      <div
+        className={styles.decision}
+        data-expired={expired || undefined}
+        inert={expired || undefined}
+        aria-hidden={expired || undefined}
+      >
+        <div className={styles.decisionInner}>
+          {answer ? (
+            <div className={styles.receipt}>
+              <span className={styles.check}>
+                <Icon icon={Check} className={styles.smallIcon} />
+              </span>
+              <span>
+                {answer.custom ? `You told ${name}: ` : "Answered "}
+                <strong>
+                  {answer.custom ? `“${answer.text}”` : answer.text}
+                </strong>
+              </span>
+              <Button
+                className={styles.undo}
+                variant="ghost"
+                ref={undoButton}
+                onClick={undo}
+              >
+                Undo
+              </Button>
+              <span className={styles.timer} aria-hidden="true">
+                <span />
+              </span>
+            </div>
+          ) : (
+            <div className={styles.decisionBody}>
+              <div
+                className={styles.actions}
+                role="group"
+                aria-labelledby={questionId}
+              >
+                {writing ? (
+                  <form
+                    className={styles.custom}
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      const text = input.current?.value.trim();
+                      if (text) record({ text, custom: true });
+                      else input.current?.focus();
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape") return;
+                      event.stopPropagation();
+                      restoreFocus.current = "custom";
+                      setWriting(false);
+                    }}
+                  >
+                    <Input
+                      ref={input}
+                      autoComplete="off"
+                      aria-label={`Tell ${name} what to do instead`}
+                      placeholder={`Tell ${name} what to do instead`}
+                    />
+                    <Button type="submit" variant="primary">
+                      Send
+                    </Button>
+                  </form>
+                ) : (
+                  <>
+                    {decision.options.map(({ label, disabled }, index) => (
+                      <Button
+                        key={label}
+                        className={styles.action}
+                        variant={index === 0 ? "primary" : "secondary"}
+                        disabled={disabled}
+                        ref={index === firstEnabled ? firstAnswer : undefined}
+                        onClick={() => {
+                          record({ text: label, custom: false });
+                        }}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                    {decision.allowCustom && (
+                      <Button
+                        ref={customButton}
+                        className={styles.customAction}
+                        variant="ghost"
+                        onClick={() => {
+                          setWriting(true);
+                        }}
+                      >
+                        Write my own answer
+                      </Button>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function AgentDecision({
+  name,
+  decision,
+  questionId,
+  onComplete,
+}: {
+  name: string;
+  decision: AgentRowDecision;
+  questionId: string;
+  onComplete: (id: string, restoreFocus: boolean) => void;
+}) {
+  switch (decision.kind) {
+    case "ask":
+      return (
+        <DecisionAsk
+          key={decision.id}
+          {...{ name, decision, questionId, onComplete }}
+        />
+      );
+    case "copy":
+      return <DecisionCopy decision={decision} />;
+    case "quote":
+      return (
+        <div className={styles.decisionBody}>
+          <p className={styles.checkpoint}>
+            <q>{decision.quote}</q>
+            {decision.age && (
+              <span className={styles.quoteAge}>{decision.age}</span>
+            )}
+          </p>
+        </div>
+      );
+  }
+}

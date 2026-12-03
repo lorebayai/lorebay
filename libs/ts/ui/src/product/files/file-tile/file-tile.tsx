@@ -1,0 +1,237 @@
+"use client";
+
+import {
+  mergeProps,
+  renderElement,
+  type PartProps,
+} from "@ui-sdk/react/primitive";
+import { ChevronRight, Download, Pin } from "lucide-react";
+import { useLayoutEffect, useRef } from "react";
+import { Icon } from "../../../icon";
+import { Button } from "../../../primitives/button";
+import { Link } from "../../../primitives/link";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { nativeFocusOriginProps } from "../../../styles/focus-origin";
+import { partClassName } from "../../../styles/part-class-name";
+import { ScanNotice } from "../../knowledge/scan-notice";
+import { ActorMark, type ActorIdentity } from "../../shared/actor-mark";
+import { StatusLabel, type StatusState } from "../../shared/status-label";
+import { FileThumbnail, type FileThumbnailPreview } from "../file-thumbnail";
+import { Figures } from "../file-thumbnail/figures";
+import styles from "./file-tile.module.css";
+
+export type FileTileProps = Omit<PartProps<"a">, "children"> & {
+  name: string;
+  preview: FileThumbnailPreview;
+  variant?: "tile" | "row";
+  size?: string;
+  age?: string;
+  version?: string;
+  kind?: string;
+  author?: ActorIdentity;
+  draft?: boolean;
+  /** The file's verdict when it differs from its result's verdict. */
+  verdict?: Exclude<StatusState<"review">, "delivered">;
+  unscanned?: boolean;
+  pinned?: { at: string; newer?: { version: string; href: string } };
+  onDownload?: () => void;
+};
+
+function FileName({ name, row }: { name: string; row: boolean }) {
+  const visible = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    const label = visible.current;
+    if (!label) return;
+    const dot = name.lastIndexOf(".");
+    const extension = dot > 0 && name.length - dot <= 9 ? name.slice(dot) : "";
+    const stem = Array.from(extension ? name.slice(0, dot) : name);
+
+    function fit(element: HTMLSpanElement) {
+      if (element.clientWidth === 0) return;
+      element.textContent = name;
+      const overflows = () => element.scrollHeight > element.clientHeight + 1;
+      if (!overflows()) return;
+
+      const shortened = (length: number) =>
+        `${stem.slice(0, length).join("").trimEnd()}…${extension}`;
+      let low = 0;
+      let high = stem.length;
+      while (low < high) {
+        const middle = Math.ceil((low + high) / 2);
+        element.textContent = shortened(middle);
+        if (overflows()) high = middle - 1;
+        else low = middle;
+      }
+      element.textContent = shortened(low);
+    }
+
+    const update = () => {
+      fit(label);
+    };
+    update();
+    let frame = 0;
+    // Fitting resizes the observed label, so it waits a frame to stay out of the observer's loop.
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(update);
+    });
+    observer.observe(label);
+    const fonts = document.fonts;
+    fonts.addEventListener("loadingdone", update);
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      fonts.removeEventListener("loadingdone", update);
+    };
+  }, [name, row]);
+
+  return (
+    <span className={styles.name} title={name}>
+      <VisuallyHidden>{name}</VisuallyHidden>
+      <span aria-hidden="true" className={styles.visibleName} ref={visible}>
+        {name}
+      </span>
+    </span>
+  );
+}
+
+export function FileTile({
+  name,
+  preview,
+  variant = "tile",
+  size,
+  age,
+  version,
+  kind,
+  author,
+  draft,
+  verdict,
+  unscanned,
+  pinned,
+  onDownload,
+  className,
+  render,
+  ...props
+}: FileTileProps) {
+  const row = variant === "row";
+  const preparing = preview.kind === "preparing";
+  const status =
+    draft || verdict ? (
+      <span className={styles.status}>
+        {draft && <StatusLabel object="file" state="draft" />}
+        {verdict && <StatusLabel object="review" state={verdict} />}
+      </span>
+    ) : null;
+  const summary = [
+    pinned ? undefined : version,
+    preparing ? undefined : size,
+    age,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const compact = [
+    kind,
+    size,
+    author?.kind === "person" ? author.name.split(/\s+/u)[0] : author?.name,
+    age,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <div
+      className={partClassName(styles.root, className)}
+      data-variant={variant}
+    >
+      {renderElement(
+        "a",
+        mergeProps(
+          nativeFocusOriginProps,
+          {
+            className: styles.open,
+            children: (
+              <>
+                <FileThumbnail
+                  draft={draft}
+                  preview={preview}
+                  size={row ? "xs" : undefined}
+                  className={styles.preview}
+                  aria-label={preparing ? "Preparing preview" : undefined}
+                />
+                <span className={styles.caption}>
+                  <FileName name={name} row={row} />
+                  {row ? (
+                    <>
+                      {compact && (
+                        <span className={styles.compact}>
+                          <Figures text={compact} className={styles.cue} />
+                        </span>
+                      )}
+                      {status}
+                    </>
+                  ) : (
+                    (status || summary) && (
+                      <span className={styles.meta}>
+                        {status}
+                        {summary && (
+                          <span>
+                            <Figures text={summary} className={styles.cue} />
+                          </span>
+                        )}
+                      </span>
+                    )
+                  )}
+                </span>
+                {row && (
+                  <>
+                    <span className={styles.column}>{kind}</span>
+                    <span className={styles.column}>
+                      {size && <Figures text={size} className={styles.cue} />}
+                    </span>
+                    <span className={styles.column}>
+                      {author && (
+                        <ActorMark actor={author} className={styles.author} />
+                      )}
+                    </span>
+                    <span className={styles.column}>{age}</span>
+                  </>
+                )}
+              </>
+            ),
+          },
+          props,
+        ),
+        render,
+      )}
+      {pinned && (
+        <div className={styles.pinned}>
+          <Icon className={styles.pin} icon={Pin} />
+          <span>
+            Pinned to <span className={styles.cue}>{pinned.at}</span>
+          </span>
+          {pinned.newer && (
+            <Link className={styles.newer} href={pinned.newer.href}>
+              <span className={styles.cue}>{pinned.newer.version}</span> is
+              newer
+              <Icon icon={ChevronRight} />
+            </Link>
+          )}
+        </div>
+      )}
+      {!row && preview.kind === "none" && onDownload && (
+        <Button
+          className={styles.download}
+          size="sm"
+          type="button"
+          leadingIcon={Download}
+          onClick={onDownload}
+          aria-label={`Download ${name}`}
+        >
+          Download
+        </Button>
+      )}
+      {!row && unscanned && !preparing && <ScanNotice />}
+    </div>
+  );
+}

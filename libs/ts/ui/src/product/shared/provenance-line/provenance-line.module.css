@@ -1,0 +1,200 @@
+.line {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.line strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.history,
+.events,
+.eventBody,
+.decision,
+.reply {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.record {
+  margin-block-end: var(--space-2xs);
+  font: var(--type-body-sm);
+}
+
+.events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.event {
+  display: grid;
+  grid-template-columns: var(--provenance-history-date-width) minmax(0, 1fr);
+  column-gap: var(--space-sm);
+  padding-block: var(--space-sm);
+}
+
+.event + .event {
+  border-block-start: var(--space-border) solid var(--color-outline);
+}
+
+.date {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: 20px;
+}
+
+.eventBody {
+  gap: var(--space-3xs);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.channel,
+.decisionTitle small,
+.reply figcaption > span:last-child {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.decision {
+  gap: var(--space-xs);
+}
+
+.decisionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2xs) 10px;
+}
+
+.decisionTitle {
+  flex: 1 1 7em;
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.decisionTitle small {
+  display: block;
+  margin-block-start: var(--space-3xs);
+}
+
+.reply {
+  gap: 6px;
+  margin: 0;
+  border-radius: var(--radius-md);
+  padding: 10px var(--space-sm);
+  background: var(--color-surface-sunken);
+}
+
+.reply figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3xs) var(--space-xs);
+}
+
+.reply blockquote {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+}
+
+.confirmActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-xs);
+}
+
+.sheetActions,
+[data-presentation="sheet"] .confirmActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+[data-presentation="sheet"] .confirmActions > button {
+  min-block-size: var(--space-target-touch);
+  font: var(--type-label-md);
+}
+
+.undo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-block: var(--space-sm);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.undoMark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--provenance-undo-mark-size);
+  block-size: var(--provenance-undo-mark-size);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.undoMark > svg {
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}
+
+.undoButton.undoButton[data-variant="ghost"] {
+  margin-inline-start: auto;
+  padding-inline: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: var(--type-body-md);
+}
+
+.timer {
+  flex: 0 1 var(--provenance-undo-timer-width);
+  min-inline-size: var(--space-sm);
+  block-size: var(--provenance-undo-timer-height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-outline);
+}
+
+.timer > span {
+  display: block;
+  block-size: 100%;
+  background: var(--color-primary);
+  transform-origin: left;
+  animation: drain var(--duration-provenance-undo) var(--easing-linear) forwards;
+}
+
+.timer > span:dir(rtl) {
+  transform-origin: right;
+}
+
+@keyframes drain {
+  to {
+    scale: 0 1;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .undoButton.undoButton[data-variant="ghost"]:hover {
+    color: var(--color-primary-hover);
+    text-decoration: underline;
+  }
+}

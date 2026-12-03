@@ -1,0 +1,64 @@
+.stage {
+  min-height: 100dvh;
+  padding: 20px;
+  background: var(--color-surface-tray);
+}
+
+.switcher {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-block-end: var(--space-md);
+}
+
+.switcher > span {
+  margin-inline-end: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.switcher button {
+  border-radius: var(--radius-full);
+}
+
+.sampleLogo {
+  container-type: inline-size;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  border-radius: 22%;
+  background: var(--color-on-surface);
+  box-shadow: var(--shadow-sheet);
+  color: var(--color-surface);
+  font-family: var(--font-instrument-sans);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.sampleLogo > span {
+  font-size: 50cqw;
+}
+
+.phoneBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.stage .standalonePager {
+  max-width: var(--file-preview-story-pager-width);
+}
+
+.phone {
+  width: min(100%, var(--file-preview-story-phone-width));
+  margin-inline: auto;
+}
+
+/* FilePreview supplies the interactive header in this composition. */
+.phone > div > div > div > header[data-variant="shell"] {
+  display: none;
+}

@@ -1,0 +1,210 @@
+.panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  block-size: clamp(270px, calc(100dvh - 310px), 660px);
+  min-block-size: 0;
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-float);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  overflow-wrap: anywhere;
+}
+
+.panel[data-overlay] {
+  --full-page-action-typography: var(--type-label-md);
+  block-size: min(100%, 760px);
+}
+
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.heading {
+  display: grid;
+  gap: var(--space-2xs);
+}
+
+.heading h2 {
+  margin: 0;
+  font: var(--type-headline-sm);
+  text-wrap: balance;
+}
+
+.heading h2:focus {
+  outline: none;
+}
+
+.body {
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-md);
+}
+
+.foot {
+  display: grid;
+  gap: var(--space-xs);
+  max-block-size: min(48vh, 28rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-sm) var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.content {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.context {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.list {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row {
+  text-rendering: inherit;
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  border: 0;
+  padding: var(--space-2xs) 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+button.row {
+  cursor: pointer;
+}
+
+button.row:focus-visible {
+  outline: 2px solid var(--color-outline-strong);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+@media (hover: hover) {
+  button.row:hover strong {
+    text-decoration: underline;
+  }
+}
+
+.row > svg:last-child {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.rowWords {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.rowWords > span {
+  text-wrap: pretty;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.row[data-work-request] .rowWords > strong {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+
+.rowMark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-inline-size: 20px;
+}
+
+.phoneActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.sheetTitle,
+.sheetContext {
+  display: block;
+  padding-inline-end: calc(44px + var(--space-xs));
+}
+
+@media (max-width: 640px) {
+  .sheetTitle[data-enlarged] {
+    padding-inline-end: 0;
+  }
+
+  .sheetTitle[data-enlarged]:not([data-context]) {
+    padding-block-start: var(--space-target-touch);
+  }
+}
+
+.sheetClose {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--space-xs);
+  inset-inline-end: max(var(--space-sm), env(safe-area-inset-right));
+  inline-size: 44px;
+  block-size: 44px;
+  background: var(--color-surface-raised);
+}
+
+@media (max-height: 820px) {
+  .panel[data-compact-body] .body {
+    padding-block: var(--space-sm);
+  }
+
+  .panel[data-compact-body] .content {
+    gap: var(--space-xs);
+  }
+}
+
+.panel[data-task-panel] .heading h2 {
+  font: var(--type-headline-sm);
+}
+.taskSheet[data-task-panel] {
+  --phone-sheet-padding: var(--space-md);
+}
+.taskPhoneActions {
+  border-block-start: 1px solid var(--color-outline-subtle);
+  padding: var(--space-xs) var(--space-xs) 0;
+}
+@media (height <= 480px) {
+  .taskSheet[data-task-panel] {
+    --phone-sheet-padding: var(--space-xs);
+  }
+}

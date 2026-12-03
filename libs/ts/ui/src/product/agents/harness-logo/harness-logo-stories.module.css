@@ -1,0 +1,296 @@
+.stage {
+  margin-inline: 39px;
+  padding: var(--space-icon-md);
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-subtle);
+}
+
+.sheet.sheet {
+  border: none;
+  padding: var(--space-md) 18px;
+  box-shadow: var(--shadow-sheet);
+}
+
+.gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 190px), 1fr));
+  gap: 10px var(--space-icon-md);
+}
+
+.item,
+.agent,
+.phoneRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.item {
+  gap: 10px;
+  min-height: var(--space-control-md);
+}
+
+.agent {
+  gap: var(--space-xs);
+}
+
+.agent strong {
+  min-width: 0;
+  font-weight: 600;
+}
+
+.meta,
+.credit {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.credit {
+  margin-inline-start: auto;
+}
+
+.cases {
+  display: grid;
+  gap: 14px;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.caseLabel {
+  margin-inline-end: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.controls > .control {
+  display: contents;
+}
+
+.controls .control > .choice {
+  flex: none;
+  height: 26px;
+  min-height: 0;
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-full);
+  padding: 0 11px;
+  background: transparent;
+  font: var(--type-label-sm);
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    transform var(--duration-button-press) var(--easing-out),
+    background-color var(--duration-button-hover) var(--easing-button-hover),
+    border-color var(--duration-button-hover) var(--easing-button-hover),
+    color var(--duration-button-hover) var(--easing-button-hover);
+}
+
+.control > .choice[data-checked] {
+  border-color: var(--color-on-surface);
+  background: var(--color-on-surface);
+  color: var(--color-surface);
+}
+
+.control > .choice:active {
+  transform: scale(var(--scale-button-press));
+}
+
+.caseList {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.case {
+  display: grid;
+  grid-template-columns: min(120px, 50%) minmax(0, 1fr);
+  gap: var(--space-sm);
+  align-items: center;
+  font: var(--type-body-md);
+}
+
+.caseName {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.example {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.phoneRow {
+  gap: 10px;
+}
+
+.phone .phoneRow > .agent {
+  gap: 10px;
+}
+
+.phoneSheet.phoneSheet {
+  display: grid;
+  gap: 14px;
+  border: none;
+  padding: var(--space-2xs) 14px;
+  box-shadow: var(--shadow-sheet);
+}
+
+.phoneRow {
+  min-height: var(--space-control-md);
+}
+
+.phoneRow + .phoneRow {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.provenanceStage {
+  width: min(calc(100% - 62px), 390px);
+  margin-inline: auto;
+  container-type: inline-size;
+}
+
+.provenanceStage > .sheet {
+  border-radius: var(--radius-lg);
+}
+
+.provenanceList {
+  display: grid;
+  margin: 0;
+}
+
+.provenanceList dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.provenanceList dt {
+  color: var(--color-on-surface-muted);
+  overflow-wrap: break-word;
+}
+
+.provenanceRow {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+}
+
+.provenanceRow:first-child {
+  padding-block-start: 0;
+}
+
+.provenanceRow:last-child {
+  padding-block-end: 0;
+}
+
+.provenanceRow + .provenanceRow,
+.phoneDetails > div + div {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.provenanceRow > dt {
+  font: var(--type-label-sm);
+}
+
+.provenanceLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) 10px;
+  min-height: var(--space-control-md);
+  font: var(--type-body-md);
+}
+
+.provenanceLine .agent,
+.provenancePhone .agent {
+  font: inherit;
+}
+
+.logoList .provenanceLine {
+  min-height: var(--space-lg);
+  font: var(--type-body-sm);
+}
+
+.provenancePhone .phoneRow {
+  font: var(--type-body-sm);
+}
+
+.phoneOverlay[data-side="bottom"] {
+  width: min(100%, 390px);
+  margin-inline: auto;
+}
+
+.phoneDetails {
+  gap: var(--space-2xs);
+}
+
+.phoneDetails > div {
+  display: grid;
+  grid-template-columns: min(6rem, 40%) minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  padding-block: var(--space-sm);
+  font: var(--type-body-md);
+}
+
+.phoneDetails dt {
+  font: var(--type-body-sm);
+}
+
+@container (width <= 420px) {
+  .provenanceRow {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
+@media (hover: hover) {
+  .control > .choice:hover:not([data-checked]) {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (width < 640px) {
+  .stage {
+    margin-inline: min(31px, 8%);
+    padding: 14px;
+  }
+
+  .provenanceStage {
+    margin-inline: auto;
+  }
+}
+
+@media (pointer: coarse) {
+  .controls .control > .choice {
+    min-height: var(--space-target-touch);
+  }
+
+  .control > .choice::before {
+    content: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .control > .choice {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .control > .choice {
+  transition: none;
+}

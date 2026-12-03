@@ -1,0 +1,7 @@
+.frame {
+  inline-size: min(100%, var(--target-readings-story-width));
+}
+
+.phone {
+  inline-size: min(100%, var(--target-readings-phone-story-width));
+}

@@ -1,0 +1,64 @@
+"use client";
+
+import { Toggle } from "@ui-sdk/react/toggle";
+import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import {
+  resolveStatusLabel,
+  StatusLabel,
+  type StatusLabelValue,
+} from "./status-label";
+import styles from "./status-legend.module.css";
+
+export type StatusLegendItem = {
+  id: string;
+  label: StatusLabelValue;
+  count: number;
+};
+
+export type StatusLegendProps = {
+  label: string;
+  items: readonly StatusLegendItem[];
+  total: { label: string; count: number };
+  value: string | null;
+  onValueChange: (value: string | null) => void;
+};
+
+export function StatusLegend({
+  label,
+  items,
+  total,
+  value,
+  onValueChange,
+}: StatusLegendProps) {
+  const selected = items.find((item) => item.id === value);
+  const display = selected && resolveStatusLabel(selected.label);
+
+  return (
+    <>
+      <div className={styles.legend} role="group" aria-label={label}>
+        {items.map((item) => (
+          <Toggle
+            key={item.id}
+            className={styles.filter}
+            pressed={selected === item}
+            onPressedChange={(pressed) => {
+              onValueChange(pressed ? item.id : null);
+            }}
+          >
+            <StatusLabel className={styles.filterLabel} {...item.label} />
+            <span className={styles.count} data-zero={item.count === 0}>
+              {item.count}
+            </span>
+          </Toggle>
+        ))}
+      </div>
+      <div className={styles.total}>
+        <span>{total.label}</span>
+        <span className={styles.count}>{total.count}</span>
+      </div>
+      <VisuallyHidden role="status">
+        {display ? `Filtered to ${display.label}` : "Filter cleared"}
+      </VisuallyHidden>
+    </>
+  );
+}

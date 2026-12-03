@@ -1,0 +1,14 @@
+.list {
+  container-type: inline-size;
+  display: grid;
+  max-inline-size: 64rem;
+  padding: var(--space-md);
+  gap: var(--space-sm);
+  margin-inline: auto;
+}
+.list[data-narrow] {
+  max-inline-size: 320px;
+}
+:global(:root):has(.list[data-zoom]) {
+  font-size: 200%;
+}

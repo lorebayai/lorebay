@@ -1,0 +1,235 @@
+.byline {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-md);
+  padding-block-end: var(--space-md);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.inline,
+.inlineActor {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.inline {
+  flex-wrap: wrap;
+  row-gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.inlineActor {
+  overflow-wrap: anywhere;
+}
+
+.inlineActor > :first-child {
+  flex: none;
+}
+
+.identity,
+.usage {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  min-inline-size: 0;
+  min-block-size: var(--space-target-touch);
+  padding: 0;
+  color: inherit;
+  text-align: start;
+  background: none;
+  border: 0;
+}
+
+button.identity,
+.usage {
+  cursor: pointer;
+}
+
+button.identity:hover strong,
+.usage:hover strong {
+  text-decoration: underline;
+}
+
+.byline strong,
+.byline small,
+.provenanceFacts strong,
+.provenanceFacts small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.byline strong,
+.provenanceFacts strong {
+  font: var(--type-label-button);
+}
+
+.byline small,
+.provenanceFacts small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.credit {
+  min-inline-size: 0;
+}
+
+.approval {
+  inline-size: max-content;
+  max-inline-size: 100%;
+}
+
+.usage {
+  justify-content: end;
+  text-align: end;
+}
+
+.readCount {
+  display: grid;
+  row-gap: 1lh;
+}
+
+.action {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.byline:has(.tools) .identity {
+  flex: 1 1 max-content;
+  max-inline-size: 100%;
+}
+
+.tools {
+  display: flex;
+  flex: 1 1 max-content;
+  flex-wrap: wrap;
+  gap: inherit;
+  align-items: center;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.tools .usage {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.face {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+}
+
+.face[data-approved] > svg {
+  position: absolute;
+  inset: auto -4px -3px auto;
+  inline-size: var(--space-md);
+  block-size: var(--space-md);
+  padding: var(--space-3xs);
+  color: var(--color-surface-raised);
+  background: var(--color-success);
+  border: var(--space-3xs) solid var(--color-surface-raised);
+  border-radius: var(--radius-full);
+  stroke-width: 3;
+}
+
+.harness {
+  display: inline-flex;
+  vertical-align: -0.125em;
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.provenance {
+  max-inline-size: min(100vw, 23rem);
+}
+
+.provenance[data-presentation="sheet"] {
+  max-inline-size: 100%;
+}
+
+.provenanceHeader,
+.provenanceFacts li {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+}
+
+.provenanceHeader {
+  justify-content: space-between;
+}
+
+.provenance[data-presentation] .provenanceHeader .provenanceClose {
+  flex: none;
+  align-self: center;
+  inline-size: var(--space-target-touch);
+  min-block-size: var(--space-target-touch);
+}
+
+.provenanceFacts {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.provenanceFacts .sponsor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+@container (width < 440px) {
+  .byline {
+    gap: var(--space-sm);
+  }
+}
+
+@container (width < 280px) {
+  .byline:not(:has(.action)) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .usage {
+    justify-content: space-between;
+    text-align: start;
+  }
+}
+
+@container (width < calc(6.75rem + 44px)) {
+  .identity:has(.approval) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 0;
+
+    .credit {
+      display: contents;
+    }
+  }
+
+  .approval {
+    grid-column: 1 / -1;
+  }
+}
+
+.byline[data-phone] {
+  gap: var(--space-xs);
+}
+
+@container (width >= 17.5rem) {
+  .byline[data-phone]:has(.tools) .identity,
+  .byline[data-phone] .tools {
+    flex: 0 1 auto;
+  }
+
+  .byline[data-phone] .tools .usage {
+    flex-wrap: nowrap;
+  }
+}

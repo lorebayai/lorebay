@@ -1,0 +1,238 @@
+.root {
+  min-inline-size: 0;
+}
+
+.root[data-variant="phone"] .sheet {
+  padding-block: var(--space-2xs);
+}
+
+.scroll {
+  max-inline-size: 100%;
+  padding-block-end: 6px;
+  overflow-x: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.scroll:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.row,
+.list,
+.marks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  align-items: start;
+  gap: var(--space-xs);
+  min-inline-size: min-content;
+  padding: var(--span-strip-row-padding);
+}
+
+.cell {
+  display: grid;
+  flex: 1 1 var(--span-strip-period-width);
+  align-content: start;
+  gap: var(--space-xs);
+  min-inline-size: var(--span-strip-period-width);
+  padding: var(--space-sm) 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  scroll-snap-align: end;
+}
+
+.cell[data-state="live"] {
+  flex: 1.5 1 var(--span-strip-live-width);
+  min-inline-size: var(--span-strip-live-width);
+  background: var(--color-surface-raised);
+  box-shadow: 0 0 0 var(--span-strip-live-border-width) var(--color-primary);
+}
+
+.cell[data-size="compact"] {
+  flex: 0 0 var(--span-strip-compact-width);
+  gap: 6px;
+  min-inline-size: var(--span-strip-compact-width);
+  padding: 10px;
+}
+
+.cell[data-state="failed"] {
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-dot-danger);
+}
+
+.dates,
+.ends {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.headline {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.headline small {
+  display: block;
+  margin-block-end: var(--space-3xs);
+  color: var(--color-primary);
+  font: var(--type-label-sm);
+}
+
+.tally {
+  display: grid;
+  gap: var(--space-3xs);
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.tally > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.4em;
+}
+
+.cell[data-size="compact"] .tally {
+  font: var(--type-body-xs);
+}
+
+.cell[data-size="compact"] .tally > span:not(.failure) {
+  display: block;
+}
+
+.mono {
+  color: var(--color-on-surface);
+  font: var(--type-mono-sm);
+}
+
+.failure {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-on-surface);
+}
+
+.failureMark {
+  flex: none;
+  inline-size: var(--span-strip-failure-size);
+  block-size: var(--span-strip-failure-size);
+  border-radius: var(--radius-full);
+  background: var(--color-dot-danger);
+}
+
+.checksBar {
+  display: flex;
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+  overflow: clip;
+}
+
+.passed {
+  inline-size: calc(100% * var(--span-strip-passed));
+  background: var(--color-primary);
+}
+
+.fold {
+  margin-block-start: var(--space-3xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.summaryHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-3xs) 10px;
+  margin-block-end: 10px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.summaryHead h3 {
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.marks {
+  display: flex;
+  gap: var(--space-3xs);
+  min-block-size: var(--span-strip-mark-height);
+}
+
+.mark {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  border-radius: var(--span-strip-mark-rounded);
+  background: var(--color-bar-soft);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-strong);
+}
+
+.mark:first-child {
+  border-start-start-radius: var(--radius-full);
+  border-end-start-radius: var(--radius-full);
+}
+
+.mark:last-child {
+  border-start-end-radius: var(--radius-full);
+  border-end-end-radius: var(--radius-full);
+}
+
+.mark[data-state="live"] {
+  flex-grow: 2;
+  background: var(--color-primary);
+  box-shadow: none;
+}
+
+.mark[data-state="failed"] {
+  background: var(--color-dot-danger);
+  box-shadow: none;
+}
+
+.ends {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-xs);
+  margin: 6px 0 0;
+  line-height: 1;
+}
+
+.failedPeriods {
+  display: flex;
+  margin: var(--space-xs) 0 0;
+  font: var(--type-body-sm);
+}
+
+.list {
+  display: grid;
+}
+
+.list .cell {
+  min-inline-size: 0;
+  padding: var(--space-sm) 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.list .cell + .cell {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+/* stylelint-disable-next-line media-feature-name-value-allowed-list -- Dated periods snap at the approved 520px viewport breakpoint. */
+@media (max-width: 520px) {
+  .scroll {
+    scroll-padding-inline: var(--span-strip-row-padding);
+    scroll-snap-type: x proximity;
+  }
+}

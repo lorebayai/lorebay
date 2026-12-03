@@ -1,0 +1,204 @@
+.root {
+  display: grid;
+  min-inline-size: 0;
+  align-content: start;
+  gap: 6px;
+  container: file-tile / inline-size;
+}
+
+.open {
+  display: grid;
+  min-inline-size: 0;
+  gap: 9px;
+  border-radius: var(--radius-lg);
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  text-decoration: none;
+}
+
+.open[data-focus-origin="pointer"]:focus-visible {
+  outline: none;
+}
+
+.open[aria-disabled="true"] {
+  color: var(--color-on-surface-disabled);
+}
+
+.preview {
+  transition: transform var(--duration-button-press) var(--easing-out);
+}
+
+.root[data-variant="tile"] .open:active .preview {
+  transform: scale(0.98);
+}
+
+.caption {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+}
+
+.name {
+  position: relative;
+  display: block;
+  min-inline-size: 0;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.visibleName {
+  display: block;
+  max-block-size: 2.7em;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.meta,
+.status,
+.pinned {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.meta,
+.pinned {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.pinned {
+  gap: var(--space-3xs) 6px;
+}
+
+.pin,
+.newer svg {
+  inline-size: var(--file-tile-pin-size);
+  block-size: var(--file-tile-pin-size);
+  flex: none;
+}
+
+.pin {
+  color: var(--color-on-surface-muted);
+}
+
+.newer {
+  display: inline-flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.cue {
+  font: var(--type-mono-sm);
+  overflow-wrap: anywhere;
+}
+
+.download {
+  justify-self: start;
+}
+
+.root[data-variant="row"] .open {
+  grid-template-columns:
+    var(--space-target-touch) minmax(0, 1fr) 96px 72px
+    minmax(0, 150px) 60px;
+  min-block-size: var(--file-tile-row-height);
+  align-items: center;
+  gap: 14px;
+  padding: 7px 10px;
+  border-radius: var(--radius-md);
+  transition: background-color var(--duration-button-hover) var(--easing-out);
+}
+
+.root[data-variant="row"] + .root[data-variant="row"] {
+  box-shadow: 0 -1px 0 var(--color-outline);
+}
+
+.root[data-variant="row"] .open:focus-visible {
+  outline-offset: calc(-1 * var(--space-3xs));
+}
+
+.root[data-variant="row"] .open:active {
+  background: var(--color-surface-sunken);
+}
+
+.root[data-variant="row"] .caption {
+  gap: var(--space-3xs);
+}
+
+.root[data-variant="row"] .visibleName {
+  max-block-size: 1.35em;
+}
+
+.column {
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--color-on-surface-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.author {
+  vertical-align: middle;
+}
+
+.compact {
+  display: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+@container file-tile (max-width: 620px) {
+  .root[data-variant="row"] .open {
+    grid-template-columns: var(--space-target-touch) minmax(0, 1fr);
+  }
+
+  .column {
+    display: none;
+  }
+
+  .compact {
+    display: block;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .root[data-variant="tile"]
+    .open:not([aria-disabled="true"]):hover
+    .preview:not([data-draft]) {
+    outline: var(--space-border) solid var(--color-outline-strong);
+    outline-offset: calc(-1 * var(--space-border));
+  }
+
+  .root[data-variant="tile"] .open:not([aria-disabled="true"]):hover .name {
+    text-decoration: underline;
+    text-decoration-color: var(--color-outline-strong);
+    text-underline-offset: 3px;
+  }
+
+  .root[data-variant="row"] .open:not([aria-disabled="true"]):hover {
+    background: var(--color-surface-sunken);
+  }
+}
+
+@media (pointer: coarse) {
+  .newer {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preview,
+  .root[data-variant="row"] .open {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .preview,
+:global(:root[data-motion="reduce"]) .root[data-variant="row"] .open {
+  transition: none;
+}

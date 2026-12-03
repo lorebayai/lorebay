@@ -1,0 +1,304 @@
+.fold {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--duration-slow) var(--easing-out),
+    opacity var(--setup-card-fade-size) var(--easing-button-hover),
+    visibility var(--duration-slow);
+}
+
+.fold[data-collapsed] {
+  grid-template-rows: 0fr;
+  visibility: hidden;
+  opacity: 0;
+}
+
+.foldContent {
+  min-height: 0;
+  overflow: clip;
+  overflow-clip-margin: var(--space-xs);
+}
+
+.foldContent > section {
+  margin-bottom: var(--space-md);
+}
+
+.heading {
+  margin: 0;
+}
+
+.contents {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  container: setup-steps / inline-size;
+}
+
+.progress {
+  display: flex;
+  gap: var(--space-3xs);
+  width: 100%;
+  max-width: var(--setup-card-progress-width);
+  height: var(--space-xs);
+}
+
+.progress > span {
+  flex: 1;
+  border-radius: var(--space-3xs);
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-outline-strong);
+}
+
+.progress > span:first-child {
+  border-start-start-radius: var(--radius-full);
+  border-end-start-radius: var(--radius-full);
+}
+
+.progress > span:last-child {
+  border-start-end-radius: var(--radius-full);
+  border-end-end-radius: var(--radius-full);
+}
+
+.progress > span[data-done] {
+  background: var(--color-primary);
+  box-shadow: none;
+}
+
+.steps,
+.substeps,
+.lines {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.steps > li,
+.substeps > li {
+  display: grid;
+  grid-template-columns: var(--setup-card-marker-size) minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-xs) var(--space-sm);
+  padding-block: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  font-weight: 500;
+  line-height: var(--setup-card-marker-size);
+}
+
+.steps > li + li,
+.lines > li + li {
+  border-top: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.steps > li[aria-current="step"] {
+  color: var(--color-on-surface);
+}
+
+.number {
+  display: grid;
+  place-items: center;
+  width: var(--setup-card-marker-size);
+  height: var(--setup-card-marker-size);
+  border-radius: var(--radius-full);
+  box-shadow: inset 0 0 0 var(--setup-card-marker-outline-width)
+    var(--color-outline-strong);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+  line-height: 1;
+}
+
+[aria-current="step"] > .number {
+  box-shadow: inset 0 0 0 var(--setup-card-marker-outline-width)
+    var(--color-primary);
+  color: var(--color-on-surface);
+}
+
+[data-done] > .number {
+  background: var(--color-primary);
+  box-shadow: none;
+  color: var(--color-on-primary);
+}
+
+.chevron,
+.stepCheck {
+  flex: none;
+  width: var(--setup-card-small-icon-size);
+  height: var(--setup-card-small-icon-size);
+}
+
+.label {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.label > small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.4;
+}
+
+.action {
+  display: flex;
+  grid-column: 3;
+  align-self: center;
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.pending {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.label .spinner,
+.pending .spinner {
+  flex: none;
+  width: var(--space-sm);
+  height: var(--space-sm);
+}
+
+.note,
+.message {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.action > .note {
+  text-align: end;
+}
+
+.message {
+  margin: 0;
+}
+
+.alternative {
+  margin: -10px 0 -6px;
+}
+
+.lines {
+  margin: -6px 0;
+}
+
+.go {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-height: var(--space-control-lg);
+  border: 0;
+  padding: 0;
+  background: none;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: start;
+  text-decoration: none;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.chevron {
+  color: var(--color-on-surface-muted);
+  transition: transform var(--duration-popover) var(--easing-out);
+}
+
+.go[data-open] .chevron {
+  transform: rotate(90deg);
+}
+
+.go:active {
+  color: var(--color-primary);
+}
+
+.substeps {
+  margin: 0 0 10px var(--space-3xs);
+}
+
+.substeps > li {
+  padding-block: 6px;
+}
+
+.substeps .go {
+  min-height: 0;
+}
+
+.contents[data-size] .steps > li {
+  padding-block: 10px;
+}
+
+@container setup-steps (width <= 480px) {
+  .contents:not([data-size]) .action {
+    grid-column: 2 / -1;
+    justify-self: stretch;
+  }
+
+  .contents:not([data-size]) .action > button {
+    flex: 1;
+  }
+
+  .contents:not([data-size]) .action > .note {
+    text-align: start;
+  }
+}
+
+@container setup-steps (width < 400px) {
+  .contents[data-size] .action {
+    grid-column: 2 / -1;
+    justify-self: start;
+  }
+}
+
+@container setup-steps (width >= 672px) {
+  .contents[data-size="L"] .steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 28px;
+  }
+
+  .contents[data-size="L"] .steps > li {
+    grid-template-columns: var(--setup-card-marker-size) minmax(0, 1fr);
+    align-content: start;
+    border-top: 0;
+  }
+
+  .contents[data-size="L"] .action {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .go:hover,
+  .go:hover .chevron {
+    color: var(--color-primary);
+  }
+
+  .go:hover:not([data-open]) .chevron {
+    transform: translateX(var(--space-3xs));
+  }
+}
+
+@media (pointer: coarse) {
+  .go,
+  .substeps .go {
+    min-height: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fold,
+  .chevron {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) :is(.fold, .chevron) {
+  transition: none;
+}

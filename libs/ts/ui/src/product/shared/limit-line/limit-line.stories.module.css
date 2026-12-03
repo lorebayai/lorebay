@@ -1,0 +1,96 @@
+.example {
+  display: grid;
+  gap: 14px;
+  inline-size: min(574px, calc(100vw - 90px));
+}
+
+.example:has(.usage) {
+  inline-size: min(1162px, calc(100vw - 90px));
+}
+
+.tray:where(:not([data-size])) {
+  padding: var(--space-2xs) 6px 6px;
+}
+
+.usage {
+  gap: 22px;
+  padding: 18px 20px;
+}
+
+.phone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr auto;
+  inline-size: min(390px, calc(100vw - 90px));
+  min-block-size: 560px;
+  overflow: hidden;
+  border-radius: var(--limit-line-phone-rounded);
+  box-shadow: var(--shadow-float);
+  background: var(--color-surface);
+}
+
+.phoneHeader {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  padding: 14px var(--space-md);
+}
+
+.phoneChevron {
+  margin-inline-start: -4px;
+  inline-size: var(--space-sm);
+  color: var(--color-on-surface-muted);
+}
+
+.phoneSearch {
+  margin-inline-start: auto;
+  margin-inline-end: var(--space-xs);
+  color: var(--color-on-surface-muted);
+}
+
+.phoneMain {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  /* Storybook's padding grows with text, so the frame's own side padding gives way. */
+  padding: var(--space-md) clamp(0px, 100% - 12rem, 28px) var(--space-md);
+}
+
+.phoneMain h1 {
+  margin: 0;
+  font: var(--type-headline-lg);
+  letter-spacing: var(--type-headline-lg-tracking);
+  font-variation-settings: var(--type-headline-lg-variation);
+}
+
+.phoneNavigation {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-2xs) var(--space-xs) 10px;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface-muted);
+}
+
+.phoneNavigation > span {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  font: var(--type-body-xs);
+}
+
+.phoneNavigation > span > svg {
+  inline-size: var(--space-icon-md);
+  block-size: var(--space-icon-md);
+}
+
+.phoneNavigation span[aria-current] {
+  color: var(--color-primary);
+}
+
+.inboxCount {
+  position: absolute;
+  inset-block-start: -2px;
+  inset-inline-start: calc(50% + 5px);
+}

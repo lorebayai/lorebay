@@ -1,0 +1,392 @@
+.header {
+  --full-page-action-typography: var(--type-label-md);
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-lg) var(--space-md);
+}
+.rhythm {
+  margin: calc(var(--space-md) - var(--space-xs)) 0 0;
+  max-inline-size: var(--space-reading-max);
+  font: var(--type-body-md);
+  text-wrap: pretty;
+}
+.titleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  justify-content: space-between;
+}
+.titleRow h1 {
+  margin: 0;
+  font: var(--type-headline-lg);
+  letter-spacing: var(--type-headline-lg-tracking);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.viewTools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex: none;
+}
+.byline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-md);
+  font: var(--type-body-sm);
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: inherit;
+  text-decoration: none;
+}
+.status:hover {
+  text-decoration: underline;
+}
+.status[data-tone="off"] > svg:first-child {
+  color: var(--color-danger);
+}
+.status[data-tone="done"] > svg:first-child {
+  color: var(--color-success);
+}
+.header[data-phone] {
+  --full-page-action-typography: var(--type-label-button-touch);
+}
+.noticeLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs);
+  padding-block: var(--space-2xs);
+}
+.noticeLine[data-phone] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.noticeLine[data-phone] :is(.noticeAction, .noticeLink) {
+  justify-self: start;
+}
+.noticeActionLabel {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--space-target-touch);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-button-touch);
+}
+.noticeLink {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 32px;
+  font: var(--type-body-sm);
+}
+.noticeLine[data-phone] .noticeLink {
+  min-block-size: 44px;
+}
+.pursuit {
+  position: relative;
+}
+.pursuit summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  cursor: pointer;
+  list-style: none;
+}
+.pursuitBody {
+  position: absolute;
+  z-index: 12;
+  inset-block-start: calc(100% + 10px);
+  inset-inline-start: 0;
+  inline-size: min(25rem, 76vw);
+  padding: var(--space-md);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-float);
+}
+.pursuitBody p {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  margin: 0;
+}
+.pursuitBody p + p {
+  margin-block-start: var(--space-sm);
+}
+.pursuit summary:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+  border-radius: var(--radius-sm);
+}
+
+.planSummary {
+  margin-block-start: var(--space-sm);
+}
+
+.planLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-on-surface);
+  font: var(--link-typography);
+  cursor: pointer;
+  text-align: start;
+}
+
+.planLink:focus-visible {
+  color: var(--link-text-color);
+}
+
+@media (hover: hover) {
+  .planLink:hover {
+    color: var(--link-text-color);
+  }
+}
+
+.planProgress {
+  margin-block: var(--space-2xs);
+  block-size: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-tray);
+  overflow: clip;
+}
+.planProgress > span {
+  display: block;
+  block-size: 100%;
+  background: var(--color-primary);
+}
+@media (max-width: 640px) {
+  .header {
+    padding: var(--space-xs);
+  }
+  .rhythm {
+    margin: 0 calc(var(--space-md) - var(--space-xs))
+      calc(var(--space-md) - var(--space-xs));
+  }
+  .titleRow h1 {
+    font-size: 1.5rem;
+  }
+  .viewTools {
+    margin-inline-start: auto;
+  }
+  .byline {
+    gap: var(--space-2xs) var(--space-xs);
+  }
+  .status {
+    min-block-size: 44px;
+    flex-wrap: wrap;
+  }
+  .pursuit summary {
+    min-block-size: 44px;
+  }
+  .pursuitBody {
+    inset-inline-start: 0;
+    max-inline-size: min(94vw, 28rem);
+  }
+  .titleRow {
+    flex-wrap: nowrap;
+  }
+}
+
+.header[data-large-text] .pursuit[open] {
+  flex-basis: 100%;
+  min-inline-size: 0;
+}
+
+.header[data-large-text] .pursuitBody {
+  position: static;
+  box-sizing: border-box;
+  inline-size: min(100%, 30rem);
+  margin-block-start: var(--space-xs);
+}
+
+.quickControls {
+  display: contents;
+}
+
+.header[data-phone] .byline {
+  display: grid;
+  align-items: start;
+  justify-items: stretch;
+}
+
+.header[data-phone] .status {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  justify-self: start;
+  min-block-size: 44px;
+}
+
+:is(
+  .header[data-phone] .status[data-dropped],
+  .header[data-large-text][data-phone] .status
+) {
+  grid-template-columns: max-content max-content max-content minmax(0, 1fr);
+}
+
+:is(
+    .header[data-phone] .status[data-dropped],
+    .header[data-large-text][data-phone] .status
+  )
+  .statusReason {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  overflow-wrap: normal;
+}
+
+:is(
+    .header[data-phone] .status[data-dropped],
+    .header[data-large-text][data-phone] .status
+  )
+  > svg:last-child {
+  grid-column: 3;
+  grid-row: 1;
+}
+
+.header[data-phone] .status > span {
+  overflow-wrap: anywhere;
+}
+
+.header[data-phone] .quickControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.header[data-phone] .pursuit summary {
+  box-sizing: border-box;
+  min-block-size: 44px;
+  justify-content: center;
+  padding: var(--space-2xs) var(--space-sm);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.header[data-phone] .pursuitBody {
+  inset-inline-start: 0;
+  max-inline-size: min(84vw, 28rem);
+}
+
+.header[data-task-header] {
+  color: var(--color-on-surface);
+}
+.taskStatus,
+.taskPresence {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin: 0;
+}
+.taskStatus {
+  color: var(--color-on-surface-muted);
+}
+.taskStatus strong {
+  color: var(--color-on-surface);
+}
+.taskStatus svg {
+  flex: none;
+}
+
+.header[data-task-header] .titleRow h1 {
+  text-wrap: balance;
+  align-self: start;
+  overflow-wrap: normal;
+}
+.header[data-task-header] .titleRow {
+  align-items: start;
+}
+.header[data-task-header] .viewTools {
+  max-block-size: 2rem;
+}
+.header[data-task-header][data-outlined]:not([data-phone]) .byline {
+  min-block-size: var(--space-lg);
+}
+.header[data-task-header]:not([data-phone]) .pursuit summary {
+  min-block-size: 32px;
+}
+.header[data-task-header][data-phone] .titleRow h1 {
+  font-size: 1.875rem;
+}
+@media (height <= 460px) {
+  .header[data-task-header][data-phone] .titleRow h1 {
+    font-size: 1.375rem;
+  }
+}
+.header[data-task-header][data-phone] {
+  gap: var(--space-xs);
+  padding: var(--space-xs) 0;
+}
+.header[data-task-header][data-phone] .titleRow:has(> .viewTools) {
+  min-block-size: var(--space-target-touch);
+}
+.header[data-task-header][data-phone] .byline {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 0 var(--space-sm);
+}
+.header[data-task-header][data-phone] .pursuit {
+  position: static;
+}
+.header[data-task-header][data-phone] .pursuit summary {
+  justify-content: start;
+  border: 0;
+  padding-inline: 0;
+  background: transparent;
+  min-block-size: var(--space-target-touch);
+}
+.header[data-task-header][data-phone] .pursuitBody {
+  inset-inline: auto 0;
+  inline-size: min(18rem, 100%);
+  max-inline-size: none;
+}
+.header[data-task-header][data-phone] .pursuitBody p {
+  flex-wrap: wrap;
+}
+
+.titleRow:has(> .viewTools > .pinControls) {
+  container: live-header / inline-size;
+  flex-wrap: wrap;
+}
+
+.titleRow:has(> .viewTools > .pinControls) h1 {
+  flex: 1 1 min-content;
+  max-inline-size: max-content;
+  overflow-wrap: break-word;
+}
+
+.header .viewTools:has(> .pinControls) {
+  justify-content: flex-end;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+}
+
+/* The Task toolbar's compact height only fits while its controls stay on one line. */
+@container live-header (inline-size < 38rem) {
+  .header:not([data-phone]) .viewTools {
+    flex-wrap: wrap;
+  }
+
+  .header[data-task-header]:not([data-phone]) .viewTools {
+    max-block-size: none;
+  }
+}
+
+@container live-header (inline-size < 18rem) {
+  .header[data-task-header][data-phone] .viewTools {
+    max-block-size: none;
+  }
+}
+
+.pinControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}

@@ -1,0 +1,445 @@
+.outline {
+  --spine: 27px;
+  max-inline-size: 720px;
+  margin-inline: auto;
+  padding: var(--space-xs) var(--space-md) var(--space-lg);
+}
+.outlineNext {
+  position: relative;
+  display: grid;
+  gap: var(--space-xs);
+}
+.outlinePast::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--spine) - 3px);
+  inset-block: 0;
+  inline-size: 6px;
+  background: var(--color-primary);
+  border-radius: 10px;
+}
+.outlineNow::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--spine) - 3px);
+  inset-block: 0;
+  inline-size: 6px;
+  background: var(--color-primary);
+  border-radius: 10px;
+}
+.outlineNext::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: calc(var(--spine) - 3px);
+  inset-block: 0;
+  inline-size: 6px;
+  border-radius: 10px;
+  background: repeating-linear-gradient(
+    180deg,
+    var(--color-outline-strong) 0 10px,
+    transparent 10px 19px
+  );
+}
+.outlineNext[data-ended]::before {
+  background: var(--color-primary);
+}
+.outlinePast {
+  position: relative;
+  display: grid;
+  gap: var(--space-xs);
+  padding-block-start: var(--space-xs);
+}
+.outlineNow {
+  position: relative;
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+  padding-inline-start: calc(var(--spine) * 2 + var(--space-xs));
+}
+.nowNode {
+  position: absolute;
+  inset-inline-start: 9px;
+  inset-block-start: 30px;
+  display: grid;
+  place-items: center;
+  inline-size: 37px;
+  block-size: 37px;
+  border-radius: 100%;
+  background: var(--color-surface);
+}
+.outlineFold {
+  text-rendering: inherit;
+  position: relative;
+  display: grid;
+  grid-template-columns: calc(var(--spine) * 2) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: 52px;
+  text-align: start;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  border: 0;
+  padding: 0;
+  inline-size: 100%;
+  background: transparent;
+}
+.outlineChapter summary {
+  position: relative;
+  display: grid;
+  grid-template-columns: calc(var(--spine) * 2) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: 52px;
+  text-align: start;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  border: 0;
+  padding: 0;
+  inline-size: 100%;
+  background: transparent;
+}
+.outlineFold strong {
+  text-wrap: balance;
+  font-weight: 600;
+}
+.outlineChapter strong {
+  text-wrap: balance;
+  font-weight: 600;
+}
+.outlineFold > span:nth-child(2) {
+  display: grid;
+  gap: var(--space-2xs);
+  overflow-wrap: anywhere;
+}
+.outlineChapter summary > span:nth-child(2) {
+  display: grid;
+  gap: var(--space-2xs);
+  overflow-wrap: anywhere;
+}
+.outlineFold .chapterDisc {
+  --disc-size: 48px;
+  inline-size: 48px;
+  block-size: 48px;
+  justify-self: center;
+}
+.outlineChapter .chapterDisc {
+  --disc-size: 48px;
+  inline-size: 48px;
+  block-size: 48px;
+  justify-self: center;
+}
+.outlineFold .nextDisc {
+  --disc-size: 48px;
+  inline-size: 48px;
+  block-size: 48px;
+  justify-self: center;
+}
+.outlineFold small {
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
+}
+.outlineChapter small {
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
+}
+.periodSpend {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+.outlineChapter summary::-webkit-details-marker {
+  display: none;
+}
+.outlineChapter > :not(summary) {
+  margin-inline-start: calc(var(--spine) * 2 + var(--space-xs));
+}
+.outlineNext > h2 {
+  font: var(--type-label-sm);
+  margin: var(--space-2xs) 0;
+  margin-inline-start: calc(var(--spine) * 2 + var(--space-xs));
+}
+@media (max-width: 640px) {
+  .outline {
+    padding-inline: var(--space-xs);
+    --spine: 22px;
+  }
+  .outlineFold .chapterDisc {
+    --disc-size: 40px;
+    inline-size: 40px;
+    block-size: 40px;
+  }
+  .outlineChapter .chapterDisc {
+    --disc-size: 40px;
+    inline-size: 40px;
+    block-size: 40px;
+  }
+  .outlineFold .nextDisc {
+    --disc-size: 40px;
+    inline-size: 40px;
+    block-size: 40px;
+  }
+  .outlineNow .nowNode {
+    inset-inline-start: 4px;
+  }
+}
+
+.outlineStart {
+  position: relative;
+  display: grid;
+  grid-template-columns: calc(var(--spine) * 2) 1fr;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.outlineStart > i {
+  inline-size: 14px;
+  block-size: 14px;
+  border: 2px solid var(--color-primary);
+  border-radius: var(--radius-full);
+  background: var(--color-surface-sunken);
+  justify-self: center;
+}
+
+.outlineReading[data-started] .outlinePast {
+  display: none;
+}
+
+.outlineReading[data-started] .outlineNow::before {
+  background: repeating-linear-gradient(
+    180deg,
+    var(--color-outline-strong) 0 10px,
+    transparent 10px 19px
+  );
+}
+
+.outlineReading[data-kept] .outlineNow::before {
+  background: repeating-linear-gradient(
+    180deg,
+    var(--color-outline-strong) 0 10px,
+    transparent 10px 19px
+  );
+}
+
+.outlineStop {
+  display: block;
+  inline-size: 16px;
+  block-size: 8px;
+  margin-inline-start: calc(var(--spine) - 8px);
+  margin-block: var(--space-xs);
+  border-block: 2px solid var(--color-on-surface);
+}
+
+.outlineNext[data-stopped]::before {
+  display: none;
+}
+
+.outlineMore {
+  text-rendering: inherit;
+  justify-self: start;
+  margin-inline-start: calc(var(--spine) * 2 + var(--space-xs));
+  padding-inline: 0;
+  white-space: nowrap;
+}
+.outlineMore[data-periods] {
+  min-inline-size: 0;
+  max-inline-size: calc(100% - var(--space-xl));
+  white-space: normal;
+  text-align: start;
+}
+
+.outlineNext > .outlineMore {
+  white-space: normal;
+  text-wrap: balance;
+  text-align: end;
+}
+
+.outlineFinish {
+  padding-inline-start: calc(var(--spine) * 2 + var(--space-xs));
+  position: relative;
+  display: grid;
+  justify-items: start;
+}
+
+.outlineFinishRoad:dir(rtl) {
+  scale: -1 1;
+}
+
+.outlineFinishRoad path {
+  fill: none;
+  stroke: var(--color-outline-strong);
+  stroke-width: 6px;
+  stroke-dasharray: 10px 9px;
+  vector-effect: non-scaling-stroke;
+}
+
+.outlineFinish[data-ended] .outlineFinishRoad path {
+  stroke: var(--color-primary);
+  stroke-dasharray: none;
+}
+
+.earlierChapters {
+  display: grid;
+  gap: var(--space-2xs);
+  margin-block-start: var(--space-lg);
+}
+
+.earlierChapters > h2 {
+  margin: 0;
+  margin-inline-start: calc(var(--spine) * 2 + var(--space-xs));
+  font: var(--type-label-sm);
+}
+
+.earlierList .outlineChapter {
+  position: relative;
+}
+
+.earlierList .outlineChapter::before {
+  position: absolute;
+  inset-inline-start: calc(var(--spine) - 3px);
+  inset-block: 0;
+  inline-size: 6px;
+  background: var(--color-primary);
+  border-radius: var(--radius-full);
+  content: "";
+}
+
+.earlierList .outlineChapter:first-child::before {
+  inset-block-start: 26px;
+}
+
+.earlierList .outlineChapter:last-child::before {
+  inset-block-end: auto;
+  block-size: 26px;
+}
+
+.earlierList .outlineChapter:only-child::before {
+  display: none;
+}
+
+[data-spaced-earlier] .earlierList {
+  display: grid;
+  gap: var(--space-md);
+}
+
+[data-spaced-earlier] .earlierList .chapterDisc {
+  position: relative;
+  z-index: 1;
+}
+
+[data-spaced-earlier] .earlierList .outlineChapter:not(:last-child)::before {
+  inset-block-end: calc(-1 * var(--space-md));
+  border-radius: 0;
+}
+
+[data-spaced-earlier] .earlierList .outlineChapter:last-child::before {
+  display: none;
+}
+
+[data-spaced-earlier]
+  .earlierList
+  .outlineChapter:last-child:not(:only-child)
+  summary::before {
+  position: absolute;
+  inset-inline-start: calc(var(--spine) - 3px);
+  inset-block: 0 50%;
+  inline-size: 6px;
+  background: var(--color-primary);
+  content: "";
+}
+
+.outline :is(.chapterDisc, .nextDisc) {
+  inline-size: var(--outline-mark, 36px);
+  block-size: var(--outline-mark, 36px);
+}
+
+.outlineFinishRoad {
+  position: absolute;
+  inset-inline-start: calc(var(--spine) - 3px);
+  inset-block-start: 0;
+  inline-size: calc(var(--spine) + var(--space-xs) + 23px);
+  overflow: visible;
+  pointer-events: none;
+  block-size: 54px;
+}
+
+@media (width <= 1024px) {
+  .outlineFinishRoad {
+    block-size: 49px;
+  }
+}
+
+.outline[data-phone] {
+  --outline-mark: 28px;
+}
+
+.taskOutline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 285px);
+  align-items: start;
+  align-content: start;
+  gap: var(--space-lg);
+  inline-size: 100%;
+  max-inline-size: 1100px;
+  margin-inline: auto;
+  font: var(--type-body-sm);
+  color: var(--color-on-surface);
+}
+.taskOutlineMain {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+.taskOutlineCurrent,
+.taskOutlineEarlier {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+.taskOutlineCurrent {
+  border-inline-start: 3px solid var(--color-primary);
+  padding-inline-start: var(--space-md);
+}
+.taskOutlineHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+.taskOutlineHeading h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+}
+.taskOutlineChapter {
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+.taskOutlineChapter summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-xs);
+  align-items: center;
+  min-block-size: 44px;
+  padding-block: var(--space-xs);
+  cursor: pointer;
+  font: var(--type-body-md);
+}
+.taskOutlineChapter summary span {
+  display: grid;
+}
+.taskOutlineChapter summary :is(small, time) {
+  font: var(--type-body-xs);
+  color: var(--color-on-surface-muted);
+}
+.taskOutlineChapter time {
+  white-space: nowrap;
+}
+.taskOutlineChapter[open] summary > svg {
+  rotate: 90deg;
+}
+.taskOutline[data-phone] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+}

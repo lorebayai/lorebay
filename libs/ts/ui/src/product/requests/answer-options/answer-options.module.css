@@ -1,0 +1,313 @@
+.root,
+.choices,
+.editor {
+  min-width: 0;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-xs);
+}
+
+.root[data-variant="stacked"] .choices {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.root[data-variant="inline"] .option[data-size] {
+  padding-inline: var(--space-sm);
+  font: var(--type-label-button);
+  line-height: 1.25;
+}
+
+.root[data-variant="stacked"] .option[data-size],
+.root[data-variant="stacked"] .submit[data-size] {
+  inline-size: 100%;
+  justify-items: stretch;
+  min-block-size: var(
+    --answer-options-active-height,
+    var(--answer-options-row-height)
+  );
+  padding: var(--answer-options-active-padding, var(--space-xs))
+    calc(var(--button-padding) + var(--space-border));
+  text-align: start;
+  white-space: normal;
+}
+
+.root[data-variant="inline"] .option[data-own][data-variant="ghost"] {
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary);
+}
+
+.root[data-variant="inline"] .option[data-own][data-variant="ghost"] {
+  --button-ghost-hover-background-color: transparent;
+
+  padding-inline: var(--space-3xs);
+  font: var(--type-label-button);
+}
+
+.root[data-variant="inline"]
+  .option[data-own][data-disabled]:not([data-loading]) {
+  background: transparent;
+}
+
+.shortcut {
+  position: absolute;
+  inset-block-start: calc(-1 * var(--space-xs));
+  inset-inline-end: -6px;
+  flex: none;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.root[data-variant="inline"] [data-own] .shortcut {
+  inset-block-start: calc(-1 * var(--space-3xs));
+  inset-inline-end: calc(-1 * var(--space-icon-md));
+}
+
+.root[data-variant="stacked"] .shortcut {
+  display: none;
+  position: static;
+}
+
+.root[data-variant="stacked"]:is([data-show-keys], :has(:focus-visible))
+  .shortcut {
+  display: inline-flex;
+}
+
+.root[data-variant="stacked"] .option > span,
+.root[data-variant="stacked"] .option > span > span {
+  inline-size: 100%;
+}
+
+.root[data-variant="stacked"] .option > span > span:has(.shortcut) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.root[data-variant="stacked"] .option > span > span > .shortcut {
+  inline-size: auto;
+}
+
+.answerRow {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-inline-size: 0;
+  gap: var(--space-2xs) var(--answer-options-active-gap, var(--space-lg));
+  font: var(--answer-options-active-type, var(--type-label-button));
+}
+
+.answerWords {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.answerRow:has(.answerIcon) {
+  flex-wrap: nowrap;
+}
+
+.answerIcon {
+  flex: none;
+}
+
+.recommends {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--button-content-padding);
+  min-inline-size: 0;
+  font: var(--type-body-sm);
+}
+
+.recommendsWord {
+  white-space: nowrap;
+}
+
+.recommends > span:last-child {
+  min-inline-size: 0;
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+
+.recommends .recommendsTile[data-size] {
+  --tile-edge: var(--answer-options-recommender-size);
+}
+
+.editor[data-own-editor] {
+  inline-size: min(100%, var(--space-reading-max));
+  gap: var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.editorLabel {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.editorActions > button {
+  min-block-size: var(--answer-options-active-height, var(--button-height));
+}
+
+.editorActions {
+  display: var(--answer-options-editor-layout, flex);
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+[data-request-phone-pane] .root[data-variant="stacked"],
+.root[data-layout="phone"],
+.root[data-layout="compact"] {
+  --answer-options-active-height: var(--answer-options-row-phone-height);
+  --answer-options-active-padding: var(--answer-options-row-phone-padding);
+  --answer-options-active-gap: var(--space-sm);
+  --answer-options-active-type: var(--type-label-lg, var(--type-label-md));
+  --answer-options-editor-layout: grid;
+}
+
+@media (width <= 640px) {
+  .root[data-variant="stacked"] {
+    --answer-options-active-height: var(--answer-options-row-phone-height);
+    --answer-options-active-padding: var(--answer-options-row-phone-padding);
+    --answer-options-active-gap: var(--space-sm);
+    --answer-options-active-type: var(--type-label-lg, var(--type-label-md));
+    --answer-options-editor-layout: grid;
+  }
+}
+
+.root[data-layout="compact"] {
+  --answer-options-active-gap: var(--space-sm);
+  --answer-options-active-height: var(--space-target-touch);
+  --answer-options-active-padding: var(--space-2xs);
+}
+
+.root[data-layout="compact"] .choices {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  align-items: stretch;
+}
+
+@media (pointer: coarse) {
+  .root[data-variant="stacked"] .option[data-size] {
+    min-block-size: max(
+      var(--answer-options-active-height, var(--answer-options-row-height)),
+      var(--space-target-touch)
+    );
+  }
+}
+
+.root:is([data-show-keys], :has(:focus-visible)) .shortcut {
+  visibility: visible;
+}
+
+.editor {
+  display: flex;
+  gap: 6px;
+}
+
+.editor .input {
+  flex: 1;
+  padding-inline: 10px;
+}
+
+.root:not([data-variant="inline"]) .editor {
+  display: grid;
+  gap: var(--space-xs);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.root:not([data-variant="inline"]) .input {
+  min-height: var(--space-target-touch);
+}
+
+.recorded,
+.lost {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.root .held[data-variant] {
+  padding-block: var(--space-2xs);
+}
+
+.recorded {
+  flex-wrap: wrap;
+  gap: var(--space-2xs) 10px;
+}
+
+.meta {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.lost {
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
+.lost > svg {
+  flex: none;
+  margin-block-start: var(--space-border);
+  color: var(--color-on-surface-muted);
+}
+
+.lost .meta {
+  font: var(--type-body-sm);
+  line-height: 1.5;
+}
+
+.lostTitle {
+  margin: 0;
+  font: var(--type-label-button);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.root [data-enter] {
+  animation: appear var(--answer-options-fade-size) var(--easing-out) both;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .root[data-variant="inline"] .option[data-own]:hover:not([data-disabled]) {
+    text-decoration: underline;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root .option {
+    transition: none;
+  }
+
+  .root [data-enter] {
+    animation: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .option {
+  transition: none;
+}
+
+:global(:root[data-motion="reduce"]) .root [data-enter] {
+  animation: none;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}

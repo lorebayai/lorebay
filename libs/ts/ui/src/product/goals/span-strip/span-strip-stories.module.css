@@ -1,0 +1,13 @@
+.stage {
+  max-inline-size: calc(100% - 78px);
+  margin-inline: auto;
+  padding: 20px;
+  background: var(--color-surface);
+}
+
+@media (max-width: 640px) {
+  .stage {
+    max-inline-size: calc(100% - 62px);
+    padding: 14px;
+  }
+}

@@ -1,0 +1,60 @@
+.rules {
+  --cover: var(--color-knowledge-cover-rules);
+  --cover-ink: var(--color-knowledge-cover-inverse-ink);
+  --topic-bar: var(--color-knowledge-chart-rules);
+}
+
+.pricing {
+  --cover: var(--color-knowledge-cover-pricing);
+  --cover-ink: var(--color-knowledge-cover-inverse-ink);
+  --topic-bar: var(--color-knowledge-chart-pricing);
+}
+
+.contracts {
+  --cover: var(--color-knowledge-cover-contracts);
+  --cover-ink: var(--color-knowledge-cover-inverse-ink);
+  --topic-bar: var(--color-knowledge-chart-contracts);
+}
+
+.launch {
+  --cover: light-dark(
+    var(--color-knowledge-cover-launch),
+    color-mix(
+      in oklab,
+      var(--color-knowledge-cover-launch) 90%,
+      var(--color-surface)
+    )
+  );
+  --cover-ink: var(--color-knowledge-cover-launch-ink);
+  --topic-bar: var(--color-knowledge-chart-launch);
+}
+
+.customers {
+  --cover: var(--color-knowledge-cover-customers);
+  --cover-ink: var(--color-knowledge-cover-ink);
+  --topic-bar: var(--color-knowledge-chart-customers);
+}
+
+.brand {
+  --cover: var(--color-knowledge-cover-brand);
+  --cover-ink: var(--color-knowledge-cover-ink);
+  --topic-bar: var(--color-knowledge-chart-brand);
+}
+
+.support {
+  --cover: var(--color-knowledge-cover-support);
+  --cover-ink: var(--color-knowledge-cover-ink);
+  --topic-bar: var(--color-knowledge-chart-support);
+}
+
+.sales {
+  --cover: var(--color-knowledge-cover-sales);
+  --cover-ink: var(--color-knowledge-cover-ink);
+  --topic-bar: var(--color-knowledge-chart-sales);
+}
+
+.dispatch {
+  --cover: var(--color-knowledge-cover-dispatch);
+  --cover-ink: var(--color-knowledge-cover-ink);
+  --topic-bar: var(--color-knowledge-chart-dispatch);
+}

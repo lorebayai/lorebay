@@ -1,0 +1,206 @@
+.request {
+  min-block-size: 56px;
+  max-inline-size: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  box-sizing: border-box;
+  padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-float);
+}
+
+.request > :first-child,
+.action {
+  flex: none;
+}
+
+.action {
+  white-space: nowrap;
+}
+
+.request[data-layout="outline"]:not([data-phone]) {
+  margin-block-end: var(--space-sm);
+}
+.request[data-task-request][data-layout="outline"]:not([data-phone]) {
+  margin-block-end: 0;
+  inline-size: 100%;
+}
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  white-space: nowrap;
+  padding-inline-start: var(--space-2xs);
+  border-inline-start: 1px solid var(--color-outline-subtle);
+}
+
+.requestCopy {
+  display: contents;
+}
+
+.requestCopy strong {
+  min-inline-size: 0;
+  overflow-wrap: normal;
+  hyphens: none;
+}
+
+.request[data-phone] {
+  --full-page-action-typography: var(--type-label-button-touch);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  inline-size: 100%;
+  gap: 0 var(--space-xs);
+}
+
+.request[data-phone] > :first-child {
+  align-self: start;
+  grid-column: 1;
+  grid-row: 1;
+  margin-block-start: var(--space-2xs);
+}
+
+.request[data-phone] .requestCopy {
+  display: block;
+  grid-column: 2;
+  grid-row: 1;
+  min-inline-size: 0;
+  padding-block: var(--space-2xs);
+}
+
+.request[data-phone] .action {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  margin-block-start: var(--space-2xs);
+}
+
+.phoneRequestMeta {
+  display: flex;
+  grid-column: 2;
+  grid-row: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-xs);
+}
+
+.phoneRequestMeta .amount {
+  white-space: nowrap;
+}
+
+.phoneRequestMeta .pager {
+  flex: none;
+  margin-inline-start: auto;
+  padding: 0;
+  border: 0;
+}
+
+.request[data-large-text] .phoneRequestMeta {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.request[data-large-text] .phoneRequestMeta .pager {
+  margin-inline-start: 0;
+}
+
+@container (max-width: 445px) {
+  .request[data-layout="canvas"]:not(
+      [data-phone],
+      [data-task-request="other"]
+    ) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    inline-size: 100%;
+    gap: 0 var(--space-xs);
+  }
+
+  .request[data-layout="canvas"]:not([data-phone]) .action {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .request[data-layout="canvas"]:not([data-phone]) .pager {
+    grid-column: 2 / -1;
+    grid-row: 2;
+    justify-self: end;
+    border: 0;
+  }
+}
+
+@container (width < 520px) {
+  .request[data-layout][data-with-panel] {
+    display: none;
+  }
+}
+
+.amount {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.request[data-task-request="other"] {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-self: start;
+  gap: var(--space-xs);
+  min-block-size: 50px;
+  padding: var(--space-2xs) var(--space-sm);
+  border-radius: var(--radius-lg);
+  box-shadow: none;
+  font: var(--type-body-sm);
+}
+.request > .otherAnswerer {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.otherAnswerer > :first-child {
+  flex: none;
+}
+.request[data-task-request="waiting"] .requestCopy > span:not(.amount) {
+  color: var(--color-on-surface-muted);
+}
+.request[data-task-request] .amount {
+  color: var(--color-on-surface);
+  font-weight: 700;
+}
+.request[data-task-request][data-phone]:not([data-task-request="other"]) {
+  column-gap: var(--space-sm);
+  padding: var(--space-sm);
+}
+.request[data-task-request][data-phone] > :first-child {
+  align-self: center;
+  margin-block-start: 0;
+}
+.request[data-task-request][data-phone] .requestCopy {
+  padding-block: 0;
+}
+.request[data-task-request][data-phone] .action,
+.request[data-task-request][data-phone] .phoneRequestMeta {
+  margin-block-start: var(--space-xs);
+}
+.request[data-task-request][data-phone] .phoneRequestMeta:has(> .amount) {
+  grid-column: 1 / -1;
+}
+.request[data-task-request="waiting"][data-phone] .requestCopy {
+  display: grid;
+}
+.request[data-task-request="held"][data-phone] .requestCopy {
+  grid-column: 1 / -1;
+}
+.request[data-task-request="other"][data-phone] {
+  justify-content: start;
+}
+.request[data-task-request="other"][data-phone] .action {
+  margin-block-start: 0;
+}
+.request[data-task-request="other"][data-phone] .requestCopy {
+  display: contents;
+}

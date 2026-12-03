@@ -1,0 +1,211 @@
+.field {
+  display: grid;
+  min-inline-size: 0;
+  max-inline-size: var(--slug-field-width);
+  color: var(--color-on-surface);
+}
+
+.field[data-variant="split"] {
+  max-inline-size: none;
+}
+
+.box {
+  display: flex;
+  align-items: center;
+  min-inline-size: 0;
+  min-block-size: var(--space-control-md);
+  overflow: hidden;
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+  transition:
+    border-color var(--input-focus-duration-size) var(--easing-out),
+    box-shadow var(--input-focus-duration-size) var(--easing-out);
+}
+
+.box:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 var(--input-focus-size) var(--input-focus-background-color);
+}
+
+.box:has(.input:focus-visible:not([data-focus-origin="pointer"])) {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.prefix,
+.mono {
+  font: var(--slug-field-typography);
+}
+
+.prefix {
+  color: var(--color-on-surface-muted);
+}
+
+.box > .prefix {
+  display: grid;
+  flex: none;
+  align-self: stretch;
+  place-items: center;
+  padding-inline: 10px 9px;
+  border-inline-end: var(--space-border) solid var(--color-outline);
+  background: var(--color-surface-sunken);
+}
+
+.field[data-variant="split"] > .prefix {
+  margin-block-end: 6px;
+}
+
+.box .input[data-size] {
+  flex: 1;
+  align-self: stretch;
+  inline-size: auto;
+  min-block-size: 0;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: none;
+  box-shadow: none;
+  font: var(--slug-field-typography);
+}
+
+.checkSpinner {
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+  margin-inline-end: 10px;
+  border-width: var(--slug-field-spinner-width);
+  color: var(--color-on-surface-muted);
+}
+
+.message,
+.hint {
+  margin: 0;
+  font: var(--type-body-sm);
+  line-height: 1.125rem;
+}
+
+.message {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.message:not(:empty) {
+  margin-block-start: var(--space-xs);
+}
+
+.message > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.messageIcon {
+  flex: none;
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+  margin-block-start: var(--space-border);
+  color: var(--color-on-surface-muted);
+}
+
+.field:is([data-state="free"], [data-state="saved"]) .messageIcon {
+  color: var(--color-primary);
+}
+
+.field[data-state="checking"] .message {
+  color: var(--color-on-surface-muted);
+}
+
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-inline-size: 0;
+  margin-block-start: var(--space-xs);
+  padding-inline-start: calc(var(--space-icon-sm) + 6px);
+}
+
+.suggestions .suggestion {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  padding-inline: 10px;
+}
+
+.suggestion .mono {
+  font: var(--slug-field-typography);
+}
+
+.suggestion > span:first-child {
+  inline-size: 100%;
+}
+
+.suggestion > span:first-child > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  margin-block-start: 6px;
+  color: var(--color-on-surface-muted);
+  text-wrap: pretty;
+}
+
+.message:not(:empty) ~ .hint {
+  margin-block-start: var(--space-2xs);
+}
+
+.field[data-variant="split"] .box {
+  min-block-size: var(--space-target-touch);
+}
+
+.field[data-variant="split"] .input[data-size] {
+  font-size: var(--slug-field-touch-size);
+}
+
+.field[data-variant="split"] .suggestion {
+  min-block-size: var(--space-row-table);
+  padding-inline: var(--space-xs);
+}
+
+.save[data-layout="split"] {
+  inline-size: 100%;
+  margin-block-start: var(--space-md);
+}
+
+.saving {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+@media (width <= 640px) {
+  .box .input[data-size] {
+    font-size: var(--slug-field-touch-size);
+  }
+}
+
+@media (pointer: coarse) {
+  .box,
+  .field[data-variant="split"] .suggestion {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .box .input[data-size] {
+    font-size: var(--slug-field-touch-size);
+  }
+
+  .suggestions .suggestion {
+    min-inline-size: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .box {
+    transition: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .box {
+  transition: none;
+}

@@ -1,0 +1,459 @@
+.root {
+  container: request-row / inline-size;
+  min-inline-size: 0;
+}
+
+.root[data-variant="home"] {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows var(--duration-slow) var(--easing-out),
+    opacity var(--duration-base) var(--easing-out);
+}
+
+.root[data-variant="home"][data-collapsed] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.fold {
+  min-block-size: 0;
+}
+
+.root[data-collapsed] > .fold {
+  overflow: clip;
+}
+
+.home {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  padding-block: var(--space-sm);
+}
+
+.homeResult {
+  padding-block: var(--space-sm);
+}
+
+.homeLayers {
+  display: grid;
+}
+
+.homeLayers > div {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+}
+
+.homeLayers > .homeResult {
+  display: grid;
+  align-content: center;
+}
+
+.homeLayers > [data-inactive] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.homeLayers[data-crossfade] > div {
+  transition: opacity var(--request-row-crossfade-duration-size)
+    var(--easing-button-hover);
+}
+
+.meta .harness {
+  margin-inline-start: var(--space-3xs);
+  padding: 0;
+  vertical-align: -2px;
+}
+
+.homeBody,
+.inboxBody {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.homeBody {
+  container: request-asker / inline-size;
+}
+
+.meta,
+.homeAge,
+.age {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.meta b {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.blocking {
+  margin-inline-start: var(--space-2xs);
+  vertical-align: middle;
+}
+
+.question,
+.quote {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+  overflow-wrap: break-word;
+  text-wrap: pretty;
+}
+
+.question {
+  position: relative;
+  text-wrap: wrap;
+}
+
+.measure {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.question .more {
+  position: relative;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  touch-action: manipulation;
+  vertical-align: baseline;
+  cursor: pointer;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .question .more:hover,
+  .held .undo:hover {
+    text-decoration: underline;
+  }
+}
+
+.question:has(+ .meta) + .meta {
+  margin-block-start: var(--space-2xs);
+}
+
+.reference {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.reference .targetLink {
+  font: inherit;
+  font-weight: 500;
+}
+
+.amount {
+  flex: none;
+  color: var(--color-on-surface);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.home .amount {
+  min-inline-size: var(--space-3xl);
+  text-align: end;
+}
+
+.homeAge {
+  flex: none;
+  inline-size: var(--space-control-sm);
+  text-align: end;
+}
+
+.ageInline {
+  display: none;
+}
+
+.homeActions {
+  flex: none;
+}
+
+.inbox {
+  display: grid;
+  gap: 6px;
+  padding-block: var(--space-sm);
+}
+
+.inboxMain {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-md);
+}
+
+.inboxBody {
+  display: grid;
+  gap: 3px;
+}
+
+.inboxSide {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) 10px;
+}
+
+.age {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+.root[data-open] :is(.inbox, .home) {
+  margin-inline: -10px;
+  padding-inline: 10px;
+  border-radius: var(--radius-md);
+  background: var(--color-primary-subtle);
+}
+
+.root[data-dimmed] .quote {
+  color: var(--color-on-surface-muted);
+}
+
+.phone.phone {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.phone .quote {
+  font: var(--type-lead);
+}
+
+.phoneMeta {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3xs);
+}
+
+.phoneOpen {
+  inline-size: 100%;
+}
+
+.held {
+  display: flex;
+  align-items: center;
+  gap: var(--request-row-held-gap-size);
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.held[data-variant="line"] {
+  padding-block: var(--space-3xs);
+}
+
+.heldText {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.heldText strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.held[data-variant="line"] .heldText {
+  flex: 1 1 0%;
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--request-row-held-check-size);
+  block-size: var(--request-row-held-check-size);
+  border-radius: var(--radius-lg);
+  background: var(--color-primary-subtle);
+  color: var(--color-primary);
+}
+
+.held[data-size="sm"] .check {
+  inline-size: var(--space-control-sm);
+  block-size: var(--space-control-sm);
+  border-radius: var(--radius-md);
+}
+
+.held .undo[data-variant="ghost"] {
+  --button-height: var(--space-target-min);
+  --button-typography: var(--type-label-button);
+  --button-ghost-text-color: var(--color-primary);
+  --button-ghost-hover-text-color: var(--color-primary);
+  --button-ghost-hover-background-color: transparent;
+
+  flex: none;
+  padding: 0 var(--space-3xs);
+}
+
+.timer {
+  flex: none;
+  inline-size: var(--space-target-touch);
+  block-size: var(--request-row-held-timer-height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--color-outline-subtle);
+}
+
+.held[data-variant="row"] .timer {
+  margin-inline-start: auto;
+}
+
+.timer > span {
+  display: block;
+  block-size: 100%;
+  background: var(--color-primary);
+  transform-origin: left;
+  animation: drain var(--request-row-undo-duration-size) var(--easing-linear)
+    forwards;
+}
+
+.held[data-paused] .timer > span {
+  animation-play-state: paused;
+}
+
+/* A leaving drawer or popup waits for its running animations, so the drain must not hold it open. */
+:global([data-ending-style]) .timer > span {
+  visibility: hidden;
+  animation: none;
+}
+
+.timer:dir(rtl) > span {
+  transform-origin: right;
+}
+
+@keyframes drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@container request-row (max-width: 560px) {
+  .inboxMain {
+    flex-wrap: wrap;
+  }
+
+  .inboxSide {
+    flex: 1 1 100%;
+  }
+
+  .inboxSide .amount {
+    margin-inline-end: auto;
+  }
+}
+
+@container request-row (max-width: 540px) {
+  .home {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .home .amount {
+    min-inline-size: 0;
+  }
+
+  .home .amount:not(:empty) {
+    min-inline-size: var(--request-row-home-amount-width);
+  }
+
+  .homeAge {
+    display: none;
+  }
+
+  .ageInline {
+    display: inline;
+  }
+
+  .homeActions {
+    flex: 1 1 calc(100% - var(--space-control-md) - var(--space-sm));
+    margin-inline-start: calc(var(--space-control-md) + var(--space-sm));
+  }
+
+  .home[data-long-figure] .amount {
+    order: 1;
+    flex-basis: calc(100% - var(--space-control-md) - var(--space-sm));
+    min-inline-size: 0;
+    margin-inline-start: calc(var(--space-control-md) + var(--space-sm));
+    text-align: start;
+  }
+
+  .home[data-long-figure] .homeActions {
+    order: 2;
+  }
+}
+
+/* Large text leaves no room beside the question, so the amount takes its own line. */
+@container request-row (width < 10rem) {
+  .home .amount {
+    order: 1;
+    flex-basis: calc(100% - var(--space-control-md) - var(--space-sm));
+    min-inline-size: 0;
+    margin-inline-start: calc(var(--space-control-md) + var(--space-sm));
+    text-align: start;
+  }
+
+  .home .homeActions {
+    order: 2;
+  }
+}
+
+@container request-asker (min-width: 251px) {
+  .homeBody > .meta {
+    /* The padding keeps the harness logo's focus ring inside the clip. */
+    margin-block: calc(-1 * var(--space-2xs));
+    padding-block: var(--space-2xs);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+}
+
+@container request-asker (max-width: 250px) {
+  .homeSpace {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .question .more::before {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: 50%;
+    inline-size: var(--space-target-touch);
+    block-size: var(--space-target-touch);
+    transform: translate(-50%, -50%);
+    content: "";
+  }
+
+  .held .undo[data-variant="ghost"] {
+    --button-height: var(--space-target-touch);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root[data-variant="home"],
+  .homeLayers[data-crossfade] > div {
+    transition: none;
+  }
+}
+
+:global([data-motion="reduce"]) .root[data-variant="home"],
+:global([data-motion="reduce"]) .homeLayers[data-crossfade] > div {
+  transition: none;
+}

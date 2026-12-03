@@ -1,0 +1,337 @@
+.dialog {
+  --dialog-width: var(--finding-form-dialog-width);
+}
+
+.row[data-checked] {
+  animation: finding-checked var(--finding-form-feedback-size) var(--easing-out);
+}
+
+@keyframes finding-checked {
+  from {
+    background-color: var(--finding-form-feedback-background-color);
+  }
+
+  to {
+    background-color: transparent;
+  }
+}
+
+.form {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.form[data-variant="inline"] {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: 14px;
+}
+
+.form[data-variant="phone"] {
+  padding: var(--space-2xs) var(--space-xs);
+}
+
+.heading {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.heading p {
+  margin: 0;
+  font: var(--type-body-md);
+}
+
+.sheetWording {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+}
+
+.request {
+  padding-inline-end: var(--space-target-touch);
+}
+
+.context {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.proof {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.proof strong,
+.changed strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.well,
+.changed,
+.receipt {
+  margin: 0;
+  border-radius: var(--radius-md);
+  padding: 10px var(--space-sm);
+  background: var(--color-surface-sunken);
+}
+
+.well {
+  font: var(--type-body-md);
+}
+
+.well .evidenceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3xs);
+  max-inline-size: 100%;
+  color: var(--color-primary);
+  font: var(--type-label-md);
+}
+
+.evidenceLink svg {
+  flex: none;
+  inline-size: var(--space-sm);
+  block-size: var(--space-sm);
+}
+
+.changed {
+  display: grid;
+  gap: 6px;
+  font: var(--type-body-md);
+}
+
+.changed s,
+.changed p {
+  color: var(--color-on-surface-muted);
+}
+
+.changed p {
+  margin: 0;
+  font: var(--type-body-xs);
+}
+
+.question {
+  min-inline-size: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.label {
+  display: block;
+  margin-block-end: 6px;
+  padding: 0;
+  font: var(--type-label-sm);
+}
+
+.options {
+  display: grid;
+  /* A rem minimum stacks the options once large text leaves no room for two. */
+  grid-template-columns: repeat(auto-fit, minmax(min(7rem, 100%), 1fr));
+  gap: var(--space-xs);
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  min-block-size: var(--space-control-lg);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-2xs) var(--space-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-label-md);
+  overflow-wrap: break-word;
+  text-align: start;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    transform var(--duration-button-press) var(--easing-out),
+    border-color var(--duration-button-hover) var(--easing-button-hover),
+    background-color var(--duration-button-hover) var(--easing-button-hover);
+}
+
+.option > span {
+  flex: none;
+}
+
+.option[data-checked][data-variant="pass"] {
+  border-color: var(--color-primary);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.option[data-checked][data-variant="fail"] {
+  border-color: var(--color-danger);
+  background: var(--finding-form-fail-background-color);
+}
+
+.option:active:not([data-disabled]) {
+  transform: scale(var(--scale-button-press));
+}
+
+.option:focus-visible,
+.evidence:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.option[data-disabled] {
+  cursor: default;
+}
+
+.field {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.note {
+  margin: 0 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.reading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.reading .value {
+  inline-size: var(--finding-form-reading-width);
+  max-inline-size: 100%;
+  font: var(--type-mono-md);
+}
+
+.unit {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.evidence {
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: var(--finding-form-evidence-height);
+  border: var(--space-border) solid var(--color-outline-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-xs) 10px;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  opacity: 1;
+  resize: vertical;
+}
+
+.evidence::placeholder {
+  color: var(--color-on-surface-muted);
+  opacity: 1;
+}
+
+.actions,
+.dialogButtons,
+.receipt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  min-inline-size: 0;
+}
+
+.form[data-variant="dialog"] .actions,
+.dialogButtons {
+  justify-content: flex-end;
+}
+
+.receipt[hidden] {
+  display: none;
+}
+
+.reasons,
+.error {
+  margin: 0;
+  font: var(--type-body-xs);
+}
+
+.reasons {
+  display: grid;
+  flex: 1 1 var(--finding-form-reason-width);
+  gap: var(--space-border);
+  color: var(--color-on-surface-muted);
+}
+
+.error {
+  color: var(--color-danger);
+}
+
+.saving {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.receipt {
+  font: var(--type-label-md);
+}
+
+.receipt > span:first-child {
+  flex: none;
+}
+
+.receipt .again {
+  min-block-size: var(--space-target-min);
+  margin-inline-start: auto;
+  padding: 0;
+  color: var(--color-primary);
+  font: var(--type-label-button);
+}
+
+.form[data-variant="phone"] .evidence {
+  font: var(--type-body-lg);
+}
+
+@media (pointer: coarse) {
+  .option,
+  .receipt .again {
+    min-block-size: var(--space-target-touch);
+  }
+
+  .evidence {
+    font: var(--type-body-lg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .option {
+    transition: none;
+  }
+
+  .option:active:not([data-disabled]) {
+    transform: none;
+  }
+
+  .row[data-checked] {
+    animation: none;
+  }
+}
+
+:global([data-motion="reduce"]) .option {
+  transition: none;
+}
+
+:global([data-motion="reduce"]) .option:active:not([data-disabled]) {
+  transform: none;
+}
+
+:global([data-motion="reduce"]) .row[data-checked] {
+  animation: none;
+}

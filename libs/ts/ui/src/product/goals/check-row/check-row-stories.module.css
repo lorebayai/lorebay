@@ -1,0 +1,34 @@
+.sheet {
+  inline-size: min(100%, var(--check-row-story-width));
+}
+
+.phone {
+  inline-size: min(100%, var(--check-row-phone-story-width));
+}
+
+.evidenceTarget:not(:target) {
+  display: none;
+}
+
+.evidenceTarget {
+  padding: var(--space-md);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+@media (width < 640px) {
+  .sheet {
+    inline-size: min(
+      100% - var(--check-row-story-padding),
+      var(--check-row-story-width)
+    );
+  }
+
+  .phone {
+    /* Storybook's padding grows with text, so the frame's inset gives way. */
+    inline-size: min(
+      100% - clamp(0px, 100% - 12rem, var(--check-row-phone-story-padding)),
+      var(--check-row-phone-story-width)
+    );
+  }
+}

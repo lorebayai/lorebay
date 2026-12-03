@@ -1,0 +1,60 @@
+:global([data-kanban-drag-lane="muted"]) {
+  opacity: 0.42;
+}
+
+:global([data-kanban-drag-lane="ready"]),
+:global([data-kanban-drag-lane="over"]) {
+  outline: 1px dashed var(--color-primary);
+}
+
+:global([data-kanban-scroll] [data-kanban-drag-lane="ready"]) {
+  --kanban-ground: color-mix(
+    in oklab,
+    var(--color-primary-subtle) 16%,
+    var(--color-surface-sunken)
+  );
+}
+
+:global([data-kanban-scroll] [data-kanban-drag-lane="over"]) {
+  --kanban-ground: color-mix(
+    in oklab,
+    var(--color-primary-subtle) 36%,
+    var(--color-surface-sunken)
+  );
+
+  outline-width: 2px;
+  outline-style: solid;
+}
+
+:global([data-kanban-scroll][data-kanban-lift]) {
+  scroll-snap-type: none;
+}
+
+:global([data-kanban-drag-origin]) {
+  opacity: 0.24;
+}
+
+.copy {
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+}
+
+.copy :global([data-drag-ignore]) {
+  visibility: hidden;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :global(
+    [data-kanban-scroll] [data-kanban-draggable] [data-kanban-card-open]
+  ) {
+    cursor: grab;
+  }
+
+  :global(
+    [data-kanban-scroll] [data-kanban-drag-origin] [data-kanban-card-open]
+  ),
+  :global([data-kanban-scroll]:has([data-kanban-drag-lane="ready"])) {
+    cursor: grabbing;
+    user-select: none;
+  }
+}

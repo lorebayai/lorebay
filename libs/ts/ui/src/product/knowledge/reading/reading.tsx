@@ -1,0 +1,381 @@
+"use client";
+
+import { Copy, Ellipsis, ImageIcon, Link2, Unlink } from "lucide-react";
+import type { ReactNode } from "react";
+import { Icon } from "../../../icon";
+import {
+  MarkdownView,
+  type MarkdownEntryLink,
+} from "../../../patterns/markdown-view";
+import { PhoneSheetAction } from "../../../patterns/phone-sheet";
+import { Button } from "../../../primitives/button";
+import { IconButton } from "../../../primitives/icon-button";
+import {
+  Menu,
+  MenuContent,
+  MenuItem,
+  MenuTrigger,
+} from "../../../primitives/menu";
+import { AttachmentRow, Face, Group, Row } from "../../spaces/space-list/rows";
+import { PinMoreSheet, type RecordPinControls } from "../../shared/pin-button";
+import { Byline, type BylineProps } from "../byline";
+import { Contents, ReadingFold } from "./contents";
+import styles from "./reading.module.css";
+
+export function EntryMenu({
+  name,
+  proposed,
+  phone,
+  canEdit,
+  activity,
+  onAction,
+  cover,
+  actions,
+  disabled,
+  pin,
+}: {
+  name: string;
+  proposed?: boolean;
+  phone?: boolean;
+  canEdit: boolean;
+  activity: boolean;
+  onAction: (action: string) => void;
+  cover?: boolean;
+  actions?: readonly { id: string; label: string; disabled?: boolean }[];
+  disabled?: boolean;
+  pin?: RecordPinControls;
+}) {
+  const trigger = (
+    <IconButton
+      className={styles.tool}
+      data-phone={phone || undefined}
+      data-on-cover={cover || undefined}
+      icon={Ellipsis}
+      label={`More for ${name}`}
+    />
+  );
+  const copyLink = { id: "/copy-link", label: "Copy link" };
+  const entryActions: { id: string; label: string; disabled?: boolean }[] = [
+    ...(!proposed ? [{ id: "/history", label: "History" }] : []),
+    copyLink,
+    ...(canEdit && !proposed
+      ? [{ id: "/edit", label: "Edit entry", disabled }]
+      : []),
+    ...(activity && !proposed
+      ? [{ id: "/entry-reads", label: "Agent reads" }]
+      : []),
+    ...(actions ?? []).filter(({ id }) => !pin || id !== "/pin"),
+  ];
+
+  if (phone && pin?.more) {
+    return (
+      <div className={styles.entryTools} data-on-cover={cover || undefined}>
+        {pin.header}
+        <PinMoreSheet
+          {...pin.more}
+          trigger={trigger}
+          actions={
+            <>
+              <PhoneSheetAction
+                icon={Copy}
+                onClick={() => {
+                  onAction(copyLink.id);
+                }}
+              >
+                {copyLink.label}
+              </PhoneSheetAction>
+              {entryActions.map(({ id, label, disabled }) =>
+                id === copyLink.id ? null : (
+                  <PhoneSheetAction
+                    key={id}
+                    disabled={disabled}
+                    onClick={() => {
+                      onAction(id);
+                    }}
+                  >
+                    {label}
+                  </PhoneSheetAction>
+                ),
+              )}
+            </>
+          }
+        />
+      </div>
+    );
+  }
+
+  const menu = (
+    <Menu presentation={phone ? "sheet" : "auto"}>
+      <MenuTrigger render={trigger} />
+      <MenuContent>
+        {entryActions.map(({ id, label, disabled }) => (
+          <MenuItem
+            key={id}
+            value={id}
+            disabled={disabled}
+            onSelect={() => {
+              onAction(id);
+            }}
+          >
+            {label}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+  return pin?.header ? (
+    <div className={styles.entryTools} data-on-cover={cover || undefined}>
+      {pin.header}
+      {menu}
+    </div>
+  ) : (
+    menu
+  );
+}
+
+export interface ReadingLink {
+  name: string;
+  entryId?: string;
+}
+
+export interface ReadingProps {
+  id: string;
+  summary?: string;
+  body: string;
+  byline: Omit<BylineProps, "phone" | "actions">;
+  attachments?: readonly {
+    name: string;
+    by: string;
+    date: string;
+    onOpen: () => void;
+  }[];
+  outgoing: readonly ReadingLink[];
+  backlinks: readonly ReadingLink[];
+  previous?: ReadingLink;
+  next?: ReadingLink;
+  entries?: Readonly<Record<string, MarkdownEntryLink>>;
+  phone?: boolean;
+  rule?: boolean;
+  spaceName?: string;
+  changeWaiting?: boolean;
+  fix?: { text: string; action: string; onFix?: () => void };
+  menu?: ReactNode;
+  onEntry: (entryId: string) => void;
+  onAddress: (href: string) => boolean;
+}
+
+function RelatedEntries({
+  label,
+  links,
+  entries,
+  onEntry,
+}: {
+  label: string;
+  links: readonly ReadingLink[];
+  entries?: ReadingProps["entries"];
+  onEntry: ReadingProps["onEntry"];
+}) {
+  const broken = links.filter(({ entryId }) => !entryId).length;
+  return (
+    <Group
+      title={broken > 0 ? `${label} · ${String(broken)} broken` : label}
+      count={links.length}
+    >
+      {links.map(({ name, entryId }, index) => {
+        const title = entryId ? entries?.[entryId]?.title : undefined;
+        const suffix = ` › ${name}`;
+        const folders = title?.endsWith(suffix)
+          ? title.slice(0, -suffix.length).split(" › ")
+          : title?.split(" › ").slice(0, -1);
+        return (
+          <Row
+            key={entryId ?? `${name}:${String(index)}`}
+            title={name}
+            reason={entryId ? folders?.at(-1) : "Link broken"}
+            leading={<Icon icon={entryId ? Link2 : Unlink} />}
+            openLabel={name}
+            onOpen={
+              entryId
+                ? () => {
+                    onEntry(entryId);
+                  }
+                : undefined
+            }
+          />
+        );
+      })}
+    </Group>
+  );
+}
+
+export function Reading({
+  id,
+  summary,
+  body,
+  byline,
+  attachments,
+  phone,
+  entries,
+  rule,
+  spaceName,
+  changeWaiting,
+  fix,
+  menu,
+  outgoing,
+  backlinks,
+  previous,
+  next,
+  onEntry,
+  onAddress,
+}: ReadingProps) {
+  const hasLinks = backlinks.length > 0 || outgoing.length > 0;
+  const brokenCount = outgoing.filter(({ entryId }) => !entryId).length;
+  const menuInByline = Boolean(
+    phone || byline.proposer || (byline.approver && !byline.activity),
+  );
+  const trailingMenu = !menuInByline && menu;
+  const previousId = previous?.entryId;
+  const nextId = next?.entryId;
+  const text = (
+    <Contents entryId={id} phone={phone}>
+      <MarkdownView markdown={body} headingLevel={2} entries={entries} />
+    </Contents>
+  );
+  return (
+    <div
+      className={styles.reading}
+      data-phone={phone || undefined}
+      data-reading=""
+    >
+      {summary && <p className={styles.lede}>{summary}</p>}
+      <Byline {...byline} phone={phone} actions={menuInByline && menu} />
+      {rule && (
+        <p className={styles.note}>
+          Agents read this in full at the start of every session in{" "}
+          {spaceName ?? "this space"}.
+        </p>
+      )}
+      {changeWaiting && (
+        <p className={styles.note}>
+          A change is waiting for review. Agents read this version.
+        </p>
+      )}
+      {fix && (
+        <div className={styles.fix}>
+          <p>{fix.text}</p>
+          {fix.onFix && (
+            <Button
+              variant="secondary"
+              size={phone ? "touch" : "md"}
+              onClick={fix.onFix}
+            >
+              {fix.action}
+            </Button>
+          )}
+        </div>
+      )}
+      <div
+        className={
+          !hasLinks && trailingMenu ? styles.withEntryTools : undefined
+        }
+        onClick={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.shiftKey ||
+            event.altKey
+          )
+            return;
+          const href = (event.target as Element)
+            .closest("a")
+            ?.getAttribute("href");
+          if (href && onAddress(href)) event.preventDefault();
+        }}
+      >
+        {text}
+        {!hasLinks && trailingMenu}
+      </div>
+      {!!attachments?.length && (
+        <Group title="Attachments">
+          {attachments.map(({ name, by, date, onOpen }, index) => (
+            <AttachmentRow
+              key={`${name}:${String(index)}`}
+              leading={<Icon icon={ImageIcon} />}
+              title={name}
+              reason={
+                <span className={styles.attachmentByline}>
+                  <span className={styles.attachmentLabel}>attached by</span>
+                  <span className={styles.attachmentAuthor}>
+                    <span className={styles.attachmentFace}>
+                      <Face name={by} />
+                    </span>
+                    <span className={styles.attachmentName}>{by}</span>
+                  </span>
+                  <span className={styles.attachmentDate}>{date}</span>
+                </span>
+              }
+              onOpen={onOpen}
+            />
+          ))}
+        </Group>
+      )}
+      {hasLinks && (
+        <div className={trailingMenu ? styles.withEntryTools : undefined}>
+          <ReadingFold
+            title={
+              brokenCount ? `Links · ${String(brokenCount)} broken` : "Links"
+            }
+          >
+            <section aria-label="Connected entries">
+              {!!backlinks.length && (
+                <RelatedEntries
+                  label="Linked from"
+                  links={backlinks}
+                  entries={entries}
+                  onEntry={onEntry}
+                />
+              )}
+              {!!outgoing.length && (
+                <RelatedEntries
+                  label="Links to"
+                  links={outgoing}
+                  entries={entries}
+                  onEntry={onEntry}
+                />
+              )}
+            </section>
+          </ReadingFold>
+          {trailingMenu}
+        </div>
+      )}
+      {(previous || next) && (
+        <nav className={styles.neighbors} aria-label="Entries in this folder">
+          {previous && previousId && (
+            <Button
+              variant="ghost"
+              size={phone ? "touch" : "md"}
+              onClick={() => {
+                onEntry(previousId);
+              }}
+            >
+              Previous · {previous.name}
+            </Button>
+          )}
+          {next && nextId && (
+            <Button
+              variant="ghost"
+              size={phone ? "touch" : "md"}
+              onClick={() => {
+                onEntry(nextId);
+              }}
+            >
+              Next · {next.name}
+            </Button>
+          )}
+        </nav>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,103 @@
+.verbCounts,
+.verbCount,
+.verbTicks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.verbCounts {
+  gap: var(--space-2xs) var(--space-md);
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.verbCount {
+  gap: var(--space-2xs);
+}
+
+.verbCount b {
+  font-variant-numeric: tabular-nums;
+}
+
+.verbTicks {
+  gap: var(--space-3xs);
+}
+
+.tick {
+  inline-size: var(--space-2xs);
+  block-size: var(--space-sm);
+  border-radius: var(--radius-sm);
+}
+
+.verbTicks [data-verb="answer"] {
+  background: var(--color-verb-answer);
+}
+.verbTicks [data-verb="approve"] {
+  background: var(--color-verb-approve);
+}
+.verbTicks [data-verb="review"] {
+  background: var(--color-verb-review);
+}
+.verbTicks [data-verb="decide"] {
+  background: var(--color-on-surface);
+}
+
+.verbCounts[data-phone][data-four-verbs] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+}
+
+.verbCounts[data-loading] {
+  visibility: hidden;
+}
+
+.requestChipCounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px var(--space-md);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.5;
+}
+
+.requestChipCounts[data-variant="grid"] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.requestChipCounts .verbCount {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.requestChipCounts .number {
+  margin-inline-end: var(--space-2xs);
+  color: var(--color-on-surface);
+  font: var(--type-mono-md);
+  font-weight: 500;
+  line-height: 1;
+}
+
+.requestChipCounts .verbCount[data-zero="true"] .number {
+  color: inherit;
+}
+
+.requestChipCounts .verbTicks {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  flex: none;
+  gap: var(--space-3xs);
+}
+
+.requestChipCounts .tick {
+  inline-size: var(--request-chip-tick-width);
+  block-size: var(--space-sm);
+  border-radius: var(--request-chip-tick-rounded);
+  background: var(--color-primary);
+}

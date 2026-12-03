@@ -1,0 +1,107 @@
+.mark {
+  display: inline-flex;
+  flex: none;
+  padding: var(--space-border);
+  border-radius: var(--radius-sm);
+  color: var(--harness-logo-text-color);
+  vertical-align: -3px;
+}
+
+.mark[data-variant="brand"][data-mark] {
+  color: var(--color-on-surface);
+}
+
+.mark[data-variant="brand"][data-mark="claude"] {
+  color: var(--harness-logo-claude-text-color);
+}
+
+.mark[data-variant="brand"][data-mark="gemini"] {
+  color: var(--harness-logo-gemini-text-color);
+}
+
+.mark > .glyph {
+  width: var(--harness-logo-size);
+  height: var(--harness-logo-size);
+}
+
+.mark[data-size="header"] > .glyph {
+  width: var(--space-icon-sm);
+  height: var(--space-icon-sm);
+}
+
+.mark.trigger {
+  position: relative;
+  appearance: none;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.mark.trigger:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-border);
+}
+
+.named {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.name {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.strength,
+.strengthCue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.strength {
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  vertical-align: middle;
+}
+
+.strengthCue > svg {
+  flex: none;
+}
+
+.verifiedIcon {
+  color: var(--color-primary);
+}
+
+.detail {
+  display: block;
+  color: var(--color-inverse-on-surface-muted);
+  font-weight: 400;
+}
+
+@media (pointer: coarse) {
+  .mark[data-slot="tooltip-trigger"] {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .trigger::before {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: var(--space-target-touch);
+    height: var(--space-target-touch);
+    content: "";
+    transform: translate(-50%, -50%);
+  }
+}

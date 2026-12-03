@@ -1,0 +1,123 @@
+.preview {
+  padding: var(--space-lg);
+}
+
+.desktopSelector {
+  margin-block-end: var(--space-sm);
+}
+
+.phoneSelector {
+  display: none;
+}
+
+.selectLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  color: var(--color-on-surface);
+  font: var(--type-label-button);
+}
+
+.selector {
+  flex-wrap: wrap;
+}
+
+.listStage {
+  box-sizing: border-box;
+  min-block-size: var(--answer-card-story-panel-height);
+  padding: 20px;
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-tray);
+}
+
+.listStage h2 {
+  margin: 0;
+  font: inherit;
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.list li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding: var(--space-sm) 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-on-surface);
+  cursor: pointer;
+  font: var(--type-label-md);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.row[data-open] {
+  background: var(--color-primary-subtle);
+}
+
+.row:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-offset));
+}
+
+.kinds {
+  --tag-width: 100%;
+
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.rowMeta {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.row[data-open] .rowMeta {
+  color: var(--color-on-surface);
+}
+
+.held[data-variant] {
+  padding-block: var(--space-2xs);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .row:not([data-open]):hover {
+    background: var(--color-surface-hover);
+  }
+}
+
+@media (width < 640px) {
+  .preview {
+    padding: 0;
+  }
+
+  .desktopSelector {
+    display: none;
+  }
+
+  .phoneSelector {
+    display: block;
+    margin-block-end: var(--space-sm);
+  }
+
+  .listStage {
+    min-block-size: 100%;
+    padding: var(--space-md);
+    border-radius: 0;
+  }
+}

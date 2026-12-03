@@ -1,0 +1,27 @@
+.shell {
+  position: relative;
+  width: 100%;
+  max-width: 390px;
+  margin-inline: auto;
+}
+
+/* The demo phone insets content 16px; a 1px workspace margin plus AppShell's border and 14px padding match it. */
+.shell :has(> main) {
+  margin-inline: 1px;
+}
+
+.covered {
+  /* SidePanel restores focus without scrolling, so the list keeps its layout. */
+  visibility: hidden;
+}
+
+.title {
+  margin: 0;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font: var(--type-label-md);
+}
+
+.back.back[data-variant="ghost"] {
+  color: var(--color-primary);
+}
