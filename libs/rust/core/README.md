@@ -43,7 +43,8 @@ The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the workspace root; `lint` also runs the crate layer check.
 Run the Postgres and SQLite scenarios with
-`moon run libs/rust/core:integration`. The Postgres scenarios need Docker;
-the test kit starts a Postgres 18.7 container for each run.
+`moon run libs/rust/core:integration`. The Postgres scenarios need Docker.
+The test kit starts a Postgres 18.7 container on demand and keeps it running
+while any scenario in the test process holds a database.
 Run `moon run libs/rust/core-migration:generate-entities` to regenerate the
 core entities from a disposable database.

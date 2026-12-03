@@ -18,7 +18,7 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 pub struct PostgresDatabase {
     name: String,
     server_url: String,
-    _lease: Lease,
+    lease: Lease,
 }
 
 /// A path for a new SQLite file in a temporary folder, which drop removes.
@@ -33,14 +33,15 @@ impl PostgresDatabase {
         &self.name
     }
 
-    /// Drops the database, closing any connection still open to it.
+    /// Drops the database, closes its open connections, and releases its container lease.
     pub async fn remove(self) -> Result<()> {
         let admin = connect_admin(&self.server_url).await?;
         let dropped =
             database_command(&admin, format!("DROP DATABASE {} WITH (FORCE)", self.name)).await;
         let closed = admin.close().await;
         dropped.with_context(|| format!("could not drop test database {}", self.name))?;
-        Ok(closed?)
+        closed?;
+        self.lease.release()
     }
 
     pub fn url(&self) -> String {
@@ -76,7 +77,7 @@ pub async fn postgres() -> Result<PostgresDatabase> {
     Ok(PostgresDatabase {
         name,
         server_url,
-        _lease: lease,
+        lease,
     })
 }
 

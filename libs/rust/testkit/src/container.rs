@@ -1,40 +1,61 @@
+use std::net::Ipv4Addr;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 
 use anyhow::{Context, Error, Result, anyhow};
+use testcontainers::bollard::models::PortBinding;
 use testcontainers::core::{IntoContainerPort, Mount, WaitFor};
 use testcontainers::runners::AsyncRunner;
-use testcontainers::{ContainerAsync, GenericImage, ImageExt};
+use testcontainers::{ContainerAsync, GenericImage, ImageExt, TestcontainersError};
 use tokio::runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
-pub(crate) struct Lease;
+pub(crate) struct Lease {
+    worker: Option<&'static UnboundedSender<Command>>,
+}
 
 impl Lease {
     pub(crate) async fn acquire() -> Result<(Self, String)> {
         let (reply, started) = oneshot::channel();
-        service()
+        let worker = service();
+        worker
             .send(Command::Acquire(reply))
             .map_err(|_| anyhow!(SERVICE_STOPPED))?;
         // A cancelled caller still releases its reservation while startup is pending.
-        let lease = Self;
+        let lease = Self {
+            worker: Some(worker),
+        };
         let url = started
             .await
             .context(SERVICE_STOPPED)?
             .map_err(Error::msg)?;
         Ok((lease, url))
     }
+
+    pub(crate) fn release(mut self) -> Result<()> {
+        self.release_once()
+    }
+
+    fn release_once(&mut self) -> Result<()> {
+        let Some(worker) = self.worker.take() else {
+            return Ok(());
+        };
+        let (done, removed) = channel();
+        worker
+            .send(Command::Release(done))
+            .map_err(|_| anyhow!(SERVICE_STOPPED))?;
+        // The test process can exit as soon as the last fixture is dropped.
+        removed
+            .recv()
+            .context("could not confirm release of the test Postgres container")
+    }
 }
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let (done, removed) = channel();
-        if service().send(Command::Release(done)).is_ok() {
-            // The test process can exit as soon as the last fixture is dropped.
-            removed.recv().ok();
-        }
+        self.release_once().ok();
     }
 }
 
@@ -73,13 +94,14 @@ impl Service {
         Ok(running.url.clone())
     }
 
-    async fn release(&mut self) {
+    async fn release(&mut self) -> Result<(), TestcontainersError> {
         self.leases -= 1;
         if self.leases == 0
             && let Some(running) = self.running.take()
         {
-            running.container.rm().await.ok();
+            running.container.rm().await?;
         }
+        Ok(())
     }
 
     async fn serve(mut self, mut commands: UnboundedReceiver<Command>) {
@@ -90,7 +112,10 @@ impl Service {
                     reply.send(result).ok();
                 }
                 Command::Release(done) => {
-                    self.release().await;
+                    // A failed removal may have left a live container behind.
+                    if self.release().await.is_err() {
+                        break;
+                    }
                     done.send(()).ok();
                 }
             }
@@ -135,6 +160,15 @@ async fn start() -> Result<Running> {
         ])
         .with_mount(Mount::tmpfs_mount("/var/lib/postgresql"))
         .with_label(CONTAINER_LABEL, "postgres")
+        .with_host_config_modifier(|config| {
+            let binding = PortBinding {
+                host_ip: Some(Ipv4Addr::LOCALHOST.to_string()),
+                host_port: Some("0".into()),
+            };
+            config.publish_all_ports = Some(false);
+            config.port_bindings =
+                Some([(POSTGRES_PORT.tcp().to_string(), Some(vec![binding]))].into());
+        })
         .start()
         .await
         .context("could not start the test Postgres container")?;

@@ -49,9 +49,10 @@ bash <(curl -fsSL https://moonrepo.dev/install/moon.sh)
 
 moon installs the Node.js and pnpm releases that `.prototools` pins
 the first time a task needs them. Postgres scenarios and entity generation
-need Docker. Each test run starts one Postgres 18.7 container through
-Testcontainers, creates one database per scenario, and removes the container
-when its last scenario ends. Both generation scripts use the empty
+need Docker. The test kit starts a Postgres 18.7 container through
+Testcontainers on demand. Scenarios in a test process share the container and
+each gets a fresh database. The test kit removes the container when the last
+database handle is released. Both generation scripts use the empty
 `public` schema of the database in `DATABASE_URL`, and remove the schema they
 created when finished. Use a disposable database, never an application database.
 Without `DATABASE_URL`, each script starts and removes its own container from
