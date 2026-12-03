@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, SecondsFormat, Timelike, Utc};
 use serde::de::Error as _;
 use serde::ser::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -10,6 +10,21 @@ use utoipa::ToSchema;
 pub struct ApiTime(pub DateTime<Utc>);
 
 impl ApiTime {
+    fn validate(self) -> Result<(), &'static str> {
+        let time = self.0;
+        if !(0..=9999).contains(&time.year()) {
+            return Err("RFC 3339 requires a four-digit year");
+        }
+        // Chrono represents a leap second as an extended fraction of a second.
+        if time.nanosecond() >= NANOS_PER_SECOND
+            && ((time.hour(), time.minute(), time.second()) != (23, 59, 59)
+                || time.day() != u32::from(time.num_days_in_month()))
+        {
+            return Err("A UTC leap second must end the last day of a month");
+        }
+        Ok(())
+    }
+
     fn wire_value(self) -> String {
         self.0.to_rfc3339_opts(SecondsFormat::Millis, true)
     }
@@ -17,9 +32,7 @@ impl ApiTime {
 
 impl Serialize for ApiTime {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        if !(0..=9999).contains(&self.0.year()) {
-            return Err(S::Error::custom("RFC 3339 requires a four-digit year"));
-        }
+        self.validate().map_err(S::Error::custom)?;
         serializer.serialize_str(&self.wire_value())
     }
 }
@@ -29,6 +42,7 @@ impl<'de> Deserialize<'de> for ApiTime {
         let value = String::deserialize(deserializer)?;
         let time = DateTime::parse_from_rfc3339(&value).map_err(D::Error::custom)?;
         let time = Self(time.to_utc());
+        time.validate().map_err(D::Error::custom)?;
         if value != time.wire_value() {
             return Err(D::Error::custom(
                 "Send an RFC 3339 time in UTC with Z and milliseconds.",
@@ -37,3 +51,5 @@ impl<'de> Deserialize<'de> for ApiTime {
         Ok(time)
     }
 }
+
+const NANOS_PER_SECOND: u32 = 1_000_000_000;

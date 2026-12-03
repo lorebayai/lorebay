@@ -95,7 +95,11 @@ async fn list_refuses_cursor_from_another_caller() {
 
 #[test]
 fn list_time_arguments_require_utc_with_milliseconds() {
-    for canonical in ["2026-11-26T02:42:13.123Z", "2026-11-26T02:42:13.000Z"] {
+    for canonical in [
+        "2026-11-26T02:42:13.123Z",
+        "2026-11-26T02:42:13.000Z",
+        "1990-12-31T23:59:60.123Z",
+    ] {
         let time: ApiTime =
             serde_json::from_value(json!(canonical)).expect("callers may send an API timestamp");
         assert_eq!(
@@ -112,6 +116,36 @@ fn list_time_arguments_require_utc_with_milliseconds() {
         assert!(
             serde_json::from_value::<ApiTime>(json!(time)).is_err(),
             "the wire format gives callers one representation for a timestamp"
+        );
+    }
+}
+
+const MISPLACED_LEAP_SECONDS: [&str; 4] = [
+    "2026-11-26T02:42:60.123Z",
+    "2026-11-30T02:59:60.123Z",
+    "2026-11-30T23:58:60.123Z",
+    "2026-11-26T23:59:60.123Z",
+];
+
+#[test]
+fn list_time_refuses_misplaced_leap_seconds_on_input() {
+    for value in MISPLACED_LEAP_SECONDS {
+        assert!(
+            serde_json::from_value::<ApiTime>(json!(value)).is_err(),
+            "a UTC leap second belongs in the last minute of a month"
+        );
+    }
+}
+
+#[test]
+fn list_time_refuses_misplaced_leap_seconds_on_output() {
+    for value in MISPLACED_LEAP_SECONDS {
+        let time = DateTime::parse_from_rfc3339(value)
+            .expect("the fixture must reach the API wrapper")
+            .to_utc();
+        assert!(
+            serde_json::to_value(ApiTime(time)).is_err(),
+            "an API timestamp cannot emit a leap second outside the last minute of a UTC month"
         );
     }
 }
