@@ -575,11 +575,17 @@ export function UserMenuMe({
         icon: User,
         href: settingsIndex.profileHref,
       },
-      { label: labels.agents, icon: Bot, href: actions?.agents?.href },
+      {
+        label: labels.agents,
+        icon: Bot,
+        href: actions?.agents?.href,
+        disabled: actions?.agents?.disabled,
+      },
       {
         label: labels.notifications,
         icon: Bell,
         href: actions?.notifications?.href,
+        disabled: actions?.notifications?.disabled,
         summary: summaries?.notifications,
       },
       {
@@ -587,7 +593,12 @@ export function UserMenuMe({
         icon: Palette,
         href: settingsIndex.appearanceHref,
       },
-      { label: labels.sessions, icon: Monitor, href: actions?.sessions?.href },
+      {
+        label: labels.sessions,
+        icon: Monitor,
+        href: actions?.sessions?.href,
+        disabled: actions?.sessions?.disabled,
+      },
     ];
     return (
       <Sidebar
@@ -597,15 +608,18 @@ export function UserMenuMe({
         aria-label={labels.navigation}
       >
         {rows.map(
-          ({ label, icon, href, summary }) =>
+          ({ label, icon, href, summary, disabled }) =>
             href && (
               <SidebarItem
                 key={href}
                 icon={icon}
-                href={href}
+                href={disabled ? undefined : href}
+                render={disabled ? <button type="button" /> : undefined}
+                aria-disabled={disabled || undefined}
                 className={styles.indexRow}
                 aria-labelledby={summary ? summaryId : undefined}
                 onClick={(event) => {
+                  if (disabled) return;
                   settingsIndex.onNavigate(event, href);
                 }}
                 trailing={
@@ -628,7 +642,8 @@ export function UserMenuMe({
             className={styles.indexAction}
             icon={CircleHelp}
             render={<button type="button" />}
-            onClick={actions.help.onSelect}
+            aria-disabled={actions.help.disabled || undefined}
+            onClick={actions.help.disabled ? undefined : actions.help.onSelect}
           >
             {labels.help}
           </SidebarItem>
@@ -641,7 +656,10 @@ export function UserMenuMe({
             className={styles.indexAction}
             icon={LogOut}
             render={<button type="button" />}
-            onClick={actions.signOut.onSelect}
+            aria-disabled={actions.signOut.disabled || undefined}
+            onClick={
+              actions.signOut.disabled ? undefined : actions.signOut.onSelect
+            }
           >
             {labels.signOut}
           </SidebarItem>

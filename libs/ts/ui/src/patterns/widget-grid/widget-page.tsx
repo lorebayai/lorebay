@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { Button } from "../../primitives/button";
 import {
@@ -72,10 +73,11 @@ function Columns({
   edit,
   phone,
   variant,
+  saveRef,
 }: Pick<
   WidgetPageProps,
   "items" | "name" | "renderWidget" | "edit" | "phone" | "variant"
->) {
+> & { saveRef: RefObject<HTMLButtonElement | null> }) {
   const instructions = useId();
   const [announcement, say] = useState("");
   const {
@@ -93,6 +95,7 @@ function Columns({
     title: name,
     update: (items) => edit?.onItemsChange(items),
     say,
+    saveRef,
   });
   const labels = widgetGridLabels("overview");
   const arranged =
@@ -363,6 +366,7 @@ export function WidgetPage({
           edit={editing}
           phone={phone}
           variant={variant}
+          saveRef={saveTrigger}
         />
         {editing && (
           <aside className={css.phoneOrder} aria-label="Phone order">

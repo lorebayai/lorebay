@@ -5,6 +5,7 @@ import {
   useState,
   type KeyboardEvent,
   type PointerEvent,
+  type RefObject,
 } from "react";
 import { moveWidget } from "./layout";
 import { motionAllowed } from "./reorder";
@@ -52,12 +53,14 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
   title,
   say,
   projectColumns,
+  saveRef,
 }: {
   items: readonly T[];
   update: (items: T[]) => void;
   title: (kind: string) => string;
   say: (message: string) => void;
   projectColumns?: (items: readonly T[]) => readonly (readonly T[])[];
+  saveRef?: RefObject<HTMLElement | null>;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const line = useRef<HTMLSpanElement>(null);
@@ -207,9 +210,7 @@ export function useColumnWidgetReorder<T extends { id: string; kind: string }>({
       const grip = slot(target)?.querySelector<HTMLElement>(
         "[data-column-grip]:not(:disabled)",
       );
-      (
-        grip ?? document.querySelector<HTMLElement>("[data-widget-save]")
-      )?.focus({ preventScroll: true });
+      (grip ?? saveRef?.current)?.focus({ preventScroll: true });
     }
     const positions = release.current;
     release.current = null;
