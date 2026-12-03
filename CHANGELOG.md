@@ -48,7 +48,9 @@ that depends on a crate under `libs/rust/` can observe.
   comma-separated value.
 - `lorebay-telemetry`: `Config` (the `telemetry` section), `Telemetry::start`,
   `init` and `TelemetryGuard`: JSON or text logs, and OTLP/HTTP export of spans
-  and metrics only when `telemetry.otlp_endpoint` is set.
+  and metrics only when `telemetry.otlp_endpoint` is set. `Telemetry` and
+  `TelemetryGuard` implement `Debug`. The compiler warns when a caller
+  discards the guard returned by `init`.
 - `lorebay-problem`: `Problem`, `ErrorCode`, `InvalidField` and `ProblemDocument`
   (RFC 9457, `type` `about:blank`, `exit_code` per router).
 - **Breaking:** The library crates are renamed `lorebay-types`,

@@ -31,18 +31,6 @@ pub struct SectionSources {
     pub environment: BTreeMap<String, String>,
 }
 
-impl Debug for SectionSources {
-    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
-        formatter
-            .debug_struct("SectionSources")
-            .field("env_prefix", &self.env_prefix)
-            .field("json_file", &self.json_file)
-            .field("dotenv_file", &self.dotenv_file)
-            .field("environment", &self.environment.keys().collect::<Vec<_>>())
-            .finish()
-    }
-}
-
 /// Names the file or key that prevents configuration from loading.
 #[derive(Clone, Debug, Error)]
 pub enum SectionsError {
@@ -60,6 +48,18 @@ pub enum SectionsError {
     Read { path: PathBuf, kind: ErrorKind },
     #[error("unknown configuration key {key}")]
     UnknownKey { key: String },
+}
+
+impl Debug for SectionSources {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("SectionSources")
+            .field("env_prefix", &self.env_prefix)
+            .field("json_file", &self.json_file)
+            .field("dotenv_file", &self.dotenv_file)
+            .field("environment", &self.environment.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 // TODO(#347): the server loads its config here, and `load_config` goes.

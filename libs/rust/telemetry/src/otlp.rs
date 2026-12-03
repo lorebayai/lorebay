@@ -41,6 +41,7 @@ pub enum TelemetryError {
 }
 
 /// A subscriber and optional export pipelines owned by the caller.
+#[derive(Debug)]
 pub struct Telemetry {
     tracer_provider: Option<SdkTracerProvider>,
     meter_provider: Option<SdkMeterProvider>,
@@ -49,6 +50,8 @@ pub struct Telemetry {
 }
 
 /// Flushes buffered spans and metrics when dropped.
+#[derive(Debug)]
+#[must_use = "dropping the guard shuts telemetry down; hold it until the process exits"]
 pub struct TelemetryGuard {
     telemetry: Option<Telemetry>,
 }
