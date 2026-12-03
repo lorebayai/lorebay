@@ -10,6 +10,8 @@ use serde_path_to_error::{Error as PathError, Segment};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::PROBLEM_JSON;
+
 #[derive(Debug, Error)]
 pub enum BodyRejection {
     #[error("Bad Request")]
@@ -41,12 +43,7 @@ pub struct ProblemDetails {
 impl IntoResponse for ProblemDetails {
     fn into_response(self) -> Response {
         let status = StatusCode::from_u16(self.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        (
-            status,
-            [(header::CONTENT_TYPE, PROBLEM_MEDIA_TYPE)],
-            Json(self),
-        )
-            .into_response()
+        (status, [(header::CONTENT_TYPE, PROBLEM_JSON)], Json(self)).into_response()
     }
 }
 
@@ -131,5 +128,3 @@ fn json_field_error(error: &PathError<JsonError>) -> Option<FieldError> {
             .build(),
     )
 }
-
-const PROBLEM_MEDIA_TYPE: &str = "application/problem+json";

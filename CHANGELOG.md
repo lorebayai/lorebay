@@ -67,9 +67,9 @@ that depends on a crate under `libs/rust/` can observe.
   `Clock` when controlling time; clones share counters. Use disjoint key
   prefixes for independent limits and `address_key` for IPv4 and IPv6 /64
   peer grouping.
-- The foundation crates export `now_millis` in `lorebay-types`, problem
-  types and JSON body rejection helpers in `lorebay-problem`, envelopes,
-  list queries, readiness probes and HTTP serving in `lorebay-http`,
+- The foundation crates export `now_millis` in `lorebay-types`,
+  `ProblemDetails`, `FieldError` and `invalid_json` in `lorebay-problem`,
+  envelopes, list queries, readiness probes and HTTP serving in `lorebay-http`,
   connection and migration helpers and `begin_read` in `lorebay-database`,
   and local file listing and URL signature helpers in `lorebay-storage`.
   Enable `sqlite` and/or `postgres` on `lorebay-database` for the backends

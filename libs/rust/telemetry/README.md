@@ -23,7 +23,7 @@ moon run libs/rust/telemetry:format libs/rust/telemetry:lint libs/rust/telemetry
 | `telemetry.log_format` | `json` | Use `json` or `text` for stdout logs. |
 | `telemetry.otlp_endpoint` | None | Collector base URL. Export is disabled when absent. |
 | `telemetry.export_interval_ms` | `10000` | Interval between exports in milliseconds. |
-| `LoggingConfig.level` | `info` | `off`, `error`, `warn`, `info`, `debug`, `trace` |
+| `LoggingConfig.level` | `info` | Log level for `init_logging`: `off`, `error`, `warn`, `info`, `debug` or `trace`. |
 
 ## Invariants
 

@@ -4,10 +4,10 @@
 applies a JSON file, a dotenv file, and environment variables in that order
 over the target type's serde defaults. Variables use
 `<PREFIX>__<SECTION>__<FIELD>`, and the loader rejects unknown keys in known
-sections while ignoring unrecognized top-level keys. `load_config` loads a
-typed configuration from defaults, an optional JSON file, an optional dotenv
-file and a supplied environment map, with later values overriding earlier
-ones.
+sections while ignoring unrecognized top-level keys. `comma_list` reads
+lists from a JSON array or a comma-separated string. `load_config` loads a
+complete configuration value from `T::default()` and reports `ConfigError`;
+its unknown-field handling follows the target type's serde rules.
 
 ## Usage
 
