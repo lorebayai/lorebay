@@ -65,17 +65,23 @@ async fn key_wrapped_before_rotation_still_unwraps() {
         wrapped.bytes
     );
     assert_eq!(format!("{opened:?}"), "[redacted]");
-    assert!(
-        matches!(provider.unwrap(TOKEN_SIGNING_CONTEXT, &wrapped).await, Err(KeyProviderError::UnknownMaster(id)) if id == second)
-    );
+    let Err(KeyProviderError::UnknownMaster(id)) =
+        provider.unwrap(TOKEN_SIGNING_CONTEXT, &wrapped).await
+    else {
+        panic!("expected the rotated master to be unknown to the earlier provider");
+    };
+    assert_eq!(id, second);
     for broken in [
         json!({"version":2,"current":second,"masters":document["masters"]}),
         json!({"version":1,"current":second,"masters":[]}),
         json!({"version":1,"current":second,"masters":[document["masters"][1],document["masters"][1]]}),
     ] {
         fs::write(&path, serde_json::to_vec(&broken).unwrap()).unwrap();
-        assert!(
-            matches!(LocalKeyFile::new(Some(path.clone())).generate("tenant:a").await, Err(KeyProviderError::KeyFile { path: error_path, .. }) if error_path == path)
+        assert_key_file(
+            LocalKeyFile::new(Some(path.clone()))
+                .generate("tenant:a")
+                .await,
+            &path,
         );
     }
 }
@@ -119,12 +125,18 @@ async fn wrapped_key_is_refused_under_another_context() {
     ));
     let link = directory.path().join("link");
     symlink(&path, &link).unwrap();
-    assert!(
-        matches!(LocalKeyFile::new(Some(link.clone())).generate("tenant:a").await, Err(KeyProviderError::KeyFile { path, .. }) if path == link)
+    assert_key_file(
+        LocalKeyFile::new(Some(link.clone()))
+            .generate("tenant:a")
+            .await,
+        &link,
     );
     fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
-    assert!(
-        matches!(LocalKeyFile::new(Some(path.clone())).unwrap("tenant:a", wrapped).await, Err(KeyProviderError::KeyFile { path: error_path, .. }) if error_path == path)
+    assert_key_file(
+        LocalKeyFile::new(Some(path.clone()))
+            .unwrap("tenant:a", wrapped)
+            .await,
+        &path,
     );
     assert!(matches!(
         default_key_provider(&Config::default())
@@ -161,9 +173,11 @@ async fn concurrent_misses_on_a_root_share_one_unwrap() {
         keys.for_write(&chain(&changed_parent)).await,
         Err(StorageError::InvalidScope(_))
     ));
-    assert!(
-        matches!(keys.for_read(&chain(&changed_parent[..2])).await, Err(StorageError::ScopeErased(scope)) if scope == changed_parent[1])
-    );
+    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&changed_parent[..2])).await
+    else {
+        panic!("expected the invalid chain to leave its space without a key");
+    };
+    assert_eq!(scope, changed_parent[1]);
     fixture.close().await;
 }
 
@@ -209,15 +223,17 @@ async fn failing_unwrap_answers_keys_unavailable() {
         let cache = RootCache::new(provider.clone(), Arc::new(TestClock::new()));
         for result in join_all((0..16).map(|_| cache.open(&root, &generated.wrapped))).await {
             let error = result.unwrap_err();
-            assert!(
-                matches!(&error, StorageError::KeysUnavailable { retry_after, .. } if *retry_after == Duration::from_secs(retry))
-            );
             assert_eq!(error.to_string(), "storage.keys_unavailable");
+            let StorageError::KeysUnavailable { retry_after, .. } = error else {
+                panic!("expected a retryable key-provider failure");
+            };
+            assert_eq!(retry_after, Duration::from_secs(retry));
         }
         assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     }
     for failure in [
         Failure::Invalid,
+        Failure::InvalidLength,
         Failure::KeyFile,
         Failure::Other,
         Failure::UnknownMaster,
@@ -237,6 +253,7 @@ async fn generate_answers_typed_errors_without_publishing_a_key() {
     let fixture = KeyDatabase::new().await;
     for failure in [
         Failure::Invalid,
+        Failure::InvalidLength,
         Failure::KeyFile,
         Failure::Other,
         Failure::Stalled,
@@ -266,9 +283,10 @@ async fn generate_answers_typed_errors_without_publishing_a_key() {
         };
         assert_eq!(provider.generates.load(Ordering::SeqCst), attempts);
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
-        assert!(
-            matches!(keys.for_read(&scope_chain).await, Err(StorageError::ScopeErased(scope)) if scope == root)
-        );
+        let Err(StorageError::ScopeErased(scope)) = keys.for_read(&scope_chain).await else {
+            panic!("expected the failed generation to leave its root without a key");
+        };
+        assert_eq!(scope, root);
     }
     assert_generated_root_needs_no_unwrap(&fixture).await;
     fixture.close().await;
@@ -282,24 +300,28 @@ async fn key_is_not_made_under_an_erased_scope() {
     let keys = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock);
     keys.for_write(&chain(&scopes)).await.unwrap();
     erase_key(&fixture, scopes[2], "file").await;
-    assert!(
-        matches!(keys.for_read(&chain(&scopes)).await, Err(StorageError::ScopeErased(scope)) if scope == scopes[2])
-    );
+    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&scopes)).await else {
+        panic!("expected reading the erased file to fail");
+    };
+    assert_eq!(scope, scopes[2]);
     let mut new_child = scopes.clone();
     new_child[3].id = Uuid::now_v7();
-    assert!(
-        matches!(keys.for_write(&chain(&new_child)).await, Err(StorageError::ScopeErased(scope)) if scope == scopes[2])
-    );
+    let Err(StorageError::ScopeErased(scope)) = keys.for_write(&chain(&new_child)).await else {
+        panic!("expected the erased file to refuse its new child key");
+    };
+    assert_eq!(scope, scopes[2]);
     erase_key(&fixture, scopes[0], "tenant").await;
-    assert!(
-        matches!(keys.for_read(&chain(&scopes)).await, Err(StorageError::ScopeErased(scope)) if scope == scopes[0])
-    );
+    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&scopes)).await else {
+        panic!("expected reading the erased tenant to fail");
+    };
+    assert_eq!(scope, scopes[0]);
     fixture.close().await;
 }
 
 #[derive(Clone, Copy)]
 enum Failure {
     Invalid,
+    InvalidLength,
     KeyFile,
     None,
     Other,
@@ -341,7 +363,11 @@ impl KeyProvider for CountingProvider {
         async move {
             self.generates.fetch_add(1, Ordering::SeqCst);
             simulate_failure(self.generate_failure).await?;
-            self.local.generate(context).await
+            let mut generated = self.local.generate(context).await?;
+            if matches!(self.generate_failure, Failure::InvalidLength) {
+                generated.key = KeyMaterial::new(vec![0; 31]);
+            }
+            Ok(generated)
         }
         .boxed()
     }
@@ -354,6 +380,9 @@ impl KeyProvider for CountingProvider {
         async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
             simulate_failure(self.failure).await?;
+            if matches!(self.failure, Failure::InvalidLength) {
+                return Ok(KeyMaterial::new(vec![0; 31]));
+            }
             self.local.unwrap(context, wrapped).await
         }
         .boxed()
@@ -376,7 +405,7 @@ async fn simulate_failure(failure: Failure) -> Result<(), KeyProviderError> {
             path: "provider-keys".into(),
             reason: "invalid key file mode".to_owned(),
         }),
-        Failure::None => Ok(()),
+        Failure::InvalidLength | Failure::None => Ok(()),
         Failure::Other => Err(KeyProviderError::Other(Box::new(io::Error::other(
             "provider failure",
         )))),
@@ -391,30 +420,45 @@ async fn simulate_failure(failure: Failure) -> Result<(), KeyProviderError> {
     }
 }
 
+#[expect(
+    clippy::panic,
+    reason = "unexpected error variants must fail the scenario"
+)]
 fn assert_failure(error: StorageError, failure: Failure) {
-    let valid = match failure {
-        Failure::Invalid => matches!(
-            &error,
-            StorageError::KeyRefused(KeyProviderError::InvalidKey)
-        ),
-        Failure::KeyFile => {
-            matches!(&error, StorageError::KeyFile { path, .. } if path == Path::new("provider-keys"))
+    match (failure, error) {
+        (
+            Failure::Invalid | Failure::InvalidLength,
+            StorageError::KeyRefused(KeyProviderError::InvalidKey),
+        ) => {}
+        (Failure::KeyFile, StorageError::KeyFile { path, .. }) => {
+            assert_eq!(path, Path::new("provider-keys"))
         }
-        Failure::None => false,
-        Failure::Other => {
-            matches!(&error, StorageError::Other(source) if source.to_string() == "provider failure")
+        (Failure::Other, StorageError::Other(source)) => {
+            assert_eq!(source.to_string(), "provider failure")
         }
-        Failure::Stalled | Failure::Unavailable => {
-            matches!(&error, StorageError::KeysUnavailable { retry_after, .. } if *retry_after == Duration::from_secs(5))
+        (
+            Failure::Stalled | Failure::Unavailable,
+            StorageError::KeysUnavailable { retry_after, .. },
+        ) => assert_eq!(retry_after, Duration::from_secs(5)),
+        (Failure::Throttled, StorageError::KeysUnavailable { retry_after, .. }) => {
+            assert_eq!(retry_after, Duration::from_secs(1))
         }
-        Failure::Throttled => {
-            matches!(&error, StorageError::KeysUnavailable { retry_after, .. } if *retry_after == Duration::from_secs(1))
+        (Failure::UnknownMaster, StorageError::KeyRefused(KeyProviderError::UnknownMaster(id))) => {
+            assert_eq!(id, Uuid::nil())
         }
-        Failure::UnknownMaster => {
-            matches!(&error, StorageError::KeyRefused(KeyProviderError::UnknownMaster(id)) if id.is_nil())
-        }
+        (_, error) => panic!("unexpected provider failure: {error:?}"),
+    }
+}
+
+#[expect(
+    clippy::panic,
+    reason = "unexpected error variants must fail the scenario"
+)]
+fn assert_key_file<T>(result: Result<T, KeyProviderError>, expected_path: &Path) {
+    let Err(KeyProviderError::KeyFile { path, .. }) = result else {
+        panic!("expected a key-file error");
     };
-    assert!(valid, "unexpected provider failure: {error:?}");
+    assert_eq!(path, expected_path);
 }
 
 async fn assert_same_keys(keys: &[ScopeKey]) {

@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::entity::scope_keys::{self, Column, Entity};
 use crate::keys::{KEY_LEN, framed, key_call, random_key, storage_error, unwrap_bytes, wrap_bytes};
-use crate::{KeyMaterial, KeyProvider, RootCache, StorageError, WrappedKey};
+use crate::{KeyMaterial, KeyProvider, KeyProviderError, RootCache, StorageError, WrappedKey};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ObjectKind {
@@ -313,7 +313,10 @@ impl ScopeKeys {
         let generated = key_call(|| self.provider.generate(&context))
             .await
             .map_err(storage_error)?;
-        let key = ScopeKey::from_material(generated.key)?;
+        if generated.key.expose().len() != KEY_LEN {
+            return Err(storage_error(KeyProviderError::InvalidKey));
+        }
+        let key = ScopeKey(generated.key);
         let wrapped = generated.wrapped;
         let model = new_row(
             chain,

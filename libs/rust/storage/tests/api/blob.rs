@@ -95,7 +95,10 @@ async fn read_over_the_cap_is_refused() {
     );
 
     let whole = store.read(location, None, len - 1).await.err();
-    assert!(matches!(whole, Some(StorageError::TooLarge { limit }) if limit == len - 1));
+    let Some(StorageError::TooLarge { limit }) = whole else {
+        panic!("expected a whole-object read cap failure");
+    };
+    assert_eq!(limit, len - 1);
     let range = store.read(location, Some(10..len), len - 11).await.err();
     assert!(matches!(range, Some(StorageError::TooLarge { .. })));
     let stored = read_all(store.read(location, None, len).await.unwrap())
