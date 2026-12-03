@@ -14,10 +14,11 @@ pub struct Model {
     pub parent_id: Option<Uuid>,
     pub tenant_id: Option<Uuid>,
     pub space_id: Option<Uuid>,
+    #[sea_orm(column_type = "VarBinary(StringLen::None)", nullable)]
     pub wrapped_key: Option<Vec<u8>>,
     pub master_key_id: Option<Uuid>,
-    pub created_at: DateTimeUtc,
-    pub updated_at: DateTimeUtc,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

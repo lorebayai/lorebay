@@ -133,6 +133,13 @@ async fn assert_ranges(key: &ScopeKey, location: &Location, plain: &[u8], sealed
         plain.len() as u64 - 1..plain.len() as u64,
     ] {
         let request = open_range(key, location, length, range.clone()).unwrap();
+        assert_eq!(request.header, 0..37);
+        if range == (0..1) {
+            assert_eq!(request.frames, 37..65_589);
+        }
+        if range == (FRAME_LEN as u64 - 17..FRAME_LEN as u64 + 53) {
+            assert_eq!(request.frames, 37..131_141);
+        }
         assert_eq!(request.take, range.end - range.start);
         let header = Bytes::copy_from_slice(
             &sealed[request.header.start as usize..request.header.end as usize],
@@ -145,7 +152,15 @@ async fn assert_ranges(key: &ScopeKey, location: &Location, plain: &[u8], sealed
             plain[range.start as usize..range.end as usize]
         );
     }
-    assert!(open_range(key, location, length, 0..plain.len() as u64 + 1).is_err());
+    assert!(matches!(
+        open_range(key, location, length, 0..plain.len() as u64 + 1),
+        Err(StorageError::InvalidRange { .. })
+    ));
+    let start = 2;
+    assert!(matches!(
+        open_range(key, location, length, start..1),
+        Err(StorageError::InvalidRange { .. })
+    ));
     let request = open_range(key, location, length, 0..1).unwrap();
     assert!(
         read_all(request.open(Bytes::new(), chunks(Vec::new(), 1)))
@@ -171,6 +186,7 @@ async fn assert_tampering(key: &ScopeKey, location: &Location, sealed: &[u8]) {
     for bytes in [
         sealed[..sealed.len() - 1].to_vec(),
         sealed[..header].to_vec(),
+        sealed[..header + 3 * frame].to_vec(),
         moved,
         dropped,
         flipped,
@@ -213,4 +229,24 @@ fn assert_checked_locations_and_chains(scopes: &[Scope]) {
     assert!(ScopeChain::new(vec![]).is_err());
     assert!(ScopeChain::new(scopes[1..].to_vec()).is_err());
     assert!(ScopeChain::new(vec![scopes[0], scopes[3]]).is_err());
+    let root = Root::new("lorebay").unwrap();
+    let account = Scope {
+        kind: ScopeKind::Account,
+        id: Uuid::now_v7(),
+    };
+    for kind in [
+        ObjectKind::Exports,
+        ObjectKind::Renditions,
+        ObjectKind::Texts,
+        ObjectKind::Versions,
+    ] {
+        assert!(matches!(
+            Location::new(&root, &account, kind, Uuid::now_v7()),
+            Err(StorageError::InvalidLocation(_))
+        ));
+    }
+    assert!(matches!(
+        Location::new(&root, &scopes[0], ObjectKind::Photos, Uuid::now_v7()),
+        Err(StorageError::InvalidLocation(_))
+    ));
 }

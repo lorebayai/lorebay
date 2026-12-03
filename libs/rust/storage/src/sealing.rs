@@ -7,7 +7,7 @@ use bytes::Bytes;
 use futures_util::{StreamExt, TryStreamExt, stream};
 use zeroize::Zeroizing;
 
-use crate::keys::{KEY_LEN, TAG_LEN, cipher, framed};
+use crate::keys::{KEY_LEN, TAG_LEN, cipher, framed, storage_error};
 use crate::{ByteStream, Location, ScopeKey, StorageError};
 
 pub const FRAME_LEN: usize = 64 * 1024;
@@ -15,9 +15,13 @@ pub const FRAME_LEN: usize = 64 * 1024;
 /// A checked plaintext range and the header and frame reads needed to open it.
 #[derive(Clone, Debug)]
 pub struct SealedRange {
+    /// Read these bytes first for the per-object salt.
     pub header: Range<u64>,
+    /// The half-open sealed byte range containing only the needed frames.
     pub frames: Range<u64>,
+    /// Plaintext bytes to skip at the start of the first opened frame.
     pub skip: u64,
+    /// Plaintext bytes to return after skipping.
     pub take: u64,
     key: ScopeKey,
     location: Location,
@@ -72,16 +76,17 @@ pub fn seal<'a>(key: &ScopeKey, location: &Location, plain: ByteStream<'a>) -> B
 }
 
 /// Refuses missing, trailing, relocated or reordered bytes, including an unauthenticated last frame.
+/// `sealed_len` includes the header and tags; the input must have exactly this length.
 pub fn open<'a>(
     key: &ScopeKey,
     location: &Location,
-    length: u64,
+    sealed_len: u64,
     sealed: ByteStream<'a>,
 ) -> ByteStream<'a> {
     let key = key.clone();
     let location = location.clone();
     stream::once(async move {
-        let layout = Layout::new(length)?;
+        let layout = Layout::new(sealed_len)?;
         let mut reader = Reader::new(sealed);
         let header = reader.exact(HEADER_LEN).await?;
         Ok::<_, StorageError>(OpenState {
@@ -101,15 +106,19 @@ pub fn open<'a>(
 }
 
 /// Returns two sealed reads; only the frames covering the checked plaintext range are decrypted.
+/// `sealed_len` includes the header and tags; invalid plaintext ranges return `InvalidRange`.
 pub fn open_range(
     key: &ScopeKey,
     location: &Location,
-    length: u64,
+    sealed_len: u64,
     plain: Range<u64>,
 ) -> Result<SealedRange, StorageError> {
-    let layout = Layout::new(length)?;
+    let layout = Layout::new(sealed_len)?;
     if plain.start > plain.end || plain.end > layout.plain {
-        return Err(StorageError::Corrupt);
+        return Err(StorageError::InvalidRange {
+            range: plain,
+            plain_len: layout.plain,
+        });
     }
     let first = plain.start / FRAME_LEN as u64;
     let end = if plain.is_empty() {
@@ -120,7 +129,7 @@ pub fn open_range(
     let frame_start = HEADER_LEN as u64 + first * SEALED_FRAME_LEN as u64;
     let frame_end = (HEADER_LEN as u64)
         .saturating_add(end.saturating_mul(SEALED_FRAME_LEN as u64))
-        .min(length);
+        .min(sealed_len);
     Ok(SealedRange {
         header: 0..HEADER_LEN as u64,
         frames: frame_start..frame_end,
@@ -202,17 +211,18 @@ impl<'a> OpenState<'a> {
         };
         let mut bytes = self.reader.exact(len + TAG_LEN).await?;
         let aad = frame_aad(&self.location, self.index, last)?;
-        let plain = self
+        let plain_len = self
             .cipher
             .open_in_place(nonce(self.index), Aad::from(aad), &mut bytes)
-            .map_err(|_| StorageError::Corrupt)?;
+            .map_err(|_| StorageError::Corrupt)?
+            .len();
+        bytes.truncate(plain_len);
         let skip = self.skip as usize;
-        let take = plain
-            .len()
+        let take = plain_len
             .checked_sub(skip)
             .ok_or(StorageError::Corrupt)?
             .min(self.take as usize);
-        let chunk = Bytes::copy_from_slice(&plain[skip..skip + take]);
+        let chunk = Bytes::from(bytes).slice(skip..skip + take);
         self.skip = 0;
         self.take -= take as u64;
         self.index += 1;
@@ -241,8 +251,8 @@ impl<'a> Reader<'a> {
         Ok(true)
     }
 
-    async fn take(&mut self, len: usize) -> Result<Zeroizing<Vec<u8>>, StorageError> {
-        let mut bytes = Zeroizing::new(Vec::with_capacity(len));
+    async fn take(&mut self, len: usize) -> Result<Vec<u8>, StorageError> {
+        let mut bytes = Vec::with_capacity(len + TAG_LEN);
         while bytes.len() < len {
             if !self.has_more().await? {
                 break;
@@ -253,7 +263,7 @@ impl<'a> Reader<'a> {
         Ok(bytes)
     }
 
-    async fn exact(&mut self, len: usize) -> Result<Zeroizing<Vec<u8>>, StorageError> {
+    async fn exact(&mut self, len: usize) -> Result<Vec<u8>, StorageError> {
         let bytes = self.take(len).await?;
         if bytes.len() != len {
             return Err(StorageError::Corrupt);
@@ -270,7 +280,8 @@ impl<'a> SealState<'a> {
         if self.cipher.is_none() {
             let mut header = vec![0; HEADER_LEN];
             header[..MAGIC.len()].copy_from_slice(MAGIC);
-            rand::fill(&mut header[MAGIC.len()..]).map_err(|_| StorageError::Corrupt)?;
+            rand::fill(&mut header[MAGIC.len()..])
+                .map_err(|error| StorageError::Other(error.into()))?;
             self.cipher = Some(object_cipher(&self.key, &self.location, &header)?);
             return Ok(Some((Bytes::from(header), self)));
         }
@@ -280,11 +291,11 @@ impl<'a> SealState<'a> {
         self.cipher
             .as_ref()
             .ok_or(StorageError::Corrupt)?
-            .seal_in_place_append_tag(nonce(self.index), Aad::from(aad), &mut *bytes)
+            .seal_in_place_append_tag(nonce(self.index), Aad::from(aad), &mut bytes)
             .map_err(|_| StorageError::Corrupt)?;
         self.index = self.index.checked_add(1).ok_or(StorageError::Corrupt)?;
         self.done = last;
-        Ok(Some((Bytes::copy_from_slice(&bytes), self)))
+        Ok(Some((Bytes::from(bytes), self)))
     }
 }
 
@@ -298,7 +309,7 @@ fn object_cipher(
     }
     let salt = Salt::new(HKDF_SHA256, &header[MAGIC.len()..]);
     let prk = salt.extract(key.0.expose());
-    let location = framed(location.as_str().as_bytes()).map_err(StorageError::KeyRefused)?;
+    let location = framed(location.as_str().as_bytes()).map_err(storage_error)?;
     let info = [OBJECT_KEY_LABEL, location.as_slice()];
     let mut derived = Zeroizing::new([0; KEY_LEN]);
     prk.expand(&info, &AES_256_GCM)
@@ -309,7 +320,7 @@ fn object_cipher(
 }
 
 fn frame_aad(location: &Location, index: u64, last: bool) -> Result<Vec<u8>, StorageError> {
-    let mut aad = framed(location.as_str().as_bytes()).map_err(StorageError::KeyRefused)?;
+    let mut aad = framed(location.as_str().as_bytes()).map_err(storage_error)?;
     aad.extend_from_slice(&index.to_be_bytes());
     aad.push(u8::from(last));
     Ok(aad)

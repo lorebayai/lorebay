@@ -5,9 +5,9 @@ use std::time::{Duration, SystemTime};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
 use lorebay_types::Clock;
-use tokio::time::{interval, timeout};
+use tokio::time::interval;
 
-use crate::keys::KEY_LEN;
+use crate::keys::{KEY_LEN, key_call, storage_error};
 use crate::{KeyProvider, KeyProviderError, Scope, ScopeKey, StorageError, WrappedKey};
 
 /// Keeps unwrapped roots for five minutes; construction requires a Tokio runtime.
@@ -79,12 +79,21 @@ impl RootCache {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         // An erased scope or a newer wrapped key must not be repopulated by an older flight.
-        if entries.get(scope).is_some_and(|entry| matches!(&entry.state, EntryState::Loading(current) if current.ptr_eq(&loading))) {
+        if is_flight(entries.get(scope), &loading) {
             if let Ok(key) = &result {
-                entries.insert(*scope, Entry { wrapped: wrapped.clone(), state: EntryState::Ready(CachedRoot {
-                    key: key.clone(), expires: self.state.clock.now() + ROOT_LIFETIME,
-                }) });
-            } else { entries.remove(scope); }
+                entries.insert(
+                    *scope,
+                    Entry {
+                        wrapped: wrapped.clone(),
+                        state: EntryState::Ready(CachedRoot {
+                            key: key.clone(),
+                            expires: self.state.clock.now() + ROOT_LIFETIME,
+                        }),
+                    },
+                );
+            } else {
+                entries.remove(scope);
+            }
         }
         result.map_err(storage_error)
     }
@@ -97,9 +106,25 @@ impl RootCache {
             .unwrap_or_else(|error| error.into_inner())
             .remove(scope);
     }
+
+    pub(crate) fn insert(&self, scope: Scope, wrapped: WrappedKey, key: ScopeKey) {
+        self.state
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(
+                scope,
+                Entry {
+                    wrapped,
+                    state: EntryState::Ready(CachedRoot {
+                        key,
+                        expires: self.state.clock.now() + ROOT_LIFETIME,
+                    }),
+                },
+            );
+    }
 }
 
-const CALL_TIMEOUT: Duration = Duration::from_secs(1);
 const ROOT_LIFETIME: Duration = Duration::from_secs(300);
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
 
@@ -147,47 +172,18 @@ async fn unwrap_root(
     wrapped: WrappedKey,
 ) -> Result<ScopeKey, Arc<KeyProviderError>> {
     let context = scope.context();
-    for attempt in 0..2 {
-        let error = match timeout(CALL_TIMEOUT, provider.unwrap(&context, &wrapped)).await {
-            Ok(Ok(key)) if key.expose().len() == KEY_LEN => return Ok(ScopeKey(key)),
-            Ok(Ok(_)) => KeyProviderError::InvalidKey,
-            Ok(Err(error)) => error,
-            Err(error) => KeyProviderError::Unavailable(Box::new(error)),
-        };
-        if attempt == 1
-            || !matches!(
-                error,
-                KeyProviderError::Throttled(_) | KeyProviderError::Unavailable(_)
-            )
-        {
-            return Err(Arc::new(error));
-        }
+    let key = key_call(|| provider.unwrap(&context, &wrapped))
+        .await
+        .map_err(Arc::new)?;
+    if key.expose().len() != KEY_LEN {
+        return Err(Arc::new(KeyProviderError::InvalidKey));
     }
-    Err(Arc::new(KeyProviderError::InvalidKey))
+    Ok(ScopeKey(key))
 }
 
-fn storage_error(error: Arc<KeyProviderError>) -> StorageError {
-    match &*error {
-        KeyProviderError::InvalidKey => StorageError::KeyRefused(KeyProviderError::InvalidKey),
-        KeyProviderError::KeyFile { path, reason } => {
-            StorageError::KeyRefused(KeyProviderError::KeyFile {
-                path: path.clone(),
-                reason: reason.clone(),
-            })
-        }
-        KeyProviderError::Other(_) => {
-            StorageError::KeyRefused(KeyProviderError::Other(Box::new(error)))
-        }
-        KeyProviderError::Throttled(_) => StorageError::KeysUnavailable {
-            retry_after: Duration::from_secs(1),
-            source: Box::new(error),
-        },
-        KeyProviderError::Unavailable(_) => StorageError::KeysUnavailable {
-            retry_after: Duration::from_secs(5),
-            source: Box::new(error),
-        },
-        KeyProviderError::UnknownMaster(id) => {
-            StorageError::KeyRefused(KeyProviderError::UnknownMaster(*id))
-        }
+fn is_flight(entry: Option<&Entry>, loading: &Loading) -> bool {
+    match entry.map(|entry| &entry.state) {
+        Some(EntryState::Loading(current)) => current.ptr_eq(loading),
+        _ => false,
     }
 }

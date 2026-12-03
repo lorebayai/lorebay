@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use lorebay_types::Clock;
-use sea_orm::prelude::DateTimeUtc;
+use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{ExprTrait, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
@@ -13,7 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::scope_keys::{self, Column, Entity};
-use crate::keys::{KEY_LEN, framed, random_key, unwrap_bytes, wrap_bytes};
+use crate::keys::{KEY_LEN, framed, key_call, random_key, storage_error, unwrap_bytes, wrap_bytes};
 use crate::{KeyMaterial, KeyProvider, RootCache, StorageError, WrappedKey};
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -57,6 +57,7 @@ pub struct Scope {
     pub id: Uuid,
 }
 
+/// Persistent scope keys with a root-cache sweep; construction requires a Tokio runtime.
 #[derive(Clone)]
 pub struct ScopeKeys {
     database: DatabaseConnection,
@@ -66,18 +67,26 @@ pub struct ScopeKeys {
 }
 
 impl Location {
+    /// Accounts own photos; tenants own exports, renditions, texts and versions.
     pub fn new(
         root: &Root,
         owner: &Scope,
         kind: ObjectKind,
         object_id: Uuid,
     ) -> Result<Self, StorageError> {
-        let owners = match owner.kind {
-            ScopeKind::Tenant => "tenants",
-            ScopeKind::Account => "accounts",
+        let owners = match (owner.kind, kind) {
+            (
+                ScopeKind::Tenant,
+                ObjectKind::Exports
+                | ObjectKind::Renditions
+                | ObjectKind::Texts
+                | ObjectKind::Versions,
+            ) => "tenants",
+            (ScopeKind::Account, ObjectKind::Photos) => "accounts",
             _ => {
                 return Err(StorageError::InvalidLocation(
-                    "owner must be a tenant or account".to_owned(),
+                    "accounts own photos; tenants own exports, renditions, texts and versions"
+                        .to_owned(),
                 ));
             }
         };
@@ -120,7 +129,7 @@ impl Scope {
     }
 
     fn aad(&self) -> Result<Vec<u8>, StorageError> {
-        let mut aad = framed(self.kind.as_str().as_bytes()).map_err(StorageError::KeyRefused)?;
+        let mut aad = framed(self.kind.as_str().as_bytes()).map_err(storage_error)?;
         aad.extend_from_slice(self.id.as_bytes());
         Ok(aad)
     }
@@ -157,6 +166,7 @@ impl ScopeKey {
 }
 
 impl ScopeKeys {
+    /// Starts the root-cache sweep on the current Tokio runtime.
     pub fn new(
         database: DatabaseConnection,
         provider: Arc<dyn KeyProvider>,
@@ -171,7 +181,9 @@ impl ScopeKeys {
     }
 
     /// Creates missing keys in short transactions, refusing any erased key in the chain.
+    /// A disagreement with stored parents returns `InvalidScope` before any row is created.
     pub async fn for_write(&self, chain: &ScopeChain) -> Result<ScopeKey, StorageError> {
+        self.checked_rows(chain).await?;
         let mut parent = None;
         // Each key depends on the preceding key and commits under its parent's shared row lock.
         for (index, scope) in chain.0.iter().enumerate() {
@@ -183,6 +195,23 @@ impl ScopeKeys {
 
     /// Reads the entire chain in a fresh pool statement, independent of caller snapshots.
     pub async fn for_read(&self, chain: &ScopeChain) -> Result<ScopeKey, StorageError> {
+        let rows = self.checked_rows(chain).await?;
+        let mut parent = None;
+        for scope in &chain.0 {
+            let row = rows
+                .get(&(scope.kind.as_str().to_owned(), scope.id))
+                .ok_or_else(|| {
+                    if scope.kind.is_root() {
+                        self.cache.evict(scope);
+                    }
+                    StorageError::ScopeErased(*scope)
+                })?;
+            parent = Some(self.open_row(*scope, row, parent.as_ref()).await?);
+        }
+        parent.ok_or(StorageError::Corrupt)
+    }
+
+    async fn checked_rows(&self, chain: &ScopeChain) -> Result<KeyRows, StorageError> {
         let condition = chain.0.iter().fold(Condition::any(), |condition, scope| {
             condition.add(
                 Column::ScopeKind
@@ -190,7 +219,7 @@ impl ScopeKeys {
                     .and(Column::ScopeId.eq(scope.id)),
             )
         });
-        let rows: HashMap<_, _> = Entity::find()
+        let rows: KeyRows = Entity::find()
             .filter(condition)
             .all(&self.database)
             .await
@@ -198,20 +227,19 @@ impl ScopeKeys {
             .into_iter()
             .map(|row| ((row.scope_kind.clone(), row.scope_id), row))
             .collect();
-        let mut parent = None;
         for (index, scope) in chain.0.iter().enumerate() {
-            let row = rows.get(&(scope.kind.as_str().to_owned(), scope.id));
-            if row.is_none_or(|row| row.wrapped_key.is_none()) {
+            let Some(row) = rows.get(&(scope.kind.as_str().to_owned(), scope.id)) else {
+                continue;
+            };
+            if row.wrapped_key.is_none() {
                 if scope.kind.is_root() {
                     self.cache.evict(scope);
                 }
                 return Err(StorageError::ScopeErased(*scope));
             }
-            let row = row.ok_or(StorageError::ScopeErased(*scope))?;
             validate_parent(row, index.checked_sub(1).map(|previous| &chain.0[previous]))?;
-            parent = Some(self.open_row(*scope, row, parent.as_ref()).await?);
         }
-        parent.ok_or(StorageError::Corrupt)
+        Ok(rows)
     }
 
     async fn open_row(
@@ -255,30 +283,52 @@ impl ScopeKeys {
             return Ok(row);
         }
         // Providers may block; prepare the candidate before taking any database lock.
-        let (bytes, master) = if let Some(parent) = parent {
-            (
-                wrap_bytes(
-                    &parent.0,
-                    &random_key().map_err(StorageError::KeyRefused)?,
-                    &scope.aad()?,
-                )
-                .map_err(StorageError::KeyRefused)?,
+        if let Some(parent) = parent {
+            let bytes = wrap_bytes(
+                &parent.0,
+                &random_key().map_err(storage_error)?,
+                &scope.aad()?,
+            )
+            .map_err(storage_error)?;
+            let model = new_row(
+                chain,
+                index,
+                bytes,
                 None,
-            )
+                DateTimeUtc::from(self.clock.now()).into(),
+            );
+            self.insert_row(scope, parent_scope, model).await
         } else {
-            let generated = self
-                .provider
-                .generate(&scope.context())
-                .await
-                .map_err(StorageError::KeyRefused)?;
-            ScopeKey::from_material(generated.key)?;
-            (
-                generated.wrapped.bytes,
-                Some(generated.wrapped.master_key_id),
-            )
-        };
-        let model = new_row(chain, index, bytes, master, self.clock.now().into());
-        self.insert_row(scope, parent_scope, model).await
+            self.create_root(chain, index).await
+        }
+    }
+
+    async fn create_root(
+        &self,
+        chain: &ScopeChain,
+        index: usize,
+    ) -> Result<scope_keys::Model, StorageError> {
+        let scope = chain.0[index];
+        let context = scope.context();
+        let generated = key_call(|| self.provider.generate(&context))
+            .await
+            .map_err(storage_error)?;
+        let key = ScopeKey::from_material(generated.key)?;
+        let wrapped = generated.wrapped;
+        let model = new_row(
+            chain,
+            index,
+            wrapped.bytes.clone(),
+            Some(wrapped.master_key_id),
+            DateTimeUtc::from(self.clock.now()).into(),
+        );
+        let row = self.insert_row(scope, None, model).await?;
+        if row.wrapped_key.as_ref() == Some(&wrapped.bytes)
+            && row.master_key_id == Some(wrapped.master_key_id)
+        {
+            self.cache.insert(scope, wrapped, key);
+        }
+        Ok(row)
     }
 
     async fn insert_row(
@@ -331,6 +381,8 @@ impl ScopeKeys {
         Ok(row)
     }
 }
+
+type KeyRows = HashMap<(String, Uuid), scope_keys::Model>;
 
 impl ObjectKind {
     fn as_str(self) -> &'static str {
@@ -389,7 +441,9 @@ fn validate_parent(row: &scope_keys::Model, parent: Option<&Scope>) -> Result<()
     if row.parent_kind.as_deref() != parent.map(|scope| scope.kind.as_str())
         || row.parent_id != parent.map(|scope| scope.id)
     {
-        return Err(StorageError::Corrupt);
+        return Err(StorageError::InvalidScope(
+            "the chain disagrees with a stored parent".to_owned(),
+        ));
     }
     Ok(())
 }
@@ -399,7 +453,7 @@ fn new_row(
     index: usize,
     bytes: Vec<u8>,
     master: Option<Uuid>,
-    now: DateTimeUtc,
+    now: DateTimeWithTimeZone,
 ) -> scope_keys::ActiveModel {
     let scope = chain.0[index];
     let parent = index.checked_sub(1).map(|previous| chain.0[previous]);

@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use bytes::Bytes;
 use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
-use lorebay_database::migrate_database;
+use lorebay_database::{migrate_database, open_database};
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Part, S3BlobStore, S3Config,
     StorageError, Upload,
@@ -138,18 +138,13 @@ impl KeyDatabase {
         } else {
             None
         };
-        let url = postgres
-            .as_ref()
-            .map(PostgresDatabase::url)
-            .unwrap_or_else(|| {
-                format!(
-                    "sqlite://{}?mode=rwc",
-                    directory.path().join("scope.sqlite3").display()
-                )
-            });
-        let mut options = ConnectOptions::new(url);
-        options.sqlx_logging(false).max_connections(5);
-        let database = Database::connect(options).await.unwrap();
+        let database = if let Some(postgres) = &postgres {
+            let mut options = ConnectOptions::new(postgres.url());
+            options.sqlx_logging(false).max_connections(5);
+            Database::connect(options).await.unwrap()
+        } else {
+            open_database(None, directory.path()).await.unwrap()
+        };
         migrate_database(&database, async |transaction| {
             let manager = SchemaManager::new(transaction);
             for migration in migrations() {

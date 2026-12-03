@@ -1,15 +1,19 @@
 use std::fmt::{self, Debug, Formatter};
+use std::future::Future;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
+use anyhow::Error as AnyhowError;
 use aws_lc_rs::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use aws_lc_rs::rand;
 use futures_util::future::BoxFuture;
+use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use crate::{BoxError, Config};
+use crate::{BoxError, Config, StorageError};
 
 pub use cache::*;
 pub use local_file::*;
@@ -123,6 +127,43 @@ pub(crate) const KEY_LEN: usize = 32;
 pub(crate) const NONCE_LEN: usize = 12;
 pub(crate) const TAG_LEN: usize = 16;
 
+pub(crate) async fn key_call<T, F: Future<Output = Result<T, KeyProviderError>>>(
+    mut call: impl FnMut() -> F,
+) -> Result<T, KeyProviderError> {
+    let result = key_attempt(call()).await;
+    if matches!(
+        result,
+        Err(KeyProviderError::Throttled(_) | KeyProviderError::Unavailable(_))
+    ) {
+        key_attempt(call()).await
+    } else {
+        result
+    }
+}
+
+pub(crate) fn storage_error(error: impl Into<Arc<KeyProviderError>>) -> StorageError {
+    let error = error.into();
+    match &*error {
+        KeyProviderError::InvalidKey => StorageError::KeyRefused(KeyProviderError::InvalidKey),
+        KeyProviderError::KeyFile { path, reason } => StorageError::KeyFile {
+            path: path.clone(),
+            reason: reason.clone(),
+        },
+        KeyProviderError::Other(_) => StorageError::Other(AnyhowError::new(error)),
+        KeyProviderError::Throttled(_) => StorageError::KeysUnavailable {
+            retry_after: Duration::from_secs(1),
+            source: Box::new(error),
+        },
+        KeyProviderError::Unavailable(_) => StorageError::KeysUnavailable {
+            retry_after: Duration::from_secs(5),
+            source: Box::new(error),
+        },
+        KeyProviderError::UnknownMaster(id) => {
+            StorageError::KeyRefused(KeyProviderError::UnknownMaster(*id))
+        }
+    }
+}
+
 pub(crate) fn random_key() -> Result<KeyMaterial, KeyProviderError> {
     let mut bytes = Zeroizing::new(vec![0; KEY_LEN]);
     rand::fill(&mut bytes).map_err(|error| KeyProviderError::Other(Box::new(error)))?;
@@ -130,7 +171,8 @@ pub(crate) fn random_key() -> Result<KeyMaterial, KeyProviderError> {
 }
 
 pub(crate) fn framed(value: &[u8]) -> Result<Vec<u8>, KeyProviderError> {
-    let len = u32::try_from(value.len()).map_err(|_| KeyProviderError::InvalidKey)?;
+    let len =
+        u32::try_from(value.len()).map_err(|error| KeyProviderError::Other(Box::new(error)))?;
     let mut bytes = len.to_be_bytes().to_vec();
     bytes.extend_from_slice(value);
     Ok(bytes)
@@ -180,4 +222,14 @@ pub(crate) fn unwrap_bytes(
         .len();
     bytes.truncate(len);
     Ok(KeyMaterial(bytes))
+}
+
+const CALL_TIMEOUT: Duration = Duration::from_secs(1);
+
+async fn key_attempt<T>(
+    future: impl Future<Output = Result<T, KeyProviderError>>,
+) -> Result<T, KeyProviderError> {
+    timeout(CALL_TIMEOUT, future)
+        .await
+        .map_err(|error| KeyProviderError::Unavailable(Box::new(error)))?
 }

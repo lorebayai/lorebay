@@ -54,7 +54,7 @@ fn scope_keys_table() -> TableCreateStatement {
         .col(ColumnDef::new(ScopeKeys::ParentId).uuid())
         .col(ColumnDef::new(ScopeKeys::TenantId).uuid())
         .col(ColumnDef::new(ScopeKeys::SpaceId).uuid())
-        .col(ColumnDef::new(ScopeKeys::WrappedKey).binary())
+        .col(ColumnDef::new(ScopeKeys::WrappedKey).blob())
         .col(ColumnDef::new(ScopeKeys::MasterKeyId).uuid())
         .col(
             ColumnDef::new(ScopeKeys::CreatedAt)

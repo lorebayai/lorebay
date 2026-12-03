@@ -1,6 +1,7 @@
 use std::fs::{self, Permissions};
 use std::io;
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -9,8 +10,8 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all, pending};
 use lorebay_storage::{
     Config, GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
-    LocalKeyFile, RootCache, Scope, ScopeKeys, StorageError, TOKEN_SIGNING_CONTEXT, WrappedKey,
-    default_key_provider,
+    LocalKeyFile, Location, RootCache, Scope, ScopeKey, ScopeKeys, StorageError,
+    TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, open, seal,
 };
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -19,7 +20,7 @@ use tempfile::tempdir;
 use tokio::time::sleep;
 use uuid::Uuid;
 
-use super::helpers::{KeyDatabase, TestClock, chain, version_scopes};
+use super::helpers::{KeyDatabase, TestClock, chain, chunks, read_all, version_scopes};
 
 #[tokio::test]
 async fn key_wrapped_before_rotation_still_unwraps() {
@@ -142,9 +143,12 @@ async fn concurrent_misses_on_a_root_share_one_unwrap() {
     let scopes = version_scopes();
     let seed = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock.clone());
     let scope_chain = chain(&scopes);
-    for result in join_all((0..8).map(|_| seed.for_write(&scope_chain))).await {
-        result.unwrap();
-    }
+    let created: Vec<_> = join_all((0..8).map(|_| seed.for_write(&scope_chain)))
+        .await
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_same_keys(&created).await;
     let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
     let keys = ScopeKeys::new(fixture.database.clone(), provider.clone(), clock);
     for result in join_all((0..32).map(|_| keys.for_read(&scope_chain))).await {
@@ -155,8 +159,11 @@ async fn concurrent_misses_on_a_root_share_one_unwrap() {
     changed_parent[1].id = Uuid::now_v7();
     assert!(matches!(
         keys.for_write(&chain(&changed_parent)).await,
-        Err(StorageError::Corrupt)
+        Err(StorageError::InvalidScope(_))
     ));
+    assert!(
+        matches!(keys.for_read(&chain(&changed_parent[..2])).await, Err(StorageError::ScopeErased(scope)) if scope == changed_parent[1])
+    );
     fixture.close().await;
 }
 
@@ -209,13 +216,62 @@ async fn failing_unwrap_answers_keys_unavailable() {
         }
         assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     }
-    let provider = Arc::new(CountingProvider::new(local, Failure::Invalid));
-    let cache = RootCache::new(provider.clone(), Arc::new(TestClock::new()));
-    assert!(matches!(
-        cache.open(&root, &generated.wrapped).await,
-        Err(StorageError::KeyRefused(KeyProviderError::InvalidKey))
-    ));
-    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    for failure in [
+        Failure::Invalid,
+        Failure::KeyFile,
+        Failure::Other,
+        Failure::UnknownMaster,
+    ] {
+        let provider = Arc::new(CountingProvider::new(local.clone(), failure));
+        let cache = RootCache::new(provider.clone(), Arc::new(TestClock::new()));
+        assert_failure(
+            cache.open(&root, &generated.wrapped).await.unwrap_err(),
+            failure,
+        );
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[tokio::test]
+async fn generate_answers_typed_errors_without_publishing_a_key() {
+    let fixture = KeyDatabase::new().await;
+    for failure in [
+        Failure::Invalid,
+        Failure::KeyFile,
+        Failure::Other,
+        Failure::Stalled,
+        Failure::Throttled,
+        Failure::Unavailable,
+        Failure::UnknownMaster,
+    ] {
+        let provider = Arc::new(CountingProvider {
+            generate_failure: failure,
+            ..CountingProvider::new(fixture.provider(), Failure::None)
+        });
+        let keys = ScopeKeys::new(
+            fixture.database.clone(),
+            provider.clone(),
+            Arc::new(TestClock::new()),
+        );
+        let root = version_scopes()[0];
+        let scope_chain = chain(&[root]);
+        assert_failure(keys.for_write(&scope_chain).await.unwrap_err(), failure);
+        let attempts = if matches!(
+            failure,
+            Failure::Stalled | Failure::Throttled | Failure::Unavailable
+        ) {
+            2
+        } else {
+            1
+        };
+        assert_eq!(provider.generates.load(Ordering::SeqCst), attempts);
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+        assert!(
+            matches!(keys.for_read(&scope_chain).await, Err(StorageError::ScopeErased(scope)) if scope == root)
+        );
+    }
+    assert_generated_root_needs_no_unwrap(&fixture).await;
+    fixture.close().await;
 }
 
 #[tokio::test]
@@ -244,16 +300,21 @@ async fn key_is_not_made_under_an_erased_scope() {
 #[derive(Clone, Copy)]
 enum Failure {
     Invalid,
+    KeyFile,
     None,
+    Other,
     Stalled,
     Throttled,
     Unavailable,
+    UnknownMaster,
 }
 
 struct CountingProvider {
     local: Arc<LocalKeyFile>,
     calls: AtomicUsize,
     failure: Failure,
+    generates: AtomicUsize,
+    generate_failure: Failure,
 }
 
 impl CountingProvider {
@@ -262,6 +323,8 @@ impl CountingProvider {
             local,
             calls: AtomicUsize::new(0),
             failure,
+            generates: AtomicUsize::new(0),
+            generate_failure: Failure::None,
         }
     }
 }
@@ -275,7 +338,12 @@ impl KeyProvider for CountingProvider {
         &'a self,
         context: &'a str,
     ) -> BoxFuture<'a, Result<GeneratedKey, KeyProviderError>> {
-        self.local.generate(context)
+        async move {
+            self.generates.fetch_add(1, Ordering::SeqCst);
+            simulate_failure(self.generate_failure).await?;
+            self.local.generate(context).await
+        }
+        .boxed()
     }
 
     fn unwrap<'a>(
@@ -285,21 +353,8 @@ impl KeyProvider for CountingProvider {
     ) -> BoxFuture<'a, Result<KeyMaterial, KeyProviderError>> {
         async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            sleep(Duration::from_millis(10)).await;
-            match self.failure {
-                Failure::Invalid => Err(KeyProviderError::InvalidKey),
-                Failure::None => {
-                    sleep(Duration::from_millis(10)).await;
-                    self.local.unwrap(context, wrapped).await
-                }
-                Failure::Stalled => pending().await,
-                Failure::Throttled => Err(KeyProviderError::Throttled(Box::new(io::Error::other(
-                    "throttled",
-                )))),
-                Failure::Unavailable => Err(KeyProviderError::Unavailable(Box::new(
-                    io::Error::other("unavailable"),
-                ))),
-            }
+            simulate_failure(self.failure).await?;
+            self.local.unwrap(context, wrapped).await
         }
         .boxed()
     }
@@ -311,6 +366,94 @@ impl KeyProvider for CountingProvider {
     ) -> BoxFuture<'a, Result<WrappedKey, KeyProviderError>> {
         self.local.wrap(context, key)
     }
+}
+
+async fn simulate_failure(failure: Failure) -> Result<(), KeyProviderError> {
+    sleep(Duration::from_millis(10)).await;
+    match failure {
+        Failure::Invalid => Err(KeyProviderError::InvalidKey),
+        Failure::KeyFile => Err(KeyProviderError::KeyFile {
+            path: "provider-keys".into(),
+            reason: "invalid key file mode".to_owned(),
+        }),
+        Failure::None => Ok(()),
+        Failure::Other => Err(KeyProviderError::Other(Box::new(io::Error::other(
+            "provider failure",
+        )))),
+        Failure::Stalled => pending().await,
+        Failure::Throttled => Err(KeyProviderError::Throttled(Box::new(io::Error::other(
+            "throttled",
+        )))),
+        Failure::Unavailable => Err(KeyProviderError::Unavailable(Box::new(io::Error::other(
+            "unavailable",
+        )))),
+        Failure::UnknownMaster => Err(KeyProviderError::UnknownMaster(Uuid::nil())),
+    }
+}
+
+fn assert_failure(error: StorageError, failure: Failure) {
+    let valid = match failure {
+        Failure::Invalid => matches!(
+            &error,
+            StorageError::KeyRefused(KeyProviderError::InvalidKey)
+        ),
+        Failure::KeyFile => {
+            matches!(&error, StorageError::KeyFile { path, .. } if path == Path::new("provider-keys"))
+        }
+        Failure::None => false,
+        Failure::Other => {
+            matches!(&error, StorageError::Other(source) if source.to_string() == "provider failure")
+        }
+        Failure::Stalled | Failure::Unavailable => {
+            matches!(&error, StorageError::KeysUnavailable { retry_after, .. } if *retry_after == Duration::from_secs(5))
+        }
+        Failure::Throttled => {
+            matches!(&error, StorageError::KeysUnavailable { retry_after, .. } if *retry_after == Duration::from_secs(1))
+        }
+        Failure::UnknownMaster => {
+            matches!(&error, StorageError::KeyRefused(KeyProviderError::UnknownMaster(id)) if id.is_nil())
+        }
+    };
+    assert!(valid, "unexpected provider failure: {error:?}");
+}
+
+async fn assert_same_keys(keys: &[ScopeKey]) {
+    let location = Location::ext("ext/concurrent-key").unwrap();
+    let plain = b"one persisted winner".to_vec();
+    let sealed = read_all(seal(&keys[0], &location, chunks(plain.clone(), 3)))
+        .await
+        .unwrap();
+    for key in keys {
+        assert_eq!(
+            read_all(open(
+                key,
+                &location,
+                sealed.len() as u64,
+                chunks(sealed.clone(), 7)
+            ))
+            .await
+            .unwrap(),
+            plain
+        );
+    }
+}
+
+async fn assert_generated_root_needs_no_unwrap(fixture: &KeyDatabase) {
+    let provider = Arc::new(CountingProvider::new(
+        fixture.provider(),
+        Failure::Unavailable,
+    ));
+    let keys = ScopeKeys::new(
+        fixture.database.clone(),
+        provider.clone(),
+        Arc::new(TestClock::new()),
+    );
+    let scope_chain = chain(&version_scopes());
+    let generated = keys.for_write(&scope_chain).await.unwrap();
+    let read = keys.for_read(&scope_chain).await.unwrap();
+    assert_same_keys(&[generated, read]).await;
+    assert_eq!(provider.generates.load(Ordering::SeqCst), 1);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
 
 async fn erase_key(fixture: &KeyDatabase, scope: Scope, kind: &str) {

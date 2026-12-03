@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -17,6 +18,8 @@ pub enum StorageError {
     Corrupt,
     #[error("invalid storage location: {0}")]
     InvalidLocation(String),
+    #[error("invalid plaintext byte range {range:?} for {plain_len} bytes")]
+    InvalidRange { range: Range<u64>, plain_len: u64 },
     #[error("invalid scope chain: {0}")]
     InvalidScope(String),
     #[error("key file {}: {reason}", path.display())]
