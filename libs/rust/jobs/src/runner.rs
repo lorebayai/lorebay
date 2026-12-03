@@ -72,9 +72,8 @@ impl JobRunner {
             None
         } else {
             register_leases(&settings.database, &leased).await?;
-            let mut supervisor = Supervisor::new(&settings, stop.clone(), leased);
-            supervisor.round().await;
-            Some(tokio::spawn(supervisor.run()))
+            let supervisor = Supervisor::new(&settings, stop.clone(), leased);
+            Some(supervisor.start().await)
         };
         let claims = claims
             .into_iter()

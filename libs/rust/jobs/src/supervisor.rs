@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::future::ready;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
 use lorebay_database::Database;
-use tokio::task::{Id, JoinError, JoinSet};
+use tokio::task::{Id, JoinError, JoinHandle, JoinSet};
 use tokio::time::error::Elapsed;
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval_at, timeout};
 use tokio_util::sync::CancellationToken;
@@ -20,6 +21,7 @@ pub(crate) struct Supervisor {
     jobs: BTreeMap<LeaseKey, LeasedJob>,
     running: JoinSet<RunOutcome>,
     session: Option<Box<dyn LeaseSession>>,
+    releases: VecDeque<(LeaseKey, Option<Duration>)>,
     runs: HashMap<Id, RunningLease>,
 }
 
@@ -39,12 +41,20 @@ impl Supervisor {
                 .collect(),
             running: JoinSet::new(),
             session: None,
+            releases: VecDeque::new(),
             runs: HashMap::new(),
         }
     }
 
-    pub(crate) async fn round(&mut self) {
-        if self.session.is_none() && !self.open().await {
+    pub(crate) async fn start(mut self) -> JoinHandle<()> {
+        let mut rounds = interval_at(Instant::now() + ROUND_INTERVAL, ROUND_INTERVAL);
+        rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        self.round().await;
+        tokio::spawn(self.run(rounds))
+    }
+
+    async fn round(&mut self) {
+        if self.session.is_none() && (!self.open().await || self.stop.is_cancelled()) {
             return;
         }
         let Some(session) = self.session.as_mut() else {
@@ -67,18 +77,37 @@ impl Supervisor {
         }
     }
 
-    pub(crate) async fn run(mut self) {
-        let mut rounds = interval_at(Instant::now() + ROUND_INTERVAL, ROUND_INTERVAL);
-        rounds.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    async fn run(mut self, mut rounds: Interval) {
+        let mut last_call_was_round = true;
         loop {
+            while let Some(ended) = self.running.try_join_next_with_id() {
+                self.queue_release(ended);
+            }
+            let draining = self.stop.is_cancelled();
+            let pending = !self.releases.is_empty();
+            if draining && self.running.is_empty() && !pending {
+                break;
+            }
             tokio::select! {
                 biased;
-                () = self.stop.cancelled() => break,
-                Some(ended) = self.running.join_next_with_id() => self.end_job(ended).await,
-                _ = rounds.tick() => self.round().await,
+                () = self.stop.cancelled(), if !draining => {}
+                Some(ended) = self.running.join_next_with_id() => self.queue_release(ended),
+                // A slow call can leave a release and a round due together. Give both a turn.
+                _ = rounds.tick(), if !last_call_was_round || !pending => {
+                    if draining {
+                        self.heartbeat().await;
+                    } else {
+                        self.round().await;
+                    }
+                    last_call_was_round = true;
+                }
+                () = ready(()), if pending => {
+                    self.free_next().await;
+                    last_call_was_round = false;
+                }
             }
         }
-        self.drain(rounds).await;
+        self.close().await;
     }
 
     async fn open(&mut self) -> bool {
@@ -129,7 +158,7 @@ impl Supervisor {
         self.runs.insert(task.id(), RunningLease { key, started });
     }
 
-    async fn end_job(&mut self, ended: Result<(Id, RunOutcome), JoinError>) {
+    fn queue_release(&mut self, ended: Result<(Id, RunOutcome), JoinError>) {
         let id = match &ended {
             Ok((id, _)) => *id,
             Err(error) => error.id(),
@@ -140,7 +169,6 @@ impl Supervisor {
         let Some(leased) = self.jobs.get_mut(&key) else {
             return;
         };
-        leased.held = false;
         let delay = match ended {
             Ok((_, RunOutcome::Stalled)) => {
                 leased.backoff.reset_after(started.elapsed());
@@ -154,16 +182,28 @@ impl Supervisor {
             }
             _ => None,
         };
+        self.releases.push_back((key, delay));
+    }
+
+    async fn free_next(&mut self) {
+        let Some((key, delay)) = self.releases.pop_front() else {
+            return;
+        };
         if let Some(session) = self.session.as_mut() {
             let result = timeout(CALL_TIMEOUT, session.free(key)).await;
             if self.finish_call(result).await == Some(false) {
                 warn!(key = key.get(), "job lease was no longer held");
             }
         }
-        if let Some(delay) = delay
-            && let Some(leased) = self.jobs.get_mut(&key)
-        {
-            leased.ready_at = Instant::now() + delay;
+        self.finish_release(key, delay);
+    }
+
+    fn finish_release(&mut self, key: LeaseKey, delay: Option<Duration>) {
+        if let Some(leased) = self.jobs.get_mut(&key) {
+            leased.held = false;
+            if let Some(delay) = delay {
+                leased.ready_at = Instant::now() + delay;
+            }
         }
     }
 
@@ -171,22 +211,15 @@ impl Supervisor {
         self.running.shutdown().await;
         self.session = None;
         self.runs.clear();
+        while let Some((key, delay)) = self.releases.pop_front() {
+            self.finish_release(key, delay);
+        }
         for job in self.jobs.values_mut() {
             job.held = false;
         }
     }
 
-    async fn drain(mut self, mut rounds: Interval) {
-        while !self.running.is_empty() {
-            tokio::select! {
-                biased;
-                Some(ended) = self.running.join_next_with_id() => self.end_job(ended).await,
-                _ = rounds.tick() => {
-                    self.heartbeat().await;
-                }
-            }
-        }
-
+    async fn close(mut self) {
         let Some(session) = self.session.take() else {
             return;
         };

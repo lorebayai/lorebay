@@ -303,6 +303,11 @@ async fn prepare_claim<'a>(
         Backend::Postgres => vec![column(&table, "tableoid"), column(&table, "ctid")],
         Backend::Sqlite => sqlite_identity(transaction, &table, &claim).await?,
     };
+    if child.is_none() {
+        for link in rule.children {
+            claim.and_where(no_remaining_children(transaction, backend, rule, link).await?);
+        }
+    }
     claim.exprs(identity.iter().cloned()).limit(RETENTION_BATCH);
     if backend == Backend::Postgres {
         claim.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
@@ -313,6 +318,30 @@ async fn prepare_claim<'a>(
         handle: row_handle(identity),
         on_timeout,
     })
+}
+
+async fn no_remaining_children(
+    transaction: &DatabaseTransaction,
+    backend: Backend,
+    rule: &RetentionRule,
+    child: &RetentionChild,
+) -> Result<Expr, DbErr> {
+    let parent = Alias::new(rule.table);
+    let source = Alias::new(if rule.table.eq_ignore_ascii_case("retention_child") {
+        "retention_child_source"
+    } else {
+        "retention_child"
+    });
+    let mut foreign_key = column(&source, child.foreign_key);
+    if backend == Backend::Sqlite && !sqlite_matching_affinity(transaction, rule, child).await? {
+        foreign_key = Func::coalesce([foreign_key.clone(), foreign_key]).into();
+    }
+    let references = Query::select()
+        .expr(Expr::val(1))
+        .from_as(Alias::new(child.table), source)
+        .and_where(column(&parent, child.parent_key).eq(foreign_key))
+        .take();
+    Ok(Expr::not_exists(references))
 }
 
 fn row_handle(identity: Vec<Expr>) -> Expr {

@@ -10,15 +10,15 @@ use lorebay_jobs::{
 };
 use sea_orm::sea_query::{
     Alias, Asterisk, CommonTableExpression, Expr, ExprTrait, ForeignKey, ForeignKeyAction, Func,
-    Index, Query, Table, UnionType, WithClause,
+    Index, LockType, Query, Table, UnionType, WithClause,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
 use sea_orm_migration::SchemaManager;
 use sea_orm_migration::schema::{integer, text, timestamp_with_time_zone};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::{sleep, timeout};
 
-use crate::helpers::{backend, test_database};
+use crate::helpers::{TestDatabase, backend, test_database};
 
 const PARENT: &str = "retention_target";
 const CHILD: &str = "retention_child";
@@ -36,6 +36,72 @@ const TWO_CHILDREN: &[RetentionChild] = &[
         parent_key: "id",
     },
 ];
+
+#[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no SQLite trigger builder"
+)]
+async fn retention_keeps_parent_until_declared_child_can_be_deleted() -> Result<()> {
+    let fixture = test_database().await?;
+    let admin = &fixture.admin;
+    let reader = fixture.database.connection();
+    create_logical_link(admin).await?;
+    let expired = Utc::now() - TimeDelta::days(2);
+    insert_parent(admin, "protected", expired).await?;
+    insert_parent(admin, "unrelated", expired).await?;
+    insert_child(admin, CHILD, 1, "protected").await?;
+    let lock = match backend() {
+        Backend::Postgres => {
+            let tx = admin.begin().await?;
+            let lock_child = Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new(CHILD))
+                .lock(LockType::Update)
+                .take();
+            tx.query_one(&lock_child)
+                .await?
+                .context("the declared child exists")?;
+            Some(tx)
+        }
+        Backend::Sqlite => {
+            admin
+                .execute_raw(Statement::from_string(
+                    DbBackend::Sqlite,
+                    "CREATE TRIGGER keep_child BEFORE DELETE ON retention_child
+                 BEGIN SELECT RAISE(IGNORE); END",
+                ))
+                .await?;
+            None
+        }
+    };
+    sweep_until_parent_removed(&fixture, "unrelated").await?;
+    assert!(
+        has_row(reader, PARENT, Expr::val("protected")).await?,
+        "the retained parent identifies its remaining child in the next sweep"
+    );
+    assert!(
+        has_row(reader, CHILD, Expr::val(1)).await?,
+        "the protected child still exists"
+    );
+    if let Some(lock) = lock {
+        lock.rollback().await?;
+    } else {
+        admin
+            .execute_raw(Statement::from_string(
+                DbBackend::Sqlite,
+                "DROP TRIGGER keep_child",
+            ))
+            .await?;
+    }
+
+    sweep_until_parent_removed(&fixture, "protected").await?;
+    assert!(
+        !has_row(reader, CHILD, Expr::val(1)).await?,
+        "the next sweep removes the released child"
+    );
+    Ok(())
+}
 
 #[tokio::test]
 async fn retention_keeps_children_when_parent_has_no_identifiable_rows() -> Result<()> {
@@ -326,6 +392,24 @@ async fn seed_dense_foreign_keys(
         insert.select_from(rows)?.with_cte(row_numbers(count));
         admin.execute(&insert).await?;
     }
+    Ok(())
+}
+
+async fn sweep_until_parent_removed(fixture: &TestDatabase, id: &str) -> Result<()> {
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        jobs(vec![rule(CHILDREN)]),
+    )
+    .await?;
+    let removed = timeout(Duration::from_secs(8), async {
+        while has_row(fixture.database.connection(), PARENT, Expr::val(id)).await? {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), DbErr>(())
+    })
+    .await;
+    runner.stop().await;
+    removed??;
     Ok(())
 }
 

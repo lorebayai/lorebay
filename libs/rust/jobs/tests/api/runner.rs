@@ -82,16 +82,13 @@ async fn runner_batches_every_missing_lease_and_checks_an_empty_round() -> Resul
     );
     let jobs: Vec<_> = keys
         .iter()
-        .map(|&key| {
-            Arc::new(CountingJob::new(
-                format!("job-{}", key.get()),
-                RunMode::Leased(key),
-            ))
-        })
+        .map(|&key| CountingJob::new(key.get().to_string(), RunMode::Leased(key)))
+        .map(Arc::new)
         .collect();
     let (runner, mut observed) = start_observed_runner(&database, leases, &jobs).await?;
+    let (startup, first) = next_call(&mut observed).await?;
     assert_eq!(
-        next_call(&mut observed).await?,
+        first,
         SessionCall::Take(keys.clone()),
         "startup tries every key in one session call"
     );
@@ -105,8 +102,13 @@ async fn runner_batches_every_missing_lease_and_checks_an_empty_round() -> Resul
     );
     holder.close().await?;
 
+    let (next_round, second) = next_call(&mut observed).await?;
+    assert!(
+        next_round - startup < Duration::from_secs(7),
+        "a slow startup take counts toward the five-second period"
+    );
     assert_eq!(
-        next_call(&mut observed).await?,
+        second,
         SessionCall::Take(held.to_vec()),
         "the next round tries every missing key in one call"
     );
@@ -115,7 +117,7 @@ async fn runner_batches_every_missing_lease_and_checks_an_empty_round() -> Resul
     })
     .await?;
     assert_eq!(
-        next_call(&mut observed).await?,
+        next_call(&mut observed).await?.1,
         SessionCall::Take(Vec::new()),
         "a round with no missing keys still checks the session in one call"
     );
@@ -126,6 +128,69 @@ async fn runner_batches_every_missing_lease_and_checks_an_empty_round() -> Resul
         })
         .await?;
     }
+    runner.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn runner_takes_newly_available_key_between_slow_releases() -> Result<()> {
+    let database = test_database().await?;
+    let leases = InProcessLeases::default();
+    let mut peer = leases.open().await?;
+    let missing = LeaseKey::new(905);
+    assert_eq!(
+        peer.try_take(&[missing]).await?,
+        [missing],
+        "the peer owns the missing key"
+    );
+    let (calls, mut observed) = unbounded_channel();
+    let adapter = Arc::new(ObservedLeases {
+        leases: Arc::new(leases),
+        calls,
+        round_delay: Duration::ZERO,
+        free_delay: Duration::from_secs(3),
+    });
+    let mut jobs: Vec<Arc<dyn Job>> = (900..905)
+        .map(|key| {
+            Arc::new(FailingJob {
+                attempts: CountingJob::new(
+                    format!("retry-{key}"),
+                    RunMode::Leased(LeaseKey::new(key)),
+                ),
+                first_failure: OnceLock::new(),
+                retry_started: Notify::new(),
+            }) as Arc<dyn Job>
+        })
+        .collect();
+    let waiting = Arc::new(CountingJob::new("waiting", RunMode::Leased(missing)));
+    jobs.push(waiting.clone());
+    let runner = JobRunner::start(database.settings(adapter), jobs).await?;
+    let (_, startup) = next_call(&mut observed).await?;
+    assert!(
+        matches!(startup, SessionCall::Take(keys) if keys.contains(&missing)),
+        "startup includes the unavailable key"
+    );
+    peer.close().await?;
+
+    let mut releases = 0;
+    loop {
+        match next_call(&mut observed).await?.1 {
+            SessionCall::Free(_) => releases += 1,
+            SessionCall::Take(keys) => {
+                assert!(
+                    keys.contains(&missing),
+                    "the due round retries the missing key"
+                );
+                break;
+            }
+            _ => bail!("a running session releases or acquires its leases"),
+        }
+    }
+    assert!(
+        releases <= 2,
+        "two three-second releases already span the five-second period"
+    );
+    eventually(Duration::from_secs(2), || waiting.active() == 1).await?;
     runner.stop().await;
     Ok(())
 }
@@ -434,7 +499,7 @@ async fn start_observed_runner(
     database: &TestDatabase,
     leases: Arc<dyn JobLeases>,
     jobs: &[Arc<CountingJob>],
-) -> Result<(RunningJobs, UnboundedReceiver<SessionCall>)> {
+) -> Result<(RunningJobs, UnboundedReceiver<(Instant, SessionCall)>)> {
     let registered = jobs
         .iter()
         .cloned()
@@ -450,12 +515,15 @@ async fn start_observed_runner(
         leases,
         calls,
         round_delay,
+        free_delay: Duration::ZERO,
     });
     let runner = JobRunner::start(database.settings(leases), registered).await?;
     Ok((runner, observed))
 }
 
-async fn next_call(observed: &mut UnboundedReceiver<SessionCall>) -> Result<SessionCall> {
+async fn next_call(
+    observed: &mut UnboundedReceiver<(Instant, SessionCall)>,
+) -> Result<(Instant, SessionCall)> {
     timeout(Duration::from_secs(7), observed.recv())
         .await?
         .context("the runner keeps its lease session active")
@@ -494,8 +562,9 @@ enum SessionCall {
 #[derive(Debug)]
 struct ObservedLeases {
     leases: Arc<dyn JobLeases>,
-    calls: UnboundedSender<SessionCall>,
+    calls: UnboundedSender<(Instant, SessionCall)>,
     round_delay: Duration,
+    free_delay: Duration,
 }
 
 impl JobLeases for ObservedLeases {
@@ -509,6 +578,7 @@ impl JobLeases for ObservedLeases {
                 session: self.leases.open().await?,
                 calls: self.calls.clone(),
                 round_delay: self.round_delay,
+                free_delay: self.free_delay,
             });
             Ok(session)
         })
@@ -517,34 +587,40 @@ impl JobLeases for ObservedLeases {
 
 struct ObservedSession {
     session: Box<dyn LeaseSession>,
-    calls: UnboundedSender<SessionCall>,
+    calls: UnboundedSender<(Instant, SessionCall)>,
     round_delay: Duration,
+    free_delay: Duration,
 }
 
 impl LeaseSession for ObservedSession {
     fn try_take<'a>(&'a mut self, keys: &'a [LeaseKey]) -> BoxFuture<'a, Result<Vec<LeaseKey>>> {
         Box::pin(async move {
-            let _ = self.calls.send(SessionCall::Take(keys.to_vec()));
+            let _ = self
+                .calls
+                .send((Instant::now(), SessionCall::Take(keys.to_vec())));
             sleep(self.round_delay).await;
             self.session.try_take(keys).await
         })
     }
 
     fn free(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
-        let _ = self.calls.send(SessionCall::Free(key));
-        self.session.free(key)
+        Box::pin(async move {
+            let _ = self.calls.send((Instant::now(), SessionCall::Free(key)));
+            sleep(self.free_delay).await;
+            self.session.free(key).await
+        })
     }
 
     fn heartbeat(&mut self) -> BoxFuture<'_, Result<()>> {
         Box::pin(async {
-            let _ = self.calls.send(SessionCall::Heartbeat);
+            let _ = self.calls.send((Instant::now(), SessionCall::Heartbeat));
             sleep(self.round_delay).await;
             self.session.heartbeat().await
         })
     }
 
     fn close(self: Box<Self>) -> BoxFuture<'static, Result<()>> {
-        let _ = self.calls.send(SessionCall::Close);
+        let _ = self.calls.send((Instant::now(), SessionCall::Close));
         self.session.close()
     }
 }

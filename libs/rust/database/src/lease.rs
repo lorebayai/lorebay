@@ -12,9 +12,11 @@ use tracing::instrument::WithSubscriber;
 pub const LEASE_CLASS: i32 = 0x6a6f_6273;
 
 /// One Postgres session outside the pool that holds every job lease of its process.
+/// After a failed or cancelled call, close or drop the session to release its locks.
 // SeaORM has no handle on one session outside a pool, and advisory locks live on their session.
 pub struct LeaseConnection {
     connection: PgConnection,
+    held: Option<HashSet<i32>>,
 }
 
 impl LeaseConnection {
@@ -35,58 +37,79 @@ impl LeaseConnection {
         .await
         .map_err(connection_error)?;
 
-        sqlx::query("SELECT set_config('idle_session_timeout', $1, false)")
-            .bind(format!("{}ms", idle_session_timeout.as_millis()))
-            .execute(&mut connection)
-            .await
-            .map_err(connection_error)?;
         sqlx::query("SELECT set_config('default_transaction_read_only', 'on', false)")
             .execute(&mut connection)
             .await
             .map_err(connection_error)?;
-        Ok(Self { connection })
+        let idle_millis = if idle_session_timeout.is_zero() {
+            0
+        } else {
+            idle_session_timeout.as_millis().max(1)
+        };
+        sqlx::query("SELECT set_config('idle_session_timeout', $1, false)")
+            .bind(format!("{idle_millis}ms"))
+            .execute(&mut connection)
+            .await
+            .map_err(connection_error)?;
+        Ok(Self {
+            connection,
+            held: Some(HashSet::new()),
+        })
     }
 
-    /// Tries each distinct key in one statement and returns the successful keys.
-    /// An empty batch still checks the session.
+    /// Returns each distinct requested key the session holds. An empty batch still checks the session.
     pub async fn try_take(&mut self, keys: &[i32]) -> Result<Vec<i32>, DbErr> {
-        let mut seen = HashSet::with_capacity(keys.len());
-        let keys: Vec<i32> = keys
-            .iter()
-            .copied()
-            .filter(|&key| seen.insert(key))
-            .collect();
-        let answers = sqlx::query_as::<_, (i32, bool)>(
-            "SELECT t.k, pg_try_advisory_lock($2, t.k) FROM unnest($1::int4[]) AS t(k)",
-        )
-        .bind(keys)
-        .bind(LEASE_CLASS)
-        .fetch_all(&mut self.connection)
+        self.call(async |connection, held| {
+            let mut seen = HashSet::with_capacity(keys.len());
+            let requested: Vec<i32> = keys
+                .iter()
+                .copied()
+                .filter(|&key| seen.insert(key))
+                .collect();
+            // Postgres counts repeated acquisitions, but each lease must be released by a single free.
+            let missing: Vec<i32> = requested
+                .iter()
+                .copied()
+                .filter(|key| !held.contains(key))
+                .collect();
+            let answers = sqlx::query_as::<_, (i32, bool)>(
+                "SELECT t.k, pg_try_advisory_lock($2, t.k) FROM unnest($1::int4[]) AS t(k)",
+            )
+            .bind(missing)
+            .bind(LEASE_CLASS)
+            .fetch_all(connection)
+            .await?;
+            held.extend(
+                answers
+                    .into_iter()
+                    .filter_map(|(key, taken)| taken.then_some(key)),
+            );
+            Ok(requested
+                .into_iter()
+                .filter(|key| held.contains(key))
+                .collect())
+        })
         .await
-        .map_err(connection_error)?;
-        Ok(answers
-            .into_iter()
-            .filter_map(|(key, taken)| taken.then_some(key))
-            .collect())
     }
 
     /// Frees the lease, or returns false if this session did not hold it.
     pub async fn free(&mut self, key: i32) -> Result<bool, DbErr> {
-        sqlx::query_scalar("SELECT pg_advisory_unlock($1, $2)")
-            .bind(LEASE_CLASS)
-            .bind(key)
-            .fetch_one(&mut self.connection)
-            .await
-            .map_err(connection_error)
+        self.call(async |connection, held| {
+            let freed = sqlx::query_scalar("SELECT pg_advisory_unlock($1, $2)")
+                .bind(LEASE_CLASS)
+                .bind(key)
+                .fetch_one(connection)
+                .await?;
+            held.remove(&key);
+            Ok(freed)
+        })
+        .await
     }
 
     /// Keeps the session alive and reports a connection failure.
     pub async fn heartbeat(&mut self) -> Result<(), DbErr> {
-        sqlx::query("SELECT 1")
-            .execute(&mut self.connection)
+        self.call(async |connection, _| sqlx::query("SELECT 1").execute(connection).await.map(drop))
             .await
-            .map(drop)
-            .map_err(connection_error)
     }
 
     /// Frees every lease the session holds before closing the session.
@@ -99,6 +122,23 @@ impl LeaseConnection {
             .map_err(connection_error);
         let closed = self.connection.close().await.map_err(connection_error);
         unlocked.and(closed)
+    }
+
+    async fn call<T>(
+        &mut self,
+        operation: impl AsyncFnOnce(&mut PgConnection, &mut HashSet<i32>) -> Result<T, sqlx::Error>,
+    ) -> Result<T, DbErr> {
+        // An interrupted query leaves ownership uncertain. Keep its locks until the owner closes or drops the session.
+        let mut held = self.held.take().ok_or_else(|| {
+            DbErr::Conn(RuntimeErr::Internal(
+                "job lease ownership is unknown".into(),
+            ))
+        })?;
+        let answer = operation(&mut self.connection, &mut held)
+            .await
+            .map_err(connection_error)?;
+        self.held = Some(held);
+        Ok(answer)
     }
 }
 
