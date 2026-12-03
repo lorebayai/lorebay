@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::time::Duration;
 
 use lorebay_types::Secret;
@@ -46,8 +47,15 @@ impl LeaseConnection {
         Ok(Self { connection })
     }
 
-    /// Tries every key in one statement and answers the keys it took, including a session check for an empty batch.
+    /// Tries each distinct key in one statement and returns the successful keys.
+    /// An empty batch still checks the session.
     pub async fn try_take(&mut self, keys: &[i32]) -> Result<Vec<i32>, DbErr> {
+        let mut seen = HashSet::with_capacity(keys.len());
+        let keys: Vec<i32> = keys
+            .iter()
+            .copied()
+            .filter(|&key| seen.insert(key))
+            .collect();
         let answers = sqlx::query_as::<_, (i32, bool)>(
             "SELECT t.k, pg_try_advisory_lock($2, t.k) FROM unnest($1::int4[]) AS t(k)",
         )

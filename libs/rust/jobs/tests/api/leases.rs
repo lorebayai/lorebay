@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use anyhow::{Error, Result};
-use lorebay_database::Backend;
+use lorebay_database::{Backend, LeaseConnection};
 use lorebay_jobs::LeaseKey;
 #[cfg(not(feature = "postgres"))]
 use lorebay_jobs::{JobLeases, PostgresLeases};
@@ -75,6 +75,40 @@ async fn dropping_lease_session_releases_its_keys() -> Result<()> {
         Ok::<(), Error>(())
     })
     .await??;
+    peer.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn lease_connection_releases_repeated_key_once() -> Result<()> {
+    if backend() != Backend::Postgres {
+        return Ok(());
+    }
+
+    let database = test_database().await?;
+    let idle_timeout = Duration::from_secs(20);
+    let mut holder = LeaseConnection::open(&database.url, idle_timeout).await?;
+    let mut peer = LeaseConnection::open(&database.url, idle_timeout).await?;
+    let key = 904;
+
+    let taken = holder.try_take(&[key, key]).await?;
+    assert!(
+        peer.try_take(&[key]).await?.is_empty(),
+        "the acquired lock excludes another session"
+    );
+
+    assert!(
+        holder.free(key).await?,
+        "the holder owns the requested lock"
+    );
+
+    assert_eq!(
+        peer.try_take(&[key]).await?,
+        [key],
+        "one release frees a repeated key from the same batch"
+    );
+    assert_eq!(taken, [key], "an acquired key appears once in the result");
+    holder.close().await?;
     peer.close().await?;
     Ok(())
 }

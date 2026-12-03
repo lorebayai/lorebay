@@ -20,7 +20,7 @@ use tokio::time::{sleep, timeout};
 pub struct TestDatabase {
     pub database: Database,
     pub admin: DatabaseConnection,
-    url: Secret<String>,
+    pub url: Secret<String>,
     _guard: DatabaseGuard,
 }
 
