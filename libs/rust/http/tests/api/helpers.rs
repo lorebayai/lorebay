@@ -1,18 +1,26 @@
-use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::routing::get;
-use http::{HeaderMap, Request, StatusCode};
-use lorebay_http::{ProblemResponse, ProblemSettings, apply_problems};
+use axum::{Json, Router};
+use chrono::DateTime;
+use http::{HeaderMap, HeaderValue, Request, StatusCode};
+use lorebay_http::{ApiTime, Page, PageQuery, ProblemResponse, ProblemSettings, apply_problems};
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
+use lorebay_types::{CursorBinding, KeysetPosition, SortKey};
+use serde::Serialize;
 use serde_json::Value;
 use tower::ServiceExt;
+use typed_builder::TypedBuilder;
+use utoipa::ToSchema;
+use uuid::Uuid;
 
 pub const HOST: &str = "lorebay.example.com";
+pub const EXAMPLE_CALLER: &str = "x-example-caller";
 
 pub fn example_router() -> Router {
     let api = Router::new()
         .route("/v1/missing", get(missing))
-        .route("/v1/broken", get(broken));
+        .route("/v1/broken", get(broken))
+        .route("/v1/items", get(items));
     let session = Router::new().route("/v1/session/missing", get(missing));
     let api_settings = ProblemSettings::builder()
         .exit_codes(ExitCodes::Include)
@@ -28,6 +36,24 @@ pub fn example_router() -> Router {
 
 #[expect(
     clippy::expect_used,
+    reason = "an invalid fixture request fails the scenario"
+)]
+pub fn request(path: &str) -> Request<Body> {
+    Request::get(path)
+        .body(Body::empty())
+        .expect("the fixture supplies a valid request path")
+}
+
+pub fn list_request(path: &str, caller: &'static str) -> Request<Body> {
+    let mut request = request(path);
+    request
+        .headers_mut()
+        .insert(EXAMPLE_CALLER, HeaderValue::from_static(caller));
+    request
+}
+
+#[expect(
+    clippy::expect_used,
     reason = "a router response that cannot be read as JSON fails the scenario"
 )]
 pub async fn call(router: Router, request: Request<Body>) -> (StatusCode, HeaderMap, Value) {
@@ -38,8 +64,8 @@ pub async fn call(router: Router, request: Request<Body>) -> (StatusCode, Header
     let (parts, body) = response.into_parts();
     let bytes = to_bytes(body, RESPONSE_LIMIT)
         .await
-        .expect("a problem document fits inside the response budget");
-    let document = serde_json::from_slice(&bytes).expect("a problem body is valid JSON");
+        .expect("a fixture body fits inside the response budget");
+    let document = serde_json::from_slice(&bytes).expect("a fixture body is valid JSON");
     (parts.status, parts.headers, document)
 }
 
@@ -56,6 +82,71 @@ const BROKEN: ErrorCode = ErrorCode {
     title: "Broken",
     exit_code: 2,
 };
+
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Item {
+    #[schema(value_type = String)]
+    id: Uuid,
+    name: &'static str,
+    updated_at: ApiTime,
+}
+
+async fn items(headers: HeaderMap, query: PageQuery) -> Result<Json<Page<Item>>, ProblemResponse> {
+    let caller = headers
+        .get(EXAMPLE_CALLER)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let binding = CursorBinding::builder()
+        .list("items")
+        .caller(caller)
+        .version(1_u16)
+        .build();
+    let position = query.position(&binding)?;
+    let after = position
+        .as_ref()
+        .and_then(|position| match &position.sort_key {
+            SortKey::Text(name) => Some((name.as_str(), position.id)),
+            _ => None,
+        });
+    let mut items: Vec<_> = example_items()
+        .filter(|item| after.is_none_or(|key| (item.name, item.id) > key))
+        .take(usize::from(query.limit()) + 1)
+        .collect();
+    let next = if items.len() > usize::from(query.limit()) {
+        items.pop();
+        items.last().map(|item| {
+            KeysetPosition::builder()
+                .sort_key(SortKey::Text(item.name.to_owned()))
+                .id(item.id)
+                .build()
+        })
+    } else {
+        None
+    };
+    Ok(Json(Page::new(items, next.as_ref(), &binding)))
+}
+
+#[expect(
+    clippy::expect_used,
+    reason = "the example items need a time with submillisecond precision"
+)]
+fn example_items() -> impl Iterator<Item = Item> {
+    let timestamp = DateTime::parse_from_rfc3339("2026-11-26T03:42:13.123456+01:00")
+        .expect("the fixture represents a valid offset time");
+    ["Acorn", "Birch", "Cedar", "Dogwood", "Elm"]
+        .into_iter()
+        .enumerate()
+        .map(move |(index, name)| {
+            Item::builder()
+                .id(Uuid::from_u128(
+                    0x019a_fab0_c42b_7000_8000_0000_0000_0000 + index as u128,
+                ))
+                .name(name)
+                .updated_at(ApiTime(timestamp.to_utc()))
+                .build()
+        })
+}
 
 async fn missing() -> ProblemResponse {
     Problem::builder()

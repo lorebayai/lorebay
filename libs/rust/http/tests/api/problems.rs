@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use axum::Router;
-use axum::body::{Body, to_bytes};
+use axum::body::to_bytes;
 use axum::response::IntoResponse;
 use axum::routing::get;
+use http::StatusCode;
 use http::header::{CONTENT_TYPE, RETRY_AFTER};
-use http::{Request, StatusCode};
 use lorebay_http::{
     ProblemResponse, ProblemSettings, VALIDATION_MALFORMED, apply_problems, malformed,
     payload_too_large, server_timeout, too_many_uploads,
@@ -13,7 +13,7 @@ use lorebay_http::{
 use lorebay_problem::{ErrorCode, ExitCodes, Problem};
 use serde_json::json;
 
-use crate::helpers::{HOST, call, example_router};
+use crate::helpers::{HOST, call, example_router, request};
 
 #[tokio::test]
 async fn problem_answers_contract_members_under_v1() {
@@ -233,16 +233,6 @@ async fn problem_displays_upload_limit_in_readable_units() {
             })
         );
     }
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "an invalid fixture request fails the scenario"
-)]
-fn request(path: &str) -> Request<Body> {
-    Request::get(path)
-        .body(Body::empty())
-        .expect("the fixture supplies a valid request path")
 }
 
 fn render(router: Router) -> Router {

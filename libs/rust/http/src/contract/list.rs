@@ -1,0 +1,110 @@
+use std::collections::HashMap;
+
+use axum::extract::{FromRequestParts, Query};
+use http::request::Parts;
+use lorebay_problem::InvalidField;
+use lorebay_types::{CursorBinding, KeysetPosition, decode_keyset_cursor, encode_keyset_cursor};
+use serde::Serialize;
+use typed_builder::TypedBuilder;
+use utoipa::{IntoParams, ToSchema};
+
+use super::{ProblemResponse, validation_failed};
+
+/// The number of items requested when a list caller omits its limit.
+pub const DEFAULT_PAGE_LIMIT: u8 = 25;
+/// The largest limit a list caller can request.
+pub const MAX_PAGE_LIMIT: u8 = 100;
+
+// TODO(#349): list routes take this query and answer `Page`, and `ListQuery` goes.
+/// `limit` (1 to 100, default 25) and `cursor`; refuses with 422 `validation.failed`.
+#[derive(Clone, Debug, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct PageQuery {
+    #[param(required = false, minimum = 1, maximum = 100)]
+    limit: u8,
+    cursor: Option<String>,
+}
+
+/// Items in a list page and a cursor when the list has more items.
+#[derive(Clone, Debug, Serialize, ToSchema, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Page<T> {
+    /// The items in list order.
+    pub items: Vec<T>,
+    /// The cursor to send for the next page, or null at the end of the list.
+    pub next_cursor: Option<String>,
+}
+
+impl PageQuery {
+    /// Returns the validated limit, or the default if the caller omitted it.
+    pub fn limit(&self) -> u8 {
+        self.limit
+    }
+
+    /// Decodes a continuation for this binding, or refuses an invalid cursor with 422.
+    pub fn position(
+        &self,
+        binding: &CursorBinding,
+    ) -> Result<Option<KeysetPosition>, ProblemResponse> {
+        self.cursor
+            .as_deref()
+            .map(|cursor| decode_keyset_cursor(binding, cursor).map_err(|_| invalid_cursor()))
+            .transpose()
+    }
+
+    fn new(limit: Option<&str>, cursor: Option<String>) -> Result<Self, ProblemResponse> {
+        let limit = limit
+            .map(str::parse)
+            .transpose()
+            .map_err(|_| invalid_limit())?
+            .unwrap_or(DEFAULT_PAGE_LIMIT);
+        if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
+            return Err(invalid_limit());
+        }
+        Ok(Self { limit, cursor })
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for PageQuery {
+    type Rejection = ProblemResponse;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let Query(mut values) = Query::<HashMap<String, String>>::from_request_parts(parts, state)
+            .await
+            .map_err(|_| invalid_limit())?;
+        let cursor = values.remove("cursor");
+        Self::new(values.get("limit").map(String::as_str), cursor)
+    }
+}
+
+impl<T> Page<T> {
+    /// Builds a page whose continuation, when present, is bound to the list and caller.
+    pub fn new(items: Vec<T>, next: Option<&KeysetPosition>, binding: &CursorBinding) -> Self {
+        Self {
+            items,
+            next_cursor: next.map(|position| encode_keyset_cursor(binding, position)),
+        }
+    }
+}
+
+fn invalid_limit() -> ProblemResponse {
+    validation_failed(vec![
+        InvalidField::builder()
+            .field("limit")
+            .code("out_of_range")
+            .detail("Send a limit from 1 to 100.")
+            .build(),
+    ])
+    .into()
+}
+
+fn invalid_cursor() -> ProblemResponse {
+    validation_failed(vec![
+        InvalidField::builder()
+            .field("cursor")
+            .code("invalid")
+            .detail("Send a cursor this list returned.")
+            .build(),
+    ])
+    .into()
+}
