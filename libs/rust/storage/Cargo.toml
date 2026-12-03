@@ -10,12 +10,28 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+aws-config.workspace = true
+aws-sdk-s3.workspace = true
+bytes.workspace = true
 futures-util.workspace = true
+http.workspace = true
 lorebay-database.workspace = true
 lorebay-jobs.workspace = true
 lorebay-types.workspace = true
 sea-orm-migration.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+tracing.workspace = true
 typed-builder.workspace = true
+
+[dev-dependencies]
+lorebay-testkit.workspace = true
+tokio = { workspace = true, features = ["macros", "rt"] }
+wiremock.workspace = true
+
+[[test]]
+name = "api"
+path = "tests/api/main.rs"
 
 [lints]
 workspace = true
