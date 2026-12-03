@@ -42,6 +42,10 @@ that depends on a crate under `libs/rust/` can observe.
   and `Secret` implements `Display` with the same text. `lorebay-types` adds
   the keyset cursor codec (`encode_keyset_cursor`, `decode_keyset_cursor`,
   `KeysetPosition`, `SortKey`, `CursorBinding`, `CursorError`).
+- `lorebay-config`: `load_sections` loads typed sections from defaults, a JSON
+  file, a dotenv file and the environment; unknown keys in a known section
+  are errors, unknown sections are ignored; `comma_list` reads lists from one
+  comma-separated value.
 - **Breaking:** The library crates are renamed `lorebay-types`,
   `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
   `libs/rust/`, and take the workspace version.

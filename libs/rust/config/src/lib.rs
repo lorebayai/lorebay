@@ -1,1 +1,5 @@
-//! Sectioned config from files and `SECTION__KEY` environment variables.
+//! Sectioned config from files and prefixed environment variables.
+
+pub use sections::*;
+
+mod sections;

@@ -53,6 +53,7 @@ rustix = { version = "1.1.6", features = ["fs"] }
 sea-orm = { version = "2.0.4", default-features = false, features = ["macros", "runtime-tokio"] }
 sea-orm-migration = { version = "2.0.4", default-features = false, features = ["runtime-tokio"] }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_ignored = "0.1.14"
 serde_json = "1.0.154"
 serde_path_to_error = "0.1.20"
 serde_yaml_ng = "0.10.0"
