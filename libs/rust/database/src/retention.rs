@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use typed_builder::TypedBuilder;
 
-/// Deletes a table's rows once their age column is older than the window.
+/// Names a table, its age column, and the retention window for the retention job.
 #[derive(Clone, Copy, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RetentionRule {
