@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use lorebay_types::Secret;
 use sea_orm::{
@@ -56,8 +57,11 @@ impl DatabaseOptions {
         self.connect(PoolMode::Migrations).await
     }
 
-    pub(crate) async fn connect_runtime(&self) -> Result<DatabaseConnection, DatabaseError> {
-        self.connect(PoolMode::Runtime).await
+    pub(crate) async fn connect_runtime(
+        &self,
+        sqlite_deadline: SqliteWriteDeadline,
+    ) -> Result<DatabaseConnection, DatabaseError> {
+        self.connect(PoolMode::Runtime(sqlite_deadline)).await
     }
 
     async fn connect(&self, mode: PoolMode) -> Result<DatabaseConnection, DatabaseError> {
@@ -71,12 +75,12 @@ impl DatabaseOptions {
             Backend::Postgres => {
                 let max_connections = match mode {
                     PoolMode::Migrations => 1,
-                    PoolMode::Runtime => POSTGRES_MAX_CONNECTIONS,
+                    PoolMode::Runtime(_) => POSTGRES_MAX_CONNECTIONS,
                 };
                 options
                     .max_connections(max_connections)
                     .connect_timeout(CONNECT_TIMEOUT);
-                if let PoolMode::Runtime = mode {
+                if let PoolMode::Runtime(_) = mode {
                     options.map_sqlx_postgres_opts(|options| {
                         options.options([("default_transaction_read_only", "on")])
                     });
@@ -86,6 +90,10 @@ impl DatabaseOptions {
                     .await?)
             }
             Backend::Sqlite => {
+                let deadline = match mode {
+                    PoolMode::Migrations => SqliteWriteDeadline::default(),
+                    PoolMode::Runtime(deadline) => deadline,
+                };
                 options
                     .max_connections(1)
                     .acquire_timeout(CONNECT_TIMEOUT)
@@ -95,6 +103,7 @@ impl DatabaseOptions {
                             .foreign_keys(true)
                             .busy_timeout(WRITE_BOUND)
                     });
+                configure_sqlite_deadline(&mut options, deadline);
                 Ok(SqlxSqliteConnector::connect(options)
                     .with_subscriber(dispatch)
                     .await?)
@@ -103,12 +112,58 @@ impl DatabaseOptions {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SqliteWriteDeadline(Arc<Mutex<Option<Instant>>>);
+
+impl SqliteWriteDeadline {
+    pub(crate) fn set(&self, deadline: Option<Instant>) {
+        *self.lock() = deadline;
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const POSTGRES_MAX_CONNECTIONS: u32 = 10;
+const SQLITE_PROGRESS_OPS: i32 = 1_000;
 
 enum PoolMode {
     Migrations,
-    Runtime,
+    Runtime(SqliteWriteDeadline),
+}
+
+fn configure_sqlite_deadline(options: &mut ConnectOptions, deadline: SqliteWriteDeadline) {
+    options.map_sqlx_sqlite_pool_opts(move |options| {
+        let on_connect = deadline.clone();
+        let on_release = deadline.clone();
+        options
+            .after_connect(move |connection, _| {
+                let deadline = on_connect.clone();
+                Box::pin(async move {
+                    let mut handle = connection.lock_handle().await?;
+                    deadline.set(None);
+                    handle.set_progress_handler(SQLITE_PROGRESS_OPS, move || {
+                        deadline
+                            .lock()
+                            .is_none_or(|deadline| Instant::now() < deadline)
+                    });
+                    Ok(())
+                })
+            })
+            .after_release(move |connection, _| {
+                let deadline = on_release.clone();
+                Box::pin(async move {
+                    if deadline.lock().is_some() {
+                        // The worker must finish queued SQL and rollback before another borrower runs.
+                        let _handle = connection.lock_handle().await?;
+                        deadline.set(None);
+                    }
+                    Ok(true)
+                })
+            })
+    });
 }
 
 fn safe_scheme(url: &str) -> &str {

@@ -1,13 +1,13 @@
 use std::time::Duration;
 
-use lorebay_database::{Database, DatabaseOptions, WriteError};
+use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError};
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{
     ActiveValue::Set, ConnectionTrait, DbErr, EntityTrait, SqliteTransactionMode,
     TransactionOptions, TransactionTrait,
 };
 use thiserror::Error;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep, timeout};
 use uuid::Uuid;
 
 use crate::helpers::{Backend, backend, child, parent, test_database};
@@ -67,6 +67,83 @@ async fn write_past_bound_answers_timeout() {
     assert!(
         matches!(result, Err(WriteError::Timeout)),
         "callers can retry a database timeout"
+    );
+}
+
+#[tokio::test]
+async fn write_ends_work_running_past_bound() {
+    let test = test_database().await;
+    let result = test
+        .database
+        .write(async |transaction| {
+            let end = Instant::now() + Duration::from_millis(1250);
+            while Instant::now() < end {
+                parent::Entity::insert(parent::ActiveModel {
+                    id: Set(Uuid::now_v7()),
+                })
+                .exec(transaction)
+                .await?;
+            }
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "running statements cannot keep a write open past its bound"
+    );
+    let rows = parent::Entity::find()
+        .all(test.database.connection())
+        .await
+        .expect("reads remain available after the timed-out write");
+    assert!(rows.is_empty(), "a timed-out write rolls back all its rows");
+
+    let retry = test.database.write(async |transaction| {
+        parent::Entity::insert(parent::ActiveModel {
+            id: Set(Uuid::now_v7()),
+        })
+        .exec(transaction)
+        .await
+    });
+    timeout(WRITE_BOUND, retry)
+        .await
+        .expect("the next write can acquire the released lock within the bound")
+        .expect("a timed-out write leaves the pool ready for another write");
+}
+
+#[tokio::test]
+async fn write_ends_work_waiting_past_bound() {
+    let test = test_database().await;
+    let mut wait_finished = false;
+    let result = test
+        .database
+        .write(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel {
+                id: Set(Uuid::now_v7()),
+            })
+            .exec(transaction)
+            .await?;
+            sleep(Duration::from_millis(1250)).await;
+            wait_finished = true;
+            Ok::<_, DbErr>(())
+        })
+        .await;
+
+    assert!(
+        matches!(result, Err(WriteError::Timeout)),
+        "the write deadline also applies between database statements"
+    );
+    assert!(
+        !wait_finished,
+        "the deadline cancels waiting work before it can continue"
+    );
+    let rows = parent::Entity::find()
+        .all(test.database.connection())
+        .await
+        .expect("reads remain available after the timed-out write");
+    assert!(
+        rows.is_empty(),
+        "waiting past the deadline rolls back earlier rows"
     );
 }
 

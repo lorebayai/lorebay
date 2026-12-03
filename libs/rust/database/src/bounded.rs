@@ -12,11 +12,13 @@ use sea_orm::{
 use sqlx::Error as SqlxError;
 use sqlx::error::DatabaseError as DriverError;
 use thiserror::Error;
+use tokio::time::timeout_at;
 use tracing::warn;
 
+use crate::options::SqliteWriteDeadline;
 use crate::{Backend, DatabaseError, DatabaseOptions};
 
-/// Postgres transaction deadline and SQLite write-lock wait limit.
+/// Write work deadline and SQLite write-lock wait limit.
 pub const WRITE_BOUND: Duration = Duration::from_secs(1);
 /// Threshold for recording a slow write transaction.
 pub const SLOW_WRITE: Duration = Duration::from_millis(500);
@@ -26,6 +28,7 @@ pub const SLOW_WRITE: Duration = Duration::from_millis(500);
 pub struct Database {
     connection: DatabaseConnection,
     backend: Backend,
+    sqlite_deadline: SqliteWriteDeadline,
 }
 
 #[derive(Debug, Error)]
@@ -41,9 +44,11 @@ pub enum WriteError<E> {
 impl Database {
     /// Opens the runtime pool.
     pub async fn connect(options: &DatabaseOptions) -> Result<Self, DatabaseError> {
+        let sqlite_deadline = SqliteWriteDeadline::default();
         Ok(Self {
-            connection: options.connect_runtime().await?,
+            connection: options.connect_runtime(sqlite_deadline.clone()).await?,
             backend: options.backend(),
+            sqlite_deadline,
         })
     }
 
@@ -56,7 +61,7 @@ impl Database {
         self.backend
     }
 
-    /// Runs `work` in one write transaction bounded by `WRITE_BOUND`, then commits.
+    /// Bounds `work` by `WRITE_BOUND` in one transaction, followed by an unbounded commit.
     pub async fn write<T, E>(
         &self,
         work: impl AsyncFnOnce(&DatabaseTransaction) -> Result<T, E>,
@@ -68,24 +73,34 @@ impl Database {
             .begin()
             .await
             .map_err(|error| self.database_failure(error))?;
-        let _timer = WriteTimer(Instant::now());
-        if self.backend == Backend::Postgres {
-            set_postgres_bound(&transaction)
+        let started = Instant::now();
+        let _timer = WriteTimer(started);
+        let deadline = started + WRITE_BOUND;
+        match self.backend {
+            Backend::Postgres => set_postgres_bound(&transaction)
                 .await
-                .map_err(|error| self.database_failure(error))?;
+                .map_err(|error| self.database_failure(error))?,
+            Backend::Sqlite => self.sqlite_deadline.set(Some(deadline)),
         }
 
-        let value = match work(&transaction).await {
+        let outcome = match timeout_at(deadline.into(), work(&transaction)).await {
+            Ok(Ok(value)) if Instant::now() < deadline => Ok(value),
+            Ok(Err(error)) if !is_timeout(self.backend, &error) => {
+                Err(WriteError::Operation(error))
+            }
+            _ => Err(WriteError::Timeout),
+        };
+        let value = match outcome {
             Ok(value) => value,
             Err(error) => {
                 let _ = transaction.rollback().await;
-                return Err(if is_timeout(self.backend, &error) {
-                    WriteError::Timeout
-                } else {
-                    WriteError::Operation(error)
-                });
+                return Err(error);
             }
         };
+        if self.backend == Backend::Sqlite {
+            // SQLite must allow commit to finish even after the work deadline.
+            self.sqlite_deadline.set(None);
+        }
         transaction
             .commit()
             .await
@@ -125,6 +140,7 @@ impl Database {
 
 const POSTGRES_TRANSACTION_TIMEOUT: &str = "25P04";
 const SQLITE_BUSY: i32 = 5;
+const SQLITE_INTERRUPT: i32 = 9;
 const SQLITE_PRIMARY_CODE_MASK: i32 = 0xff;
 
 struct WriteTimer(Instant);
@@ -164,9 +180,12 @@ fn is_timeout(backend: Backend, error: &(dyn Error + 'static)) -> bool {
         .filter_map(DriverError::code)
         .any(|code| match backend {
             Backend::Postgres => code == POSTGRES_TRANSACTION_TIMEOUT,
-            Backend::Sqlite => code
-                .parse::<i32>()
-                .is_ok_and(|code| code & SQLITE_PRIMARY_CODE_MASK == SQLITE_BUSY),
+            Backend::Sqlite => code.parse::<i32>().is_ok_and(|code| {
+                matches!(
+                    code & SQLITE_PRIMARY_CODE_MASK,
+                    SQLITE_BUSY | SQLITE_INTERRUPT
+                )
+            }),
         })
 }
 
