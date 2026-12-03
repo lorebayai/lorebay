@@ -3,6 +3,7 @@ use sea_orm_migration::schema::{
     blob, blob_null, integer, json_binary, json_binary_null, small_integer_null, text,
     timestamp_with_time_zone, timestamp_with_time_zone_null, uuid, uuid_null,
 };
+use sea_orm_migration::sea_orm::DbBackend;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -11,7 +12,9 @@ pub(crate) struct Migration;
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(idempotency_run_table()).await?;
-        manager.create_table(idempotency_item_table()).await?;
+        manager
+            .create_table(idempotency_item_table(manager.get_database_backend()))
+            .await?;
         manager.create_table(rate_limit_table()).await?;
         manager
             .create_index(
@@ -95,10 +98,28 @@ fn idempotency_run_table() -> TableCreateStatement {
         .to_owned()
 }
 
-fn idempotency_item_table() -> TableCreateStatement {
-    Table::create()
+fn idempotency_item_table(backend: DbBackend) -> TableCreateStatement {
+    let constraint = "idempotency_item_run_id_fkey";
+    let mut table = Table::create();
+    let mut run_id = uuid(IdempotencyItem::RunId);
+    if backend == DbBackend::Sqlite {
+        // SeaQuery omits names when rendering SQLite table-level foreign keys.
+        run_id.extra(format!(
+            "CONSTRAINT {constraint} REFERENCES idempotency_run(id) ON DELETE NO ACTION"
+        ));
+    } else {
+        table.foreign_key(
+            ForeignKey::create()
+                .name(constraint)
+                .from(IdempotencyItem::Table, IdempotencyItem::RunId)
+                .to(IdempotencyRun::Table, IdempotencyRun::Id)
+                .on_delete(ForeignKeyAction::NoAction),
+        );
+    }
+
+    table
         .table(IdempotencyItem::Table)
-        .col(uuid(IdempotencyItem::RunId))
+        .col(run_id)
         .col(integer(IdempotencyItem::Item))
         .col(json_binary_null(IdempotencyItem::TargetIds))
         .col(blob_null(IdempotencyItem::RequestHash))
@@ -111,13 +132,6 @@ fn idempotency_item_table() -> TableCreateStatement {
                 .name("idempotency_item_pkey")
                 .col(IdempotencyItem::RunId)
                 .col(IdempotencyItem::Item),
-        )
-        .foreign_key(
-            ForeignKey::create()
-                .name("idempotency_item_run_id_fkey")
-                .from(IdempotencyItem::Table, IdempotencyItem::RunId)
-                .to(IdempotencyRun::Table, IdempotencyRun::Id)
-                .on_delete(ForeignKeyAction::NoAction),
         )
         .check((
             "idempotency_item_item_check",
@@ -132,8 +146,8 @@ fn idempotency_item_table() -> TableCreateStatement {
         .check((
             "idempotency_item_status_check",
             Expr::col(IdempotencyItem::Status).between(SUCCESS_STATUS_MIN, SUCCESS_STATUS_MAX),
-        ))
-        .to_owned()
+        ));
+    table
 }
 
 fn rate_limit_table() -> TableCreateStatement {
