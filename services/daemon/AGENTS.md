@@ -65,7 +65,7 @@ calls the database layer.
   migration groups ([seaorm.md](../../playbook/topics/seaorm.md#migrations)).
   It then reads the users file, builds identity, storage and library state,
   and syncs the tenant and people.
-- Only `main` calls `run`. The test start helper runs the executable on
-  `127.0.0.1:0`, reads its bound address from the startup log and sends
-  SIGTERM for shutdown. Its test-only forwarder retains the canonical origin
-  across restarts without releasing and rebinding the port.
+- The daemon entry point is `lorebay_daemon::run`. Follow the shared
+  [startup and shutdown contract](../../playbook/topics/rust-services.md#startup-and-shutdown).
+- The helper's test-only forwarder retains the canonical origin across
+  restarts without releasing and rebinding the port.
