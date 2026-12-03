@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::fs;
 use std::net::{SocketAddr, TcpListener as BoundListener};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -6,17 +7,50 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, BufReader, Lines, copy_bidirectional};
+use argon2::password_hash::PasswordHasher;
+use argon2::{Algorithm, Argon2, Params, Version};
+use lorebay_daemon::Config;
+use reqwest::{Client, Method, Response, StatusCode};
+use sea_orm::DatabaseConnection;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::io::{
+    AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines, copy_bidirectional,
+};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::process::{Child, ChildStderr, Command};
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, timeout};
+use typed_builder::TypedBuilder;
+use url::Url;
 
+use super::fixtures::write_users;
 use super::worker_events::{WorkerEvent, record_worker_event};
-use super::{POLL_INTERVAL, STARTUP_TIMEOUT};
+use super::{Directory, STARTUP_TIMEOUT, TEST_PASSWORD, TEST_TIMEOUT, TEST_USERNAME};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Settings {
+    #[builder(default = 900)]
+    pub access_seconds: u64,
+    #[builder(default = 2_592_000)]
+    pub refresh_seconds: u64,
+    #[builder(default = 10)]
+    pub rate_limit: u32,
+    #[builder(default = 60)]
+    pub rate_window_seconds: u64,
+}
+
+pub struct Server {
+    pub client: Client,
+    pub address: SocketAddr,
+    listener_address: SocketAddr,
+    pub public_url: String,
+    task: ServerTask,
+    pub directory: Directory,
+}
 
 pub struct ServerTask {
     abort: Option<oneshot::Sender<()>>,
@@ -31,6 +65,262 @@ struct Control {
     shutdown: oneshot::Receiver<()>,
     started: oneshot::Sender<SocketAddr>,
     events: mpsc::UnboundedSender<WorkerEvent>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self::builder().build()
+    }
+}
+
+impl Server {
+    pub async fn start() -> Self {
+        Self::restart(TempDir::new().unwrap()).await
+    }
+
+    pub async fn executable() -> Self {
+        Self::executable_with_umask(None).await
+    }
+
+    pub async fn executable_with_umask(umask: Option<u32>) -> Self {
+        let directory = Directory::from(TempDir::new().unwrap()).prepare().await;
+        let users = directory.path().join("users.json");
+        write_users(
+            &users,
+            &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+        )
+        .await;
+        let public_url = directory.public_url();
+        let config = directory.path().join("server.json");
+        fs::write(
+            &config,
+            serde_json::to_vec(&json!({
+                "listen_address":"127.0.0.1:0", "public_url":public_url,
+                "users_file":users, "data_directory":directory.path().join("data"),
+                "database_url": directory.database_url()
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let (task, listener_address) =
+            ServerTask::executable(&config, directory.listener(), umask).await;
+        let address = directory.address();
+        let mut server = Self {
+            client: Client::builder()
+                .timeout(TEST_TIMEOUT)
+                .no_proxy()
+                .build()
+                .unwrap(),
+            address,
+            listener_address,
+            public_url,
+            directory,
+            task,
+        };
+        server
+            .wait_for_status_with_budget("/readyz", StatusCode::OK, STARTUP_TIMEOUT)
+            .await;
+        server
+    }
+
+    pub async fn restart(directory: impl Into<Directory>) -> Self {
+        Self::restart_with_users(directory, &[(TEST_USERNAME, TEST_PASSWORD)]).await
+    }
+
+    pub async fn restart_configured(
+        directory: impl Into<Directory>,
+        configure: impl FnOnce(&mut Config),
+    ) -> Self {
+        Self::start_with(directory, &[(TEST_USERNAME, TEST_PASSWORD)], configure).await
+    }
+
+    pub async fn restart_with_users(
+        directory: impl Into<Directory>,
+        users: &[(&str, &str)],
+    ) -> Self {
+        Self::start_with(directory, users, |_| {}).await
+    }
+
+    pub async fn start_with_settings(settings: Settings) -> Self {
+        Self::configured(|config| {
+            config.access_token_lifetime_seconds = settings.access_seconds;
+            config.refresh_token_lifetime_seconds = settings.refresh_seconds;
+            config.login_rate_limit = settings.rate_limit;
+            config.login_rate_window_seconds = settings.rate_window_seconds;
+        })
+        .await
+    }
+
+    pub async fn start_with_nondefault_hash() -> Self {
+        let parameters = Params::new(4_096, 1, 1, Some(32)).unwrap();
+        let hash = Argon2::new(Algorithm::Argon2id, Version::V0x13, parameters)
+            .hash_password(TEST_PASSWORD.as_bytes())
+            .unwrap()
+            .to_string();
+        Self::configured(|config| {
+            let users = json!([{ "username": TEST_USERNAME, "password_hash": hash }]);
+            fs::write(
+                config.users_file.as_ref().unwrap(),
+                serde_json::to_vec(&users).unwrap(),
+            )
+            .unwrap();
+        })
+        .await
+    }
+
+    pub async fn configured(configure: impl FnOnce(&mut Config)) -> Self {
+        Self::start_with(
+            TempDir::new().unwrap(),
+            &[(TEST_USERNAME, TEST_PASSWORD)],
+            configure,
+        )
+        .await
+    }
+
+    pub async fn get(&self, path: &str) -> Response {
+        self.client
+            .get(format!("http://{}{path}", self.address))
+            .send()
+            .await
+            .unwrap()
+    }
+
+    pub async fn json(
+        &self,
+        method: Method,
+        path: &str,
+        body: Value,
+        token: Option<&str>,
+    ) -> Response {
+        let mut request = self
+            .client
+            .request(method, format!("http://{}{path}", self.address))
+            .json(&body);
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+        request.send().await.unwrap()
+    }
+
+    pub async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
+        self.task.wait_for_worker_event(message).await
+    }
+
+    pub async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
+        self.task.finish_worker_round(started, finished).await
+    }
+
+    pub async fn open_database(&self) -> DatabaseConnection {
+        self.directory.open_database().await
+    }
+
+    pub fn begin_shutdown(&mut self) {
+        self.task.begin_shutdown();
+    }
+
+    pub async fn wait_for_status(&mut self, path: &str, expected: StatusCode) {
+        self.wait_for_status_with_budget(path, expected, TEST_TIMEOUT)
+            .await;
+    }
+
+    pub async fn finish_shutdown(&mut self) {
+        self.task.finish_shutdown(TEST_TIMEOUT).await;
+    }
+
+    pub async fn wait_for_listener_to_close(&mut self) {
+        timeout(TEST_TIMEOUT, async {
+            while TcpStream::connect(self.listener_address).await.is_ok() {
+                sleep(POLL_INTERVAL).await;
+            }
+        })
+        .await
+        .unwrap();
+        self.task.assert_running();
+    }
+
+    pub async fn stop(mut self) -> Directory {
+        self.begin_shutdown();
+        self.finish_shutdown().await;
+        self.directory
+    }
+
+    pub async fn begin_upload(&self) -> TcpStream {
+        let mut stream = TcpStream::connect(self.address).await.unwrap();
+        stream.write_all(b"POST /api/v1/unknown HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").await.unwrap();
+        let mut interim = [0; 25];
+        timeout(TEST_TIMEOUT, stream.read_exact(&mut interim))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(&interim, b"HTTP/1.1 100 Continue\r\n\r\n");
+        stream
+    }
+
+    async fn start_with(
+        directory: impl Into<Directory>,
+        users: &[(&str, &str)],
+        configure: impl FnOnce(&mut Config),
+    ) -> Self {
+        let directory = directory.into().prepare().await;
+        let mut config = start_config(&directory, users).await;
+        config.database_url = directory.database_url();
+        let public_url_file = directory.path().join("public-url");
+        configure(&mut config);
+        fs::write(public_url_file, &config.public_url).unwrap();
+        let public_url = config.public_url.clone();
+        let config_file = directory.path().join("server.json");
+        fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
+        let (task, listener_address) =
+            ServerTask::executable(&config_file, directory.listener(), None).await;
+        let address = directory.address();
+        let mut server = Self {
+            client: Client::builder()
+                .timeout(TEST_TIMEOUT)
+                .no_proxy()
+                .build()
+                .unwrap(),
+            address,
+            listener_address,
+            public_url,
+            directory,
+            task,
+        };
+        server
+            .wait_for_status_with_budget("/readyz", StatusCode::OK, STARTUP_TIMEOUT)
+            .await;
+        server
+    }
+
+    async fn wait_for_status_with_budget(
+        &mut self,
+        path: &str,
+        expected: StatusCode,
+        budget: Duration,
+    ) {
+        let deadline = Instant::now() + budget;
+        loop {
+            self.task.assert_running();
+            let response = self
+                .client
+                .get(format!("http://{}{path}", self.address))
+                .timeout(PROBE_TIMEOUT)
+                .send()
+                .await;
+            self.task.assert_running();
+            if response
+                .as_ref()
+                .is_ok_and(|response| response.status() == expected)
+            {
+                return;
+            }
+            if Instant::now() >= deadline {
+                self.task.fail(&format!(
+                    "server did not return {expected} for {path} within {budget:?}; last probe: {response:?}"
+                ));
+            }
+            sleep(POLL_INTERVAL).await;
+        }
+    }
 }
 
 impl ServerTask {
@@ -75,7 +365,7 @@ impl ServerTask {
 
     pub async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
         timeout(
-            super::TEST_TIMEOUT,
+            TEST_TIMEOUT,
             self.take_worker_event(|event| {
                 event.get("message").is_some_and(|value| value == message)
             }),
@@ -86,7 +376,7 @@ impl ServerTask {
 
     pub async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
         let event = timeout(
-            super::STARTUP_TIMEOUT,
+            STARTUP_TIMEOUT,
             self.take_worker_event(|event| {
                 event
                     .get("message")
@@ -161,6 +451,144 @@ impl Drop for ServerTask {
             let _ = thread.join();
         }
     }
+}
+
+pub async fn list_response(
+    path: &str,
+    server: &Server,
+    tokens: &Value,
+    query: &[(&str, &str)],
+) -> Response {
+    let mut url = Url::parse(&format!("http://{}{path}", server.address)).unwrap();
+    url.query_pairs_mut().extend_pairs(query.iter().copied());
+    server
+        .client
+        .get(url)
+        .bearer_auth(tokens["access_token"].as_str().unwrap())
+        .send()
+        .await
+        .unwrap()
+}
+
+pub async fn assert_problem(response: Response, status: StatusCode, code: &str) -> Value {
+    assert_eq!(response.status(), status);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    if status == StatusCode::UNAUTHORIZED {
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+    }
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["status"], status.as_u16());
+    assert_eq!(body["code"], code);
+    body
+}
+
+pub async fn request(
+    server: &Server,
+    tokens: &Value,
+    method: Method,
+    path: &str,
+    body: Value,
+) -> Response {
+    server
+        .json(
+            method,
+            path,
+            body,
+            Some(tokens["access_token"].as_str().unwrap()),
+        )
+        .await
+}
+
+pub async fn two_people() -> Server {
+    Server::restart_with_users(
+        TempDir::new().unwrap(),
+        &[(TEST_USERNAME, TEST_PASSWORD), ("bob", TEST_PASSWORD)],
+    )
+    .await
+}
+
+pub async fn create_space(server: &Server, tokens: &Value, name: &str, summary: &str) -> Value {
+    let response = request(
+        server,
+        tokens,
+        Method::POST,
+        "/api/v1/spaces",
+        json!({"name": name, "summary": summary}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let body = response.json::<Value>().await.unwrap();
+    assert_eq!(body["meta"], json!({}));
+    body["data"].clone()
+}
+
+pub async fn list_page(
+    server: &Server,
+    tokens: &Value,
+    path: &str,
+    query: &[(&str, &str)],
+) -> Value {
+    let response = list_response(path, server, tokens, query).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json().await.unwrap()
+}
+
+pub async fn list(server: &Server, tokens: &Value, path: &str) -> Value {
+    list_page(server, tokens, path, &[]).await["data"].clone()
+}
+
+pub async fn walk(
+    server: &Server,
+    tokens: &Value,
+    path: &str,
+    size: &str,
+    max_items: usize,
+) -> Vec<Value> {
+    let mut rows = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut query = vec![("page_size", size)];
+        if let Some(cursor) = &cursor {
+            query.push(("cursor", cursor));
+        }
+        let page = list_page(server, tokens, path, &query).await;
+        let items = page["data"].as_array().unwrap();
+        assert!(items.len() <= size.parse::<usize>().unwrap());
+        rows.extend(items.iter().cloned());
+        assert!(rows.len() <= max_items);
+        match page["meta"]["next_cursor"].as_str() {
+            Some(next) => {
+                assert_eq!(items.len(), size.parse::<usize>().unwrap());
+                assert_ne!(cursor.as_deref(), Some(next));
+                cursor = Some(next.to_owned());
+            }
+            None => break,
+        }
+    }
+    rows
+}
+
+const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Config {
+    let users_file = directory.path().join("users.json");
+    write_users(&users_file, users).await;
+    let public_url_file = directory.path().join("public-url");
+    let public_url = if public_url_file.exists() {
+        fs::read_to_string(&public_url_file).unwrap()
+    } else {
+        directory.public_url()
+    };
+    Config::builder()
+        .listen_address(SocketAddr::from(([127, 0, 0, 1], 0)))
+        .data_directory(directory.path().join("data"))
+        .users_file(Some(users_file))
+        .public_url(public_url)
+        .build()
 }
 
 async fn serve(

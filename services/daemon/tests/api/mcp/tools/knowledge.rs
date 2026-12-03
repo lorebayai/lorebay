@@ -3,13 +3,11 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, authorize_for, create_space, list_page, login, request,
+    Server, TEST_PASSWORD, authorize_for, call, call_error, create_space, list_page, login, request,
 };
 use crate::knowledge::helpers::{self as knowledge, PATH};
 use crate::person_requests::helpers as person_requests;
 use crate::tasks::helpers::{self as tasks, SPACE};
-
-use super::{call, call_error};
 
 #[tokio::test]
 async fn call_list_knowledge_returns_top_level_when_prefix_is_missing() {

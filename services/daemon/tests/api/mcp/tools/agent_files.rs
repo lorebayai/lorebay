@@ -5,10 +5,11 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::agent_files::helpers::{complete, registration};
-use crate::helpers::{Server, authorize_for, create_space, list_response, login};
+use crate::helpers::{
+    NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, create_space,
+    initialize, list_response, login,
+};
 use crate::tasks::helpers::{self as tasks, SPACE};
-
-use super::{NEWEST_VERSION, call, call_error, call_version, initialize};
 
 #[tokio::test]
 async fn upload_agent_file_completes_with_private_directories_under_any_umask() {

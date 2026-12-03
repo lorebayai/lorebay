@@ -2,7 +2,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{Server, assert_problem, authorize_for, list_page, login, request};
-use crate::mcp::tools::{call, call_error};
+use crate::helpers::{call, call_error};
 
 use super::helpers::{SPACE, TASKS, create, read, setup, space_member};
 

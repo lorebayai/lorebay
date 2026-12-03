@@ -1,10 +1,12 @@
 use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, assert_problem, authorize_for, create_space, login, request};
+use crate::helpers::{
+    Server, assert_problem, authorize_for, create_space, login, request, upload, upload_ok,
+};
 use crate::tasks::helpers::{SPACE, TASKS, create, read, setup, space_member};
 
-use super::helpers::{complete, register, set_status, upload, upload_ok};
+use super::helpers::{complete, register, set_status};
 
 #[tokio::test]
 async fn delete_agent_file_removes_agent_file_from_task_and_its_file() {

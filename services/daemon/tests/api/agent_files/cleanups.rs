@@ -6,9 +6,9 @@ use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query};
 use url::Url;
 
-use crate::helpers::{Server, assert_problem};
+use crate::helpers::{Server, assert_problem, upload_ok};
 
-use super::helpers::{complete, prepare, register, upload_ok};
+use super::helpers::{complete, prepare, register};
 
 const FILE_COUNT: usize = 101;
 const INTERVAL_SECONDS: u64 = 5;

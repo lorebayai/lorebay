@@ -1,10 +1,11 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, login, request};
+use crate::helpers::{
+    NEWEST_VERSION, Server, authorize_for, call, call_error, call_version, initialize, login,
+    request,
+};
 use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{NEWEST_VERSION, call, call_error, call_version, initialize};
 
 #[tokio::test]
 async fn call_update_task_returns_task_title_and_sets_status() {

@@ -1,11 +1,10 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::agent_files::helpers::upload_ok;
-use crate::helpers::{Server, assert_problem, authorize_for, list_page, login, request};
+use crate::helpers::{
+    Server, assert_problem, authorize_for, call, call_error, list_page, login, request, upload_ok,
+};
 use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{call, call_error};
 
 #[tokio::test]
 async fn update_task_follows_allowed_transitions_and_keeps_final_states() {

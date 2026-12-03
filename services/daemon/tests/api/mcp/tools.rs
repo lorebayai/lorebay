@@ -1,12 +1,11 @@
 use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::helpers::{Server, authorize_for, create_space, list_page, login, request};
-use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
-
-use super::{
-    ACCEPT_TYPES, NEWEST_VERSION, SESSION_HEADER, VERSION_HEADER, notify_initialized, request_body,
+use crate::helpers::{
+    NEWEST_VERSION, authorize_for, call, call_error, call_version, create_space, initialize,
+    list_page, login, request,
 };
+use crate::tasks::helpers::{self as tasks, SPACE, TASKS};
 
 mod agent_files;
 mod body_errors;
@@ -375,95 +374,4 @@ async fn call_get_task_returns_scratchpad_page_when_requested() {
         assert_eq!(error["errors"][0]["field"], field);
     }
     server.stop().await;
-}
-
-pub(crate) async fn call(server: &Server, tokens: &Value, name: &str, arguments: Value) -> Value {
-    call_version(server, tokens, name, arguments, NEWEST_VERSION).await
-}
-
-async fn call_version(
-    server: &Server,
-    tokens: &Value,
-    name: &str,
-    arguments: Value,
-    version: &str,
-) -> Value {
-    let result = invoke(server, tokens, name, arguments, version).await;
-    assert_eq!(result["isError"], false, "{result}");
-    result["structuredContent"].clone()
-}
-
-pub(crate) async fn call_error(
-    server: &Server,
-    tokens: &Value,
-    name: &str,
-    arguments: Value,
-) -> Value {
-    let result = invoke(server, tokens, name, arguments, NEWEST_VERSION).await;
-    assert_eq!(result["isError"], true, "{result}");
-    result["structuredContent"].clone()
-}
-
-async fn invoke(
-    server: &Server,
-    tokens: &Value,
-    name: &str,
-    arguments: Value,
-    version: &str,
-) -> Value {
-    let mut body = request_body("tools/call", version);
-    body["params"]["name"] = json!(name);
-    body["params"]["arguments"] = arguments;
-    let response = server
-        .client
-        .post(format!("http://{}/mcp", server.address))
-        .bearer_auth(tokens["access_token"].as_str().unwrap())
-        .header("accept", ACCEPT_TYPES)
-        .header(VERSION_HEADER, version)
-        .header("mcp-method", "tools/call")
-        .header("mcp-name", name)
-        .json(&body)
-        .send()
-        .await
-        .unwrap();
-    let status = response.status();
-    assert!(!response.headers().contains_key(SESSION_HEADER));
-    let text = response.text().await.unwrap();
-    assert_eq!(status, StatusCode::OK, "{text}");
-    let body: Value = serde_json::from_str(&text).unwrap();
-    assert!(body.get("error").is_none(), "{body}");
-    let result = &body["result"];
-    let text_record =
-        serde_json::from_str::<Value>(result["content"][0]["text"].as_str().unwrap()).unwrap();
-    let mut structured_record = result["structuredContent"].clone();
-    if result["isError"] == false
-        && matches!(name, "create_request" | "get_request" | "revise_request")
-    {
-        let fields = structured_record.as_object_mut().unwrap();
-        for key in ["space_key", "space_name"] {
-            assert!(fields.remove(key).unwrap().is_string());
-        }
-    }
-    assert_eq!(text_record, structured_record);
-    if version == NEWEST_VERSION {
-        assert_eq!(result["resultType"], "complete");
-    } else {
-        assert!(result.get("resultType").is_none());
-    }
-    result.clone()
-}
-
-async fn initialize(server: &Server, tokens: &Value, version: &str) {
-    let response = server.client.post(format!("http://{}/mcp", server.address))
-        .bearer_auth(tokens["access_token"].as_str().unwrap()).header("accept", ACCEPT_TYPES)
-        .json(&json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{
-            "protocolVersion":version, "capabilities":{}, "clientInfo":{"name":"integration", "version":"1"}
-        }})).send().await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(!response.headers().contains_key(SESSION_HEADER));
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["result"]["protocolVersion"],
-        version
-    );
-    notify_initialized(server, version, tokens["access_token"].as_str().unwrap()).await;
 }

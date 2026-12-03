@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use super::{Server, authorize_for_client};
+use super::{Server, TEST_PASSWORD, TEST_USERNAME};
 
 pub const REDIRECT_URI: &str = "http://127.0.0.1:46137/callback";
 pub const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -23,6 +23,45 @@ pub struct AuthorizedAgent {
 }
 
 impl Server {
+    pub async fn log_in(&self, username: &str, password: &str) -> Response {
+        self.json(
+            Method::POST,
+            "/api/v1/sign-in",
+            json!({"username": username, "password": password}),
+            None,
+        )
+        .await
+    }
+
+    pub async fn tokens(&self) -> Value {
+        login(self, TEST_USERNAME).await
+    }
+
+    pub async fn refresh(&self, token: &str) -> Response {
+        self.json(
+            Method::POST,
+            "/api/v1/sign-in/refresh",
+            json!({"refresh_token": token}),
+            None,
+        )
+        .await
+    }
+
+    pub async fn log_out(&self, token: Option<&str>) -> Response {
+        self.json(Method::DELETE, "/api/v1/sign-in", Value::Null, token)
+            .await
+    }
+
+    pub async fn expire_person_sign_ins(&self) {
+        let database = self.open_database().await;
+        let statement = Query::update()
+            .table(Alias::new("person_sign_in"))
+            .value(Alias::new("expires_at"), Expr::value(0_i64))
+            .to_owned();
+        database.execute(&statement).await.unwrap();
+        database.close().await.unwrap();
+    }
+
     pub async fn assert_token_issuer(&self, tokens: &Value) {
         let metadata = self.get("/.well-known/oauth-authorization-server").await;
         assert_eq!(metadata.status(), StatusCode::OK);
@@ -200,6 +239,36 @@ impl Server {
         assert_eq!(result.rows_affected(), 1);
         database.close().await.unwrap();
     }
+}
+
+pub async fn login(server: &Server, username: &str) -> Value {
+    let response = server.log_in(username, TEST_PASSWORD).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    response.json::<Value>().await.unwrap()["data"].clone()
+}
+
+pub async fn authorize_for_client(
+    server: &Server,
+    client: &str,
+    name: &str,
+    person: &Value,
+) -> AuthorizedAgent {
+    let code = server
+        .approve_code_for(client, Some(name), person["access_token"].as_str().unwrap())
+        .await;
+    let response = server.exchange_code(client, &code).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    AuthorizedAgent::builder()
+        .client_id(client)
+        .tokens(response.json::<Value>().await.unwrap())
+        .build()
+}
+
+pub async fn authorize_for(server: &Server, tokens: &Value, name: &str) -> Value {
+    let client = server.register_client(name).await;
+    authorize_for_client(server, &client, name, tokens)
+        .await
+        .tokens
 }
 
 pub async fn assert_taken(response: Response) {

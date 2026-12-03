@@ -4,11 +4,11 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
+use crate::helpers::call as call_tool;
 use crate::helpers::{
     Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, list_page, list_response,
     login, request, walk,
 };
-use crate::mcp::tools::call as call_tool;
 
 use helpers::*;
 
