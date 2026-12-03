@@ -2,11 +2,11 @@ use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use aws_lc_rs::digest::{SHA256, digest};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use lorebay_problem::{ErrorCode, InvalidField, Problem};
 use sea_orm::sea_query::{Alias, Func, OnConflict, Query};
 use sea_orm::{
-    ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait,
+    ActiveEnum, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
     DatabaseTransaction, DbBackend, DbErr, DeriveActiveEnum, EntityTrait, EnumIter,
     IntoActiveModel, QueryFilter, RuntimeErr,
 };
@@ -131,6 +131,10 @@ impl RequestDigest {
         Self::hash::<()>(call, None)
     }
 
+    pub(super) fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+
     fn hash<T: Serialize>(
         call: &RouteCall,
         request: Option<&T>,
@@ -207,7 +211,7 @@ pub async fn claim_write(
     write: &KeyedWrite,
 ) -> Result<Claim, IdempotencyError> {
     let run = new_run(write, Mode::Single)?;
-    let Some(first) = insert_or_find(transaction, &run).await? else {
+    let Some(first) = insert_or_find(transaction, &run, write).await? else {
         return Ok(Claim::Fresh(FreshRun { run_id: run.id }));
     };
     check_replay(&first, &run)?;
@@ -234,7 +238,9 @@ enum CallerKind {
 
 #[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
-enum Mode {
+pub(super) enum Mode {
+    #[sea_orm(string_value = "bulk")]
+    Bulk,
     #[sea_orm(string_value = "single")]
     Single,
 }
@@ -259,7 +265,7 @@ impl IdempotencyCaller {
     }
 }
 
-fn new_run(write: &KeyedWrite, mode: Mode) -> Result<Model, DbErr> {
+pub(super) fn new_run(write: &KeyedWrite, mode: Mode) -> Result<Model, DbErr> {
     let (kind, caller_id) = write.caller.parts();
     let expires_at = write
         .received_at
@@ -275,7 +281,7 @@ fn new_run(write: &KeyedWrite, mode: Mode) -> Result<Model, DbErr> {
         route: write.call.route.clone(),
         tenant_id: write.call.tenant_id,
         object_ids: ids_json(&write.call.object_ids)?,
-        request_hash: write.digest.0.to_vec(),
+        request_hash: write.digest.as_bytes().to_vec(),
         status: None,
         result_ids: None,
         received_at: utc_time(write.received_at)?.fixed_offset(),
@@ -283,7 +289,7 @@ fn new_run(write: &KeyedWrite, mode: Mode) -> Result<Model, DbErr> {
     })
 }
 
-fn utc_time(time: SystemTime) -> Result<DateTime<Utc>, DbErr> {
+pub(super) fn utc_time(time: SystemTime) -> Result<DateTime<Utc>, DbErr> {
     let offset = match time.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(duration) => TimeDelta::from_std(duration),
         Err(error) => TimeDelta::from_std(error.duration()).map(|duration| -duration),
@@ -294,26 +300,55 @@ fn utc_time(time: SystemTime) -> Result<DateTime<Utc>, DbErr> {
         .ok_or_else(|| DbErr::Type("idempotency record time is out of range".into()))
 }
 
-fn check_replay(first: &Model, run: &Model) -> Result<(), IdempotencyError> {
-    let age = run.received_at.signed_duration_since(first.received_at);
+pub(super) fn check_lifetime(
+    first: &Model,
+    received_at: DateTime<FixedOffset>,
+) -> Result<(), IdempotencyError> {
+    let age = received_at.signed_duration_since(first.received_at);
     if age.to_std().is_ok_and(|age| age >= KEY_LIFETIME) {
         return Err(IdempotencyError::KeyExpired);
     }
-    if first.tenant_id != run.tenant_id
-        || first.mode != run.mode
-        || first.method != run.method
-        || first.route != run.route
-        || first.object_ids != run.object_ids
-        || first.request_hash != run.request_hash
+    Ok(())
+}
+
+pub(super) fn check_identity(
+    first: &Model,
+    tenant_id: Option<Uuid>,
+    mode: &str,
+    method: &str,
+    route: &str,
+) -> Result<(), IdempotencyError> {
+    if first.tenant_id != tenant_id
+        || first.mode != mode
+        || first.method != method
+        || first.route != route
     {
         return Err(IdempotencyError::KeyReused);
     }
     Ok(())
 }
 
-async fn insert_or_find(
+pub(super) fn check_replay(first: &Model, run: &Model) -> Result<(), IdempotencyError> {
+    check_lifetime(first, run.received_at)?;
+    check_identity(first, run.tenant_id, &run.mode, &run.method, &run.route)?;
+    if first.object_ids != run.object_ids || first.request_hash != run.request_hash {
+        return Err(IdempotencyError::KeyReused);
+    }
+    Ok(())
+}
+
+pub(super) fn run_key(caller: IdempotencyCaller, key: IdempotencyKey) -> Condition {
+    let (kind, id) = caller.parts();
+    Condition::all()
+        .add(Column::CallerKind.eq(kind.to_value()))
+        .add(Column::CallerId.eq(id))
+        .add(Column::Key.eq(key.get()))
+}
+
+pub(super) async fn insert_or_find(
     transaction: &DatabaseTransaction,
     run: &Model,
+    write: &KeyedWrite,
 ) -> Result<Option<Model>, IdempotencyError> {
     let insert = Entity::insert(run.clone().into_active_model())
         .on_conflict(
@@ -326,16 +361,14 @@ async fn insert_or_find(
         return Ok(None);
     }
     let first = Entity::find()
-        .filter(Column::CallerKind.eq(&run.caller_kind))
-        .filter(Column::CallerId.eq(run.caller_id))
-        .filter(Column::Key.eq(run.key))
+        .filter(run_key(write.caller, write.key))
         .one(transaction)
         .await?
         .ok_or_else(|| DbErr::RecordNotFound("the idempotency run that owns the key".into()))?;
     Ok(Some(first))
 }
 
-async fn with_claim_wait<T>(
+pub(super) async fn with_claim_wait<T>(
     transaction: &DatabaseTransaction,
     statement: impl Future<Output = Result<T, DbErr>>,
 ) -> Result<T, IdempotencyError> {
@@ -382,11 +415,11 @@ fn lock_not_available(error: &DbErr) -> bool {
         .is_some_and(|error| error.code().as_deref() == Some(LOCK_NOT_AVAILABLE))
 }
 
-fn ids_json(ids: &[Uuid]) -> Result<serde_json::Value, DbErr> {
+pub(super) fn ids_json(ids: &[Uuid]) -> Result<serde_json::Value, DbErr> {
     serde_json::to_value(ids).map_err(|error| DbErr::Json(error.to_string()))
 }
 
-fn recorded_outcome(
+pub(super) fn recorded_outcome(
     status: Option<i16>,
     result_ids: Option<serde_json::Value>,
 ) -> Result<RecordedOutcome, DbErr> {
