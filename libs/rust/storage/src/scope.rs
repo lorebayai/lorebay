@@ -308,7 +308,8 @@ impl ScopeKeys {
                 None,
                 DateTimeUtc::from(self.clock.now()).into(),
             );
-            self.insert_row(scope, parent_scope, model).await
+            self.insert_row(&chain.0[..=index], parent_scope, model)
+                .await
         } else {
             self.create_root(chain, index).await
         }
@@ -336,7 +337,7 @@ impl ScopeKeys {
             Some(wrapped.master_key_id),
             DateTimeUtc::from(self.clock.now()).into(),
         );
-        let row = self.insert_row(scope, None, model).await?;
+        let row = self.insert_row(&chain.0[..=index], None, model).await?;
         if row.wrapped_key.as_ref() == Some(&wrapped.bytes)
             && row.master_key_id == Some(wrapped.master_key_id)
         {
@@ -347,7 +348,7 @@ impl ScopeKeys {
 
     async fn insert_row(
         &self,
-        scope: Scope,
+        scopes: &[Scope],
         parent: Option<Scope>,
         model: scope_keys::ActiveModel,
     ) -> Result<scope_keys::Model, StorageError> {
@@ -360,7 +361,8 @@ impl ScopeKeys {
             })
             .await
             .map_err(database_error)?;
-        refuse_tombstones(&transaction, &[scope]).await?;
+        refuse_tombstones(&transaction, scopes).await?;
+        let scope = scopes.last().copied().ok_or(StorageError::Corrupt)?;
         if let Some(parent) = parent {
             let mut query = Entity::find_by_id((parent.kind.as_str().to_owned(), parent.id));
             if transaction.get_database_backend() == DbBackend::Postgres {

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -21,17 +21,17 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::purge_rows::new_row;
-use super::{database_error, scope_kind};
+use super::{BYTES, database_error, database_time, scope_kind};
 use crate::entity::purge_rows::{Column as P, Entity as Rows, Model};
 use crate::{
-    BlobStore, ErasureCause, ErasureRegistry, KeyRange, PurgeClass, PurgeRequest, Scope,
-    StorageError,
+    BlobStore, ErasureCause, ErasureRegistry, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
+    Scope, StorageError,
 };
 
-const CLAIM_TIME: Duration = Duration::from_secs(20);
-const SPLIT_ROWS: u64 = 10_000;
 const PURGE_INTERVAL: Duration = Duration::from_secs(1);
 const DELETE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLAIM_TIME: Duration = Duration::from_secs(20);
+const SPLIT_ROWS: u64 = 10_000;
 const ROUND_CHUNKS: usize = 1_000;
 const HOUR_ALERT: Duration = Duration::from_secs(30 * 60);
 const DAY_ALERT: Duration = Duration::from_secs(12 * 60 * 60);
@@ -47,7 +47,7 @@ pub struct PurgeJob {
 }
 
 impl PurgeJob {
-    /// Uses `JobContext`'s database and records overdue obligations through `meter`.
+    /// Uses the context's bounded writes; `Clock` controls claims and alerts, the database controls due times.
     pub fn new(
         store: Arc<dyn BlobStore>,
         registry: ErasureRegistry,
@@ -68,7 +68,6 @@ impl Job for PurgeJob {
     fn key(&self) -> &str {
         "storage.purge"
     }
-
     fn role(&self) -> ProcessRole {
         ProcessRole::Work
     }
@@ -92,6 +91,8 @@ impl Job for PurgeJob {
     }
 }
 
+type States = BTreeMap<String, Progress>;
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 enum Progress {
@@ -107,7 +108,17 @@ enum Progress {
     Waiting,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("purge claim expired or was taken over")]
+struct ClaimTakenOver;
+
 struct Outcome {
+    progress: States,
+    done: bool,
+    blocked: bool,
+}
+
+struct FunctionOutcome {
     progress: Progress,
     done: bool,
     blocked: bool,
@@ -125,7 +136,9 @@ impl PurgeJob {
             if context.is_stopping() {
                 break;
             }
-            if active.as_ref().is_some_and(|row| row.class == "day")
+            if active
+                .as_ref()
+                .is_some_and(|row| row.class == PurgeClass::Day.as_str())
                 && let Some(hour) = self
                     .claim(context, &blocked, Some(PurgeClass::Hour))
                     .await?
@@ -140,13 +153,28 @@ impl PurgeJob {
                 active = self.claim(context, &blocked, None).await?;
             }
             let Some(mut row) = active.take() else { break };
-            let outcome = self.chunk(context, &row).await?;
-            if outcome.done || outcome.blocked {
-                blocked.insert(row.id);
-            } else {
-                row.progress =
-                    Some(serde_json::to_value(outcome.progress).map_err(anyhow::Error::from)?);
-                active = Some(row);
+            if context.is_stopping() {
+                self.release_claim(context, &row).await?;
+                break;
+            }
+            match self.chunk(context, &row).await {
+                Ok(outcome) if !outcome.done && !outcome.blocked => {
+                    row.progress =
+                        Some(serde_json::to_value(outcome.progress).map_err(anyhow::Error::from)?);
+                    active = Some(row);
+                }
+                Ok(_) => {
+                    blocked.insert(row.id);
+                }
+                Err(error) => {
+                    if matches!(&error, StorageError::Other(source) if source.is::<ClaimTakenOver>())
+                    {
+                        tracing::debug!(purge_id = %row.id, "purge claim taken over");
+                    } else {
+                        tracing::error!(purge_id = %row.id, %error, "purge row failed");
+                    }
+                    blocked.insert(row.id);
+                }
             }
         }
         Ok(())
@@ -158,61 +186,92 @@ impl PurgeJob {
         blocked: &HashSet<Uuid>,
         class: Option<PurgeClass>,
     ) -> Result<Option<Model>, StorageError> {
-        context
-            .step(
-                context
-                    .database()
-                    .write(async |tx| self.claim_row(tx, blocked, class).await),
-            )
-            .await
-            .map_err(write_error)
+        for class in class.map_or_else(
+            || vec![PurgeClass::Hour, PurgeClass::Day],
+            |class| vec![class],
+        ) {
+            if context.is_stopping() {
+                return Ok(None);
+            }
+            let claimed = context
+                .step(
+                    context
+                        .database()
+                        .write(async |tx| self.claim_class(tx, blocked, class).await),
+                )
+                .await
+                .map_err(write_error)?;
+            if claimed.is_some() {
+                return Ok(claimed);
+            }
+        }
+        Ok(None)
     }
 
-    async fn claim_row(
+    async fn claim_class(
         &self,
         tx: &DatabaseTransaction,
         blocked: &HashSet<Uuid>,
-        class: Option<PurgeClass>,
+        class: PurgeClass,
     ) -> Result<Option<Model>, StorageError> {
         let now = timestamp(self.clock.now());
+        let due = database_time(tx).await?;
         let mut query = Rows::find()
+            .filter(P::Class.eq(class.as_str()))
             .filter(P::DoneAt.is_null())
-            .filter(P::DueAt.lte(now))
+            .filter(P::DueAt.lte(due))
             .filter(available(now))
             .filter(P::Id.is_not_in(blocked.iter().copied()))
-            .order_by_desc(P::Class)
             .order_by_asc(P::DueAt)
-            .order_by_asc(P::Id);
-        if let Some(class) = class {
-            query = query.filter(P::Class.eq(class.as_str()));
-        }
+            .order_by_asc(P::Id)
+            .limit(1);
         if tx.get_database_backend() == DbBackend::Postgres {
             query = query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
         }
         let Some(row) = query.one(tx).await.map_err(database_error)? else {
             return Ok(None);
         };
-        Rows::update_many()
+        let mut update = Rows::update_many()
             .filter(P::Id.eq(row.id))
             .filter(available(now))
             .col_expr(
                 P::Claim,
                 Expr::expr(Func::coalesce([Expr::col(P::Claim), Expr::val(0)])).add(1),
             )
-            .col_expr(P::Attempts, Expr::col(P::Attempts).add(1))
             .col_expr(
                 P::ClaimedUntil,
                 Expr::val(timestamp(self.clock.now() + CLAIM_TIME)),
             )
-            .col_expr(P::UpdatedAt, Expr::val(now))
-            .exec(tx)
-            .await
-            .map_err(database_error)?;
-        let claimed = Rows::find_by_id(row.id)
+            .col_expr(P::UpdatedAt, Expr::val(due));
+        if !waiting(&row) {
+            update = update.col_expr(P::Attempts, Expr::col(P::Attempts).add(1));
+        }
+        update.exec(tx).await.map_err(database_error)?;
+        Rows::find_by_id(row.id)
             .one(tx)
             .await
-            .map_err(database_error)?;
-        Ok(claimed)
+            .map_err(database_error)
+    }
+
+    async fn release_claim(&self, context: &JobContext, row: &Model) -> Result<(), StorageError> {
+        context
+            .step(context.database().write(async |tx| {
+                let now = timestamp(self.clock.now());
+                let recorded_at = database_time(tx).await?;
+                Rows::update_many()
+                    .filter(P::Id.eq(row.id))
+                    .filter(P::Claim.eq(row.claim))
+                    .filter(P::ClaimedUntil.gt(now))
+                    .filter(P::DoneAt.is_null())
+                    .col_expr(P::ClaimedUntil, Expr::val(now))
+                    .col_expr(P::UpdatedAt, Expr::val(recorded_at))
+                    .exec(tx)
+                    .await
+                    .map_err(database_error)?;
+                Ok::<_, StorageError>(())
+            }))
+            .await
+            .map_err(write_error)
     }
 
     async fn chunk(&self, context: &JobContext, row: &Model) -> Result<Outcome, StorageError> {
@@ -237,9 +296,9 @@ impl PurgeJob {
         tx: &DatabaseTransaction,
         row: &Model,
     ) -> Result<Outcome, StorageError> {
-        let outcome = if row.cause == "bytes" {
+        let outcome = if row.cause == BYTES {
             Outcome {
-                progress: Progress::Done,
+                progress: States::new(),
                 done: true,
                 blocked: false,
             }
@@ -247,6 +306,7 @@ impl PurgeJob {
             self.advance(tx, row).await?
         };
         let now = self.clock.now();
+        let recorded_at = database_time(tx).await?;
         let result = Rows::update_many()
             .filter(P::Id.eq(row.id))
             .filter(P::Claim.eq(row.claim))
@@ -256,7 +316,7 @@ impl PurgeJob {
                 P::Progress,
                 Expr::val(serde_json::to_value(&outcome.progress).map_err(anyhow::Error::from)?),
             )
-            .col_expr(P::UpdatedAt, Expr::val(timestamp(now)))
+            .col_expr(P::UpdatedAt, Expr::val(recorded_at))
             .col_expr(
                 P::ClaimedUntil,
                 Expr::val(timestamp(if outcome.blocked {
@@ -265,12 +325,12 @@ impl PurgeJob {
                     now + CLAIM_TIME
                 })),
             )
-            .col_expr(P::DoneAt, Expr::val(outcome.done.then(|| timestamp(now))))
+            .col_expr(P::DoneAt, Expr::val(outcome.done.then_some(recorded_at)))
             .exec(tx)
             .await
             .map_err(database_error)?;
         if result.rows_affected != 1 {
-            return Err(anyhow::anyhow!("purge claim expired or was taken over").into());
+            return Err(StorageError::Other(ClaimTakenOver.into()));
         }
         Ok(outcome)
     }
@@ -284,116 +344,90 @@ impl PurgeJob {
             kind: scope_kind(&row.scope_kind)?,
             id: row.scope_id.ok_or(StorageError::Corrupt)?,
         };
-        let progress: Progress = row
-            .progress
-            .clone()
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(anyhow::Error::from)?
-            .unwrap_or_default();
+        let functions = self
+            .registry
+            .functions(&scope, ErasureCause::parse(&row.cause)?)
+            .ok_or_else(|| {
+                anyhow::anyhow!("no purge function for {} {}", row.scope_kind, row.cause)
+            })?;
+        let mut states = states(row)?;
+        let names: Vec<_> = if let Some(name) = &row.function {
+            vec![name.as_str()]
+        } else {
+            functions.keys().map(String::as_str).collect()
+        };
+        for name in &names {
+            if matches!(states.get(*name), Some(Progress::Done)) {
+                continue;
+            }
+            let function = functions.get(*name).ok_or(StorageError::Corrupt)?;
+            let outcome = Self::advance_function(
+                tx,
+                row,
+                &scope,
+                function.as_ref(),
+                states.remove(*name).unwrap_or_default(),
+            )
+            .await?;
+            states.insert(
+                (*name).to_owned(),
+                if outcome.done {
+                    Progress::Done
+                } else {
+                    outcome.progress
+                },
+            );
+            let done = names
+                .iter()
+                .all(|name| matches!(states.get(*name), Some(Progress::Done)));
+            return Ok(Outcome {
+                progress: states,
+                done,
+                blocked: outcome.blocked,
+            });
+        }
+        Ok(Outcome {
+            progress: states,
+            done: true,
+            blocked: false,
+        })
+    }
+
+    async fn advance_function(
+        tx: &DatabaseTransaction,
+        row: &Model,
+        scope: &Scope,
+        function: &dyn PurgeFunction,
+        progress: Progress,
+    ) -> Result<FunctionOutcome, StorageError> {
         match progress {
-            Progress::Initial => self.plan(tx, row, &scope, None).await,
-            Progress::Planning { after } => self.plan(tx, row, &scope, Some(&after)).await,
+            Progress::Initial => plan(tx, row, scope, function, None).await,
+            Progress::Planning { after } => plan(tx, row, scope, function, Some(&after)).await,
             Progress::Purging { last_key } => {
-                self.purge(tx, row, &scope, last_key.as_deref()).await
+                purge(tx, row, scope, function, last_key.as_deref()).await
             }
             Progress::Waiting => {
                 let pending = Rows::find()
                     .filter(P::ParentId.eq(row.id))
+                    .filter(P::Function.eq(function.name()))
                     .filter(P::DoneAt.is_null())
                     .one(tx)
                     .await
                     .map_err(database_error)?
                     .is_some();
-                Ok(Outcome {
-                    progress: if pending {
-                        Progress::Waiting
-                    } else {
-                        Progress::Done
-                    },
+                Ok(FunctionOutcome {
+                    progress: Progress::Waiting,
                     done: !pending,
                     blocked: pending,
                 })
             }
-            Progress::Done => Ok(Outcome {
+            Progress::Done => Ok(FunctionOutcome {
                 progress,
                 done: true,
                 blocked: false,
             }),
         }
     }
-
-    async fn plan(
-        &self,
-        tx: &DatabaseTransaction,
-        row: &Model,
-        scope: &Scope,
-        after: Option<&str>,
-    ) -> Result<Outcome, StorageError> {
-        let function = self
-            .registry
-            .function(scope, ErasureCause::parse(&row.cause)?)
-            .ok_or_else(|| {
-                anyhow::anyhow!("no purge function for {} {}", row.scope_kind, row.cause)
-            })?;
-        let ranges = function.split(tx, scope, after, SPLIT_ROWS).await?;
-        if !ranges.is_empty() {
-            let progress = insert_children(tx, row, function.name(), ranges, after).await?;
-            return Ok(Outcome {
-                progress,
-                done: false,
-                blocked: false,
-            });
-        }
-        if after.is_some() {
-            return Ok(Outcome {
-                progress: Progress::Waiting,
-                done: false,
-                blocked: false,
-            });
-        }
-        self.purge(tx, row, scope, None).await
-    }
-
-    async fn purge(
-        &self,
-        tx: &DatabaseTransaction,
-        row: &Model,
-        scope: &Scope,
-        last_key: Option<&str>,
-    ) -> Result<Outcome, StorageError> {
-        let function = self
-            .registry
-            .function(scope, ErasureCause::parse(&row.cause)?)
-            .ok_or(StorageError::Corrupt)?;
-        if row
-            .function
-            .as_deref()
-            .is_some_and(|name| name != function.name())
-        {
-            return Err(anyhow::anyhow!("purge function changed for a pending child row").into());
-        }
-        let request = PurgeRequest {
-            scope,
-            from: last_key.or(row.key_from.as_deref()),
-            to: row.key_to.as_deref(),
-            class: PurgeClass::parse(&row.class)?,
-        };
-        let step = function.purge(tx, &request).await?;
-        let progress = Progress::Purging {
-            last_key: step
-                .last_key
-                .clone()
-                .or_else(|| last_key.map(str::to_owned)),
-        };
-        let blocked = !step.done && step.last_key.as_deref() == last_key;
-        Ok(Outcome {
-            progress,
-            done: step.done,
-            blocked,
-        })
-    }
-
     async fn alert(&self, database: &DatabaseConnection) -> Result<(), StorageError> {
         let mut overdue = HashSet::new();
         for (class, threshold) in [(PurgeClass::Hour, HOUR_ALERT), (PurgeClass::Day, DAY_ALERT)] {
@@ -433,23 +467,6 @@ impl PurgeJob {
     }
 }
 
-fn write_error(error: WriteError<StorageError>) -> StorageError {
-    match error {
-        WriteError::Operation(error) => error,
-        error => StorageError::Other(error.into()),
-    }
-}
-
-fn available(now: DateTimeWithTimeZone) -> Condition {
-    Condition::any()
-        .add(P::ClaimedUntil.is_null())
-        .add(P::ClaimedUntil.lte(now))
-}
-
-fn timestamp(time: SystemTime) -> DateTimeWithTimeZone {
-    DateTimeUtc::from(time).into()
-}
-
 async fn insert_children(
     tx: &DatabaseTransaction,
     parent: &Model,
@@ -457,6 +474,7 @@ async fn insert_children(
     ranges: Vec<KeyRange>,
     after: Option<&str>,
 ) -> Result<Progress, StorageError> {
+    let now = database_time(tx).await?;
     let mut previous = after.map(str::to_owned);
     let mut ranges = ranges.into_iter().peekable();
     while let Some(range) = ranges.next() {
@@ -469,7 +487,7 @@ async fn insert_children(
         {
             return Err(anyhow::anyhow!("split ranges must advance contiguously").into());
         }
-        let mut row = new_row(parent.created_at);
+        let mut row = new_row(now);
         row.parent_id = Set(Some(parent.id));
         row.function = Set(Some(function.to_owned()));
         row.scope_kind = Set(parent.scope_kind.clone());
@@ -480,8 +498,11 @@ async fn insert_children(
         row.key_from = Set(previous);
         row.key_to = Set(range.to.clone());
         row.progress = Set(Some(
-            serde_json::to_value(Progress::Purging { last_key: None })
-                .map_err(anyhow::Error::from)?,
+            serde_json::to_value(BTreeMap::from([(
+                function,
+                Progress::Purging { last_key: None },
+            )]))
+            .map_err(anyhow::Error::from)?,
         ));
         Rows::insert(row).exec(tx).await.map_err(database_error)?;
         if range.to.is_none() {
@@ -492,4 +513,94 @@ async fn insert_children(
     previous
         .map(|after| Progress::Planning { after })
         .ok_or(StorageError::Corrupt)
+}
+
+fn write_error(error: WriteError<StorageError>) -> StorageError {
+    match error {
+        WriteError::Operation(error) => error,
+        error => StorageError::Other(error.into()),
+    }
+}
+
+fn states(row: &Model) -> Result<States, StorageError> {
+    row.progress
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(anyhow::Error::from)
+        .map(|value| value.unwrap_or_default())
+        .map_err(StorageError::from)
+}
+
+fn waiting(row: &Model) -> bool {
+    states(row).is_ok_and(|states| {
+        states
+            .values()
+            .find(|state| !matches!(state, Progress::Done))
+            .is_some_and(|state| matches!(state, Progress::Waiting))
+    })
+}
+
+fn available(now: DateTimeWithTimeZone) -> Condition {
+    Condition::any()
+        .add(P::ClaimedUntil.is_null())
+        .add(P::ClaimedUntil.lte(now))
+}
+
+fn timestamp(time: SystemTime) -> DateTimeWithTimeZone {
+    DateTimeUtc::from(time).into()
+}
+
+async fn plan(
+    tx: &DatabaseTransaction,
+    row: &Model,
+    scope: &Scope,
+    function: &dyn PurgeFunction,
+    after: Option<&str>,
+) -> Result<FunctionOutcome, StorageError> {
+    let ranges = function.split(tx, scope, after, SPLIT_ROWS).await?;
+    if !ranges.is_empty() {
+        let progress = insert_children(tx, row, function.name(), ranges, after).await?;
+        return Ok(FunctionOutcome {
+            progress,
+            done: false,
+            blocked: false,
+        });
+    }
+    if after.is_some() {
+        return Ok(FunctionOutcome {
+            progress: Progress::Waiting,
+            done: false,
+            blocked: false,
+        });
+    }
+    purge(tx, row, scope, function, None).await
+}
+
+async fn purge(
+    tx: &DatabaseTransaction,
+    row: &Model,
+    scope: &Scope,
+    function: &dyn PurgeFunction,
+    last_key: Option<&str>,
+) -> Result<FunctionOutcome, StorageError> {
+    let request = PurgeRequest {
+        scope,
+        from: last_key.or(row.key_from.as_deref()),
+        to: row.key_to.as_deref(),
+        class: PurgeClass::parse(&row.class)?,
+    };
+    let step = function.purge(tx, &request).await?;
+    let blocked = !step.done
+        && step
+            .last_key
+            .as_deref()
+            .is_none_or(|key| Some(key) == last_key);
+    Ok(FunctionOutcome {
+        progress: Progress::Purging {
+            last_key: step.last_key.or_else(|| last_key.map(str::to_owned)),
+        },
+        done: step.done,
+        blocked,
+    })
 }

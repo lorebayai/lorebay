@@ -8,8 +8,14 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager.create_table(scope_keys_table()).await?;
         for (name, column) in [
-            ("scope_keys_tenant_id_idx", ScopeKeys::TenantId),
-            ("scope_keys_space_id_idx", ScopeKeys::SpaceId),
+            (
+                "scope_keys_tenant_id_scope_kind_scope_id_idx",
+                ScopeKeys::TenantId,
+            ),
+            (
+                "scope_keys_space_id_scope_kind_scope_id_idx",
+                ScopeKeys::SpaceId,
+            ),
         ] {
             manager
                 .create_index(
@@ -17,6 +23,8 @@ impl MigrationTrait for Migration {
                         .name(name)
                         .table(ScopeKeys::Table)
                         .col(column)
+                        .col(ScopeKeys::ScopeKind)
+                        .col(ScopeKeys::ScopeId)
                         .to_owned(),
                 )
                 .await?;
@@ -24,7 +32,7 @@ impl MigrationTrait for Migration {
         manager
             .create_index(
                 Index::create()
-                    .name("scope_keys_parent_idx")
+                    .name("scope_keys_parent_kind_parent_id_idx")
                     .table(ScopeKeys::Table)
                     .col(ScopeKeys::ParentKind)
                     .col(ScopeKeys::ParentId)
@@ -162,11 +170,11 @@ fn scope_keys_table() -> TableCreateStatement {
 fn entries_table() -> TableCreateStatement {
     Table::create()
         .table(ErasureEntries::Table)
-        .col(
-            ColumnDef::new(ErasureEntries::Id)
-                .uuid()
-                .not_null()
-                .primary_key(),
+        .col(ColumnDef::new(ErasureEntries::Id).uuid().not_null())
+        .primary_key(
+            Index::create()
+                .name("erasure_entries_pkey")
+                .col(ErasureEntries::Id),
         )
         .col(
             ColumnDef::new(ErasureEntries::Parts)
@@ -185,11 +193,11 @@ fn entries_table() -> TableCreateStatement {
 fn tombstones_table() -> TableCreateStatement {
     Table::create()
         .table(ErasureTombstones::Table)
-        .col(
-            ColumnDef::new(ErasureTombstones::Id)
-                .uuid()
-                .not_null()
-                .primary_key(),
+        .col(ColumnDef::new(ErasureTombstones::Id).uuid().not_null())
+        .primary_key(
+            Index::create()
+                .name("erasure_tombstones_pkey")
+                .col(ErasureTombstones::Id),
         )
         .col(ColumnDef::new(ErasureTombstones::EntryId).uuid().not_null())
         .col(ColumnDef::new(ErasureTombstones::TenantId).uuid())
@@ -206,21 +214,26 @@ fn tombstones_table() -> TableCreateStatement {
                 .timestamp_with_time_zone()
                 .not_null(),
         )
-        .check(Expr::col(ErasureTombstones::ScopeKind).is_in(TOMBSTONE_KINDS))
-        .check(Expr::col(ErasureTombstones::Class).is_in(["day", "hour"]))
-        .check(Expr::col(ErasureTombstones::Cause).is_in(CAUSES))
+        .check((
+            Alias::new("erasure_tombstones_scope_kind_check"),
+            Expr::col(ErasureTombstones::ScopeKind).is_in(TOMBSTONE_KINDS),
+        ))
+        .check((
+            Alias::new("erasure_tombstones_class_check"),
+            Expr::col(ErasureTombstones::Class).is_in(["day", "hour"]),
+        ))
+        .check((
+            Alias::new("erasure_tombstones_cause_check"),
+            Expr::col(ErasureTombstones::Cause).is_in(CAUSES),
+        ))
         .to_owned()
 }
 
 fn purge_table() -> TableCreateStatement {
     Table::create()
         .table(PurgeRows::Table)
-        .col(
-            ColumnDef::new(PurgeRows::Id)
-                .uuid()
-                .not_null()
-                .primary_key(),
-        )
+        .col(ColumnDef::new(PurgeRows::Id).uuid().not_null())
+        .primary_key(Index::create().name("purge_rows_pkey").col(PurgeRows::Id))
         .col(ColumnDef::new(PurgeRows::ScopeKind).text().not_null())
         .col(ColumnDef::new(PurgeRows::ScopeId).uuid())
         .col(ColumnDef::new(PurgeRows::ParentId).uuid())
@@ -230,7 +243,13 @@ fn purge_table() -> TableCreateStatement {
         .col(ColumnDef::new(PurgeRows::KeyTo).text())
         .col(ColumnDef::new(PurgeRows::Function).text())
         .col(ColumnDef::new(PurgeRows::Cause).text().not_null())
-        .col(ColumnDef::new(PurgeRows::TombstoneId).uuid().unique_key())
+        .col(ColumnDef::new(PurgeRows::TombstoneId).uuid())
+        .index(
+            Index::create()
+                .name("purge_rows_tombstone_id_key")
+                .col(PurgeRows::TombstoneId)
+                .unique(),
+        )
         .col(
             ColumnDef::new(PurgeRows::DueAt)
                 .timestamp_with_time_zone()
@@ -251,21 +270,19 @@ fn purge_table() -> TableCreateStatement {
                 .timestamp_with_time_zone()
                 .not_null(),
         )
-        .check(Expr::col(PurgeRows::ScopeKind).is_in(PURGE_KINDS))
-        .check(Expr::col(PurgeRows::Class).is_in(["day", "hour"]))
-        .check(Expr::col(PurgeRows::Cause).is_in(["bytes", "deletion", "erasure", "removal"]))
-        .check(
-            Expr::col(PurgeRows::Cause)
-                .eq("bytes")
-                .and(Expr::col(PurgeRows::ScopeKind).eq("location"))
-                .and(Expr::col(PurgeRows::ScopeId).is_null())
-                .and(Expr::col(PurgeRows::Location).is_not_null())
-                .or(Expr::col(PurgeRows::Cause)
-                    .ne("bytes")
-                    .and(Expr::col(PurgeRows::ScopeKind).ne("location"))
-                    .and(Expr::col(PurgeRows::ScopeId).is_not_null())
-                    .and(Expr::col(PurgeRows::Location).is_null())),
-        )
+        .check((
+            Alias::new("purge_rows_scope_kind_check"),
+            Expr::col(PurgeRows::ScopeKind).is_in(PURGE_KINDS),
+        ))
+        .check((
+            Alias::new("purge_rows_class_check"),
+            Expr::col(PurgeRows::Class).is_in(["day", "hour"]),
+        ))
+        .check((
+            Alias::new("purge_rows_cause_check"),
+            Expr::col(PurgeRows::Cause).is_in(["bytes", "deletion", "erasure", "removal"]),
+        ))
+        .check((Alias::new("purge_rows_bytes_check"), bytes_shape()))
         .to_owned()
 }
 
@@ -281,7 +298,7 @@ fn erasure_indexes() -> Vec<IndexCreateStatement> {
             .and_where(Expr::col(ErasureEntries::JournaledAt).is_null())
             .to_owned(),
         Index::create()
-            .name("erasure_tombstones_cause_scope_key")
+            .name("erasure_tombstones_cause_scope_kind_scope_id_key")
             .table(T::Table)
             .col(T::Cause)
             .col(T::ScopeKind)
@@ -289,41 +306,55 @@ fn erasure_indexes() -> Vec<IndexCreateStatement> {
             .unique()
             .to_owned(),
         Index::create()
-            .name("erasure_tombstones_scope_idx")
+            .name("erasure_tombstones_scope_kind_scope_id_idx")
             .table(T::Table)
             .col(T::ScopeKind)
             .col(T::ScopeId)
             .to_owned(),
         Index::create()
-            .name("erasure_tombstones_tenant_created_idx")
+            .name("erasure_tombstones_tenant_id_created_at_idx")
             .table(T::Table)
             .col(T::TenantId)
             .col(T::CreatedAt)
             .to_owned(),
         Index::create()
-            .name("erasure_tombstones_created_id_idx")
+            .name("erasure_tombstones_created_at_id_idx")
             .table(T::Table)
             .col(T::CreatedAt)
             .col(T::Id)
             .to_owned(),
         Index::create()
-            .name("purge_rows_parent_idx")
+            .name("purge_rows_parent_id_idx")
             .table(P::Table)
             .col(P::ParentId)
             .to_owned(),
         Index::create()
-            .name("purge_rows_class_due_idx")
+            .name("purge_rows_class_due_at_id_idx")
             .table(P::Table)
             .col(P::Class)
             .col(P::DueAt)
+            .col(P::Id)
             .and_where(Expr::col(P::DoneAt).is_null())
             .to_owned(),
         Index::create()
-            .name("purge_rows_bytes_location_key")
+            .name("purge_rows_location_key")
             .table(P::Table)
             .col(P::Location)
             .unique()
             .and_where(Expr::col(P::Cause).eq("bytes"))
             .to_owned(),
     ]
+}
+
+fn bytes_shape() -> Expr {
+    Expr::col(PurgeRows::Cause)
+        .eq("bytes")
+        .and(Expr::col(PurgeRows::ScopeKind).eq("location"))
+        .and(Expr::col(PurgeRows::ScopeId).is_null())
+        .and(Expr::col(PurgeRows::Location).is_not_null())
+        .or(Expr::col(PurgeRows::Cause)
+            .ne("bytes")
+            .and(Expr::col(PurgeRows::ScopeKind).ne("location"))
+            .and(Expr::col(PurgeRows::ScopeId).is_not_null())
+            .and(Expr::col(PurgeRows::Location).is_null()))
 }

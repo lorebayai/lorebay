@@ -9,12 +9,19 @@ pub struct Model {
     pub id: Uuid,
     pub entry_id: Uuid,
     pub tenant_id: Option<Uuid>,
-    #[sea_orm(column_type = "Text")]
+    #[sea_orm(
+        column_type = "Text",
+        unique_key = "erasure_tombstones_cause_scope_kind_scope_id_key"
+    )]
     pub scope_kind: String,
+    #[sea_orm(unique_key = "erasure_tombstones_cause_scope_kind_scope_id_key")]
     pub scope_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub class: String,
-    #[sea_orm(column_type = "Text")]
+    #[sea_orm(
+        column_type = "Text",
+        unique_key = "erasure_tombstones_cause_scope_kind_scope_id_key"
+    )]
     pub cause: String,
     pub created_at: DateTimeWithTimeZone,
 }

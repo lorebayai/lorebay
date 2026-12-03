@@ -166,12 +166,11 @@ impl KeyDatabase {
             },
             |postgres| postgres.url().to_owned(),
         );
-        let runtime = RuntimeDatabase::connect(&DatabaseOptions::from_url(url.into()).unwrap())
-            .await
-            .unwrap();
+        let options = DatabaseOptions::from_url(url.into()).unwrap();
+        let runtime = RuntimeDatabase::connect(&options).await.unwrap();
         Self {
-            runtime,
             database,
+            runtime,
             directory,
             postgres,
         }

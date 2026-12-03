@@ -23,6 +23,9 @@ mod purge_rows;
 mod registry;
 mod tombstones;
 
+const BYTES: &str = "bytes";
+const LOCATION: &str = "location";
+
 /// Each registered part's replay input, keyed by its purge function's name.
 pub type ErasureParts = BTreeMap<String, Value>;
 
@@ -54,7 +57,7 @@ pub struct Erasure {
     pub class: PurgeClass,
 }
 
-/// Identifies the durable entry and its tombstones, including tombstones already recorded.
+/// Tombstone IDs follow input order, including repeated scopes and previously recorded tombstones.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct ErasureRecord {

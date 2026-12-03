@@ -18,7 +18,7 @@ use crate::{
 
 const PURGE_DELAY: Duration = Duration::from_secs(3);
 
-/// In the caller's write, records one entry, permanent tombstones, erased keys and purges due in 3 seconds.
+/// Records permanent tombstones and purges in the caller's write; unregistered parts or pairs return `InvalidScope`.
 pub async fn erase<C: ConnectionTrait>(
     tx: &C,
     registry: &ErasureRegistry,
@@ -40,6 +40,7 @@ pub async fn erase<C: ConnectionTrait>(
     let mut ordered: Vec<_> = erasures.iter().collect();
     ordered.sort_by_key(|erasure| (lock_order(erasure.scope.kind), erasure.scope.id));
     let mut ids = BTreeMap::new();
+    // Erased keys lock root to leaf, matching publishers.
     for erasure in ordered {
         erase_key(tx, erasure, now).await?;
         let id = record_tombstone(tx, erasure, entry_id, now).await?;
@@ -54,15 +55,27 @@ pub async fn erase<C: ConnectionTrait>(
     }
     Ok(ErasureRecord {
         entry_id,
-        tombstone_ids: ids.into_values().collect(),
+        tombstone_ids: erasures
+            .iter()
+            .map(|erasure| {
+                ids.get(&(
+                    erasure.scope.kind.as_str(),
+                    erasure.scope.id,
+                    erasure.cause.as_str(),
+                ))
+                .copied()
+                .ok_or(StorageError::Corrupt)
+            })
+            .collect::<Result<_, _>>()?,
     })
 }
 
-/// Holds chain keys root to leaf in the caller's write; SQLite callers use an immediate transaction.
+/// Before saving and `take_bytes`, locks chain keys root to leaf; SQLite callers use an immediate write.
 pub async fn lock_scope_for_publish<C: ConnectionTrait>(
     tx: &C,
     chain: &ScopeChain,
 ) -> Result<(), StorageError> {
+    // One statement per scope fixes the lock order root to leaf.
     for (index, scope) in chain.scopes().iter().enumerate() {
         let mut query = scope_keys::Entity::find_by_id((scope.kind.as_str().to_owned(), scope.id));
         if tx.get_database_backend() == DbBackend::Postgres {
@@ -88,7 +101,7 @@ pub async fn lock_scope_for_publish<C: ConnectionTrait>(
     refuse_tombstones(tx, chain.scopes()).await
 }
 
-/// Looks up the supplied scopes once per kind, including any account scope the caller supplies.
+/// Before row reads or writes, check all owning scopes, including the account; lookups batch by kind.
 pub async fn covering_tombstones<C: ConnectionTrait>(
     db: &C,
     scopes: &[Scope],
@@ -247,11 +260,18 @@ fn validate(
             "erasure requires tenant, account, space, record, file or version scopes".to_owned(),
         ));
     }
+    for erasure in erasures {
+        if registry.functions(&erasure.scope, erasure.cause).is_none() {
+            return Err(StorageError::InvalidScope(
+                "unregistered erasure pair".to_owned(),
+            ));
+        }
+    }
     for name in parts.keys() {
         if !registry
             .functions
             .values()
-            .any(|function| function.name() == name)
+            .any(|functions| functions.contains_key(name))
         {
             return Err(StorageError::InvalidScope(format!(
                 "unregistered erasure part: {name}"

@@ -5,7 +5,8 @@ use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use futures_util::{FutureExt, future::BoxFuture};
-use lorebay_jobs::RetentionJob;
+use lorebay_database::{WriteError, is_database_timeout};
+use lorebay_jobs::{Job, JobContext, ProcessRole, RetentionJob, RunMode};
 use lorebay_storage::{
     BlobStore, Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location,
     LocationOwner, ObjectKind, OrphanScan, PurgeClass, PurgeJob, Root, Scope, ScopeKeys, ScopeKind,
@@ -17,25 +18,30 @@ use lorebay_types::Clock;
 use opentelemetry::metrics::{Meter, MeterProvider};
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{InMemoryMetricExporter, SdkMeterProvider};
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{
-    ConnectionTrait, DatabaseTransaction, IsolationLevel, TransactionOptions, TransactionTrait,
+    ConnectionTrait, DatabaseTransaction, IsolationLevel, QueryResult, TransactionOptions,
+    TransactionTrait,
 };
 use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
+use tracing::subscriber::NoSubscriber;
 use uuid::Uuid;
 
 use crate::helpers::{TIMEOUT, TestClock, chain, chunks, read_all, store, version_scopes};
 use support::{
-    Fixture, Gate, ObservedStore, Owned, bytes, count, drain, pending, postgres, scope, write_tx,
+    Fixture, Gate, ObservedStore, Owned, bytes, count, drain, pending, postgres, scope, until,
+    write_tx,
 };
 
+mod registry;
 pub(super) mod support;
 
 #[tokio::test]
 async fn erased_scope_bytes_are_unreadable_then_purged() {
-    let fixture = Fixture::new(ScopeKind::Version, None, None).await;
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let store = store(&service).await;
     let scopes = version_scopes();
@@ -54,20 +60,15 @@ async fn erased_scope_bytes_are_unreadable_then_purged() {
     let job = fixture.job(store.clone());
     let sentinel = fixture.sentinel().await;
     let runner = fixture.start(vec![Arc::new(job.clone())]).await;
-    timeout(TIMEOUT, async {
-        while !fixture.done(&sentinel).await {
-            yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    until(async || fixture.done(&sentinel).await).await;
     runner.stop().await;
     for location in &locations {
         assert!(store.read(location.as_str(), None, 1_024).await.is_ok());
     }
     assert_eq!(pending(&fixture.db.database).await, 1);
+    sleep(Duration::from_secs(3)).await;
     fixture.clock.advance(Duration::from_secs(3));
-    drain(&job, &fixture).await;
+    drain(&job, &fixture.db.runtime, &fixture.db.database).await;
     for location in &locations {
         assert!(matches!(
             store.read(location.as_str(), None, 1_024).await,
@@ -82,12 +83,13 @@ async fn erased_scope_bytes_are_unreadable_then_purged() {
     if postgres(&fixture.db.database) {
         assert_publish_waits_and_read_escapes_snapshot(&fixture, keys).await;
     }
+    super::keys::assert_erasure_cache_contract(&fixture.db).await;
     fixture.db.close().await;
 }
 
 #[tokio::test]
 async fn orphan_scan_lists_only_the_root() {
-    let fixture = Fixture::new(ScopeKind::Version, None, None).await;
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let store = store(&service).await;
     let owner = Scope {
@@ -149,7 +151,7 @@ async fn orphan_scan_lists_only_the_root() {
 
 #[tokio::test]
 async fn orphan_scan_keeps_bytes_a_row_names() {
-    let fixture = Fixture::new(ScopeKind::Version, None, None).await;
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let store = store(&service).await;
     let location = Location::new(
@@ -202,6 +204,7 @@ async fn orphan_scan_keeps_bytes_a_row_names() {
         b"owned"
     );
     assert_eq!(count(&fixture.db.database, "purge_rows", None).await, 0);
+    assert_membership_failure_keeps_objects(&fixture, store, observed, &location).await;
     fixture.db.close().await;
 }
 
@@ -209,34 +212,35 @@ async fn orphan_scan_keeps_bytes_a_row_names() {
 async fn hour_rows_are_purged_before_day_rows() {
     let injected = Location::ext("ext/hour/during-day").unwrap();
     let clock = Arc::new(TestClock::at(SystemTime::now()));
-    let fixture = Fixture::new(
-        ScopeKind::Version,
-        None,
-        Some((injected.clone(), clock.clone())),
-    )
-    .await;
+    let fixture = Fixture::new(ScopeKind::Version, Some((injected.clone(), clock.clone()))).await;
     let service = object_store().await.unwrap();
     let store = ObservedStore::new(store(&service).await, None);
+    let job = fixture.job(store.clone());
+    let runner = fixture.start(vec![Arc::new(job)]).await;
+    let sentinel = fixture.sentinel().await;
+    until(async || fixture.done(&sentinel).await).await;
+    store.deletes.lock().unwrap().clear();
     let day = scope();
     fixture.rows(day, 1_001).await;
     fixture.erase(day, PurgeClass::Day).await;
-    fixture.clock.advance(Duration::from_secs(5));
     let hour = Location::ext("ext/hour/first").unwrap();
     bytes(
         &fixture.db.database,
         &hour,
         PurgeClass::Hour,
-        fixture.clock.now(),
+        support::database_now(&fixture.db.database).await,
     )
     .await;
-    let job = fixture.job(store.clone());
-    drain(&job, &fixture).await;
+    sleep(Duration::from_secs(3)).await;
+    fixture.clock.advance(Duration::from_secs(5));
+    until(async || pending(&fixture.db.database).await == 0).await;
+    runner.stop().await;
     assert_eq!(
         *store.deletes.lock().unwrap(),
         vec![hour.as_str(), injected.as_str()]
     );
     assert_eq!(pending(&fixture.db.database).await, 0);
-    assert!(fixture.records.trace.lock().unwrap().len() >= 3);
+    assert_eq!(*fixture.records.trace.lock().unwrap(), vec![day.id, day.id]);
     assert!(
         fixture
             .records
@@ -251,7 +255,7 @@ async fn hour_rows_are_purged_before_day_rows() {
 
 #[tokio::test]
 async fn lapsed_claim_is_taken_over() {
-    let fixture = Fixture::new(ScopeKind::Version, None, None).await;
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let gate = Gate::new();
     let store = ObservedStore::new(store(&service).await, Some(gate.clone()));
@@ -283,49 +287,63 @@ async fn lapsed_claim_is_taken_over() {
     let tx = write_tx(&fixture.db.database).await;
     assert!(!take_bytes(&tx, &location).await.unwrap());
     tx.commit().await.unwrap();
-    drain(&fixture.job(store.clone()), &fixture).await;
-    gate.release.notify_one();
-    worker.stop().await;
-    assert_eq!(pending(&fixture.db.database).await, 0);
-    let row = fixture
-        .db
-        .database
-        .query_one(
-            Query::select()
-                .columns([Alias::new("claim"), Alias::new("attempts")])
-                .from(Alias::new("purge_rows")),
-        )
+    let second_gate = Gate::new();
+    let second_store = ObservedStore::new(store.inner.clone(), Some(second_gate.clone()));
+    let second = fixture.job(second_store.clone());
+    let second_worker = fixture.start(vec![Arc::new(second)]).await;
+    timeout(TIMEOUT, second_gate.entered.notified())
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(row.try_get::<Option<i64>>("", "claim").unwrap(), Some(2));
-    assert_eq!(row.try_get::<i32>("", "attempts").unwrap(), 2);
+    let mut stopping = tokio::spawn(worker.stop());
+    assert!(
+        timeout(Duration::from_millis(50), &mut stopping)
+            .await
+            .is_err()
+    );
+    gate.release.notify_one();
+    timeout(TIMEOUT, stopping).await.unwrap().unwrap();
+    assert_eq!(pending(&fixture.db.database).await, 1);
+    assert_claim_held(&fixture).await;
+    second_gate.release.notify_one();
+    until(async || pending(&fixture.db.database).await == 0).await;
+    second_worker.stop().await;
+    assert_eq!(pending(&fixture.db.database).await, 0);
+    assert_claim_attempts(&fixture).await;
     assert!(service.uploads(location.as_str()).await.unwrap().is_empty());
-    assert_eq!(store.deletes.lock().unwrap().len(), 2);
+    assert_eq!(store.deletes.lock().unwrap().len(), 1);
+    assert_eq!(second_store.deletes.lock().unwrap().len(), 1);
+    assert_delete_timeout_yields(&fixture, second_store.inner.clone()).await;
     fixture.db.close().await;
 }
 
 #[tokio::test]
 async fn large_scope_splits_into_child_rows() {
     let gate = Gate::new();
-    let fixture = Fixture::new(ScopeKind::Version, Some(gate.clone()), None).await;
+    let injected = Location::ext("ext/split/hour").unwrap();
+    let fixture = Fixture::new(
+        ScopeKind::Version,
+        Some((injected, Arc::new(TestClock::at(SystemTime::UNIX_EPOCH)))),
+    )
+    .await;
     let service = object_store().await.unwrap();
-    let store = store(&service).await;
+    let store = ObservedStore::new(store(&service).await, Some(gate.clone()));
     let scope = scope();
     fixture.rows(scope, 10_002).await;
-    fixture.erase(scope, PurgeClass::Hour).await;
+    fixture.erase(scope, PurgeClass::Day).await;
+    sleep(Duration::from_secs(3)).await;
     fixture.clock.advance(Duration::from_secs(3));
     let first = fixture.job(store.clone());
     let worker = fixture.start(vec![Arc::new(first)]).await;
     timeout(TIMEOUT, gate.entered.notified()).await.unwrap();
-    if postgres(&fixture.db.database) {
-        assert!(count(&fixture.db.database, "purge_rows", Some("done_at")).await >= 3);
-    }
-    let other = support::Records::new(ScopeKind::Version, None, None);
-    let registry = ErasureRegistry::new(vec![other.clone()], Vec::new()).unwrap();
+    assert!(count(&fixture.db.database, "purge_rows", Some("done_at")).await >= 3);
+    assert_parent_waits(&fixture).await;
+    let other = support::Records::new(ScopeKind::Version, None);
+    let mut functions = purge_functions();
+    functions.push(other.clone());
+    let registry = ErasureRegistry::new(functions, Vec::new()).unwrap();
     let second = PurgeJob::new(store, registry, fixture.clock.clone(), provider_meter());
     let second_worker = fixture.start(vec![Arc::new(second.clone())]).await;
-    if postgres(&fixture.db.database) {
+    {
         timeout(TIMEOUT, async {
             while other.trace.lock().unwrap().is_empty() {
                 yield_now().await;
@@ -334,11 +352,13 @@ async fn large_scope_splits_into_child_rows() {
         .await
         .unwrap();
     }
-    gate.release.notify_one();
+    until(async || done_children(&fixture).await > 0).await;
     second_worker.stop().await;
+    assert_parent_waits(&fixture).await;
+    retain_done_child(&fixture, scope).await;
+    gate.release.notify_one();
+    until(async || pending(&fixture.db.database).await == 0).await;
     worker.stop().await;
-    drain(&second, &fixture).await;
-    assert_child_ranges(&fixture, scope).await;
     assert!(!fixture.records.trace.lock().unwrap().is_empty());
     assert!(!other.trace.lock().unwrap().is_empty());
     assert_eq!(count(&fixture.db.database, "owned", None).await, 0);
@@ -348,7 +368,7 @@ async fn large_scope_splits_into_child_rows() {
 
 #[tokio::test]
 async fn overdue_purge_rows_alert() {
-    let fixture = Fixture::new(ScopeKind::Version, None, None).await;
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let store = store(&service).await;
     bytes(
@@ -377,22 +397,22 @@ async fn overdue_purge_rows_alert() {
     );
     let output = Arc::new(Mutex::new(Vec::new()));
     let captured = output.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_writer(move || LogWriter(captured.clone()))
-        .finish();
+    let subscriber = tracing::Dispatch::new(
+        tracing_subscriber::fmt()
+            .without_time()
+            .with_ansi(false)
+            .with_writer(move || LogWriter(captured.clone()))
+            .finish(),
+    );
+    // A second dispatch makes tracing check the active subscriber per event.
+    let _uncaptured = tracing::Dispatch::new(NoSubscriber::default());
     let runner = fixture
-        .start(vec![Arc::new(job)])
-        .with_subscriber(subscriber)
+        .start(vec![Arc::new(LoggedJob { job, subscriber })])
         .await;
-    timeout(TIMEOUT, async {
-        while pending(&fixture.db.database).await != 0 {
-            yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    until(async || pending(&fixture.db.database).await == 0).await;
+    insert_below_threshold_rows(&fixture).await;
+    let sentinel = fixture.sentinel().await;
+    until(async || fixture.done(&sentinel).await).await;
     runner.stop().await;
     provider.force_flush().unwrap();
     let logs = String::from_utf8(output.lock().unwrap().clone()).unwrap();
@@ -406,10 +426,18 @@ async fn overdue_purge_rows_alert() {
 
 #[tokio::test]
 async fn done_purge_rows_leave_with_retention() {
-    let fixture = Fixture::new(ScopeKind::Version, None, None).await;
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
     let service = object_store().await.unwrap();
     let scope = scope();
     fixture.erase(scope, PurgeClass::Hour).await;
+    let future = Location::ext("ext/retention/future").unwrap();
+    bytes(
+        &fixture.db.database,
+        &future,
+        PurgeClass::Day,
+        fixture.clock.now() + Duration::from_secs(3_600),
+    )
+    .await;
     let done = Location::ext("ext/retention/done").unwrap();
     bytes(
         &fixture.db.database,
@@ -418,33 +446,32 @@ async fn done_purge_rows_leave_with_retention() {
         fixture.clock.now(),
     )
     .await;
-    let job = fixture.job(store(&service).await);
-    let runner = fixture.start(vec![Arc::new(job)]).await;
-    timeout(TIMEOUT, async {
-        while !fixture.done(&done).await {
-            yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    sleep(Duration::from_secs(3)).await;
+    fixture.clock.advance(Duration::from_secs(3));
+    let runner = fixture
+        .start(vec![Arc::new(fixture.job(store(&service).await))])
+        .await;
+    until(async || pending(&fixture.db.database).await == 1).await;
+    assert!(fixture.done(&done).await);
     runner.stop().await;
     let rules = retention_rules(&Config::default());
-    assert_eq!(rules.len(), 1);
-    let rule = rules[0];
-    assert_eq!(rule.table, "purge_rows");
-    assert_eq!(rule.age_column, "done_at");
-    assert_eq!(rule.window, Duration::ZERO);
     sleep(Duration::from_secs(1)).await;
+    let observed = ObservedStore::new(store(&service).await, None);
+    let scan = OrphanScan::new(
+        observed.clone(),
+        fixture.registry.clone(),
+        Root::new("retention").unwrap(),
+        fixture.clock.clone(),
+    );
     let runner = fixture
-        .start(vec![Arc::new(RetentionJob::new(rules))])
+        .start(vec![
+            Arc::new(RetentionJob::new(rules)),
+            Arc::new(scan),
+            Arc::new(fixture.job(observed.clone())),
+        ])
         .await;
-    timeout(TIMEOUT, async {
-        while count(&fixture.db.database, "purge_rows", None).await != 1 {
-            yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
+    until(async || count(&fixture.db.database, "purge_rows", None).await == 1).await;
     runner.stop().await;
     assert_eq!(pending(&fixture.db.database).await, 1);
     assert_eq!(
@@ -457,14 +484,56 @@ async fn done_purge_rows_leave_with_retention() {
     fixture.db.close().await;
 }
 
+#[tokio::test]
+async fn storage_errors_preserve_database_timeouts_and_allow_retry() {
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let erasures = [Erasure {
+        scope: scope(),
+        tenant_id: None,
+        space_id: None,
+        cause: ErasureCause::Erasure,
+        class: PurgeClass::Hour,
+    }];
+    let parts = ErasureParts::new();
+    let held = write_tx(&fixture.db.database).await;
+    erase(&held, &fixture.registry, &erasures, &parts)
+        .await
+        .unwrap();
+    let (result, ()) = tokio::join!(
+        fixture
+            .db
+            .runtime
+            .write(async |tx| erase(tx, &fixture.registry, &erasures, &parts).await),
+        async {
+            sleep(Duration::from_millis(1500)).await;
+            held.rollback().await.unwrap();
+        }
+    );
+    assert_storage_timeout(result.unwrap_err());
+    assert_eq!(
+        count(&fixture.db.database, "erasure_entries", None).await,
+        0
+    );
+    fixture
+        .db
+        .runtime
+        .write(async |tx| erase(tx, &fixture.registry, &erasures, &parts).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        count(&fixture.db.database, "erasure_entries", None).await,
+        1
+    );
+    fixture.db.close().await;
+}
+
 struct SnapshotOwner {
     owner: Arc<support::Records>,
 }
 struct LogWriter(Arc<Mutex<Vec<u8>>>);
 
 fn provider_meter() -> Meter {
-    use opentelemetry::global;
-    global::meter("storage-tests")
+    SdkMeterProvider::default().meter("storage-tests")
 }
 
 fn assert_overdue_metrics(exporter: &InMemoryMetricExporter) {
@@ -681,6 +750,8 @@ async fn assert_child_ranges(fixture: &Fixture, scope: Scope) {
                     Alias::new("key_from"),
                     Alias::new("key_to"),
                     Alias::new("done_at"),
+                    Alias::new("created_at"),
+                    Alias::new("updated_at"),
                 ])
                 .from(Alias::new("purge_rows"))
                 .and_where(Expr::col(Alias::new("parent_id")).is_not_null())
@@ -689,6 +760,7 @@ async fn assert_child_ranges(fixture: &Fixture, scope: Scope) {
         .await
         .unwrap();
     assert_eq!(children.len(), 2);
+    assert_child_times(fixture, &children).await;
     let first_to = format!("09999-{}", scope.id);
     assert_eq!(
         children[0]
@@ -710,4 +782,255 @@ async fn assert_child_ranges(fixture: &Fixture, scope: Scope) {
         children[1].try_get::<Option<String>>("", "key_to").unwrap(),
         None
     );
+}
+
+async fn assert_parent_waits(fixture: &Fixture) {
+    let row = fixture
+        .db
+        .database
+        .query_one(
+            Query::select()
+                .columns([Alias::new("done_at"), Alias::new("attempts")])
+                .from(Alias::new("purge_rows"))
+                .and_where(Expr::col(Alias::new("tombstone_id")).is_not_null()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        row.try_get::<Option<DateTimeWithTimeZone>>("", "done_at")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(row.try_get::<i32>("", "attempts").unwrap(), 1);
+}
+
+async fn assert_claim_held(fixture: &Fixture) {
+    let held = fixture
+        .db
+        .database
+        .query_one(
+            Query::select()
+                .columns([Alias::new("done_at"), Alias::new("claimed_until")])
+                .from(Alias::new("purge_rows")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        held.try_get::<Option<DateTimeWithTimeZone>>("", "done_at")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        SystemTime::from(
+            held.try_get::<DateTimeWithTimeZone>("", "claimed_until")
+                .unwrap()
+        ) > fixture.clock.now()
+    );
+}
+
+async fn assert_claim_attempts(fixture: &Fixture) {
+    let row = fixture
+        .db
+        .database
+        .query_one(
+            Query::select()
+                .columns([Alias::new("claim"), Alias::new("attempts")])
+                .from(Alias::new("purge_rows")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.try_get::<Option<i64>>("", "claim").unwrap(), Some(2));
+    assert_eq!(row.try_get::<i32>("", "attempts").unwrap(), 2);
+}
+
+async fn insert_below_threshold_rows(fixture: &Fixture) {
+    for (name, class, age) in [
+        ("hour-below", PurgeClass::Hour, 29 * 60),
+        ("day-below", PurgeClass::Day, 11 * 3_600 + 59 * 60),
+    ] {
+        bytes(
+            &fixture.db.database,
+            &Location::ext(format!("ext/overdue/{name}")).unwrap(),
+            class,
+            fixture.clock.now() - Duration::from_secs(age),
+        )
+        .await;
+    }
+}
+
+async fn assert_child_times(fixture: &Fixture, children: &[QueryResult]) {
+    let parent = fixture
+        .db
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("created_at"))
+                .from(Alias::new("purge_rows"))
+                .and_where(Expr::col(Alias::new("tombstone_id")).is_not_null()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<DateTimeWithTimeZone>("", "created_at")
+        .unwrap();
+    for child in children {
+        let created: DateTimeWithTimeZone = child.try_get("", "created_at").unwrap();
+        let updated: DateTimeWithTimeZone = child.try_get("", "updated_at").unwrap();
+        assert!(created > parent);
+        assert!(updated >= created);
+    }
+}
+
+fn assert_storage_timeout(error: WriteError<StorageError>) {
+    let error = StorageError::Other(error.into());
+    assert!(is_database_timeout(&error));
+    let context = anyhow::Error::new(error).context("the storage write timed out");
+    assert!(is_database_timeout(context.as_ref()));
+}
+
+struct FailingOwner;
+
+impl LocationOwner for FailingOwner {
+    fn names<'a>(
+        &'a self,
+        _tx: &'a DatabaseTransaction,
+        _locations: &'a [String],
+    ) -> BoxFuture<'a, Result<HashSet<String>, StorageError>> {
+        async { Err(StorageError::Corrupt) }.boxed()
+    }
+}
+
+struct LoggedJob {
+    job: PurgeJob,
+    subscriber: tracing::Dispatch,
+}
+
+impl Job for LoggedJob {
+    fn key(&self) -> &str {
+        self.job.key()
+    }
+    fn role(&self) -> ProcessRole {
+        self.job.role()
+    }
+    fn mode(&self) -> RunMode {
+        self.job.mode()
+    }
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, anyhow::Result<()>> {
+        self.job
+            .run(context)
+            .with_subscriber(self.subscriber.clone())
+            .boxed()
+    }
+}
+
+async fn assert_membership_failure_keeps_objects(
+    fixture: &Fixture,
+    store: Arc<dyn BlobStore>,
+    observed: Arc<ObservedStore>,
+    location: &Location,
+) {
+    let untracked = Location::new(
+        &Root::new("scan").unwrap(),
+        &Scope {
+            kind: ScopeKind::Tenant,
+            id: Uuid::now_v7(),
+        },
+        ObjectKind::Versions,
+        Uuid::now_v7(),
+    )
+    .unwrap();
+    store
+        .create(untracked.as_str(), Bytes::from_static(b"untracked"))
+        .await
+        .unwrap();
+    let registry = ErasureRegistry::new(
+        Vec::new(),
+        vec![fixture.records.clone(), Arc::new(FailingOwner)],
+    )
+    .unwrap();
+    let scan = OrphanScan::new(
+        observed.clone(),
+        registry,
+        Root::new("scan").unwrap(),
+        fixture.clock.clone(),
+    );
+    let runner = fixture.start(vec![Arc::new(scan)]).await;
+    timeout(TIMEOUT, observed.swept.notified()).await.unwrap();
+    runner.stop().await;
+    assert!(store.read(untracked.as_str(), None, 32).await.is_ok());
+    assert!(store.read(location.as_str(), None, 32).await.is_ok());
+}
+
+async fn done_children(fixture: &Fixture) -> i64 {
+    fixture
+        .db
+        .database
+        .query_one(
+            Query::select()
+                .expr_as(Expr::col(Alias::new("id")).count(), Alias::new("count"))
+                .from(Alias::new("purge_rows"))
+                .and_where(Expr::col(Alias::new("parent_id")).is_not_null())
+                .and_where(Expr::col(Alias::new("done_at")).is_not_null()),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "count")
+        .unwrap()
+}
+
+async fn retain_done_child(fixture: &Fixture, scope: Scope) {
+    assert_child_ranges(fixture, scope).await;
+    assert!(done_children(fixture).await > 0);
+    sleep(Duration::from_secs(1)).await;
+    let runner = fixture
+        .start(vec![Arc::new(RetentionJob::new(retention_rules(
+            &Config::default(),
+        )))])
+        .await;
+    until(async || done_children(fixture).await == 0).await;
+    runner.stop().await;
+    assert_parent_waits(fixture).await;
+    let remaining = fixture
+        .db
+        .database
+        .query_all(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("purge_rows"))
+                .and_where(Expr::col(Alias::new("parent_id")).is_not_null()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(remaining.len(), 1);
+}
+
+async fn assert_delete_timeout_yields(fixture: &Fixture, inner: Arc<dyn BlobStore>) {
+    let gate = Gate::new();
+    let store = ObservedStore::new(inner.clone(), Some(gate.clone()));
+    let blocked = Location::ext("ext/claim/timeout").unwrap();
+    bytes(
+        &fixture.db.database,
+        &blocked,
+        PurgeClass::Hour,
+        SystemTime::UNIX_EPOCH,
+    )
+    .await;
+    let runner = fixture.start(vec![Arc::new(fixture.job(store))]).await;
+    timeout(TIMEOUT, gate.entered.notified()).await.unwrap();
+    let healthy = fixture.sentinel().await;
+    until(async || fixture.done(&healthy).await).await;
+    runner.stop().await;
+    assert!(!fixture.done(&blocked).await);
+    assert_eq!(pending(&fixture.db.database).await, 1);
+    fixture.clock.advance(Duration::from_secs(20));
+    drain(
+        &fixture.job(inner),
+        &fixture.db.runtime,
+        &fixture.db.database,
+    )
+    .await;
 }

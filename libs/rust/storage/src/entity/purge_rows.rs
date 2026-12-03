@@ -23,6 +23,7 @@ pub struct Model {
     pub function: Option<String>,
     #[sea_orm(column_type = "Text")]
     pub cause: String,
+    #[sea_orm(unique)]
     pub tombstone_id: Option<Uuid>,
     pub due_at: DateTimeWithTimeZone,
     pub claim: Option<i64>,

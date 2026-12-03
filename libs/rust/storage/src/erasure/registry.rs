@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use futures_util::future::BoxFuture;
@@ -9,7 +9,7 @@ use typed_builder::TypedBuilder;
 use super::key_rows::KeyPurge;
 use crate::{ErasureCause, PurgeClass, Scope, ScopeKind, StorageError};
 
-/// Exclusive at `from` and inclusive at `to`; a missing bound leaves that end unbounded.
+/// Keys order as byte strings; exclusive at `from`, inclusive at `to`, with `None` unbounded.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct KeyRange {
@@ -42,7 +42,7 @@ pub trait PurgeFunction: Send + Sync {
     fn scope_kind(&self) -> ScopeKind;
     fn cause(&self) -> ErasureCause;
 
-    /// Splits into ordered ranges of at most `limit` keys; empty initially if no split is needed.
+    /// Returns disjoint ranges of at most `limit` keys, ordered as byte strings; empty when no split is needed.
     /// An unbounded upper end finishes the split; otherwise the next call resumes after the last upper key.
     fn split<'a>(
         &'a self,
@@ -77,26 +77,34 @@ pub trait LocationOwner: Send + Sync {
     ) -> BoxFuture<'a, Result<HashSet<String>, StorageError>>;
 }
 
-/// Rejects duplicate scope-kind/cause registrations and retains every location owner.
+/// Runs each pair's functions in name order and retains every location owner.
 #[derive(Clone)]
 pub struct ErasureRegistry {
-    pub(super) functions: HashMap<(ScopeKind, ErasureCause), Arc<dyn PurgeFunction>>,
+    pub(super) functions:
+        HashMap<(ScopeKind, ErasureCause), BTreeMap<String, Arc<dyn PurgeFunction>>>,
     pub(super) owners: Vec<Arc<dyn LocationOwner>>,
 }
 
 impl ErasureRegistry {
-    /// Refuses a second function for any scope-kind/cause pair.
+    /// Refuses a duplicate name within one scope-kind/cause pair.
     pub fn new(
         functions: Vec<Arc<dyn PurgeFunction>>,
         owners: Vec<Arc<dyn LocationOwner>>,
     ) -> Result<Self, StorageError> {
-        let mut registered = HashMap::new();
+        let mut registered: HashMap<_, BTreeMap<_, _>> = HashMap::new();
         for function in functions {
             let key = (function.scope_kind(), function.cause());
-            if registered.insert(key, function).is_some() {
+            let name = function.name().to_owned();
+            if registered
+                .entry(key)
+                .or_default()
+                .insert(name.clone(), function)
+                .is_some()
+            {
                 return Err(StorageError::DuplicatePurgeFunction {
                     scope_kind: key.0,
                     cause: key.1,
+                    name,
                 });
             }
         }
@@ -106,16 +114,16 @@ impl ErasureRegistry {
         })
     }
 
-    pub(super) fn function(
+    pub(super) fn functions(
         &self,
         scope: &Scope,
         cause: ErasureCause,
-    ) -> Option<&Arc<dyn PurgeFunction>> {
+    ) -> Option<&BTreeMap<String, Arc<dyn PurgeFunction>>> {
         self.functions.get(&(scope.kind, cause))
     }
 }
 
-/// Storage's key-row purges; a consumer may compose one with its own handler for the same pair.
+/// Storage's key-row purges, registered alongside consumers' functions for each pair.
 pub fn purge_functions() -> Vec<Arc<dyn PurgeFunction>> {
     [
         ScopeKind::Account,

@@ -8,7 +8,7 @@ use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode, every};
 use lorebay_types::Clock;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 
-use super::database_error;
+use super::{BYTES, database_error};
 use crate::entity::purge_rows::{Column, Entity};
 use crate::{BlobObject, BlobStore, ErasureRegistry, Root, StorageError};
 
@@ -138,6 +138,7 @@ impl OrphanScan {
         let rows: Vec<Option<String>> = Entity::find()
             .select_only()
             .column(Column::Location)
+            .filter(Column::Cause.eq(BYTES))
             .filter(Column::Location.is_in(locations.iter().cloned()))
             .into_tuple()
             .all(&tx)

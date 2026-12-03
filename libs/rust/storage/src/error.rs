@@ -16,10 +16,11 @@ pub enum StorageError {
     Conflict(#[source] BoxError),
     #[error("the sealed bytes or scope key are corrupt")]
     Corrupt,
-    #[error("a purge function is already registered for {scope_kind:?} {cause:?}")]
+    #[error("purge function {name} is already registered for {scope_kind:?} {cause:?}")]
     DuplicatePurgeFunction {
         scope_kind: ScopeKind,
         cause: ErasureCause,
+        name: String,
     },
     #[error("invalid storage location: {0}")]
     InvalidLocation(String),

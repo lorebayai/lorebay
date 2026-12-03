@@ -5,11 +5,11 @@ use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
 use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, Set};
 use uuid::Uuid;
 
-use super::{database_error, database_time};
+use super::{BYTES, LOCATION, database_error, database_time};
 use crate::entity::purge_rows::{ActiveModel, Column, Entity};
 use crate::{Location, PurgeClass, StorageError};
 
-/// Before writing bytes, records their durable cleanup obligation at the caller's due time.
+/// Commit before writing bytes; a save locks its scopes and calls `take_bytes` in one write.
 pub async fn record_bytes<C: ConnectionTrait>(
     tx: &C,
     location: &Location,
@@ -19,14 +19,14 @@ pub async fn record_bytes<C: ConnectionTrait>(
     record_location(tx, location.as_str(), class, due_at).await
 }
 
-/// Inside a save, takes a location only if its bytes row has never been claimed; absence returns false.
+/// After `lock_scope_for_publish`, takes an unclaimed bytes row in the save's write; absence returns false.
 pub async fn take_bytes<C: ConnectionTrait>(
     tx: &C,
     location: &Location,
 ) -> Result<bool, StorageError> {
     let result = Entity::delete_many()
         .filter(Column::Location.eq(location.as_str()))
-        .filter(Column::Cause.eq("bytes"))
+        .filter(Column::Cause.eq(BYTES))
         .filter(Column::Claim.is_null())
         .exec(tx)
         .await
@@ -37,15 +37,15 @@ pub async fn take_bytes<C: ConnectionTrait>(
 pub(super) fn new_row(now: DateTimeWithTimeZone) -> ActiveModel {
     ActiveModel {
         id: Set(Uuid::now_v7()),
-        scope_kind: Set("location".to_owned()),
+        scope_kind: Set(LOCATION.to_owned()),
         scope_id: Set(None),
         parent_id: Set(None),
-        class: Set("hour".to_owned()),
+        class: Set(PurgeClass::Hour.as_str().to_owned()),
         location: Set(None),
         key_from: Set(None),
         key_to: Set(None),
         function: Set(None),
-        cause: Set("bytes".to_owned()),
+        cause: Set(BYTES.to_owned()),
         tombstone_id: Set(None),
         due_at: Set(now),
         claim: Set(None),
@@ -72,7 +72,7 @@ async fn record_location<C: ConnectionTrait>(
         .on_conflict(
             // SQLite matches a partial unique index only against a literal conflict predicate.
             OnConflict::column(Column::Location)
-                .target_and_where(Expr::col(Column::Cause).eq(Expr::Constant("bytes".into())))
+                .target_and_where(Expr::col(Column::Cause).eq(Expr::Constant(BYTES.into())))
                 .do_nothing()
                 .to_owned(),
         )

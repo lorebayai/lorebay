@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use futures_util::{FutureExt, future::BoxFuture};
+use lorebay_database::Database;
 use lorebay_jobs::{
     InProcessLeases, Job, JobLeases, JobRunner, ProcessRole, RunnerSettings, RunningJobs,
 };
@@ -16,7 +17,8 @@ use lorebay_storage::{
     erase, purge_functions, record_bytes,
 };
 use lorebay_types::Clock;
-use opentelemetry::global;
+use opentelemetry::metrics::MeterProvider;
+use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
 use sea_orm::{
@@ -41,7 +43,6 @@ pub struct Fixture {
 pub struct Records {
     pub kind: ScopeKind,
     pub trace: Mutex<Vec<Uuid>>,
-    pub gate: Option<Arc<Gate>>,
     pub inject: Option<(Location, Arc<TestClock>)>,
     pub locations: Mutex<HashMap<String, Location>>,
     pub checkpoints: Mutex<Vec<bool>>,
@@ -70,11 +71,7 @@ pub enum Owned {
 }
 
 impl Fixture {
-    pub async fn new(
-        kind: ScopeKind,
-        gate: Option<Arc<Gate>>,
-        inject: Option<(Location, Arc<TestClock>)>,
-    ) -> Self {
+    pub async fn new(kind: ScopeKind, inject: Option<(Location, Arc<TestClock>)>) -> Self {
         let db = KeyDatabase::new().await;
         let tx = write_tx(&db.database).await;
         SchemaManager::new(&tx)
@@ -90,8 +87,10 @@ impl Fixture {
             .unwrap();
         tx.commit().await.unwrap();
         let clock = Arc::new(TestClock::at(database_now(&db.database).await));
-        let records = Records::new(kind, gate, inject);
-        let registry = ErasureRegistry::new(vec![records.clone()], vec![records.clone()]).unwrap();
+        let records = Records::new(kind, inject);
+        let mut functions = purge_functions();
+        functions.push(records.clone());
+        let registry = ErasureRegistry::new(functions, vec![records.clone()]).unwrap();
         Self {
             db,
             clock,
@@ -110,7 +109,7 @@ impl Fixture {
             &self.db.database,
             &location,
             PurgeClass::Day,
-            SystemTime::UNIX_EPOCH,
+            database_now(&self.db.database).await,
         )
         .await;
         location
@@ -139,7 +138,7 @@ impl Fixture {
             store,
             self.registry.clone(),
             self.clock.clone(),
-            global::meter("storage-tests"),
+            SdkMeterProvider::default().meter("storage-tests"),
         )
     }
 
@@ -198,14 +197,9 @@ impl Fixture {
 }
 
 impl Records {
-    pub fn new(
-        kind: ScopeKind,
-        gate: Option<Arc<Gate>>,
-        inject: Option<(Location, Arc<TestClock>)>,
-    ) -> Arc<Self> {
+    pub fn new(kind: ScopeKind, inject: Option<(Location, Arc<TestClock>)>) -> Arc<Self> {
         Arc::new(Self {
             kind,
-            gate,
             inject,
             trace: Mutex::new(Vec::new()),
             injected: AtomicBool::new(false),
@@ -215,9 +209,6 @@ impl Records {
     }
 
     async fn before_chunk(&self, tx: &DatabaseTransaction) -> Result<(), StorageError> {
-        if let Some(gate) = &self.gate {
-            gate.pause().await;
-        }
         let Some((location, clock)) = &self.inject else {
             return Ok(());
         };
@@ -251,7 +242,7 @@ impl Gate {
         })
     }
 
-    async fn pause(&self) {
+    pub async fn pause(&self) {
         if self.first.swap(false, Ordering::SeqCst) {
             self.entered.notify_one();
             self.release.notified().await;
@@ -303,19 +294,6 @@ impl PurgeFunction for Records {
             self.trace.lock().unwrap().push(request.scope.id);
             self.before_chunk(tx).await?;
             let keys = keys(tx, request.scope, request.from, request.to, 1_000).await?;
-            if keys.is_empty() && request.to.is_none() {
-                let function = purge_functions()
-                    .into_iter()
-                    .find(|f| f.scope_kind() == self.kind && f.cause() == self.cause())
-                    .unwrap();
-                let key_request = PurgeRequest {
-                    scope: request.scope,
-                    from: None,
-                    to: None,
-                    class: request.class,
-                };
-                return function.purge(tx, &key_request).await;
-            }
             let locations = tx
                 .query_all(
                     Query::select()
@@ -348,7 +326,7 @@ impl PurgeFunction for Records {
             .await
             .map_err(storage_error)?;
             let last_key = keys.last().cloned();
-            let done = request.to.is_some() && keys.len() < 1_000;
+            let done = keys.len() < 1_000;
             Ok(PurgeStep { done, last_key })
         }
         .boxed()
@@ -476,7 +454,8 @@ impl BlobStore for ObservedStore {
 
 pub async fn write_tx(db: &DatabaseConnection) -> DatabaseTransaction {
     db.begin_with_options(TransactionOptions {
-        isolation_level: Some(IsolationLevel::ReadCommitted),
+        isolation_level: (db.get_database_backend() == DbBackend::Postgres)
+            .then_some(IsolationLevel::ReadCommitted),
         sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
         ..Default::default()
     })
@@ -563,26 +542,17 @@ pub fn storage_error(error: sea_orm::DbErr) -> StorageError {
     StorageError::Other(error.into())
 }
 
-pub async fn drain(job: &PurgeJob, fixture: &Fixture) {
-    let runner = fixture.start(vec![Arc::new(job.clone())]).await;
-    timeout(TIMEOUT, async {
-        while pending(&fixture.db.database).await != 0 {
-            sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
+pub async fn drain(job: &PurgeJob, database: &Database, admin: &DatabaseConnection) {
+    let runner = start(database, vec![Arc::new(job.clone())]).await;
+    until(async || pending(admin).await == 0).await;
     runner.stop().await;
 }
 
 pub fn postgres(db: &DatabaseConnection) -> bool {
     db.get_database_backend() == DbBackend::Postgres
 }
-pub fn timestamp(time: SystemTime) -> DateTimeWithTimeZone {
-    DateTimeUtc::from(time).into()
-}
 
-pub async fn start(database: &lorebay_database::Database, jobs: Vec<Arc<dyn Job>>) -> RunningJobs {
+pub async fn start(database: &Database, jobs: Vec<Arc<dyn Job>>) -> RunningJobs {
     let leases: Arc<dyn JobLeases> = Arc::new(InProcessLeases::default());
     JobRunner::start(
         RunnerSettings::builder()
@@ -594,4 +564,14 @@ pub async fn start(database: &lorebay_database::Database, jobs: Vec<Arc<dyn Job>
     )
     .await
     .unwrap()
+}
+
+pub async fn until(mut condition: impl AsyncFnMut() -> bool) {
+    timeout(TIMEOUT, async {
+        while !condition().await {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
 }
