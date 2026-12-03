@@ -7,7 +7,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::extract::{ConnectInfo, Request};
+use axum::extract::Request;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::{StreamExt, stream};
@@ -18,12 +18,14 @@ use ipnet::IpNet;
 use lorebay_config::{SectionSources, load_sections};
 use lorebay_http::{
     ClientIp, Config, ListenerKind, ProblemSettings, RouteLimits, apply_limits, apply_listener,
-    apply_problems,
+    apply_problems, serve,
 };
 use lorebay_problem::ExitCodes;
+use reqwest::Client;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::Notify;
+use tokio::net::TcpListener;
+use tokio::sync::{Notify, watch};
 use tokio::time::{sleep, timeout};
 
 use crate::helpers::{HOST, call, request};
@@ -133,7 +135,44 @@ async fn client_ip_uses_internal_address_or_peer_on_internal_listener() {
 }
 
 #[tokio::test]
-async fn client_ip_reports_server_problem_without_connection_info() {
+async fn client_ip_matches_peer_when_served() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("the scenario binds a loopback listener");
+    let port = listener.local_addr().expect("the listener is bound").port();
+    let (stop, stopped) = watch::channel(false);
+    let router = listener_router(ListenerKind::Public);
+    let server = tokio::spawn(serve(listener, router, stopped));
+
+    let response = Client::builder()
+        .no_proxy()
+        .build()
+        .expect("the scenario creates a direct HTTP client")
+        .get(format!("http://127.0.0.1:{port}{HEADERS_PATH}"))
+        .timeout(TEST_BUDGET)
+        .send()
+        .await
+        .expect("the server answers the loopback request");
+    let status = response.status();
+    let body: Value = response.json().await.expect("the route returns JSON");
+
+    stop.send_replace(true);
+    timeout(TEST_BUDGET, server)
+        .await
+        .expect("the server drains after the request finishes")
+        .expect("the server task completes")
+        .expect("the listener shuts down cleanly");
+
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the listener supplies the client IP needed by the handler"
+    );
+    assert_eq!(body["client_ip"], "127.0.0.1");
+}
+
+#[tokio::test]
+async fn client_ip_reports_server_problem_without_peer() {
     let (status, headers, body) =
         call(listener_router(ListenerKind::Public), request(HEADERS_PATH)).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
@@ -198,7 +237,7 @@ fn proxy_network(cidr: &str) -> IpNet {
 fn from_peer(builder: RequestBuilder, peer: &str) -> Request {
     let address: SocketAddr = peer.parse().expect("the fixture has a valid peer address");
     builder
-        .extension(ConnectInfo(address))
+        .extension(address)
         .body(Body::empty())
         .expect("the fixture has valid request headers")
 }
