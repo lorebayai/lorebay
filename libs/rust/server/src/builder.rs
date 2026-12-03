@@ -22,6 +22,7 @@ use lorebay_types::{Clock, Parts, Surface, SystemClock};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigrationTrait;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 use crate::consumers::oss_consumers;
 use crate::jobs::oss_jobs;
@@ -208,13 +209,15 @@ impl ServerBuilder {
         self
     }
 
-    /// Serves the built router on the public listener until the listener fails.
+    /// Serves on `server.bind` until the process stops; returns only on bind or build errors.
     pub async fn run(self) -> Result<()> {
         let bind = self.config.server.bind;
         let listener = TcpListener::bind(bind)
             .await
             .with_context(|| format!("cannot bind the public listener to {bind}"))?;
-        axum::serve(listener, self.build().await?)
+        // Dropping the sender would stop `serve` immediately.
+        let (_shutdown, stopped) = watch::channel(false);
+        lorebay_http::serve(listener, self.build().await?, stopped)
             .await
             .context("the public listener stopped")
     }

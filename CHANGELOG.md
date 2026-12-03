@@ -61,6 +61,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `ServerBuilder::build()` is async and returns
   `Result<Router>`; call `build().await?` to create the data directory and
   open the database and local stores.
+- **Breaking:** `ServerBuilder::run()` serves through
+  `lorebay_http::serve`, as `lorebayd` does: every route gets the peer
+  `SocketAddr` extension, and connections are HTTP/1.1 without upgrades.
 - **Breaking:** `ServerConfig` gains `database_url`, `data_directory`,
   `public_url`, `users_file: Option<PathBuf>`, upload settings and file
   cleanup ages. Use its builder or defaults for the new keys. Auth's
