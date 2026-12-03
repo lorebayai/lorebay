@@ -374,6 +374,29 @@ export const BackupCodesCopied: Story = {
     );
   },
 };
+export const BackupCodesCopyFailed: Story = {
+  ...BackupCodesShown,
+  beforeEach: () => {
+    const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error("Clipboard denied")),
+      },
+    });
+    return () => {
+      if (saved) Object.defineProperty(navigator, "clipboard", saved);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    };
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /^Copy$/ }),
+    );
+    await canvas.findByText("Couldn't copy");
+  },
+};
 export const BackupCodesAfterClose: Story = {
   render: () => <BackupExample state="closed" />,
 };

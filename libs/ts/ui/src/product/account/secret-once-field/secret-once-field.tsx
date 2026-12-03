@@ -12,7 +12,6 @@ import { Icon } from "../../../icon";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
 import { CopyButton } from "../../../primitives/copy-button";
-import { ClipboardCompletion } from "../../../primitives/copy-button/clipboard-completion";
 import {
   Dialog,
   DialogBackdrop,
@@ -447,18 +446,15 @@ function BackupCodes({
       </ol>
       <div className={styles.actions}>
         {codes && (
-          <ClipboardCompletion
-            value={(result) => {
+          <CopyButton
+            ref={copyRef}
+            text={text}
+            size={size}
+            selectionRef={codeList}
+            onResult={(result) => {
               if (result === "copied") onSave();
             }}
-          >
-            <CopyButton
-              ref={copyRef}
-              text={text}
-              size={size}
-              selectionRef={setup ? codeList : undefined}
-            />
-          </ClipboardCompletion>
+          />
         )}
         <Button
           size={size}

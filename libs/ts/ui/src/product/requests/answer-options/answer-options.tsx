@@ -467,6 +467,19 @@ export function AnswerOptions({
       event.preventDefault();
       event.stopPropagation();
       restoreOptions(option);
+      return;
+    }
+    if (
+      event.key === "Enter" &&
+      event.currentTarget instanceof HTMLTextAreaElement &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      event.currentTarget.form?.requestSubmit();
     }
   }
 

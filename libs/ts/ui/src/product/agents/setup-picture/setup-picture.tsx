@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import {
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -179,6 +180,7 @@ export function SetupPicture({
   const timers = useRef(new Map<string, number>());
   const generation = useRef(0);
   const attempts = useRef<Partial<Record<CopyKey, number>>>({});
+  const failedCopies = useRef(new Map<CopyKey, string>());
   const body = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const firstCopy = useRef<HTMLButtonElement>(null);
@@ -379,7 +381,15 @@ export function SetupPicture({
       setFeedback((prior) => ({ ...prior, [key]: undefined }));
     });
 
-    if (result === "failed") return;
+    if (result === "failed") {
+      failedCopies.current.set(key, value);
+      return;
+    }
+    failedCopies.current.delete(key);
+    applyCopied(key, attempt, turningPage);
+  }
+
+  function applyCopied(key: CopyKey, attempt: number, turningPage: boolean) {
     setCopied((prior) => ({ ...prior, [key]: true }));
     if (key === "name" || key === "address") {
       setPage(1);
@@ -407,6 +417,30 @@ export function SetupPicture({
       }
     }
   }
+
+  const confirmManualCopy = useEffectEvent(() => {
+    const words = (text: string) => text.replace(/\s+/gu, " ").trim();
+    const selected = words(document.getSelection()?.toString() ?? "");
+    if (!selected) return;
+    for (const [key, value] of failedCopies.current) {
+      if (words(value) !== selected) continue;
+      failedCopies.current.delete(key);
+      const attempt = (attempts.current[key] ?? 0) + 1;
+      attempts.current[key] = attempt;
+      setManual(undefined);
+      setFeedback((prior) => ({ ...prior, [key]: "copied" }));
+      later(`feedback-${key}`, 1600, () => {
+        setFeedback((prior) => ({ ...prior, [key]: undefined }));
+      });
+      applyCopied(key, attempt, false);
+    }
+  });
+  useEffect(() => {
+    document.addEventListener("copy", confirmManualCopy);
+    return () => {
+      document.removeEventListener("copy", confirmManualCopy);
+    };
+  }, []);
 
   function dismissSkill() {
     setSkillDismissed(true);
