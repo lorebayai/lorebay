@@ -43,8 +43,8 @@ that depends on a crate under `libs/rust/` can observe.
   `libs/rust/`, and take the workspace version.
 - `lorebay-types` adds `Parts`, a map holding one value per type, and the
   `Unsupported` error. `lorebay-core` adds the `Entitlements` port
-  with its `Unlimited` default, the `ChangeConsumer` trait with `Event`,
-  `Config`, `jobs`, `consumers`, `retention_rules` and `migrations`.
+  with its `Unlimited` default; the `ChangeConsumer` trait with `Event`;
+  and `Config`, `jobs`, `consumers`, `retention_rules` and `migrations`.
   Core's `consumers` and `retention_rules` return empty lists.
   `lorebay-mcp` adds `McpState`, `state` and `routes`, which serves nothing
   yet.
