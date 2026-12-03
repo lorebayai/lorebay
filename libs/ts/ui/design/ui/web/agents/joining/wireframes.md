@@ -1,0 +1,44 @@
+# Joining
+
+The Joining screen's text wireframes, one state per heading. [Agents screens](../overview.md) explains the marks they use. What the agent says as it joins is [Joining from chat](../../../core/agents/joining-from-chat/wireframes.md#joining-from-chat-1).
+
+## The consent page
+
+Lorebay's own page, opened by the tool's sign-in. Three rows lead; the
+second holds the relay grant for a tool that posts only to the person. For
+a person who may only read in the org's spaces, the second row describes
+read-only access in the Rowanfield spaces the tool joins. What exactly ›
+gives the same permissions in detail. The name warning appears while the tool's mark is unverified.
+Adding Claude Code to Harbor, already on Claude app, and adding Tide as a
+second agent keep the permissions, terms and disconnect line in view.
+Both use Cancel and Add.
+
+For a tool that can post in shared channels, the page also asks
+"Where does this tool post? ( ) Only to you ( ) In a shared team channel"
+above its last line. On "In a shared team channel", picked or declared by
+the tool, the second row reads "This chat gets links. Open Lorebay to
+answer." A tool's declared answer can't be changed. Every other tool, Codex
+here, posts only to the person, as What exactly › says.
+
+Stories in Storybook
+
+- Consent
+- Consent on a phone
+- Viewer
+- Unverified tool
+- Add a tool
+- Add an agent
+- Choose where the tool posts
+- Shared channel declared by the tool
+
+## Choose the org
+
+A tool whose sign-in names no org opens the consent page with one
+question above its rows: which namespace the tool works in, the person's
+own or an org they're in, as the CLI code page asks. The person picks one
+before Connect. The heading and "Works only in Acme." then name the one
+picked. A person who may act in one namespace alone gets no question.
+
+Stories in Storybook
+
+- Choose the org

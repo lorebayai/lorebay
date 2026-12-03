@@ -1,0 +1,10 @@
+# Waiting on you
+
+Requests that wait on you, with the decision or outcome in the selected pane.
+
+Its states, in [the wireframes](wireframes.md):
+
+- [Waiting on you, the Inbox's default tab](wireframes.md#waiting-on-you-the-inboxs-default-tab)
+- [Resolved, with Not me](wireframes.md#resolved-with-not-me)
+- [Not me with effects](wireframes.md#not-me-with-effects)
+- [Waiting on you on a phone](wireframes.md#waiting-on-you-on-a-phone)

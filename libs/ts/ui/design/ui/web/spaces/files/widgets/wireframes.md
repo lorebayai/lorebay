@@ -1,0 +1,37 @@
+# Widgets
+
+The Widgets screen's states, one state per heading. [Files screens](../overview.md) explains the marks they use.
+
+## Evidence for checks
+
+Stories: Evidence for checks, and on a phone.
+
+The Files page shows the widget at size L on desktop and in its compact
+form on a phone. Each check of an active goal sits beside its evidence at
+the version it verified, checks lacking evidence everyone here can open
+first. Its See all opens the library's Evidence chip, grouped by goal.
+
+When there are no checks, it says "No checks yet".
+When every check has readable evidence, it says "Every check has
+evidence". Checks with missing evidence still show in a space with no
+files.
+Stories: No checks, and on a phone.
+Stories: Every check covered, and on a phone.
+Stories: No files, with checks, and on a phone.
+
+## Storage near the limit
+
+Stories: Storage near the limit, and on a phone.
+
+The Storage widget in its M form, as Jordan, an owner of the space, sees
+it at 80% of the storage limit the server sets and shows, marked where new
+files stop. Trim older versions shows to the space's owners and admins.
+Below the bars sits its `storageFooter` place, the foot a server may fill
+under Storage.
+
+## Trim older versions
+
+Story: Trim older versions.
+
+The dialog a space's leads open from Storage. Apart from it, a lead
+deletes one version at a time from the file view.

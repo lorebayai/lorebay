@@ -1,0 +1,90 @@
+# Review
+
+The Review screen's text wireframes, one state per heading. [Knowledge screens](../overview.md) explains the marks they use.
+
+
+## Review view
+
+The space's open changes grouped by batch or folder. Waiting on you
+comes first, then You can also decide and From your agents. Other open
+changes appear as a count. Ages are in words, with a count bar on a
+phone. Opening a row puts its review in the pane.
+
+Stories in Storybook
+
+- Review · by folder
+- Review · Contributor
+- Review · can also decide
+- Review View
+
+## Review, one task's batch
+
+Elena Ortiz reviews Quill's proposed changes to Crew plan limits.
+The difference and proposed result are within the pane. Approve all
+unlocks when the applicable changes are viewed. A Contributor's own
+party's changes offer Decline. A Rule approval shows the whole
+difference of the revision at the step-up confirmation. Comments under
+the rationale opens the proposal's
+[Comments](../../../shell/comments/wireframes.md#comments-on-a-proposal).
+
+Stories in Storybook
+
+- Review, one task's batch
+- Review · own party
+- Review · partly stale, one declined
+- Rule change · confirmation
+- Crew plan limits review
+- Rule review
+- Rule Confirm
+
+## Phone, one proposal
+
+Review shows one change at a time. The foot keeps the
+available decisions and the next change in reach. The last change
+opens the end of the batch.
+
+Stories in Storybook
+
+- Phone, one proposal
+- Review Crew Phone
+- Rule Confirm Phone
+
+## Phone, the end of a batch
+
+The screen after the last change gives the viewed state of
+each change and opens an unviewed one. Approve all unlocks once every
+applicable change is viewed.
+
+Stories in Storybook
+
+- Phone, the end of a batch
+- R-34 · 3 of 3 viewed
+- End Of Batch Phone
+
+## Decided proposal
+
+A decided proposal keeps its thread on the decision record,
+beside Review complete and its outcome. Space members read it, comment
+and reply; a Viewer reads it with the composer's Viewer line. Deciding
+with Comments open leaves the thread open.
+
+Stories in Storybook
+
+- Decided proposal ·
+  Phone
+- Declined with Comments open ·
+  Phone
+- Approved, Viewer ·
+  Phone
+
+## Erased proposal
+
+An erased proposal keeps who proposed it and its decision
+record, headed Change erased by the person who erased it and the date.
+Its text, rationale and difference are gone, and so are its comments and
+replies, with no Comments and no composer.
+
+Stories in Storybook
+
+- Erased proposal ·
+  Phone

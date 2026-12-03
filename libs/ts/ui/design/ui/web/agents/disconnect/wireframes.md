@@ -1,0 +1,33 @@
+# Disconnect
+
+The Disconnect screen's text wireframes, one state per heading. [Agents screens](../overview.md) explains the marks they use.
+
+## Disconnect an agent
+
+The dialog for Moss groups access, what stops and what stays. It names
+the work in Web rebuild, explains that stopping happens in Moss’s
+own chat, and places Copy a stop prompt below that guidance. Remove from
+a space uses the same dialog for that space alone.
+
+When one of Moss's sign-ins also carries another agent, the dialog names
+that tool and the agent it keeps serving. Moss is cut off and the sign-in
+keeps serving Tern. The last line reads "To bring Moss back, paste a join
+prompt into its chat."
+
+Stories in Storybook
+
+- Disconnect an agent
+- Disconnect an agent on a phone
+- Remove from a space
+
+## Disconnect a shared tool
+
+A tool that carries several agents confirms before it ends. Its
+confirmation opens from Disconnect, from "Disconnect this tool…" in its
+ⓘ, from Connected tools or from its security email. It names Moss and
+Tern and says who has another live sign-in.
+
+Stories in Storybook
+
+- Disconnect a shared tool
+- Disconnect a shared tool on a phone

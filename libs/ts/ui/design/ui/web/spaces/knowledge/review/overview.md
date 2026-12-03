@@ -1,0 +1,13 @@
+# Review
+
+Review open changes to Knowledge by batch or folder. The opened proposal
+is in its pane, with decisions at the foot.
+
+Its states, in [the wireframes](wireframes.md):
+
+- [Review view](wireframes.md#review-view)
+- [Review, one task's batch](wireframes.md#review-one-tasks-batch)
+- [Phone, one proposal](wireframes.md#phone-one-proposal)
+- [Phone, the end of a batch](wireframes.md#phone-the-end-of-a-batch)
+- [Decided proposal](wireframes.md#decided-proposal)
+- [Erased proposal](wireframes.md#erased-proposal)

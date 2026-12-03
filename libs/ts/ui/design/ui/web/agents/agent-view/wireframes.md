@@ -1,0 +1,40 @@
+# Agent view
+
+The Agent view screen's states, one state per heading. [Agents screens](../overview.md) explains the marks they use.
+
+## The agent view
+
+Story: The agent view.
+
+One agent's view at `/agents/<name>`, in a side panel, or as a
+full page when opened directly. What waits comes first, followed by its
+work and spend, and the lines a server adds. Its spaces, sign-ins and sponsor share the same facts in
+both forms. A
+connected tool's line says "unverified" only while its mark isn't verified,
+with the rest behind ⓘ. Copy a prompt's menu ends with a collapsed
+"Advanced ▸" only for a coding tool's agent, holding "Add an unattended
+run", which first asks "For which space?" when the agent works in
+several, from the prompt menu.
+
+Each connected tool's line also says whether it posts in a shared team
+channel, and who said so: you or the tool.
+
+While an agent has one live tool, that tool is a plain line, and
+Disconnect covers it. A tool that carries another agent adds "shared with
+Tern ⓘ" to its line, such as "Claude Code · used now · shared with Tern
+ⓘ", and its ⓘ holds "Moss and Tern share this connected tool. Telling
+them apart is a label, not a boundary." and "Disconnect this tool…", which
+opens
+[its confirmation](../disconnect/wireframes.md#disconnect-a-shared-tool).
+
+Copy a prompt for Lark, opened, with Advanced closed and then opened. A
+chat app's agent has no Advanced line.
+
+## The agent view on a phone
+
+Story: The agent view on a phone.
+
+The same agent record in one column. The dock holds Answer
+while a question waits on the reader, otherwise Copy a prompt. Disconnect
+opens from the record menu. Sign-ins and space removal use the same
+consequence confirmations as the desktop record.

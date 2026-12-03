@@ -1,0 +1,68 @@
+# Profile
+
+The Profile screen's states and their Storybook stories. [Accounts screens](../overview.md) explains the marks they use.
+
+## Settings, Profile
+
+Elena Ortiz's photo and name lead the Profile tray. Edit opens one field
+at a time. A link goes to the new address to confirm, and the current email
+stays on the row until the change is confirmed. Where the account store's
+platform links both addresses, a link goes to each, and the row shows the
+first one confirmed until the other is. On a computer, the area rail keeps the settings sidebar
+beside the page. On a phone, Back in the page header opens the Me index.
+
+The settings sidebar lists Profile, Sign-in & security, Notifications and
+Appearance, then the entries the server adds, then Developer last, with
+Tokens, Webhooks, API reference and Plugin commands; each shows only where
+its surface is released. Export my spaces and Delete account are at the
+bottom of Profile on a computer. If the server's own rule holds the
+deletion back, Profile shows its refusal in the server's own words, and
+nothing is deleted.
+
+Stories in Storybook
+
+- Profile, two sections
+- Profile, two sections on a phone
+- Profile, every section
+- Profile, every section on a phone
+- Editing a name
+- Editing a name on a phone
+- One email confirmed
+- One email confirmed on a phone
+- Me on a phone
+
+```text
+┌──────────┬───────────────────────────────────────────────────────────────────────────────────────┐
+│ Acme ▾   │ Settings › Profile                                                                    │
+│          ├────────────────────┬──────────────────────────────────────────────────────────────────┤
+│ Home     │ Settings           │                                                                  │
+│ Search   │ Profile          ◀ │ Profile                                                          │
+│ Inbox 3  │ Sign-in & security │ Photo       (M)  [ Change ]                                      │
+│ Feed     │ Notifications      │ Name        [ Maya Chen                      ]                   │
+│ Spaces • │ Appearance         │ Username    lorebay.example.com/[ maya ]                         │
+│ Agents   │ ‹settingsNavItems› │             Old links work until someone else takes it.          │
+│          │                    │             Your agents, tokens and webhooks keep working.       │
+│          │ DEVELOPER          │ Email       maya@acme.example   [ Change ]                       │
+│          │ Tokens             │             A link goes to the new address to confirm.           │
+│          │ Webhooks           │ Time zone   [ Europe/Berlin ▾ ]  for due times and emails        │
+│          │ API reference ›    │ ──────────────────────────────────────────────────────────────── │
+│          │ Plugin commands ›  │ Export my spaces ›                                               │
+│          │                    │ DELETE ACCOUNT                                                   │
+│          │                    │ the server's refusal, in its words                               │
+│ (M) Maya │                    │ [ Delete my account… ]                                           │
+└──────────┴────────────────────┴──────────────────────────────────────────────────────────────────┘
+```
+
+‹settingsNavItems› = the slot for the entries the server adds. (M) = you.
+
+## Delete your account
+
+On a computer. The dialog groups counted losses in the person's own
+namespace, what stops in each org and the work that stays there as a
+former member's. Export my spaces opens the export of the person's own
+namespace. The person types their current email to confirm and signs in
+again if their last sign-in isn't fresh by the server's rule.
+
+Storybook: Delete your account · Held back by the server's rule.
+
+Storybook confirmation on a phone: Delete your account.

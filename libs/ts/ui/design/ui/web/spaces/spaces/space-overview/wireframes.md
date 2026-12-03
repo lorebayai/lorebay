@@ -1,0 +1,72 @@
+# Overview
+
+The Overview screen's states, one state per heading. [Spaces screens](../overview.md) explains the marks they use.
+
+## Overview
+
+Story: Overview.
+Stories: Live now, Latest results and Pinned at S ·
+M ·
+L ·
+Empty ·
+Viewer ·
+Read-only.
+
+- Mixed space pins
+- Space pins as a Viewer
+- Live now · Tasks panel
+
+The Overview on the Balanced template, filled with Crew launch's
+records as Elena, a space Owner, sees them. Counts and Edit layout
+stand above the template's widgets, each at its size: M two thirds of a
+row, S one third. The question waiting on Elena has its action in place,
+with the chat hint under the choices when she has a chat for it.
+Each widget's rows are shown in its own area: the
+[Goals widget](../../goals/widgets/wireframes.md#goals-widget),
+[Waiting on people](../../requests/waiting-on-people/wireframes.md#waiting-on-people-a-spaces-full-list),
+[At work now](../../tasks/widgets/wireframes.md#at-work-now) and the [Feed](../../../catch-up/catch-up/feed/wireframes.md#feed-1);
+Deadlines, Since you looked and the Feed are drawn at S.
+
+## Overview on a phone
+
+Story: Overview on a phone.
+Stories: Live now, Latest results and Pinned on a phone ·
+Empty on a phone.
+
+- Mixed space pins on a phone
+- Space pins as a Viewer on a phone
+- Live now · Tasks panel on a phone
+
+The same Overview on a phone: the counts, then the same widgets in
+the same order, each in its compact form, with no Edit layout. Goals shows
+the three worst rows. The question waiting on Elena keeps its action; the
+Answer dock appears only while its card is out of view. Opening the
+question shows the chat hint under the choices in the sheet.
+
+## A new space's Overview
+
+Story: A new space's Overview.
+
+A new space opens with the setup card, here for a reader in an
+org who sponsors no agent, as [Get started](../get-started/wireframes.md#get-started-1) draws its states.
+It sits below any widget holding a request in this space that waits on the
+reader; when no widget holds one, the line "1 waiting on you · Open" sits
+directly above it. The Inbox count of 3 comes from other spaces, so no
+line shows here. Goals reads "No goals · New goal ›", and "No goals" for
+Viewers; each other empty widget shows its own one-line empty copy. Each
+shows its records as soon as the first exists. The setup card and the
+marked sample leave all six Balanced widgets in their saved order.
+
+## A new space's Overview on a phone
+
+Story: A new space's Overview on a phone.
+
+The same space on a phone: the setup card first, then the empty
+widgets in the layout's order, each in its compact form.
+
+## Edit layout
+
+Story: Edit layout.
+Where `layout_versions` is released, Versions › sits beside Reset to template.
+
+- Manage pins in Edit layout
