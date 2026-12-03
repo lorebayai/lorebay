@@ -13,6 +13,15 @@ pub use serve::*;
 
 mod config;
 mod contract;
+#[expect(
+    dead_code,
+    reason = "The migration is available before the sea-orm-cli entities have store callers"
+)]
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "sea-orm-cli emits columns in database order"
+)]
+mod entity;
 mod envelope;
 mod migration;
 mod pagination;
