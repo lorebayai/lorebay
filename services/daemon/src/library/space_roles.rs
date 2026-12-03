@@ -1,8 +1,8 @@
 use futures_util::future::BoxFuture;
+use lorebay_core::members::{read_memberships, read_role};
 use lorebay_core::{Membership, MembershipPage, OperationHandle, SpaceRole, SpaceRoles};
 
-use crate::domain::{TENANT_ID, read_role};
-use crate::repository::member::MemberRepository;
+use crate::domain::TENANT_ID;
 
 pub(super) struct Roles;
 
@@ -25,20 +25,7 @@ impl SpaceRoles for Roles {
             if request.tenant_id != TENANT_ID {
                 return Ok(Vec::new());
             }
-            let rows = MemberRepository::builder()
-                .connection(handle.transaction())
-                .build()
-                .memberships(request.person_id, request.after_number, request.limit)
-                .await?;
-            rows.into_iter()
-                .map(|row| {
-                    Ok(Membership {
-                        space_id: row.space_id,
-                        space_number: row.space_number,
-                        role: SpaceRole::try_from(row.role.as_str())?,
-                    })
-                })
-                .collect()
+            read_memberships(handle, request).await
         })
     }
 }

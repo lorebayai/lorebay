@@ -2,7 +2,6 @@
 
 pub mod agent_sign_in;
 pub mod device_sign_in_request;
-pub mod member;
 pub mod oauth_client;
 pub mod oauth_code;
 pub mod person_sign_in;

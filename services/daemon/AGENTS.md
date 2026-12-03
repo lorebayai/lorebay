@@ -15,7 +15,7 @@ Follow these playbook fragments:
   `readiness`, which probes the configured HTTP `/readyz`. Neither command
   starts a server.
 - The `lorebay-daemon-migration` crate, in `libs/rust/daemon-migration/`, owns
-  Lorebay's schema migrations.
+  sign-in schema migrations; Core's migrations own spaces and members.
 - Beside the folders of
   [rust-services.md](../../playbook/topics/rust-services.md#crate), the
   source has `library/` for Lorebay's implementations of the library
@@ -46,8 +46,9 @@ calls the database layer.
 - Domain functions check permissions for the operations they own, using
   the library's permission rules and Lorebay's own, in the library's order
   of space and task checks.
-- Library writes and composed space creation use the library's write entry
-  with Lorebay's transaction adapter.
+- Space creation and member operations call `lorebay_core::members`;
+  the daemon runs the tenant bootstrap. Library writes use the library's
+  write entry with Lorebay's transaction adapter.
 
 ### Transports
 

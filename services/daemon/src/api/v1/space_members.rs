@@ -3,6 +3,10 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use lorebay_core::SpaceRole;
+use lorebay_core::members::{
+    SpaceMember, SpaceMemberError, add_space_member, change_space_member_role, list_space_members,
+    remove_space_member,
+};
 use lorebay_http::{Envelope, ListQuery, Meta};
 use lorebay_problem::FieldError;
 use serde::{Deserialize, Serialize};
@@ -10,10 +14,6 @@ use typed_builder::TypedBuilder;
 
 use crate::api::{ApiError, invalid_json, invalid_query, page_options};
 use crate::domain::caller::VerifiedCaller;
-use crate::domain::{
-    SpaceMember, SpaceMemberError, add_space_member, change_space_member_role, list_space_members,
-    remove_space_member,
-};
 use crate::server::ServerState;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
@@ -76,7 +76,7 @@ impl From<SpaceMemberError> for ApiError {
             SpaceMemberError::InvalidCursor => invalid_query("cursor"),
             SpaceMemberError::NotFound => Self::SpaceMemberNotFound,
             SpaceMemberError::UserNotFound => Self::UserNotFound,
-            error @ (SpaceMemberError::Database(_) | SpaceMemberError::Internal(_)) => {
+            error => {
                 tracing::error!(%error, "space member operation failed");
                 Self::Internal
             }
@@ -92,7 +92,13 @@ pub(crate) async fn list(
 ) -> Result<Envelope<Vec<SpaceMemberResponse>>, ApiError> {
     let Path(key) = key.map_err(invalid_path)?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = list_space_members(&state.database, &caller, &key, page_options(query)?).await?;
+    let page = list_space_members(
+        &state.library,
+        &caller.library_caller(),
+        &key,
+        page_options(query)?,
+    )
+    .await?;
     Ok(Envelope::builder()
         .data(
             page.items
@@ -113,7 +119,14 @@ pub(crate) async fn add(
     let Path((key, username)) = path.map_err(invalid_path)?;
     let Json(request) = request.map_err(invalid_json)?;
     let role = request.added_role()?;
-    let space_member = add_space_member(&state.database, &caller, &key, &username, role).await?;
+    let space_member = add_space_member(
+        &state.library,
+        &caller.library_caller(),
+        &key,
+        &username,
+        role,
+    )
+    .await?;
     Ok((
         StatusCode::CREATED,
         Envelope::builder().data(space_member).build(),
@@ -129,8 +142,8 @@ pub(crate) async fn change_role(
     let Path((key, username)) = path.map_err(invalid_path)?;
     let Json(request) = request.map_err(invalid_json)?;
     let space_member = change_space_member_role(
-        &state.database,
-        &caller,
+        &state.library,
+        &caller.library_caller(),
         &key,
         &username,
         request.try_into()?,
@@ -145,7 +158,7 @@ pub(crate) async fn remove(
     path: Result<Path<(String, String)>, PathRejection>,
 ) -> Result<Envelope<()>, ApiError> {
     let Path((key, username)) = path.map_err(invalid_path)?;
-    remove_space_member(&state.database, &caller, &key, &username).await?;
+    remove_space_member(&state.library, &caller.library_caller(), &key, &username).await?;
     Ok(Envelope::builder().data(()).build())
 }
 

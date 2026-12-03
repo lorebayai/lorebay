@@ -38,6 +38,13 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-core-migration`'s create migration also creates
+  `member`; a database where it already ran lacks the table and must be
+  recreated.
+- `lorebay-core` adds the public module `members`: space creation that makes
+  the caller owner, adding, changing and removing members, the roster (which
+  reads the Host's `agent_sign_in`), role and membership reads, and membership
+  deletion for account removal.
 - **Breaking:** `lorebay-types`: `Secret`'s `Debug` output is `[redacted]`,
   and `Secret` implements `Display` with the same text. `lorebay-types` adds
   the keyset cursor codec (`encode_keyset_cursor`, `decode_keyset_cursor`,

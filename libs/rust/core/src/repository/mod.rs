@@ -6,6 +6,7 @@ pub(crate) use knowledge::{
     DeletedKnowledgeRow, KnowledgeListRequest, KnowledgeListRow, KnowledgeRepository,
 };
 pub(crate) use knowledge_version::{KnowledgeVersionRepository, KnowledgeVersionRow};
+pub(crate) use member::{MemberRecord, MemberRepository, RosterAfter};
 pub(crate) use person::PersonRepository;
 pub(crate) use person_request::{
     PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository, PersonRequestRow,
@@ -22,6 +23,7 @@ mod cleanup;
 mod cleanup_file;
 mod knowledge;
 mod knowledge_version;
+mod member;
 mod person;
 mod person_request;
 mod space;

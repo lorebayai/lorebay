@@ -5,7 +5,6 @@ use sea_orm::{
 };
 use typed_builder::TypedBuilder;
 
-use crate::entity::agent_sign_in;
 use crate::entity::member::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
@@ -166,7 +165,7 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
         .column((SpacePerson::Table, SpacePerson::Username))
         .column((Entity, Column::Role))
         .expr_as(
-            Expr::col((agent_sign_in::Entity, agent_sign_in::Column::Name)),
+            Expr::col((AgentSignIn::Table, AgentSignIn::Name)),
             Roster::AgentName,
         )
         .expr_as(Expr::val("agent"), Roster::Kind)
@@ -176,9 +175,9 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
             Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
         )
         .inner_join(
-            agent_sign_in::Entity,
+            AgentSignIn::Table,
             Expr::col((Entity, Column::AccountId))
-                .equals((agent_sign_in::Entity, agent_sign_in::Column::AccountId)),
+                .equals((AgentSignIn::Table, AgentSignIn::AccountId)),
         )
         .and_where(Expr::col((Entity, Column::SpaceId)).eq(space_id))
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
@@ -193,4 +192,12 @@ enum SpacePerson {
     Table,
     TenantId,
     Username,
+}
+
+// agent_sign_in belongs to the sign-in schema; naming it here keeps Core off lorebay-auth.
+#[derive(DeriveIden)]
+enum AgentSignIn {
+    AccountId,
+    Name,
+    Table,
 }
