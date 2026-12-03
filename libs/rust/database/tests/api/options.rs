@@ -1,9 +1,26 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+#[cfg(not(feature = "postgres"))]
+use std::time::Duration;
 
+#[cfg(not(feature = "postgres"))]
+use lorebay_database::LeaseConnection;
 use lorebay_database::{Backend, Database, DatabaseError, DatabaseOptions};
 use lorebay_testkit::database::sqlite;
+#[cfg(not(feature = "postgres"))]
+use sea_orm::DbErr;
 use tokio::fs;
+
+#[cfg(not(feature = "postgres"))]
+#[tokio::test]
+async fn postgres_leases_report_missing_feature() {
+    let url = "postgres://localhost/example".to_owned().into();
+    let result = LeaseConnection::open(&url, Duration::from_secs(20)).await;
+    assert!(
+        matches!(result, Err(DbErr::Conn(error)) if error.to_string().contains("lorebay-database/postgres")),
+        "the connection error identifies the feature required to open a lease session"
+    );
+}
 
 #[tokio::test]
 async fn connect_refuses_url_of_other_database() {

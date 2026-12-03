@@ -1,11 +1,18 @@
+#[cfg(feature = "postgres")]
 use std::collections::HashSet;
+#[cfg(not(feature = "postgres"))]
+use std::convert::Infallible;
 use std::time::Duration;
 
 use lorebay_types::Secret;
 use sea_orm::{DbErr, RuntimeErr};
+#[cfg(feature = "postgres")]
 use sqlx::Connection;
+#[cfg(feature = "postgres")]
 use sqlx::postgres::{PgConnectOptions, PgConnection};
+#[cfg(feature = "postgres")]
 use tracing::Dispatch;
+#[cfg(feature = "postgres")]
 use tracing::instrument::WithSubscriber;
 
 /// The advisory lock class every job lease takes; the one-key form is the migration lock's.
@@ -15,10 +22,15 @@ pub const LEASE_CLASS: i32 = 0x6a6f_6273;
 /// After a failed or cancelled call, close or drop the session to release its locks.
 // SeaORM has no handle on one session outside a pool, and advisory locks live on their session.
 pub struct LeaseConnection {
+    #[cfg(feature = "postgres")]
     connection: PgConnection,
+    #[cfg(feature = "postgres")]
     held: Option<HashSet<i32>>,
+    #[cfg(not(feature = "postgres"))]
+    unavailable: Infallible,
 }
 
+#[cfg(feature = "postgres")]
 impl LeaseConnection {
     /// Opens a read-only session that Postgres ends after the configured idle time.
     pub async fn open(url: &Secret<String>, idle_session_timeout: Duration) -> Result<Self, DbErr> {
@@ -142,6 +154,36 @@ impl LeaseConnection {
     }
 }
 
+#[cfg(feature = "postgres")]
 fn connection_error(error: sqlx::Error) -> DbErr {
     DbErr::Conn(RuntimeErr::SqlxError(error.into()))
+}
+
+#[cfg(not(feature = "postgres"))]
+impl LeaseConnection {
+    /// Returns a connection error until the Host enables the Postgres backend.
+    pub async fn open(
+        _url: &Secret<String>,
+        _idle_session_timeout: Duration,
+    ) -> Result<Self, DbErr> {
+        Err(DbErr::Conn(RuntimeErr::Internal(
+            "Postgres job leases require the lorebay-database/postgres feature".into(),
+        )))
+    }
+
+    pub async fn try_take(&mut self, _keys: &[i32]) -> Result<Vec<i32>, DbErr> {
+        match self.unavailable {}
+    }
+
+    pub async fn free(&mut self, _key: i32) -> Result<bool, DbErr> {
+        match self.unavailable {}
+    }
+
+    pub async fn heartbeat(&mut self) -> Result<(), DbErr> {
+        match self.unavailable {}
+    }
+
+    pub async fn close(self) -> Result<(), DbErr> {
+        match self.unavailable {}
+    }
 }
