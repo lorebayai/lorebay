@@ -66,7 +66,7 @@ pub(crate) async fn log_in(
     let Json(request) = request.map_err(invalid_json)?;
     request.validate()?;
     let tokens = person_sign_in::log_in(
-        &state.identity,
+        &state,
         &state.database,
         peer.ip(),
         request.username,
@@ -86,12 +86,8 @@ pub(crate) async fn refresh(
 ) -> Result<Response, AuthError> {
     let Json(request) = request.map_err(invalid_json)?;
     validate_field("refresh_token", request.refresh_token.expose())?;
-    let tokens = person_sign_in::refresh(
-        &state.identity,
-        &state.database,
-        request.refresh_token.expose(),
-    )
-    .await?;
+    let tokens =
+        person_sign_in::refresh(&state, &state.database, request.refresh_token.expose()).await?;
     Ok((
         no_store_headers(),
         Envelope::<TokenResponse>::builder().data(tokens).build(),

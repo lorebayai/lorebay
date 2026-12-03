@@ -1,6 +1,7 @@
 use typed_builder::TypedBuilder;
 
-pub(crate) const MCP_PATH: &str = "/mcp";
+/// The MCP resource path advertised by the authorization server.
+pub const MCP_PATH: &str = "/mcp";
 pub(crate) const AUTHORIZATION_PATH: &str = "/oauth/authorize";
 pub(crate) const TOKEN_PATH: &str = "/oauth/token";
 pub(crate) const DEVICE_AUTHORIZATION_PATH: &str = "/oauth/device";

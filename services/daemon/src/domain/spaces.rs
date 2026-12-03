@@ -1,9 +1,8 @@
+use lorebay_auth::TENANT_ID;
 use lorebay_core::{
     Caller, LibraryState, TenantDetails, TenantError, create_tenant, rename_tenant, tenants_by_id,
 };
 use sea_orm::{DatabaseConnection, TransactionTrait};
-
-use super::TENANT_ID;
 
 pub(crate) async fn initialize_tenant(
     state: &LibraryState,

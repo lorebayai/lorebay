@@ -181,7 +181,6 @@ impl Config {
             .orphaned_file_lifetime_seconds(self.orphaned_file_lifetime_seconds)
             .auth(
                 lorebay_auth::Config::builder()
-                    .public_url(self.public_url.clone())
                     .registration_rate_limit(self.registration_rate_limit)
                     .registration_rate_window_seconds(self.registration_rate_window_seconds)
                     .access_token_lifetime_seconds(self.access_token_lifetime_seconds)

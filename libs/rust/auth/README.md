@@ -9,9 +9,10 @@ A host assembles `AuthState` through `state(&Parts)`, which reports missing
 parts. `routes()` exports API routes without a prefix; `oauth_routes()`
 exports the root OAuth and authorization metadata routes. `ConsentPages`
 lets a host supply its authorization and device verification pages. The
-default reports that no page is provided. `caller_resolver(&Parts, Surface)`
-accepts agent sign-ins for `Surface("mcp")` and person or agent sign-ins for
-the Web API. `sync_people` follows the host's tenant bootstrap.
+default returns 501 when no page is provided. `caller_resolver(&Parts, Surface)`
+accepts agent sign-ins for `MCP_SURFACE` and person or agent sign-ins for
+`WEB_API_SURFACE`, and rejects unknown surfaces. `sync_people` calls the
+host's tenant bootstrap before synchronizing its users snapshot.
 
 ## Usage
 

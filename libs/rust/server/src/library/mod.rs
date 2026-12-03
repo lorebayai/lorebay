@@ -2,18 +2,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use lorebay_auth::MCP_PATH;
 use lorebay_core::{CallerResolver, LibraryInterfaces, LibrarySettings, LibraryState};
 use sea_orm::DatabaseConnection;
 
 use crate::ServerConfig;
 use crate::local_files::LocalDirectory;
 
-pub fn library_settings(config: &ServerConfig) -> LibrarySettings {
+/// Uses the public origin and the host's MCP server name for client-visible metadata.
+pub fn library_settings(config: &ServerConfig, server_name: &str) -> LibrarySettings {
     let origin = config.public_url.trim_end_matches('/').to_owned();
     LibrarySettings::builder()
         .public_url(origin.clone())
-        .mcp_path("/mcp".to_owned())
-        .server_name(MCP_SERVER_NAME.to_owned())
+        .mcp_path(MCP_PATH.to_owned())
+        .server_name(server_name)
         .server_version(env!("CARGO_PKG_VERSION").to_owned())
         .authorization_server(origin)
         .upload_size_limit(config.upload_size_limit_bytes)
@@ -25,6 +27,7 @@ pub fn library_settings(config: &ServerConfig) -> LibrarySettings {
         .build()
 }
 
+/// Validates file cleanup ages and builds Core state with the supplied adapters.
 pub fn library_state(
     settings: LibrarySettings,
     database: &DatabaseConnection,
@@ -42,7 +45,6 @@ pub fn library_state(
     )
 }
 
-const MCP_SERVER_NAME: &str = "lorebayd";
 const INLINE_CONTENT_TYPES: [&str; 5] = [
     "image/gif",
     "image/jpeg",

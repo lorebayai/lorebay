@@ -14,10 +14,11 @@ use typed_builder::TypedBuilder;
 use super::authorization::{CLI_CLIENT_ID, validate_agent_name};
 use super::device_sign_in::{DeviceError, exchange_device_code};
 use super::person_sign_in::{
-    self, Identity, LoginError, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
+    self, LoginError, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
 };
 use super::token::{TokenKind, TokenSubject};
 use super::{TENANT_ID, primary_key, random_id};
+use crate::AuthState;
 use crate::entity::agent_sign_in::ActiveModel;
 use crate::entity::oauth_code::Model as Code;
 use crate::entity::{oauth_code, refresh_token_history};
@@ -82,22 +83,22 @@ impl From<LoginError> for TokenError {
 }
 
 pub(crate) async fn grant_tokens(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     grant: TokenGrant,
 ) -> Result<Tokens, TokenError> {
     match grant {
-        TokenGrant::AuthorizationCode(input) => exchange_code(identity, database, input).await,
+        TokenGrant::AuthorizationCode(input) => exchange_code(state, database, input).await,
         TokenGrant::DeviceCode {
             client_id,
             device_code,
-        } => Ok(exchange_device_code(identity, database, &client_id, &device_code).await?),
-        TokenGrant::RefreshToken(input) => refresh_tokens(identity, database, input).await,
+        } => Ok(exchange_device_code(state, database, &client_id, &device_code).await?),
+        TokenGrant::RefreshToken(input) => refresh_tokens(state, database, input).await,
     }
 }
 
 async fn exchange_code(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     input: CodeExchange,
 ) -> Result<Tokens, TokenError> {
@@ -137,9 +138,9 @@ async fn exchange_code(
             .await?;
     }
     let (id, tokens) = if is_cli {
-        person_sign_in::create_sign_in(identity, &transaction, account).await?
+        person_sign_in::create_sign_in(state, &transaction, account).await?
     } else {
-        create_agent(identity, &transaction, code.clone(), account, now).await?
+        create_agent(state, &transaction, code.clone(), account, now).await?
     };
     let mut model: oauth_code::ActiveModel = code.into();
     model.exchanged_at = Set(Some(now));
@@ -160,7 +161,7 @@ fn validate_code_agent_name(code: &Code) -> Result<(), TokenError> {
 }
 
 async fn create_agent(
-    identity: &Identity,
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     code: Code,
     account: Account,
@@ -169,7 +170,7 @@ async fn create_agent(
     let random_id = random_id().map_err(anyhow::Error::from)?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
-        identity,
+        state,
         TokenSubject::builder()
             .username(account.username.as_str())
             .random_id(random_id.as_str())
@@ -186,7 +187,7 @@ async fn create_agent(
         name: Set(code.agent_name.ok_or(TokenError::InvalidGrant)?),
         random_id: Set(random_id),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
-        refresh_expires_at: Set(sign_in_expiry(identity, now)),
+        refresh_expires_at: Set(sign_in_expiry(state, now)),
         created_at: Set(now),
     };
     AgentSignInRepository::builder()
@@ -205,7 +206,7 @@ async fn create_agent(
 }
 
 async fn refresh_agent(
-    identity: &Identity,
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     input: TokenRefresh,
     hash: &Secret<String>,
@@ -222,7 +223,7 @@ async fn refresh_agent(
     let account = active_account(transaction, &sign_in.account_id).await?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
-        identity,
+        state,
         TokenSubject::builder()
             .username(account.username.as_str())
             .random_id(sign_in.random_id.as_str())
@@ -244,13 +245,13 @@ async fn refresh_agent(
         .await?;
     let mut model: ActiveModel = sign_in.into();
     model.refresh_token_hash = Set(sha256_hex(refresh_token.expose()));
-    model.refresh_expires_at = Set(sign_in_expiry(identity, now));
+    model.refresh_expires_at = Set(sign_in_expiry(state, now));
     repository.update(model).await?;
     Ok(tokens)
 }
 
 async fn refresh_tokens(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     input: TokenRefresh,
 ) -> Result<Tokens, TokenError> {
@@ -282,9 +283,9 @@ async fn refresh_tokens(
         return Err(TokenError::InvalidGrant);
     }
     let tokens = if input.client_id == CLI_CLIENT_ID {
-        person_sign_in::rotate_refresh(identity, &transaction, &hash).await?
+        person_sign_in::rotate_refresh(state, &transaction, &hash).await?
     } else {
-        refresh_agent(identity, &transaction, input, &hash).await?
+        refresh_agent(state, &transaction, input, &hash).await?
     };
     transaction.commit().await?;
     Ok(tokens)

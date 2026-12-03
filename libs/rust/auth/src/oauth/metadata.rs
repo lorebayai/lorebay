@@ -1,9 +1,9 @@
-use crate::AuthState;
 use axum::Json;
 use axum::extract::State;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::AuthState;
 use crate::domain::{self, AuthorizationServer};
 use crate::oauth::{
     AUTHORIZATION_CODE_GRANT, CODE_RESPONSE_TYPE, PKCE_METHOD, PUBLIC_CLIENT_AUTH_METHOD,
@@ -49,5 +49,5 @@ impl From<AuthorizationServer> for AuthorizationServerResponse {
 pub(super) async fn authorization_server(
     State(state): State<AuthState>,
 ) -> Json<AuthorizationServerResponse> {
-    Json(domain::authorization_server_metadata(&state.config.public_url).into())
+    Json(domain::authorization_server_metadata(&state.public_url).into())
 }

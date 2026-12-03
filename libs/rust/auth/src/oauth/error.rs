@@ -3,13 +3,12 @@ use std::error::Error as StdError;
 use axum::Json;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use serde::Serialize;
-use thiserror::Error;
-use typed_builder::TypedBuilder;
-
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{ABOUT_BLANK, ProblemDetails};
+use serde::Serialize;
+use thiserror::Error;
+use typed_builder::TypedBuilder;
 
 use crate::domain::OAuthClientError;
 use crate::domain::device_sign_in::DeviceError;

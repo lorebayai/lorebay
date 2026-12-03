@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use lorebay_auth::VerifiedCaller;
 use lorebay_core::{
     DeletedKnowledgeEntry, KNOWLEDGE_FIELDS_MAX_JSON_BYTES, KNOWLEDGE_NAME_MAX_CHARACTERS,
     KnowledgeChanges, KnowledgeEntry, KnowledgeFilters, KnowledgeInputError, KnowledgeListItem,
@@ -16,7 +17,6 @@ use typed_builder::TypedBuilder;
 
 use crate::api::{ApiError, invalid_json, invalid_query};
 use crate::server::ServerState;
-use lorebay_auth::VerifiedCaller;
 
 // Requests also name a target entry; the envelope allowance covers field names and metadata.
 pub(crate) const KNOWLEDGE_BODY_MAX_BYTES: usize =

@@ -5,16 +5,21 @@ pub use bot_check::*;
 pub use caller_resolver::*;
 pub use config::*;
 pub use consent_pages::*;
-pub use domain::access::{AgentCaller, PersonCaller};
-pub use domain::account::sync_people;
-pub use domain::caller::{PersonCallerError, VerifiedCaller};
-pub use domain::credential_cleanup::{
-    CredentialCleanupError, RemovedCredentials, remove_expired_credentials,
+pub use domain::TENANT_ID;
+pub use domain::metadata::MCP_PATH;
+
+// TODO(#348): replace these sign-in contracts with the identity ports.
+pub use domain::{
+    access::{AgentCaller, PersonCaller},
+    account::sync_people,
+    caller::{PersonCallerError, VerifiedCaller},
+    credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
+    password::hash_password,
+    person_sign_in::Identity,
+    user_store::UserStore,
+    users::FileUserStore,
 };
-pub use domain::password::hash_password;
-pub use domain::person_sign_in::Identity;
-pub use domain::user_store::UserStore;
-pub use domain::users::FileUserStore;
+
 pub use error::*;
 pub use inbound::*;
 pub use jobs::*;
@@ -30,19 +35,9 @@ pub use token_verifier::*;
 
 mod account_store;
 mod bot_check;
-mod config;
-mod inbound;
-mod jobs;
-mod migration;
-mod retention;
-mod routes;
-mod sign_in;
-mod sign_up_policy;
-mod state;
-mod token_verifier;
-
 mod caller;
 mod caller_resolver;
+mod config;
 mod consent_pages;
 mod domain;
 #[expect(
@@ -55,7 +50,16 @@ mod domain;
 )]
 mod entity;
 mod error;
+mod inbound;
+mod jobs;
+mod migration;
 mod oauth;
 mod pagination;
 mod rate_limit;
 mod repository;
+mod retention;
+mod routes;
+mod sign_in;
+mod sign_up_policy;
+mod state;
+mod token_verifier;

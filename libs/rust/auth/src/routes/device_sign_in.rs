@@ -57,7 +57,7 @@ pub(crate) async fn read(
 ) -> Result<Response, AuthError> {
     let Json(input) = body.map_err(invalid_json)?;
     let details = device_sign_in::read_device_request(
-        &state.identity,
+        &state,
         &state.database,
         &caller,
         DeviceVerification::builder()
@@ -82,7 +82,7 @@ pub(crate) async fn decide(
         Decision::Decline => DeviceDecision::Decline,
     };
     device_sign_in::decide_device_request(
-        &state.identity,
+        &state,
         &state.database,
         &caller,
         DeviceVerification::builder()

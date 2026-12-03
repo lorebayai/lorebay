@@ -1,4 +1,3 @@
-use crate::AuthState;
 use std::net::SocketAddr;
 
 use axum::extract::State;
@@ -10,10 +9,10 @@ use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
+use super::error::{OAuthError, no_store_headers};
+use crate::AuthState;
 use crate::domain::DEVICE_VERIFICATION_PATH;
 use crate::domain::device_sign_in::request_device_code;
-
-use super::error::{OAuthError, no_store_headers};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -35,16 +34,10 @@ pub(super) async fn request(
     if input.client_id.is_empty() {
         return Err(OAuthError::InvalidDeviceRequest(StatusCode::BAD_REQUEST));
     }
-    let codes = request_device_code(
-        &state.identity,
-        &state.database,
-        peer.ip(),
-        &input.client_id,
-    )
-    .await?;
+    let codes = request_device_code(&state, &state.database, peer.ip(), &input.client_id).await?;
     let verification_uri = format!(
         "{}{DEVICE_VERIFICATION_PATH}",
-        state.config.public_url.trim_end_matches('/')
+        state.public_url.trim_end_matches('/')
     );
     let body = DeviceResponse::builder()
         .verification_uri_complete(format!(
@@ -54,8 +47,8 @@ pub(super) async fn request(
         .verification_uri(verification_uri)
         .device_code(codes.device_code)
         .user_code(codes.user_code)
-        .expires_in(state.identity.config.device_request_lifetime_seconds)
-        .interval(state.identity.config.device_poll_interval_seconds)
+        .expires_in(state.config.device_request_lifetime_seconds)
+        .interval(state.config.device_poll_interval_seconds)
         .build();
     Ok((no_store_headers(), Json(body)).into_response())
 }

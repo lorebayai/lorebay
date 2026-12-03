@@ -10,7 +10,7 @@ create migration. `build().await?` creates the data directory, opens the
 database, loads the optional users file and signing key, and constructs the
 library and auth states. With no users file it uses an empty user list.
 `consent_pages` supplies the host's embedded pages; `local_files` holds the
-current URL-based file store. Schema migration wiring remains separate.
+URL-based file store.
 
 ## Usage
 
@@ -29,7 +29,7 @@ moon run libs/rust/server:format libs/rust/server:lint libs/rust/server:build li
 | `data_directory` | `data` | Database, signing keys and local file storage |
 | `public_url` | `http://127.0.0.1:8080` | Public origin for library and file URLs |
 | `users_file` | None | Optional YAML or JSON users file |
-| `auth` | Current sign-in defaults | Public origin, token lifetimes, sign-in and registration limits |
+| `auth` | 900s access tokens, 2592000s refresh tokens | Token lifetimes, sign-in and registration limits |
 | `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | Maximum upload size |
 | `upload_concurrency_limit` | `4` | Concurrent uploads |

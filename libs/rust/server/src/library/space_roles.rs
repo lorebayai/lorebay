@@ -1,8 +1,7 @@
 use futures_util::future::BoxFuture;
+use lorebay_auth::TENANT_ID;
 use lorebay_core::members::{read_memberships, read_role};
 use lorebay_core::{Membership, MembershipPage, OperationHandle, SpaceRole, SpaceRoles};
-
-const TENANT_ID: &str = "lorebay";
 
 pub(super) struct Roles;
 

@@ -1,6 +1,6 @@
-use crate::AuthState;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::num::NonZeroU32;
+use std::time::Duration;
 
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
@@ -8,10 +8,10 @@ use axum::extract::{DefaultBodyLimit, FromRef, FromRequest, FromRequestParts, Re
 use axum::http::{StatusCode, request::Parts};
 use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 use typed_builder::TypedBuilder;
 use url::{Host, Url};
 
+use crate::AuthState;
 use crate::domain::{self, NewOAuthClient};
 use crate::oauth::error::{OAuthError, no_store_headers};
 use crate::oauth::{

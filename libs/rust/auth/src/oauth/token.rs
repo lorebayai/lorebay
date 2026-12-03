@@ -1,4 +1,3 @@
-use crate::AuthState;
 use axum::extract::State;
 use axum::extract::rejection::FormRejection;
 use axum::http::StatusCode;
@@ -8,12 +7,12 @@ use lorebay_types::Secret;
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
+use super::error::{OAuthError, no_store_headers};
+use super::{AUTHORIZATION_CODE_GRANT, REFRESH_TOKEN_GRANT};
+use crate::AuthState;
 use crate::domain::oauth_token::{CodeExchange, TokenGrant, TokenRefresh, grant_tokens};
 use crate::domain::person_sign_in::Tokens;
 use crate::domain::{authorization_server_metadata, mcp_resource};
-
-use super::error::{OAuthError, no_store_headers};
-use super::{AUTHORIZATION_CODE_GRANT, REFRESH_TOKEN_GRANT};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -84,8 +83,8 @@ pub(super) async fn token(
         };
         OAuthError::InvalidTokenRequest(status)
     })?;
-    let grant = request.validate(&state.config.public_url)?;
-    let tokens = grant_tokens(&state.identity, &state.database, grant).await?;
+    let grant = request.validate(&state.public_url)?;
+    let tokens = grant_tokens(&state, &state.database, grant).await?;
     Ok((no_store_headers(), Json(TokenResponse::from(tokens))).into_response())
 }
 

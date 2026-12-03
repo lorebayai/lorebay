@@ -4,12 +4,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 // TODO(#353): replace the embedded consent pages with the shared web host.
+/// Supplies complete authorization and device-page responses; the default returns 501.
 pub trait ConsentPages: Send + Sync {
     fn authorization(&self) -> Response;
     fn device(&self) -> Response;
 }
 
 // TODO(#353): remove the default when the shared web host serves consent.
+/// Returns pages that answer 501 when the host supplies no embedded pages.
 pub fn default_consent_pages() -> Arc<dyn ConsentPages> {
     Arc::new(UnprovidedPages)
 }

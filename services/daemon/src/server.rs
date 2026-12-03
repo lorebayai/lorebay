@@ -10,32 +10,30 @@ use axum::extract::{FromRef, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use lorebay_auth::{
-    AuthState, ConsentPages, FileUserStore, Identity, UserStore, caller_resolver, sync_people,
+    AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, UserStore, caller_resolver,
+    sync_people,
 };
-use lorebay_core::{LibraryState, people_in_tenant};
+use lorebay_core::LibraryState;
 use lorebay_core_migration::Migrator as LibraryMigrator;
 use lorebay_daemon_migration::Migrator as ProductMigrator;
 use lorebay_database::DATABASE_FILE;
 use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, serve};
+use lorebay_server::local_files::LocalDirectory;
 use lorebay_server::{create_data_directory, library_settings, library_state};
-use lorebay_types::{Clock, Parts, Surface, SystemClock};
-use sea_orm::TransactionTrait;
+use lorebay_types::{Clock, Parts, SystemClock};
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
-use std::collections::BTreeSet;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 use typed_builder::TypedBuilder;
-use uuid::Uuid;
 
 use crate::api::{self, ApiError};
-use crate::domain::{TENANT_ID, initialize_tenant};
+use crate::domain::initialize_tenant;
 use crate::pages::EmbeddedConsentPages;
 use crate::{Config, files, worker};
-use lorebay_server::local_files::LocalDirectory;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -71,7 +69,8 @@ pub async fn run(
         let server_config = config.server_config();
         let rate_limits: Arc<dyn RateLimitStore> = Arc::new(MemoryRateLimitStore::default());
         let identity = Arc::new(Identity::new(
-            server_config.auth.clone(),
+            &server_config.auth,
+            &server_config.public_url,
             &config.data_directory,
             users.clone(),
             rate_limits.clone(),
@@ -81,15 +80,16 @@ pub async fn run(
         parts.insert(identity);
         parts.insert(rate_limits);
         parts.insert(server_config.auth.clone());
+        parts.insert(server_config.public_url.clone());
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
         parts.insert::<Arc<dyn ConsentPages>>(Arc::new(EmbeddedConsentPages));
-        let settings = library_settings(&server_config);
+        let settings = library_settings(&server_config, MCP_SERVER_NAME);
         let storage =
             Arc::new(LocalDirectory::open(&server_config, settings.upload_size_limit).await?);
         let library = library_state(
             settings,
             &database,
-            caller_resolver(&parts, Surface("mcp"))?,
+            caller_resolver(&parts, MCP_SURFACE)?,
             storage.clone(),
         )?;
         parts.insert(library.clone());
@@ -114,6 +114,7 @@ pub async fn run(
 const READINESS_PROPAGATION: Duration = Duration::from_secs(1);
 /// Total shutdown budget, including readiness propagation, measured from the signal.
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
+const MCP_SERVER_NAME: &str = "lorebayd";
 const HEALTH_PATH: &str = "/healthz";
 const READINESS_PATH: &str = "/readyz";
 const API_PREFIX: &str = "/api/v1";
@@ -132,20 +133,10 @@ impl FromRef<ServerState> for AuthState {
 }
 
 async fn sync_accounts(state: &AuthState, users: &dyn UserStore, slug: &str) -> Result<()> {
-    let database = &state.database;
-    let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
-    let first = usernames
-        .first()
-        .context("user store returned no usernames")?;
-    let transaction = database.begin().await?;
-    let people = people_in_tenant(&transaction, TENANT_ID).await?;
-    transaction.commit().await?;
-    let creator = people
-        .iter()
-        .find(|person| &person.username == first)
-        .map_or_else(|| Uuid::now_v7().to_string(), |person| person.id.clone());
-    initialize_tenant(&state.library, database, slug, &creator).await?;
-    sync_people(state, users, &creator).await
+    sync_people(state, users, async |creator| {
+        initialize_tenant(&state.library, &state.database, slug, creator).await
+    })
+    .await
 }
 
 async fn open_database(config: &Config) -> Result<DatabaseConnection> {

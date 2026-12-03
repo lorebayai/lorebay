@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use lorebay_auth::VerifiedCaller;
 use lorebay_core::{
     KnowledgeChanges, KnowledgeTarget, NewKnowledgeEntry, PageOptions, PersonRequest,
     PersonRequestContent, PersonRequestFilters, PersonRequestListItem, PersonRequestRejection,
@@ -18,7 +19,6 @@ use typed_builder::TypedBuilder;
 use super::knowledge::present_string;
 use crate::api::{ApiError, invalid_json, invalid_query};
 use crate::server::ServerState;
-use lorebay_auth::VerifiedCaller;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]

@@ -1,5 +1,6 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -21,13 +22,14 @@ use super::caller::{PersonCallerError, VerifiedCaller};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
 use super::user_store::UserStore;
 use super::{TENANT_ID, primary_key, random_id};
-use crate::Config;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
 use crate::rate_limit::{FixedRateLimit, RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
+use crate::state::rate_window;
+use crate::{AuthState, Config};
 
 #[derive(Debug, Error)]
 pub(crate) enum LoginError {
@@ -48,7 +50,6 @@ pub(crate) enum LoginError {
 pub struct Identity {
     pub(crate) user_store: Arc<dyn UserStore>,
     pub(crate) signer: TokenSigner,
-    pub(crate) config: Config,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
     pub(crate) login_window: FixedRateLimit,
     pub(crate) device_window: FixedRateLimit,
@@ -61,6 +62,38 @@ pub(crate) struct Tokens {
     pub access_token: Secret<String>,
     pub refresh_token: Secret<String>,
     pub expires_in: u64,
+}
+
+impl Identity {
+    /// Loads or creates the signing key in directory and validates the sign-in rate limits.
+    pub fn new(
+        config: &Config,
+        public_url: &str,
+        directory: &Path,
+        users: Arc<dyn UserStore>,
+        rate_limits: Arc<dyn RateLimitStore>,
+    ) -> anyhow::Result<Self> {
+        Ok(Self::builder()
+            .user_store(users)
+            .signer(TokenSigner::load(directory, public_url)?)
+            .rate_limits(rate_limits)
+            .login_window(rate_window(
+                config.login_rate_limit,
+                config.login_rate_window_seconds,
+                "login_rate_limit",
+            )?)
+            .device_window(rate_window(
+                config.device_rate_limit,
+                config.device_rate_window_seconds,
+                "device_rate_limit",
+            )?)
+            .device_verification_window(rate_window(
+                config.device_verification_rate_limit,
+                config.device_verification_rate_window_seconds,
+                "device_verification_rate_limit",
+            )?)
+            .build())
+    }
 }
 
 impl Debug for Identity {
@@ -86,20 +119,20 @@ impl From<RateLimitError> for LoginError {
 }
 
 pub(crate) async fn log_in(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     address: IpAddr,
     username: String,
     password: Secret<String>,
 ) -> Result<Tokens, LoginError> {
     check_rate_limit(
-        identity.rate_limits.as_ref(),
+        state.identity.rate_limits.as_ref(),
         SIGN_IN_PREFIX,
         address,
-        &identity.login_window,
+        &state.identity.login_window,
     )
     .await?;
-    let store = Arc::clone(&identity.user_store);
+    let store = Arc::clone(&state.identity.user_store);
     let supplied_username = username.clone();
     let matches = spawn_blocking(move || store.verify(&supplied_username, password.expose()))
         .await
@@ -112,13 +145,13 @@ pub(crate) async fn log_in(
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;
-    let (_, tokens) = create_sign_in(identity, &transaction, account).await?;
+    let (_, tokens) = create_sign_in(state, &transaction, account).await?;
     transaction.commit().await?;
     Ok(tokens)
 }
 
 pub(crate) async fn refresh(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     token: &str,
 ) -> Result<Tokens, LoginError> {
@@ -148,7 +181,7 @@ pub(crate) async fn refresh(
         transaction.commit().await?;
         return Err(LoginError::Unauthorized);
     }
-    let tokens = rotate_refresh(identity, &transaction, &hash).await?;
+    let tokens = rotate_refresh(state, &transaction, &hash).await?;
     transaction.commit().await?;
     Ok(tokens)
 }
@@ -172,7 +205,7 @@ pub(crate) async fn lock_refresh(
 }
 
 pub(crate) async fn rotate_refresh(
-    identity: &Identity,
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     hash: &Secret<String>,
 ) -> Result<Tokens, LoginError> {
@@ -187,7 +220,7 @@ pub(crate) async fn rotate_refresh(
     let username = active_username(transaction, &sign_in, now).await?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
-        identity,
+        state,
         TokenSubject::builder()
             .username(username.as_str())
             .random_id(sign_in.random_id.as_str())
@@ -209,7 +242,7 @@ pub(crate) async fn rotate_refresh(
         .await?;
     let mut model: ActiveModel = sign_in.into();
     model.refresh_token_hash = Set(sha256_hex(refresh_token.expose()));
-    model.expires_at = Set(sign_in_expiry(identity, now));
+    model.expires_at = Set(sign_in_expiry(state, now));
     repository.update(model).await?;
     Ok(tokens)
 }
@@ -261,7 +294,7 @@ pub(crate) async fn verify(
 }
 
 pub(crate) async fn create_sign_in(
-    identity: &Identity,
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     account: Account,
 ) -> Result<(String, Tokens), LoginError> {
@@ -269,7 +302,7 @@ pub(crate) async fn create_sign_in(
     let random_id = random_id().map_err(anyhow::Error::from)?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
-        identity,
+        state,
         TokenSubject::builder()
             .username(account.username.as_str())
             .random_id(random_id.as_str())
@@ -285,7 +318,7 @@ pub(crate) async fn create_sign_in(
         random_id: Set(random_id),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
         created_at: Set(now),
-        expires_at: Set(sign_in_expiry(identity, now)),
+        expires_at: Set(sign_in_expiry(state, now)),
     };
     PersonSignInRepository::builder()
         .connection(transaction)
@@ -296,15 +329,15 @@ pub(crate) async fn create_sign_in(
 }
 
 pub(crate) fn issue_tokens(
-    identity: &Identity,
+    state: &AuthState,
     subject: TokenSubject<'_>,
     refresh_token: Secret<String>,
     now: i64,
 ) -> Result<Tokens, LoginError> {
     let now = (now / 1000) as u64;
-    let expires_in = identity.config.access_token_lifetime_seconds;
+    let expires_in = state.config.access_token_lifetime_seconds;
     Ok(Tokens::builder()
-        .access_token(identity.signer.sign(subject, now + expires_in, now)?)
+        .access_token(state.identity.signer.sign(subject, now + expires_in, now)?)
         .refresh_token(refresh_token)
         .expires_in(expires_in)
         .build())
@@ -314,8 +347,8 @@ pub(crate) fn new_refresh_token() -> anyhow::Result<Secret<String>> {
     Ok(Secret::from(format!("{}{}", random_id()?, random_id()?)))
 }
 
-pub(crate) fn sign_in_expiry(identity: &Identity, now: i64) -> i64 {
-    now + Duration::from_secs(identity.config.refresh_token_lifetime_seconds).as_millis() as i64
+pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
+    now + Duration::from_secs(state.config.refresh_token_lifetime_seconds).as_millis() as i64
 }
 
 async fn begin_write(database: &DatabaseConnection) -> Result<DatabaseTransaction, LoginError> {

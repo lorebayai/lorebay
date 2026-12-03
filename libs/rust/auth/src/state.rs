@@ -1,6 +1,5 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::num::NonZeroU32;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -12,9 +11,8 @@ use lorebay_types::{Clock, Parts};
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
 
-use crate::domain::token::TokenSigner;
 use crate::rate_limit::FixedRateLimit;
-use crate::{Config, ConsentPages, Identity, UserStore};
+use crate::{Config, ConsentPages, Identity};
 
 /// What the auth routes' handlers share.
 #[derive(Clone, TypedBuilder)]
@@ -27,42 +25,13 @@ pub struct AuthState {
     pub rate_limits: Arc<dyn RateLimitStore>,
     pub clock: Arc<dyn Clock>,
     pub config: Config,
+    /// The public origin supplied as a String in Parts.
+    pub public_url: String,
 }
 
 impl Debug for AuthState {
     fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
         formatter.write_str("AuthState")
-    }
-}
-
-impl Identity {
-    pub fn new(
-        config: Config,
-        directory: &Path,
-        users: Arc<dyn UserStore>,
-        rate_limits: Arc<dyn RateLimitStore>,
-    ) -> Result<Self> {
-        Ok(Self::builder()
-            .user_store(users)
-            .signer(TokenSigner::load(directory, &config.public_url)?)
-            .rate_limits(rate_limits)
-            .login_window(rate_window(
-                config.login_rate_limit,
-                config.login_rate_window_seconds,
-                "login_rate_limit",
-            )?)
-            .device_window(rate_window(
-                config.device_rate_limit,
-                config.device_rate_window_seconds,
-                "device_rate_limit",
-            )?)
-            .device_verification_window(rate_window(
-                config.device_verification_rate_limit,
-                config.device_verification_rate_window_seconds,
-                "device_verification_rate_limit",
-            )?)
-            .config(config)
-            .build())
     }
 }
 
@@ -97,11 +66,12 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
                 .context("missing RateLimitStore")?,
         )
         .clock(parts.get::<Arc<dyn Clock>>().context("missing Clock")?)
+        .public_url(parts.get::<String>().context("missing public URL")?)
         .config(config)
         .build())
 }
 
-fn rate_window(limit: u32, seconds: u64, key: &'static str) -> Result<FixedRateLimit> {
+pub(crate) fn rate_window(limit: u32, seconds: u64, key: &'static str) -> Result<FixedRateLimit> {
     let limit =
         NonZeroU32::new(limit).ok_or_else(|| ConfigError::invalid(key, "must be positive"))?;
     Ok(FixedRateLimit::new(Duration::from_secs(seconds), limit))

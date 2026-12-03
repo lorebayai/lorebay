@@ -3,7 +3,8 @@ pub(crate) use metadata::*;
 pub(crate) use oauth_client::*;
 pub(crate) use user_directory::*;
 
-pub(crate) const TENANT_ID: &str = "lorebay";
+/// The tenant used by sign-in, people synchronization and membership reads.
+pub const TENANT_ID: &str = "lorebay";
 
 pub(crate) mod access;
 pub(crate) mod account;
@@ -13,7 +14,7 @@ pub(crate) mod caller;
 pub(crate) mod credential_cleanup;
 pub(crate) mod device_sign_in;
 mod id;
-mod metadata;
+pub(crate) mod metadata;
 mod oauth_client;
 pub(crate) mod oauth_token;
 pub(crate) mod password;

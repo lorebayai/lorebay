@@ -6,8 +6,10 @@ pub mod local_files;
 pub use app_state::*;
 pub use builder::*;
 pub use config::*;
+// TODO(#347): make startup helpers private when hosts use the builder.
 pub use data_directory::*;
 pub use host_route::*;
+// TODO(#347): make library assembly private when hosts use the builder.
 pub use library::*;
 pub use migration::*;
 pub use migrations::*;

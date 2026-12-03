@@ -12,28 +12,44 @@ pub struct Config {
     pub bind: SocketAddr,
 }
 
-/// The server's config: one section per crate that reads config.
+/// Persistence, public origin, upload settings and each crate's config section.
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct ServerConfig {
+    // TODO(#347): move persistence settings into the server sections.
+    /// Creates missing parents with mode 0700; holds SQLite, signing keys and local files.
     #[builder(default = PathBuf::from(DEFAULT_DATA_DIRECTORY))]
     pub data_directory: PathBuf,
-    #[builder(default = None)]
+    /// None opens SQLite in data_directory; a value selects a Postgres database.
     pub database_url: Option<String>,
+    // TODO(#347): replace the single origin with surface bases.
+    /// HTTP(S) origin used for authentication metadata and library and file URLs.
     #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]
     pub public_url: String,
-    #[builder(default = None)]
+    /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
+    // TODO(#350): replace signed URLs with BlobStore operations.
+    /// Lifetime in seconds of signed upload and download URLs.
     #[builder(default = DEFAULT_UPLOAD_URL_LIFETIME_SECONDS)]
     pub upload_url_lifetime_seconds: u64,
+    // TODO(#350): move upload limits to BlobStore.
+    /// Maximum upload size in bytes.
     #[builder(default = MAX_UPLOAD_SIZE_BYTES)]
     pub upload_size_limit_bytes: u64,
+    // TODO(#350): move upload admission to BlobStore.
+    /// Maximum concurrent local uploads; must be positive.
     #[builder(default = DEFAULT_UPLOAD_CONCURRENCY_LIMIT)]
     pub upload_concurrency_limit: u32,
+    // TODO(#350): move upload timeouts to BlobStore.
+    /// Maximum wait in seconds for the next upload chunk.
     #[builder(default = DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS)]
     pub upload_idle_timeout_seconds: u64,
+    // TODO(#350): move abandoned file cleanup to BlobStore.
+    /// Cleanup age in seconds for abandoned files; must exceed the upload URL lifetime.
     #[builder(default = DEFAULT_FILE_LIFETIME_SECONDS)]
     pub abandoned_file_lifetime_seconds: u64,
+    // TODO(#350): move orphaned file cleanup to BlobStore.
+    /// Cleanup age in seconds for orphaned files; must exceed the upload URL lifetime.
     #[builder(default = DEFAULT_FILE_LIFETIME_SECONDS)]
     pub orphaned_file_lifetime_seconds: u64,
 

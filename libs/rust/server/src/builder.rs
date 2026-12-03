@@ -1,9 +1,13 @@
+use std::mem::take;
+use std::sync::Arc;
+
 use anyhow::{Context, Result};
 use axum::Router;
 use lorebay_auth::{
-    AccountStore, BotCheck, ConsentPages, FileUserStore, Identity, SignInMethod, SignUpPolicy,
-    TokenVerifier, UserStore, caller_resolver, default_account_store, default_bot_check,
-    default_consent_pages, default_sign_in_methods, default_sign_up_policy, default_token_verifier,
+    AccountStore, BotCheck, ConsentPages, FileUserStore, Identity, MCP_SURFACE, SignInMethod,
+    SignUpPolicy, TokenVerifier, UserStore, caller_resolver, default_account_store,
+    default_bot_check, default_consent_pages, default_sign_in_methods, default_sign_up_policy,
+    default_token_verifier,
 };
 use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
 use lorebay_http::{RateLimitStore, default_rate_limit_store};
@@ -16,7 +20,6 @@ use lorebay_storage::{BlobStore, KeyProvider, default_blob_store, default_key_pr
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
 use sea_orm::DatabaseConnection;
 use sea_orm_migration::MigrationTrait;
-use std::sync::Arc;
 use tokio::net::TcpListener;
 
 use crate::consumers::oss_consumers;
@@ -47,8 +50,7 @@ pub struct ServerBuilder {
 }
 
 impl Server {
-    pub fn builder(mut config: ServerConfig) -> ServerBuilder {
-        config.auth.public_url.clone_from(&config.public_url);
+    pub fn builder(config: ServerConfig) -> ServerBuilder {
         let mut parts = Parts::default();
         parts.insert(default_account_store(&config.auth));
         parts.insert(default_blob_store(&config.storage));
@@ -97,21 +99,22 @@ impl ServerBuilder {
         self
     }
 
-    /// Returns the router that serves every OSS crate's routes and the host's public routes.
+    /// Creates the data directory and opens the database and local stores before constructing the router.
     pub async fn build(mut self) -> Result<Router> {
-        self.open_parts().await?;
         self.parts
-            .insert([oss_consumers(&self.config), self.consumers].concat());
+            .insert([oss_consumers(&self.config), take(&mut self.consumers)].concat());
         self.parts
-            .insert([oss_jobs(&self.config), self.jobs].concat());
-        self.parts.insert(self.mcp_tools);
-        self.parts.insert(self.notification_types);
+            .insert([oss_jobs(&self.config), take(&mut self.jobs)].concat());
+        self.parts.insert(take(&mut self.mcp_tools));
+        self.parts.insert(take(&mut self.notification_types));
         self.parts.insert(self.surfaces);
         // TODO(#347): insert the surface bases.
-        Ok(router(AppState::new(&self.parts)?, self.routes))
+        let state = self.open_parts().await?;
+        Ok(router(state, self.routes))
     }
 
     // TODO(#353): remove this hook when the shared web host serves consent.
+    /// Replaces the default 501 page responses with the host's complete responses.
     pub fn consent_pages(mut self, pages: Arc<dyn ConsentPages>) -> Self {
         self.parts.insert(pages);
         self
@@ -230,7 +233,7 @@ impl ServerBuilder {
         self
     }
 
-    async fn open_parts(&mut self) -> Result<()> {
+    async fn open_parts(&mut self) -> Result<AppState> {
         create_data_directory(&self.config.data_directory).with_context(|| {
             format!(
                 "could not create data_directory {}",
@@ -243,14 +246,20 @@ impl ServerBuilder {
         )
         .await?;
         self.parts.insert(database.clone());
-        let result = self.open_library(&database).await;
-        if let Err(error) = result {
-            database.close().await.with_context(|| {
-                format!("could not close database after startup failure: {error:#}")
-            })?;
-            return Err(error);
+        let result = async {
+            self.open_library(&database).await?;
+            AppState::new(&self.parts)
         }
-        Ok(())
+        .await;
+        match result {
+            Ok(state) => Ok(state),
+            Err(error) => {
+                database.close().await.with_context(|| {
+                    format!("could not close database after startup failure: {error:#}")
+                })?;
+                Err(error)
+            }
+        }
     }
 
     async fn open_library(&mut self, database: &DatabaseConnection) -> Result<()> {
@@ -264,7 +273,8 @@ impl ServerBuilder {
             .get::<Arc<dyn RateLimitStore>>()
             .context("missing RateLimitStore")?;
         let identity = Arc::new(Identity::new(
-            self.config.auth.clone(),
+            &self.config.auth,
+            &self.config.public_url,
             &self.config.data_directory,
             users.clone(),
             rate_limits,
@@ -274,13 +284,21 @@ impl ServerBuilder {
         if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
             self.parts.insert(default_consent_pages());
         }
-        let settings = library_settings(&self.config);
-        let storage =
-            Arc::new(LocalDirectory::open(&self.config, settings.upload_size_limit).await?);
+        let settings = library_settings(&self.config, DEFAULT_MCP_SERVER_NAME);
+        let storage = Arc::new(
+            LocalDirectory::open(&self.config, settings.upload_size_limit)
+                .await
+                .with_context(|| {
+                    format!(
+                        "could not open the local file store in {}",
+                        self.config.data_directory.display()
+                    )
+                })?,
+        );
         let library = library_state(
             settings,
             database,
-            caller_resolver(&self.parts, Surface("mcp"))?,
+            caller_resolver(&self.parts, MCP_SURFACE)?,
             storage.clone(),
         )?;
         self.parts.insert(storage);
@@ -292,6 +310,7 @@ impl ServerBuilder {
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
     parts.insert(config.audit.clone());
     parts.insert(config.auth.clone());
+    parts.insert(config.public_url.clone());
     parts.insert(config.core.clone());
     parts.insert(config.http.clone());
     parts.insert(config.jobs.clone());
@@ -314,3 +333,5 @@ impl UserStore for EmptyUsers {
         Ok(false)
     }
 }
+
+const DEFAULT_MCP_SERVER_NAME: &str = "Lorebay";

@@ -56,23 +56,28 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `AuthState` no longer implements `Default`;
   `lorebay_auth::state(&Parts)` returns a `Result` that names a missing
   part. Supply the database, library, identity, consent pages, rate limits,
-  clock and auth config before constructing it.
+  clock, public origin as a `String`, and auth config before constructing it.
 - **Breaking:** `ServerBuilder::build()` is async and returns
   `Result<Router>`; call `build().await?` to create the data directory and
   open the database and local stores.
 - **Breaking:** `ServerConfig` gains `database_url`, `data_directory`,
   `public_url`, `users_file: Option<PathBuf>`, upload settings and file
   cleanup ages. Use its builder or defaults for the new keys. Auth's
-  `Config` gains the current public URL, token lifetimes and rate limits.
-- **Breaking:** `lorebay-auth` exports its sign-in, user and agent API routes, root OAuth
-  routes, `VerifiedCaller`, per-surface caller resolvers, `sync_people`,
-  `list_options`, and `ConsentPages` with `default_consent_pages`.
+  `Config` gains token lifetimes and rate limits.
+- **Breaking:** `lorebay-auth` exports its sign-in, user and agent API
+  routes, root OAuth routes, `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
+  `WEB_API_SURFACE`, `MCP_PATH`, `TENANT_ID`, `sync_people`, `list_options`,
+  `ConsentPages` and `default_consent_pages`, `AgentCaller`, `PersonCaller`,
+  `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`, `AuthError`,
+  `hash_password`, `no_store_headers`, `CredentialCleanupError`,
+  `RemovedCredentials` and `remove_expired_credentials`.
   Its HTTP and OAuth routes return 503 `server.timeout` with `Retry-After: 1`
   for database pool and write timeouts instead of 500. `AuthError` gains
   `Timeout`.
-  `lorebay-server` adds `consent_pages` on its builder and the
-  `local_files` module with the current URL-based store.
-
+  `lorebay-server` adds `consent_pages` on its builder, `create_data_directory`,
+  `library_settings` (with the host's MCP server name), `library_state`,
+  and the `local_files` module with the URL-based store. The builder's MCP
+  server name defaults to `Lorebay`; the daemon supplies `lorebayd`.
 - **Breaking:** `lorebay-core-migration`'s create migration also creates
   `member`; a database where it already ran lacks the table and must be
   recreated.

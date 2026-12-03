@@ -12,8 +12,9 @@ use typed_builder::TypedBuilder;
 
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
-use super::person_sign_in::{Identity, LoginError, Tokens, create_sign_in, new_refresh_token};
+use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::{TENANT_ID, primary_key};
+use crate::AuthState;
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::rate_limit::{
     DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
@@ -76,16 +77,16 @@ pub(crate) struct DeviceVerification {
 }
 
 pub(crate) async fn request_device_code(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     address: IpAddr,
     client_id: &str,
 ) -> Result<DeviceCodes, DeviceError> {
     check_rate_limit(
-        identity.rate_limits.as_ref(),
+        state.identity.rate_limits.as_ref(),
         DEVICE_SIGN_IN_PREFIX,
         address,
-        &identity.device_window,
+        &state.identity.device_window,
     )
     .await?;
     require_cli(client_id)?;
@@ -104,9 +105,9 @@ pub(crate) async fn request_device_code(
             account_id: Set(None),
             created_at: Set(now),
             expires_at: Set(
-                now + identity.config.device_request_lifetime_seconds as i64 * MILLIS_PER_SECOND
+                now + state.config.device_request_lifetime_seconds as i64 * MILLIS_PER_SECOND
             ),
-            poll_interval_seconds: Set(identity.config.device_poll_interval_seconds as i64),
+            poll_interval_seconds: Set(state.config.device_poll_interval_seconds as i64),
             last_polled_at: Set(None),
         };
         let attempt = transaction.begin().await?;
@@ -131,17 +132,17 @@ pub(crate) async fn request_device_code(
 }
 
 pub(crate) async fn read_device_request(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     caller: &VerifiedCaller,
     input: DeviceVerification,
 ) -> Result<DeviceDetails, DeviceError> {
     caller.person()?;
     check_rate_limit(
-        identity.rate_limits.as_ref(),
+        state.identity.rate_limits.as_ref(),
         DEVICE_VERIFICATION_PREFIX,
         input.address,
-        &identity.device_verification_window,
+        &state.identity.device_verification_window,
     )
     .await?;
     let normalized = normalize_user_code(&input.user_code);
@@ -160,7 +161,7 @@ pub(crate) async fn read_device_request(
 }
 
 pub(crate) async fn decide_device_request(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     caller: &VerifiedCaller,
     input: DeviceVerification,
@@ -168,10 +169,10 @@ pub(crate) async fn decide_device_request(
 ) -> Result<(), DeviceError> {
     let caller = caller.person()?;
     check_rate_limit(
-        identity.rate_limits.as_ref(),
+        state.identity.rate_limits.as_ref(),
         DEVICE_VERIFICATION_PREFIX,
         input.address,
-        &identity.device_verification_window,
+        &state.identity.device_verification_window,
     )
     .await?;
     let transaction = begin_write(database).await?;
@@ -199,7 +200,7 @@ pub(crate) async fn decide_device_request(
 }
 
 pub(crate) async fn exchange_device_code(
-    identity: &Identity,
+    state: &AuthState,
     database: &DatabaseConnection,
     client_id: &str,
     device_code: &Secret<String>,
@@ -239,7 +240,7 @@ pub(crate) async fn exchange_device_code(
             DeviceError::AuthorizationPending
         });
     }
-    let tokens = complete_device_request(identity, &transaction, &row).await?;
+    let tokens = complete_device_request(state, &transaction, &row).await?;
     repository.delete(&row.id).await?;
     transaction.commit().await?;
     Ok(tokens)
@@ -291,7 +292,7 @@ async fn begin_write(database: &DatabaseConnection) -> Result<DatabaseTransactio
 }
 
 async fn complete_device_request(
-    identity: &Identity,
+    state: &AuthState,
     transaction: &DatabaseTransaction,
     row: &Model,
 ) -> Result<Tokens, DeviceError> {
@@ -300,7 +301,7 @@ async fn complete_device_request(
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(DeviceError::InvalidGrant)?;
-    let (_, tokens) = create_sign_in(identity, transaction, account).await?;
+    let (_, tokens) = create_sign_in(state, transaction, account).await?;
     Ok(tokens)
 }
 

@@ -19,7 +19,7 @@ Follow these playbook fragments:
 - `lorebay-daemon-migration`, in `libs/rust/daemon-migration/`, owns sign-in
   schema migrations and generates their entities in `libs/rust/auth/src/entity/`.
   Core's migrations own spaces and members.
-- The source keeps `api/` for the remaining Web API handlers, `files/` for
+- The source keeps `api/` for Web API handlers, `files/` for
   file content URLs, `pages/` for the embedded consent pages and `domain/`
   for the tenant bootstrap. `lorebay-server` owns the library adapters and
   the local file store.
@@ -34,9 +34,12 @@ worker calls `lorebay-server`'s local file store.
 - Web API handlers convert verified callers to the library's person ID,
   optional agent name and tenant ID before calling Core.
 - Space creation and member operations call `lorebay_core::members`;
-  the daemon runs the tenant bootstrap before `lorebay_auth::sync_people`.
-- `ServerState` implements `FromRef<ServerState> for AuthState`. Auth's
-  routers extract their own state and keep their current paths and answers.
+  `lorebay_auth::sync_people` calls the daemon's tenant bootstrap before
+  synchronizing people.
+- `AuthState` implements `FromRef<ServerState>`. Auth's routers extract
+  their own state.
+- Library writes use the library's write entry with Lorebay's transaction
+  adapter, including the tenant bootstrap.
 
 ### Transports
 

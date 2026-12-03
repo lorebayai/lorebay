@@ -113,7 +113,7 @@ pub(crate) async fn read(
     body: Result<Json<AuthorizationRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
-    let input = request.validate(&state.identity.config.public_url)?;
+    let input = request.validate(&state.public_url)?;
     let details =
         authorization::read_authorization_request(&state.database, &caller, &input).await?;
     let body = Envelope::<AuthorizationResponse>::builder()
@@ -128,7 +128,7 @@ pub(crate) async fn decide(
     body: Result<Json<DecisionRequest>, JsonRejection>,
 ) -> Result<Response, AuthError> {
     let Json(request) = body.map_err(invalid_json)?;
-    let public_url = &state.identity.config.public_url;
+    let public_url = &state.public_url;
     let input = request.authorization.validate(public_url)?;
     let decision = match request.decision {
         Decision::Approve => AuthorizationDecision::Approve {

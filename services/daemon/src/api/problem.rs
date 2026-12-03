@@ -3,6 +3,7 @@ use std::error::Error as StdError;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use lorebay_auth::PersonCallerError;
 use lorebay_core::{
     AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
     PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
@@ -16,7 +17,6 @@ use lorebay_problem::{
 use thiserror::Error;
 
 use super::invalid_query;
-use lorebay_auth::PersonCallerError;
 
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {

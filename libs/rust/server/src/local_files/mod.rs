@@ -28,7 +28,6 @@ use uuid::Uuid;
 
 use crate::ServerConfig;
 
-// TODO(#350): replace the URL-based local file store with BlobStore.
 #[derive(Debug, Error)]
 pub enum StorageError {
     #[error("A file already exists at this location")]

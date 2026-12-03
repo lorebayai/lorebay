@@ -2,6 +2,7 @@ use axum::Router;
 use axum::extract::{DefaultBodyLimit, FromRef, State};
 use axum::response::Response;
 use axum::routing::{get, post};
+use error::OAuthError;
 use typed_builder::TypedBuilder;
 
 use crate::domain::{
@@ -9,7 +10,6 @@ use crate::domain::{
     TOKEN_PATH,
 };
 use crate::{AuthState, Config};
-use error::OAuthError;
 
 pub use error::no_store_headers;
 

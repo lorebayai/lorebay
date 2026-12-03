@@ -9,16 +9,20 @@ use sea_orm::{
     TransactionTrait,
 };
 
+use super::user_store::UserStore;
+use super::{TENANT_ID, primary_key};
+use crate::AuthState;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::device_sign_in_request::DeviceSignInRequestRepository;
 use crate::repository::oauth_code::OauthCodeRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 
-use super::user_store::UserStore;
-use super::{TENANT_ID, primary_key};
-use crate::AuthState;
-
-pub async fn sync_people(state: &AuthState, users: &dyn UserStore, creator: &str) -> Result<()> {
+/// Runs the host bootstrap with the first username's person ID, then synchronizes that users snapshot.
+pub async fn sync_people(
+    state: &AuthState,
+    users: &dyn UserStore,
+    bootstrap: impl AsyncFnOnce(&str) -> Result<()>,
+) -> Result<()> {
     let database = &state.database;
     let state = &state.library;
     let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
@@ -32,6 +36,10 @@ pub async fn sync_people(state: &AuthState, users: &dyn UserStore, creator: &str
     let first = usernames
         .first()
         .context("user store returned no usernames")?;
+    let creator = people
+        .get(first)
+        .map_or_else(primary_key, |person| person.id.clone());
+    bootstrap(&creator).await?;
     // Each person change and its product effects require their own handed transaction.
     for username in &usernames {
         let existing = people.remove(username);
@@ -44,7 +52,7 @@ pub async fn sync_people(state: &AuthState, users: &dyn UserStore, creator: &str
         let id = existing.map_or_else(
             || {
                 if username == first {
-                    creator.to_owned()
+                    creator.clone()
                 } else {
                     primary_key()
                 }

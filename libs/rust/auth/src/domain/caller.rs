@@ -1,9 +1,7 @@
 use lorebay_core::Caller;
-
 use thiserror::Error;
 
 use super::TENANT_ID;
-
 use super::access::{AgentCaller, PersonCaller};
 
 #[derive(Debug, Error)]
