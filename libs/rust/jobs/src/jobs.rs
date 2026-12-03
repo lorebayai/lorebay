@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use lorebay_database::RetentionRule;
 
-use crate::Job;
+use crate::{Job, RetentionJob};
 
-pub fn jobs(_retention_rules: Vec<RetentionRule>) -> Vec<Arc<dyn Job>> {
-    // TODO(#342): return the retention job, which applies `_retention_rules`.
-    Vec::new()
+/// Registers the library's retention job with the supplied rules.
+pub fn jobs(retention_rules: Vec<RetentionRule>) -> Vec<Arc<dyn Job>> {
+    vec![Arc::new(RetentionJob::new(retention_rules))]
 }
