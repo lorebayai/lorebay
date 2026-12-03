@@ -8,6 +8,7 @@ use crate::{
     Caller, LibraryState, NewSpace, Space, SpaceError, SpaceRole, create_space as insert_space,
 };
 
+/// Creates the space and makes the caller its owner.
 pub async fn create_space(
     state: &LibraryState,
     caller: &Caller,

@@ -76,7 +76,7 @@ impl From<SpaceMemberError> for ApiError {
             SpaceMemberError::InvalidCursor => invalid_query("cursor"),
             SpaceMemberError::NotFound => Self::SpaceMemberNotFound,
             SpaceMemberError::UserNotFound => Self::UserNotFound,
-            error @ (SpaceMemberError::Database(_) | SpaceMemberError::Internal(_)) => {
+            error => {
                 tracing::error!(%error, "space member operation failed");
                 Self::Internal
             }

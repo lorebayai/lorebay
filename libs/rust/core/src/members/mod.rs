@@ -9,6 +9,7 @@ pub use rules::{
     read_role, remove_space_member,
 };
 
+/// Reads one person's memberships; the caller checks the tenant.
 pub async fn read_memberships(
     handle: OperationHandle<'_>,
     request: MembershipPage<'_>,

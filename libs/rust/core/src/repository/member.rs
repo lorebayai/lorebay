@@ -194,6 +194,7 @@ enum SpacePerson {
     Username,
 }
 
+// agent_sign_in belongs to the sign-in schema; naming it here keeps Core off lorebay-auth.
 #[derive(DeriveIden)]
 enum AgentSignIn {
     AccountId,

@@ -47,7 +47,7 @@ calls the database layer.
   the library's permission rules and Lorebay's own, in the library's order
   of space and task checks.
 - Space creation and member operations call `lorebay_core::members`;
-  tenant bootstrap stays in the daemon. Library writes use the library's
+  the daemon runs the tenant bootstrap. Library writes use the library's
   write entry with Lorebay's transaction adapter.
 
 ### Transports
