@@ -7,8 +7,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_database::{Backend, RetentionChild, RetentionRule, WriteError};
 use sea_orm::sea_query::{
-    Alias, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order, Query,
-    SelectStatement,
+    Alias, Asterisk, Condition, Expr, ExprTrait, Func, JoinType, LockBehavior, LockType, Order,
+    Query, SelectStatement,
 };
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, QueryResult};
 
@@ -68,28 +68,53 @@ async fn sweep(context: &JobContext, rules: &[RetentionRule]) -> Result<()> {
         let cutoff = Utc::now()
             .checked_sub_signed(TimeDelta::from_std(rule.window)?)
             .context("retention cutoff is outside the timestamp range")?;
-        validate_targets(context, rule, cutoff).await?;
-        for target in targets(rule) {
+        for target in validate_targets(context, rule, cutoff).await? {
             delete_batches(context, rule, target, cutoff).await?;
         }
     }
     Ok(())
 }
 
-fn targets(rule: &RetentionRule) -> impl Iterator<Item = Option<&RetentionChild>> {
-    rule.children.iter().map(Some).chain(once(None))
+#[derive(Clone, Copy)]
+enum KeySource {
+    Children,
+    ExpiredParents,
 }
 
-async fn validate_targets(
+#[derive(Clone, Copy)]
+struct ChildTarget<'a> {
+    link: &'a RetentionChild,
+    source: KeySource,
+}
+
+fn targets(rule: &RetentionRule) -> impl Iterator<Item = Option<ChildTarget<'_>>> {
+    rule.children
+        .iter()
+        .map(|link| {
+            Some(ChildTarget {
+                link,
+                source: KeySource::ExpiredParents,
+            })
+        })
+        .chain(once(None))
+}
+
+async fn validate_targets<'a>(
     context: &JobContext,
-    rule: &RetentionRule,
+    rule: &'a RetentionRule,
     cutoff: DateTime<Utc>,
-) -> Result<()> {
+) -> Result<Vec<Option<ChildTarget<'a>>>> {
     let database = context.database();
     let backend = database.backend();
-    for target in targets(rule) {
+    let mut verified = Vec::new();
+    for mut target in targets(rule) {
         if context.is_stopping() {
             break;
+        }
+        if backend == Backend::Sqlite
+            && let Some(child) = &mut target
+        {
+            child.source = sqlite_key_source(context, rule, child.link, cutoff).await?;
         }
         let validation = database.write(async |transaction| {
             let (_, mut claim, _) =
@@ -99,17 +124,19 @@ async fn validate_targets(
             Ok::<(), DbErr>(())
         });
         context.step(validation).await.map_err(batch_error)?;
+        verified.push(target);
     }
-    Ok(())
+    Ok(verified)
 }
 
 async fn child_candidates(
     transaction: &DatabaseTransaction,
     backend: Backend,
     rule: &RetentionRule,
-    child: &RetentionChild,
+    target: ChildTarget<'_>,
     cutoff: DateTime<Utc>,
 ) -> Result<SelectStatement, DbErr> {
+    let child = target.link;
     let table = Alias::new(child.table);
     let foreign_key = column(&table, child.foreign_key);
     let parent = Alias::new(if child.table.eq_ignore_ascii_case("retention_parent") {
@@ -125,15 +152,26 @@ async fn child_candidates(
     let filter = if backend == Backend::Postgres {
         foreign_key.in_subquery(expired_parents.expr(parent_key).take())
     } else if sqlite_matching_affinity(transaction, rule, child).await? {
-        let parent_table = Alias::new(rule.table);
-        let identity =
-            sqlite_identity(transaction, &parent_table, &parent, &expired_parents).await?;
-        return Ok(representative_join(
-            expired_parents,
-            table,
-            parent_key.eq(foreign_key),
-            identity,
-        ));
+        if let KeySource::Children = target.source {
+            let keys = Alias::new("referenced_keys");
+            let child_keys = Query::select()
+                .distinct()
+                .expr_as(binary_key(foreign_key.clone()), Alias::new("value"))
+                .from(table.clone())
+                .take();
+            expired_parents.join_subquery(
+                JoinType::InnerJoin,
+                child_keys,
+                keys.clone(),
+                parent_key.clone().eq(column(&keys, "value")),
+            );
+        }
+        // Deduplicate under the parent column's collation before joining any children.
+        expired_parents.distinct().expr(parent_key.clone());
+        return Ok(Query::select()
+            .from_subquery(expired_parents, parent)
+            .inner_join(table, parent_key.eq(foreign_key))
+            .take());
     } else {
         // SQLite foreign keys compare using the parent key's collation and affinity.
         let value_without_affinity = Func::coalesce([foreign_key.clone(), foreign_key]);
@@ -145,30 +183,53 @@ async fn child_candidates(
     Ok(Query::select().from(table).and_where(filter).take())
 }
 
-fn representative_join(
-    mut parents: SelectStatement,
-    child: Alias,
-    link: Expr,
-    identity: Vec<Expr>,
-) -> SelectStatement {
-    // A first-match lookup keeps duplicate parent keys from multiplying the join.
-    let first = parents
-        .clone()
-        .exprs(identity.iter().cloned())
-        .and_where(link.clone())
-        .limit(1)
-        .take();
-    parents
-        .join(JoinType::InnerJoin, child, link)
-        .and_where(row_handle(identity).eq(Expr::SubQuery(None, Box::new(first.into()))))
-        .distinct()
-        .take()
+async fn sqlite_key_source(
+    context: &JobContext,
+    rule: &RetentionRule,
+    child: &RetentionChild,
+    cutoff: DateTime<Utc>,
+) -> Result<KeySource> {
+    let count_inputs = context.database().write(async |transaction| {
+        // SQLite counts an unfiltered table directly from its B-tree.
+        let count = Query::select()
+            .expr(Func::count(Expr::col(Asterisk)))
+            .from(Alias::new(child.table))
+            .take();
+        let children: i64 = transaction
+            .query_one(&count)
+            .await?
+            .ok_or_else(|| DbErr::Custom("retention requires a child count".into()))?
+            .try_get_by_index(0)?;
+        let children = u64::try_from(children).map_err(|error| DbErr::Custom(error.to_string()))?;
+        if children <= RETENTION_BATCH {
+            return Ok(KeySource::Children);
+        }
+        let parent = Alias::new(rule.table);
+        let more_parents = Query::select()
+            .expr(Expr::val(1))
+            .and_where(column(&parent, rule.age_column).lt(cutoff))
+            .from(parent)
+            .limit(1)
+            .offset(children)
+            .take();
+        Ok(if transaction.query_one(&more_parents).await?.is_some() {
+            KeySource::Children
+        } else {
+            KeySource::ExpiredParents
+        })
+    });
+    match context.step(count_inputs).await {
+        Ok(source) => Ok(source),
+        // The size comparison is advisory; a large input still gets a bounded delete.
+        Err(WriteError::Timeout) => Ok(KeySource::ExpiredParents),
+        Err(error) => Err(batch_error(error)),
+    }
 }
 
 async fn delete_batches(
     context: &JobContext,
     rule: &RetentionRule,
-    child: Option<&RetentionChild>,
+    child: Option<ChildTarget<'_>>,
     cutoff: DateTime<Utc>,
 ) -> Result<()> {
     let database = context.database();
@@ -202,10 +263,10 @@ async fn prepare_claim(
     transaction: &DatabaseTransaction,
     backend: Backend,
     rule: &RetentionRule,
-    child: Option<&RetentionChild>,
+    child: Option<ChildTarget<'_>>,
     cutoff: DateTime<Utc>,
 ) -> Result<(Alias, SelectStatement, Expr), DbErr> {
-    let table = Alias::new(child.map_or(rule.table, |child| child.table));
+    let table = Alias::new(child.map_or(rule.table, |child| child.link.table));
     let mut claim = if let Some(child) = child {
         child_candidates(transaction, backend, rule, child, cutoff).await?
     } else {
@@ -217,7 +278,7 @@ async fn prepare_claim(
     let identity = match backend {
         // Tuple locations can repeat across physical partitions of one table.
         Backend::Postgres => vec![column(&table, "tableoid"), column(&table, "ctid")],
-        Backend::Sqlite => sqlite_identity(transaction, &table, &table, &claim).await?,
+        Backend::Sqlite => sqlite_identity(transaction, &table, &claim).await?,
     };
     claim.exprs(identity.iter().cloned()).limit(RETENTION_BATCH);
     if backend == Backend::Postgres {
@@ -241,7 +302,6 @@ fn column(table: &Alias, name: &str) -> Expr {
 async fn sqlite_identity(
     transaction: &DatabaseTransaction,
     table: &Alias,
-    source: &Alias,
     candidates: &SelectStatement,
 ) -> Result<Vec<Expr>, DbErr> {
     let target = sqlite_target(transaction, table).await?;
@@ -265,16 +325,9 @@ async fn sqlite_identity(
             .into_iter()
             .find(|alias| names.iter().all(|name| !name.eq_ignore_ascii_case(alias)))
     {
-        return Ok(vec![column(source, alias)]);
+        return Ok(vec![column(table, alias)]);
     }
-    sqlite_primary_key(
-        transaction,
-        table,
-        source,
-        candidates,
-        rows.iter().zip(names),
-    )
-    .await
+    sqlite_primary_key(transaction, table, candidates, rows.iter().zip(names)).await
 }
 
 async fn sqlite_columns(
@@ -393,7 +446,6 @@ async fn sqlite_target(
 async fn sqlite_primary_key(
     transaction: &DatabaseTransaction,
     table: &Alias,
-    source: &Alias,
     candidates: &SelectStatement,
     columns: impl IntoIterator<Item = (&QueryResult, String)>,
 ) -> Result<Vec<Expr>, DbErr> {
@@ -401,7 +453,7 @@ async fn sqlite_primary_key(
     let mut missing = Condition::any();
     for (metadata, name) in columns {
         if metadata.try_get::<i64>("", "pk")? > 0 {
-            let key = column(source, &name);
+            let key = column(table, &name);
             if metadata.try_get::<i64>("", "notnull")? == 0 {
                 missing = missing.add(key.clone().is_null());
             }
@@ -430,7 +482,7 @@ async fn sqlite_primary_key(
     reason = "SeaQuery has no builder for the COLLATE operator"
 )]
 fn binary_key(key: Expr) -> Expr {
-    // A key's index can distinguish strings that the column's default collation equates.
+    // A column's default collation can equate strings distinguished by its key or its parent link.
     Expr::cust_with_expr("? COLLATE BINARY", key)
 }
 

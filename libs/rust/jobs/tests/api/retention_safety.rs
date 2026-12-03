@@ -139,6 +139,94 @@ async fn retention_drains_children_when_expired_parents_share_key() -> Result<()
     Ok(())
 }
 
+#[tokio::test]
+async fn retention_drains_children_of_last_expired_key() -> Result<()> {
+    if backend() != Backend::Sqlite {
+        return Ok(());
+    }
+    let fixture = test_database().await?;
+    create_logical_link(&fixture.admin).await?;
+    seed_last_expired_key(&fixture.admin).await?;
+    prepare_sparse_indexes(&fixture.admin).await?;
+
+    let runner = JobRunner::start(
+        fixture.settings(Arc::new(InProcessLeases::default())),
+        jobs(vec![rule(CHILDREN)]),
+    )
+    .await?;
+    let connection = fixture.database.connection();
+    let completion = timeout(Duration::from_secs(8), async {
+        while has_row(connection, PARENT, Expr::val("matched")).await? {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), DbErr>(())
+    })
+    .await;
+    runner.stop().await;
+
+    let matched = Query::select()
+        .expr(Expr::val(1))
+        .from(Alias::new(CHILD))
+        .and_where(Expr::col(Alias::new("parent_id")).eq("matched"))
+        .limit(1)
+        .take();
+    assert!(
+        connection.query_one(&matched).await?.is_none(),
+        "every child of the last expired key is eligible in the batch"
+    );
+    assert!(
+        !has_row(connection, PARENT, Expr::val("other-expired")).await?
+            && !has_row(connection, PARENT, Expr::val("matched")).await?,
+        "expiry continues through all matching parents"
+    );
+    assert!(
+        has_row(connection, PARENT, Expr::val("current")).await?
+            && has_row(connection, CHILD, Expr::val(901)).await?,
+        "unrelated children and current parents survive expiry"
+    );
+    completion??;
+    Ok(())
+}
+
+async fn seed_last_expired_key(admin: &DatabaseConnection) -> Result<()> {
+    let now = Utc::now();
+    let expired = now - TimeDelta::days(2);
+    let number = Expr::col(Alias::new("number"));
+    let sequence = Alias::new("sequence");
+    let rows = Query::select()
+        .expr(
+            Expr::case(number.clone().eq(60_000), "matched")
+                .case(number.clone().lt(60_000), "other-expired")
+                .finally("current"),
+        )
+        .expr(Expr::case(number.clone().lte(60_000), expired).finally(now))
+        .from(sequence.clone())
+        .to_owned();
+    let mut parents = Query::insert();
+    parents
+        .into_table(Alias::new(PARENT))
+        .columns([Alias::new("id"), Alias::new("ended_at")]);
+    parents.select_from(rows)?.with_cte(row_numbers(1_500_000));
+    admin.execute(&parents).await?;
+
+    let rows = Query::select()
+        .expr(number.clone())
+        .expr(
+            Expr::case(number.clone().lte(900), "matched")
+                .case(number.clone().eq(901), "current")
+                .finally(number.cast_as(Alias::new("text"))),
+        )
+        .from(sequence)
+        .to_owned();
+    let mut children = Query::insert();
+    children
+        .into_table(Alias::new(CHILD))
+        .columns([Alias::new("id"), Alias::new("parent_id")]);
+    children.select_from(rows)?.with_cte(row_numbers(1_500_000));
+    admin.execute(&children).await?;
+    Ok(())
+}
+
 async fn reject_target_without_pruning(invalid_table: &str) -> Result<()> {
     if backend() != Backend::Sqlite {
         return Ok(());
