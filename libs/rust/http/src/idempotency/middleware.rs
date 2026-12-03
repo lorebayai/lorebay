@@ -5,6 +5,7 @@ use axum::middleware::{FromFnLayer, Next, from_fn};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use http::Method;
+use http::header::{GetAll, HeaderValue};
 use http::request::Parts;
 use lorebay_problem::InvalidField;
 use uuid::{Uuid, Variant, Version};
@@ -88,31 +89,48 @@ fn check_keys(mut request: Request, next: Next) -> BoxFuture<'static, Response> 
 }
 
 fn check_headers(request: &mut Request) -> Result<(), ProblemResponse> {
-    if let Some(value) = request.headers().get(IDEMPOTENCY_KEY_HEADER) {
-        let key = value
-            .to_str()
-            .ok()
-            .and_then(IdempotencyKey::parse)
-            .ok_or_else(|| {
-                invalid_header("Idempotency-Key", "Send a UUIDv7 as the Idempotency-Key.")
-            })?;
+    if let Some(key) = parse_header(
+        request.headers().get_all(IDEMPOTENCY_KEY_HEADER),
+        "Idempotency-Key",
+        "Send a UUIDv7 as the Idempotency-Key.",
+        IdempotencyKey::parse,
+    )? {
         request.extensions_mut().insert(key);
     }
-    if let Some(value) = request.headers().get(IDEMPOTENCY_ITEM_HEADER) {
-        let item = value
-            .to_str()
-            .ok()
-            .and_then(|value| value.parse::<u32>().ok())
-            .filter(|&item| item < ITEM_INDEX_LIMIT)
-            .ok_or_else(|| {
-                invalid_header(
-                    "Idempotency-Item",
-                    "Send the item's index as the Idempotency-Item.",
-                )
-            })?;
-        request.extensions_mut().insert(IdempotencyItem(item));
+    if let Some(item) = parse_header(
+        request.headers().get_all(IDEMPOTENCY_ITEM_HEADER),
+        "Idempotency-Item",
+        "Send the item's index as the Idempotency-Item.",
+        |value| {
+            value
+                .parse::<u32>()
+                .ok()
+                .filter(|&item| item < ITEM_INDEX_LIMIT)
+                .map(IdempotencyItem)
+        },
+    )? {
+        request.extensions_mut().insert(item);
     }
     Ok(())
+}
+
+fn parse_header<T>(
+    values: GetAll<'_, HeaderValue>,
+    field: &'static str,
+    detail: &'static str,
+    parse: impl FnOnce(&str) -> Option<T>,
+) -> Result<Option<T>, ProblemResponse> {
+    let mut values = values.iter();
+    match (values.next(), values.next()) {
+        (None, _) => Ok(None),
+        (Some(value), None) => value
+            .to_str()
+            .ok()
+            .and_then(parse)
+            .map(Some)
+            .ok_or_else(|| invalid_header(field, detail)),
+        (Some(_), Some(_)) => Err(invalid_header(field, detail)),
+    }
 }
 
 fn invalid_header(field: &'static str, detail: &'static str) -> ProblemResponse {

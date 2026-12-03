@@ -11,13 +11,19 @@ use crate::helpers::{call, notes_router};
 #[tokio::test]
 async fn key_not_uuid_v7_answers_validation_failed() {
     let router = notes_router(());
-    for key in [
-        "169c717c-afcc-43d9-ba29-6231e12bc7ff",
-        "019afab0-c42b-7000-0000-000000000000",
-        "not-a-uuid",
+    for keys in [
+        &["169c717c-afcc-43d9-ba29-6231e12bc7ff"][..],
+        &["019afab0-c42b-7000-0000-000000000000"],
+        &["not-a-uuid"],
+        &[KEY, "not-a-uuid"],
+        &[KEY, "019afab0-c42b-7000-8000-000000000001"],
+        &[KEY, KEY],
     ] {
-        let request = Request::post("/v1/notes")
-            .header("Idempotency-Key", key)
+        let mut request = Request::post("/v1/notes");
+        for &key in keys {
+            request = request.header("Idempotency-Key", key);
+        }
+        let request = request
             .body(Body::empty())
             .expect("a request can carry an invalid idempotency key");
         let (status, headers, body) = call(router.clone(), request).await;
@@ -25,7 +31,7 @@ async fn key_not_uuid_v7_answers_validation_failed() {
         assert_eq!(
             status,
             StatusCode::UNPROCESSABLE_ENTITY,
-            "a write needs a UUIDv7 when it sends a key"
+            "a write needs a single UUIDv7 when it sends a key"
         );
         assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
         assert_eq!(
@@ -50,9 +56,20 @@ async fn key_not_uuid_v7_answers_validation_failed() {
 #[tokio::test]
 async fn item_outside_index_format_answers_validation_failed() {
     let router = notes_router(());
-    for item in ["-1", "2147483648", "2.5", ""] {
-        let request = Request::post("/v1/notes")
-            .header("Idempotency-Item", item)
+    for items in [
+        &["-1"][..],
+        &["2147483648"],
+        &["2.5"],
+        &[""],
+        &["0", "-1"],
+        &["0", "1"],
+        &["0", "0"],
+    ] {
+        let mut request = Request::post("/v1/notes");
+        for &item in items {
+            request = request.header("Idempotency-Item", item);
+        }
+        let request = request
             .body(Body::empty())
             .expect("a request can carry an invalid idempotency item");
         let (status, headers, body) = call(router.clone(), request).await;
@@ -60,7 +77,7 @@ async fn item_outside_index_format_answers_validation_failed() {
         assert_eq!(
             status,
             StatusCode::UNPROCESSABLE_ENTITY,
-            "a bulk item needs a non-negative index below 2³¹"
+            "a bulk item needs a single non-negative index below 2³¹"
         );
         assert_eq!(headers[CONTENT_TYPE], "application/problem+json");
         assert_eq!(
@@ -116,10 +133,19 @@ async fn write_passes_valid_headers_to_optional_extractors() {
 #[tokio::test]
 async fn read_passes_without_extracting_write_headers() {
     let router = inspection_router();
-    for (key, item) in [(KEY, "0"), ("not-a-uuid", "-1")] {
-        let request = Request::get("/inspection")
-            .header("Idempotency-Key", key)
-            .header("Idempotency-Item", item)
+    for (keys, items) in [
+        (&[KEY][..], &["0"][..]),
+        (&["not-a-uuid"], &["-1"]),
+        (&[KEY, "not-a-uuid"], &["0", "-1"]),
+    ] {
+        let mut request = Request::get("/inspection");
+        for &key in keys {
+            request = request.header("Idempotency-Key", key);
+        }
+        for &item in items {
+            request = request.header("Idempotency-Item", item);
+        }
+        let request = request
             .body(Body::empty())
             .expect("a read can carry write headers");
         let (status, _, body) = call(router.clone(), request).await;
