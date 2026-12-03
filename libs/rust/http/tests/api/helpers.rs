@@ -14,8 +14,9 @@ use lorebay_http::{
     ApiTime, Claim, IdempotencyCaller, IdempotencyError, IdempotencyKey, KeyedWrite, Page,
     PageQuery, ProblemResponse, ProblemSettings, RecordedOutcome, RequestDigest, RouteCall,
     RouteLimits, apply_limits, apply_problems, claim_write, idempotency_layer, malformed,
-    migrations, openapi_route, public_openapi, server_internal, server_timeout,
+    migrations as http_migrations, openapi_route, public_openapi, server_internal, server_timeout,
 };
+use lorebay_jobs::migrations as jobs_migrations;
 use lorebay_problem::{ErrorCode, ExitCodes, Problem, ProblemDocument};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::{Clock, CursorBinding, KeysetPosition, SortKey};
@@ -81,11 +82,15 @@ pub fn backend() -> Backend {
     })
 }
 
+pub async fn notes_database() -> NotesDatabase {
+    notes_database_at(UNIX_EPOCH + Duration::from_secs(1_800_000_000)).await
+}
+
 #[expect(
     clippy::expect_used,
     reason = "the scenario needs its own migrated database"
 )]
-pub async fn notes_database() -> NotesDatabase {
+pub async fn notes_database_at(received_at: SystemTime) -> NotesDatabase {
     let (url, guard) = match backend() {
         Backend::Postgres => {
             let database = postgres().await.expect("each test needs its own database");
@@ -124,9 +129,7 @@ pub async fn notes_database() -> NotesDatabase {
         admin,
         state: NotesState {
             database,
-            clock: Arc::new(ManualClock(Mutex::new(
-                UNIX_EPOCH + Duration::from_secs(1_800_000_000),
-            ))),
+            clock: Arc::new(ManualClock(Mutex::new(received_at))),
             claimed: Arc::new(Notify::new()),
         },
         _guard: guard,
@@ -483,7 +486,10 @@ struct Migrator;
 #[async_trait::async_trait]
 impl MigratorTrait for Migrator {
     fn migrations() -> Vec<Box<dyn MigrationTrait>> {
-        migrations()
+        let mut migrations = http_migrations();
+        migrations.extend(jobs_migrations());
+        migrations.sort_unstable_by(|left, right| left.name().cmp(right.name()));
+        migrations
     }
 }
 

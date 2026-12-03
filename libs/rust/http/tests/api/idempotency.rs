@@ -1,6 +1,8 @@
 use std::ops::Range;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use anyhow::{Context, Result};
 use axum::Extension;
 use axum::body::Body;
 use axum::routing::{any, post};
@@ -9,12 +11,14 @@ use http::header::{CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use lorebay_database::{Backend, Database, WriteError};
 use lorebay_http::{
-    BulkItem, BulkRegistration, Claim, IdempotencyCaller, IdempotencyError, IdempotencyItem,
-    IdempotencyKey, ItemCall, ItemClaim, ItemState, KeyedWrite, RecordedOutcome, RequestDigest,
-    RouteCall, claim_item, claim_write, idempotency_layer, register_bulk_run,
+    BulkItem, BulkRegistration, Claim, Config, IdempotencyCaller, IdempotencyError,
+    IdempotencyItem, IdempotencyKey, ItemCall, ItemClaim, ItemState, KeyedWrite, RecordedOutcome,
+    RequestDigest, RouteCall, claim_item, claim_write, idempotency_layer, register_bulk_run,
+    retention_rules,
 };
+use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_types::Clock;
-use sea_orm::sea_query::{Alias, Func, Query};
+use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
 use sea_orm::{ConnectionTrait, DbErr, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
@@ -22,8 +26,8 @@ use tower::ServiceExt;
 use uuid::{Uuid, uuid};
 
 use crate::helpers::{
-    EXAMPLE_ACCOUNT, FAIL_NOTE, HOLD_NOTE, PASSWORDS, backend, call, notes_database, notes_router,
-    request,
+    EXAMPLE_ACCOUNT, FAIL_NOTE, HOLD_NOTE, PASSWORDS, backend, call, notes_database,
+    notes_database_at, notes_router, request,
 };
 
 #[tokio::test]
@@ -675,6 +679,75 @@ async fn claim_item_bounds_wait_and_restores_lock_timeout() {
         .expect("a rolled-back claim leaves the item available");
 }
 
+#[tokio::test]
+async fn retention_deletes_expired_runs_and_their_items() -> Result<()> {
+    let expired = SystemTime::now() - EXPIRED_RECEIPT_AGE;
+    let fixture = notes_database_at(expired).await;
+    let database = &fixture.state.database;
+    let router = notes_router(fixture.state.clone());
+    created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
+    let registration = bulk_registration(expired, 0..2);
+    assert_eq!(
+        register(database, &registration).await?,
+        open_items(0..2),
+        "expired bulk runs can have children to sweep"
+    );
+    fixture.state.clock.advance(EXPIRED_RECEIPT_AGE);
+    let fresh = created(call(router.clone(), note_request(NOTES, OTHER_ACCOUNT, TWO)).await);
+
+    let leases: Arc<dyn JobLeases> = Arc::new(InProcessLeases::default());
+    let settings = RunnerSettings::builder()
+        .database(database.clone())
+        .leases(leases)
+        .roles(vec![ProcessRole::Work])
+        .build();
+    let runner = JobRunner::start(settings, jobs(retention_rules(&Config::default()))).await?;
+    let swept = timeout(Duration::from_secs(20), async {
+        while retention_row_count(database, "idempotency_run").await? > 1 {
+            sleep(Duration::from_millis(20)).await;
+        }
+        Ok::<(), DbErr>(())
+    })
+    .await;
+    runner.stop().await;
+    swept.context("the first sweep must remove the expired runs")??;
+
+    assert_eq!(
+        retention_row_count(database, "idempotency_item").await?,
+        0,
+        "items have no lifetime apart from their run"
+    );
+    let replay = created(call(router.clone(), note_request(NOTES, OTHER_ACCOUNT, TWO)).await);
+    assert_eq!(replay, fresh, "the fresh run still owns its first outcome");
+    assert_count(&router, 2).await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn claim_write_treats_key_as_fresh_when_expired_run_disappears() -> Result<()> {
+    if backend() != Backend::Postgres {
+        return Ok(());
+    }
+    let fixture = notes_database_at(SystemTime::now() - EXPIRED_RECEIPT_AGE).await;
+    let router = notes_router(fixture.state.clone());
+    let expired = created(call(router.clone(), note_request(NOTES, ACCOUNT, ONE)).await);
+    fixture.state.clock.advance(EXPIRED_RECEIPT_AGE);
+    remove_expired_run_after_conflict(&fixture.admin).await?;
+
+    let answer = call(router.clone(), note_request(NOTES, ACCOUNT, TWO)).await;
+    assert_eq!(
+        answer.0,
+        StatusCode::CREATED,
+        "a key can own a fresh write once the expired run is gone"
+    );
+    let fresh = created(answer);
+    assert_ne!(fresh, expired, "the fresh write owns a distinct outcome");
+    let replay = created(call(router.clone(), note_request(NOTES, ACCOUNT, TWO)).await);
+    assert_eq!(replay, fresh, "the new run keeps its first outcome");
+    assert_count(&router, 2).await;
+    Ok(())
+}
+
 const KEY: &str = "019afab0-c42b-7000-8000-000000000000";
 const BULK_KEY: &str = "019afab0-c42b-7000-8000-000000000002";
 const ACCOUNT: &str = "019afab0-c42b-7000-8000-00000000001a";
@@ -685,10 +758,49 @@ const NOTES: &str = "/v1/notes";
 const ONE: &str = r#"{"text":"one"}"#;
 const TWO: &str = r#"{"text":"two"}"#;
 const KEY_AGE: Duration = Duration::from_secs(30 * 86_400);
+const EXPIRED_RECEIPT_AGE: Duration = Duration::from_secs(31 * 86_400);
 const FIXTURE_DEADLINE: Duration = Duration::from_secs(3);
 
 fn open_items(indices: Range<u32>) -> Vec<(u32, ItemState)> {
     indices.map(|item| (item, ItemState::Open)).collect()
+}
+
+async fn retention_row_count(database: &Database, table: &str) -> Result<i64, DbErr> {
+    database
+        .connection()
+        .query_one(
+            Query::select()
+                .expr(Func::count(Expr::col(Asterisk)))
+                .from(Alias::new(table)),
+        )
+        .await?
+        .ok_or_else(|| DbErr::Custom("the aggregate must return a row count".into()))?
+        .try_get_by_index(0)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no statement trigger with a transition table"
+)]
+async fn remove_expired_run_after_conflict(admin: &impl ConnectionTrait) -> Result<(), DbErr> {
+    admin
+        .execute_unprepared(
+            "CREATE FUNCTION remove_expired_run_after_conflict() RETURNS trigger
+            LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NOT EXISTS (SELECT 1 FROM inserted_runs) THEN
+                    DELETE FROM idempotency_run WHERE expires_at < clock_timestamp();
+                END IF;
+                RETURN NULL;
+            END;
+            $$;
+
+            CREATE TRIGGER remove_expired_run_after_conflict AFTER INSERT ON idempotency_run
+            REFERENCING NEW TABLE AS inserted_runs
+            FOR EACH STATEMENT EXECUTE FUNCTION remove_expired_run_after_conflict();",
+        )
+        .await?;
+    Ok(())
 }
 
 #[expect(

@@ -39,6 +39,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
+lorebay-jobs.workspace = true
 lorebay-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 tower = { workspace = true, features = ["util"] }

@@ -224,6 +224,7 @@ pub async fn claim_write(
 const LOCK_TIMEOUT: &str = "lock_timeout";
 const LOCK_NOT_AVAILABLE: &str = "55P03";
 const RETRY_DELAY: Duration = Duration::from_secs(1);
+const RUN_CLAIM_ATTEMPTS: usize = 2;
 
 #[derive(Clone, Debug, PartialEq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Text")]
@@ -350,22 +351,27 @@ pub(super) async fn insert_or_find(
     run: &Model,
     write: &KeyedWrite,
 ) -> Result<Option<Model>, IdempotencyError> {
-    let insert = Entity::insert(run.clone().into_active_model())
-        .on_conflict(
-            OnConflict::columns([Column::CallerKind, Column::CallerId, Column::Key])
-                .do_nothing()
-                .to_owned(),
-        )
-        .exec_without_returning(transaction);
-    if with_claim_wait(transaction, insert).await? > 0 {
-        return Ok(None);
+    // Retention can remove an expired run between a conflicting insert and its lookup.
+    for _ in 0..RUN_CLAIM_ATTEMPTS {
+        let insert = Entity::insert(run.clone().into_active_model())
+            .on_conflict(
+                OnConflict::columns([Column::CallerKind, Column::CallerId, Column::Key])
+                    .do_nothing()
+                    .to_owned(),
+            )
+            .exec_without_returning(transaction);
+        if with_claim_wait(transaction, insert).await? > 0 {
+            return Ok(None);
+        }
+        if let Some(first) = Entity::find()
+            .filter(run_key(write.caller, write.key))
+            .one(transaction)
+            .await?
+        {
+            return Ok(Some(first));
+        }
     }
-    let first = Entity::find()
-        .filter(run_key(write.caller, write.key))
-        .one(transaction)
-        .await?
-        .ok_or_else(|| DbErr::RecordNotFound("the idempotency run that owns the key".into()))?;
-    Ok(Some(first))
+    Err(DbErr::RecordNotFound("the idempotency run that owns the key".into()).into())
 }
 
 pub(super) async fn with_claim_wait<T>(
