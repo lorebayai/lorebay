@@ -2,8 +2,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
-use lorebay_database::Database;
-use sea_orm::DbErr;
+use chrono::Utc;
+use lorebay_database::{Database, WriteError};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, Set};
 use thiserror::Error;
 use tokio::sync::mpsc::unbounded_channel;
 use tokio::task::{JoinHandle, JoinSet};
@@ -12,8 +14,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, warn};
 use typed_builder::TypedBuilder;
 
+use crate::entity::job_lease;
 use crate::supervisor::Supervisor;
-use crate::{Job, JobContext, JobLeases, ProcessRole, RunMode};
+use crate::{Job, JobContext, JobLeases, LeaseKey, ProcessRole, RunMode};
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -68,6 +71,7 @@ impl JobRunner {
         let supervisor = if leased.is_empty() {
             None
         } else {
+            register_leases(&settings.database, &leased).await?;
             let mut supervisor = Supervisor::new(&settings, stop.clone(), leased);
             supervisor.round().await;
             Some(tokio::spawn(supervisor.run()))
@@ -184,6 +188,66 @@ fn check_lease_keys(jobs: &[Arc<dyn Job>]) -> Result<(), RunnerError> {
                 first: first.to_owned(),
                 second: job.key().to_owned(),
                 key: key.get(),
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn register_leases(
+    database: &Database,
+    leased: &BTreeMap<LeaseKey, Arc<dyn Job>>,
+) -> Result<(), RunnerError> {
+    let created_at = Utc::now().fixed_offset();
+    database
+        .write(async |transaction| {
+            let rows: Vec<_> = leased
+                .iter()
+                .map(|(&key, job)| job_lease::ActiveModel {
+                    job: Set(job.key().to_owned()),
+                    lock_key: Set(key.get()),
+                    created_at: Set(created_at),
+                })
+                .collect();
+            job_lease::Entity::insert_many(rows)
+                .on_conflict(OnConflict::new().do_nothing().to_owned())
+                .exec_without_returning(transaction)
+                .await?;
+
+            let registered = job_lease::Entity::find()
+                .filter(
+                    Condition::any()
+                        .add(job_lease::Column::Job.is_in(leased.values().map(|job| job.key())))
+                        .add(job_lease::Column::LockKey.is_in(leased.keys().map(|key| key.get()))),
+                )
+                .all(transaction)
+                .await?;
+            check_lease_bindings(leased, &registered)
+        })
+        .await
+        .map_err(|error| match error {
+            WriteError::Database(error) => error.into(),
+            WriteError::Operation(error) => error,
+            WriteError::Timeout => DbErr::Custom(error.to_string()).into(),
+        })
+}
+
+fn check_lease_bindings(
+    leased: &BTreeMap<LeaseKey, Arc<dyn Job>>,
+    registered: &[job_lease::Model],
+) -> Result<(), RunnerError> {
+    let by_key: HashMap<_, _> = registered.iter().map(|row| (row.lock_key, row)).collect();
+    for (&key, job) in leased {
+        let binding = by_key
+            .get(&key.get())
+            .copied()
+            .or_else(|| registered.iter().find(|row| row.job == job.key()))
+            .ok_or_else(|| DbErr::RecordNotFound("the job has no lease binding".into()))?;
+        if binding.lock_key != key.get() || binding.job != job.key() {
+            return Err(RunnerError::LeaseKeyTaken {
+                job: job.key().to_owned(),
+                holder: binding.job.clone(),
+                key: binding.lock_key,
             });
         }
     }

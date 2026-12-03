@@ -242,6 +242,25 @@ async fn start_refuses_jobs_sharing_a_lease_key() -> Result<()> {
 }
 
 #[tokio::test]
+async fn start_refuses_lease_key_bound_to_another_job() -> Result<()> {
+    let database = test_database().await?;
+    let (first, second) = database.leases_for_two_processes();
+    let mode = RunMode::Leased(LeaseKey::new(902));
+    let alpha = Arc::new(CountingJob::new("alpha", mode));
+    let runner = JobRunner::start(database.settings(first), vec![alpha]).await?;
+    runner.stop().await;
+
+    let beta = Arc::new(CountingJob::new("beta", mode));
+    let result = JobRunner::start(database.settings(second), vec![beta]).await;
+
+    assert!(
+        matches!(result, Err(RunnerError::LeaseKeyTaken { job, holder, key: 902 }) if job == "beta" && holder == "alpha"),
+        "shutdown frees the lease without releasing its name binding"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn start_runs_only_jobs_for_its_roles() -> Result<()> {
     let database = test_database().await?;
     let mode = RunMode::Leased(LeaseKey::new(900));
