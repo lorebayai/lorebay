@@ -8,7 +8,7 @@ import {
   readAccountDocument,
   type AccountDiscovery,
 } from "../../server/account-document";
-import { webAddress } from "../../server/address";
+import { addressHeader, webAddress } from "../../server/address";
 import { type AccountMethods } from "../../views/account/accounts/sign-up/account-parts";
 
 export async function challengeDelivery() {
@@ -16,11 +16,10 @@ export async function challengeDelivery() {
     headers(),
     readAccountDocument(),
   ]);
+  const nonce = request.get("x-nonce") ?? undefined;
   return {
-    nonce: document?.challenge
-      ? (request.get("x-nonce") ?? undefined)
-      : undefined,
-    softNavigation: request.has("rsc") || request.has("next-action"),
+    nonce: document?.challenge ? nonce : undefined,
+    softNavigation: request.has(addressHeader) && nonce === undefined,
   };
 }
 

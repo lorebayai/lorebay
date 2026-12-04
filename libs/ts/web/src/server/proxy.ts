@@ -16,6 +16,7 @@ import {
   routeReleased,
   signUpOffered,
   writeAccountDocument,
+  type AccountDocumentRoute,
 } from "./account-document";
 import { addressHeader, namespaceHeader, webAddress } from "./address";
 import { readProxyDiscovery, readProxySetupLink } from "./caller";
@@ -152,13 +153,11 @@ function pathnameAtBase(
 }
 
 async function authDocument(
-  path: string,
+  route: AccountDocumentRoute,
   query: URLSearchParams,
   request: NextRequest,
   session: SessionState["kind"],
 ) {
-  const route = accountDocumentRoute(matchRoute(path)?.id);
-  if (!route) return;
   const discovery = projectAccountDiscovery(
     await readProxyDiscovery(request.headers),
   );
@@ -199,6 +198,15 @@ async function authDocument(
   return { ...blocked, setup, challenge: setup.kind === "namespace" };
 }
 
+function fetchesAccountPage(headers: Headers): boolean {
+  // Next normalizes its Flight headers in the proxy, but keeps Fetch Metadata
+  // and the Accept header, including the one forwarded by fetch actions.
+  return (
+    headers.get("sec-fetch-dest") === "empty" ||
+    headers.get("accept") === "text/x-component"
+  );
+}
+
 /** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
@@ -220,6 +228,10 @@ export function createProxy(
     const search = query.toString();
 
     const documentPath = path.replace(/\/$/, "");
+    const accountRoute =
+      prefix === configuredPrefix
+        ? accountDocumentRoute(matchRoute(documentPath)?.id)
+        : undefined;
     const isDocument =
       !path.startsWith("/web/") &&
       documentPath !== "/web" &&
@@ -227,13 +239,14 @@ export function createProxy(
       !path.startsWith("/_next/") &&
       !staticPaths.has(documentPath) &&
       !request.headers.has("rsc") &&
-      !request.headers.has("next-action");
+      !request.headers.has("next-action") &&
+      !(accountRoute && fetchesAccountPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
     const { session, changes } = await refreshChanges(host, request);
     const document =
-      nonce && prefix === configuredPrefix
-        ? await authDocument(documentPath, query, request, session)
+      nonce && accountRoute
+        ? await authDocument(accountRoute, query, request, session)
         : undefined;
     const provider = document?.challenge
       ? document.discovery.capabilities.bot_check?.provider
