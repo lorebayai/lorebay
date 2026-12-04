@@ -149,3 +149,37 @@ export {
   type DisconnectSelection,
   type DisconnectSubject,
 } from "./agents/disconnect/disconnect-dialog";
+export {
+  MembersView,
+  type MembersViewProps,
+} from "./people/members/members-view";
+export {
+  PersonRecordView,
+  type PersonRecordViewProps,
+} from "./people/members/person-record-view";
+export type {
+  CoreOrgRole,
+  MemberRecord,
+  MembersAvailability,
+  MembersFilters,
+  MemberTarget,
+  MemberWrite,
+  PeopleNamespace,
+  PeopleNavigation,
+  RemovalImpact,
+  SponsoredAgent,
+} from "./people/members/model";
+export {
+  AuditLogView,
+  type AuditLogViewProps,
+} from "./people/audit-log/audit-log-view";
+export type {
+  AuditActorRecord,
+  AuditAgent,
+  AuditEvent,
+  AuditFilterChoice,
+  AuditFilters,
+  AuditHidden,
+  AuditPerson,
+  AuditTarget,
+} from "./people/audit-log/model";
