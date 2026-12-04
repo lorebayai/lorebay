@@ -49,6 +49,9 @@ that depends on a crate under `libs/rust/` can observe.
   separate 5-second startup connect bound for its pools, and exposes
   `is_database_timeout` for pool acquisition and backend write timeouts
   through error sources.
+- **Breaking:** `lorebay-database::WriteError::Timeout` carries a
+  `DatabaseTimeout` source; update constructors and tuple-variant patterns.
+  `is_database_timeout` recognizes this source through wrapper errors.
 - **Breaking:** `lorebay-mcp` answers a tool call's database timeout (pool
   acquisition or a write past its bound) with HTTP 503 `server.timeout` and
   `Retry-After: 1` instead of a tool error result. A timeout while resolving
@@ -93,6 +96,27 @@ that depends on a crate under `libs/rust/` can observe.
   `library_settings` (with the host's MCP server name), `library_state`
   and `LocalDirectory`, the URL-based file store. The builder's MCP
   server name defaults to `Lorebay`; the daemon supplies `lorebayd`.
+- **Breaking:** `lorebay-storage::StorageError` adds `DuplicatePurgeFunction`
+  with `scope_kind`, `cause` and `name`; update exhaustive matches. Its create
+  migration adds `erasure_entries`, `erasure_tombstones`, `purge_rows` and
+  the `scope_keys` parent index, and replaces the tenant and space indexes
+  with `(tenant_id, scope_kind, scope_id)` and `(space_id, scope_kind,
+  scope_id)`; recreate existing databases.
+- `lorebay-storage` adds `erase`, `record_bytes`, `take_bytes`,
+  `lock_scope_for_publish`, `covering_tombstones`, `ErasureRegistry`,
+  `PurgeFunction`, `LocationOwner`, `purge_functions`, `PurgeJob`, `OrphanScan`
+  and `ORPHAN_SCAN_LEASE` (key 2). Erasure records permanent tombstones,
+  nulls scope keys and queues purges in the caller's write. The registry
+  runs each pair's functions in name order with separate progress. In each
+  work process, `PurgeJob` polls every second through `JobRunner`, using
+  its context's bounded writes and renewable 20-second claims. It splits
+  large scopes, prioritizes hour rows and reports overdue targets. Due times
+  use the database clock. Failed rows yield to other obligations; a bytes
+  delete times out after five seconds. `OrphanScan` runs at startup and
+  daily under lease key 2, checking owners and bytes rows in one snapshot per
+  page. Failed snapshots or deletes yield to later pages; only unreferenced
+  old objects leave. `S3BlobStore` lists at most 1,000 objects per page.
+  `retention_rules` removes done purge rows at retention's next run.
 - **Breaking:** `lorebay-core-migration`'s create migration also creates
   `member`; a database where it already ran lacks the table and must be
   recreated.

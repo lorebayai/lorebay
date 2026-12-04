@@ -3125,6 +3125,8 @@ dependencies = [
  "lorebay-jobs",
  "lorebay-testkit",
  "lorebay-types",
+ "opentelemetry",
+ "opentelemetry_sdk",
  "rustix",
  "sea-orm",
  "sea-orm-migration",
@@ -3134,6 +3136,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "typed-builder",
  "uuid",
  "wiremock",
@@ -3555,6 +3558,7 @@ dependencies = [
  "portable-atomic",
  "rand 0.9.5",
  "thiserror",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,138 @@
+use std::collections::BTreeMap;
+
+use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
+use sea_orm::sea_query::{Alias, Expr, Query};
+use sea_orm::{ConnectionTrait, DbErr};
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+pub use jobs::*;
+pub use orphans::*;
+pub use purge_rows::{record_bytes, take_bytes};
+pub use registry::*;
+pub use tombstones::{covering_tombstones, erase, lock_scope_for_publish};
+pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
+
+use crate::{Scope, ScopeKind, StorageError};
+
+mod jobs;
+mod key_rows;
+mod orphans;
+mod purge_rows;
+mod registry;
+mod tombstones;
+
+const BYTES: &str = "bytes";
+const LOCATION: &str = "location";
+
+/// Each registered part's replay input, keyed by its purge function's name.
+pub type ErasureParts = BTreeMap<String, Value>;
+
+/// Each cause records a separate permanent tombstone for the same scope.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum ErasureCause {
+    Deletion,
+    Erasure,
+    Removal,
+}
+
+/// Hour targets finish within an hour; day targets within a day of the source commit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PurgeClass {
+    Day,
+    Hour,
+}
+
+/// Removes only the named scope's key; the tombstone also covers its descendants.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Erasure {
+    pub scope: Scope,
+    /// Absent for an account; used when an erased key needs a placeholder row.
+    pub tenant_id: Option<Uuid>,
+    /// The containing space, when the erased scope belongs to one.
+    pub space_id: Option<Uuid>,
+    pub cause: ErasureCause,
+    pub class: PurgeClass,
+}
+
+/// Tombstone IDs follow input order, including repeated scopes and previously recorded tombstones.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct ErasureRecord {
+    pub entry_id: Uuid,
+    pub tombstone_ids: Vec<Uuid>,
+}
+
+/// Permanent scope coverage contains IDs and policy alone, never removed content.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Tombstone {
+    pub id: Uuid,
+    pub scope: Scope,
+    pub cause: ErasureCause,
+    pub class: PurgeClass,
+}
+
+impl ErasureCause {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Deletion => "deletion",
+            Self::Erasure => "erasure",
+            Self::Removal => "removal",
+        }
+    }
+
+    pub(super) fn parse(value: &str) -> Result<Self, StorageError> {
+        match value {
+            "deletion" => Ok(Self::Deletion),
+            "erasure" => Ok(Self::Erasure),
+            "removal" => Ok(Self::Removal),
+            _ => Err(StorageError::Corrupt),
+        }
+    }
+}
+
+impl PurgeClass {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::Day => "day",
+            Self::Hour => "hour",
+        }
+    }
+
+    pub(super) fn parse(value: &str) -> Result<Self, StorageError> {
+        match value {
+            "day" => Ok(Self::Day),
+            "hour" => Ok(Self::Hour),
+            _ => Err(StorageError::Corrupt),
+        }
+    }
+}
+
+fn database_error(error: DbErr) -> StorageError {
+    StorageError::Other(error.into())
+}
+
+async fn database_time<C: ConnectionTrait>(db: &C) -> Result<DateTimeWithTimeZone, StorageError> {
+    let row = db
+        .query_one(Query::select().expr_as(Expr::current_timestamp(), Alias::new("now")))
+        .await
+        .map_err(database_error)?
+        .ok_or(StorageError::Corrupt)?;
+    let now: DateTimeUtc = row.try_get("", "now").map_err(database_error)?;
+    Ok(now.into())
+}
+
+fn scope_kind(value: &str) -> Result<ScopeKind, StorageError> {
+    match value {
+        "account" => Ok(ScopeKind::Account),
+        "file" => Ok(ScopeKind::File),
+        "record" => Ok(ScopeKind::Record),
+        "space" => Ok(ScopeKind::Space),
+        "tenant" => Ok(ScopeKind::Tenant),
+        "version" => Ok(ScopeKind::Version),
+        _ => Err(StorageError::Corrupt),
+    }
+}

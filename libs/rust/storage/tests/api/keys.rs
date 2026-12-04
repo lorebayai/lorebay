@@ -9,18 +9,23 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, join_all, pending};
 use lorebay_storage::{
-    Config, GeneratedKey, KeyMaterial, KeyProvider, KeyProviderCapabilities, KeyProviderError,
-    LocalKeyFile, Location, RootCache, Scope, ScopeKey, ScopeKeys, StorageError,
-    TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, open, seal,
+    Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, GeneratedKey, KeyMaterial,
+    KeyProvider, KeyProviderCapabilities, KeyProviderError, LocalKeyFile, Location, PurgeClass,
+    PurgeJob, RefusingBlobs, RootCache, Scope, ScopeKey, ScopeKeys, ScopeKind, StorageError,
+    TOKEN_SIGNING_CONTEXT, WrappedKey, default_key_provider, erase, lock_scope_for_publish, open,
+    purge_functions, seal,
 };
-use sea_orm::ConnectionTrait;
+use opentelemetry::metrics::MeterProvider;
+use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{ConnectionTrait, TransactionTrait};
 use serde_json::{Value, json};
 use tempfile::tempdir;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
-use super::helpers::{KeyDatabase, TestClock, chain, chunks, read_all, version_scopes};
+use super::erasure::support::{database_now, drain};
+use super::helpers::{KeyDatabase, TIMEOUT, TestClock, chain, chunks, read_all, version_scopes};
 
 #[tokio::test]
 async fn key_wrapped_before_rotation_still_unwraps() {
@@ -295,11 +300,13 @@ async fn generate_answers_typed_errors_without_publishing_a_key() {
 #[tokio::test]
 async fn key_is_not_made_under_an_erased_scope() {
     let fixture = KeyDatabase::new().await;
-    let clock = Arc::new(TestClock::new());
+    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
     let scopes = version_scopes();
-    let keys = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock);
+    let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
+    let keys = ScopeKeys::new(fixture.database.clone(), provider.clone(), clock.clone());
     keys.for_write(&chain(&scopes)).await.unwrap();
-    erase_key(&fixture, scopes[2], "file").await;
+    let wrapped = stored_wrap(&fixture, scopes[2]).await;
+    erase_scope(&fixture, scopes[2]).await;
     let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&scopes)).await else {
         panic!("expected reading the erased file to fail");
     };
@@ -310,12 +317,160 @@ async fn key_is_not_made_under_an_erased_scope() {
         panic!("expected the erased file to refuse its new child key");
     };
     assert_eq!(scope, scopes[2]);
-    erase_key(&fixture, scopes[0], "tenant").await;
-    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&scopes)).await else {
+    let mut sibling = scopes.clone();
+    sibling[2].id = Uuid::now_v7();
+    sibling[3].id = Uuid::now_v7();
+    keys.for_write(&chain(&sibling)).await.unwrap();
+    keys.for_read(&chain(&sibling)).await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    assert_tombstone_refuses_old_key(&fixture, &keys, &scopes, wrapped).await;
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let job = PurgeJob::new(
+        Arc::new(RefusingBlobs),
+        registry,
+        clock.clone(),
+        SdkMeterProvider::default().meter("storage-tests"),
+    );
+    sleep(Duration::from_secs(3)).await;
+    clock.advance(Duration::from_secs(3));
+    drain(&job, &fixture.runtime, &fixture.database).await;
+    let Err(StorageError::ScopeErased(scope)) = keys.for_write(&chain(&new_child)).await else {
+        panic!("expected a permanent tombstone to refuse a purged scope's key");
+    };
+    assert_eq!(scope, scopes[2]);
+    let tx = fixture.database.begin().await.unwrap();
+    let Err(StorageError::ScopeErased(scope)) = lock_scope_for_publish(&tx, &chain(&scopes)).await
+    else {
+        panic!("expected publishing under the tombstone to fail");
+    };
+    assert_eq!(scope, scopes[2]);
+    tx.rollback().await.unwrap();
+
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn purge_functions_remove_scope_keys_and_keep_siblings() {
+    let fixture = KeyDatabase::new().await;
+    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
+    let keys = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock.clone());
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let job = PurgeJob::new(
+        Arc::new(RefusingBlobs),
+        registry,
+        clock.clone(),
+        SdkMeterProvider::default().meter("storage-tests"),
+    );
+    let mut cases = Vec::new();
+    for index in 0..5 {
+        let scopes: Vec<_> = [
+            ScopeKind::Tenant,
+            ScopeKind::Space,
+            ScopeKind::Record,
+            ScopeKind::File,
+            ScopeKind::Version,
+        ]
+        .into_iter()
+        .map(|kind| Scope {
+            kind,
+            id: Uuid::now_v7(),
+        })
+        .collect();
+        keys.for_write(&chain(&scopes)).await.unwrap();
+        let mut sibling = scopes.clone();
+        sibling[index].id = Uuid::now_v7();
+        for scope in &mut sibling[index + 1..] {
+            scope.id = Uuid::now_v7();
+        }
+        keys.for_write(&chain(&sibling)).await.unwrap();
+        erase_scope(&fixture, scopes[index]).await;
+        cases.push((scopes, sibling));
+    }
+    sleep(Duration::from_secs(3)).await;
+    clock.advance(Duration::from_secs(3));
+    drain(&job, &fixture.runtime, &fixture.database).await;
+    for (index, (scopes, sibling)) in cases.iter().enumerate() {
+        assert_scope_rows(&fixture, scopes, index).await;
+        keys.for_read(&chain(sibling)).await.unwrap();
+        assert!(matches!(
+            keys.for_read(&chain(scopes)).await,
+            Err(StorageError::ScopeErased(_))
+        ));
+    }
+    fixture.close().await;
+}
+
+#[expect(clippy::panic, reason = "an unexpected key release fails the scenario")]
+async fn assert_erased_root_evicts_cache(
+    fixture: &KeyDatabase,
+    keys: &ScopeKeys,
+    provider: &CountingProvider,
+    root: Scope,
+) {
+    let row = fixture
+        .database
+        .query_one(
+            Query::select()
+                .columns([Alias::new("wrapped_key"), Alias::new("master_key_id")])
+                .from(Alias::new("scope_keys"))
+                .and_where(Expr::col(Alias::new("scope_kind")).eq("tenant"))
+                .and_where(Expr::col(Alias::new("scope_id")).eq(root.id)),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let wrapped: Option<Vec<u8>> = row.try_get("", "wrapped_key").unwrap();
+    let master: Option<Uuid> = row.try_get("", "master_key_id").unwrap();
+    erase_scope(fixture, root).await;
+    let Err(StorageError::ScopeErased(scope)) = keys.for_read(&chain(&[root])).await else {
         panic!("expected reading the erased tenant to fail");
     };
-    assert_eq!(scope, scopes[0]);
-    fixture.close().await;
+    assert_eq!(scope, root);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    // Restoring an old database image is the only way to expose an incorrectly retained cached key.
+    let tx = fixture.database.begin().await.unwrap();
+    tx.execute(
+        Query::update()
+            .table(Alias::new("scope_keys"))
+            .values([
+                (Alias::new("wrapped_key"), wrapped.into()),
+                (Alias::new("master_key_id"), master.into()),
+            ])
+            .and_where(Expr::col(Alias::new("scope_kind")).eq("tenant"))
+            .and_where(Expr::col(Alias::new("scope_id")).eq(root.id)),
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        Query::delete()
+            .from_table(Alias::new("erasure_tombstones"))
+            .and_where(Expr::col(Alias::new("scope_id")).eq(root.id)),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    keys.for_read(&chain(&[root])).await.unwrap();
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+}
+
+async fn erase_scope(fixture: &KeyDatabase, scope: Scope) {
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
+    let tx = fixture.database.begin().await.unwrap();
+    erase(
+        &tx,
+        &registry,
+        &[Erasure {
+            scope,
+            tenant_id: None,
+            space_id: None,
+            cause: ErasureCause::Erasure,
+            class: PurgeClass::Hour,
+        }],
+        &ErasureParts::new(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 }
 
 #[derive(Clone, Copy)]
@@ -337,6 +492,7 @@ struct CountingProvider {
     failure: Failure,
     generates: AtomicUsize,
     generate_failure: Failure,
+    gate: Option<Arc<super::erasure::support::Gate>>,
 }
 
 impl CountingProvider {
@@ -347,6 +503,7 @@ impl CountingProvider {
             failure,
             generates: AtomicUsize::new(0),
             generate_failure: Failure::None,
+            gate: None,
         }
     }
 }
@@ -379,6 +536,9 @@ impl KeyProvider for CountingProvider {
     ) -> BoxFuture<'a, Result<KeyMaterial, KeyProviderError>> {
         async move {
             self.calls.fetch_add(1, Ordering::SeqCst);
+            if let Some(gate) = &self.gate {
+                gate.pause().await;
+            }
             simulate_failure(self.failure).await?;
             if matches!(self.failure, Failure::InvalidLength) {
                 return Ok(KeyMaterial::new(vec![0; 31]));
@@ -500,16 +660,236 @@ async fn assert_generated_root_needs_no_unwrap(fixture: &KeyDatabase) {
     assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
 }
 
-async fn erase_key(fixture: &KeyDatabase, scope: Scope, kind: &str) {
+pub(super) async fn assert_erasure_cache_contract(fixture: &KeyDatabase) {
+    let scopes = version_scopes();
+    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
+    let provider = Arc::new(CountingProvider::new(fixture.provider(), Failure::None));
+    let keys = ScopeKeys::new(fixture.database.clone(), provider.clone(), clock);
+    keys.for_write(&chain(&scopes)).await.unwrap();
+    for index in [3, 2] {
+        erase_scope(fixture, scopes[index]).await;
+        let mut sibling = scopes.clone();
+        for scope in &mut sibling[index..] {
+            scope.id = Uuid::now_v7();
+        }
+        keys.for_write(&chain(&sibling)).await.unwrap();
+        keys.for_read(&chain(&sibling)).await.unwrap();
+        assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
+    }
+    assert_erased_root_evicts_cache(fixture, &keys, &provider, scopes[0]).await;
+}
+
+async fn stored_wrap(fixture: &KeyDatabase, scope: Scope) -> Option<Vec<u8>> {
     fixture
         .database
-        .execute(
-            Query::update()
-                .table(Alias::new("scope_keys"))
-                .value(Alias::new("wrapped_key"), Option::<Vec<u8>>::None)
-                .and_where(Expr::col(Alias::new("scope_kind")).eq(kind))
+        .query_one(
+            Query::select()
+                .column(Alias::new("wrapped_key"))
+                .from(Alias::new("scope_keys"))
                 .and_where(Expr::col(Alias::new("scope_id")).eq(scope.id)),
         )
         .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "wrapped_key")
+        .unwrap()
+}
+
+#[expect(clippy::panic, reason = "unexpected key releases fail the scenario")]
+async fn assert_tombstone_refuses_old_key(
+    fixture: &KeyDatabase,
+    keys: &ScopeKeys,
+    scopes: &[Scope],
+    wrapped: Option<Vec<u8>>,
+) {
+    let tx = fixture.database.begin().await.unwrap();
+    tx.execute(
+        Query::update()
+            .table(Alias::new("scope_keys"))
+            .value(Alias::new("wrapped_key"), wrapped)
+            .and_where(Expr::col(Alias::new("scope_id")).eq(scopes[2].id)),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let Err(StorageError::ScopeErased(erased)) = keys.for_read(&chain(scopes)).await else {
+        panic!("tombstone must refuse reading an old key")
+    };
+    assert_eq!(erased, scopes[2]);
+    let tx = fixture.database.begin().await.unwrap();
+    let Err(StorageError::ScopeErased(erased)) = lock_scope_for_publish(&tx, &chain(scopes)).await
+    else {
+        panic!("tombstone must refuse publishing with an old key")
+    };
+    assert_eq!(erased, scopes[2]);
+    tx.rollback().await.unwrap();
+}
+
+async fn assert_scope_rows(fixture: &KeyDatabase, scopes: &[Scope], expected: usize) {
+    let remaining = fixture
+        .database
+        .query_all(
+            Query::select()
+                .column(Alias::new("scope_id"))
+                .from(Alias::new("scope_keys"))
+                .and_where(
+                    Expr::col(Alias::new("scope_id")).is_in(scopes.iter().map(|scope| scope.id)),
+                ),
+        )
+        .await
         .unwrap();
+    assert_eq!(remaining.len(), expected);
+}
+
+#[tokio::test]
+async fn scope_key_ranges_page_by_kind_and_keep_pending_ancestors() {
+    use super::erasure::support::write_tx;
+    use lorebay_storage::PurgeRequest;
+    let fixture = KeyDatabase::new().await;
+    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
+    let keys = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock);
+    let (scopes, sibling) = many_scope_keys(&keys).await;
+    let function = purge_functions()
+        .into_iter()
+        .find(|f| f.scope_kind() == ScopeKind::Tenant && f.cause() == ErasureCause::Erasure)
+        .unwrap();
+    let tx = write_tx(&fixture.database).await;
+    let first = function.split(&tx, &scopes[0], None, 1_000).await.unwrap();
+    let first_to = first[0].to.as_deref().unwrap();
+    assert!(first_to.starts_with("0:"));
+    let next = function
+        .split(&tx, &scopes[0], Some(first_to), 1_000)
+        .await
+        .unwrap();
+    assert_eq!(next[0].to, Some(format!("5:{}", scopes[0].id)));
+    let ancestors = PurgeRequest {
+        scope: &scopes[0],
+        from: Some(first_to),
+        to: None,
+        class: PurgeClass::Hour,
+    };
+    let step = function.purge(&tx, &ancestors).await.unwrap();
+    assert!(!step.done);
+    assert_scope_rows_tx(&tx, &scopes[..4], 4).await;
+    let stalled = PurgeRequest {
+        from: step.last_key.as_deref(),
+        ..ancestors
+    };
+    let step = function.purge(&tx, &stalled).await.unwrap();
+    assert!(!step.done);
+    assert!(step.last_key.is_none());
+    tx.commit().await.unwrap();
+    for _ in 0..10 {
+        let tx = write_tx(&fixture.database).await;
+        let request = PurgeRequest {
+            scope: &scopes[0],
+            from: None,
+            to: None,
+            class: PurgeClass::Hour,
+        };
+        let step = function.purge(&tx, &request).await.unwrap();
+        tx.commit().await.unwrap();
+        if step.done {
+            break;
+        }
+    }
+    assert_scope_rows(&fixture, &scopes, 0).await;
+    keys.for_read(&chain(&sibling)).await.unwrap();
+    fixture.close().await;
+}
+
+async fn assert_scope_rows_tx(
+    tx: &sea_orm::DatabaseTransaction,
+    scopes: &[Scope],
+    expected: usize,
+) {
+    let rows = tx
+        .query_all(
+            Query::select()
+                .column(Alias::new("scope_id"))
+                .from(Alias::new("scope_keys"))
+                .and_where(Expr::col(Alias::new("scope_id")).is_in(scopes.iter().map(|s| s.id))),
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), expected);
+}
+
+async fn many_scope_keys(keys: &ScopeKeys) -> (Vec<Scope>, Vec<Scope>) {
+    let mut scopes = vec![
+        Scope {
+            kind: ScopeKind::Tenant,
+            id: Uuid::now_v7(),
+        },
+        Scope {
+            kind: ScopeKind::Space,
+            id: Uuid::now_v7(),
+        },
+        Scope {
+            kind: ScopeKind::Record,
+            id: Uuid::now_v7(),
+        },
+        Scope {
+            kind: ScopeKind::File,
+            id: Uuid::now_v7(),
+        },
+        Scope {
+            kind: ScopeKind::Version,
+            id: Uuid::now_v7(),
+        },
+    ];
+    let sibling = version_scopes();
+    keys.for_write(&chain(&sibling)).await.unwrap();
+    for _ in 0..1_002 {
+        scopes[4].id = Uuid::now_v7();
+        keys.for_write(&chain(&scopes)).await.unwrap();
+    }
+    let export = Scope {
+        kind: ScopeKind::Export,
+        id: Uuid::now_v7(),
+    };
+    keys.for_write(&chain(&[scopes[0], scopes[1], export]))
+        .await
+        .unwrap();
+    (scopes, sibling)
+}
+
+#[tokio::test]
+async fn key_creation_rechecks_ancestor_tombstones_in_write() {
+    use super::erasure::support::{Gate, count};
+    let fixture = KeyDatabase::new().await;
+    let clock = Arc::new(TestClock::at(database_now(&fixture.database).await));
+    let scopes = version_scopes();
+    let keys = ScopeKeys::new(fixture.database.clone(), fixture.provider(), clock.clone());
+    keys.for_write(&chain(&scopes)).await.unwrap();
+    let old = stored_wrap(&fixture, scopes[1]).await;
+    let gate = Gate::new();
+    let provider = Arc::new(CountingProvider {
+        gate: Some(gate.clone()),
+        ..CountingProvider::new(fixture.provider(), Failure::None)
+    });
+    let keys = ScopeKeys::new(fixture.database.clone(), provider, clock);
+    let mut child = scopes.clone();
+    child[2].id = Uuid::now_v7();
+    child.truncate(3);
+    let worker = tokio::spawn(async move { keys.for_write(&chain(&child)).await });
+    timeout(TIMEOUT, gate.entered.notified()).await.unwrap();
+    erase_scope(&fixture, scopes[1]).await;
+    let tx = fixture.database.begin().await.unwrap();
+    tx.execute(
+        Query::update()
+            .table(Alias::new("scope_keys"))
+            .value(Alias::new("wrapped_key"), old)
+            .and_where(Expr::col(Alias::new("scope_id")).eq(scopes[1].id)),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    gate.release.notify_one();
+    assert!(matches!(
+        worker.await.unwrap(),
+        Err(StorageError::ScopeErased(_))
+    ));
+    assert_eq!(count(&fixture.database, "scope_keys", None).await, 4);
+    fixture.close().await;
 }

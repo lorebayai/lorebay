@@ -2,6 +2,7 @@
 
 pub use blob::*;
 pub use config::*;
+pub use erasure::*;
 pub use error::*;
 pub use jobs::*;
 pub use keys::*;
@@ -21,6 +22,7 @@ mod config;
     reason = "sea-orm-cli emits column variants in table order"
 )]
 mod entity;
+mod erasure;
 mod error;
 mod jobs;
 mod keys;

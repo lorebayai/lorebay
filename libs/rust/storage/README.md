@@ -6,8 +6,12 @@ and `KeyProvider`, with their defaults, its jobs and its create migration.
 key chains with zeroed-on-drop material and a five-minute root cache.
 `seal`, `open` and `open_range` stream location-bound AES-256-GCM frames.
 `S3BlobStore` keeps blobs in an S3-compatible bucket, and `write` streams
-bytes into any blob store. Its `retention_rules` provider returns an empty
-list.
+bytes into any blob store. `erase` commits permanent tombstones, erased
+keys and purge obligations in a caller's write. `PurgeJob` clears those
+obligations every second in each work process through `JobRunner`.
+`OrphanScan` runs at startup and daily under its lease, keeping locations
+named by purge rows or owners. Both jobs use the runner context database.
+`retention_rules` removes done purge rows at the next retention run.
 
 ## Usage
 

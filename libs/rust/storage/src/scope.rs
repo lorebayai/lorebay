@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::sea_query::{ExprTrait, OnConflict};
+use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
     IsolationLevel, QueryFilter, QuerySelect, Set, SqliteTransactionMode, TransactionOptions,
@@ -13,6 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::entity::scope_keys::{self, Column, Entity};
+use crate::erasure::{key_tombstones, refuse_tombstones};
 use crate::keys::{KEY_LEN, framed, key_call, random_key, storage_error, unwrap_bytes, wrap_bytes};
 use crate::{KeyMaterial, KeyProvider, KeyProviderError, RootCache, StorageError, WrappedKey};
 
@@ -121,6 +122,10 @@ impl Root {
         }
         Ok(Self(root))
     }
+
+    pub(crate) fn prefix(&self) -> String {
+        format!("{}/", self.0)
+    }
 }
 
 impl Scope {
@@ -154,6 +159,10 @@ impl ScopeChain {
         }
         Ok(Self(scopes))
     }
+
+    pub(crate) fn scopes(&self) -> &[Scope] {
+        &self.0
+    }
 }
 
 impl ScopeKey {
@@ -183,6 +192,7 @@ impl ScopeKeys {
     /// Creates missing keys in short transactions, refusing any erased key in the chain.
     /// A disagreement with stored parents returns `InvalidScope` before any row is created.
     pub async fn for_write(&self, chain: &ScopeChain) -> Result<ScopeKey, StorageError> {
+        refuse_tombstones(&self.database, &chain.0).await?;
         self.checked_rows(chain).await?;
         let mut parent = None;
         // Each key depends on the preceding key and commits under its parent's shared row lock.
@@ -221,6 +231,7 @@ impl ScopeKeys {
         });
         let rows: KeyRows = Entity::find()
             .filter(condition)
+            .filter(Expr::exists(key_tombstones()).not())
             .all(&self.database)
             .await
             .map_err(database_error)?
@@ -297,7 +308,8 @@ impl ScopeKeys {
                 None,
                 DateTimeUtc::from(self.clock.now()).into(),
             );
-            self.insert_row(scope, parent_scope, model).await
+            self.insert_row(&chain.0[..=index], parent_scope, model)
+                .await
         } else {
             self.create_root(chain, index).await
         }
@@ -325,7 +337,7 @@ impl ScopeKeys {
             Some(wrapped.master_key_id),
             DateTimeUtc::from(self.clock.now()).into(),
         );
-        let row = self.insert_row(scope, None, model).await?;
+        let row = self.insert_row(&chain.0[..=index], None, model).await?;
         if row.wrapped_key.as_ref() == Some(&wrapped.bytes)
             && row.master_key_id == Some(wrapped.master_key_id)
         {
@@ -336,7 +348,7 @@ impl ScopeKeys {
 
     async fn insert_row(
         &self,
-        scope: Scope,
+        scopes: &[Scope],
         parent: Option<Scope>,
         model: scope_keys::ActiveModel,
     ) -> Result<scope_keys::Model, StorageError> {
@@ -349,6 +361,8 @@ impl ScopeKeys {
             })
             .await
             .map_err(database_error)?;
+        refuse_tombstones(&transaction, scopes).await?;
+        let scope = scopes.last().copied().ok_or(StorageError::Corrupt)?;
         if let Some(parent) = parent {
             let mut query = Entity::find_by_id((parent.kind.as_str().to_owned(), parent.id));
             if transaction.get_database_backend() == DbBackend::Postgres {

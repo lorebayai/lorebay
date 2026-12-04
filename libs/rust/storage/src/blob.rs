@@ -48,7 +48,7 @@ pub trait BlobStore: Send + Sync {
     /// gone succeeds.
     fn delete<'a>(&'a self, location: &'a str) -> BoxFuture<'a, Result<(), StorageError>>;
 
-    /// Lists the objects under `prefix` one page at a time, from `cursor`.
+    /// Lists bounded pages under `prefix` from `cursor`, with a cursor for every page that has more.
     fn list<'a>(
         &'a self,
         prefix: &'a str,

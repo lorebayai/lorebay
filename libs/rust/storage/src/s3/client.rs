@@ -13,6 +13,7 @@ use http::StatusCode;
 
 use crate::{BlobObject, BlobPage, S3Config, StorageError};
 
+const LIST_PAGE_LIMIT: i32 = 1_000;
 const ACCESS_KEY_ID_KEY: &str = "storage.s3.access_key_id";
 const CREDENTIALS_SOURCE: &str = "storage.s3";
 const SECRET_ACCESS_KEY_KEY: &str = "storage.s3.secret_access_key";
@@ -81,6 +82,7 @@ pub(super) async fn list(
         .list_objects_v2()
         .bucket(bucket)
         .prefix(prefix)
+        .max_keys(LIST_PAGE_LIMIT)
         .set_continuation_token(cursor.map(str::to_owned))
         .send()
         .await

@@ -227,7 +227,7 @@ async fn register_leases(
         .map_err(|error| match error {
             WriteError::Database(error) => error.into(),
             WriteError::Operation(error) => error,
-            WriteError::Timeout => DbErr::Custom(error.to_string()).into(),
+            WriteError::Timeout(_) => DbErr::Custom(error.to_string()).into(),
         })
 }
 
