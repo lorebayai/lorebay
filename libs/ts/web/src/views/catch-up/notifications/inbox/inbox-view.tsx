@@ -62,7 +62,7 @@ import {
   type InboxViewProps,
 } from "./inbox-model";
 import { InboxPane } from "./inbox-pane";
-import { InboxRecord, receiptOf } from "./inbox-record";
+import { InboxRecord, receiptOf, WriteRetryNotices } from "./inbox-record";
 import { LoadingActivity, LoadingPane, LoadingRows, Retry } from "./state-view";
 import { WaitingList } from "./waiting-list";
 import css from "./inbox-view.module.css";
@@ -211,6 +211,7 @@ function inboxActivities(view: InboxViewProps) {
     ...view.updates,
     ...view.resolved,
     ...(view.addressedActivity ? [view.addressedActivity] : []),
+    ...(view.focusedActivity ? [view.focusedActivity] : []),
   ];
 }
 
@@ -491,21 +492,32 @@ function InboxContent(projection: InboxViewProps) {
     (view.selected?.section === "all") === (tab === "all")
       ? view.selected?.id
       : undefined;
+  const focused =
+    view.focusedActivity?.id === selectedId ? view.focusedActivity : undefined;
   const selectedRow =
     rows.find(({ id }) => id === selectedId) ??
     also.find(({ id }) => id === selectedId);
   const picked = selectedRow
     ? undefined
-    : (open ? resolved : resolvedToday).find(({ id }) => id === selectedId);
+    : ((open ? resolved : resolvedToday).find(({ id }) => id === selectedId) ??
+      (tab === "waiting" && focused?.request && !isOpenRequest(focused)
+        ? focused
+        : undefined));
   const keptRequest =
     open && selectedId
       ? (requests.find(({ id }) => id === selectedId) ??
         also.find(({ id }) => id === selectedId))
       : undefined;
-  const queueRecord = selectedRow ?? picked?.request ?? keptRequest ?? rows[0];
+  const queueRecord =
+    selectedRow ??
+    picked?.request ??
+    keptRequest ??
+    focused?.request ??
+    rows[0];
   const addressed = view.addressedActivity;
   const keptActivity =
     (open ? activities : allRows).find(({ id }) => id === selectedId) ??
+    focused ??
     (open && addressed?.id === selectedId ? addressed : undefined);
   const activeAll =
     keptActivity || allRows.length || (phone && open)
@@ -514,7 +526,9 @@ function InboxContent(projection: InboxViewProps) {
   const vanished =
     open &&
     selectedId &&
-    !(tab === "all" ? keptActivity : (selectedRow ?? picked ?? keptRequest))
+    !(tab === "all"
+      ? keptActivity
+      : (selectedRow ?? picked ?? keptRequest ?? focused?.request))
       ? selectedId
       : undefined;
   const current = tab === "all" ? activeAll?.request : queueRecord;
@@ -993,6 +1007,35 @@ function InboxContent(projection: InboxViewProps) {
       )}
     </div>
   );
+  const phonePane =
+    phone && open && !vanished && !showEffects && !closingEffects;
+  const nestedDialog =
+    phonePane && currentId && view.recordDialog?.id === currentId
+      ? view.recordDialog.content
+      : undefined;
+  const ownsRecord = currentId && (phone ? phonePane : !problem && !loading);
+  const pane = currentId && (
+    <InboxPane
+      phone={phone}
+      open={phonePane}
+      detail={detail}
+      status={view.destinationStatus}
+      initialFocus={paneFocus}
+      title={
+        tab === "all" || !queueRecord
+          ? "Activity details"
+          : picked
+            ? `Resolved ${queueRecord.kind.toLowerCase()}`
+            : `${queueRecord.kind} from ${queueRecord.asker}`
+      }
+      onClose={() => {
+        closePane(currentId);
+      }}
+    >
+      {content}
+      {nestedDialog}
+    </InboxPane>
+  );
   const title = (
     <div className={css.titleWrap}>
       <div className={css.titleLine}>
@@ -1094,6 +1137,11 @@ function InboxContent(projection: InboxViewProps) {
         data-framed={Boolean(view.frame) || undefined}
       >
         {(phone || !view.frame) && title}
+        <WriteRetryNotices
+          retries={view.writeRetries?.filter(
+            ({ id }) => !ownsRecord || id !== currentId,
+          )}
+        />
         {view.offline && (
           <OfflineNotice
             onRetry={() => {
@@ -1176,27 +1224,7 @@ function InboxContent(projection: InboxViewProps) {
                           }
                         }
                       />
-                      {queueRecord && (
-                        <InboxPane
-                          phone={phone}
-                          open={
-                            open && !vanished && !showEffects && !closingEffects
-                          }
-                          detail={detail}
-                          status={view.destinationStatus}
-                          initialFocus={paneFocus}
-                          title={
-                            picked
-                              ? `Resolved ${queueRecord.kind.toLowerCase()}`
-                              : `${queueRecord.kind} from ${queueRecord.asker}`
-                          }
-                          onClose={() => {
-                            closePane(queueRecord.id);
-                          }}
-                        >
-                          {content}
-                        </InboxPane>
-                      )}
+                      {!phone && pane}
                     </div>
                   </>
                 ))}
@@ -1254,7 +1282,7 @@ function InboxContent(projection: InboxViewProps) {
                           line="Updates will appear here as work moves forward."
                         />
                       ))}
-                    {(allRows.length > 0 || (open && activeAll) || older) && (
+                    {(allRows.length > 0 || activeAll || older) && (
                       <div
                         ref={answerScope}
                         className={css.split}
@@ -1287,26 +1315,7 @@ function InboxContent(projection: InboxViewProps) {
                           )}
                           end={older}
                         />
-                        {activeAll && (
-                          <InboxPane
-                            phone={phone}
-                            open={
-                              open &&
-                              !vanished &&
-                              !showEffects &&
-                              !closingEffects
-                            }
-                            detail={detail}
-                            status={view.destinationStatus}
-                            initialFocus={paneFocus}
-                            title="Activity details"
-                            onClose={() => {
-                              closePane(activeAll.id);
-                            }}
-                          >
-                            {content}
-                          </InboxPane>
-                        )}
+                        {!phone && pane}
                       </div>
                     )}
                   </>
@@ -1315,6 +1324,9 @@ function InboxContent(projection: InboxViewProps) {
           )}
         </InboxTabs>
       </div>
+      {/* Keep the record’s modal mounted while the list refreshes. */}
+      {phone && pane}
+      {!nestedDialog && view.recordDialog?.content}
       <ConfirmDialogPresence
         presentation={effectsPresentation}
         selection={showEffects ? effects : undefined}

@@ -79,6 +79,7 @@ export function RequestDetail({
   error,
   back,
   afterActions,
+  recovery,
 }: {
   request: Request;
   shortcuts: boolean;
@@ -114,6 +115,7 @@ export function RequestDetail({
   error?: string;
   back?: ReactNode;
   afterActions?: ReactNode;
+  recovery?: ReactNode;
 }) {
   const currentReceipt = notice ?? receipt;
   const base = useContext(FrameWebBase);
@@ -184,6 +186,7 @@ export function RequestDetail({
         back={back}
         afterActions={
           <>
+            {recovery}
             {!resolved && <WaitingHint>{chatHint}</WaitingHint>}
             {afterActions}
           </>
@@ -281,23 +284,31 @@ export function RequestDetail({
         stacked={phone}
       />
     ));
+  const footer = (!declining || actionOverride || currentReceipt || outcome) &&
+    (error || actions || afterActions) && (
+      <>
+        {error && (
+          <Notice tone="danger" role="alert">
+            {error}
+          </Notice>
+        )}
+        {actions}
+        {!actionOverride && !currentReceipt && !outcome && (
+          <WaitingHint>{chatHint}</WaitingHint>
+        )}
+        {afterActions}
+      </>
+    );
   return (
     <RequestPane
       footer={
-        (!declining || actionOverride || currentReceipt || outcome) &&
-        (error || actions || afterActions) && (
+        recovery ? (
           <>
-            {error && (
-              <Notice tone="danger" role="alert">
-                {error}
-              </Notice>
-            )}
-            {actions}
-            {!actionOverride && !currentReceipt && !outcome && (
-              <WaitingHint>{chatHint}</WaitingHint>
-            )}
-            {afterActions}
+            {recovery}
+            {footer}
           </>
+        ) : (
+          footer
         )
       }
       flow={

@@ -27,6 +27,7 @@ import {
   requestWords,
   type InboxDecisionBinding,
   type InboxViewProps,
+  type InboxWriteRetry,
 } from "./inbox-model";
 import { requestActor } from "./waiting-list";
 import css from "./inbox-view.module.css";
@@ -64,6 +65,21 @@ export function receiptOf(
     trail: view.receiptTrails?.[id],
     action: takeBack && { label: "Not me", run: takeBack },
   };
+}
+
+export function WriteRetryNotices({
+  retries,
+}: {
+  retries?: readonly InboxWriteRetry[];
+}) {
+  return retries?.map((retry) => (
+    <Notice key={retry.key} tone="danger" role="alert">
+      {retry.detail}{" "}
+      <Button size="sm" onClick={retry.run} disabled={retry.disabled}>
+        Try again
+      </Button>
+    </Notice>
+  ));
 }
 
 export function InboxRecord({
@@ -124,6 +140,7 @@ export function InboxRecord({
           onNavigate: view.navigation.onNavigate,
         }
       : view.navigation;
+  const writeRetries = view.writeRetries?.filter(({ id }) => id === detailId);
   const retry = view.focusRetry?.id === detailId ? view.focusRetry : undefined;
   const focusRetry = retry && (
     <Button size="sm" onClick={retry.run}>
@@ -173,7 +190,7 @@ export function InboxRecord({
           readAction={readAction}
           navigation={navigation}
           receipt={
-            (retry || receipt) && (
+            (retry || receipt || Boolean(writeRetries?.length)) && (
               <>
                 {retry?.detail && (
                   <Notice tone="danger" role="alert">
@@ -181,6 +198,7 @@ export function InboxRecord({
                   </Notice>
                 )}
                 {focusRetry}
+                <WriteRetryNotices retries={writeRetries} />
                 {receipt && (
                   <OutcomeLine
                     words={receipt.words}
@@ -398,9 +416,18 @@ export function InboxRecord({
         }
         management={managed && <RequestManagementMenu {...management} />}
         actionOverride={reassigning ? undefined : form || undefined}
-        error={view.errors?.[id]}
+        error={
+          writeRetries?.some((retry) => retry.detail === view.errors?.[id])
+            ? undefined
+            : view.errors?.[id]
+        }
         phone={phone}
         offline={view.offline}
+        recovery={
+          Boolean(writeRetries?.length) && (
+            <WriteRetryNotices retries={writeRetries} />
+          )
+        }
         afterActions={
           <>
             {focusRetry}

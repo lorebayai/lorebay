@@ -65,6 +65,7 @@ import { GoalConfirmationView } from "../../views/spaces/requests/waiting-on-you
 import {
   activityTime,
   asRequestAddress,
+  canReverseUpdate,
   decisionActions,
   exactDecision,
   endOfDay,
@@ -83,6 +84,7 @@ const phoneMedia = "(width <= 760px)";
 const noHold = new Set<string>();
 const empty = {};
 type Older = "idle" | "loading" | "error" | "done";
+type SelectedRecord = { position: InboxSelection; source: InboxItem };
 type FocusState = {
   source: InboxItem;
   detail: InboxDetail;
@@ -99,6 +101,41 @@ function subscribePhone(notify: () => void) {
 
 function itemId(item: InboxItem) {
   return "row" in item ? item.row.id : item.update.id;
+}
+
+function windowItems(data: InboxData, tab: InboxFilters["tab"]): InboxItem[] {
+  return tab === "all"
+    ? data.items
+    : [
+        ...(data.waiting?.items ?? []),
+        ...(data.waiting?.also_decide ?? []),
+        ...(data.waiting?.resolved ?? []),
+      ].map((row) => ({ row }));
+}
+
+function addressedRecord(
+  data: InboxData,
+  tab: InboxFilters["tab"],
+  address?: string,
+): SelectedRecord | undefined {
+  if (!address) return;
+  const source = windowItems(data, tab).find(
+    (item) =>
+      "row" in item && (item.row.id === address || item.row.key === address),
+  );
+  if (source)
+    return {
+      source,
+      position: {
+        id: itemId(source),
+        section:
+          tab === "all"
+            ? "all"
+            : "row" in source && source.row.state === "resolved"
+              ? "resolved"
+              : "queue",
+      },
+    };
 }
 
 function appendPage(base: InboxData, page: InboxPageData): InboxData {
@@ -157,6 +194,29 @@ function sameReversal(left: NotMe, right: NotMe) {
   );
 }
 
+function samePayload(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (Array.isArray(left) || Array.isArray(right))
+    return (
+      Array.isArray(left) &&
+      Array.isArray(right) &&
+      left.length === right.length &&
+      left.every((item, index) => samePayload(item, right[index]))
+    );
+  if (!left || !right || typeof left !== "object" || typeof right !== "object")
+    return false;
+  const a = Object.entries(left).filter(([, value]) => value !== undefined);
+  const b = Object.entries(right).filter(([, value]) => value !== undefined);
+  return (
+    a.length === b.length &&
+    a.every(
+      ([key, value]) =>
+        Object.hasOwn(right, key) &&
+        samePayload(value, right[key as keyof typeof right]),
+    )
+  );
+}
+
 function sameSubmission(left: InboxIntent, right: InboxIntent) {
   switch (left.kind) {
     case "mark":
@@ -172,7 +232,8 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
       return (
         right.kind === left.kind &&
         left.phase === right.phase &&
-        sameReversal(left.target, right.target)
+        sameReversal(left.target, right.target) &&
+        samePayload(left.preview, right.preview)
       );
     case "decision":
       return (
@@ -180,10 +241,8 @@ function sameSubmission(left: InboxIntent, right: InboxIntent) {
         left.operation === right.operation &&
         left.targetId === right.targetId &&
         Boolean(left.undo) === Boolean(right.undo) &&
-        Object.keys(left.bound).length === Object.keys(right.bound).length &&
-        Object.keys(left.bound).every(
-          (key) => left.bound[key] === right.bound[key],
-        )
+        samePayload(left.bound, right.bound) &&
+        samePayload(left.fields, right.fields)
       );
     default:
       return (
@@ -269,11 +328,14 @@ export function InboxClient({
     filters,
     matches: true,
   });
-  const [selection, select] = useState<InboxSelection>();
+  const [selection, select] = useState(() =>
+    addressedRecord(data, filters.tab, addressed),
+  );
   const [focus, setFocus] = useState<FocusState>();
   const [focusError, setFocusError] = useState<{
     source: InboxItem;
     detail: string;
+    missing?: boolean;
   }>();
   const [focusAttempt, setFocusAttempt] = useState(0);
   const [expiredPick, setExpiredPick] = useState<{
@@ -315,6 +377,7 @@ export function InboxClient({
   const windowRead = useRef<"refresh" | "older" | undefined>(undefined);
   const focusSequence = useRef(0);
   const latest = useRef(windowState);
+  const lastAddress = useRef(addressed);
   const current = windowState.data;
   const query = windowState.filters;
   const waiting = current.waiting;
@@ -322,33 +385,24 @@ export function InboxClient({
   const also = waiting?.also_decide ?? [];
   const resolved = waiting?.resolved ?? [];
   const allRows = current.items;
-  const rows = useMemo<InboxItem[]>(
-    () =>
-      query.tab === "all"
-        ? current.items
-        : [
-            ...(current.waiting?.items ?? []),
-            ...(current.waiting?.also_decide ?? []),
-            ...(current.waiting?.resolved ?? []),
-          ].map((row) => ({ row })),
+  const rows = useMemo(
+    () => windowItems(current, query.tab),
     [current, query.tab],
   );
-  const addressedItem =
-    addressed &&
-    rows.find(
-      (item) =>
-        "row" in item &&
-        (item.row.id === addressed || item.row.key === addressed),
-    );
+  const currentWindow = windowState.matches && windowState.origin === data;
+  const matched = currentWindow
+    ? rows.find((item) => itemId(item) === selection?.position.id)
+    : undefined;
   const selected =
-    windowState.matches && windowState.origin === data
-      ? rows.find((item) => itemId(item) === selection?.id) ||
-        addressedItem ||
-        (query.tab === "waiting"
-          ? rows.find((item) => "row" in item && item.row.state === "open")
-          : rows[0])
-      : undefined;
-  const detail = focus && focus.source === selected ? focus.detail : undefined;
+    matched ??
+    selection?.source ??
+    (currentWindow
+      ? query.tab === "waiting"
+        ? rows.find((item) => "row" in item && item.row.state === "open")
+        : rows[0]
+      : undefined);
+  const detail =
+    currentWindow && focus?.source === selected ? focus?.detail : undefined;
   const selectedId = selected ? itemId(selected) : undefined;
 
   function publishWindow(next: typeof windowState) {
@@ -362,7 +416,7 @@ export function InboxClient({
   }, [selected]);
 
   useEffect(() => {
-    if (!selected) return;
+    if (!currentWindow || !selected) return;
     let active = true;
     const generation = focusSequence.current;
     void networkResult(
@@ -382,13 +436,16 @@ export function InboxClient({
         setFocusError({
           source: selected,
           detail: result.detail ?? focusUnavailable,
+          missing:
+            result.code.startsWith("not_found.") ||
+            result.code === "access.denied",
         });
       }
     });
     return () => {
       active = false;
     };
-  }, [focusInbox, scope, selected, focusAttempt]);
+  }, [focusInbox, scope, selected, focusAttempt, currentWindow, current]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
   if (agentsFrom !== current) {
@@ -417,7 +474,6 @@ export function InboxClient({
     windowRead.current = "refresh";
     if (changeSource) {
       focusSequence.current++;
-      select(undefined);
       setFocus(undefined);
       setFocusError(undefined);
       setLoading(true);
@@ -443,6 +499,8 @@ export function InboxClient({
       return;
     }
     focusSequence.current++;
+    setFocus(undefined);
+    setFocusError(undefined);
     publishWindow({ origin, data: result.value, filters: next, matches: true });
     setReadOverrides({});
     setOlder(result.value.cursor ? "idle" : "done");
@@ -453,13 +511,27 @@ export function InboxClient({
     sequence.current++;
     windowRead.current = undefined;
     focusSequence.current++;
-    const { agent, unread } = latest.current.filters;
-    const wanted = { ...filters, agent, unread };
-    if (agent || unread) {
+    const previous = latest.current.filters;
+    const newAddress = addressed && lastAddress.current !== addressed;
+    lastAddress.current = addressed;
+    const wanted = {
+      ...filters,
+      agent: previous.agent,
+      unread: previous.unread,
+    };
+    if (
+      newAddress ||
+      previous.tab !== wanted.tab ||
+      previous.space !== wanted.space ||
+      previous.kind !== wanted.kind ||
+      previous.order !== wanted.order
+    ) {
+      select(addressedRecord(data, wanted.tab, addressed));
+    }
+    if (wanted.agent || wanted.unread) {
       void refresh(wanted, true, data);
       return;
     }
-    select(undefined);
     setFocus(undefined);
     setFocusError(undefined);
     setReadOverrides({});
@@ -522,18 +594,21 @@ export function InboxClient({
     };
   }, [activeDeadline, clockExpiry, clockRow, focusAttempt]);
 
-  const shownTarget =
-    detail?.kind === "update" &&
-    detail.navigation &&
-    routeIsVisible(detail.navigation, "inbox") &&
-    !detail.update.account
-      ? detail.update.not_me
-      : undefined;
+  const focusedUpdate = detail?.kind === "update" ? detail : undefined;
+  const shownTarget = focusedUpdate?.update.not_me;
   const shownHold =
     shownTarget?.operation === "not_me_request" && shownTarget.state === "held"
       ? shownTarget.hold
       : undefined;
-  const localHold = reversalHold?.row === selectedId ? reversalHold : undefined;
+  const localHold =
+    reversalHold &&
+    reversalHold.row === selectedId &&
+    (!focusedUpdate ||
+      (shownTarget &&
+        shownTarget.state !== "voided" &&
+        sameReversal(reversalHold.target, shownTarget)))
+      ? reversalHold
+      : undefined;
   const timedReversal = useMemo(() => {
     if (!selectedId) return;
     if (shownHold && shownTarget) {
@@ -600,6 +675,7 @@ export function InboxClient({
     }
     url.searchParams.delete("request");
     window.history.replaceState(null, "", url);
+    select(undefined);
     void refresh(next, true);
   }
 
@@ -683,6 +759,12 @@ export function InboxClient({
       );
       accepted.respond(response.value);
       return true;
+    } catch (error) {
+      acceptedWrites.current.delete(accepted);
+      setFailedWrites((previous) =>
+        previous.filter((item) => item.accepted !== accepted),
+      );
+      throw error;
     } finally {
       accepted.pending = false;
     }
@@ -1021,7 +1103,8 @@ export function InboxClient({
       !selected ||
       !scoped(subject, itemId(selected), space?.id) ||
       !detail?.navigation ||
-      !routeIsVisible(detail.navigation, "inbox")
+      !routeIsVisible(detail.navigation, "inbox") ||
+      (detail.kind === "update" && !canReverseUpdate(detail))
     )
       return;
     const currentTarget =
@@ -1176,27 +1259,33 @@ export function InboxClient({
       .filter(({ id, read }) => !(readOverrides[id] ?? read))
       .map(({ id }) => id),
   );
-  const updates = allRows.map((item) => {
-    if ("row" in item)
-      return requestRowActivity(
-        actualRow(item.row),
-        viewRow(item.row),
-        time,
-        focusedRequest?.row.id === item.row.id && focusedRequest.canDecide,
-      );
+  function showUpdate(
+    update: Extract<InboxItem, { update: unknown }>["update"],
+  ) {
     const show =
-      detail?.kind === "update" && detail.update.id === item.update.id
-        ? detail
-        : undefined;
-    const act = updateActivity(item.update, time, webBase, show);
+      focusedUpdate?.update.id === update.id ? focusedUpdate : undefined;
+    const act = updateActivity(update, time, webBase, show);
     if (timedReversal?.row === act.id && act.receipt)
       act.receipt = {
         ...act.receipt,
         takeBack: undefined,
-        undoTakeBack: activeReversal && reversalBinding(activeReversal.target),
+        undoTakeBack:
+          activeReversal && show && canReverseUpdate(show)
+            ? reversalBinding(activeReversal.target)
+            : undefined,
       };
     return act;
-  });
+  }
+  const updates = allRows.map((item) =>
+    "update" in item
+      ? showUpdate(item.update)
+      : requestRowActivity(
+          actualRow(item.row),
+          viewRow(item.row),
+          time,
+          focusedRequest?.row.id === item.row.id && focusedRequest.canDecide,
+        ),
+  );
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
     outcomes[row.id] = resolutionOutcome(actual);
@@ -1280,17 +1369,40 @@ export function InboxClient({
           .slice(0, 10);
       })
     : [];
-  const selectedView = selectedId
-    ? {
-        id: selectedId,
-        section:
-          query.tab === "all"
-            ? ("all" as const)
-            : resolved.some(({ id }) => id === selectedId)
-              ? ("resolved" as const)
-              : ("queue" as const),
-      }
-    : undefined;
+  const selectedView =
+    selection?.position ??
+    (selectedId
+      ? {
+          id: selectedId,
+          section:
+            query.tab === "all"
+              ? ("all" as const)
+              : resolved.some(({ id }) => id === selectedId)
+                ? ("resolved" as const)
+                : ("queue" as const),
+        }
+      : undefined);
+  const focusedActivity =
+    !matched &&
+    selection &&
+    selected &&
+    !(focusError?.source === selected && focusError.missing)
+      ? "row" in selected
+        ? requestRowActivity(
+            actualRow(selected.row),
+            viewRow(selected.row),
+            time,
+            Boolean(focusedRequest?.canDecide),
+          )
+        : showUpdate(selected.update)
+      : undefined;
+  if (
+    focusedActivity?.updateId &&
+    !(readOverrides[focusedActivity.id] ?? !focusedActivity.unread)
+  )
+    unread.add(focusedActivity.id);
+  if (focusedRequest?.row.state === "resolved")
+    outcomes[focusedRequest.row.id] = resolutionOutcome(focusedRequest.row);
   const serverHead = waiting?.head;
   const head = serverHead && {
     blocking: serverHead.blocking,
@@ -1328,7 +1440,8 @@ export function InboxClient({
           intent.kind === "not-me" &&
           intent.phase === "confirm" &&
           row === preview.row &&
-          sameReversal(intent.target, preview.target),
+          sameReversal(intent.target, preview.target) &&
+          samePayload(intent.preview, preview.items),
       )
     : undefined;
   const restart = () => {
@@ -1343,6 +1456,122 @@ export function InboxClient({
         focusedRequest.review.retry))
       ? { id: selectedId, run: rerunFocus, detail: failedFocus?.detail }
       : undefined;
+  const recordDialog = goalConsent
+    ? {
+        id: goalConsent.intent.request.id,
+        content: (
+          <GoalConfirmationView
+            preview={goalConsent.preview}
+            phone={phone}
+            base={webBase}
+            navigation={
+              focusedRequest?.row.id === goalConsent.intent.request.id &&
+              focusedRequest.navigation
+                ? { ...focusedRequest.navigation, onNavigate: navigate }
+                : { ...nav, spaces: [] }
+            }
+            spaceId={goalConsent.intent.request.space.id}
+            pending={sendingPreview}
+            error={
+              failedGoal?.detail ?? errorRows[goalConsent.intent.request.id]
+            }
+            retry={
+              failedGoal
+                ? () => {
+                    retryWrite(failedGoal.accepted);
+                  }
+                : undefined
+            }
+            handoff={
+              focusedRequest?.row.id === goalConsent.intent.request.id
+                ? focusedRequest.handoff
+                : undefined
+            }
+            onConfirm={() => {
+              finishGoal(goalConsent);
+            }}
+            onClose={() => {
+              setGoalConsent(undefined);
+            }}
+          />
+        ),
+      }
+    : preview
+      ? {
+          id: preview.row,
+          content: (
+            <ActionDialog
+              title="What taking it back changes"
+              backLabel="Back to Inbox"
+              phone={phone}
+              onClose={() => {
+                setPreview(undefined);
+              }}
+              actions={
+                <>
+                  <Button
+                    onClick={() => {
+                      setPreview(undefined);
+                    }}
+                  >
+                    Cancel
+                  </Button>
+                  {failedReversal ? (
+                    <Button
+                      variant="primary"
+                      loading={sendingPreview}
+                      onClick={() => {
+                        retryWrite(failedReversal.accepted);
+                      }}
+                    >
+                      Try again
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      loading={sendingPreview}
+                      loadingLabel="Taking it back…"
+                      onClick={() => {
+                        if (sendingPreview) return;
+                        setSendingPreview(true);
+                        void reverse(preview, "confirm", preview.items).finally(
+                          () => {
+                            setSendingPreview(false);
+                          },
+                        );
+                      }}
+                    >
+                      Take it back
+                    </Button>
+                  )}
+                </>
+              }
+            >
+              {(failedReversal?.detail ?? errorRows[preview.row]) && (
+                <Notice tone="danger" role="alert">
+                  {failedReversal?.detail ?? errorRows[preview.row]}
+                </Notice>
+              )}
+              <ul>
+                {preview.items.flatMap((item, index) =>
+                  typeof item === "string" ? [<li key={index}>{item}</li>] : [],
+                )}
+              </ul>
+            </ActionDialog>
+          ),
+        }
+      : undefined;
+  const writeRetries = failedWrites
+    .filter((failure) => failure !== failedGoal && failure !== failedReversal)
+    .map(({ accepted, detail }) => ({
+      id: accepted.row,
+      key: accepted.key,
+      detail,
+      disabled: sendingPreview,
+      run: () => {
+        retryWrite(accepted);
+      },
+    }));
   return (
     <>
       {readError && (
@@ -1353,24 +1582,6 @@ export function InboxClient({
           </Button>
         </Notice>
       )}
-      {failedWrites
-        .filter(
-          (failure) => failure !== failedGoal && failure !== failedReversal,
-        )
-        .map((failed) => (
-          <Notice key={failed.accepted.key} tone="danger" role="alert">
-            {failed.detail}{" "}
-            <Button
-              size="sm"
-              onClick={() => {
-                retryWrite(failed.accepted);
-              }}
-              disabled={sendingPreview}
-            >
-              Try again
-            </Button>
-          </Notice>
-        ))}
       {receipt && !failedWrites.length && (
         <Notice role="status">{receipt}</Notice>
       )}
@@ -1397,10 +1608,11 @@ export function InboxClient({
                 ? "stale"
                 : "ready"
         }
-        requests={waitingRows.map(viewRow)}
-        alsoDecide={also.map(viewRow)}
-        resolved={resolvedRows}
-        updates={updates}
+        requests={currentWindow ? waitingRows.map(viewRow) : []}
+        alsoDecide={currentWindow ? also.map(viewRow) : []}
+        resolved={currentWindow ? resolvedRows : []}
+        updates={currentWindow ? updates : []}
+        focusedActivity={focusedActivity}
         outcomes={outcomes}
         heldPicks={heldPicks}
         recentOutcomes={noHold}
@@ -1419,6 +1631,8 @@ export function InboxClient({
             : errorRows
         }
         focusRetry={retryFocus || undefined}
+        writeRetries={writeRetries}
+        recordDialog={recordDialog}
         detailNavigation={
           selectedId
             ? {
@@ -1499,7 +1713,7 @@ export function InboxClient({
             : undefined
         }
         shortcutsEnabled={frame.singleKeyShortcuts}
-        initiallyOpen={Boolean(addressedItem)}
+        initiallyOpen={Boolean(addressed && selection)}
         initiallyResolved={waitingRows.length === 0 && resolved.length > 0}
         older={older === "done" && !current.cursor ? undefined : older}
         onTabChange={(tab) => {
@@ -1523,7 +1737,9 @@ export function InboxClient({
           changeFilters({ ...query, order });
         }}
         onSelect={(next) => {
-          select(next);
+          const source = rows.find((item) => itemId(item) === next.id);
+          if (!source) return;
+          select({ position: next, source });
           if (selectedId !== next.id) {
             focusSequence.current++;
             setFocus(undefined);
@@ -1553,100 +1769,6 @@ export function InboxClient({
           else router.refresh();
         }}
       />
-      {goalConsent && (
-        <GoalConfirmationView
-          preview={goalConsent.preview}
-          phone={phone}
-          base={webBase}
-          navigation={
-            focusedRequest?.row.id === goalConsent.intent.request.id &&
-            focusedRequest.navigation
-              ? { ...focusedRequest.navigation, onNavigate: navigate }
-              : { ...nav, spaces: [] }
-          }
-          spaceId={goalConsent.intent.request.space.id}
-          pending={sendingPreview}
-          error={failedGoal?.detail ?? errorRows[goalConsent.intent.request.id]}
-          retry={
-            failedGoal
-              ? () => {
-                  retryWrite(failedGoal.accepted);
-                }
-              : undefined
-          }
-          handoff={
-            focusedRequest?.row.id === goalConsent.intent.request.id
-              ? focusedRequest.handoff
-              : undefined
-          }
-          onConfirm={() => {
-            finishGoal(goalConsent);
-          }}
-          onClose={() => {
-            setGoalConsent(undefined);
-          }}
-        />
-      )}
-      {preview && (
-        <ActionDialog
-          title="What taking it back changes"
-          backLabel="Back to Inbox"
-          phone={phone}
-          onClose={() => {
-            setPreview(undefined);
-          }}
-          actions={
-            <>
-              <Button
-                onClick={() => {
-                  setPreview(undefined);
-                }}
-              >
-                Cancel
-              </Button>
-              {failedReversal ? (
-                <Button
-                  variant="primary"
-                  loading={sendingPreview}
-                  onClick={() => {
-                    retryWrite(failedReversal.accepted);
-                  }}
-                >
-                  Try again
-                </Button>
-              ) : (
-                <Button
-                  variant="primary"
-                  loading={sendingPreview}
-                  loadingLabel="Taking it back…"
-                  onClick={() => {
-                    if (sendingPreview) return;
-                    setSendingPreview(true);
-                    void reverse(preview, "confirm", preview.items).finally(
-                      () => {
-                        setSendingPreview(false);
-                      },
-                    );
-                  }}
-                >
-                  Take it back
-                </Button>
-              )}
-            </>
-          }
-        >
-          {(failedReversal?.detail ?? errorRows[preview.row]) && (
-            <Notice tone="danger" role="alert">
-              {failedReversal?.detail ?? errorRows[preview.row]}
-            </Notice>
-          )}
-          <ul>
-            {preview.items.flatMap((item, index) =>
-              typeof item === "string" ? [<li key={index}>{item}</li>] : [],
-            )}
-          </ul>
-        </ActionDialog>
-      )}
     </>
   );
 }

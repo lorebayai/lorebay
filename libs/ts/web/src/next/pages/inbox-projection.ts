@@ -356,6 +356,18 @@ const updateKinds = {
   security: ["Security", "Security"],
 } as const;
 
+export function canReverseUpdate({
+  update,
+  navigation,
+}: Extract<InboxDetail, { kind: "update" }>) {
+  return (
+    !!navigation &&
+    routeIsVisible(navigation, "inbox") &&
+    !update.account &&
+    (update.space !== null || update.not_me?.operation === "not_me_request")
+  );
+}
+
 export function updateActivity(
   update: Extract<InboxItem, { update: unknown }>["update"],
   now: number,
@@ -376,16 +388,11 @@ export function updateActivity(
       ? allowedRouteHref(base, nav, href ?? undefined, routes, scope)
       : undefined;
   const target = show?.not_me;
-  const canReverse =
-    nav &&
-    routeIsVisible(nav, "inbox") &&
-    !show?.account &&
-    (show?.space || target?.operation === "not_me_request");
   const receipt = target && {
     verb: target.state === "voided" ? "Taken back" : "",
     text: target.state === "voided" ? `by ${target.voided_by.name}` : "",
     channel: "",
-    ...(canReverse ? receiptReversal(target) : {}),
+    ...(detail && canReverseUpdate(detail) ? receiptReversal(target) : {}),
   };
   const action = show?.action;
   const href = action && link(action.url);

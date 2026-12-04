@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { VerbCount } from "@lorebay/ui/verb-counts";
 import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
@@ -28,6 +29,13 @@ export type InboxOrder = "default" | "oldest" | "space" | "kind";
 export type InboxSelection = {
   id: string;
   section: "queue" | "resolved" | "all";
+};
+export type InboxWriteRetry = {
+  id: string;
+  key: string;
+  detail: string;
+  run: () => void;
+  disabled?: boolean;
 };
 export type InboxStatus =
   "ready" | "loading" | "list-error" | "stale" | "no-access";
@@ -75,6 +83,7 @@ interface InboxContentProps {
   /** The All window in the caller’s merged order, including requests. */
   updates: readonly Activity[];
   addressedActivity?: Activity;
+  focusedActivity?: Activity;
   resolved: readonly Activity[];
   unread: ReadonlySet<string>;
   spaces: Readonly<Record<string, { name: string; href: string }>>;
@@ -124,6 +133,8 @@ interface InboxContentProps {
     >
   >;
   focusRetry?: { id: string; run: () => void; detail?: string };
+  writeRetries?: readonly InboxWriteRetry[];
+  recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;
   answerDays?: readonly string[];
