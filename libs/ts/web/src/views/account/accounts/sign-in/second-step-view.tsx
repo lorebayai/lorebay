@@ -5,7 +5,11 @@ import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { useId, useRef, useState } from "react";
-import { AccountFocused, AccountTextField } from "../sign-up/account-parts";
+import {
+  AccountFocused,
+  AccountTextField,
+  type AccountFormControls,
+} from "../sign-up/account-parts";
 import type { AccountEntry } from "../sign-up/entry-context";
 import styles from "./second-step-view.module.css";
 
@@ -31,6 +35,10 @@ export type SecondStepViewProps = {
   onEdit: () => void;
   onBack: () => void;
   onRetry: () => void;
+  methodHref?: string;
+  backHref?: string;
+  controls?: AccountFormControls;
+  refusal?: string;
 };
 
 export function SecondStepView(props: SecondStepViewProps) {
@@ -77,7 +85,12 @@ export function SecondStepView(props: SecondStepViewProps) {
         titleSize="section"
         actionLayout="stack"
         primaryAction={
-          <Button size="page-action" variant="primary" onClick={onBack}>
+          <Button
+            size="page-action"
+            variant="primary"
+            render={props.backHref ? <a href={props.backHref} /> : undefined}
+            onClick={props.backHref ? undefined : onBack}
+          >
             Back to sign in
           </Button>
         }
@@ -102,6 +115,9 @@ function SecondStepForm({
   lastBackupCode,
   onVerify,
   onEdit,
+  controls,
+  methodHref,
+  refusal,
 }: SecondStepViewProps) {
   const formId = useId();
   const [method, setMethod] = useState(initialMethod);
@@ -146,7 +162,7 @@ function SecondStepForm({
           type="submit"
           variant="primary"
           form={formId}
-          disabled={!canSubmit || checking}
+          disabled={checking || (!controls && !canSubmit)}
           loading={checking}
         >
           Continue
@@ -157,10 +173,15 @@ function SecondStepForm({
           size="page-action"
           variant="ghost"
           disabled={checking}
-          onClick={() => {
-            setMethod(usingBackup ? "authenticator" : "backup");
-            onEdit();
-          }}
+          render={methodHref ? <a href={methodHref} /> : undefined}
+          onClick={
+            methodHref
+              ? undefined
+              : () => {
+                  setMethod(usingBackup ? "authenticator" : "backup");
+                  onEdit();
+                }
+          }
         >
           {usingBackup ? "Use an authenticator code" : "Use a backup code"}
         </Button>
@@ -169,7 +190,7 @@ function SecondStepForm({
       <p className={styles.lead}>{codeRules[method]}</p>
       {verification.kind === "refused" && (
         <Notice tone="warning" role="status">
-          We couldn’t check the code. Try again.
+          {refusal ?? "We couldn’t check the code. Try again."}
         </Notice>
       )}
       {usingBackup && lastBackupCode && (
@@ -180,12 +201,18 @@ function SecondStepForm({
       )}
       <form
         id={formId}
+        action={controls?.action}
         className={usingBackup ? styles.backup : styles.digits}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (canSubmit) submit(value);
-        }}
+        onSubmit={
+          controls
+            ? controls.onSubmit
+            : (event) => {
+                event.preventDefault();
+                if (canSubmit) submit(value);
+              }
+        }
       >
+        {controls?.hidden}
         <AccountTextField
           key={method}
           label={usingBackup ? "Backup code" : "Authenticator code"}

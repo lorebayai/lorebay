@@ -11,6 +11,7 @@ import {
   AccountFocused,
   AccountLink,
   type AccountFormAction,
+  type AccountFormControls,
   type AccountNotice,
 } from "./account-parts";
 import { retryMessage } from "./account-validation";
@@ -166,6 +167,7 @@ export type ConfirmEmailLinkViewProps = {
   offline?: boolean;
   notice?: AccountNotice;
   onConfirm: () => void;
+  controls?: AccountFormControls;
   formAction?: AccountFormAction;
 };
 
@@ -175,10 +177,12 @@ export function ConfirmEmailLinkView({
   offline,
   notice,
   onConfirm,
+  controls,
   formAction,
 }: ConfirmEmailLinkViewProps) {
   const { title, lead } = confirmation[kind];
   const formId = useId();
+  const action = controls?.action ?? formAction;
 
   return (
     <AccountFocused
@@ -193,18 +197,26 @@ export function ConfirmEmailLinkView({
           loading={busy}
           disabled={offline}
           loadingLabel="Confirming…"
-          type={formAction ? "submit" : "button"}
-          form={formAction ? formId : undefined}
-          onClick={(event) => {
-            if (formAction) event.preventDefault();
-            onConfirm();
-          }}
+          type={action ? "submit" : "button"}
+          form={action ? formId : undefined}
+          onClick={
+            controls
+              ? undefined
+              : (event) => {
+                  if (formAction) event.preventDefault();
+                  onConfirm();
+                }
+          }
         >
           Confirm
         </Button>
       }
     >
-      {formAction && <form id={formId} action={formAction} hidden />}
+      {action && (
+        <form id={formId} action={action} onSubmit={controls?.onSubmit} hidden>
+          {controls?.hidden}
+        </form>
+      )}
       <AccountAlert offline={offline} notice={notice} />
     </AccountFocused>
   );

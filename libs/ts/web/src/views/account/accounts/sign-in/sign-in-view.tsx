@@ -2,7 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
-import { useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
   AccountLink,
@@ -12,6 +12,7 @@ import {
   AccountTextField,
   providerRefusalNotice,
   type AccountBusy,
+  type AccountFormControls,
   type AccountMethods,
   type AccountNotice,
   type AccountProvider,
@@ -37,6 +38,7 @@ export function signInNotice(
   refusal: SignInRefusal,
   onResend?: () => void,
   resendFailed?: boolean,
+  resendForm?: string,
 ): AccountNotice {
   switch (refusal.kind) {
     case "wrong-credentials": {
@@ -49,8 +51,12 @@ export function signInNotice(
         message: (
           <>
             Confirm your email first.{" "}
-            {onResend && (
-              <AccountLink className={styles.noticeLink} onClick={onResend}>
+            {(onResend || resendForm) && (
+              <AccountLink
+                className={styles.noticeLink}
+                onClick={onResend}
+                form={resendForm}
+              >
                 Send it again
               </AccountLink>
             )}
@@ -95,6 +101,10 @@ export type SignInViewProps = {
   onForgotPassword?: (entry: AccountEntry) => void;
   onResendConfirmation?: () => void;
   resendFailed?: boolean;
+  resendForm?: string;
+  controls?: AccountFormControls;
+  providerForm?: string;
+  challengeField?: ReactNode;
 };
 
 export function SignInView({
@@ -119,7 +129,12 @@ export function SignInView({
   onForgotPassword,
   onResendConfirmation,
   resendFailed,
+  resendForm,
+  controls,
+  providerForm,
+  challengeField,
 }: SignInViewProps) {
+  const id = useId();
   const [login, setLogin] = useState(initialDraft?.login ?? entry?.email ?? "");
   const [password, setPassword] = useState(initialDraft?.password ?? "");
   const [attemptedLogin, setAttemptedLogin] = useState(login);
@@ -138,6 +153,7 @@ export function SignInView({
         : refusal,
       onResendConfirmation,
       resendFailed,
+      resendForm,
     );
   const providerRefused =
     refusal?.kind === "allowlist" ||
@@ -175,7 +191,12 @@ export function SignInView({
   const recovery = (recoveryHref || onForgotPassword) && (
     <AccountLink
       href={recoveryHref}
-      onClick={() => onForgotPassword?.(currentEntry)}
+      onClick={
+        onForgotPassword &&
+        (() => {
+          onForgotPassword(currentEntry);
+        })
+      }
       disabled={busy !== undefined}
     >
       Forgot your password?
@@ -184,11 +205,14 @@ export function SignInView({
   const emailLink = (
     <Button
       size="lg"
-      type="button"
+      type={controls ? "submit" : "button"}
+      form={controls ? id : undefined}
+      name={controls ? "intent" : undefined}
+      value={controls ? "email_link" : undefined}
       loading={busy === "email-link"}
       loadingLabel="Sending the link…"
-      disabled={cannotSubmit || !onEmailLink}
-      onClick={() => onEmailLink?.(login, currentEntry)}
+      disabled={cannotSubmit || (!controls && !onEmailLink)}
+      onClick={controls ? undefined : () => onEmailLink?.(login, currentEntry)}
     >
       Email me a sign-in link
     </Button>
@@ -208,7 +232,9 @@ export function SignInView({
       busy={checking ? "submit" : busy}
       submitLabel={methods.password ? "Sign in" : "Email me a sign-in link"}
       submitIntent={methods.password ? "submit" : "email-link"}
-      submitDisabled={!methods.password && !onEmailLink}
+      submitDisabled={!controls && !methods.password && !onEmailLink}
+      controls={controls}
+      formId={id}
       loadingLabel={
         checking
           ? "Checking…"
@@ -235,6 +261,7 @@ export function SignInView({
       providers={
         <AccountProviders
           choices={providers}
+          form={providerForm}
           logos={providerLogos}
           busy={needsCheck && busy === "submit" ? undefined : busy}
           disabled={offline}
@@ -267,7 +294,12 @@ export function SignInView({
             New to Lorebay?{" "}
             <AccountLink
               href={signUpHref}
-              onClick={() => onSignUp?.(currentEntry)}
+              onClick={
+                onSignUp &&
+                (() => {
+                  onSignUp(currentEntry);
+                })
+              }
               disabled={busy !== undefined}
             >
               Sign up
@@ -296,6 +328,7 @@ export function SignInView({
           aside={recovery}
         />
       )}
+      {challengeField}
       {challenge && (
         <p
           role="status"

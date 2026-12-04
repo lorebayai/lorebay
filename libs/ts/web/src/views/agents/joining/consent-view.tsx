@@ -23,7 +23,7 @@ import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { Seal } from "@lorebay/ui/seal";
 import { Tile, type TileProps } from "@lorebay/ui/tile";
 import { BookOpen, Layers, Plug, ShieldCheck } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { useId, type SubmitEventHandler, type ReactNode } from "react";
 import { consentWords } from "../../../tables/consent";
 import { OrgPick, type OrgOption } from "./org-pick";
 import styles from "./consent-view.module.css";
@@ -42,7 +42,7 @@ type ConsentParty = {
   tone: NonNullable<TileProps["tone"]>;
 };
 
-type ConsentAgent = ConsentParty & { harness: string };
+type ConsentAgent = ConsentParty & { harness?: string };
 
 export type ConsentRequest =
   | { kind: "connect"; person: string }
@@ -89,6 +89,14 @@ type ConsentPrompt = {
   posting?: PostChoice;
   onConfirm: (destination: ConsentPostDestination) => void;
   onCancel: () => void;
+  form?: {
+    id: string;
+    action: (formData: FormData) => void;
+    onSubmit: SubmitEventHandler<HTMLFormElement>;
+    fields: ReactNode;
+    nativePick?: ReactNode;
+    native?: boolean;
+  };
 };
 
 export type ConsentViewProps =
@@ -151,7 +159,7 @@ function ConsentParties({
     return <FocusedPageParties from={toolParty} to={tileParty(org)} />;
   const agent = {
     ...tileParty(request.agent),
-    supplement: (
+    supplement: request.agent.harness && (
       <HarnessLogo
         harness={request.agent.harness}
         variant="brand"
@@ -348,6 +356,7 @@ function Prompt({
   refusal,
   onConfirm,
   onCancel,
+  form,
 }: ConsentPrompt) {
   const connect = request.kind === "connect";
   const destination = posting ? posting.value : "private";
@@ -366,23 +375,47 @@ function Prompt({
         <Button
           variant="primary"
           size="lg"
-          disabled={!org || destination === null || offline}
+          disabled={
+            (!form?.native && (!org || destination === null)) || offline
+          }
+          type={form ? "submit" : "button"}
+          form={form?.id}
+          name={form ? "decision" : undefined}
+          value={form ? "connect" : undefined}
           loading={busy}
           loadingLabel={connect ? words.connecting : words.adding}
-          onClick={() => {
-            if (org && destination !== null && !offline && !busy)
-              onConfirm(destination);
-          }}
+          onClick={
+            form
+              ? undefined
+              : () => {
+                  if (org && destination !== null && !offline && !busy)
+                    onConfirm(destination);
+                }
+          }
         >
           {connect ? words.connect(tool.name) : words.add}
         </Button>
       }
       secondaryAction={
-        <Button size="lg" disabled={busy} onClick={onCancel}>
+        <Button
+          size="lg"
+          disabled={busy}
+          type={form ? "submit" : "button"}
+          form={form?.id}
+          name={form ? "decision" : undefined}
+          value={form ? "cancel" : undefined}
+          onClick={form ? undefined : onCancel}
+        >
           {words.cancel}
         </Button>
       }
     >
+      {form?.nativePick}
+      {form && (
+        <form id={form.id} action={form.action} onSubmit={form.onSubmit}>
+          {form.fields}
+        </form>
+      )}
       {namespacePick && (
         <OrgPick
           {...namespacePick}
@@ -419,7 +452,9 @@ function Prompt({
           defaultDetailsOpen={defaultDetailsOpen}
         />
       )}
-      {posting && <PostingOptions posting={posting} busy={busy} />}
+      {posting && !form?.native && (
+        <PostingOptions posting={posting} busy={busy} />
+      )}
       <FocusedPageLead variant="aside">{words.disconnect}</FocusedPageLead>
     </FocusedPage>
   );

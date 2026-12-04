@@ -11,6 +11,7 @@ import { useId } from "react";
 import {
   AccountFocused,
   type AccountFormAction,
+  type AccountFormControls,
 } from "../sign-up/account-parts";
 import styles from "./deleted-account-view.module.css";
 
@@ -23,6 +24,8 @@ export type DeletedAccountViewProps =
       state?: "other-browser";
       onContinue: () => void;
       formAction?: AccountFormAction;
+      controls?: AccountFormControls;
+      busy?: boolean;
     }
   | (Completion & { signUpHref: string; onSignUp?: () => void })
   | { state: "loading" }
@@ -70,7 +73,9 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
     );
   }
   const other = "onContinue" in props;
-  const formAction = other ? props.formAction : undefined;
+  const formAction = other
+    ? (props.controls?.action ?? props.formAction)
+    : undefined;
   const organizations = props.state === "deleted" ? props.organizations : [];
   const names = new Intl.ListFormat("en").format(organizations);
   const message = other
@@ -97,10 +102,8 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
             variant="primary"
             type={formAction ? "submit" : "button"}
             form={formAction ? formId : undefined}
-            onClick={(event) => {
-              if (formAction) event.preventDefault();
-              props.onContinue();
-            }}
+            loading={props.busy}
+            onClick={formAction ? undefined : props.onContinue}
           >
             Continue
           </Button>
@@ -131,7 +134,14 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
         )
       }
     >
-      {formAction && <form id={formId} action={formAction} hidden />}
+      {formAction && other && (
+        <form
+          id={formId}
+          action={formAction}
+          onSubmit={props.controls?.onSubmit}
+          hidden
+        />
+      )}
       {message && (
         <FocusedPageLead className={styles.message}>{message}</FocusedPageLead>
       )}

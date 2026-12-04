@@ -7,7 +7,11 @@ import { Input } from "@lorebay/ui/input";
 import { Logo } from "@lorebay/ui/logo";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { useId, useState } from "react";
-import { AccountAlert, AccountForm } from "../sign-up/account-parts";
+import {
+  AccountAlert,
+  AccountForm,
+  type AccountFormControls,
+} from "../sign-up/account-parts";
 import styles from "./username-view.module.css";
 
 export type UsernameViewProps = {
@@ -17,6 +21,7 @@ export type UsernameViewProps = {
   busy: boolean;
   offline: boolean;
   onSubmit: (username: string) => void;
+  controls?: AccountFormControls;
 };
 
 export function usernameWebBase(webBase: string): string {
@@ -30,6 +35,7 @@ export function UsernameView({
   busy,
   offline,
   onSubmit,
+  controls,
 }: UsernameViewProps) {
   const id = useId();
   const [username, setUsername] = useState(suggestion);
@@ -48,7 +54,7 @@ export function UsernameView({
           form={id}
           variant="primary"
           loading={busy}
-          disabled={!canSubmit}
+          disabled={controls ? disabled : !canSubmit}
         >
           Continue
         </Button>
@@ -59,6 +65,7 @@ export function UsernameView({
         id={id}
         busy={disabled}
         errors={refusal?.sentence}
+        controls={controls}
         onSubmit={() => {
           if (canSubmit) onSubmit(username.trim());
         }}
@@ -80,11 +87,14 @@ export function UsernameView({
           {refusal && <FieldError match>{refusal.sentence}</FieldError>}
           {nextSuggestion && (
             <Button
-              type="button"
+              type={controls ? "submit" : "button"}
+              name={controls ? "suggestion" : undefined}
+              value={controls ? nextSuggestion : undefined}
               variant="ghost"
               size="page-action"
               disabled={disabled}
-              onClick={() => {
+              onClick={(event) => {
+                if (controls) event.preventDefault();
                 setUsername(nextSuggestion);
               }}
             >

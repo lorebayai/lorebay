@@ -3,7 +3,14 @@
 import { Button } from "@lorebay/ui/button";
 import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
-import { useId, useState } from "react";
+import {
+  useSyncExternalStore,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { isReservedRoot } from "../../../../routes/reserved";
 import {
   AccountAuthPanel,
   AccountForm,
@@ -14,6 +21,7 @@ import {
   AccountTextField,
   providerRefusalNotice,
   type AccountBusy,
+  type AccountFormControls,
   type AccountMethods,
   type AccountNotice,
   type AccountProvider,
@@ -25,6 +33,8 @@ export type SignUpDraft = {
   name: string;
   email: string;
   password: string;
+  username?: string;
+  timeZone?: string;
 };
 
 export type AuthChallenge = {
@@ -54,7 +64,34 @@ export type SignUpViewProps = {
   onHostedStart?: (entry: AccountEntry) => void;
   onEmailLink?: (email: string, entry: AccountEntry) => void;
   onPasskey?: (entry: AccountEntry) => void;
+  usernameChoice?: { suggestion?: string };
+  controls?: AccountFormControls;
+  emailControls?: AccountFormControls;
+  providerForm?: string;
+  challengeField?: ReactNode;
 };
+
+function subscribeTimeZone() {
+  return () => {};
+}
+
+function deviceZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function usernameFromName(name: string) {
+  const suggested = name
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/\p{Mark}+/gu, "")
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+    .slice(0, 63)
+    .replace(/-+$/u, "");
+  return suggested && (suggested.length < 3 || isReservedRoot(suggested))
+    ? `${suggested}-2`
+    : suggested;
+}
 
 export function SignUpView({
   entry,
@@ -78,13 +115,32 @@ export function SignUpView({
   onHostedStart,
   onEmailLink,
   onPasskey,
+  usernameChoice,
+  controls,
+  emailControls,
+  providerForm,
+  challengeField,
 }: SignUpViewProps) {
   const emailFormId = useId();
+  const mainFormId = useId();
   const [name, setName] = useState(initialDraft?.name ?? "");
   const [email, setEmail] = useState(
     initialDraft?.email ?? setupLink?.addressFor ?? entry?.email ?? "",
   );
   const [password, setPassword] = useState(initialDraft?.password ?? "");
+  const [username, setUsername] = useState(
+    initialDraft?.username ??
+      (usernameChoice ? usernameFromName(initialDraft?.name ?? "") : ""),
+  );
+  const chosenUsername = useRef(Boolean(initialDraft?.username));
+  const [editedTimeZone, setTimeZone] = useState<string>();
+  const deviceTimeZone = useSyncExternalStore(
+    subscribeTimeZone,
+    deviceZone,
+    () => "",
+  );
+  const timeZone = editedTimeZone ?? initialDraft?.timeZone ?? deviceTimeZone;
+
   const currentEntry = { ...entry, email };
   const checking = challenge?.state === "checking";
   const needsCheck = challenge && challenge.state !== "ready";
@@ -142,7 +198,9 @@ export function SignUpView({
       busy={checking ? "submit" : busy}
       submitLabel={emailOnly ? "Email me a sign-in link" : "Create account"}
       submitIntent={emailOnly ? "email-link" : "submit"}
-      submitDisabled={emailOnly && !onEmailLink}
+      submitDisabled={emailOnly && !onEmailLink && !controls}
+      controls={controls}
+      formId={mainFormId}
       loadingLabel={
         checking
           ? "Checking…"
@@ -160,7 +218,15 @@ export function SignUpView({
               if (needsCheck) return;
               if (onHostedStart) onHostedStart({ returnTo: entry?.returnTo });
               else if (passwordForm)
-                onSubmit({ name, email, password }, currentEntry);
+                onSubmit(
+                  {
+                    name,
+                    email,
+                    password,
+                    ...(usernameChoice && { username, timeZone }),
+                  },
+                  currentEntry,
+                );
               else onEmailLink?.(email, currentEntry);
             }
           : undefined
@@ -169,6 +235,7 @@ export function SignUpView({
         !closed && (
           <AccountProviders
             choices={providers}
+            form={providerForm}
             logos={providerLogos}
             busy={needsCheck && busy === "submit" ? undefined : busy}
             disabled={offline}
@@ -185,7 +252,8 @@ export function SignUpView({
             {onHostedStart && methods.emailLink && (
               <AccountForm
                 id={emailFormId}
-                busy={cannotSubmit || !onEmailLink}
+                busy={cannotSubmit || (!onEmailLink && !emailControls)}
+                controls={emailControls}
                 errors={errors}
                 onSubmit={() => {
                   onEmailLink?.(email, currentEntry);
@@ -206,13 +274,21 @@ export function SignUpView({
             {!emailOnly && methods.emailLink && (
               <Button
                 size="lg"
-                type={onHostedStart ? "submit" : "button"}
-                form={onHostedStart ? emailFormId : undefined}
-                disabled={cannotSubmit || !onEmailLink}
+                type={onHostedStart || controls ? "submit" : "button"}
+                form={
+                  onHostedStart
+                    ? emailFormId
+                    : controls
+                      ? mainFormId
+                      : undefined
+                }
+                name={controls && !onHostedStart ? "intent" : undefined}
+                value={controls && !onHostedStart ? "email_link" : undefined}
+                disabled={cannotSubmit || (!onEmailLink && !controls)}
                 loading={busy === "email-link"}
                 loadingLabel="Sending the link…"
                 onClick={
-                  onHostedStart
+                  onHostedStart || controls
                     ? undefined
                     : () => {
                         onEmailLink?.(email, currentEntry);
@@ -257,7 +333,11 @@ export function SignUpView({
           name="name"
           autoComplete="name"
           value={name}
-          onChange={setName}
+          onChange={(value) => {
+            setName(value);
+            if (usernameChoice && !chosenUsername.current)
+              setUsername(usernameFromName(value));
+          }}
           error={errors?.name}
           readOnly={busy !== undefined}
         />
@@ -285,6 +365,45 @@ export function SignUpView({
           readOnly={busy !== undefined}
         />
       )}
+      {passwordForm && usernameChoice && (
+        <>
+          <AccountTextField
+            label="Username"
+            name="username"
+            autoComplete="username"
+            value={username}
+            error={errors?.username}
+            readOnly={busy !== undefined}
+            onChange={(value) => {
+              chosenUsername.current = true;
+              setUsername(value);
+            }}
+          />
+          {usernameChoice.suggestion && (
+            <AccountLink
+              onClick={() => {
+                if (usernameChoice.suggestion) {
+                  chosenUsername.current = true;
+                  setUsername(usernameChoice.suggestion);
+                }
+              }}
+            >
+              Use {usernameChoice.suggestion}
+            </AccountLink>
+          )}
+          <AccountTextField
+            label="Time zone"
+            name="timeZone"
+            autoComplete="off"
+            value={timeZone}
+            hint="Use a time zone like Europe/Berlin or UTC."
+            error={errors?.timeZone}
+            readOnly={busy !== undefined}
+            onChange={setTimeZone}
+          />
+        </>
+      )}
+      {challengeField}
       {challenge && (
         <p
           role="status"

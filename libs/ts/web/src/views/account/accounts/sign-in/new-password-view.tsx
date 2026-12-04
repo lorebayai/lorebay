@@ -9,6 +9,7 @@ import {
   AccountFocused,
   AccountPasswordField,
   type AccountFormAction,
+  type AccountFormControls,
   type AccountNotice,
 } from "../sign-up/account-parts";
 
@@ -21,6 +22,7 @@ export type NewPasswordViewProps = {
   busy?: boolean;
   onSubmit: (password: string) => void;
   formAction?: AccountFormAction;
+  controls?: AccountFormControls;
 };
 
 export function NewPasswordView({
@@ -32,6 +34,7 @@ export function NewPasswordView({
   busy,
   onSubmit,
   formAction,
+  controls,
 }: NewPasswordViewProps) {
   const [password, setPassword] = useState(initialPassword);
 
@@ -45,6 +48,7 @@ export function NewPasswordView({
       submitLabel="Save password"
       loadingLabel="Saving your password…"
       action={formAction}
+      controls={controls}
       onSubmit={() => {
         onSubmit(password);
       }}

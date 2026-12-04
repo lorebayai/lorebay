@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import {
   AccountAuthPanel,
   AccountLink,
   AccountTextField,
   type AccountNotice,
+  type AccountFormControls,
 } from "../sign-up/account-parts";
 import { EmailSentView, type ResendEmail } from "../sign-up/email-link-view";
 import type { AccountEntry } from "../sign-up/entry-context";
@@ -20,6 +21,8 @@ export type ForgotPasswordViewProps = {
   onHostedStart?: (entry: AccountEntry) => void;
   onSignIn: (entry: AccountEntry) => void;
   signInHref?: string | null;
+  controls?: AccountFormControls;
+  challengeField?: ReactNode;
 };
 
 export function ForgotPasswordView({
@@ -32,6 +35,8 @@ export function ForgotPasswordView({
   onHostedStart,
   onSignIn,
   signInHref,
+  controls,
+  challengeField,
 }: ForgotPasswordViewProps) {
   const [email, setEmail] = useState(entry?.email ?? "");
   const currentEntry = { ...entry, email };
@@ -40,6 +45,7 @@ export function ForgotPasswordView({
     <AccountAuthPanel
       title="Forgot your password?"
       errors={error}
+      controls={controls}
       notice={notice}
       offline={offline}
       busy={busy ? "submit" : undefined}
@@ -75,6 +81,7 @@ export function ForgotPasswordView({
           readOnly={busy}
         />
       )}
+      {challengeField}
     </AccountAuthPanel>
   );
 }

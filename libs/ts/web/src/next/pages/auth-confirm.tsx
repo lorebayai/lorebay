@@ -1,0 +1,28 @@
+import { gate } from "../../server/gate";
+import { confirmAuthAction } from "../actions/auth-confirm";
+import { entryAddress } from "../auth/account-entry";
+import { confirmationKind, opaqueCode } from "../auth/auth-action";
+import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
+
+export { generateMetadata } from "../auth/auth-page";
+
+export default async function AuthConfirmPage() {
+  const access = await gate("auth_confirm");
+  if (access.kind === "notice") return <AuthLinkNotice access={access} />;
+  const { url } = await authRequest();
+  const code = opaqueCode.safeParse(singleQuery(url.searchParams, "code"));
+  const kind = confirmationKind.safeParse(
+    singleQuery(url.searchParams, "kind"),
+  );
+  if (!code.success || !kind.success) return <InvalidAuthLink />;
+  return (
+    <AuthConfirmClient
+      action={confirmAuthAction.bind(null, code.data, kind.data)}
+      kind={kind.data}
+      newLinkHref={entryAddress(
+        kind.data === "recovery" ? "forgot_password" : "sign_in",
+      )}
+    />
+  );
+}

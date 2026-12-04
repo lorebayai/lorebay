@@ -24,7 +24,8 @@ import {
   PasswordInputControl,
   PasswordInputToggle,
 } from "@lorebay/ui/password-input";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, SubmitEventHandler, ReactNode } from "react";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import { useId, useLayoutEffect, useRef } from "react";
 import styles from "./account-parts.module.css";
 
@@ -36,7 +37,12 @@ export type AccountMethods = {
 };
 export type AccountBusy =
   "submit" | "email-link" | "passkey" | { provider: string };
-export type AccountFormAction = (formData: FormData) => void;
+export type AccountFormAction = (formData: FormData) => void | Promise<void>;
+export type AccountFormControls = {
+  action: AccountFormAction;
+  onSubmit?: SubmitEventHandler<HTMLFormElement>;
+  hidden?: ReactNode;
+};
 export type AccountNotice = {
   message: ReactNode;
   tone?: "danger" | "warning" | "info";
@@ -98,7 +104,7 @@ export function AccountLink({
   disabled,
   className,
 }: {
-  onClick: () => void;
+  onClick?: () => void;
   href?: string;
   form?: string;
   children: ReactNode;
@@ -107,7 +113,13 @@ export function AccountLink({
 }) {
   if (href && !disabled) {
     return (
-      <Link href={href} className={className}>
+      <Link
+        href={href}
+        className={className}
+        onClick={(event) => {
+          followRouteLink(event, href, onClick);
+        }}
+      >
         {children}
       </Link>
     );
@@ -122,10 +134,7 @@ export function AccountLink({
         />
       }
       className={className}
-      onClick={(event) => {
-        if (form) event.preventDefault();
-        onClick();
-      }}
+      onClick={form ? undefined : onClick}
     >
       {children}
     </Link>
@@ -139,6 +148,7 @@ export function AccountProviders({
   disabled,
   onPick,
   divider = true,
+  form,
 }: {
   choices: readonly AccountProvider[];
   logos?: Readonly<Record<string, SignInProviderLogo>>;
@@ -146,6 +156,7 @@ export function AccountProviders({
   disabled?: boolean;
   onPick: (provider: string) => void;
   divider?: boolean;
+  form?: string;
 }) {
   if (choices.length === 0) return null;
   return (
@@ -157,13 +168,18 @@ export function AccountProviders({
               ? logos[provider.id]
               : undefined;
           const props = {
-            type: "button" as const,
+            type: form ? ("submit" as const) : ("button" as const),
+            form,
+            name: form ? "provider" : undefined,
+            value: form ? provider.id : undefined,
             loading: typeof busy === "object" && busy.provider === provider.id,
             loadingLabel: `Opening ${provider.name}…`,
             disabled: disabled || busy !== undefined,
-            onClick: () => {
-              onPick(provider.id);
-            },
+            onClick: form
+              ? undefined
+              : () => {
+                  onPick(provider.id);
+                },
             children: `Continue with ${provider.name}`,
           };
           return logo ? (
@@ -190,6 +206,7 @@ type FieldProps = {
   error?: string;
   hint?: string;
   readOnly?: boolean;
+  required?: boolean;
 };
 
 export function AccountTextField({
@@ -204,6 +221,7 @@ export function AccountTextField({
   autoComplete,
   type = "text",
   code,
+  required,
 }: FieldProps & {
   autoFocus?: boolean;
   autoComplete: string;
@@ -215,6 +233,7 @@ export function AccountTextField({
       <FieldLabel>{label}</FieldLabel>
       <Input
         aria-required
+        required={required}
         autoFocus={autoFocus}
         type={type}
         autoComplete={autoComplete}
@@ -293,6 +312,8 @@ export function AccountForm({
   errors,
   onSubmit,
   action,
+  controls,
+  getHref,
   children,
 }: {
   id: string;
@@ -300,6 +321,8 @@ export function AccountForm({
   errors?: object | string;
   onSubmit: () => void;
   action?: AccountFormAction;
+  controls?: AccountFormControls;
+  getHref?: string;
   children: ReactNode;
 }) {
   const form = useRef<HTMLFormElement>(null);
@@ -316,17 +339,24 @@ export function AccountForm({
 
   return (
     <form
-      action={action}
-      method={action ? undefined : "post"}
+      action={controls?.action ?? action ?? getHref}
+      method={controls || action ? undefined : getHref ? "get" : "post"}
       id={id}
       ref={form}
       className={styles.fields}
       noValidate
       onSubmit={(event) => {
+        if (getHref) return;
+        if (controls) {
+          if (busy) event.preventDefault();
+          else controls.onSubmit?.(event);
+          return;
+        }
         event.preventDefault();
         if (!busy) onSubmit();
       }}
     >
+      {controls?.hidden}
       {children}
     </form>
   );
@@ -345,6 +375,8 @@ export function AccountAuthPanel({
   submitDisabled,
   onSubmit,
   action,
+  controls,
+  formId,
   errors,
   providers,
   alternative,
@@ -363,13 +395,16 @@ export function AccountAuthPanel({
   submitDisabled?: boolean;
   onSubmit?: () => void;
   action?: AccountFormAction;
+  controls?: AccountFormControls;
+  formId?: string;
   errors?: object | string;
   providers?: ReactNode;
   alternative?: ReactNode;
   footer?: ReactNode;
   children?: ReactNode;
 }) {
-  const id = useId();
+  const generatedId = useId();
+  const id = formId ?? generatedId;
   const alert = <AccountAlert notice={notice} offline={offline} />;
   return (
     <AuthPanel
@@ -389,6 +424,7 @@ export function AccountAuthPanel({
             errors={errors}
             onSubmit={onSubmit}
             action={action}
+            controls={controls}
           >
             {children}
           </AccountForm>

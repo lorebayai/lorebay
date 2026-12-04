@@ -3,9 +3,13 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { releasedSurfaces } from "../api/discovery";
 import { checkHost, type Bases, type Host } from "../host";
+import { isReleased } from "../release";
+import { matchRoute } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
 import { addressHeader, namespaceHeader, webAddress } from "./address";
+import { readProxyDiscovery } from "./caller";
 import { getConfig } from "./config";
 import {
   sessionCookie,
@@ -31,6 +35,7 @@ function documentPolicy(
   bases: Bases,
   nonce: string,
   development: boolean,
+  provider?: string,
 ): string {
   const previewBase = bases.previews ? new URL(bases.previews) : undefined;
   const previewSource = previewBase
@@ -41,15 +46,21 @@ function documentPolicy(
     : undefined;
   const previews = previewSource ? ` ${previewSource}` : "";
   const frame = previewSource ?? webAddress(bases, "/previews/").href;
+  const hcaptcha =
+    provider === "hcaptcha"
+      ? " https://hcaptcha.com https://*.hcaptcha.com"
+      : "";
+  const check =
+    provider === "turnstile" ? " https://challenges.cloudflare.com" : hcaptcha;
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}`,
-    "style-src 'self' 'unsafe-inline'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}${check}`,
+    `style-src 'self' 'unsafe-inline'${hcaptcha}`,
     `img-src 'self' data: blob:${previews}`,
     `media-src 'self'${previews}`,
     "font-src 'self'",
-    `connect-src 'self'${development ? " ws:" : ""}`,
-    `frame-src ${frame}`,
+    `connect-src 'self'${development ? " ws:" : ""}${check}`,
+    `frame-src ${frame}${check}`,
     "frame-ancestors 'none'",
     "form-action 'self'",
     "base-uri 'none'",
@@ -128,6 +139,47 @@ function pathnameAtBase(
     : { path: pathname, prefix: "" };
 }
 
+async function documentChallenge(
+  path: string,
+  query: URLSearchParams,
+  headers: Headers,
+) {
+  const route = matchRoute(path)?.id;
+  if (
+    route !== "sign_in" &&
+    route !== "sign_up" &&
+    route !== "setup_link" &&
+    route !== "forgot_password"
+  )
+    return;
+  if (route === "setup_link" && !query.has("code")) return;
+  const discovery = await readProxyDiscovery(headers).catch(() => undefined);
+  if (!discovery?.capabilities.bot_check) return;
+  const { capabilities } = discovery;
+  const released = releasedSurfaces(discovery);
+  if (route === "sign_in")
+    return isReleased("sign_in", released) &&
+      capabilities.sign_in_methods.password
+      ? capabilities.bot_check?.provider
+      : undefined;
+  if (route === "forgot_password")
+    return isReleased("recovery", released)
+      ? capabilities.bot_check?.provider
+      : undefined;
+  const policy = capabilities.sign_up;
+  const canStart =
+    capabilities.flow_modes.sign_up === "hosted" ||
+    capabilities.sign_in_methods.password;
+  if (
+    canStart &&
+    isReleased(route === "setup_link" ? "sign_in" : "sign_up", released) &&
+    policy &&
+    policy !== "closed" &&
+    (route === "setup_link" || policy !== "invite_only")
+  )
+    return capabilities.bot_check?.provider;
+}
+
 /** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
@@ -155,10 +207,15 @@ export function createProxy(
       !request.headers.has("next-action");
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
+    const [provider, changes] = await Promise.all([
+      nonce
+        ? documentChallenge(documentPath, query, request.headers)
+        : undefined,
+      refreshChanges(host, request),
+    ]);
     const policy = nonce
-      ? documentPolicy(host.bases, nonce, getConfig().development)
+      ? documentPolicy(host.bases, nonce, getConfig().development, provider)
       : undefined;
-    const changes = await refreshChanges(host, request);
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);

@@ -4,12 +4,13 @@ import { Button } from "@lorebay/ui/button";
 import { FocusedPageFacts, FocusedPageLead } from "@lorebay/ui/focused-page";
 import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
 import { Seal } from "@lorebay/ui/seal";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import {
   AccountAlert,
   AccountFocused,
   AccountForm,
   AccountTextField,
+  type AccountFormControls,
 } from "../sign-up/account-parts";
 import styles from "./cli-sign-in-view.module.css";
 
@@ -19,15 +20,16 @@ export const cliCodeRefusal =
 export type CliNamespace = {
   id: string;
   name: string;
-  kind: "org" | "personal";
+  kind?: "org" | "personal";
   disabled?: boolean;
 };
 
 export type CliSignInViewProps = {
   code: string;
   device: string;
-  asked: string;
-  email: string;
+  asked?: string;
+  expires?: string;
+  email?: string;
   namespace: string;
   namespaces: readonly CliNamespace[];
   busy?: boolean;
@@ -35,12 +37,16 @@ export type CliSignInViewProps = {
   onNamespaceChange: (namespace: string) => void;
   onConfirm: (namespace: string) => void;
   onCancel: () => void;
+  refusal?: string;
+  controls?: AccountFormControls;
+  nativeChoice?: ReactNode;
 };
 
 export function CliSignInView({
   code,
   device,
   asked,
+  expires,
   email,
   namespace,
   namespaces,
@@ -49,8 +55,12 @@ export function CliSignInView({
   onNamespaceChange,
   onConfirm,
   onCancel,
+  refusal,
+  controls,
+  nativeChoice,
 }: CliSignInViewProps) {
   const namespaceLabel = useId();
+  const formId = useId();
   const available = namespaces.filter((option) => !option.disabled);
   const selected =
     available.length === 1
@@ -66,21 +76,46 @@ export function CliSignInView({
           variant="primary"
           loading={busy}
           loadingLabel="Signing in…"
-          disabled={!selected || offline}
-          onClick={() => {
-            if (selected) onConfirm(selected);
-          }}
+          disabled={(!selected && !nativeChoice) || offline}
+          type={controls ? "submit" : "button"}
+          form={controls ? formId : undefined}
+          name={controls ? "decision" : undefined}
+          value={controls ? "confirm" : undefined}
+          onClick={
+            controls
+              ? undefined
+              : () => {
+                  if (selected) onConfirm(selected);
+                }
+          }
         >
           Confirm
         </Button>
       }
       secondaryAction={
-        <Button size="lg" disabled={busy} onClick={onCancel}>
+        <Button
+          size="lg"
+          disabled={busy}
+          type={controls ? "submit" : "button"}
+          form={controls ? formId : undefined}
+          name={controls ? "decision" : undefined}
+          value={controls ? "decline" : undefined}
+          onClick={controls ? undefined : onCancel}
+        >
           Cancel
         </Button>
       }
     >
-      <AccountAlert offline={offline} />
+      <AccountAlert
+        offline={offline}
+        notice={refusal ? { message: refusal } : undefined}
+      />
+      {controls && (
+        <form id={formId} action={controls.action} onSubmit={controls.onSubmit}>
+          {controls.hidden}
+          {nativeChoice}
+        </form>
+      )}
       <div className={styles.code}>
         <strong>{code}</strong>
         <span>Check that your terminal shows this code.</span>
@@ -88,11 +123,12 @@ export function CliSignInView({
       <FocusedPageFacts
         rows={[
           ["Device", device],
-          ["Asked", asked],
-          ["Signed in as", email],
+          ...(asked ? ([["Asked", asked]] as const) : []),
+          ...(expires ? ([["Expires", expires]] as const) : []),
+          ...(email ? ([["Signed in as", email]] as const) : []),
         ]}
       />
-      {available.length > 1 && (
+      {available.length > 1 && !nativeChoice && (
         <fieldset className={styles.namespaces} disabled={busy || offline}>
           <legend id={namespaceLabel}>Works in</legend>
           <RadioGroup
@@ -131,6 +167,7 @@ export type CliCodeViewProps = {
   busy?: boolean;
   offline?: boolean;
   onSubmit: (code: string) => void;
+  getHref?: string;
 };
 
 export function CliCodeView({
@@ -139,6 +176,7 @@ export function CliCodeView({
   busy,
   offline,
   onSubmit,
+  getHref,
 }: CliCodeViewProps) {
   const id = useId();
   const [code, setCode] = useState(initialCode);
@@ -167,6 +205,7 @@ export function CliCodeView({
         id={id}
         busy={busy || offline}
         errors={error}
+        getHref={getHref}
         onSubmit={() => {
           onSubmit(code);
         }}

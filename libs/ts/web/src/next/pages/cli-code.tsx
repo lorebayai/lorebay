@@ -1,0 +1,62 @@
+import { redirect } from "next/navigation";
+
+import { getDeviceRequest, getProfile } from "../../api/accounts";
+import { releasedSurfaces } from "../../api/discovery";
+import { isReleased } from "../../release";
+import { readDiscovery } from "../../server/discovery";
+import { call, WebApiError } from "../../server/caller";
+import { gate } from "../../server/gate";
+import { endSessionOnRefusal } from "../../server/session";
+import { decideCliCodeAction } from "../actions/cli-code";
+import { entryAddress } from "../auth/account-entry";
+import { opaqueCode, signInAddress } from "../auth/auth-action";
+import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
+
+export { generateMetadata } from "../auth/auth-page";
+
+const codeInput = getDeviceRequest.input.extend({ user_code: opaqueCode });
+
+export default async function CliCodePage() {
+  const access = await gate("cli_code");
+  if (access.kind === "notice") return <AuthLinkNotice access={access} />;
+  const { path, url } = await authRequest();
+  if (!access.viewer) redirect(signInAddress(path).href);
+  const code = singleQuery(url.searchParams, "code");
+  if (code === undefined && !url.searchParams.has("code"))
+    return <CliCodeClient entryHref={entryAddress("cli_code")} />;
+
+  const input = codeInput.safeParse({ user_code: code });
+  if (!input.success) return <CliCodeLapsed />;
+  let request;
+  let profile;
+  try {
+    request = await call(getDeviceRequest, input.data);
+    if (isReleased("profile", releasedSurfaces(await readDiscovery())))
+      profile = await call(getProfile, {});
+  } catch (error) {
+    endSessionOnRefusal(error, path);
+    if (error instanceof WebApiError && error.code === "not_found.generic")
+      return <CliCodeLapsed />;
+    throw error;
+  }
+
+  return (
+    <CliCodeClient
+      code={input.data.user_code}
+      device={request.device_name}
+      email={profile?.email ?? undefined}
+      expires={request.expires_at}
+      namespaces={request.namespaces.map(({ slug, name }) => ({
+        id: slug,
+        name,
+      }))}
+      action={decideCliCodeAction.bind(
+        null,
+        input.data.user_code,
+        path,
+        request.namespaces.map(({ slug }) => slug),
+      )}
+    />
+  );
+}
