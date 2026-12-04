@@ -11,3 +11,30 @@ export {
 } from "./conformance/web-session";
 export { safeNext } from "./safe-next";
 export * from "./session-cookie";
+export { requestAddress, webAddress } from "./address";
+export { call, stream, newIdempotencyKey, WebApiError } from "./caller";
+export { getConfig, type Config } from "./config";
+export { deviceId, startDevice } from "./device";
+export { readDiscovery } from "./discovery";
+export { readFrame, type FrameData } from "./frame";
+export { gate, type GateAnswer } from "./gate";
+export {
+  lostNamespaceMove,
+  pageNamespace,
+  readNamespaces,
+  type PageNamespace,
+} from "./namespace";
+export { createProxy } from "./proxy";
+export {
+  AccountStoreUnreachable,
+  endSessionOnRefusal,
+  getAccessToken,
+  getViewer,
+  requireViewer,
+  type Viewer,
+} from "./session";
+export {
+  unsubscribe,
+  unsubscribeToken,
+  type UnsubscribeOutcome,
+} from "./unsubscribe";

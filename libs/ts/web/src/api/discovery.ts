@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import type { Endpoint } from "./endpoint";
+
 /** The Core surfaces a server may list as released. */
 export const surfaces = [
   "mcp",
@@ -159,3 +161,12 @@ export function releasedSurfaces(discovery: Discovery): ReadonlySet<Surface> {
   const listed = new Set(discovery.surfaces);
   return new Set(surfaces.filter((surface) => listed.has(surface)));
 }
+
+export const getDiscovery = {
+  method: "GET",
+  path: "/v1/discovery",
+  input: z.object({}),
+  answer: discoverySchema,
+  surface: "web_api",
+  caller: "none",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
