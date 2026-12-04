@@ -47,9 +47,10 @@ function CliDecision({
   namespaces,
   action,
 }: Request) {
-  useStripCode();
   const hydrated = useHydrated();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
+  const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
+    stripCode: true,
+  });
   const [namespace, setNamespace] = useState(
     namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "",
   );

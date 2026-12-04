@@ -143,7 +143,7 @@ export async function signUpAction(
           email: input.data.email,
           next: nextPath,
         }),
-      { device: true, receipt },
+      { device: true, receipt: { ...receipt, signInLink: true } },
     );
     return {
       ...result,

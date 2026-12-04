@@ -18,8 +18,9 @@ export function NewPasswordClient({
   action: AuthForm<AuthFlow>;
   passwordRule?: string;
 }) {
-  useStripCode();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
+  const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
+    stripCode: true,
+  });
   if (result?.ok === false && result.code === "setup_link.ended")
     return <SetupLinkEnded sentence={result.detail ?? endedSetupLink} />;
   return (

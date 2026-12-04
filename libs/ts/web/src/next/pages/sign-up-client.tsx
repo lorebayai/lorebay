@@ -43,7 +43,9 @@ export function SignUpClient({
 }: Props) {
   const providerForm = useId();
   const resendForm = useId();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
+  const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
+    stripCode: props.setupLink !== undefined,
+  });
   const [entryEmail, setEntryEmail] = useState<string>();
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);

@@ -147,7 +147,16 @@ type EmailReceipt = {
   route: "sign_in" | "sign_up" | "setup_link" | "forgot_password";
   next?: string;
   setupCode?: string;
+  signInLink?: boolean;
 };
+
+function matchesRouteAddress(address: URL, route: RouteId): boolean {
+  const path = routePath(route);
+  return (
+    address.pathname === path ||
+    address.pathname === webAddress(host.bases, path).pathname
+  );
+}
 
 function matchesEmailReceipt(
   destination: URL,
@@ -155,13 +164,13 @@ function matchesEmailReceipt(
   receipt: EmailReceipt,
 ): boolean {
   const current = new URL(incoming, host.bases.web);
-  const route = routePath(receipt.route);
-  const address = webAddress(host.bases, route);
+  const address = webAddress(host.bases, routePath(receipt.route));
+  const canonicalSignIn = receipt.route === "sign_up" && receipt.signInLink;
   if (
     current.pathname !== address.pathname ||
-    (destination.pathname !== address.pathname &&
-      destination.pathname !== route) ||
-    destination.hash
+    destination.hash ||
+    (!matchesRouteAddress(destination, receipt.route) &&
+      !(canonicalSignIn && matchesRouteAddress(destination, "sign_in")))
   )
     return false;
 

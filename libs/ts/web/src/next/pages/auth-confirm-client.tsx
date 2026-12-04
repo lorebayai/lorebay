@@ -36,8 +36,9 @@ export function AuthConfirmClient({
   kind: ConfirmationKind;
   newLinkHref: string;
 }) {
-  useStripCode();
-  const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
+  const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
+    stripCode: true,
+  });
   const value = result?.ok ? result.value : undefined;
   if (
     result?.ok === false &&

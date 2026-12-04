@@ -62,12 +62,9 @@ export default async function SetupLinkPage() {
     );
   }
   return (
-    <>
-      <StripCode />
-      <SignUpPageContent
-        setup={{ code }}
-        entry={{ org: link.org, namesAddress: link.namesAddress }}
-      />
-    </>
+    <SignUpPageContent
+      setup={{ code }}
+      entry={{ org: link.org, namesAddress: link.namesAddress }}
+    />
   );
 }
