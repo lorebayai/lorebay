@@ -1,0 +1,56 @@
+"use server";
+
+import { host } from "@host";
+import { refresh } from "next/cache";
+import { cookies } from "next/headers";
+import { redirect, RedirectType } from "next/navigation";
+
+import { changeAppearance } from "../../api/accounts";
+import { routePath } from "../../routes";
+import { webAddress } from "../../server/address";
+import { call, newIdempotencyKey, WebApiError } from "../../server/caller";
+import { tenantCookie } from "../../server/session-cookie";
+import type { ActionResult } from "../../shell/action-result";
+
+export async function signOutAction(): Promise<never> {
+  const store = await cookies();
+  const session = Object.fromEntries(
+    store.getAll().map(({ name, value }) => [name, value]),
+  );
+  const changes = await host.auth
+    .signOut(session)
+    .catch(() => host.session.clear());
+  // Next.js controls uncached POST action responses. Apply only cookies here, with cache headers for route handlers and the refresh proxy.
+  for (const change of changes.cookies) store.set(change);
+  store.set(tenantCookie, "", {
+    maxAge: 0,
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/",
+  });
+  redirect(
+    webAddress(host.bases, routePath("sign_in")).href,
+    RedirectType.replace,
+  );
+}
+
+export async function saveSingleKeyShortcutsAction(
+  on: boolean,
+): Promise<ActionResult> {
+  if (typeof on !== "boolean") return { ok: false, code: "rejected" };
+  try {
+    await call(
+      changeAppearance,
+      { single_key_shortcuts: on },
+      { idempotencyKey: newIdempotencyKey() },
+    );
+  } catch (error) {
+    return {
+      ok: false,
+      code: error instanceof WebApiError ? error.code : "unavailable",
+    };
+  }
+  refresh();
+  return { ok: true, value: undefined };
+}

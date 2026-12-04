@@ -1,0 +1,330 @@
+import { z } from "zod";
+
+import type { Endpoint } from "./endpoint";
+
+const profile = z.object({
+  id: z.string(),
+  name: z.string(),
+  username: z.string(),
+  username_confirmed: z.boolean(),
+  email: z.string().nullable(),
+  email_change: z
+    .object({
+      new_address: z.string(),
+      confirmed: z.array(z.string()),
+    })
+    .nullable(),
+  time_zone: z.string(),
+  photo: z.string().nullable(),
+  updated_at: z.iso.datetime({ offset: true }),
+});
+const appearanceChanges = z.object({
+  theme: z.enum(["light", "dark", "device"]).optional(),
+  motion: z.enum(["device", "less"]).optional(),
+  text: z.enum(["standard", "larger"]).optional(),
+  underline_links: z.boolean().optional(),
+  single_key_shortcuts: z.boolean().optional(),
+  time_zone_offered: z.string().nullable().optional(),
+});
+const appearance = appearanceChanges.extend({
+  single_key_shortcuts: z.boolean(),
+  revision: z.number().int().nonnegative(),
+});
+const done = z.literal("done");
+const timestamp = z.iso.datetime({ offset: true });
+const session = z.object({
+  id: z.string(),
+  method: z.string(),
+  signed_in_at: timestamp,
+  new_device: z.boolean(),
+});
+const localSession = session.extend({
+  access_token: z.string(),
+  refresh_token: z.string(),
+  expires_at: timestamp,
+});
+const ended = z.object({
+  browsers: z.number().int().nonnegative(),
+  cli_sign_ins: z.number().int().nonnegative(),
+  tokens: z.number().int().nonnegative(),
+});
+const named = z.object({ id: z.string(), name: z.string() });
+const scoped = named.extend({ slug: z.string() });
+const spaceRole = z.enum(["owner", "admin", "contributor", "viewer"]);
+const email = z.object({ email: z.email() });
+const unreported = z.union([z.object({}), z.undefined()]);
+const authorization = z.object({
+  response_type: z.literal("code"),
+  client_id: z.string(),
+  redirect_uri: z.string(),
+  state: z.string(),
+  code_challenge: z.string(),
+  code_challenge_method: z.literal("S256"),
+  resource: z.string().optional(),
+  scope: z.string().optional(),
+});
+const decision = z.enum(["confirm", "decline"]);
+
+export const getProfile = {
+  method: "GET",
+  path: "/v1/me/profile",
+  input: z.object({}),
+  answer: profile,
+  surface: "profile",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getAppearance = {
+  method: "GET",
+  path: "/v1/me/appearance",
+  input: z.object({}),
+  answer: appearance,
+  surface: "appearance",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const changeAppearance = {
+  method: "PATCH",
+  path: "/v1/me/appearance",
+  input: appearanceChanges,
+  answer: appearance.extend({ outcome: done }),
+  surface: "appearance",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** Pass a null token for signed-out flows, or the issued bearer for hosted sign-in. */
+export const createSession = {
+  method: "POST",
+  path: "/v1/me/sessions",
+  input: z.discriminatedUnion("method", [
+    z.object({
+      method: z.literal("password"),
+      login: z.string(),
+      password: z.string(),
+      bot_check: z.string().optional(),
+    }),
+    z.object({
+      method: z.literal("oidc"),
+      provider: z.string(),
+      code: z.string(),
+      state: z.string(),
+      code_verifier: z.string(),
+    }),
+    z.object({ method: z.literal("email_link"), code: z.string() }),
+    z.object({ method: z.literal("recovery"), code: z.string() }),
+    z.object({ method: z.literal("hosted") }),
+  ]),
+  answer: z.object({
+    outcome: done,
+    session: session,
+    access_token: z.string().optional(),
+    refresh_token: z.string().optional(),
+    expires_at: timestamp.optional(),
+  }),
+  surface: "sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const deleteSession = {
+  method: "DELETE",
+  path: "/v1/me/sessions/{session}",
+  input: z.object({ session: z.string() }),
+  answer: z.object({ outcome: done, ended }),
+  surface: "sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const createAccount = {
+  method: "POST",
+  path: "/v1/me/account",
+  input: email.extend({
+    name: z.string(),
+    username: z.string(),
+    password: z.string(),
+    time_zone: z.string(),
+    bot_check: z.string().optional(),
+    code: z.string().optional(),
+    replaces: z.string().optional(),
+  }),
+  answer: email.extend({
+    outcome: done,
+    email_confirmation: z.literal("link_sent"),
+    sign_up: z.string(),
+  }),
+  surface: "sign_up",
+  caller: "signed_out",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const acceptUsername = {
+  method: "POST",
+  path: "/v1/me/username/accept",
+  input: z.object({ username: z.string() }),
+  answer: profile.extend({
+    outcome: done,
+    username_confirmed: z.literal(true),
+  }),
+  surface: "sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** Pass a null token when using a setup link while signed out. */
+export const changePassword = {
+  method: "PATCH",
+  path: "/v1/me/password",
+  input: z.object({ password: z.string(), code: z.string().optional() }),
+  answer: z.object({
+    outcome: done,
+    ended,
+    session: localSession.optional(),
+  }),
+  surface: "sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getSetupLink = {
+  method: "GET",
+  path: "/v1/me/setup-links/by-code",
+  input: z.object({ code: z.string() }),
+  answer: z.object({
+    id: z.string(),
+    revision: z.number().int().nonnegative(),
+    expires_at: timestamp,
+    names_address: z.boolean(),
+    name: z.string().optional(),
+    username: z.string().optional(),
+    tenant: scoped,
+    role: z.enum(["admin", "member"]),
+    spaces: z.array(scoped.extend({ role: spaceRole })),
+    open_spaces: z.array(scoped.extend({ role: spaceRole })),
+  }),
+  surface: "sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const createRecoveryLink = {
+  method: "POST",
+  path: "/v1/me/recovery-links",
+  input: email.extend({ bot_check: z.string().optional() }),
+  answer: unreported,
+  surface: "recovery",
+  caller: "signed_out",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const createSignInLink = {
+  method: "POST",
+  path: "/v1/me/sign-in-links",
+  input: email,
+  answer: unreported,
+  surface: "sign_in",
+  caller: "signed_out",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const resendConfirmation = {
+  method: "POST",
+  path: "/v1/me/account/confirmation-links",
+  input: email,
+  answer: unreported,
+  surface: "sign_up",
+  caller: "signed_out",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** Pass a null token when starting a sign-in, and use the session for linking. */
+export const startOidc = {
+  method: "POST",
+  path: "/v1/me/oidc-authorizations",
+  input: z.object({ provider: z.string(), next: z.string() }),
+  answer: z.object({
+    redirect_to: z.string(),
+    state: z.string(),
+    code_verifier: z.string(),
+  }),
+  surface: "social_sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const confirmEmailChange = {
+  method: "POST",
+  path: "/v1/me/email-changes/confirm",
+  input: z.object({ code: z.string() }),
+  answer: z.object({ outcome: done }),
+  surface: "profile",
+  caller: "signed_out",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getDeviceRequest = {
+  method: "GET",
+  path: "/v1/me/device-requests/{user_code}",
+  input: z.object({ user_code: z.string() }),
+  answer: z.object({
+    device_name: z.string(),
+    expires_at: timestamp,
+    namespaces: z.array(scoped),
+  }),
+  surface: "cli_sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const decideDeviceRequest = {
+  method: "POST",
+  path: "/v1/me/device-requests/{user_code}",
+  input: z.object({
+    user_code: z.string(),
+    decision,
+    namespace: z.string().optional(),
+  }),
+  answer: z.object({ outcome: done, decision }),
+  surface: "cli_sign_in",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getSignInRequest = {
+  method: "GET",
+  path: "/v1/me/sign-in-requests/{request}",
+  input: z.union([
+    authorization.extend({ request: z.literal("authorize") }),
+    z.object({ request: z.string().refine((value) => value !== "authorize") }),
+  ]),
+  answer: z.object({
+    kind: z.enum(["first_sign_in", "second_sign_in", "second_agent"]),
+    tool: z.object({
+      name: z.string(),
+      vendor: z.object({
+        code: z.string().nullish(),
+        name: z.string(),
+        strength: z.enum(["verified", "declared", "self_described"]),
+      }),
+    }),
+    person: named,
+    tenant: scoped.nullish(),
+    namespaces: z.array(scoped).optional(),
+    read_only: z.boolean(),
+    posts: z.boolean(),
+    posts_set_by: z.enum(["tool", "person"]).nullish(),
+    data_terms: z.string().nullish(),
+    sign_in: named.optional(),
+    agent: named.optional(),
+    name: z.string().optional(),
+  }),
+  surface: "oauth",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const createSignIn = {
+  method: "POST",
+  path: "/v1/namespaces/{namespace}/sign-ins",
+  input: z.object({
+    namespace: z.string(),
+    request: z.union([authorization, z.string()]),
+    decision: z.enum(["connect", "cancel"]),
+    agent: z.string().optional(),
+    name: z.string().optional(),
+    posts: z.boolean().optional(),
+  }),
+  answer: z.object({
+    outcome: done,
+    sign_in: z.object({ id: z.string() }).optional(),
+    redirect: z.string().optional(),
+  }),
+  surface: "oauth",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

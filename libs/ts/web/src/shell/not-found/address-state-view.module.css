@@ -1,0 +1,54 @@
+.moment {
+  display: grid;
+  align-content: center;
+  min-block-size: min(520px, 58dvh);
+
+  @media (pointer: coarse) {
+    --full-page-control-height: var(--space-2xl);
+  }
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-xl);
+}
+
+@container app-shell (width <= 640px) {
+  .pageStart {
+    margin-block-start: calc(var(--space-sm) + var(--space-3xs));
+  }
+}
+
+.loadingTitle {
+  inline-size: min(100%, 13.75rem);
+}
+
+.loadingLines {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.standalone {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  block-size: 100dvh;
+  padding-block: max(var(--space-xl), env(safe-area-inset-top))
+    max(var(--space-xl), env(safe-area-inset-bottom));
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+
+.standaloneViewport {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.standaloneMoment {
+  inline-size: min(100%, 30rem);
+  padding-block-start: clamp(var(--space-lg), 5dvh, var(--space-2xl));
+}

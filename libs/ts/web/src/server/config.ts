@@ -1,0 +1,81 @@
+import "server-only";
+
+import { z } from "zod";
+
+import type { Bases } from "../host";
+
+const httpUrl = z
+  .url({ protocol: /^https?$/ })
+  .refine((value) => /^https?:\/\/[^/?#@\\\s]+(?:\/[^?#\\\s]*)?$/i.test(value))
+  .transform((value) => new URL(value));
+const loopback = new Set(["localhost", "127.0.0.1", "[::1]"]);
+const base = httpUrl
+  .refine((url) => url.protocol === "https:" || loopback.has(url.hostname))
+  .transform((url) => url.origin + url.pathname.replace(/\/+$/, ""));
+const origin = z
+  .string()
+  .regex(/^https?:\/\/[^/?#@\\\s]+\/?$/i)
+  .pipe(httpUrl)
+  .transform((url) => url.origin);
+
+const actionsKey = z.string().min(1);
+const environment = z.object({
+  WEB__BASES__WEB: base,
+  WEB__BASES__API: base,
+  WEB__BASES__MCP: base,
+  WEB__BASES__PREVIEWS: base.optional(),
+  WEB__API__URL: origin,
+  WEB__PROXY__TRUSTED_HOPS: z
+    .string()
+    .regex(/^\d+$/)
+    .transform(Number)
+    .pipe(z.int().nonnegative()),
+  NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: actionsKey.optional(),
+  NODE_ENV: z.string().optional(),
+});
+const production = environment.extend({
+  NEXT_SERVER_ACTIONS_ENCRYPTION_KEY: actionsKey,
+});
+
+/** Server configuration shared across requests in this process. */
+export interface Config {
+  readonly bases: Bases;
+  readonly api: { readonly url: string };
+  readonly proxy: { readonly trustedHops: number };
+  readonly actionsKey: string;
+  readonly development: boolean;
+}
+
+let config: Config | undefined;
+
+/** Loads configuration on first use and reports invalid variables by name. */
+export function getConfig(): Config {
+  if (config) return config;
+
+  const env = process.env;
+  const schema = env.NODE_ENV === "production" ? production : environment;
+  const parsed = schema.safeParse(env);
+  if (!parsed.success) {
+    const names = new Set(
+      parsed.error.issues.map(({ path }) => path.join(".")),
+    );
+    throw new Error(
+      `Invalid web configuration: ${Array.from(names).join(", ")}`,
+    );
+  }
+
+  const values = parsed.data;
+  config = Object.freeze({
+    bases: Object.freeze({
+      web: values.WEB__BASES__WEB,
+      api: values.WEB__BASES__API,
+      mcp: values.WEB__BASES__MCP,
+      previews: values.WEB__BASES__PREVIEWS,
+    }),
+    api: Object.freeze({ url: values.WEB__API__URL }),
+    proxy: Object.freeze({ trustedHops: values.WEB__PROXY__TRUSTED_HOPS }),
+    actionsKey: values.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY ?? "",
+    development: values.NODE_ENV === "development",
+  });
+  return config;
+}

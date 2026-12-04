@@ -1,4 +1,8 @@
-import type { AuthAdapter, SessionAdapter } from "./server";
+import type { Capabilities, Surface } from "./api/discovery";
+import { isRouteId, routes, type HintKind } from "./routes";
+import { isReservedRoot } from "./routes/reserved";
+import type { WebAuth } from "./server/auth";
+import type { WebSession } from "./server/session-cookie";
 
 /** Each surface's base, as an origin with an optional path prefix. */
 export interface Bases {
@@ -12,6 +16,7 @@ export interface Bases {
 /** A host's content for one slot, drawn from plain props. */
 export type SlotFill = (props: Readonly<Record<string, unknown>>) => unknown;
 
+/** A host's link in the shared navigation. */
 export interface NavItem {
   readonly label: string;
   readonly href: string;
@@ -26,23 +31,215 @@ export interface Slots {
   readonly orgSwitcher?: SlotFill;
 }
 
+/** The brand the document presents to visitors. */
 export interface Brand {
   readonly name: string;
 }
 
-/** A host's own page or route handler, merged with the shared routes. */
-export interface HostRoute {
-  readonly path: string;
+/** An org role as the host presents it in the role picker. */
+export interface HostRole {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
 }
+
+/** The two Core org roles in the order every host lists them. */
+export const coreRoles: readonly HostRole[] = [
+  {
+    id: "admin",
+    label: "Admin",
+    description: "Manages people and the org's settings",
+  },
+  { id: "member", label: "Member", description: "Works in spaces" },
+];
+
+/** The release gates and page scope available to host content. */
+export interface HostContext {
+  readonly surfaces: ReadonlySet<Surface>;
+  readonly capabilities: Capabilities;
+  readonly namespace: {
+    readonly id: string;
+    readonly slug: string;
+    readonly kind: "org" | "personal";
+    readonly permissions: ReadonlySet<string>;
+  } | null;
+  readonly space: { readonly id: string; readonly slug: string } | null;
+}
+
+/** Reads and changes a host's own org roles through its Web API. */
+export interface HostRoleAdapter {
+  /** Gives the host role ID for each listed person who holds one. */
+  readRoles(
+    namespace: string,
+    personIds: string[],
+  ): Promise<Record<string, string>>;
+  /** Previews the change until the caller confirms it. */
+  changeRole(
+    namespace: string,
+    personId: string,
+    roleId: string,
+    confirm: boolean,
+  ): Promise<RoleChange>;
+  /** Applies filters before paging by role rank, name and person ID. */
+  listMembers?(
+    namespace: string,
+    page: { filters: MemberFilters; after?: string; limit: number },
+  ): Promise<MemberPage>;
+}
+
+/** The result of previewing or applying a host role change. */
+export interface RoleChange {
+  readonly applied: boolean;
+  readonly preview: readonly RoleChangeEffect[];
+  readonly hostLines: readonly string[];
+}
+
+/** The effect of lowering a person's role in one space. */
+export interface RoleChangeEffect {
+  readonly space: { readonly id: string; readonly name: string };
+  readonly from: string;
+  readonly to: string;
+  readonly lines: readonly string[];
+}
+
+/** The role and name filters applied to the full members list. */
+export interface MemberFilters {
+  readonly role?: string;
+  readonly q?: string;
+}
+
+/** A page of members in the host's order and its optional next cursor. */
+export interface MemberPage {
+  readonly members: readonly {
+    readonly personId: string;
+    readonly roleId: string;
+  }[];
+  readonly next?: string;
+}
+
+/** A host's own page or route handler, merged with the shared routes. */
+export type HostRoute = HostPageRoute | HostHandlerRoute;
+
+/** A host page with its audience, frame, navigation and refresh hints. */
+export interface HostPageRoute {
+  readonly id: string;
+  readonly path: string;
+  readonly surface?: string;
+  readonly audience:
+    "signed_in" | "signed_out" | "any" | { readonly permission: string };
+  readonly frame: "shell" | "standalone";
+  readonly nav?: "rail" | "spaces" | "tabs";
+  readonly hints: readonly HintKind[];
+  readonly searchName?: string;
+}
+
+/** A host handler with a path and an optional release gate. */
+export interface HostHandlerRoute {
+  readonly id: string;
+  readonly path: string;
+  readonly surface?: string;
+  readonly handler: true;
+}
+
+/** Limits the reader's navigation and maps personal page IDs to supplied redirect addresses. */
+export type NavMode = (ctx: HostContext) => {
+  entries: readonly string[];
+  redirects: Readonly<Record<string, string>>;
+} | null;
 
 /** What a host passes the shared web. */
 export interface Host {
   readonly brand: Brand;
   readonly bases: Bases;
-  readonly session: SessionAdapter;
-  readonly auth: AuthAdapter;
+  readonly session: WebSession;
+  readonly auth: WebAuth;
   /** The org roles the role picker lists, in order. */
-  readonly roles: readonly string[];
+  readonly roles: readonly HostRole[];
+  readonly roleAdapter?: HostRoleAdapter;
   readonly slots: Slots;
   readonly routes: readonly HostRoute[];
+  readonly restrictedTo?: NavMode;
+  readonly signedOutHome?: string;
+}
+
+/** Reports all host configuration problems, one per line. */
+export class HostError extends Error {
+  readonly problems: string[];
+
+  constructor(problems: string[]) {
+    super(problems.join("\n"));
+    this.name = "HostError";
+    this.problems = problems;
+  }
+}
+
+const personalSettings = new Set([
+  "profile",
+  "security",
+  "notifications",
+  "appearance",
+  "tokens",
+  "webhooks",
+  "export",
+]);
+const namespaceSettings = new Set(["members", "audit-log", "agents"]);
+
+function routeShape(path: string): string {
+  return path
+    .split("/")
+    .map((part) => (part.startsWith("[") && part.endsWith("]") ? "[*]" : part))
+    .join("/");
+}
+
+const sharedPaths = new Set(
+  Object.values(routes).map(({ path }) => routeShape(path)),
+);
+
+/** Throws a HostError for an invalid route or missing initial Core roles. */
+export function checkHost(host: Host): void {
+  const problems: string[] = [];
+  const ids = new Set<string>();
+
+  for (const { id, path } of host.routes) {
+    const parts = path.split("/");
+    const [prefix, first = "", second, third, fourth] = parts;
+    const personalSection = first === "settings" ? second : undefined;
+    const namespaceSection =
+      first === "[namespace]" && second === "settings" ? third : undefined;
+    const canonical =
+      path === "/" ||
+      (prefix === "" &&
+        first !== "" &&
+        !/[\\?#\s]/u.test(path) &&
+        !parts
+          .slice(1)
+          .some((part) => part === "" || /^(?:\.|%2e){1,2}$/iu.test(part)));
+
+    if (!canonical) {
+      problems.push(`Host route ${path} needs a canonical path.`);
+    } else if (
+      (personalSection && personalSettings.has(personalSection)) ||
+      (namespaceSection && namespaceSettings.has(namespaceSection))
+    ) {
+      problems.push(`Host route ${path} uses a Core settings section.`);
+    } else if (
+      path !== "/" &&
+      !(namespaceSection && fourth === undefined) &&
+      !isReservedRoot(first)
+    ) {
+      problems.push(`Host route ${path} needs a reserved first segment.`);
+    }
+
+    if (canonical && sharedPaths.has(routeShape(path)))
+      problems.push(`Host route ${path} uses a shared route path.`);
+    if (isRouteId(id) || ids.has(id))
+      problems.push(`Host route ID ${id} is duplicated.`);
+    ids.add(id);
+  }
+
+  if (host.roles[0]?.id !== "admin" || host.roles[1]?.id !== "member") {
+    problems.push("Host roles must start with admin, then member.");
+  }
+
+  if (problems.length > 0) throw new HostError(problems);
 }

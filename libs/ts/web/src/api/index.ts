@@ -1,2 +1,10 @@
-// TODO(#346): export the typed Web API client.
-export {};
+export * from "./accounts";
+export * from "./catch-up";
+export * from "./discovery";
+export * from "./endpoint";
+export * from "./keys";
+export * from "./notifications";
+export * from "./objects";
+export * from "./requests";
+export * from "./spaces";
+export * from "./tenants";

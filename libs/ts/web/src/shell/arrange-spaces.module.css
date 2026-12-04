@@ -1,0 +1,5 @@
+.help {
+  margin: 0 0 var(--space-md);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

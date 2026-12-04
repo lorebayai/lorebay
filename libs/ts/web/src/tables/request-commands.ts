@@ -1,0 +1,79 @@
+const commandByOperation: ReadonlyMap<
+  string,
+  readonly [decision: string, parts?: string]
+> = new Map([
+  ["accept_goal", ["accept"]],
+  ["accept_task", ["accept"]],
+  ["ack_goal", ["ack", "--by <time>"]],
+  ["ack_request", ["ack", "--by <time>"]],
+  ["answer_goal", ["answer", "<answer>"]],
+  ["answer_request", ["answer", "<answer>"]],
+  ["approve_goal", ["approve"]],
+  ["approve_knowledge", ["approve"]],
+  ["approve_request", ["approve"]],
+  ["confirm_goal", ["confirm"]],
+  ["decline_agent", ["decline"]],
+  ["decline_goal", ["decline"]],
+  ["decline_knowledge", ["decline"]],
+  ["decline_request", ["decline"]],
+  ["decline_task", ["decline", "--reason <reason>"]],
+  ["hand_off_request", ["hand-off", "--to <person> --reason <text>"]],
+  ["not_me_knowledge", ["not-me"]],
+  ["not_me_request", ["not-me"]],
+  ["not_yet_goal", ["not-yet", "--reason <text>"]],
+  ["ok_agent", ["approve"]],
+  ["reassign_request", ["reassign", "--to <person> --reason <text>"]],
+  ["return_task", ["return", "--reason <text>"]],
+]);
+
+const coreVerbs: ReadonlyMap<string, string> = new Map([
+  ["question", "answer"],
+  ["approval", "approve"],
+  ["result", "review"],
+  ["achievement", "decide"],
+  ["ownership", "decide"],
+  ["blocked_goal", "answer"],
+]);
+
+type DecisionNotice = { verb?: string; commands: readonly string[] };
+
+/** Quotes one CLI argument for a POSIX-compatible shell. */
+export function quoteCliArgument(value: string): string {
+  return /^[A-Za-z0-9_][A-Za-z0-9_./:-]*$/u.test(value)
+    ? value
+    : "'" + value.replaceAll("'", "'\\''") + "'";
+}
+
+/** Projects authorized decisions in their given order, using the documented CLI forms. */
+export function requestCommands(
+  request: {
+    kind: string;
+    verb?: string;
+    target: { kind: string };
+    decisions: readonly Readonly<Record<string, unknown>>[];
+  },
+  reference: string,
+  space?: string,
+): DecisionNotice | undefined {
+  const commands: string[] = [];
+  for (const { operation } of request.decisions) {
+    if (typeof operation !== "string") continue;
+    const command = commandByOperation.get(operation);
+    if (!command) continue;
+    const [decision, parts] = command;
+    const call = [`lorebay request ${decision}`, quoteCliArgument(reference)];
+    if (parts) call.push(parts);
+    if (space) call.push("--space", quoteCliArgument(space));
+    commands.push(call.join(" "));
+  }
+  if (!commands.length) return undefined;
+
+  const verb =
+    request.kind === "proposal"
+      ? request.target.kind === "goal"
+        ? "decide"
+        : "review"
+      : (coreVerbs.get(request.kind) ??
+        (/^[^.]+\..+$/u.test(request.kind) ? request.verb : undefined));
+  return { verb, commands };
+}

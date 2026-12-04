@@ -1,2 +1,27 @@
-// TODO(#346): export the shell.
-export {};
+export * from "./action-result";
+export {
+  AppFrame,
+  FrameSpaceScope,
+  spaceActivityAddress,
+  type AppFrameProps,
+  type Area,
+  type FramePersonalLinks,
+  type FrameSpace,
+  type SpaceSection,
+} from "./app-frame";
+export * from "./arrange-spaces";
+export * from "./cached-account";
+export * from "./confirm-dialog-presence";
+export * from "./copy-text";
+export * from "./dialog-parts";
+export * from "./frame-shortcuts";
+export * from "./link-notice/link-notice-view";
+export * from "./list-motion";
+export { AppNavigation, useAppNavigate } from "./navigation";
+export * from "./not-found/address-state-view";
+export * from "./overlay-presence";
+export * from "./pin-undo";
+export * from "./settings-frame";
+export * from "./settings-sheet";
+export * from "./shortcuts";
+export * from "./state-view";
