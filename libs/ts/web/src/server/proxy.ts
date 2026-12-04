@@ -19,7 +19,7 @@ import {
   type AccountDocumentRoute,
 } from "./account-document";
 import { addressHeader, namespaceHeader, webAddress } from "./address";
-import { readProxyDiscovery, readProxySetupLink } from "./caller";
+import { readProxyDiscovery, readProxySetupLink, WebApiError } from "./caller";
 import { getConfig } from "./config";
 import {
   deviceCookie,
@@ -134,7 +134,7 @@ async function refreshChanges(
   const key = sessionIdentity(session, cookies);
   const result = await refresh(key, host.session, cookies);
   return {
-    session: session.kind,
+    session: result.kind === "unreachable" ? "unreachable" : session.kind,
     changes: result.kind === "refreshed" ? result.changes : undefined,
   };
 }
@@ -162,11 +162,7 @@ async function authDocument(
     await readProxyDiscovery(request.headers),
   );
   const blocked = { route, discovery, challenge: false };
-  if (
-    !routeReleased(route, discovery) ||
-    !discovery.capabilities.bot_check ||
-    session === "unreachable"
-  )
+  if (!routeReleased(route, discovery) || !discovery.capabilities.bot_check)
     return blocked;
   if (route === "sign_in")
     return {
@@ -246,11 +242,19 @@ export function createProxy(
     const { session, changes } = await refreshChanges(host, request);
     const document =
       nonce && accountRoute
-        ? await authDocument(accountRoute, query, request, session)
+        ? session === "unreachable"
+          ? "unavailable"
+          : await authDocument(accountRoute, query, request, session).catch(
+              (error: unknown) => {
+                if (error instanceof WebApiError) return "unavailable" as const;
+                throw error;
+              },
+            )
         : undefined;
-    const provider = document?.challenge
-      ? document.discovery.capabilities.bot_check?.provider
-      : undefined;
+    const provider =
+      document !== "unavailable" && document?.challenge
+        ? document.discovery.capabilities.bot_check?.provider
+        : undefined;
     const policy = nonce
       ? documentPolicy(host.bases, nonce, getConfig().development, provider)
       : undefined;

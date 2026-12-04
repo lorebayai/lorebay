@@ -10,6 +10,7 @@ import {
   formText,
   localAuthAction,
   opaqueCode,
+  readAuthPreamble,
   redirectAfterAuth,
   refused,
   type AuthFlow,
@@ -36,11 +37,16 @@ export async function secondStepAction(
   previous: SecondStepResult | null,
   form: FormData,
 ): Promise<SecondStepResult> {
-  if (
-    !(await authAccess("second_step", true)) ||
-    !(await readDiscovery()).capabilities.account.includes("second_step")
-  )
-    return { ok: false, code: "unavailable" };
+  const setup =
+    previous?.ok && previous.value.kind === "set_up"
+      ? previous.value
+      : previous?.setup;
+  const allowed = await readAuthPreamble(
+    async () =>
+      (await authAccess("second_step", true)) &&
+      (await readDiscovery()).capabilities.account.includes("second_step"),
+  );
+  if (!allowed) return { ok: false, code: "unavailable", setup };
 
   if (formText(form, "intent") === "verify") {
     const input = verification.safeParse(formFields(form, ["code", "method"]));
@@ -56,10 +62,6 @@ export async function secondStepAction(
     );
   }
 
-  const setup =
-    previous?.ok && previous.value.kind === "set_up"
-      ? previous.value
-      : previous?.setup;
   const input = setupInput.safeParse(formFields(form, ["intent", "code"]));
   if (!input.success)
     return {

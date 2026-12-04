@@ -9,14 +9,15 @@ import {
   authAccess,
   documentAddress,
   formFields,
+  readAuthPreamble,
   refused,
   type AuthState,
 } from "../auth/auth-action";
 
 export type ConsentResult = AuthState<
-  | { kind: "document"; href: string }
-  | { kind: "connected" | "canceled" }
-  | { kind: "review"; namespace: string }
+  | { kind: "connected" | "canceled"; href?: string }
+  | { kind: "review"; namespace: string },
+  { namespace?: string; posting?: "shared" | "private" }
 > & { namespace?: string };
 
 type ConsentDecision = {
@@ -41,19 +42,12 @@ export async function consentAction(
 ): Promise<ConsentResult> {
   const route =
     typeof options.request === "string" ? "consent_link" : "consent";
-  if (!(await authAccess(route, true)))
-    return { ok: false, code: "unavailable" };
   const review = z
     .object({
       intent: z.literal("review_namespace"),
       namespace: z.string().min(1),
     })
     .safeParse(formFields(form, ["intent", "namespace"]));
-  if (review.success && options.namespaces.includes(review.data.namespace))
-    return {
-      ok: true,
-      value: { kind: "review", namespace: review.data.namespace },
-    };
   const reviewed =
     previous?.ok && previous.value.kind === "review"
       ? previous.value.namespace
@@ -61,6 +55,29 @@ export async function consentAction(
   const selected = decisionInput.safeParse(
     formFields(form, ["decision", "namespace", "posting"]),
   );
+  if (!(await readAuthPreamble(() => authAccess(route, true)))) {
+    const namespace = review.data?.namespace ?? selected.data?.namespace;
+    return {
+      ok: false,
+      code: "unavailable",
+      namespace:
+        reviewed && options.namespaces.includes(reviewed)
+          ? reviewed
+          : undefined,
+      draft: {
+        namespace:
+          namespace && options.namespaces.includes(namespace)
+            ? namespace
+            : undefined,
+        posting: options.choosePosts ? selected.data?.posting : undefined,
+      },
+    };
+  }
+  if (review.success && options.namespaces.includes(review.data.namespace))
+    return {
+      ok: true,
+      value: { kind: "review", namespace: review.data.namespace },
+    };
   if (!selected.success) return { ok: false, code: "validation.failed" };
   const { decision, posting } = selected.data;
   const namespace =
@@ -100,18 +117,16 @@ export async function consentAction(
     const result = await call(createSignIn, input.data, {
       idempotencyKey: newIdempotencyKey(),
     });
+    const kind = decision === "connect" ? "connected" : "canceled";
     if (result.redirect) {
       const href = documentAddress(result.redirect, true);
       return href
-        ? { ok: true, value: { kind: "document", href } }
+        ? { ok: true, value: { kind, href } }
         : { ok: false, code: "unavailable" };
     }
     if (typeof options.request !== "string")
       return { ok: false, code: "unavailable", namespace };
-    return {
-      ok: true,
-      value: { kind: decision === "connect" ? "connected" : "canceled" },
-    };
+    return { ok: true, value: { kind } };
   } catch (error) {
     endSessionOnRefusal(error, address);
     return { ...refused(error), namespace };

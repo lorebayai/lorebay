@@ -67,7 +67,7 @@ function CliDecision({
   const nativeChoice = !hydrated && namespaces.length > 1 && (
     <label>
       Works in{" "}
-      <select name="namespace" defaultValue="">
+      <select name="namespace" defaultValue={result?.draft?.namespace ?? ""}>
         <option value="">Choose a namespace</option>
         {namespaces.map(({ id, name }) => (
           <option key={id} value={id}>

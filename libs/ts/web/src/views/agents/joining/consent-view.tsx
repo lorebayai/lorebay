@@ -101,7 +101,12 @@ type ConsentPrompt = {
 
 export type ConsentViewProps =
   | ConsentPrompt
-  | { state: "connected" | "canceled"; tool: string; request: ConsentRequest }
+  | {
+      state: "connected" | "canceled";
+      tool: string;
+      request: ConsentRequest;
+      continueHref?: string;
+    }
   | { state: "loading" | "lapsed" };
 
 const words = consentWords.prompt;
@@ -506,6 +511,17 @@ export function ConsentView(props: ConsentViewProps) {
             <h1 tabIndex={-1}>
               {outcomeTitle(props.state, props.request, props.tool)}
             </h1>
+          }
+          primaryAction={
+            props.continueHref && (
+              <Button
+                variant="primary"
+                size="page-action"
+                render={<a href={props.continueHref} />}
+              >
+                {consentWords.continue}
+              </Button>
+            )
           }
         >
           <FocusedPageLead>

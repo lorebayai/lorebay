@@ -10,6 +10,7 @@ import {
   authAccess,
   formText,
   nonempty,
+  readAuthPreamble,
   redirectAfterAuth,
   refused,
   type AuthState,
@@ -22,28 +23,39 @@ const suggestionInput = z.object({ suggestion: nonempty });
 
 export async function acceptUsernameAction(
   next: string | undefined,
-  _previous: UsernameResult | null,
+  previous: UsernameResult | null,
   form: FormData,
 ): Promise<UsernameResult> {
-  if (!(await authAccess("sign_in_username", true)))
-    return { ok: false, code: "unavailable" };
+  const username = formText(form, "username");
   const suggestion = suggestionInput.safeParse({
     suggestion: formText(form, "suggestion"),
   });
+  if (!(await readAuthPreamble(() => authAccess("sign_in_username", true))))
+    return {
+      ok: false,
+      code: "unavailable",
+      draft: {
+        username:
+          username ??
+          suggestion.data?.suggestion ??
+          previous?.draft?.username ??
+          "",
+      },
+    };
   if (suggestion.success)
     return {
       ok: true,
       value: undefined,
       draft: { username: suggestion.data.suggestion },
     };
-  const username = formText(form, "username") ?? "";
-  const input = usernameInput.safeParse({ username });
+  const draft = { username: username ?? "" };
+  const input = usernameInput.safeParse(draft);
   if (!input.success)
     return {
       ok: false,
       code: "validation.failed",
       detail: "Enter a username.",
-      draft: { username },
+      draft,
     };
   try {
     await call(acceptUsername, input.data, {
@@ -51,7 +63,7 @@ export async function acceptUsernameAction(
     });
   } catch (error) {
     endSessionOnRefusal(error, await requestAddress());
-    return { ...refused(error), draft: { username } };
+    return { ...refused(error), draft };
   }
   redirectAfterAuth(next);
 }

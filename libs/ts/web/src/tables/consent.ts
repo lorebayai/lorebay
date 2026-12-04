@@ -51,6 +51,7 @@ type ConsentWords = {
     retention: (tool: string) => string;
   };
   loading: string;
+  continue: string;
   lapsed: { title: string; lead: readonly string[] };
   connected: {
     connect: (tool: string) => string;
@@ -129,6 +130,7 @@ export const consentWords = {
       `Lorebay can't check how long ${tool} keeps it or whether it trains on it.`,
   },
   loading: "Loading Consent…",
+  continue: "Continue",
   lapsed: {
     title: "This link has lapsed",
     lead: ["Ask your agent to join again.", "It gives you a new one."],

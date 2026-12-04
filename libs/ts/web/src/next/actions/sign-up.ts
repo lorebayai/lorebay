@@ -25,6 +25,7 @@ import {
   formText,
   localAuthAction,
   opaqueCode,
+  readAuthPreamble,
   refused,
   returnPath,
   validationFailure,
@@ -73,7 +74,7 @@ export async function signUpAction(
     intent === "oidc" ||
     intent === "email_link" ||
     intent === "resend_email_link";
-  const saved = alternative ? previous?.draft : undefined;
+  const saved = alternative || previous?.receipt ? previous?.draft : undefined;
   const draft: Draft = {
     name: formText(form, "name") ?? saved?.name,
     email: formText(form, "email") ?? saved?.email,
@@ -81,9 +82,23 @@ export async function signUpAction(
     timeZone: formText(form, "timeZone") ?? saved?.timeZone,
   };
   const retry = { draft, signUp };
-  if (!(await authAccess(route)) || (setup && (await getViewer())))
-    return { ok: false, code: "unavailable", ...retry };
-  const discovery = await readAccountDiscovery();
+  const discovery = await readAuthPreamble(async () => {
+    if ((await authAccess(route)) && !(setup && (await getViewer())))
+      return readAccountDiscovery();
+  });
+  if (!discovery)
+    return {
+      ok: false,
+      code: "unavailable",
+      ...retry,
+      receipt: previous?.receipt,
+      emailLink: previous?.emailLink,
+      resend:
+        previous?.receipt &&
+        (intent === "resend" || intent === "resend_email_link")
+          ? "failed"
+          : previous?.resend,
+    };
   const capabilities = discovery.capabilities;
   const methods = capabilities.sign_in_methods;
   const released = releasedSurfaces(discovery);
@@ -222,7 +237,7 @@ export async function signUpAction(
   });
   if (!formInput.success)
     return { ...validationFailure(formInput.error), ...retry };
-  const input = createAccount.input.parse({
+  const checked = createAccount.input.safeParse({
     name: formInput.data.name,
     email: formInput.data.email,
     password: formInput.data.password,
@@ -232,6 +247,9 @@ export async function signUpAction(
     code: setup?.code,
     replaces: signUp,
   });
+  if (!checked.success)
+    return { ...validationFailure(checked.error), ...retry };
+  const input = checked.data;
   const result = await localAuthAction(
     () =>
       host.auth.handOffSignUp(

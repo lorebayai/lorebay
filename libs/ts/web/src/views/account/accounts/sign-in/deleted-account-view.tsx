@@ -9,9 +9,11 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { useId } from "react";
 import {
+  AccountAlert,
   AccountFocused,
   type AccountFormAction,
   type AccountFormControls,
+  type AccountNotice,
 } from "../sign-up/account-parts";
 import styles from "./deleted-account-view.module.css";
 
@@ -26,6 +28,7 @@ export type DeletedAccountViewProps =
       formAction?: AccountFormAction;
       controls?: AccountFormControls;
       busy?: boolean;
+      notice?: AccountNotice;
     }
   | (Completion & { signUpHref: string; onSignUp?: () => void })
   | { state: "loading" }
@@ -145,6 +148,7 @@ export function DeletedAccountView(props: DeletedAccountViewProps) {
       {message && (
         <FocusedPageLead className={styles.message}>{message}</FocusedPageLead>
       )}
+      {other && <AccountAlert notice={props.notice} />}
     </AccountFocused>
   );
 }

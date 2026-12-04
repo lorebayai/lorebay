@@ -12,7 +12,11 @@ import { WebApiError } from "../../server/caller";
 import { startDevice } from "../../server/device";
 import { gate } from "../../server/gate";
 import { safeNext } from "../../server/safe-next";
-import { requireViewer } from "../../server/session";
+import {
+  AccountStoreUnreachable,
+  endSessionOnRefusal,
+  requireViewer,
+} from "../../server/session";
 import type { ActionResult } from "../../shell/action-result";
 import { allowedRouteHref } from "../../shell/route-navigation";
 
@@ -60,7 +64,8 @@ export function validationFailure(error: z.ZodError): AuthState<never, never> {
   const fields: Record<string, string> = {};
   for (const issue of error.issues) {
     const name = issue.path[0];
-    if (typeof name === "string") fields[name] ??= issue.message;
+    if (typeof name === "string")
+      fields[name === "time_zone" ? "timeZone" : name] ??= issue.message;
   }
   return { ok: false, code: "validation.failed", fields };
 }
@@ -141,6 +146,20 @@ export async function authAccess(id: RouteId, signedIn = false) {
   if (access.kind === "notice") return false;
   if (signedIn && !access.viewer) await requireViewer(await requestAddress());
   return true;
+}
+
+export async function readAuthPreamble<T>(read: () => Promise<T>) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof AccountStoreUnreachable) return;
+    if (error instanceof WebApiError) {
+      if (error.kind === "problem")
+        endSessionOnRefusal(error, await requestAddress());
+      return;
+    }
+    throw error;
+  }
 }
 
 type EmailReceipt = {

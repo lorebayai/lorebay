@@ -8,7 +8,13 @@ import { retryMessage } from "../../views/account/accounts/sign-up/account-valid
 import type { AuthState } from "./auth-action";
 import { useStripCode } from "./use-auth-submission";
 
-export function DocumentContinuation({ href }: { href?: string }) {
+export function DocumentContinuation({
+  href,
+  showFallback = true,
+}: {
+  href?: string;
+  showFallback?: boolean;
+}) {
   const opened = useRef<string>(undefined);
   useEffect(() => {
     if (!href || opened.current === href) return;
@@ -19,7 +25,7 @@ export function DocumentContinuation({ href }: { href?: string }) {
   return href ? (
     <noscript>
       <meta httpEquiv="refresh" content={`0; url=${href}`} />
-      <a href={href}>Continue</a>
+      {showFallback && <a href={href}>Continue</a>}
     </noscript>
   ) : null;
 }

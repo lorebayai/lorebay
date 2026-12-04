@@ -51,11 +51,17 @@ export function ConsentClient({
     outcome?.kind === "review" ? outcome.namespace : result?.namespace;
   const namespace = chosenNamespace ?? reviewedNamespace ?? initialNamespace;
   const org = namespaces.find(({ id: candidate }) => candidate === namespace);
-  if (outcome?.kind === "document")
-    return <DocumentContinuation href={outcome.href} />;
   if (outcome?.kind === "connected" || outcome?.kind === "canceled")
     return (
-      <ConsentView state={outcome.kind} tool={tool.name} request={request} />
+      <>
+        <DocumentContinuation href={outcome.href} showFallback={false} />
+        <ConsentView
+          state={outcome.kind}
+          tool={tool.name}
+          request={request}
+          continueHref={outcome.href}
+        />
+      </>
     );
   if (result?.ok === false && result.code === "not_found.generic")
     return <ConsentView state="lapsed" />;
@@ -74,7 +80,11 @@ export function ConsentClient({
       <input type="hidden" name="intent" value="review_namespace" />
       <label>
         {words.namespace}{" "}
-        <select name="namespace" defaultValue={namespace} required>
+        <select
+          name="namespace"
+          defaultValue={result?.draft?.namespace ?? namespace}
+          required
+        >
           <option value="">Choose a namespace</option>
           {namespaces.map(({ id, name }) => (
             <option key={id} value={id}>
@@ -100,11 +110,22 @@ export function ConsentClient({
         <fieldset>
           <legend>{words.wherePosts}</legend>
           <label>
-            <input type="radio" name="posting" value="private" />{" "}
+            <input
+              type="radio"
+              name="posting"
+              value="private"
+              defaultChecked={result?.draft?.posting === "private"}
+            />{" "}
             {words.private}
           </label>
           <label>
-            <input type="radio" name="posting" value="shared" /> {words.shared}
+            <input
+              type="radio"
+              name="posting"
+              value="shared"
+              defaultChecked={result?.draft?.posting === "shared"}
+            />{" "}
+            {words.shared}
           </label>
         </fieldset>
       )}

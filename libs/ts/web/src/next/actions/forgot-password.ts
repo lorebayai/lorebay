@@ -10,6 +10,7 @@ import {
   formText,
   localAuthAction,
   opaqueCode,
+  readAuthPreamble,
   validationFailure,
   type AuthFlow,
   type AuthState,
@@ -26,11 +27,20 @@ export async function forgotPasswordAction(
   previous: RecoveryResult | null,
   form: FormData,
 ): Promise<RecoveryResult> {
-  if (!(await authAccess("forgot_password")))
-    return { ok: false, code: "unavailable" };
-  const { capabilities } = await readAccountDiscovery();
+  const draft = { email: formText(form, "email") ?? previous?.draft?.email };
+  const discovery = await readAuthPreamble(async () => {
+    if (await authAccess("forgot_password")) return readAccountDiscovery();
+  });
+  if (!discovery)
+    return {
+      ok: false,
+      code: "unavailable",
+      draft,
+      receipt: previous?.receipt,
+      resend: previous?.receipt ? "failed" : undefined,
+    };
+  const { capabilities } = discovery;
   const mode = capabilities.flow_modes.recovery;
-  const draft = { email: formText(form, "email") };
   const check = opaqueCode.optional().safeParse(formText(form, "botCheck"));
   if (!check.success || (capabilities.bot_check && !check.data))
     return {

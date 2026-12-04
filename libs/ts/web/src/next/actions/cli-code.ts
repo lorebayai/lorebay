@@ -10,11 +10,15 @@ import {
   formFields,
   nonempty,
   opaqueCode,
+  readAuthPreamble,
   refused,
   type AuthState,
 } from "../auth/auth-action";
 
-export type CliCodeResult = AuthState<"confirm" | "decline">;
+export type CliCodeResult = AuthState<
+  "confirm" | "decline",
+  { namespace?: string }
+>;
 
 const decision = decideDeviceRequest.input.extend({
   user_code: opaqueCode,
@@ -31,12 +35,21 @@ export async function decideCliCodeAction(
   _previous: CliCodeResult | null,
   form: FormData,
 ): Promise<CliCodeResult> {
-  if (!(await authAccess("cli_code", true)))
-    return { ok: false, code: "unavailable" };
   const input = decision.safeParse({
     user_code: code,
     ...formFields(form, ["decision", "namespace"]),
   });
+  if (!(await readAuthPreamble(() => authAccess("cli_code", true)))) {
+    const namespace = input.data?.namespace;
+    return {
+      ok: false,
+      code: "unavailable",
+      draft: {
+        namespace:
+          namespace && namespaces.includes(namespace) ? namespace : undefined,
+      },
+    };
+  }
   if (!input.success) return { ok: false, code: "validation.failed" };
   const { namespace, decision: answer } = input.data;
   if (

@@ -9,6 +9,7 @@ import {
   authAccess,
   formText,
   localAuthAction,
+  readAuthPreamble,
   validationFailure,
   type AuthFlow,
   type AuthState,
@@ -18,11 +19,12 @@ export async function newPasswordAction(
   _previous: AuthState<AuthFlow> | null,
   form: FormData,
 ): Promise<AuthState<AuthFlow>> {
-  if (
-    !(await authAccess("new_password", true)) ||
-    (await readDiscovery()).capabilities.flow_modes.recovery !== "run"
-  )
-    return { ok: false, code: "unavailable" };
+  const allowed = await readAuthPreamble(
+    async () =>
+      (await authAccess("new_password", true)) &&
+      (await readDiscovery()).capabilities.flow_modes.recovery === "run",
+  );
+  if (!allowed) return { ok: false, code: "unavailable" };
   const input = z.object({ password: newPasswordInput }).safeParse({
     password: formText(form, "password") ?? "",
   });

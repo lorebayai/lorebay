@@ -65,7 +65,9 @@ export function SignUpClient({
         : result?.resend === "sent"
           ? ("sent" as const)
           : undefined,
-    failed: result?.resend === "failed",
+    failed:
+      result?.resend === "failed" ||
+      (result?.ok === false && result.code === "unavailable"),
   };
 
   return (

@@ -18,6 +18,7 @@ import {
   formText,
   localAuthAction,
   opaqueCode,
+  readAuthPreamble,
   refused,
   returnPath,
   validationFailure,
@@ -37,14 +38,28 @@ export async function signInAction(
   previous: SignInResult | null,
   form: FormData,
 ): Promise<SignInResult> {
-  if (!(await authAccess("sign_in"))) return { ok: false, code: "unavailable" };
-  const discovery = await readAccountDiscovery();
-  const methods = discovery.capabilities.sign_in_methods;
-  const nextPath = returnPath(next);
-  const intent =
-    formText(form, "intent") ?? (methods.password ? "password" : "email_link");
+  const requested = formText(form, "intent");
   const login = formText(form, "login");
   const draft: Draft = { login: login ?? previous?.draft?.login };
+  if (requested === "resend") {
+    draft.login = formText(form, "email") ?? draft.login;
+    draft.resendFrom =
+      (previous?.ok && previous.value.kind === "email_sent") ||
+      previous?.draft?.resendFrom === "receipt"
+        ? "receipt"
+        : "sign_in";
+  }
+  if (requested === "resend_email_link") {
+    draft.resendFrom = "receipt";
+    draft.emailLink = true;
+  }
+  const discovery = await readAuthPreamble(async () => {
+    if (await authAccess("sign_in")) return readAccountDiscovery();
+  });
+  if (!discovery) return { ok: false, code: "unavailable", draft };
+  const methods = discovery.capabilities.sign_in_methods;
+  const nextPath = returnPath(next);
+  const intent = requested ?? (methods.password ? "password" : "email_link");
 
   if (intent === "oidc") {
     const input = startOidc.input.safeParse({
@@ -69,11 +84,6 @@ export async function signInAction(
     });
     if (!email.success) return { ok: false, code: "validation.failed", draft };
     draft.login = email.data.email;
-    draft.resendFrom =
-      (previous?.ok && previous.value.kind === "email_sent") ||
-      previous?.draft?.resendFrom === "receipt"
-        ? "receipt"
-        : "sign_in";
     try {
       await call(resendConfirmation, email.data, {
         idempotencyKey: newIdempotencyKey(),

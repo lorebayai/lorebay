@@ -131,8 +131,12 @@ function flag(value: boolean) {
 
 export function writeAccountDocument(
   headers: Headers,
-  document: AccountDocument,
+  document: AccountDocument | "unavailable",
 ) {
+  if (document === "unavailable") {
+    headers.set(context.route, document);
+    return;
+  }
   const { discovery, setup } = document;
   const {
     sign_up: signup,
@@ -174,6 +178,9 @@ export const readAccountDocument = cache(
     const incoming = await headers();
     const id = incoming.get(context.route);
     if (id === null) return;
+    // Retrying through this document could render a challenge without its CSP grant.
+    if (id === "unavailable")
+      throw new WebApiError(0, "server.unreachable", "unreachable");
     const provider = incoming.get(context.checkProvider);
     const siteKey = incoming.get(context.checkKey);
     const discovery = authDiscovery.parse({

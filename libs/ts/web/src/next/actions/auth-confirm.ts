@@ -9,6 +9,7 @@ import {
   confirmationKind,
   localAuthAction,
   opaqueCode,
+  readAuthPreamble,
   type AuthFlow,
   type AuthState,
 } from "../auth/auth-action";
@@ -21,7 +22,10 @@ export async function confirmAuthAction(
 ): Promise<AuthState<AuthFlow>> {
   const input = confirmation.safeParse({ code, kind });
   if (!input.success) return { ok: false, code: "link.invalid" };
-  if ((await gateConfirmation(input.data.kind)).kind === "notice")
+  const access = await readAuthPreamble(() =>
+    gateConfirmation(input.data.kind),
+  );
+  if (!access || access.kind === "notice")
     return { ok: false, code: "unavailable" };
   return localAuthAction(
     () => host.auth.recover({ step: "confirm_link", ...input.data }),

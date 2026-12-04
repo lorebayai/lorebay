@@ -10,6 +10,7 @@ import {
   formText,
   localAuthAction,
   opaqueCode,
+  readAuthPreamble,
   validationFailure,
   type AuthFlow,
   type AuthState,
@@ -20,11 +21,13 @@ export async function setupPasswordAction(
   _previous: AuthState<AuthFlow> | null,
   form: FormData,
 ): Promise<AuthState<AuthFlow>> {
-  if (!(await authAccess("setup_link")))
+  if (!(await readAuthPreamble(() => authAccess("setup_link"))))
     return { ok: false, code: "unavailable" };
   if (!opaqueCode.safeParse(code).success)
     return { ok: false, code: "setup_link.ended" };
-  const { capabilities } = await readDiscovery();
+  const discovery = await readAuthPreamble(readDiscovery);
+  if (!discovery) return { ok: false, code: "unavailable" };
+  const { capabilities } = discovery;
   const password =
     capabilities.flow_modes.recovery === "hosted"
       ? opaqueCode
