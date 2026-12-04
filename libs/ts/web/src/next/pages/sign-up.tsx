@@ -1,11 +1,13 @@
 import { releasedSurfaces } from "../../api/discovery";
 import { isReleased } from "../../release";
-import { readDiscovery } from "../../server/discovery";
+import { signUpOffered } from "../../server/account-document";
+import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import type { SetupLinkContext } from "../../server/auth";
 import { signUpAction } from "../actions/sign-up";
 import {
   challengeNonce,
+  documentBotCheck,
   entryAddress,
   entryMethods,
 } from "../auth/account-entry";
@@ -23,7 +25,7 @@ export async function SignUpPageContent({
   entry?: { org: string; namesAddress: boolean };
 }) {
   const { url } = await authRequest();
-  const discovery = await readDiscovery();
+  const discovery = await readAccountDiscovery();
   const { methods, providers } = entryMethods(discovery);
   const {
     sign_up: policy,
@@ -35,12 +37,9 @@ export async function SignUpPageContent({
   const released = releasedSurfaces(discovery);
   const hosted = modes.sign_up === "hosted";
   const signUp = policy ?? "closed";
-  const botCheck =
-    (!hosted && !methods.password) ||
-    signUp === "closed" ||
-    (signUp === "invite_only" && !setup)
-      ? null
-      : config;
+  const botCheck = await documentBotCheck(
+    signUpOffered(discovery, Boolean(setup)) ? config : null,
+  );
   return (
     <SignUpClient
       action={signUpAction.bind(null, next, setup)}
@@ -49,7 +48,11 @@ export async function SignUpPageContent({
       setupLink={entry}
       hosted={hosted}
       providers={setup ? [] : providers}
-      methods={{ ...methods, emailLink: !setup && methods.emailLink }}
+      methods={{
+        ...methods,
+        password: !hosted,
+        emailLink: !setup && methods.emailLink,
+      }}
       nonce={botCheck ? await challengeNonce() : undefined}
       botCheck={botCheck}
       signInHref={

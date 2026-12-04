@@ -375,9 +375,7 @@ function Prompt({
         <Button
           variant="primary"
           size="lg"
-          disabled={
-            (!form?.native && (!org || destination === null)) || offline
-          }
+          disabled={!org || (!form?.native && destination === null) || offline}
           type={form ? "submit" : "button"}
           form={form?.id}
           name={form ? "decision" : undefined}

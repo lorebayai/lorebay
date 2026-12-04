@@ -10,10 +10,10 @@ import {
 } from "../../api/accounts";
 import { releasedSurfaces } from "../../api/discovery";
 import { isReleased } from "../../release";
-import type { RouteId } from "../../routes";
 import type { SetupLinkContext } from "../../server/auth";
 import { call, newIdempotencyKey } from "../../server/caller";
-import { readDiscovery } from "../../server/discovery";
+import { signUpOffered } from "../../server/account-document";
+import { readAccountDiscovery } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import {
   emailInput,
@@ -65,22 +65,21 @@ export async function signUpAction(
   previous: SignUpResult | null,
   form: FormData,
 ): Promise<SignUpResult> {
-  const route: RouteId = setup ? "setup_link" : "sign_up";
+  const route = setup ? "setup_link" : "sign_up";
   if (!(await authAccess(route)) || (setup && (await getViewer())))
     return { ok: false, code: "unavailable" };
-  const discovery = await readDiscovery();
+  const discovery = await readAccountDiscovery();
   const capabilities = discovery.capabilities;
   const methods = capabilities.sign_in_methods;
   const released = releasedSurfaces(discovery);
-  if (
-    !capabilities.sign_up ||
-    capabilities.sign_up === "closed" ||
-    (capabilities.sign_up === "invite_only" && !setup)
-  )
+  if (!signUpOffered(discovery, Boolean(setup)))
     return { ok: false, code: "sign_up.not_allowed" };
 
   const nextPath = returnPath(next);
   const intent = formText(form, "intent");
+  if (form.has("intent") && !intent)
+    return { ok: false, code: "validation.failed" };
+  const receipt = { route, next, setupCode: setup?.code } as const;
   const draft: Draft = {
     name: formText(form, "name"),
     email: formText(form, "email"),
@@ -112,12 +111,15 @@ export async function signUpAction(
     }
   }
 
-  if (!setup && intent === "oidc" && isReleased("social_sign_in", released)) {
+  if (intent === "oidc") {
     const input = startOidc.input.safeParse({
       provider: formText(form, "provider"),
       next: nextPath,
     });
     if (
+      setup ||
+      !isReleased("sign_in", released) ||
+      !isReleased("social_sign_in", released) ||
       !input.success ||
       !methods.oidc.some(({ id }) => id === input.data.provider)
     )
@@ -127,12 +129,9 @@ export async function signUpAction(
       { device: true },
     );
   }
-  if (
-    !setup &&
-    (intent === "email_link" || intent === "resend_email_link") &&
-    methods.email_link &&
-    isReleased("sign_in", released)
-  ) {
+  if (intent === "email_link" || intent === "resend_email_link") {
+    if (setup || !methods.email_link || !isReleased("sign_in", released))
+      return { ok: false, code: "unavailable", draft };
     const input = z
       .object({ email: emailInput })
       .safeParse({ email: draft.email ?? "" });
@@ -144,7 +143,7 @@ export async function signUpAction(
           email: input.data.email,
           next: nextPath,
         }),
-      { device: true, receipt: route },
+      { device: true, receipt },
     );
     return {
       ...result,
@@ -162,6 +161,7 @@ export async function signUpAction(
     };
   }
 
+  if (intent !== undefined) return { ok: false, code: "unavailable", draft };
   const check = z
     .object({ botCheck: opaqueCode.optional() })
     .safeParse(formFields(form, ["botCheck"]));
@@ -175,11 +175,9 @@ export async function signUpAction(
           { mode: "hosted", next: nextPath, ...(botCheck && { botCheck }) },
           setup,
         ),
-      { device: true, receipt: route },
+      { device: true, receipt },
     );
   }
-
-  if (!methods.password) return { ok: false, code: "unavailable", draft };
 
   const formInput = identity.safeParse({
     name: draft.name ?? "",
@@ -212,7 +210,7 @@ export async function signUpAction(
         },
         setup,
       ),
-    { device: true, receipt: route },
+    { device: true, receipt },
   );
   return {
     ...result,

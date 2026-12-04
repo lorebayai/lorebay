@@ -16,7 +16,7 @@ export default async function SecondStepPage() {
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
   const supplied = singleQuery(url.searchParams, "next");
-  const next = supplied === undefined ? undefined : returnPath(supplied);
+  const next = supplied === returnPath(supplied) ? supplied : undefined;
   if (!access.viewer) redirect(signInAddress(next ?? path).href);
   if (!(await readDiscovery()).capabilities.account.includes("second_step"))
     notFound();

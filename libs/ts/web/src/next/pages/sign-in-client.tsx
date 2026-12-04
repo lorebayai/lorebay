@@ -25,12 +25,16 @@ import { useAuthSubmission } from "../auth/use-auth-submission";
 function signInRefusal(
   code: string | undefined,
   callback: string | undefined,
+  login: string | undefined,
+  detail: string | undefined,
 ): SignInRefusal | undefined {
   switch (code ?? callback) {
     case "sign_in.failed":
-      return { kind: "wrong-credentials" };
+      return { kind: "wrong-credentials", login };
     case "sign_in.email_unconfirmed":
       return { kind: "unconfirmed-email" };
+    case "sign_up.provider_email_unverified":
+      return { kind: "unverified-email", sentence: detail };
     case "sign_up.not_allowed":
       return { kind: "allowlist" };
     case "sign_in.not_finished":
@@ -71,8 +75,13 @@ export function SignInClient({
   useEntryDraft(result?.draft?.login, setEntryEmail);
   const value = result?.ok ? result.value : undefined;
   const code = result?.ok === false ? result.code : undefined;
-  const refusal = signInRefusal(code, notice);
   const login = result?.draft?.login;
+  const refusal = signInRefusal(
+    code,
+    notice,
+    login,
+    result?.ok === false ? result.detail : undefined,
+  );
   const canResend =
     login?.includes("@") &&
     (value?.kind === "email_sent" ||

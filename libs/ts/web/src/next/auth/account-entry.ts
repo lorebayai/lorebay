@@ -1,14 +1,24 @@
 import { host } from "@host";
 import { headers } from "next/headers";
 
-import { releasedSurfaces, type Discovery } from "../../api/discovery";
+import { releasedSurfaces, type Capabilities } from "../../api/discovery";
 import { isReleased } from "../../release";
 import { routePath, type RouteId } from "../../routes";
+import {
+  readAccountDocument,
+  type AccountDiscovery,
+} from "../../server/account-document";
 import { webAddress } from "../../server/address";
 import { type AccountMethods } from "../../views/account/accounts/sign-up/account-parts";
 
 export async function challengeNonce() {
   return (await headers()).get("x-nonce") ?? undefined;
+}
+
+export async function documentBotCheck(fallback: Capabilities["bot_check"]) {
+  const snapshot = await readAccountDocument();
+  if (!snapshot) return fallback;
+  return snapshot.challenge ? snapshot.discovery.capabilities.bot_check : null;
 }
 
 export function entryAddress(route: RouteId, next?: string): string {
@@ -17,7 +27,7 @@ export function entryAddress(route: RouteId, next?: string): string {
   return address.href;
 }
 
-export function entryMethods(discovery: Discovery) {
+export function entryMethods(discovery: AccountDiscovery) {
   const { sign_in_methods: methods } = discovery.capabilities;
   const released = releasedSurfaces(discovery);
 
@@ -29,6 +39,9 @@ export function entryMethods(discovery: Discovery) {
   };
   return {
     methods: offered,
-    providers: isReleased("social_sign_in", released) ? methods.oidc : [],
+    providers:
+      isReleased("sign_in", released) && isReleased("social_sign_in", released)
+        ? methods.oidc
+        : [],
   };
 }

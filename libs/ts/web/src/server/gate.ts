@@ -3,11 +3,12 @@ import "server-only";
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
 
-import { releasedSurfaces } from "../api/discovery";
+import type { Surface } from "../api/discovery";
 import { isReleased } from "../release";
 import { routes, type RouteId } from "../routes";
+import type { ConfirmationKind } from "./auth";
 import { requestAddress } from "./address";
-import { readDiscovery } from "./discovery";
+import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { pageNamespace, type PageNamespace } from "./namespace";
 import { getViewer, requireViewer, type Viewer } from "./session";
 
@@ -16,13 +17,32 @@ export type GateAnswer =
   | { kind: "notice"; address: string; viewer: Viewer };
 
 /** Applies release, audience and navigation rules before the page reads its data. */
-export async function gate(id: RouteId): Promise<GateAnswer> {
-  const { path, surface, audience, frame } = routes[id];
-  const [address, discovery] = await Promise.all([
+export function gate(id: RouteId): Promise<GateAnswer> {
+  return gateRoute(id, routes[id].surface);
+}
+
+const confirmationSurfaces: Record<ConfirmationKind, Surface> = {
+  sign_up: "sign_in",
+  sign_in: "sign_in",
+  recovery: "recovery",
+  email_change: "profile",
+};
+
+export function gateConfirmation(
+  kind: ConfirmationKind | undefined,
+): Promise<GateAnswer> {
+  return gateRoute(
+    "auth_confirm",
+    kind ? confirmationSurfaces[kind] : "sign_in",
+  );
+}
+
+async function gateRoute(id: RouteId, surface: Surface): Promise<GateAnswer> {
+  const { path, audience, frame } = routes[id];
+  const [address, released] = await Promise.all([
     requestAddress(),
-    readDiscovery(),
+    readReleasedSurfaces(),
   ]);
-  const released = releasedSurfaces(discovery);
   if (!isReleased(surface, released)) {
     return { kind: "notice", address, viewer: await requireViewer(address) };
   }
@@ -49,7 +69,7 @@ export async function gate(id: RouteId): Promise<GateAnswer> {
   ) {
     const mode = host.restrictedTo({
       surfaces: released,
-      capabilities: discovery.capabilities,
+      capabilities: (await readDiscovery()).capabilities,
       namespace: namespace ?? (await pageNamespace()),
       space: null,
     });

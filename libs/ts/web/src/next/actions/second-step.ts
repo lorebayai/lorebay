@@ -52,7 +52,7 @@ export async function secondStepAction(
           code: input.data.code,
           backup: input.data.method === "backup",
         }),
-      { device: true },
+      { device: true, signedInNext: next },
     );
   }
 

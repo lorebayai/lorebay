@@ -7,7 +7,7 @@ import { resendConfirmation, startOidc } from "../../api/accounts";
 import { releasedSurfaces } from "../../api/discovery";
 import { isReleased } from "../../release";
 import { call, newIdempotencyKey } from "../../server/caller";
-import { readDiscovery } from "../../server/discovery";
+import { readAccountDiscovery } from "../../server/discovery";
 import {
   emailInput,
   signInInput,
@@ -38,7 +38,7 @@ export async function signInAction(
   form: FormData,
 ): Promise<SignInResult> {
   if (!(await authAccess("sign_in"))) return { ok: false, code: "unavailable" };
-  const discovery = await readDiscovery();
+  const discovery = await readAccountDiscovery();
   const methods = discovery.capabilities.sign_in_methods;
   const nextPath = returnPath(next);
   const intent =
@@ -99,7 +99,7 @@ export async function signInAction(
           email: input.data.login,
           next: nextPath,
         }),
-      { device: true, receipt: "sign_in" },
+      { device: true, receipt: { route: "sign_in", next } },
     );
     return {
       ...result,
@@ -135,7 +135,7 @@ export async function signInAction(
         ...(discovery.capabilities.bot_check &&
           check.data.botCheck && { botCheck: check.data.botCheck }),
       }),
-    { device: true, receipt: "sign_in" },
+    { device: true, receipt: { route: "sign_in", next } },
   );
   return { ...result, draft };
 }

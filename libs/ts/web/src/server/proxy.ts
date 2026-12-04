@@ -3,15 +3,25 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { releasedSurfaces } from "../api/discovery";
 import { checkHost, type Bases, type Host } from "../host";
-import { isReleased } from "../release";
 import { matchRoute } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
+import {
+  accountDocumentHeaders,
+  accountDocumentRoute,
+  endedSetupLink,
+  projectAccountDiscovery,
+  projectSetupLink,
+  readSetupCode,
+  routeReleased,
+  signUpOffered,
+  writeAccountDocument,
+} from "./account-document";
 import { addressHeader, namespaceHeader, webAddress } from "./address";
-import { readProxyDiscovery } from "./caller";
+import { readProxyDiscovery, readProxySetupLink } from "./caller";
 import { getConfig } from "./config";
 import {
+  deviceCookie,
   sessionCookie,
   type CookieChanges,
   type SessionCookies,
@@ -108,7 +118,7 @@ function refresh(
 async function refreshChanges(
   host: Host,
   request: NextRequest,
-): Promise<CookieChanges | undefined> {
+): Promise<{ session: SessionState["kind"]; changes?: CookieChanges }> {
   const cookies = Object.fromEntries(
     request.cookies.getAll().map(({ name, value }) => [name, value]),
   );
@@ -117,67 +127,76 @@ async function refreshChanges(
     session.kind !== "signed_in" ||
     session.expiresAt.getTime() - Date.now() >= 90_000
   ) {
-    return undefined;
+    return { session: session.kind };
   }
 
   const key = sessionIdentity(session, cookies);
   const result = await refresh(key, host.session, cookies);
-  return result.kind === "refreshed" ? result.changes : undefined;
+  return {
+    session: session.kind,
+    changes: result.kind === "refreshed" ? result.changes : undefined,
+  };
 }
 
 function pathnameAtBase(
   request: NextRequest,
-  bases: Bases,
+  prefix: string,
 ): { path: string; prefix: string } {
   const { pathname, basePath } = request.nextUrl;
   if (basePath) return { path: pathname, prefix: basePath };
 
-  const prefix = new URL(bases.web).pathname.replace(/\/+$/, "");
   if (prefix && pathname === prefix) return { path: "/", prefix };
   return prefix && pathname.startsWith(`${prefix}/`)
     ? { path: pathname.slice(prefix.length), prefix }
     : { path: pathname, prefix: "" };
 }
 
-async function documentChallenge(
+async function authDocument(
   path: string,
   query: URLSearchParams,
-  headers: Headers,
+  request: NextRequest,
+  session: SessionState["kind"],
 ) {
-  const route = matchRoute(path)?.id;
+  const route = accountDocumentRoute(matchRoute(path)?.id);
+  if (!route) return;
+  const discovery = projectAccountDiscovery(
+    await readProxyDiscovery(request.headers),
+  );
+  const blocked = { route, discovery, challenge: false };
   if (
-    route !== "sign_in" &&
-    route !== "sign_up" &&
-    route !== "setup_link" &&
-    route !== "forgot_password"
+    !routeReleased(route, discovery) ||
+    !discovery.capabilities.bot_check ||
+    session === "unreachable"
   )
-    return;
-  if (route === "setup_link" && !query.has("code")) return;
-  const discovery = await readProxyDiscovery(headers).catch(() => undefined);
-  if (!discovery?.capabilities.bot_check) return;
-  const { capabilities } = discovery;
-  const released = releasedSurfaces(discovery);
+    return blocked;
   if (route === "sign_in")
-    return isReleased("sign_in", released) &&
-      capabilities.sign_in_methods.password
-      ? capabilities.bot_check?.provider
-      : undefined;
-  if (route === "forgot_password")
-    return isReleased("recovery", released)
-      ? capabilities.bot_check?.provider
-      : undefined;
-  const policy = capabilities.sign_up;
-  const canStart =
-    capabilities.flow_modes.sign_up === "hosted" ||
-    capabilities.sign_in_methods.password;
+    return {
+      ...blocked,
+      challenge: discovery.capabilities.sign_in_methods.password,
+    };
+  if (route === "forgot_password") return { ...blocked, challenge: true };
   if (
-    canStart &&
-    isReleased(route === "setup_link" ? "sign_in" : "sign_up", released) &&
-    policy &&
-    policy !== "closed" &&
-    (route === "setup_link" || policy !== "invite_only")
+    session !== "signed_out" ||
+    !signUpOffered(discovery, route === "setup_link")
   )
-    return capabilities.bot_check?.provider;
+    return blocked;
+  if (route === "sign_up") return { ...blocked, challenge: true };
+
+  const code = readSetupCode(query);
+  if (!code) return blocked;
+  // A signed-out setup read needs only the already checked release and its code.
+  const setup = await readProxySetupLink(
+    {
+      headers: request.headers,
+      device: request.cookies.get(deviceCookie)?.value,
+    },
+    code,
+  ).then(projectSetupLink, (error: unknown) => {
+    const ended = endedSetupLink(error);
+    if (ended) return ended;
+    throw error;
+  });
+  return { ...blocked, setup, challenge: setup.kind === "namespace" };
 }
 
 /** Applies request context, the document policy and any refresh cookie changes. */
@@ -185,9 +204,13 @@ export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
   checkHost(host);
+  const configuredPrefix = new URL(host.bases.web).pathname.replace(
+    /\/+$/u,
+    "",
+  );
 
   return async (request) => {
-    const { path, prefix } = pathnameAtBase(request, host.bases);
+    const { path, prefix } = pathnameAtBase(request, configuredPrefix);
     const query = new URLSearchParams(
       Array.from(request.nextUrl.searchParams).filter(
         ([name]) => name !== "_rsc",
@@ -207,12 +230,14 @@ export function createProxy(
       !request.headers.has("next-action");
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
-    const [provider, changes] = await Promise.all([
-      nonce
-        ? documentChallenge(documentPath, query, request.headers)
-        : undefined,
-      refreshChanges(host, request),
-    ]);
+    const { session, changes } = await refreshChanges(host, request);
+    const document =
+      nonce && prefix === configuredPrefix
+        ? await authDocument(documentPath, query, request, session)
+        : undefined;
+    const provider = document?.challenge
+      ? document.discovery.capabilities.bot_check?.provider
+      : undefined;
     const policy = nonce
       ? documentPolicy(host.bases, nonce, getConfig().development, provider)
       : undefined;
@@ -227,12 +252,14 @@ export function createProxy(
       cspHeader,
       namespaceHeader,
       addressHeader,
+      ...accountDocumentHeaders,
     ]) {
       headers.delete(name);
     }
     headers.set(addressHeader, `${prefix}${path}${search ? `?${search}` : ""}`);
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
+    if (document) writeAccountDocument(headers, document);
     if (nonce && policy) {
       headers.set(nonceHeader, nonce);
       headers.set(cspHeader, policy);

@@ -1,4 +1,4 @@
-import { gate } from "../../server/gate";
+import { gateConfirmation } from "../../server/gate";
 import { confirmAuthAction } from "../actions/auth-confirm";
 import { entryAddress } from "../auth/account-entry";
 import { confirmationKind, opaqueCode } from "../auth/auth-action";
@@ -8,13 +8,13 @@ import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
 export { generateMetadata } from "../auth/auth-page";
 
 export default async function AuthConfirmPage() {
-  const access = await gate("auth_confirm");
-  if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { url } = await authRequest();
   const code = opaqueCode.safeParse(singleQuery(url.searchParams, "code"));
   const kind = confirmationKind.safeParse(
     singleQuery(url.searchParams, "kind"),
   );
+  const access = await gateConfirmation(kind.success ? kind.data : undefined);
+  if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   if (!code.success || !kind.success) return <InvalidAuthLink />;
   return (
     <AuthConfirmClient

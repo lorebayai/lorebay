@@ -3,7 +3,7 @@
 import { host } from "@host";
 import { z } from "zod";
 
-import { readDiscovery } from "../../server/discovery";
+import { readAccountDiscovery } from "../../server/discovery";
 import { emailInput } from "../../views/account/accounts/sign-up/account-validation";
 import {
   authAccess,
@@ -22,12 +22,13 @@ export type RecoveryResult = AuthState<AuthFlow, Draft> & {
 };
 
 export async function forgotPasswordAction(
+  next: string | undefined,
   previous: RecoveryResult | null,
   form: FormData,
 ): Promise<RecoveryResult> {
   if (!(await authAccess("forgot_password")))
     return { ok: false, code: "unavailable" };
-  const { capabilities } = await readDiscovery();
+  const { capabilities } = await readAccountDiscovery();
   const mode = capabilities.flow_modes.recovery;
   const draft = { email: formText(form, "email") };
   const check = opaqueCode.optional().safeParse(formText(form, "botCheck"));
@@ -57,7 +58,7 @@ export async function forgotPasswordAction(
         email: input.data.email,
         ...botCheck,
       }),
-    { receipt: "forgot_password" },
+    { receipt: { route: "forgot_password", next } },
   );
   return {
     ...result,

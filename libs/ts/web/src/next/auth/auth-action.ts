@@ -143,9 +143,60 @@ export async function authAccess(id: RouteId, signedIn = false) {
   return true;
 }
 
+type EmailReceipt = {
+  route: "sign_in" | "sign_up" | "setup_link" | "forgot_password";
+  next?: string;
+  setupCode?: string;
+};
+
+function matchesEmailReceipt(
+  destination: URL,
+  incoming: string,
+  receipt: EmailReceipt,
+): boolean {
+  const current = new URL(incoming, host.bases.web);
+  const route = routePath(receipt.route);
+  const address = webAddress(host.bases, route);
+  if (
+    current.pathname !== address.pathname ||
+    (destination.pathname !== address.pathname &&
+      destination.pathname !== route) ||
+    destination.hash
+  )
+    return false;
+
+  for (const name of new Set(destination.searchParams.keys())) {
+    const values = destination.searchParams.getAll(name);
+    if (name === "code" && receipt.route === "setup_link") {
+      if (values.length !== 1 || values[0] !== receipt.setupCode) return false;
+    } else if (name === "next") {
+      const explicit = values[0];
+      if (
+        values.length !== 1 ||
+        explicit === undefined ||
+        explicit !== returnPath(explicit) ||
+        returnAddress(explicit).href !== returnAddress(receipt.next).href
+      )
+        return false;
+    } else {
+      const existing = current.searchParams.getAll(name);
+      if (
+        existing.length !== values.length ||
+        values.some((value, index) => existing[index] !== value)
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
 export async function localAuthAction(
   run: () => Promise<AuthAnswer>,
-  options: { device?: boolean; receipt?: RouteId } = {},
+  options: {
+    device?: boolean;
+    receipt?: EmailReceipt;
+    signedInNext?: string;
+  } = {},
 ): Promise<AuthState<AuthFlow>> {
   let answer: AuthAnswer;
   try {
@@ -178,7 +229,8 @@ export async function localAuthAction(
     return refused(error);
   }
 
-  if (answer.kind === "signed_in") redirectAfterAuth(answer.next);
+  if (answer.kind === "signed_in")
+    redirectAfterAuth(options.signedInNext ?? answer.next);
   if (answer.page === "oidc" || answer.page === "hosted") {
     const href = documentAddress(answer.address);
     return href
@@ -189,9 +241,7 @@ export async function localAuthAction(
   if (
     answer.page === "check_email" &&
     options.receipt &&
-    destination.href === new URL(await requestAddress(), host.bases.web).href &&
-    destination.pathname ===
-      webAddress(host.bases, routePath(options.receipt)).pathname
+    matchesEmailReceipt(destination, await requestAddress(), options.receipt)
   )
     return { ok: true, value: { kind: "email_sent" } };
   redirect(destination.href, RedirectType.replace);

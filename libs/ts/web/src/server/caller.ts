@@ -3,10 +3,11 @@ import "server-only";
 import { headers } from "next/headers";
 import { z } from "zod";
 
+import { getSetupLink } from "../api/accounts";
 import { getDiscovery } from "../api/discovery";
 import type { Endpoint } from "../api/endpoint";
 import { getConfig } from "./config";
-import { deviceId } from "./device";
+import { deviceId, validDeviceId } from "./device";
 import { getAccessToken } from "./session";
 
 type ErrorKind = "problem" | "unreachable" | "invalid_answer";
@@ -133,13 +134,15 @@ function clientAgent(value: string): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
+type ProxyCall = { headers: Headers; device?: string };
+
 async function send(
   endpoint: Endpoint<z.ZodType, z.ZodType>,
   input: unknown,
   options: CallOptions,
   signal: AbortSignal,
   accept: string,
-  proxyHeaders?: Headers,
+  proxy?: ProxyCall,
 ): Promise<Response> {
   const parsed = endpoint.input.safeParse(input);
   if (!parsed.success) invalidInput();
@@ -147,8 +150,8 @@ async function send(
   const config = getConfig();
   const { url, body } = addressAndBody(config.api.url, endpoint, parsed.data);
   const [incoming, device, token] = await Promise.all([
-    proxyHeaders ?? headers(),
-    proxyHeaders ? null : deviceId(),
+    proxy?.headers ?? headers(),
+    proxy ? validDeviceId(proxy.device) : deviceId(),
     endpoint.caller === "web_session"
       ? options.token === undefined
         ? getAccessToken()
@@ -280,7 +283,7 @@ async function readAnswer<In extends z.ZodType, Out extends z.ZodType>(
   endpoint: Endpoint<In, Out>,
   input: z.input<In>,
   options: CallOptions,
-  proxyHeaders?: Headers,
+  proxy?: ProxyCall,
 ): Promise<z.output<Out>> {
   const signal = AbortSignal.timeout(10_000);
   const response = await send(
@@ -289,7 +292,7 @@ async function readAnswer<In extends z.ZodType, Out extends z.ZodType>(
     options,
     signal,
     "application/json",
-    proxyHeaders,
+    proxy,
   );
   const parsed = endpoint.answer.safeParse(await readJson(response, signal));
   if (!parsed.success) {
@@ -304,7 +307,11 @@ async function readAnswer<In extends z.ZodType, Out extends z.ZodType>(
 
 /** Reads public discovery before proxy request headers are available to the page. */
 export function readProxyDiscovery(requestHeaders: Headers) {
-  return readAnswer(getDiscovery, {}, {}, requestHeaders);
+  return readAnswer(getDiscovery, {}, {}, { headers: requestHeaders });
+}
+
+export function readProxySetupLink(proxy: ProxyCall, code: string) {
+  return readAnswer(getSetupLink, { code }, { token: null }, proxy);
 }
 
 /** Passes through a read's upstream response, tied to the browser's connection. */

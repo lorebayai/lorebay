@@ -1,10 +1,11 @@
 import { releasedSurfaces } from "../../api/discovery";
 import { isReleased } from "../../release";
-import { readDiscovery } from "../../server/discovery";
+import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { signInAction } from "../actions/sign-in";
 import {
   challengeNonce,
+  documentBotCheck,
   entryAddress,
   entryMethods,
 } from "../auth/account-entry";
@@ -18,13 +19,13 @@ export default async function SignInPage() {
   const access = await gate("sign_in");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { url } = await authRequest();
-  const discovery = await readDiscovery();
+  const discovery = await readAccountDiscovery();
   const supplied = singleQuery(url.searchParams, "next");
   const next = supplied === undefined ? undefined : returnPath(supplied);
   const { methods, providers } = entryMethods(discovery);
   const released = releasedSurfaces(discovery);
   const { sign_up: signUp, bot_check: config } = discovery.capabilities;
-  const botCheck = methods.password ? config : null;
+  const botCheck = await documentBotCheck(methods.password ? config : null);
   return (
     <SignInClient
       action={signInAction.bind(null, next)}

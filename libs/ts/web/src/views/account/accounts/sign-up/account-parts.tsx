@@ -54,7 +54,7 @@ export const accountOfflineMessage =
 
 export type ProviderRefusal =
   | { kind: "allowlist" | "unfinished" }
-  | { kind: "unverified-email"; provider: AccountProvider };
+  | { kind: "unverified-email"; provider?: AccountProvider; sentence?: string };
 
 export function providerRefusalNotice(refusal: ProviderRefusal): AccountNotice {
   switch (refusal.kind) {
@@ -69,7 +69,9 @@ export function providerRefusalNotice(refusal: ProviderRefusal): AccountNotice {
     case "unverified-email":
       return {
         tone: "warning",
-        message: `${refusal.provider.name} didn't share a verified email address, so sign up with your email instead.`,
+        message:
+          refusal.sentence ??
+          `${refusal.provider?.name ?? "Your sign-in provider"} didn't share a verified email address, so sign up with your email instead.`,
       };
   }
 }

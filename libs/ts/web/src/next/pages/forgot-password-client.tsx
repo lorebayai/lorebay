@@ -6,7 +6,7 @@ import {
   RecoveryEmailSentView,
 } from "../../views/account/accounts/sign-in/forgot-password-view";
 import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
-import type { forgotPasswordAction } from "../actions/forgot-password";
+import type { RecoveryResult } from "../actions/forgot-password";
 import {
   DocumentContinuation,
   HiddenFields,
@@ -25,7 +25,10 @@ export function ForgotPasswordClient({
   botCheck,
   nonce,
 }: {
-  action: typeof forgotPasswordAction;
+  action: (
+    previous: RecoveryResult | null,
+    form: FormData,
+  ) => Promise<RecoveryResult>;
   entry: AccountEntry;
   hosted: boolean;
   signInHref: string;
