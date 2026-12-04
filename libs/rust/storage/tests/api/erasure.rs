@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
@@ -26,11 +26,10 @@ use sea_orm::{
 use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 use tracing::instrument::WithSubscriber;
-use tracing::subscriber::NoSubscriber;
 use uuid::Uuid;
 
 use crate::helpers::{
-    LogWriter, TIMEOUT, TestClock, chain, chunks, read_all, store, version_scopes,
+    LogCapture, TIMEOUT, TestClock, chain, chunks, read_all, store, version_scopes,
 };
 use support::{
     Fixture, Gate, ObservedStore, Owned, bytes, count, drain, pending, postgres, scope, until,
@@ -396,17 +395,8 @@ async fn overdue_purge_rows_alert() {
         fixture.clock.clone(),
         provider.meter("storage-tests"),
     );
-    let output = Arc::new(Mutex::new(Vec::new()));
-    let captured = output.clone();
-    let subscriber = tracing::Dispatch::new(
-        tracing_subscriber::fmt()
-            .without_time()
-            .with_ansi(false)
-            .with_writer(move || LogWriter(captured.clone()))
-            .finish(),
-    );
-    // A second dispatch makes tracing check the active subscriber per event.
-    let _uncaptured = tracing::Dispatch::new(NoSubscriber::default());
+    let capture = LogCapture::new();
+    let subscriber = capture.dispatch.clone();
     let runner = fixture
         .start(vec![Arc::new(LoggedJob { job, subscriber })])
         .await;
@@ -416,7 +406,7 @@ async fn overdue_purge_rows_alert() {
     until(async || fixture.done(&sentinel).await).await;
     runner.stop().await;
     provider.force_flush().unwrap();
-    let logs = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    let logs = capture.text();
     assert_eq!(logs.matches("purge target overdue").count(), 2);
     assert!(logs.contains("hour"));
     assert!(logs.contains("day"));

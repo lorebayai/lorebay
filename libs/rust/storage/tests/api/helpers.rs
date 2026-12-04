@@ -12,8 +12,8 @@ use futures_util::future::{BoxFuture, pending, ready};
 use futures_util::{FutureExt, StreamExt, TryStreamExt, stream};
 use lorebay_database::{Database as RuntimeDatabase, DatabaseOptions, migrate_database};
 use lorebay_storage::{
-    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Part, S3BlobStore, S3Config,
-    StorageError, Upload,
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, S3BlobStore,
+    S3Config, StorageError, Upload,
 };
 use lorebay_storage::{LocalKeyFile, Scope, ScopeChain, ScopeKind, migrations};
 use lorebay_testkit::database::{PostgresDatabase, postgres};
@@ -24,6 +24,7 @@ use sea_orm_migration::SchemaManager;
 use tempfile::{TempDir, tempdir};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep};
+use tracing::subscriber::NoSubscriber;
 use uuid::Uuid;
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
@@ -39,6 +40,37 @@ pub struct KeyDatabase {
 pub struct TestClock(Mutex<SystemTime>);
 
 pub struct LogWriter(pub Arc<Mutex<Vec<u8>>>);
+
+pub struct LogCapture {
+    pub dispatch: tracing::Dispatch,
+    pub output: Arc<Mutex<Vec<u8>>>,
+    _uncaptured: tracing::Dispatch,
+}
+
+impl LogCapture {
+    pub fn new() -> Self {
+        let output = Arc::new(Mutex::new(Vec::new()));
+        let captured = output.clone();
+        let dispatch = tracing::Dispatch::new(
+            tracing_subscriber::fmt()
+                .without_time()
+                .with_ansi(false)
+                .with_writer(move || LogWriter(captured.clone()))
+                .finish(),
+        );
+        // A second dispatch makes tracing check the active subscriber per event.
+        let uncaptured = tracing::Dispatch::new(NoSubscriber::default());
+        Self {
+            dispatch,
+            output,
+            _uncaptured: uncaptured,
+        }
+    }
+
+    pub fn text(&self) -> String {
+        String::from_utf8(self.output.lock().unwrap().clone()).unwrap()
+    }
+}
 
 /// A blob store whose parts fail and whose first abort never ends; it reports each abort's
 /// number as the abort starts.
@@ -85,6 +117,22 @@ impl BlobStore for StallingAborts {
         } else {
             ready(Ok(())).boxed()
         }
+    }
+
+    fn append_journal<'a>(
+        &'a self,
+        _name: &'a str,
+        _entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        refuse()
+    }
+
+    fn list_journal<'a>(
+        &'a self,
+        _after: &'a str,
+        _cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
+        refuse()
     }
 
     fn complete<'a>(
@@ -253,6 +301,22 @@ pub async fn store(service: &TestObjectStore) -> Arc<dyn BlobStore> {
         .access_key_id(service.access_key_id().to_owned())
         .secret_access_key(service.secret_access_key().to_owned())
         .build();
+    Arc::new(S3BlobStore::connect(&config).await.unwrap())
+}
+
+pub async fn journal_store(
+    service: &TestObjectStore,
+    journal: Option<&str>,
+    bucket: Option<&str>,
+) -> Arc<S3BlobStore> {
+    let config = S3Config {
+        bucket: bucket.map(str::to_owned),
+        journal_bucket: journal.map(str::to_owned),
+        endpoint: Some(service.endpoint().to_owned()),
+        region: Some(service.region().to_owned()),
+        access_key_id: Some(service.access_key_id().to_owned().into()),
+        secret_access_key: Some(service.secret_access_key().to_owned().into()),
+    };
     Arc::new(S3BlobStore::connect(&config).await.unwrap())
 }
 

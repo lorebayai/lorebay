@@ -12,9 +12,9 @@ use lorebay_jobs::{
 };
 use lorebay_storage::{
     BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Erasure, ErasureCause, ErasureParts,
-    ErasureRecord, ErasureRegistry, KeyRange, Location, LocationOwner, Part, PurgeClass,
-    PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError, Upload,
-    erase, purge_functions, record_bytes,
+    ErasureRecord, ErasureRegistry, JournalPage, KeyRange, Location, LocationOwner, Part,
+    PurgeClass, PurgeFunction, PurgeJob, PurgeRequest, PurgeStep, Scope, ScopeKind, StorageError,
+    Upload, erase, purge_functions, record_bytes,
 };
 use lorebay_types::Clock;
 use opentelemetry::metrics::MeterProvider;
@@ -46,6 +46,7 @@ pub struct Records {
     pub inject: Option<(Location, Arc<TestClock>)>,
     pub locations: Mutex<HashMap<String, Location>>,
     pub checkpoints: Mutex<Vec<bool>>,
+    pub replayed: Mutex<Vec<Value>>,
     injected: AtomicBool,
 }
 
@@ -60,6 +61,7 @@ pub struct ObservedStore {
     pub deletes: Mutex<Vec<String>>,
     pub swept: Notify,
     pub gate: Option<Arc<Gate>>,
+    pub journal_failing: AtomicBool,
 }
 
 #[derive(DeriveIden)]
@@ -143,10 +145,7 @@ impl Fixture {
     }
 
     pub async fn erase(&self, scope: Scope, class: PurgeClass) -> ErasureRecord {
-        let tx = write_tx(&self.db.database).await;
-        let result = erase(
-            &tx,
-            &self.registry,
+        self.erase_with(
             &[Erasure {
                 scope,
                 tenant_id: None,
@@ -157,8 +156,20 @@ impl Fixture {
             &ErasureParts::new(),
         )
         .await
-        .unwrap();
-        tx.commit().await.unwrap();
+        .unwrap()
+    }
+
+    pub async fn erase_with(
+        &self,
+        erasures: &[Erasure],
+        parts: &ErasureParts,
+    ) -> Result<ErasureRecord, StorageError> {
+        let result = self
+            .db
+            .runtime
+            .write(async |tx| erase(tx, &self.registry, erasures, parts).await)
+            .await
+            .map_err(StorageError::from)?;
         let row = self
             .db
             .database
@@ -173,7 +184,7 @@ impl Fixture {
             .unwrap();
         let created: DateTimeWithTimeZone = row.try_get("", "created_at").unwrap();
         self.clock.set(self.clock.now().max(created.into()));
-        result
+        Ok(result)
     }
 
     pub async fn rows(&self, scope: Scope, count: usize) {
@@ -205,6 +216,7 @@ impl Records {
             injected: AtomicBool::new(false),
             locations: Mutex::new(HashMap::new()),
             checkpoints: Mutex::new(Vec::new()),
+            replayed: Mutex::new(Vec::new()),
         })
     }
 
@@ -335,9 +347,13 @@ impl PurgeFunction for Records {
     fn replay<'a>(
         &'a self,
         _tx: &'a DatabaseTransaction,
-        _part: &'a Value,
+        part: &'a Value,
     ) -> BoxFuture<'a, Result<(), StorageError>> {
-        async { Ok(()) }.boxed()
+        async move {
+            self.replayed.lock().unwrap().push(part.clone());
+            Ok(())
+        }
+        .boxed()
     }
 }
 
@@ -372,6 +388,7 @@ impl ObservedStore {
             gate,
             deletes: Mutex::new(Vec::new()),
             swept: Notify::new(),
+            journal_failing: AtomicBool::new(false),
         })
     }
 }
@@ -382,6 +399,24 @@ impl BlobStore for ObservedStore {
     }
     fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
         self.inner.abort(upload)
+    }
+    fn append_journal<'a>(
+        &'a self,
+        name: &'a str,
+        entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        if self.journal_failing.load(Ordering::SeqCst) {
+            return async { Err(StorageError::Other(anyhow::anyhow!("journal unavailable"))) }
+                .boxed();
+        }
+        self.inner.append_journal(name, entry)
+    }
+    fn list_journal<'a>(
+        &'a self,
+        after: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
+        self.inner.list_journal(after, cursor)
     }
     fn complete<'a>(
         &'a self,
@@ -472,6 +507,92 @@ pub async fn database_now(db: &DatabaseConnection) -> SystemTime {
         .unwrap();
     let now: DateTimeUtc = row.try_get("", "now").unwrap();
     now.into()
+}
+
+pub async fn mark(db: &DatabaseConnection) -> SystemTime {
+    db.query_one(
+        Query::select()
+            .column(Alias::new("mark"))
+            .from(Alias::new("erasure_journal_mark"))
+            .and_where(Expr::col(Alias::new("id")).eq(true)),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .try_get::<DateTimeWithTimeZone>("", "mark")
+    .unwrap()
+    .into()
+}
+
+pub async fn set_mark(db: &DatabaseConnection, time: SystemTime) {
+    let tx = write_tx(db).await;
+    tx.execute(
+        Query::update()
+            .table(Alias::new("erasure_journal_mark"))
+            .value(
+                Alias::new("mark"),
+                DateTimeWithTimeZone::from(DateTimeUtc::from(time)),
+            )
+            .and_where(Expr::col(Alias::new("id")).eq(true)),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+}
+
+pub async fn lose_entry(
+    db: &DatabaseConnection,
+    record: &ErasureRecord,
+    restore: &[(Scope, Option<Vec<u8>>)],
+) {
+    let tx = write_tx(db).await;
+    tx.execute(
+        Query::delete()
+            .from_table(Alias::new("purge_rows"))
+            .and_where(
+                Expr::col(Alias::new("tombstone_id")).is_in(record.tombstone_ids.iter().copied()),
+            ),
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        Query::delete()
+            .from_table(Alias::new("erasure_tombstones"))
+            .and_where(Expr::col(Alias::new("entry_id")).eq(record.entry_id)),
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        Query::delete()
+            .from_table(Alias::new("erasure_entries"))
+            .and_where(Expr::col(Alias::new("id")).eq(record.entry_id)),
+    )
+    .await
+    .unwrap();
+    for (scope, wrapped_key) in restore {
+        assert_eq!(scope.kind, ScopeKind::Version);
+        if let Some(wrapped_key) = wrapped_key {
+            tx.execute(
+                Query::update()
+                    .table(Alias::new("scope_keys"))
+                    .value(Alias::new("wrapped_key"), wrapped_key.clone())
+                    .and_where(Expr::col(Alias::new("scope_kind")).eq("version"))
+                    .and_where(Expr::col(Alias::new("scope_id")).eq(scope.id)),
+            )
+            .await
+            .unwrap();
+        } else {
+            tx.execute(
+                Query::delete()
+                    .from_table(Alias::new("scope_keys"))
+                    .and_where(Expr::col(Alias::new("scope_kind")).eq("version"))
+                    .and_where(Expr::col(Alias::new("scope_id")).eq(scope.id)),
+            )
+            .await
+            .unwrap();
+        }
+    }
+    tx.commit().await.unwrap();
 }
 
 pub async fn pending(db: &DatabaseConnection) -> i64 {

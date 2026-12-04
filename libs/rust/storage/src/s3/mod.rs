@@ -7,9 +7,12 @@ use futures_util::future::BoxFuture;
 use lorebay_types::Secret;
 use typed_builder::TypedBuilder;
 
-use crate::{BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, Part, StorageError, Upload};
+use crate::{
+    BlobPage, BlobStore, BlobStoreCapabilities, ByteStream, JournalPage, Part, StorageError, Upload,
+};
 
 mod client;
+mod journal;
 mod multipart;
 mod reader;
 
@@ -32,19 +35,28 @@ pub struct S3Config {
 pub struct S3BlobStore {
     client: Client,
     bucket: Option<String>,
+    journal_bucket: Option<String>,
 }
 
 impl S3BlobStore {
     /// Builds the client; a bucket name with a dot, or any endpoint, forces path-style
-    /// addressing. With no bucket it logs an error and every call answers `NotConfigured`.
+    /// addressing. Checks the journal bucket's compliance retention (at least 42 days).
+    /// `ObjectLockConfigurationNotFoundError` disables the journal; other failed lock checks error.
+    /// With no bucket it logs an error and every call answers `NotConfigured`.
     pub async fn connect(config: &S3Config) -> Result<Self, StorageError> {
         let client = client::connect(config).await?;
         if config.bucket.is_none() {
             tracing::error!("`{BUCKET_KEY}` is not set; every blob store call will fail");
         }
+        let journal_bucket = if config.bucket.is_some() {
+            journal::check_lock(&client, config.journal_bucket.as_deref()).await?
+        } else {
+            None
+        };
         Ok(Self {
             client,
             bucket: config.bucket.clone(),
+            journal_bucket,
         })
     }
 
@@ -53,18 +65,43 @@ impl S3BlobStore {
             .as_deref()
             .ok_or(StorageError::NotConfigured(BUCKET_KEY))
     }
+
+    fn journal_bucket(&self) -> Result<&str, StorageError> {
+        self.bucket()?;
+        self.journal_bucket
+            .as_deref()
+            .ok_or(StorageError::Unsupported("erasure journal"))
+    }
 }
 
 impl BlobStore for S3BlobStore {
     fn capabilities(&self) -> BlobStoreCapabilities {
         BlobStoreCapabilities {
             conditional_writes: true,
-            erasure_journal: false,
+            erasure_journal: self.journal_bucket.is_some(),
         }
     }
 
     fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
         async move { multipart::abort(&self.client, self.bucket()?, upload).await }.boxed()
+    }
+
+    fn append_journal<'a>(
+        &'a self,
+        name: &'a str,
+        entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
+        async move { journal::append(&self.client, self.journal_bucket()?, name, entry).await }
+            .boxed()
+    }
+
+    fn list_journal<'a>(
+        &'a self,
+        after: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
+        async move { journal::list(&self.client, self.journal_bucket()?, after, cursor).await }
+            .boxed()
     }
 
     fn complete<'a>(
@@ -129,6 +166,7 @@ impl BlobStore for S3BlobStore {
                 location,
                 range,
                 max_bytes,
+                version_id: None,
             };
             reader::read(&self.client, self.bucket()?, request).await
         }

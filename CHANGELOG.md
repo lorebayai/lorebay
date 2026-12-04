@@ -76,6 +76,39 @@ that depends on a crate under `libs/rust/` can observe.
   read names up to 1,000 scopes in a range. A backlog skip
   uses it to request an all-stream resync if the candidate budget or scope
   limit prevents naming every scope.
+- **Breaking:** `lorebay-storage::BlobStore` gains `append_journal` and
+  `list_journal`, with `JournalEntry`, `JournalPage` and
+  `JOURNAL_ENTRY_MAX_BYTES`; implement both, answering `Unsupported`
+  without `erasure_journal`. Listings read each name's oldest version,
+  including across delete markers, replacement writes and page boundaries.
+  S3 journal writes make up to three attempts on a 409 conflict; the last
+  conflict returns an error, and 412 confirms an existing entry.
+- **Breaking:** `lorebay-storage::StorageError` adds `JournalMarkTooOld`
+  with `mark`; update exhaustive matches.
+- **Breaking:** the storage create migration adds `erasure_journal_mark`,
+  seeded with its creation time, and the tombstone index `(entry_id, id)`;
+  recreate existing databases.
+- **Breaking:** `S3BlobStore::connect` reads the journal bucket's Object
+  Lock configuration when `storage.s3.bucket` is set. It offers
+  `erasure_journal` only under compliance mode with at least 42 days of
+  default retention. An unset journal bucket, absent lock configuration
+  (`ObjectLockConfigurationNotFoundError`), wrong mode or short retention
+  logs an error and disables the journal. Every other failed check request,
+  including `NoSuchBucket`, returns an error. The journal bucket needs
+  `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`,
+  `s3:ListBucketVersions` and `s3:GetObjectVersion`.
+- **Breaking:** `PurgeJob` writes the journal entry of each unjournaled
+  erasure before it purges, never purges an erasure without one when the
+  store offers the journal, and moves the journal mark each round. `erase`
+  refuses with `TooLarge` when its journal entry would pass 1 MiB.
+- `lorebay-storage` adds `journal_entry` and `reapply_journal`.
+  `journal_entry` takes an `ErasureRecord` after commit, journals its entry
+  and unjournaled tombstone owners oldest first, and confirms them in one
+  write before the caller answers. `reapply_journal` re-applies journal
+  entries the database lacks, then moves the mark, and refuses a mark more
+  than 41 days old.
+- `lorebay-testkit` adds `object_store::LockMode` and
+  `TestObjectStore::locked_bucket`.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
   New scope keys use bounded writes on the runtime pool. `StorageError`
