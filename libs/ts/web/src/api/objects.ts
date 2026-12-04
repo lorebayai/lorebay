@@ -50,6 +50,8 @@ export const getRequest = {
   input: scope.extend({ request: z.string() }),
   answer: keyed.extend({
     kind: z.string(),
+    // Host request kinds supply their own verb.
+    verb: z.string().optional(),
     target: z.object({ kind: z.string(), title: z.string() }),
     space,
     decisions: z.array(z.record(z.string(), z.unknown())).default([]),
