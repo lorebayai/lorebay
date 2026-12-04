@@ -1,21 +1,50 @@
 import { host } from "@host";
 import type { ReactNode } from "react";
 
-import { requestAddress } from "../../server/address";
+import { requestAddress, webAddress } from "../../server/address";
+import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
 import { pageNamespace } from "../../server/namespace";
-import { requireViewer } from "../../server/session";
+import {
+  AccountStoreUnreachable,
+  endSessionOnRefusal,
+  requireViewer,
+} from "../../server/session";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
 import FrameRoute from "./frame-route";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  await requireViewer(await requestAddress());
-  const frame = await readFrame();
-  const { id, slug, permissions } = await pageNamespace();
+  const address = await requestAddress();
+  const result = await readAppFrame(address).catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    if (error instanceof AccountStoreUnreachable) return { detail: undefined };
+    if (
+      error instanceof WebApiError &&
+      (error.kind !== "problem" || error.status >= 500)
+    )
+      return { detail: error.detail };
+    throw error;
+  });
+  if ("detail" in result)
+    return (
+      <AddressStateView
+        state="error"
+        outside="standalone"
+        detail={result.detail}
+        retryHref={
+          address === "/"
+            ? webAddress(host.bases, address).href
+            : new URL(address, host.bases.web).href
+        }
+      />
+    );
+
+  const { frame, namespace } = result;
   return (
     <FrameRoute
       frame={frame}
-      namespace={{ id, slug, permissions }}
+      namespace={namespace}
       webBase={host.bases.web}
       signOut={signOutAction}
       saveShortcuts={saveSingleKeyShortcutsAction}
@@ -23,4 +52,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       {children}
     </FrameRoute>
   );
+}
+
+async function readAppFrame(address: string) {
+  await requireViewer(address);
+  const [frame, { id, slug, permissions }] = await Promise.all([
+    readFrame(),
+    pageNamespace(),
+  ]);
+  return { frame, namespace: { id, slug, permissions } };
 }

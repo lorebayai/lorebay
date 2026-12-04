@@ -10,8 +10,12 @@ export type UnsubscribeState =
   | { screen: "confirm" | "kept"; detail: string };
 
 export async function keepEmailSettings(): Promise<UnsubscribeState> {
-  await gate("unsubscribe");
-  return { screen: "kept" };
+  return (await canUseUnsubscribe())
+    ? { screen: "kept" }
+    : {
+        screen: "confirm",
+        detail: "Lorebay couldn't load this page. Try again.",
+      };
 }
 
 export async function unsubscribeAction(
@@ -24,20 +28,24 @@ export async function unsubscribeAction(
   };
   if (!unsubscribeToken.safeParse(token).success) return { screen: "invalid" };
 
+  if (!(await canUseUnsubscribe())) return unavailable;
+
+  const outcome = await unsubscribe(token);
+  if (outcome === "done") return { screen: "off" };
+  if (outcome === "invalid") return { screen: "invalid" };
+  return unavailable;
+}
+
+async function canUseUnsubscribe() {
   try {
-    if ((await gate("unsubscribe")).kind !== "open") return unavailable;
+    return (await gate("unsubscribe")).kind === "open";
   } catch (error) {
     if (
       error instanceof AccountStoreUnreachable ||
       (error instanceof WebApiError &&
         (error.kind !== "problem" || error.status >= 500))
     )
-      return unavailable;
+      return false;
     throw error;
   }
-
-  const outcome = await unsubscribe(token);
-  if (outcome === "done") return { screen: "off" };
-  if (outcome === "invalid") return { screen: "invalid" };
-  return unavailable;
 }
