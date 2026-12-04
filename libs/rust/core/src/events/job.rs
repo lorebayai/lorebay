@@ -1,3 +1,4 @@
+use std::error::Error as StdError;
 use std::iter::once;
 use std::slice::from_ref;
 use std::sync::Arc;
@@ -8,14 +9,20 @@ use futures_util::future::BoxFuture;
 use lorebay_database::{DatabaseError, WriteError, is_database_timeout};
 use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
 use lorebay_types::{Clock, Parts};
+#[cfg(feature = "postgres")]
+use sea_orm::SqlxPostgresError;
+#[cfg(feature = "sqlite")]
+use sea_orm::SqlxSqliteError;
 use sea_orm::{DatabaseTransaction, DbErr};
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use sea_orm::{RuntimeErr, SqlxError};
 use thiserror::Error;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 use tracing::{error, warn};
 use uuid::Uuid;
 
 use super::log::{MAX_EVENT_SCOPES, events_by_id};
-use super::parked::{Parking, park, record_parking, replay_parked};
+use super::parked::{ParkedPass, Parking, park, process_parked, record_parking};
 use super::positions::{Progress, Taken, advance, publish_position, take};
 use super::{
     APPLY_FAILED, Applied, BATCH_SIZE, ChangeConsumer, Event, EventError, EventWake,
@@ -92,9 +99,18 @@ impl Job for LogConsumerJob {
                 Err(error) => return Err(error.into()),
             };
 
-            runtime.recover_live(&mut taken).await?;
-            replay_parked(&runtime, &taken).await?;
+            runtime.recover_inherited(&mut taken).await?;
+            let mut parked_pending = process_parked(&runtime, &taken, ParkedPass::Replay).await?;
+            let mut recover_after = Instant::now() + POLL_INTERVAL;
             while !context.is_stopping() {
+                if (parked_pending || taken.published != taken.applied)
+                    && Instant::now() >= recover_after
+                {
+                    runtime.recover_live(&mut taken).await?;
+                    // A partial fan-out can carry its publication gap into a new park.
+                    parked_pending = process_parked(&runtime, &taken, ParkedPass::Recover).await?;
+                    recover_after = Instant::now() + POLL_INTERVAL;
+                }
                 if runtime.run_batch(&mut taken).await? == 0 {
                     tokio::select! {
                         biased;
@@ -127,6 +143,23 @@ impl ConsumerRun<'_> {
             .map_err(StepError::from_handler)
     }
 
+    async fn recover_inherited(&self, taken: &mut Taken) -> Result<()> {
+        while !self.context.is_stopping() {
+            self.recover_live(taken).await?;
+            if taken.published == taken.applied
+                && !process_parked(self, taken, ParkedPass::Recover).await?
+            {
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                () = self.context.stopped() => break,
+                () = sleep(POLL_INTERVAL) => {}
+            }
+        }
+        Ok(())
+    }
+
     async fn recover_live(&self, taken: &mut Taken) -> Result<()> {
         if taken.published == taken.applied {
             return Ok(());
@@ -146,7 +179,9 @@ impl ConsumerRun<'_> {
                 })?
                 .position;
             // A skipped range covers scopes even for kinds the handler passes by.
-            self.resync(&page).await?;
+            if !self.resync(&taken.consumer, &page).await {
+                return Ok(());
+            }
         }
         if let Some((id, _)) = taken.applied.fan_out
             && !self.context.is_stopping()
@@ -158,18 +193,27 @@ impl ConsumerRun<'_> {
             if events.is_empty() {
                 return Err(missing_fan_out(id).into());
             }
-            self.resync(&events).await?;
+            if !self.resync(&taken.consumer, &events).await {
+                return Ok(());
+            }
         }
         self.acknowledge(taken).await
     }
 
-    async fn resync(&self, events: &[Event]) -> Result<()> {
-        if !events.is_empty() && !self.context.is_stopping() {
-            self.context
-                .step(self.handler.resync(self.context.database(), events))
-                .await?;
+    pub async fn resync(&self, consumer: &str, events: &[Event]) -> bool {
+        if self.context.is_stopping() {
+            return false;
         }
-        Ok(())
+        let database = self.context.database();
+        if let Err(error) = self
+            .context
+            .step(self.handler.resync(database, events))
+            .await
+        {
+            error!(consumer, %error, "event publication recovery failed");
+            return false;
+        }
+        true
     }
 
     async fn acknowledge(&self, taken: &mut Taken) -> Result<()> {
@@ -183,6 +227,9 @@ impl ConsumerRun<'_> {
     }
 
     async fn run_batch(&self, taken: &mut Taken) -> Result<usize> {
+        if self.context.is_stopping() {
+            return Ok(0);
+        }
         let connection = self.context.database().connection();
         let limit = if taken.applied.fan_out.is_some() {
             1
@@ -444,14 +491,7 @@ pub(super) enum StepError {
 
 impl StepError {
     pub fn from_handler(error: anyhow::Error) -> Self {
-        if is_database_timeout(error.as_ref())
-            || error.chain().any(|cause| {
-                cause.is::<DbErr>()
-                    || cause.is::<DatabaseError>()
-                    || cause.is::<EventError>()
-                    || cause.is::<WriteError<DbErr>>()
-            })
-        {
+        if is_database_timeout(error.as_ref()) || error.chain().any(is_runtime_cause) {
             Self::Runtime(error)
         } else {
             Self::Handler(error)
@@ -470,26 +510,6 @@ impl StepError {
 impl From<EventError> for StepError {
     fn from(error: EventError) -> Self {
         Self::Runtime(error.into())
-    }
-}
-
-struct BatchCommit {
-    progress: Progress,
-    applied: Vec<Event>,
-    parked: Vec<Parking>,
-}
-
-enum Handling {
-    Apply,
-    Ignore,
-    Park,
-}
-
-fn handling(handler: &dyn LogHandler, event: &Event) -> Handling {
-    match handler.versions(&event.kind) {
-        Some(versions) if versions.contains(&event.schema_version) => Handling::Apply,
-        Some(_) => Handling::Park,
-        None => Handling::Ignore,
     }
 }
 
@@ -537,6 +557,88 @@ pub(super) fn failure_code(error: &anyhow::Error) -> String {
         return APPLY_FAILED.into();
     }
     failure.to_string()
+}
+
+struct BatchCommit {
+    progress: Progress,
+    applied: Vec<Event>,
+    parked: Vec<Parking>,
+}
+
+enum Handling {
+    Apply,
+    Ignore,
+    Park,
+}
+
+fn handling(handler: &dyn LogHandler, event: &Event) -> Handling {
+    match handler.versions(&event.kind) {
+        Some(versions) if versions.contains(&event.schema_version) => Handling::Apply,
+        Some(_) => Handling::Park,
+        None => Handling::Ignore,
+    }
+}
+
+fn is_runtime_cause(cause: &(dyn StdError + 'static)) -> bool {
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    if let Some(error) = cause.downcast_ref::<SqlxError>().or_else(|| {
+        // SeaORM's RuntimeErr does not expose the driver error as a source.
+        let RuntimeErr::SqlxError(error) = cause.downcast_ref::<RuntimeErr>()? else {
+            return None;
+        };
+        Some(error.as_ref())
+    }) {
+        return is_runtime_driver_failure(error);
+    }
+    cause.is::<DatabaseError>()
+        || cause.is::<EventError>()
+        || matches!(
+            cause.downcast_ref::<DbErr>(),
+            Some(
+                DbErr::BackendNotSupported { .. }
+                    | DbErr::Conn(_)
+                    | DbErr::ConnectionAcquire(_)
+                    | DbErr::Migration(_)
+                    | DbErr::MutexPoisonError
+            )
+        )
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn is_runtime_driver_failure(error: &SqlxError) -> bool {
+    if let Some(error) = error.as_database_error() {
+        #[cfg(feature = "postgres")]
+        if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
+            let code = error.code();
+            // An aborted transaction can follow bad event data. Class 25 alone does not identify an outage.
+            return matches!(
+                code.get(..2),
+                Some("08" | "28" | "40" | "53" | "57" | "58" | "F0" | "XX")
+            ) || matches!(code, "25P03" | "55P03");
+        }
+        #[cfg(feature = "sqlite")]
+        if let Some(error) = error.try_downcast_ref::<SqlxSqliteError>() {
+            use sea_orm::sqlx::error::DatabaseError as _;
+            // Extended result codes retain the primary storage or connection error in the low byte.
+            return error.code().is_some_and(|code| {
+                code.parse::<i32>().is_ok_and(
+                    |code| matches!(code & 0xff, 2..=11 | 13..=15 | 17 | 21 | 23 | 24 | 26),
+                )
+            });
+        }
+        return false;
+    }
+    !matches!(
+        error,
+        SqlxError::ColumnDecode { .. }
+            | SqlxError::ColumnIndexOutOfBounds { .. }
+            | SqlxError::ColumnNotFound(_)
+            | SqlxError::Decode(_)
+            | SqlxError::Encode(_)
+            | SqlxError::InvalidArgument(_)
+            | SqlxError::RowNotFound
+            | SqlxError::TypeNotFound { .. }
+    )
 }
 
 fn log_handler(consumer: &dyn ChangeConsumer) -> Result<&dyn LogHandler, EventError> {

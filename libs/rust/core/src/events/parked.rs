@@ -3,7 +3,7 @@ use std::slice::from_ref;
 
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use sea_orm::sea_query::{Expr, OnConflict};
+use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect, Set,
@@ -34,6 +34,24 @@ pub struct ParkedEvent {
     pub applied_at: Option<DateTime<Utc>>,
 }
 
+impl From<Model> for ParkedEvent {
+    fn from(row: Model) -> Self {
+        Self {
+            consumer: row.consumer,
+            event_id: row.event_id,
+            position: Position {
+                xid: row.xid,
+                seq: row.seq,
+            },
+            schema_version: row.schema_version,
+            error: row.error,
+            attempts: row.attempts,
+            parked_at: row.parked_at.with_timezone(&Utc),
+            applied_at: row.applied_at.map(|time| time.with_timezone(&Utc)),
+        }
+    }
+}
+
 /// Returns the consumer's parked events, including completed replays, in log order.
 pub async fn parked_events(
     connection: &impl ConnectionTrait,
@@ -48,6 +66,12 @@ pub async fn parked_events(
         .into_iter()
         .map(ParkedEvent::from)
         .collect())
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum ParkedPass {
+    Recover,
+    Replay,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -124,14 +148,22 @@ pub(super) async fn record_parking(
     Ok(())
 }
 
-pub(super) async fn replay_parked(run: &ConsumerRun<'_>, taken: &Taken) -> Result<()> {
+pub(super) async fn process_parked(
+    run: &ConsumerRun<'_>,
+    taken: &Taken,
+    pass: ParkedPass,
+) -> Result<bool> {
     let context = run.context;
     let connection = context.database().connection();
     let mut after = None;
+    let mut publication_pending = false;
     while !context.is_stopping() {
         let page = context
-            .step(replay_page(connection, &taken.consumer, after))
+            .step(replay_page(connection, &taken.consumer, after, pass))
             .await?;
+        if page.is_empty() {
+            break;
+        }
         let events = context
             .step(events_by_id(
                 connection,
@@ -140,59 +172,48 @@ pub(super) async fn replay_parked(run: &ConsumerRun<'_>, taken: &Taken) -> Resul
             .await?;
         let events: HashMap<_, _> = events.into_iter().map(|event| (event.id, event)).collect();
         let short = page.len() as u64 != REPLAY_PAGE;
-        for row in page {
+        for mut row in page {
             if context.is_stopping() {
-                return Ok(());
+                return Ok(publication_pending);
             }
             after = Some(Position {
                 xid: row.xid,
                 seq: row.seq,
             });
             if let Some(event) = events.get(&row.event_id) {
-                replay_event(run, taken, row, event).await?;
+                match pass {
+                    ParkedPass::Recover => recover_publication(run, taken, &mut row, event).await?,
+                    ParkedPass::Replay => replay_event(run, taken, &mut row, event).await?,
+                }
             } else {
                 error!(consumer = taken.consumer, event_id = %row.event_id, "parked event is missing from the log");
             }
+            publication_pending |= has_publication_gap(&row);
         }
         if short {
             break;
         }
     }
-    Ok(())
+    Ok(publication_pending)
 }
 
 const REPLAY_PAGE: u64 = 100;
-
-impl From<Model> for ParkedEvent {
-    fn from(row: Model) -> Self {
-        Self {
-            consumer: row.consumer,
-            event_id: row.event_id,
-            position: Position {
-                xid: row.xid,
-                seq: row.seq,
-            },
-            schema_version: row.schema_version,
-            error: row.error,
-            attempts: row.attempts,
-            parked_at: row.parked_at.with_timezone(&Utc),
-            applied_at: row.applied_at.map(|time| time.with_timezone(&Utc)),
-        }
-    }
-}
 
 async fn replay_page(
     connection: &impl ConnectionTrait,
     consumer: &str,
     after: Option<Position>,
+    pass: ParkedPass,
 ) -> Result<Vec<Model>, EventError> {
+    let pending = match pass {
+        ParkedPass::Recover => publication_gap(),
+        ParkedPass::Replay => Condition::any()
+            .add(Column::AppliedAt.is_null())
+            .add(Column::PublishedAt.is_null()),
+    };
     let mut query = Entity::find()
         .filter(Column::Consumer.eq(consumer))
-        .filter(
-            Condition::any()
-                .add(Column::AppliedAt.is_null())
-                .add(Column::PublishedAt.is_null()),
-        )
+        .filter(pending)
         .order_by_asc(Column::Xid)
         .order_by_asc(Column::Seq)
         .limit(REPLAY_PAGE);
@@ -211,19 +232,11 @@ async fn replay_page(
 async fn replay_event(
     run: &ConsumerRun<'_>,
     taken: &Taken,
-    mut row: Model,
+    row: &mut Model,
     event: &Event,
 ) -> Result<()> {
     let context = run.context;
     let database = context.database();
-    if has_publication_gap(&row) {
-        context
-            .step(run.handler.resync(database, from_ref(event)))
-            .await?;
-        if !context.is_stopping() {
-            acknowledge(run, taken, &mut row).await?;
-        }
-    }
     if !run
         .handler
         .versions(&event.kind)
@@ -236,12 +249,12 @@ async fn replay_event(
 
     let read = match run.read(from_ref(event)).await {
         Ok(read) => read,
-        Err(StepError::Handler(error)) => return record_failure(run, taken, &row, &error).await,
+        Err(StepError::Handler(error)) => return record_failure(run, taken, row, &error).await,
         Err(StepError::Runtime(error)) => return Err(error),
     };
     while row.applied_at.is_none() && !context.is_stopping() {
         let now = run.now();
-        let was_published = !has_publication_gap(&row);
+        let was_published = !has_publication_gap(row);
         let write = database.write(async |transaction| {
             let applied = apply_part(
                 run.handler,
@@ -251,13 +264,13 @@ async fn replay_event(
                 row.last_recipient_id,
             )
             .await?;
-            replay_progress(transaction, taken, &row, &applied, now).await?;
+            replay_progress(transaction, taken, row, &applied, now).await?;
             Ok(applied)
         });
         let applied = match context.step(write).await.map_err(StepError::from_write) {
             Ok(applied) => applied,
             Err(StepError::Handler(error)) => {
-                return record_failure(run, taken, &row, &error).await;
+                return record_failure(run, taken, row, &error).await;
             }
             Err(StepError::Runtime(error)) => return Err(error),
         };
@@ -265,7 +278,22 @@ async fn replay_event(
             Applied::Done => row.applied_at = Some(now.fixed_offset()),
             Applied::Part { last_recipient } => row.last_recipient_id = Some(last_recipient),
         }
-        publish_replay(run, taken, &mut row, event, was_published).await?;
+        publish_replay(run, taken, row, event, was_published).await?;
+    }
+    Ok(())
+}
+
+async fn recover_publication(
+    run: &ConsumerRun<'_>,
+    taken: &Taken,
+    row: &mut Model,
+    event: &Event,
+) -> Result<()> {
+    if has_publication_gap(row)
+        && run.resync(&taken.consumer, from_ref(event)).await
+        && !run.context.is_stopping()
+    {
+        acknowledge(run, taken, row).await?;
     }
     Ok(())
 }
@@ -391,6 +419,28 @@ fn parked_progress(row: &Model) -> Condition {
         ))
         .add(applied)
         .add(published)
+}
+
+fn publication_gap() -> Condition {
+    // A published cursor can only name a recipient the replay already applied.
+    Condition::any()
+        .add(
+            Condition::all()
+                .add(Column::AppliedAt.is_not_null())
+                .add(Column::PublishedAt.is_null()),
+        )
+        .add(
+            Condition::all()
+                .add(Column::LastRecipientId.is_not_null())
+                .add(
+                    Condition::any()
+                        .add(Column::PublishedRecipientId.is_null())
+                        .add(
+                            Expr::col(Column::LastRecipientId)
+                                .ne(Expr::col(Column::PublishedRecipientId)),
+                        ),
+                ),
+        )
 }
 
 fn has_publication_gap(row: &Model) -> bool {

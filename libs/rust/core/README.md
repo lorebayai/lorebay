@@ -45,14 +45,18 @@ For the event log, apply `lorebay_core::migrations()` and
 the runtime. Call `register_positions` at startup to save each log
 consumer's first position before accepting writes or starting process roles.
 `EventLog::append` records events with exactly one tenant or account and
-calls in-write consumers with assigned positions and stored timestamps.
+calls in-write consumers with assigned positions, stored timestamps, and
+ascending unique recipient IDs.
 Propagate append errors to roll back the enclosing write. Read the log
 from the pool or a transaction with no pending event appends.
 Run a `LogConsumerJob` for each
 `ChangeConsumer` with a `LogHandler`. It resumes from the saved position
-under its own lease, fences stale epochs and handler versions, and parks
-failed events. It publishes after commit and reconstructs scoped resyncs
-on takeover when publication is pending. For a backlog skip, it calls
+under its own lease and fences stale epochs and handler versions. Handler
+data errors retry and park the event. Database outages stop the run and
+leave the event pending. The handler publishes after commit and reconstructs
+scoped resyncs for unpublished log and replay progress under the current
+lease. A new holder recovers inherited log and parked publication before
+applying more events. For a backlog skip, it calls
 `event_scopes`, the bounded read of tenant and space scopes. Resync every
 live stream on every process when the read returns `EventScopes::TooMany`.
 `jobs()` includes `EventRetentionJob`, which keeps events for at least 90 days

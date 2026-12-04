@@ -14,8 +14,6 @@ use uuid::Uuid;
 use super::entity::event::{Column, Entity, Model};
 use super::{ChangeConsumer, Event, EventError, EventScopes, EventWake, Position};
 
-pub(super) const MAX_EVENT_SCOPES: u64 = 1_000;
-
 // TODO(#354): append events from the write entry.
 /// Appends events in the write's transaction and runs every in-write consumer on them.
 #[derive(Clone)]
@@ -32,7 +30,7 @@ impl EventLog {
         }
     }
 
-    /// Records events, then calls the in-write consumers with the assigned positions and stored timestamps.
+    /// Records events, then delivers assigned positions, stored timestamps, and ascending unique recipients to in-write consumers.
     /// Each event must name exactly one tenant or account. Propagate any error to roll back the enclosing write.
     pub async fn append(
         &self,
@@ -43,8 +41,12 @@ impl EventLog {
             return Ok(());
         }
 
-        let inserted = insert_events(transaction, events).await?;
         let mut events = events.to_vec();
+        for event in &mut events {
+            event.recipients.sort_unstable();
+            event.recipients.dedup();
+        }
+        let inserted = insert_events(transaction, &events).await?;
         for event in &mut events {
             let &(position, occurred_at) = inserted.get(&event.id).ok_or_else(|| {
                 DbErr::RecordNotFound(format!("append returned no row for event {}", event.id))
@@ -64,6 +66,31 @@ impl EventLog {
         }
         self.wake.mark();
         Ok(())
+    }
+}
+
+impl TryFrom<Model> for Event {
+    type Error = EventError;
+
+    fn try_from(model: Model) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: model.id,
+            kind: model.kind,
+            schema_version: model.schema_version,
+            operation: model.operation,
+            position: Position {
+                xid: model.xid,
+                seq: model.seq,
+            },
+            occurred_at: model.occurred_at.with_timezone(&Utc),
+            tenant_id: model.tenant_id,
+            account_id: model.account_id,
+            actor: model.actor.map(from_value).transpose()?,
+            refs: from_value(model.refs)?,
+            states: model.states.map(from_value).transpose()?,
+            recipients: from_value(model.recipients)?,
+            metadata: from_value(model.metadata)?,
+        })
     }
 }
 
@@ -142,6 +169,8 @@ pub async fn event_scopes(
     }
 }
 
+pub(super) const MAX_EVENT_SCOPES: u64 = 1_000;
+
 pub(super) async fn events_by_id(
     connection: &impl ConnectionTrait,
     ids: impl IntoIterator<Item = Uuid>,
@@ -165,31 +194,6 @@ pub(super) fn committed_prefix(backend: DbBackend) -> Condition {
         condition.add(Expr::col(Column::Xid).lt(bigint_xid(xmin)))
     } else {
         condition
-    }
-}
-
-impl TryFrom<Model> for Event {
-    type Error = EventError;
-
-    fn try_from(model: Model) -> Result<Self, Self::Error> {
-        Ok(Self {
-            id: model.id,
-            kind: model.kind,
-            schema_version: model.schema_version,
-            operation: model.operation,
-            position: Position {
-                xid: model.xid,
-                seq: model.seq,
-            },
-            occurred_at: model.occurred_at.with_timezone(&Utc),
-            tenant_id: model.tenant_id,
-            account_id: model.account_id,
-            actor: model.actor.map(from_value).transpose()?,
-            refs: from_value(model.refs)?,
-            states: model.states.map(from_value).transpose()?,
-            recipients: from_value(model.recipients)?,
-            metadata: from_value(model.metadata)?,
-        })
     }
 }
 

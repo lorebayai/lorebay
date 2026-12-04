@@ -53,6 +53,7 @@ pub trait LogHandler: Send + Sync {
     fn versions(&self, kind: &str) -> Option<&[i16]>;
 
     /// Reads what `apply` decides by, outside any transaction.
+    /// Handler data errors in `read` and `apply` retry and park. Database outages stop the run.
     fn read<'a>(
         &'a self,
         database: &'a Database,
@@ -69,7 +70,7 @@ pub trait LogHandler: Send + Sync {
         after: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Applied>>;
 
-    /// Runs after each commit with the events it applied, or an empty slice after a skip.
+    /// Runs after each progress commit with the events it applied. The slice is empty when a commit only ignores, parks, or skips events.
     /// Publication may repeat, so repeats must be harmless.
     fn committed<'a>(
         &'a self,
@@ -77,7 +78,8 @@ pub trait LogHandler: Send + Sync {
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>>;
 
-    /// Reconstructs scoped resyncs on takeover from the events with unpublished progress, even after outbox rows are gone.
+    /// Reconstructs scoped resyncs from unpublished progress after a failed publication or on takeover, even after outbox rows are gone.
+    /// On takeover, inherited log and parked publication recover before the handler applies more events.
     /// A skipped range can include kinds the handler passes by. Their scopes still need resyncs.
     /// Repeats must be harmless. A handler with no publication effects can return `Ok(())`.
     fn resync<'a>(
@@ -113,18 +115,21 @@ pub struct HandlerVersion {
 }
 
 /// Where a handler starts when it has no saved position.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Start {
     Backfill,
     Head,
 }
 
 /// `Part` saves the last applied recipient so the event can resume from there.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Applied {
     Done,
     Part { last_recipient: Uuid },
 }
 
 /// The result of a bounded read of tenant and optional space scopes.
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EventScopes {
     /// Every distinct scope in the range from the committed prefix.
     Named(Vec<(Uuid, Option<Uuid>)>),

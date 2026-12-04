@@ -1,6 +1,7 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_database::{Database, WriteError};
 use sea_orm::sea_query::{Alias, Expr, Func, LockType, OnConflict, Query};
 use sea_orm::{
@@ -15,6 +16,9 @@ use super::entity::consumer_position::{ActiveModel, Column, Entity, Model};
 use super::{
     ChangeConsumer, EventError, HandlerVersion, LogHandler, Start, backfill_position, head_position,
 };
+
+/// The advisory lock class of the event retention lock; its second key is 1.
+pub const EVENT_LOCK_CLASS: i32 = 0x6576_6e74;
 
 /// A place in log order, by transaction ID and append sequence, with a zero transaction ID on SQLite.
 #[derive(
@@ -42,47 +46,49 @@ impl Position {
     pub const START: Self = Self { xid: 0, seq: 0 };
 }
 
-/// The advisory lock class of the event retention lock; its second key is 1.
-pub const EVENT_LOCK_CLASS: i32 = 0x6576_6e74;
-
 // TODO(#354): call at server start, before the roles start.
 /// Saves each missing log consumer's first position under the retention lock.
 pub async fn register_positions(
     database: &Database,
     consumers: &[Arc<dyn ChangeConsumer>],
 ) -> Result<(), EventError> {
+    let mut starts = BTreeMap::new();
+    for consumer in consumers {
+        if let Some(handler) = consumer.after_commit() {
+            starts
+                .entry(consumer.name())
+                .or_insert_with(|| handler.start());
+        }
+    }
+    if starts.is_empty() {
+        return Ok(());
+    }
+
     let now = Utc::now().fixed_offset();
     database
         .write(async |transaction| {
             lock_retention(transaction).await?;
-            for consumer in consumers {
-                let Some(handler) = consumer.after_commit() else {
-                    continue;
+            let backfill = if starts.values().any(|mode| *mode == Start::Backfill) {
+                backfill_position(transaction).await?
+            } else {
+                Position::START
+            };
+            let head = if starts.values().any(|mode| *mode == Start::Head) {
+                head_position(transaction).await?
+            } else {
+                Position::START
+            };
+            let rows = starts.into_iter().map(|(name, start)| {
+                let position = match start {
+                    Start::Backfill => backfill,
+                    Start::Head => head,
                 };
-                let position = match handler.start() {
-                    Start::Backfill => backfill_position(transaction).await?,
-                    Start::Head => head_position(transaction).await?,
-                };
-                Entity::insert(ActiveModel {
-                    consumer: Set(consumer.name().to_owned()),
-                    position_xid: Set(position.xid),
-                    position_seq: Set(position.seq),
-                    published_xid: Set(position.xid),
-                    published_seq: Set(position.seq),
-                    epoch: Set(0),
-                    handler_version: Set(0),
-                    host_handler_version: Set(0),
-                    fan_out_event_id: Set(None),
-                    fan_out_recipient_id: Set(None),
-                    published_fan_out_event_id: Set(None),
-                    published_fan_out_recipient_id: Set(None),
-                    created_at: Set(now),
-                    updated_at: Set(now),
-                })
+                initial_position(name, position, now)
+            });
+            Entity::insert_many(rows)
                 .on_conflict(OnConflict::column(Column::Consumer).do_nothing().to_owned())
                 .exec_without_returning(transaction)
                 .await?;
-            }
             Ok(())
         })
         .await
@@ -101,6 +107,31 @@ pub(super) struct Taken {
     pub epoch: i64,
     pub applied: Progress,
     pub published: Progress,
+}
+
+impl From<Model> for Taken {
+    fn from(row: Model) -> Self {
+        Self {
+            consumer: row.consumer,
+            epoch: row.epoch,
+            applied: Progress {
+                position: Position {
+                    xid: row.position_xid,
+                    seq: row.position_seq,
+                },
+                fan_out: row.fan_out_event_id.zip(row.fan_out_recipient_id),
+            },
+            published: Progress {
+                position: Position {
+                    xid: row.published_xid,
+                    seq: row.published_seq,
+                },
+                fan_out: row
+                    .published_fan_out_event_id
+                    .zip(row.published_fan_out_recipient_id),
+            },
+        }
+    }
 }
 
 pub(super) async fn take(
@@ -251,28 +282,22 @@ pub(super) fn event_write_error(error: WriteError<EventError>) -> EventError {
     }
 }
 
-impl From<Model> for Taken {
-    fn from(row: Model) -> Self {
-        Self {
-            consumer: row.consumer,
-            epoch: row.epoch,
-            applied: Progress {
-                position: Position {
-                    xid: row.position_xid,
-                    seq: row.position_seq,
-                },
-                fan_out: row.fan_out_event_id.zip(row.fan_out_recipient_id),
-            },
-            published: Progress {
-                position: Position {
-                    xid: row.published_xid,
-                    seq: row.published_seq,
-                },
-                fan_out: row
-                    .published_fan_out_event_id
-                    .zip(row.published_fan_out_recipient_id),
-            },
-        }
+fn initial_position(name: &str, position: Position, now: DateTime<FixedOffset>) -> ActiveModel {
+    ActiveModel {
+        consumer: Set(name.to_owned()),
+        position_xid: Set(position.xid),
+        position_seq: Set(position.seq),
+        published_xid: Set(position.xid),
+        published_seq: Set(position.seq),
+        epoch: Set(0),
+        handler_version: Set(0),
+        host_handler_version: Set(0),
+        fan_out_event_id: Set(None),
+        fan_out_recipient_id: Set(None),
+        published_fan_out_event_id: Set(None),
+        published_fan_out_recipient_id: Set(None),
+        created_at: Set(now),
+        updated_at: Set(now),
     }
 }
 

@@ -8,7 +8,8 @@ Use `Database::connection` for reads and `fetch_page` for keyset pages.
 `Database::write` gives work inside each transaction 1 second on either
 backend. A timeout rolls back the write. A commit that starts within the
 bound can run past it. On SQLite, the write-lock wait has its own 1-second
-timeout.
+timeout. `WriteError<E>` exposes its operation or database cause through
+`std::error::Error::source` when `E` implements `Error + 'static`.
 Migration code opens a separate read-write connection through
 `DatabaseOptions::connect_for_migrations`. `RetentionRule` specifies a
 table, its age column, and its retention window. `open_database` selects

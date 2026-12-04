@@ -24,7 +24,10 @@ use self::harness::{
 };
 
 mod committed_prefix;
+mod handler_database;
 mod harness;
+mod recipients;
+mod registration;
 mod retention_publication;
 
 #[tokio::test(flavor = "multi_thread")]

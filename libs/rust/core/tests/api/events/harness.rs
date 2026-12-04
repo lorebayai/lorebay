@@ -30,6 +30,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{sleep, timeout};
 use uuid::Uuid;
 
+pub const RECOVERY_WAIT: Duration = Duration::from_secs(8);
 pub const WAIT: Duration = Duration::from_secs(60);
 pub const KIND: &str = "task.created";
 
@@ -114,6 +115,11 @@ pub struct Effect {
 }
 
 type ApplyFailure = dyn Fn(&Event) -> Result<()> + Send + Sync;
+type ReadCheck =
+    dyn for<'a> Fn(&'a Database, &'a [Event]) -> BoxFuture<'a, Result<()>> + Send + Sync;
+type WriteCheck = dyn for<'a> Fn(&'a DatabaseTransaction, &'a Event, Option<Uuid>) -> BoxFuture<'a, Result<()>>
+    + Send
+    + Sync;
 
 pub struct Recorder {
     pub name: &'static str,
@@ -121,6 +127,10 @@ pub struct Recorder {
     pub lease_key: LeaseKey,
     pub version: HandlerVersion,
     pub kinds: BTreeMap<String, Vec<i16>>,
+    pub backfill: bool,
+    pub check_read: Option<Arc<ReadCheck>>,
+    pub check_write: Option<Arc<WriteCheck>>,
+    pub deliveries: Option<UnboundedSender<Event>>,
     pub fail_in_write: AtomicBool,
     pub check_apply: Arc<ApplyFailure>,
     pub outbox: bool,
@@ -139,6 +149,10 @@ impl Recorder {
             lease_key: LeaseKey::new(lease_key),
             version: HandlerVersion::builder().library(1).build(),
             kinds: BTreeMap::from([(KIND.to_owned(), vec![1])]),
+            backfill: false,
+            check_read: None,
+            check_write: None,
+            deliveries: None,
             fail_in_write: AtomicBool::new(false),
             check_apply: Arc::new(|_| Ok(())),
             outbox: false,
@@ -164,6 +178,9 @@ impl ChangeConsumer for Recorder {
         Box::pin(async move {
             for event in events {
                 record_effect(transaction, "in_write", event, None).await?;
+                if let Some(deliveries) = &self.deliveries {
+                    deliveries.send(event.clone())?;
+                }
             }
             if self.fail_in_write.load(Ordering::SeqCst) {
                 bail!("in-write failure");
@@ -187,7 +204,11 @@ impl LogHandler for Recorder {
     }
 
     fn start(&self) -> Start {
-        Start::Head
+        if self.backfill {
+            Start::Backfill
+        } else {
+            Start::Head
+        }
     }
 
     fn versions(&self, kind: &str) -> Option<&[i16]> {
@@ -196,12 +217,15 @@ impl LogHandler for Recorder {
 
     fn read<'a>(
         &'a self,
-        _database: &'a Database,
-        _events: &'a [Event],
+        database: &'a Database,
+        events: &'a [Event],
     ) -> BoxFuture<'a, Result<Parts>> {
         Box::pin(async move {
             if let Some(pause) = &self.read_pause {
                 pause.hold_first().await;
+            }
+            if let Some(check) = &self.check_read {
+                check(database, events).await?;
             }
             Ok(Parts::default())
         })
@@ -219,6 +243,9 @@ impl LogHandler for Recorder {
                 let _ = cursors.send(after);
             }
             (self.check_apply)(event)?;
+            if let Some(check) = &self.check_write {
+                check(transaction, event, after).await?;
+            }
             let mut remaining = event
                 .recipients
                 .iter()
@@ -243,8 +270,8 @@ impl LogHandler for Recorder {
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
             if let Some(pause) = &self.pause {
-                pause.hold_first().await;
-                pause.publication_result()?;
+                let first = pause.hold_first().await;
+                pause.publication_result(first)?;
             }
             if self.outbox {
                 drain_outbox(database).await?;
@@ -262,7 +289,7 @@ impl LogHandler for Recorder {
             if let Some(pause) = &self.pause
                 && pause.entered.load(Ordering::Relaxed)
             {
-                pause.publication_result()?;
+                pause.resync_result()?;
             }
             if let Some(resyncs) = &self.resyncs {
                 let scopes = events
@@ -303,6 +330,7 @@ impl LogHandler for Recorder {
 
 pub enum CommitResult {
     Fail,
+    FailFirst,
     Succeed,
 }
 
@@ -311,6 +339,8 @@ pub struct CommitPause {
     reached: Notify,
     release: Notify,
     result: CommitResult,
+    resync_allowed: AtomicBool,
+    resync_failed: Notify,
 }
 
 impl CommitPause {
@@ -320,6 +350,8 @@ impl CommitPause {
             reached: Notify::new(),
             release: Notify::new(),
             result,
+            resync_allowed: AtomicBool::new(false),
+            resync_failed: Notify::new(),
         }
     }
 
@@ -343,16 +375,40 @@ impl CommitPause {
         }
     }
 
-    async fn hold_first(&self) {
-        if !self.entered.swap(true, Ordering::Relaxed) {
+    pub async fn resync_failed(&self) -> bool {
+        timeout(RECOVERY_WAIT, self.resync_failed.notified())
+            .await
+            .is_ok()
+    }
+
+    pub fn allow_resync(&self) {
+        self.resync_allowed.store(true, Ordering::Relaxed);
+    }
+
+    async fn hold_first(&self) -> bool {
+        let first = !self.entered.swap(true, Ordering::Relaxed);
+        if first {
             self.reached.notify_one();
             self.release.notified().await;
         }
+        first
     }
 
-    fn publication_result(&self) -> Result<()> {
-        if matches!(self.result, CommitResult::Fail) {
+    fn publication_result(&self, first: bool) -> Result<()> {
+        if matches!(self.result, CommitResult::Fail)
+            || (first && matches!(self.result, CommitResult::FailFirst))
+        {
             bail!("publication interrupted");
+        }
+        Ok(())
+    }
+
+    fn resync_result(&self) -> Result<()> {
+        if !matches!(self.result, CommitResult::Succeed)
+            && !self.resync_allowed.load(Ordering::Relaxed)
+        {
+            self.resync_failed.notify_one();
+            bail!("resync interrupted");
         }
         Ok(())
     }
@@ -444,6 +500,25 @@ pub async fn start_at(
     )
     .unwrap();
     run_job(db, Arc::new(job)).await
+}
+
+pub async fn start_observed_at(
+    db: &EventsDatabase,
+    consumer: Arc<Recorder>,
+    now: DateTime<Utc>,
+) -> (RunningJobs, Arc<Notify>) {
+    let job = LogConsumerJob::new(
+        consumer,
+        EventWake::default(),
+        Arc::new(FixedClock(now.into())),
+    )
+    .unwrap();
+    let finished = Arc::new(Notify::new());
+    let job = Arc::new(ObservedJob {
+        job: Arc::new(job),
+        finished: finished.clone(),
+    });
+    (run_job(db, job).await, finished)
 }
 
 pub async fn start_observed(

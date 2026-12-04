@@ -43,12 +43,15 @@ pub struct Database {
     sqlite_deadline: SqliteWriteDeadline,
 }
 
+/// A bounded write failure with its operation or database cause in the error chain.
+/// Implements `Error` when `E: Error + 'static`.
 #[derive(Debug, Error)]
 pub enum WriteError<E> {
-    #[error(transparent)]
+    // The DbErr tag identifies connection failures that its own source may not identify.
+    #[error("{0}")]
     Database(#[from] DbErr),
     #[error("the write failed")]
-    Operation(E),
+    Operation(#[source] E),
     #[error("the write ran past its bound")]
     Timeout(#[source] DatabaseTimeout),
 }

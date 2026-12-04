@@ -63,11 +63,15 @@ that depends on a crate under `libs/rust/` can observe.
   databases that already applied it.
 - `lorebay-core` adds transactional event append, committed-prefix
   positions, log consumers with lease epochs and handler versions, parking
-  with resumable replay, takeover resync for pending publication, and
-  event retention. Each append requires exactly one tenant or account per
-  event and delivers the stored timestamp to in-write consumers. Parking
-  uses `apply_failed` when the handler's code cannot be stored. The bounded
-  `event_scopes` read names up to 1,000 scopes in a range. A backlog skip
+  with resumable replay, resync for pending publication during the current
+  lease and on takeover, and event retention. Each append requires exactly
+  one tenant or account per event and delivers the stored timestamp and
+  ascending unique recipient IDs to in-write consumers. Handler data errors
+  retry and park. Database outages leave the event pending for a later run.
+  Parking uses `apply_failed` when the handler's code cannot be stored.
+  On takeover, the new holder recovers inherited log and parked
+  publication before applying more events. The bounded `event_scopes`
+  read names up to 1,000 scopes in a range. A backlog skip
   uses it to request an all-stream resync if the candidate budget or scope
   limit prevents naming every scope.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
@@ -84,6 +88,10 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay-database::WriteError::Timeout` carries a
   `DatabaseTimeout` source; update constructors and tuple-variant patterns.
   `is_database_timeout` recognizes this source through wrapper errors.
+- **Breaking:** `lorebay-database::WriteError<E>` exposes operation and
+  database errors through `Error::source`. Erasing a manually constructed
+  `WriteError<E>` as an error requires `E: Error + 'static`. The bound
+  already applies to operations passed to `Database::write`.
 - **Breaking:** `lorebay-mcp` answers a tool call's database timeout (pool
   acquisition or a write past its bound) with HTTP 503 `server.timeout` and
   `Retry-After: 1` instead of a tool error result. A timeout while resolving
