@@ -73,7 +73,6 @@ import {
   EditableWidgets,
   EditBar,
   EditPanels,
-  LayoutChangedNotice,
   type LayoutItem,
 } from "./edit";
 import css from "./home-page-view.module.css";
@@ -81,7 +80,6 @@ import { KnowledgeFocus, type HomeKnowledgeReview } from "./knowledge-focus";
 import {
   homeWidgetLimit,
   linkedRequests,
-  type HomeAction,
   type HomeActionScope,
   type HomeState,
   requestHref,
@@ -93,6 +91,7 @@ import {
   type HomeGoalChange,
   homeSpaceHref,
   type HomeLayout,
+  type HomeLayoutChange,
   type HomeMode,
   type HomePanel,
   type HomeQueue,
@@ -166,7 +165,7 @@ export interface HomePageViewProps {
   edit?: HomeEdit;
   onStartEdit?: (panel: HomePanel) => void;
   onTemplateChange?: (id: string, scope: HomeActionScope) => void;
-  onLayoutChange?: HomeAction<[layout: HomeLayout, scope: HomeActionScope]>;
+  onLayoutChange?: HomeLayoutChange;
   onOpenAddress?: (href: string) => void;
   onRefresh?: () => void;
   onRetryWidget?: (kind: WidgetKind) => void;
@@ -298,6 +297,33 @@ function sameLayout(
         scope.every((id, i) => id === otherScope[i])
       );
     })
+  );
+}
+
+type LayoutAttempt = {
+  key: string;
+  base: HomeLayout;
+  layout: HomeLayout;
+  confirmed?: boolean;
+};
+
+function layoutAcknowledged(
+  attempt: LayoutAttempt,
+  projected: HomeLayout,
+  projectedPinIds: readonly string[],
+) {
+  const projectionAtLeast =
+    attempt.layout.revision !== undefined &&
+    projected.revision !== undefined &&
+    projected.revision >= attempt.layout.revision;
+  if (attempt.confirmed && projectionAtLeast) return true;
+  return (
+    sameLayout(attempt.layout, projected, projectedPinIds) &&
+    (attempt.confirmed ||
+      !sameLayout(attempt.base, projected, projectedPinIds) ||
+      (attempt.base.revision !== undefined &&
+        projected.revision !== undefined &&
+        projected.revision > attempt.base.revision))
   );
 }
 
@@ -582,10 +608,12 @@ function HomePageContent({
       : undefined;
   const [sheetRequest, setSheetRequest] = useState<Request>();
   const [actionError, setActionError] = useState<string>();
-  const [localLayout, setLocalLayout] = useState<HomeLayout>();
+  const [layoutAttempts, setLayoutAttempts] = useState<
+    readonly LayoutAttempt[]
+  >([]);
   const [undoing, setUndoing] = useState<
-    Readonly<Record<string, { text: string; done: boolean }>>
-  >({});
+    ReadonlyMap<string, "pending" | "done">
+  >(() => new Map());
   const pinRecords = projectedWidgets.pinned.pins.filter(
     ({ kind }) => kind !== "file" && kind !== "link",
   );
@@ -594,7 +622,7 @@ function HomePageContent({
   if (ready && canonicalLayout !== projectedLayout)
     setCanonicalLayout(projectedLayout);
   const shownLayout = ready ? projectedLayout : canonicalLayout;
-  const layout = localLayout ?? shownLayout;
+  const layout = layoutAttempts.at(-1)?.layout ?? shownLayout;
   const pinIds = layout.pinIds ?? projectedPinIds;
   const widgets = {
     ...projectedWidgets,
@@ -603,20 +631,17 @@ function HomePageContent({
       pins: pinsInOrder(pinRecords, pinIds),
     },
   };
-  if (
-    localLayout &&
-    ready &&
-    (sameLayout(localLayout, projectedLayout, projectedPinIds) ||
-      (projectedLayout.revision !== undefined &&
-        localLayout.revision !== undefined &&
-        projectedLayout.revision > localLayout.revision))
-  )
-    setLocalLayout(undefined);
+  if (ready) {
+    const through = layoutAttempts.findLastIndex((attempt) =>
+      layoutAcknowledged(attempt, projectedLayout, projectedPinIds),
+    );
+    if (through >= 0) setLayoutAttempts(layoutAttempts.slice(through + 1));
+  }
 
   const accepted = useRef(new Map<string, () => Promise<void>>());
   const layoutNumber = useRef(0);
   const latestLayout = useRef(layout);
-  const latestDraft = useRef(editing?.layout);
+  const sameEventDraft = useRef<HomeLayout>(undefined);
   const pending = useRef(new Set<string>());
   const mounted = useRef(false);
 
@@ -640,8 +665,11 @@ function HomePageContent({
 
   useLayoutEffect(() => {
     latestLayout.current = layout;
-    latestDraft.current = editing?.layout;
-  }, [editing?.layout, layout]);
+  }, [layout]);
+
+  useLayoutEffect(() => {
+    sameEventDraft.current = undefined;
+  }, [editing?.layout]);
 
   function accept(
     key: string,
@@ -680,32 +708,59 @@ function HomePageContent({
     const scope = actionScope();
     const snapshot = copyLayout(update(latestLayout.current));
     const action = key ?? `layout:${String(++layoutNumber.current)}`;
+    const base = {
+      ...shownLayout,
+      pinIds: shownLayout.pinIds ?? projectedPinIds,
+    };
     if (
       !accept(
         action,
-        () => callback(snapshot, scope),
+        async () => {
+          const result = await callback(snapshot, scope);
+          if (result && typeof result === "object" && mounted.current) {
+            const current = copyLayout(result.current);
+            setLayoutAttempts((attempts) =>
+              attempts.map((attempt) =>
+                attempt.key === action
+                  ? { ...attempt, layout: current, confirmed: true }
+                  : attempt,
+              ),
+            );
+          }
+          return result;
+        },
         (saved) => {
           if (!saved)
-            setLocalLayout((current) =>
-              current === snapshot ? undefined : current,
+            setLayoutAttempts((attempts) =>
+              attempts.filter(({ key }) => key !== action),
             );
         },
       )
     )
       return false;
     latestLayout.current = snapshot;
-    setLocalLayout(snapshot);
+    setLayoutAttempts((attempts) => [
+      ...attempts,
+      { key: action, base, layout: snapshot },
+    ]);
     return true;
+  }
+
+  function acceptDraft(draft: HomeLayout) {
+    sameEventDraft.current = draft;
+    queueMicrotask(() => {
+      if (sameEventDraft.current === draft) sameEventDraft.current = undefined;
+    });
   }
 
   function changeDraft(items: LayoutItem[]) {
     if (!editing) return;
-    latestDraft.current = { ...(latestDraft.current ?? editing.layout), items };
-    editing.onItemsChange(items);
+    if (editing.onItemsChange(items) === true)
+      acceptDraft({ ...editDraft(editing.layout), items });
   }
 
   function editDraft(initial: HomeLayout) {
-    const draft = latestDraft.current ?? initial;
+    const draft = sameEventDraft.current ?? initial;
     return { ...draft, pinIds: draft.pinIds ?? pinIds };
   }
 
@@ -717,8 +772,8 @@ function HomePageContent({
     const next = draft.pinIds.map((id) =>
       visible.has(id) ? (order.next().value ?? id) : id,
     );
-    latestDraft.current = { ...draft, pinIds: next };
-    editing.onPinOrderChange(next);
+    if (editing.onPinOrderChange(next) === true)
+      acceptDraft({ ...draft, pinIds: next });
   }
 
   const receiptFocus = useRef<HTMLDivElement>(null);
@@ -859,7 +914,6 @@ function HomePageContent({
       )
     )
       return;
-    clearUndo(request.id);
     setSheetRequest(undefined);
     setRead(undefined);
     requestAnimationFrame(() => {
@@ -881,12 +935,13 @@ function HomePageContent({
   }
 
   const receiptText = queue.latestReceipt?.text;
+  const receiptId = queue.latestReceipt?.id;
   useLayoutEffect(() => {
     if (!receiptText || document.activeElement !== document.body) return;
     receiptFocus.current
       ?.querySelector<HTMLElement>("[data-home-status] [data-decision-receipt]")
       ?.focus({ preventScroll: true });
-  }, [receiptText]);
+  }, [receiptId, receiptText]);
 
   function rememberFocus() {
     restoreFocus.current =
@@ -966,24 +1021,15 @@ function HomePageContent({
   function receiptFor(request?: Request) {
     const receipt = request ? queue.receipts?.[request.id] : undefined;
     if (!receipt || !request) return;
-    return acceptedReceipt(request.id, receipt);
+    return acceptedReceipt(receipt);
   }
 
-  function clearUndo(id: string) {
-    setUndoing((current) =>
-      Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)),
-    );
-  }
-
-  function acceptedReceipt(
-    id: string,
-    receipt: NonNullable<HomeQueue["latestReceipt"]>,
-  ) {
-    const undo = undoing[id];
-    if (undo?.text === receipt.text)
-      return undo.done ? undefined : { text: receipt.text };
-    const callback = receipt.onUndo;
-    if (!callback || !waitingReady) return { text: receipt.text };
+  function acceptedReceipt(receipt: NonNullable<HomeQueue["latestReceipt"]>) {
+    const { id, onUndo: callback } = receipt;
+    const undo = id === undefined ? undefined : undoing.get(id);
+    if (undo) return undo === "done" ? undefined : { text: receipt.text };
+    if (id === undefined || !callback || !waitingReady)
+      return { text: receipt.text };
     const scope = actionScope();
     return {
       text: receipt.text,
@@ -993,20 +1039,17 @@ function HomePageContent({
             `undo:${id}`,
             () => callback(scope),
             (saved) => {
-              if (saved)
-                setUndoing((current) => ({
-                  ...current,
-                  [id]: { text: receipt.text, done: true },
-                }));
-              else clearUndo(id);
+              setUndoing((current) => {
+                const next = new Map(current);
+                if (saved) next.set(id, "done");
+                else next.delete(id);
+                return next;
+              });
             },
           )
         )
           return;
-        setUndoing((current) => ({
-          ...current,
-          [id]: { text: receipt.text, done: false },
-        }));
+        setUndoing((current) => new Map(current).set(id, "pending"));
         requestAnimationFrame(() => {
           receiptFocus.current
             ?.querySelector<HTMLElement>("[data-answer-option]")
@@ -1016,7 +1059,7 @@ function HomePageContent({
     };
   }
   const statusReceipt =
-    queue.latestReceipt && acceptedReceipt("latest", queue.latestReceipt);
+    queue.latestReceipt && acceptedReceipt(queue.latestReceipt);
   const items = activeEdit
     ? editing.layout.items
     : hadWaiting && canAnswer
@@ -2045,6 +2088,7 @@ function HomePageContent({
             ) : activeEdit ? (
               <>
                 <EditBar
+                  layoutChanged={editing.layoutChanged}
                   onSave={() => {
                     const draft = editDraft(editing.layout);
                     writeLayout(() => draft, editing.onSave, "save");
@@ -2060,7 +2104,6 @@ function HomePageContent({
                     editing.onPanelChange("gallery");
                   }}
                 />
-                {editing.layoutChanged && <LayoutChangedNotice />}
                 <EditableWidgets
                   items={editing.layout.items}
                   setItems={changeDraft}
@@ -2167,8 +2210,7 @@ function HomePageContent({
                     ),
                     title: first.question,
                     short: first.question,
-                    subtitle:
-                      queue.receipts?.[first.id]?.text ?? "Waiting on you",
+                    subtitle: receiptFor(first)?.text ?? "Waiting on you",
                     openLabel: first.options ? "Answer" : "Review",
                     openDirect: () => {
                       openRequest(first);

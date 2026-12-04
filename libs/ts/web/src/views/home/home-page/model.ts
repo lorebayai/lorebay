@@ -47,12 +47,33 @@ export type HomeAction<Args extends unknown[]> =
   | ((...args: Args) => void | Promise<void>)
   | ((...args: Args) => boolean | Promise<boolean>);
 
+type HomeDraftChange<Value> =
+  ((proposal: Value) => void) | ((proposal: Value) => boolean);
+
+type HomeLayoutConfirmation = {
+  /** The authoritative layout returned for this write. */
+  current: HomeLayout;
+};
+
+/** Returns false on refusal, or supplies this write’s confirmed layout. */
+export type HomeLayoutChange =
+  | ((layout: HomeLayout, scope: HomeActionScope) => void | Promise<void>)
+  | ((
+      layout: HomeLayout,
+      scope: HomeActionScope,
+    ) =>
+      | boolean
+      | HomeLayoutConfirmation
+      | Promise<boolean | HomeLayoutConfirmation>);
+
 export type HomeEdit = {
   layout: HomeLayout;
   panel: HomePanel;
-  onItemsChange: (items: LayoutItem[]) => void;
-  onPinOrderChange?: (pinIds: readonly string[]) => void;
-  onSave: HomeAction<[layout: HomeLayout, scope: HomeActionScope]>;
+  /** Return true to accept these exact items before the controlled layout renders. */
+  onItemsChange: HomeDraftChange<LayoutItem[]>;
+  /** Return true to accept this exact order before the controlled layout renders. */
+  onPinOrderChange?: HomeDraftChange<readonly string[]>;
+  onSave: HomeLayoutChange;
   /** Set after a refused Save once both the current layout and the draft contain the refreshed layout. */
   layoutChanged?: boolean;
   onCancel: () => void;
@@ -73,10 +94,14 @@ export type HomeMode =
   | "personal"
   | "unknown"
   | "no-access";
-export type HomeReceipt = {
-  text: string;
-  onUndo?: HomeAction<[scope: HomeActionScope]>;
-};
+export type HomeReceipt = { text: string } & (
+  | { id?: string; onUndo?: undefined }
+  | {
+      /** Stable across projections of the same accepted action in this namespace. */
+      id: string;
+      onUndo: HomeAction<[scope: HomeActionScope]>;
+    }
+);
 
 export function linkedRequests(requests: readonly Request[]) {
   return requests.flatMap((request) =>

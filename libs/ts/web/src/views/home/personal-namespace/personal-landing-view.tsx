@@ -114,10 +114,23 @@ function PersonalContent(props: PersonalLandingProps) {
 export function PersonalLandingView(props: PersonalLandingProps) {
   const inheritedBase = useContext(FrameWebBase);
   const base = props.webBase ?? inheritedBase;
-  const { frame, location = "home", navigation } = props;
+  const { frame, location = "home", navigation: suppliedNavigation } = props;
+  const navigation = {
+    ...suppliedNavigation,
+    released: suppliedNavigation.released ?? frame?.released,
+    restrictedTo:
+      suppliedNavigation.restrictedTo === undefined
+        ? frame?.restrictedTo
+        : suppliedNavigation.restrictedTo,
+    spaces: suppliedNavigation.spaces ?? frame?.spaces,
+    onNavigate: suppliedNavigation.onNavigate ?? frame?.onNavigate,
+  };
   if (!routeIsVisible(navigation, location === "home" ? "home" : "namespace"))
     return null;
-  if (!frame) return <PersonalContent {...props} webBase={base} />;
+  if (!frame)
+    return (
+      <PersonalContent {...props} navigation={navigation} webBase={base} />
+    );
   return (
     <FrameWebBase.Provider value={base}>
       <AppFrame
@@ -139,6 +152,7 @@ export function PersonalLandingView(props: PersonalLandingProps) {
           <div className={css.workspace}>
             <PersonalContent
               {...props}
+              navigation={navigation}
               webBase={base}
               phone={compact || props.phone}
             />

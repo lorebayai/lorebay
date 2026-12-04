@@ -28,6 +28,11 @@
   margin-inline-start: auto;
 }
 
+.layoutConflict {
+  flex-basis: 100%;
+  min-inline-size: 0;
+}
+
 .panel.panel {
   container: edit-panel / inline-size;
   gap: 0;

@@ -68,12 +68,14 @@ const categoryNames = new Map(
 );
 
 export function EditBar({
+  layoutChanged,
   onSave,
   onCancel,
   onReset,
   onTemplates,
   onGallery,
 }: {
+  layoutChanged?: boolean;
   onSave: () => void;
   onCancel: () => void;
   onReset: () => void;
@@ -112,6 +114,11 @@ export function EditBar({
           {labels.save}
         </Button>
       </div>
+      {layoutChanged && (
+        <Notice className={css.layoutConflict} tone="warning" role="alert">
+          Your Home changed on another device. Look it over and save again.
+        </Notice>
+      )}
     </div>
   );
 }
@@ -140,14 +147,6 @@ export function EditablePins({
         onReorder(items.map(({ id }) => id));
       }}
     />
-  );
-}
-
-export function LayoutChangedNotice() {
-  return (
-    <Notice tone="warning" role="alert">
-      Your Home changed on another device. Look it over and save again.
-    </Notice>
   );
 }
 
