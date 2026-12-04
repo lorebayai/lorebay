@@ -43,8 +43,15 @@ calls into a lib.
   authorization boundary.
 - A scenario asserts the whole observable outcome: the response or returned
   value, the state read back through the API, and the events emitted.
+- A scenario's setup must not itself produce the property the scenario
+  asserts (for example, asserting a sort order on inputs already inserted in
+  order). A check that passes because the setup already forces the outcome
+  proves nothing.
 - Input validation gets one scenario per error the contract documents, not
   one per field or rule.
+- Where code branches on an enum, such as a state, a role, a kind or a
+  reason, the scenarios cover every value, or the plan or the PR says why a
+  value is left out.
 - Before adding a scenario, look for one that already passes through the
   behavior, and extend its assertions instead.
 - A test of one function, one field or one rule in isolation, or of framework

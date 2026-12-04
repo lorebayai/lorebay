@@ -102,6 +102,18 @@ A PR lands when:
 - it has one approving review, and no review requests changes;
 - every comment is answered and every thread resolved.
 
+An issue built in several PRs gets one full review before its last PR
+merges:
+
+- The review covers everything the issue built, against the design it
+  implements and the issue's asks, including the seams between its PRs:
+  behavior that shows only once one PR builds on another's code.
+- Unfixed findings from that review go into one follow-up issue, grouped
+  by topic. It states that it completes the original and links to it as
+  its sub-issue or with `Related to #n`, plus blocked-by where order
+  matters. Fix PRs link to the follow-up issue (`Part of #n` for partial
+  work, `Fixes #n` for the last).
+
 ```bash
 gh pr merge <N> --squash --body 'See the PR for scope and validation.'
 ```
