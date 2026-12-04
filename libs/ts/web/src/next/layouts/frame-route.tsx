@@ -183,15 +183,19 @@ export default function FrameRoute({
         router.refresh();
         return;
       }
-      const refresh =
-        hint.kind === "access" ||
-        (hint.kind === "inbox" && hint.scope === "person");
       const openingFailed = hint.kind === "stream_error";
-      if (!refresh && !openingFailed && entry?.hints.includes(hint.kind)) {
-        router.refresh();
-        return;
+      const accessChanged = hint.kind === "access" || openingFailed;
+      const recheckNamespace =
+        accessChanged || (hint.kind === "inbox" && hint.scope === "person");
+      const pageShowsHint = !openingFailed && entry?.hints.includes(hint.kind);
+      const refreshAfterCounts = accessChanged || pageShowsHint;
+      if (!recheckNamespace) {
+        if (pageShowsHint) {
+          router.refresh();
+          return;
+        }
+        if (!shellHints.has(hint.kind)) return;
       }
-      if (!refresh && !openingFailed && !shellHints.has(hint.kind)) return;
 
       const url = new URL(base + "/web/counts");
       url.searchParams.set("namespace", namespace.slug);
@@ -206,7 +210,7 @@ export default function FrameRoute({
         return countsScope.current === active;
       }
       function finish() {
-        if (stillActive() && (refresh || openingFailed)) router.refresh();
+        if (stillActive() && refreshAfterCounts) router.refresh();
       }
 
       void fetch(url)

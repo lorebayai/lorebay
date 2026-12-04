@@ -77,7 +77,7 @@ function addressAndBody(
             !part ||
             part === "." ||
             part === ".." ||
-            (multiple && /[\\\p{Cc}]/u.test(part)),
+            (multiple && /\p{Cc}/u.test(part)),
         )
       )
         invalidInput();
