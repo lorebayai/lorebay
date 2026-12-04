@@ -301,7 +301,7 @@ function sameLayout(
 }
 
 type LayoutAttempt = {
-  key: string;
+  id: number;
   base: HomeLayout;
   layout: HomeLayout;
   confirmed?: boolean;
@@ -639,7 +639,7 @@ function HomePageContent({
   }
 
   const accepted = useRef(new Map<string, () => Promise<void>>());
-  const layoutNumber = useRef(0);
+  const nextLayoutAttempt = useRef(0);
   const latestLayout = useRef(layout);
   const sameEventDraft = useRef<HomeLayout>(undefined);
   const pending = useRef(new Set<string>());
@@ -702,12 +702,13 @@ function HomePageContent({
   function writeLayout(
     update: (layout: HomeLayout) => HomeLayout,
     callback = onLayoutChange,
-    key?: string,
+    pendingKey?: string,
   ) {
     if (!ready || !callback) return false;
     const scope = actionScope();
     const snapshot = copyLayout(update(latestLayout.current));
-    const action = key ?? `layout:${String(++layoutNumber.current)}`;
+    const attemptId = ++nextLayoutAttempt.current;
+    const action = pendingKey ?? `layout:${String(attemptId)}`;
     const base = {
       ...shownLayout,
       pinIds: shownLayout.pinIds ?? projectedPinIds,
@@ -721,7 +722,7 @@ function HomePageContent({
             const current = copyLayout(result.current);
             setLayoutAttempts((attempts) =>
               attempts.map((attempt) =>
-                attempt.key === action
+                attempt.id === attemptId
                   ? { ...attempt, layout: current, confirmed: true }
                   : attempt,
               ),
@@ -732,7 +733,7 @@ function HomePageContent({
         (saved) => {
           if (!saved)
             setLayoutAttempts((attempts) =>
-              attempts.filter(({ key }) => key !== action),
+              attempts.filter(({ id }) => id !== attemptId),
             );
         },
       )
@@ -741,7 +742,7 @@ function HomePageContent({
     latestLayout.current = snapshot;
     setLayoutAttempts((attempts) => [
       ...attempts,
-      { key: action, base, layout: snapshot },
+      { id: attemptId, base, layout: snapshot },
     ]);
     return true;
   }
