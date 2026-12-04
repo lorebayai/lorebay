@@ -44,10 +44,12 @@ export function SignUpClient({
 }: Props) {
   const providerForm = useId();
   const resendForm = useId();
+  const changeEmailForm = useId();
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
     stripCode: props.setupLink !== undefined,
   });
   const [entryEmail, setEntryEmail] = useState<string>();
+  const [changingEmail, setChangingEmail] = useState(false);
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
   const value = result?.ok ? result.value : undefined;
@@ -56,11 +58,12 @@ export function SignUpClient({
   const resend = {
     onResend: () => {},
     form: resendForm,
-    status: pending
-      ? ("sending" as const)
-      : result?.resend === "sent"
-        ? ("sent" as const)
-        : undefined,
+    status:
+      pending && !changingEmail
+        ? ("sending" as const)
+        : result?.resend === "sent"
+          ? ("sent" as const)
+          : undefined,
     failed: result?.resend === "failed",
   };
 
@@ -71,7 +74,15 @@ export function SignUpClient({
       />
       {result?.receipt && email ? (
         <>
-          <form id={resendForm} action={formAction} onSubmit={onSubmit} hidden>
+          <form
+            id={resendForm}
+            action={formAction}
+            onSubmit={(event) => {
+              onSubmit(event);
+              if (!event.defaultPrevented) setChangingEmail(false);
+            }}
+            hidden
+          >
             <HiddenFields
               values={{
                 intent: result.emailLink ? "resend_email_link" : "resend",
@@ -79,10 +90,27 @@ export function SignUpClient({
               }}
             />
           </form>
+          {result.signUp && (
+            <form
+              id={changeEmailForm}
+              action={formAction}
+              onSubmit={(event) => {
+                onSubmit(event);
+                if (!event.defaultPrevented) setChangingEmail(true);
+              }}
+              hidden
+            >
+              <HiddenFields values={{ intent: "change_email" }} />
+            </form>
+          )}
           {result.emailLink ? (
             <SignInConfirmationSentView email={email} resend={resend} />
           ) : (
-            <SignUpEmailSentView email={email} resend={resend} />
+            <SignUpEmailSentView
+              email={email}
+              resend={resend}
+              changeEmailForm={result.signUp ? changeEmailForm : undefined}
+            />
           )}
         </>
       ) : (

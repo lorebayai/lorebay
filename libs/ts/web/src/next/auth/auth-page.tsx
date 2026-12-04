@@ -7,7 +7,7 @@ import { StripCode } from "./auth-forms";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 
 export function generateMetadata(): Metadata {
-  return { referrer: "no-referrer" };
+  return { referrer: "strict-origin" };
 }
 
 export async function authRequest() {

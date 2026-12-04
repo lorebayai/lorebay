@@ -100,12 +100,14 @@ function ReceiptAddress({ email }: { email: string }) {
 export type SignUpEmailSentViewProps = {
   email: string;
   onChangeEmail?: () => void;
+  changeEmailForm?: string;
   resend?: ResendEmail;
 };
 
 export function SignUpEmailSentView({
   email,
   onChangeEmail,
+  changeEmailForm,
   resend,
 }: SignUpEmailSentViewProps) {
   return (
@@ -113,10 +115,12 @@ export function SignUpEmailSentView({
       title="Check your email"
       resend={resend}
       before={
-        onChangeEmail && (
+        (onChangeEmail || changeEmailForm) && (
           <p>
             Wrong address?{" "}
-            <AccountLink onClick={onChangeEmail}>Change it</AccountLink>
+            <AccountLink onClick={onChangeEmail} form={changeEmailForm}>
+              Change it
+            </AccountLink>
           </p>
         )
       }

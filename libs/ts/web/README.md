@@ -27,6 +27,8 @@ A host re-exports the account pages and their `generateMetadata` from
 `@lorebay/web/next/pages/*`. These pages draw outside the app shell and do
 not subscribe to its live stream.
 
+Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation.
+
 | Address | Page export |
 | --- | --- |
 | `/sign-in?next=…` | `sign-in` |
@@ -61,3 +63,9 @@ not subscribe to its live stream.
 normalize links from an account store, supply both `code` and its purpose
 as `kind`. Only the Confirm action sends the code to the adapter. The
 account store validates the code for the stated purpose.
+
+When `handOffSignUp` runs account creation, the adapter returns Core's opaque
+`sign_up` unchanged as `signUp` on its `check_email` next-page answer. The current
+form keeps the receipt. Change it reopens the form, and the next signup passes
+the receipt unchanged as `replaces`. The adapter passes `replaces` through to
+Core and keeps the receipt out of addresses, logs, and cookies.

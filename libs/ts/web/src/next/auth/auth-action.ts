@@ -148,6 +148,7 @@ type EmailReceipt = {
   next?: string;
   setupCode?: string;
   signInLink?: boolean;
+  requireSignUp?: boolean;
 };
 
 function matchesRouteAddress(address: URL, route: RouteId): boolean {
@@ -206,7 +207,7 @@ export async function localAuthAction(
     receipt?: EmailReceipt;
     signedInNext?: string;
   } = {},
-): Promise<AuthState<AuthFlow>> {
+): Promise<AuthState<AuthFlow> & { signUp?: string }> {
   let answer: AuthAnswer;
   try {
     const { result, change } = options.device
@@ -226,6 +227,14 @@ export async function localAuthAction(
           : undefined,
         suggestion: result.suggestion,
       };
+
+    if (
+      result.kind === "next_page" &&
+      result.page === "check_email" &&
+      options.receipt?.requireSignUp &&
+      !opaqueCode.safeParse(result.signUp).success
+    )
+      return { ok: false, code: "unavailable" };
 
     if (result.changes || change) {
       const store = await cookies();
@@ -252,6 +261,10 @@ export async function localAuthAction(
     options.receipt &&
     matchesEmailReceipt(destination, await requestAddress(), options.receipt)
   )
-    return { ok: true, value: { kind: "email_sent" } };
+    return {
+      ok: true,
+      value: { kind: "email_sent" },
+      ...(options.receipt.requireSignUp && { signUp: answer.signUp }),
+    };
   redirect(destination.href, RedirectType.replace);
 }

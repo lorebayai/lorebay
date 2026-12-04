@@ -38,8 +38,9 @@ type Draft = {
   username?: string;
   timeZone?: string;
 };
-export type SignUpResult = AuthState<AuthFlow, Draft> & {
+export type SignUpResult = AuthState<AuthFlow | undefined, Draft> & {
   receipt?: boolean;
+  signUp?: string;
   resend?: "sent" | "failed";
   emailLink?: boolean;
 };
@@ -66,30 +67,39 @@ export async function signUpAction(
   form: FormData,
 ): Promise<SignUpResult> {
   const route = setup ? "setup_link" : "sign_up";
-  if (!(await authAccess(route)) || (setup && (await getViewer())))
-    return { ok: false, code: "unavailable" };
-  const discovery = await readAccountDiscovery();
-  const capabilities = discovery.capabilities;
-  const methods = capabilities.sign_in_methods;
-  const released = releasedSurfaces(discovery);
-  if (!signUpOffered(discovery, Boolean(setup)))
-    return { ok: false, code: "sign_up.not_allowed" };
-
-  const nextPath = returnPath(next);
-  const intent = formText(form, "intent");
-  if (form.has("intent") && !intent)
-    return { ok: false, code: "validation.failed" };
-  const receipt = { route, next, setupCode: setup?.code } as const;
+  const signUp = opaqueCode.safeParse(previous?.signUp).data;
   const draft: Draft = {
     name: formText(form, "name"),
     email: formText(form, "email"),
     username: formText(form, "username"),
     timeZone: formText(form, "timeZone"),
   };
+  const retry = { draft, signUp };
+  if (!(await authAccess(route)) || (setup && (await getViewer())))
+    return { ok: false, code: "unavailable", ...retry };
+  const discovery = await readAccountDiscovery();
+  const capabilities = discovery.capabilities;
+  const methods = capabilities.sign_in_methods;
+  const released = releasedSurfaces(discovery);
+  if (!signUpOffered(discovery, Boolean(setup)))
+    return { ok: false, code: "sign_up.not_allowed", ...retry };
+
+  const nextPath = returnPath(next);
+  const intent = formText(form, "intent");
+  if (form.has("intent") && !intent)
+    return { ok: false, code: "validation.failed", ...retry };
+  const receipt = { route, next, setupCode: setup?.code } as const;
+
+  if (intent === "change_email") {
+    if (!previous?.receipt || !signUp)
+      return { ok: false, code: "unavailable", ...retry };
+    return { ok: true, value: undefined, draft: previous.draft, signUp };
+  }
 
   if (intent === "resend") {
     const input = resendConfirmation.input.safeParse({ email: draft.email });
-    if (!input.success) return { ok: false, code: "validation.failed", draft };
+    if (!input.success)
+      return { ok: false, code: "validation.failed", ...retry };
     try {
       await call(resendConfirmation, input.data, {
         idempotencyKey: newIdempotencyKey(),
@@ -99,6 +109,7 @@ export async function signUpAction(
         value: { kind: "email_sent" },
         draft: previous?.draft ?? draft,
         receipt: true,
+        signUp,
         resend: "sent",
       };
     } catch (error) {
@@ -106,6 +117,7 @@ export async function signUpAction(
         ...refused(error),
         draft: previous?.draft ?? draft,
         receipt: true,
+        signUp,
         resend: "failed",
       };
     }
@@ -161,14 +173,16 @@ export async function signUpAction(
     };
   }
 
-  if (intent !== undefined) return { ok: false, code: "unavailable", draft };
+  if (intent !== undefined || (previous?.receipt && signUp))
+    return { ok: false, code: "unavailable", ...retry };
   const check = z
     .object({ botCheck: opaqueCode.optional() })
     .safeParse(formFields(form, ["botCheck"]));
   if (!check.success || (capabilities.bot_check && !check.data.botCheck))
-    return { ok: false, code: "bot_check.failed", draft };
+    return { ok: false, code: "bot_check.failed", ...retry };
   const botCheck = capabilities.bot_check ? check.data.botCheck : undefined;
   if (capabilities.flow_modes.sign_up === "hosted") {
+    if (signUp) return { ok: false, code: "unavailable", ...retry };
     return localAuthAction(
       () =>
         host.auth.handOffSignUp(
@@ -187,7 +201,7 @@ export async function signUpAction(
     password: formText(form, "password") ?? "",
   });
   if (!formInput.success)
-    return { ...validationFailure(formInput.error), draft };
+    return { ...validationFailure(formInput.error), ...retry };
   const input = createAccount.input.parse({
     name: formInput.data.name,
     email: formInput.data.email,
@@ -196,6 +210,7 @@ export async function signUpAction(
     time_zone: formInput.data.timeZone,
     bot_check: botCheck,
     code: setup?.code,
+    replaces: signUp,
   });
   const result = await localAuthAction(
     () =>
@@ -207,14 +222,16 @@ export async function signUpAction(
           username: input.username,
           timeZone: input.time_zone,
           ...(botCheck && { botCheck }),
+          ...(input.replaces && { replaces: input.replaces }),
         },
         setup,
       ),
-    { device: true, receipt },
+    { device: true, receipt: { ...receipt, requireSignUp: true } },
   );
   return {
     ...result,
     draft,
     receipt: result.ok && result.value.kind === "email_sent",
+    signUp: result.ok ? result.signUp : signUp,
   };
 }

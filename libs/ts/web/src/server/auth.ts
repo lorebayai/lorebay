@@ -21,7 +21,7 @@ export interface OidcCallback {
   cookies: SessionCookies;
 }
 
-/** Account details and the optional account session a fresh sign-in replaces. */
+/** Account details and the optional receipt of the pending signup being replaced. */
 type RunSignUpForm = {
   name: string;
   email: string;
@@ -70,12 +70,10 @@ export type SecondStepSetup = { step: "start" } | { code: string };
 /** An account flow's sign-in, next page, or refusal to show on the form. */
 export type AuthAnswer =
   | { kind: "signed_in"; changes: CookieChanges; next: string }
-  | {
-      kind: "next_page";
-      page: "second_step" | "username" | "check_email" | "oidc" | "hosted";
-      address: string;
-      changes?: CookieChanges;
-    }
+  | ({ kind: "next_page"; address: string; changes?: CookieChanges } & (
+      | { page: "second_step" | "username" | "oidc" | "hosted" }
+      | { page: "check_email"; signUp?: string }
+    ))
   | {
       kind: "refused";
       code: string;
@@ -105,7 +103,7 @@ export interface WebAuth {
   signIn(form: SignInForm): Promise<AuthAnswer>;
   /** Exchanges the authorization code in the browser that started OIDC sign-in. */
   exchangeOidcCode(callback: OidcCallback): Promise<AuthAnswer>;
-  /** Runs sign-up with the setup link context when present. */
+  /** Runs sign-up with the setup link context when present. For run-mode account creation, return Core's `sign_up` unchanged as `check_email.signUp` and pass `form.replaces` through unchanged. */
   handOffSignUp(
     form: SignUpForm,
     setupLink?: SetupLinkContext,

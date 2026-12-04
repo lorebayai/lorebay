@@ -19,7 +19,7 @@ export function challengeDocumentNonce(
   // Apply the auth page's referrer policy before fetching its document.
   const referrer = document.createElement("meta");
   referrer.name = "referrer";
-  referrer.content = "no-referrer";
+  referrer.content = "strict-origin";
   document.head.append(referrer);
   reloading = true;
   window.addEventListener(
