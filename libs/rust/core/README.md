@@ -49,19 +49,19 @@ calls in-write consumers with assigned positions, stored timestamps, and
 ascending unique recipient IDs.
 Propagate append errors to roll back the enclosing write. Read the log
 from the pool or a transaction with no pending event appends.
-Run a `LogConsumerJob` for each
-`ChangeConsumer` with a `LogHandler`. It resumes from the saved position
-under its own lease and fences stale epochs and handler versions. Handler
-data errors retry and park the event. Database outages stop the run and
+Run a `LogConsumerJob` for each `ChangeConsumer` with a `LogHandler`. It
+resumes from the saved position under the handler's lease class and key and
+fences stale epochs and handler versions. Handler data errors retry and park
+the event. Database outages stop the run and
 leave the event pending. The handler publishes after commit and reconstructs
 scoped resyncs for unpublished log and replay progress under the current
 lease. A new holder recovers inherited log and parked publication before
 applying more events. For a backlog skip, it calls
 `event_scopes`, the bounded read of tenant and space scopes. Resync every
 live stream on every process when the read returns `EventScopes::TooMany`.
-`jobs()` includes `EventRetentionJob`, which keeps events for at least 90 days
-and deletes only behind the applied, published, and pending parked progress
-floors.
+`jobs()` includes `EventRetentionJob` with key 8 in the library lease class.
+The job keeps events for at least 90 days and deletes only behind the applied,
+published, and pending parked progress floors.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the workspace root; `lint` also runs the crate layer check.

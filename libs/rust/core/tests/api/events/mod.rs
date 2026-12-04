@@ -771,7 +771,7 @@ async fn unregistered_consumer_takes_no_lease_work() {
         assert!(
             retention.role() == ProcessRole::Work
                 && retention.mode() == RunMode::Leased(LeaseKey::new(8)),
-            "event retention uses the work role and its stable lease"
+            "event retention uses the work role and its stable library lease"
         );
         let retention = run_job(db, retention).await;
         assert!(
@@ -940,7 +940,7 @@ async fn resync_after_drain(db: &EventsDatabase, mut input: Event, consumer: Rec
     input.refs.space_id = Some(Uuid::now_v7());
     let scope = (input.tenant_id.unwrap(), input.refs.space_id);
     let name = consumer.name;
-    let key = consumer.lease_key;
+    let lease_key = consumer.lease_key;
     let mut expected = if input.recipients.is_empty() {
         vec![(input.id, None)]
     } else {
@@ -956,9 +956,10 @@ async fn resync_after_drain(db: &EventsDatabase, mut input: Event, consumer: Rec
     let next = start(
         db,
         Arc::new(Recorder {
+            lease_key,
             outbox: true,
             resyncs: Some(resync),
-            ..Recorder::new(name, key.get())
+            ..Recorder::new(name, lease_key.key())
         }),
     )
     .await;

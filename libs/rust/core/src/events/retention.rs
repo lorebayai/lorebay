@@ -27,6 +27,7 @@ use super::positions::lock_retention;
 
 /// Events are kept at least this long, the Inbox's window.
 pub const EVENT_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
+/// The library lease for the event retention job.
 pub const EVENT_RETENTION_LEASE: LeaseKey = LeaseKey::new(8);
 
 /// Deletes old events strictly behind applied, published, and pending parked progress.

@@ -45,6 +45,7 @@ pub trait LogHandler: Send + Sync {
     /// Raised by hand whenever the handler's effects change and never lowered.
     fn handler_version(&self) -> HandlerVersion;
 
+    /// The handler's fixed lease. Library handlers use [`LeaseKey::new`] and Hosts use [`LeaseKey::in_class`].
     fn lease_key(&self) -> LeaseKey;
 
     fn start(&self) -> Start;

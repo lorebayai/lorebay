@@ -64,10 +64,12 @@ that depends on a crate under `libs/rust/` can observe.
 - `lorebay-core` adds transactional event append, committed-prefix
   positions, log consumers with lease epochs and handler versions, parking
   with resumable replay, resync for pending publication during the current
-  lease and on takeover, and event retention. Each append requires exactly
-  one tenant or account per event and delivers the stored timestamp and
-  ascending unique recipient IDs to in-write consumers. Handler data errors
-  retry and park. Database outages leave the event pending for a later run.
+  lease and on takeover, and event retention. Log consumers use the class
+  and key supplied by their handlers. `EventRetentionJob` uses key 8 in the
+  library lease class. Each append requires exactly one tenant or account
+  per event and delivers the stored timestamp and ascending unique recipient
+  IDs to in-write consumers. Handler data errors retry and park. Database
+  outages leave the event pending for a later run.
   Parking uses `apply_failed` when the handler's code cannot be stored.
   On takeover, the new holder recovers inherited log and parked
   publication before applying more events. The bounded `event_scopes`
