@@ -6,7 +6,6 @@ use axum::Router;
 use axum::extract::DefaultBodyLimit;
 use axum::routing::{get, post};
 use lorebay_config::ConfigError;
-use lorebay_http::RateWindow;
 use lorebay_types::SystemClock;
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
@@ -16,6 +15,7 @@ use crate::domain::{
     AUTHORIZATION_PATH, DEVICE_AUTHORIZATION_PATH, DEVICE_VERIFICATION_PATH, REGISTRATION_PATH,
     TOKEN_PATH,
 };
+use crate::rate_limit::FixedRateLimit;
 use crate::{Config, pages};
 
 use error::OAuthError;
@@ -28,7 +28,7 @@ pub(crate) struct OAuthState {
     database: DatabaseConnection,
     identity: Arc<Identity>,
     public_url: String,
-    registration_window: RateWindow,
+    registration_window: FixedRateLimit,
     registration_limits: RegistrationLimits,
     clock: Arc<SystemClock>,
 }
@@ -47,12 +47,10 @@ impl OAuthState {
             .identity(identity)
             .public_url(config.public_url.clone())
             .registration_limits(RegistrationLimits::from(config))
-            .registration_window(
-                RateWindow::builder()
-                    .limit(limit.get())
-                    .length(Duration::from_secs(config.registration_rate_window_seconds))
-                    .build(),
-            )
+            .registration_window(FixedRateLimit::new(
+                Duration::from_secs(config.registration_rate_window_seconds),
+                limit,
+            ))
             .clock(clock)
             .build())
     }

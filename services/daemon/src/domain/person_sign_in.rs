@@ -6,7 +6,7 @@ use std::time::Duration;
 use anyhow::anyhow;
 use lorebay_core::Person as Account;
 use lorebay_core::{person_by_id, person_by_username};
-use lorebay_http::{RateLimitStore, RateWindow};
+use lorebay_http::RateLimitStore;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqliteTransactionMode,
@@ -24,7 +24,7 @@ use super::{TENANT_ID, primary_key, random_id};
 use crate::Config;
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
-use crate::rate_limit::{RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
+use crate::rate_limit::{FixedRateLimit, RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -50,9 +50,9 @@ pub(crate) struct Identity {
     pub signer: TokenSigner,
     pub config: Config,
     pub rate_limits: Arc<dyn RateLimitStore>,
-    pub login_window: RateWindow,
-    pub device_window: RateWindow,
-    pub device_verification_window: RateWindow,
+    pub login_window: FixedRateLimit,
+    pub device_window: FixedRateLimit,
+    pub device_verification_window: FixedRateLimit,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

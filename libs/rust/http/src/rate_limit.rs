@@ -1,15 +1,20 @@
 use std::collections::HashMap;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_types::{Clock, SystemClock};
+use sea_orm::DbErr;
 use typed_builder::TypedBuilder;
 
-use crate::{Decision, RateLimitCapabilities, RateLimitStore, RateWindow};
+use crate::{AttemptLimit, Decision, DoublingWait, RateLimitCapabilities, RateLimitStore};
+
+mod database;
+pub use database::*;
 
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -25,7 +30,7 @@ impl Debug for MemoryRateLimitStore {
 }
 
 impl MemoryRateLimitStore {
-    /// Clones share counters; the clock controls fixed-window expiration.
+    /// Clones share counters and use the clock for their waits and expiration.
     pub fn new(clock: Arc<dyn Clock>) -> Self {
         let swept_at = clock.now();
         Self::builder()
@@ -39,37 +44,10 @@ impl MemoryRateLimitStore {
             .build()
     }
 
-    fn count(&self, key: &str, window: &RateWindow) -> Result<Decision> {
-        let now = self.clock.now();
-        let mut state = self
-            .state
+    fn state(&self) -> Result<MutexGuard<'_, LimiterState>> {
+        self.state
             .lock()
-            .map_err(|_| anyhow!("rate limiter is unavailable"))?;
-        if elapsed(now, state.swept_at) >= window.length {
-            state
-                .entries
-                .retain(|_, entry| elapsed(now, entry.started_at) < entry.length);
-            state.swept_at = now;
-        }
-        let entry = state.entries.entry(key.to_owned()).or_insert_with(|| {
-            Window::builder()
-                .started_at(now)
-                .attempts(0_u32)
-                .length(window.length)
-                .build()
-        });
-        if elapsed(now, entry.started_at) >= window.length {
-            entry.started_at = now;
-            entry.attempts = 0;
-            entry.length = window.length;
-        }
-        if entry.attempts >= window.limit {
-            return Ok(Decision::Limited {
-                retry_after: window.length.saturating_sub(elapsed(now, entry.started_at)),
-            });
-        }
-        entry.attempts += 1;
-        Ok(Decision::Allowed)
+            .map_err(|_| anyhow!("rate limiter is unavailable"))
     }
 }
 
@@ -84,8 +62,51 @@ impl RateLimitStore for MemoryRateLimitStore {
         RateLimitCapabilities { shared: false }
     }
 
-    fn hit<'a>(&'a self, key: &'a str, window: &'a RateWindow) -> BoxFuture<'a, Result<Decision>> {
-        Box::pin(async move { self.count(key, window) })
+    fn check<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Decision>> {
+        Box::pin(async move {
+            let state = self.state()?;
+            let now = utc_time(self.clock.now())?;
+            Ok(check_wait(
+                state.entries.get(key).and_then(|entry| entry.wait_until),
+                now,
+            )?)
+        })
+    }
+
+    fn hit<'a>(
+        &'a self,
+        key: &'a str,
+        window: Duration,
+        limit: &'a AttemptLimit,
+    ) -> BoxFuture<'a, Result<Decision>> {
+        Box::pin(async move {
+            let mut state = self.state()?;
+            let sampled_at = self.clock.now();
+            let now = utc_time(sampled_at)?;
+            let counter = state
+                .entries
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| Counter::fresh(now));
+            let (counter, decision) = counter.hit(now, window, limit)?;
+            if sampled_at
+                .duration_since(state.swept_at)
+                .unwrap_or_default()
+                >= window
+            {
+                state.entries.retain(|_, entry| entry.expires_at > now);
+                state.swept_at = sampled_at;
+            }
+            state.entries.insert(key.to_owned(), counter);
+            Ok(decision)
+        })
+    }
+
+    fn reset<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            self.state()?.entries.remove(key);
+            Ok(())
+        })
     }
 }
 
@@ -105,18 +126,113 @@ const IPV6_PREFIX_MASK: u128 = u128::MAX << 64;
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 struct LimiterState {
-    entries: HashMap<String, Window>,
+    entries: HashMap<String, Counter>,
     swept_at: SystemTime,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
-struct Window {
-    started_at: SystemTime,
-    attempts: u32,
-    length: Duration,
+struct Counter {
+    attempts: u64,
+    window_started_at: DateTime<Utc>,
+    wait_until: Option<DateTime<Utc>>,
+    expires_at: DateTime<Utc>,
 }
 
-fn elapsed(now: SystemTime, started_at: SystemTime) -> Duration {
-    now.duration_since(started_at).unwrap_or_default()
+impl Counter {
+    fn fresh(now: DateTime<Utc>) -> Self {
+        Self::builder()
+            .attempts(0_u64)
+            .window_started_at(now)
+            .wait_until(None)
+            .expires_at(now)
+            .build()
+    }
+
+    fn hit(
+        mut self,
+        now: DateTime<Utc>,
+        window: Duration,
+        limit: &AttemptLimit,
+    ) -> Result<(Self, Decision), DbErr> {
+        let fixed_window_elapsed = limit.wait.is_none()
+            && now
+                .signed_duration_since(self.window_started_at)
+                .to_std()
+                .is_ok_and(|elapsed| elapsed >= window);
+        if self.attempts == 0 || self.expires_at <= now || fixed_window_elapsed {
+            self = Self::fresh(now);
+        }
+        self.attempts = self
+            .attempts
+            .checked_add(1)
+            .ok_or_else(|| DbErr::Type("rate limit attempt count is out of range".into()))?;
+        let attempts = u64::from(limit.attempts.get());
+        if let Some(wait) = limit.wait
+            && self.attempts >= attempts
+        {
+            let retry_after = doubling_delay(wait, self.attempts - attempts);
+            let wait_until = time_after(now, retry_after)?;
+            self.wait_until = Some(wait_until);
+            self.expires_at = time_after(wait_until, window)?;
+            return Ok((self, Decision::Limited { retry_after }));
+        }
+        self.expires_at = time_after(self.window_started_at, window)?;
+        let decision = if self.attempts > attempts {
+            self.wait_until = Some(self.expires_at);
+            Decision::Limited {
+                retry_after: time_between(self.expires_at, now)?,
+            }
+        } else {
+            self.wait_until = None;
+            Decision::Allowed
+        };
+        Ok((self, decision))
+    }
+}
+
+fn doubling_delay(wait: DoublingWait, doublings: u64) -> Duration {
+    let mut delay = wait.first.min(wait.cap);
+    if delay.is_zero() {
+        return delay;
+    }
+    for _ in 0..doublings {
+        if delay == wait.cap {
+            break;
+        }
+        delay = delay.checked_mul(2).unwrap_or(wait.cap).min(wait.cap);
+    }
+    delay
+}
+
+fn check_wait(wait_until: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Result<Decision, DbErr> {
+    match wait_until {
+        Some(end) if end > now => Ok(Decision::Limited {
+            retry_after: time_between(end, now)?,
+        }),
+        _ => Ok(Decision::Allowed),
+    }
+}
+
+fn utc_time(time: SystemTime) -> Result<DateTime<Utc>, DbErr> {
+    let offset = match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => TimeDelta::from_std(duration),
+        Err(error) => TimeDelta::from_std(error.duration()).map(|duration| -duration),
+    }
+    .map_err(|error| DbErr::Type(error.to_string()))?;
+    DateTime::UNIX_EPOCH
+        .checked_add_signed(offset)
+        .ok_or_else(|| DbErr::Type("rate limit clock time is out of range".into()))
+}
+
+fn time_after(time: DateTime<Utc>, duration: Duration) -> Result<DateTime<Utc>, DbErr> {
+    let duration = TimeDelta::from_std(duration).map_err(|error| DbErr::Type(error.to_string()))?;
+    time.checked_add_signed(duration)
+        .ok_or_else(|| DbErr::Type("rate limit deadline is out of range".into()))
+}
+
+fn time_between(end: DateTime<Utc>, start: DateTime<Utc>) -> Result<Duration, DbErr> {
+    end.signed_duration_since(start)
+        .to_std()
+        .map_err(|error| DbErr::Type(error.to_string()))
 }

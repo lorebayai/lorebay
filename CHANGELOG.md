@@ -125,6 +125,19 @@ that depends on a crate under `libs/rust/` can observe.
   `public_openapi`/`openapi_route`. Nothing mounts them yet. `Config` gains
   `trusted_proxies` (`http.trusted_proxies`); build it with `Config::builder()`
   or `Default`.
+- `lorebay-http`: idempotency records (`idempotency_layer`, `IdempotencyKey`,
+  `claim_write`, `register_bulk_run`, `claim_item`) with migration `create_http`
+  (`idempotency_run`, `idempotency_item`, `rate_limit`) and their retention
+  rules. `RequestDigest::from_bytes` accepts a bulk run's whole-input
+  SHA-256 digest for every batch. `Idempotency-Item` requires a nonempty
+  string of ASCII digits. `Claim`, `FreshRun`, `ItemClaim` and `FreshItem`
+  implement `Debug`.
+  **Breaking:** `RateLimitStore::hit` takes a window and an
+  `AttemptLimit` with an optional doubling wait, and adds `check` and
+  `reset`; `RateWindow` is removed. Adds `DatabaseRateLimitStore` (shared),
+  which implements `Clone` and prints only its type name with `Debug`.
+  A fixed-window hit starts a fresh count if the supplied window has
+  already elapsed.
 - `lorebay-database`: `DatabaseOptions` from `database_url` (with
   `connect_for_migrations`), `Database` with read-only pool sessions on Postgres and
   `write`, with a 1-second work deadline and unbounded commit on both backends,
