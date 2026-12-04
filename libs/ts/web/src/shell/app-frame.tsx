@@ -61,6 +61,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import type { Surface } from "../api/discovery";
@@ -289,6 +290,17 @@ function waitingLabel(count: number) {
   return `${String(count)} waiting on you`;
 }
 
+function isPlainClick(event: MouseEvent) {
+  return (
+    !event.defaultPrevented &&
+    event.button === 0 &&
+    !event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey
+  );
+}
+
 const accountLabels: UserMenuLabels = {
   profile: "Profile",
   settings: "Settings",
@@ -495,8 +507,11 @@ export function AppFrame({
   const showSpaceChanges = isReleased("seen_state", released);
   const changed = showSpaceChanges && spaces.some((entry) => entry.changed);
   const visibleSections = space ? sectionsFor(space, released) : [];
+  const defaultSection = isReleased("overview", released)
+    ? "overview"
+    : "goals";
   const selectedSection = visibleSections.find(
-    ({ id }) => id === (section ?? "overview"),
+    ({ id }) => id === (section ?? defaultSection),
   );
   const returnSpace = canSwitchSpaces
     ? spaces.find(({ id }) => id === (inSpace ? space.id : lastSpace?.id))
@@ -597,6 +612,7 @@ export function AppFrame({
           }
         : id === "inbox" && openInbox
           ? (event) => {
+              if (!isPlainClick(event)) return;
               event.preventDefault();
               openInbox();
             }
@@ -612,12 +628,14 @@ export function AppFrame({
       (settingsNavigation != null &&
         (settingsNavigation.current == null ||
           settingsNavigation.current === "me")) ||
-      area === "agents",
-    onClick: (event) => {
-      event.preventDefault();
-      if (settingsNavigation) settingsNavigation.onOpenMe(event.currentTarget);
-      else if (settingsHref) onNavigate(settingsHref);
-    },
+      (restrictedTo == null && area === "agents"),
+    onClick: settingsNavigation
+      ? (event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          settingsNavigation.onOpenMe(event.currentTarget);
+        }
+      : undefined,
   };
   function phoneSpaceTab(item: AppShellItem): AppShellItem {
     return {
@@ -626,6 +644,7 @@ export function AppFrame({
       onClick:
         area === "spaces" && !inSpace && spaces.length > 0
           ? (event) => {
+              if (!isPlainClick(event)) return;
               event.preventDefault();
               setScopeMenu({
                 anchor: event.currentTarget,
@@ -637,7 +656,10 @@ export function AppFrame({
   }
   const phoneTabs: AppShellItem[] = [
     ...navigation
-      .filter(({ id }) => id !== "search" && id !== "agents")
+      .filter(
+        ({ id }) =>
+          id !== "search" && (restrictedTo != null || id !== "agents"),
+      )
       .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
     ...(showMe ? [meTab] : []),
   ];
@@ -791,7 +813,7 @@ export function AppFrame({
           signOut: { onSelect: onSignOut },
         }}
       >
-        {sparseAccountLinks ? (
+        {sparseAccountLinks || !helpKeyAvailable ? (
           <>
             {profileHref && (
               <MenuItem
@@ -976,32 +998,28 @@ export function AppFrame({
     };
   }, []);
 
+  function followShellLink(event: MouseEvent<HTMLDivElement>) {
+    if (!isPlainClick(event) || !(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLAnchorElement>(
+      "a[href]:not([target]):not([download])",
+    );
+    const href = link?.getAttribute("href")?.trim();
+    if (!link || !href || href.startsWith("#")) return;
+    if (!settingsNavigation && link.closest("main")) return;
+    if (
+      link.origin !== link.ownerDocument.location.origin ||
+      (link.protocol !== "https:" && link.protocol !== "http:")
+    )
+      return;
+    event.preventDefault();
+    onNavigate(href);
+  }
+
   return (
     <div
       ref={frameRoot}
       className={taskRecordReader ? css.taskReader : undefined}
-      onClick={
-        settingsNavigation &&
-        ((event) => {
-          if (
-            event.defaultPrevented ||
-            event.button !== 0 ||
-            event.altKey ||
-            event.ctrlKey ||
-            event.metaKey ||
-            event.shiftKey
-          )
-            return;
-          if (!(event.target instanceof Element)) return;
-          const link = event.target.closest<HTMLAnchorElement>(
-            'a[href^="/"]:not([target]):not([download])',
-          );
-          const href = link?.getAttribute("href");
-          if (!href || href.startsWith("//")) return;
-          event.preventDefault();
-          onNavigate(href);
-        })
-      }
+      onClick={followShellLink}
     >
       <AppShell
         className={taskRecordReader ? css.taskShell : undefined}

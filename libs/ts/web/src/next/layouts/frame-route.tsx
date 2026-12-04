@@ -39,7 +39,6 @@ const railAreas = {
 } as const satisfies Partial<Record<RouteId, string>>;
 
 const spaceSections: Partial<Record<RouteId, SpaceSection>> = {
-  space: "overview",
   goals: "goals",
   goal: "goals",
   goal_history: "goals",

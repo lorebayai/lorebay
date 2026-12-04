@@ -1,3 +1,5 @@
+"use client";
+
 import { Component, useRef, type ReactNode, type RefObject } from "react";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 
