@@ -169,6 +169,22 @@ that depends on a crate under `libs/rust/` can observe.
   unreadable notification. `LiveOutboxJob` drains rows left by stopped writers.
   When live hints fall more than one second behind, the consumer skips to the
   log head and resyncs all stream scopes, including accounts and live views.
+- **Breaking:** `lorebay_notifications::NotificationType` declares its key,
+  class, update kind, email rule, moments, surface and handler. Replace the
+  `name`, `from_events` and `templates` fields with the new declaration
+  and record recipients on each event in place of the `Recipients` callback.
+- **Breaking:** the `create_notifications` migration changes in place to
+  create the notification, code, code length, read state and preference
+  tables. Recreate databases that already applied it.
+- `lorebay-notifications` adds a checked registry for Core's account
+  security and tenancy notices and Host types. Addressed types omit an
+  Inbox kind, and event schema versions start at one. Org removal and
+  departure raise Personal Inbox updates without email. Org additions
+  name the person who added the reader when their name is available.
+  The event-log consumer writes Inbox updates with stable account-scoped
+  codes and publishes account hints. The library provides Inbox candidate
+  reads and marks, account-wide email preferences, and a retention job that
+  expires updates and holds their codes for at least 90 days after disappearance.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
   New scope keys use bounded writes on the runtime pool. `StorageError`
