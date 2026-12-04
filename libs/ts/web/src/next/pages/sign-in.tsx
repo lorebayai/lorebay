@@ -4,7 +4,7 @@ import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { signInAction } from "../actions/sign-in";
 import {
-  challengeNonce,
+  challengeDelivery,
   documentBotCheck,
   entryAddress,
   entryMethods,
@@ -34,7 +34,7 @@ export default async function SignInPage() {
       providers={providers}
       notice={singleQuery(url.searchParams, "notice")}
       botCheck={botCheck}
-      nonce={botCheck ? await challengeNonce() : undefined}
+      delivery={botCheck ? await challengeDelivery() : undefined}
       signUpHref={
         isReleased("sign_up", released) &&
         (signUp === "open" || signUp === "allowlist")

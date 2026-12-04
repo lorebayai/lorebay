@@ -20,6 +20,7 @@ import {
   useEntryDraft,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
+import type { ChallengeDelivery } from "../auth/challenge-document";
 import { useAuthSubmission } from "../auth/use-auth-submission";
 
 function signInRefusal(
@@ -51,7 +52,7 @@ export function SignInClient({
   providers,
   notice,
   botCheck,
-  nonce,
+  delivery,
   signUpHref,
   recoveryHref,
 }: {
@@ -64,7 +65,7 @@ export function SignInClient({
   providers: readonly AccountProvider[];
   notice?: string;
   botCheck: BotCheckConfig | null;
-  nonce?: string;
+  delivery?: ChallengeDelivery;
   signUpHref?: string;
   recoveryHref?: string;
 }) {
@@ -153,7 +154,11 @@ export function SignInClient({
             providerForm={providerForm}
             challengeField={
               botCheck && (
-                <BotCheck config={botCheck} nonce={nonce} answer={result} />
+                <BotCheck
+                  config={botCheck}
+                  delivery={delivery}
+                  answer={result}
+                />
               )
             }
             signUpHref={signUpHref}

@@ -11,8 +11,17 @@ import {
 import { webAddress } from "../../server/address";
 import { type AccountMethods } from "../../views/account/accounts/sign-up/account-parts";
 
-export async function challengeNonce() {
-  return (await headers()).get("x-nonce") ?? undefined;
+export async function challengeDelivery() {
+  const [request, document] = await Promise.all([
+    headers(),
+    readAccountDocument(),
+  ]);
+  return {
+    nonce: document?.challenge
+      ? (request.get("x-nonce") ?? undefined)
+      : undefined,
+    softNavigation: request.has("rsc") || request.has("next-action"),
+  };
 }
 
 export async function documentBotCheck(fallback: Capabilities["bot_check"]) {

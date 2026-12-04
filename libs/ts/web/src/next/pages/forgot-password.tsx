@@ -2,7 +2,7 @@ import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { forgotPasswordAction } from "../actions/forgot-password";
 import {
-  challengeNonce,
+  challengeDelivery,
   documentBotCheck,
   entryAddress,
 } from "../auth/account-entry";
@@ -27,7 +27,7 @@ export default async function ForgotPasswordPage() {
       hosted={capabilities.flow_modes.recovery === "hosted"}
       signInHref={entryAddress("sign_in", next)}
       botCheck={botCheck}
-      nonce={botCheck ? await challengeNonce() : undefined}
+      delivery={botCheck ? await challengeDelivery() : undefined}
     />
   );
 }

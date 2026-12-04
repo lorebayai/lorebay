@@ -19,6 +19,7 @@ import {
   useEntryDraft,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
+import type { ChallengeDelivery } from "../auth/challenge-document";
 import { useAuthSubmission } from "../auth/use-auth-submission";
 
 type Props = Pick<
@@ -31,14 +32,14 @@ type Props = Pick<
   ) => Promise<SignUpResult>;
   hosted: boolean;
   botCheck: BotCheckConfig | null;
-  nonce?: string;
+  delivery?: ChallengeDelivery;
 };
 
 export function SignUpClient({
   action,
   hosted,
   botCheck,
-  nonce,
+  delivery,
   ...props
 }: Props) {
   const providerForm = useId();
@@ -120,7 +121,11 @@ export function SignUpClient({
             providerForm={providerForm}
             challengeField={
               botCheck && (
-                <BotCheck config={botCheck} nonce={nonce} answer={result} />
+                <BotCheck
+                  config={botCheck}
+                  delivery={delivery}
+                  answer={result}
+                />
               )
             }
           />

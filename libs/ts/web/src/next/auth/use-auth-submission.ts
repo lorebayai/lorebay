@@ -4,6 +4,7 @@ import { useActionState, useEffect, useLayoutEffect, useRef } from "react";
 import type { SubmitEvent } from "react";
 
 import type { AuthState } from "./auth-action";
+import { challengeDocumentPending } from "./challenge-document";
 
 export function useAuthSubmission<State extends AuthState<unknown, unknown>>(
   action: (previous: State | null, form: FormData) => Promise<State>,
@@ -31,6 +32,8 @@ export function useAuthSubmission<State extends AuthState<unknown, unknown>>(
 }
 
 function stripCodeFromAddress() {
+  // A soft entry still needs its code for the challenge document's GET.
+  if (challengeDocumentPending()) return;
   const url = new URL(window.location.href);
   if (!url.searchParams.has("code")) return;
   url.search = url.search

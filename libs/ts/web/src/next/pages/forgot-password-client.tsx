@@ -15,6 +15,7 @@ import {
   useEntryDraft,
 } from "../auth/auth-forms";
 import { BotCheck, type BotCheckConfig } from "../auth/bot-check";
+import type { ChallengeDelivery } from "../auth/challenge-document";
 import { useAuthSubmission } from "../auth/use-auth-submission";
 
 export function ForgotPasswordClient({
@@ -23,7 +24,7 @@ export function ForgotPasswordClient({
   hosted,
   signInHref,
   botCheck,
-  nonce,
+  delivery,
 }: {
   action: (
     previous: RecoveryResult | null,
@@ -33,7 +34,7 @@ export function ForgotPasswordClient({
   hosted: boolean;
   signInHref: string;
   botCheck: BotCheckConfig | null;
-  nonce?: string;
+  delivery?: ChallengeDelivery;
 }) {
   const resendForm = useId();
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action);
@@ -42,7 +43,7 @@ export function ForgotPasswordClient({
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
   const challenge = botCheck && (
-    <BotCheck config={botCheck} nonce={nonce} answer={result} />
+    <BotCheck config={botCheck} delivery={delivery} answer={result} />
   );
 
   return (

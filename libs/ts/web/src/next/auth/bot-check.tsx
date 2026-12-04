@@ -1,11 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Capabilities } from "../../api/discovery";
 import { AccountLink } from "../../views/account/accounts/sign-up/account-parts";
 
+import {
+  challengeDocumentNonce,
+  type ChallengeDelivery,
+  type ChallengeProvider as Provider,
+} from "./challenge-document";
+
 export type BotCheckConfig = NonNullable<Capabilities["bot_check"]>;
-type Provider = "turnstile" | "hcaptcha";
 
 type WidgetOptions = {
   sitekey: string;
@@ -36,7 +41,7 @@ const scripts: Record<Provider, string> = {
 };
 const loads = new Map<Provider, Promise<Widget>>();
 
-function load(provider: Provider, nonce?: string): Promise<Widget> {
+function load(provider: Provider, nonce: string): Promise<Widget> {
   const running = loads.get(provider);
   if (running) return running;
   const script = document.createElement("script");
@@ -60,7 +65,7 @@ function load(provider: Provider, nonce?: string): Promise<Widget> {
       window.clearTimeout(timeout);
       resolve(widget);
     };
-    script.nonce = nonce ?? "";
+    script.nonce = nonce;
     script.async = true;
     script.src = url.href;
     script.addEventListener("error", failed, { once: true });
@@ -75,11 +80,11 @@ function load(provider: Provider, nonce?: string): Promise<Widget> {
 
 export function BotCheck({
   config,
-  nonce,
+  delivery,
   answer,
 }: {
   config: BotCheckConfig;
-  nonce?: string;
+  delivery?: ChallengeDelivery;
   answer: unknown;
 }) {
   const { provider, site_key: siteKey } = config;
@@ -88,9 +93,16 @@ export function BotCheck({
   const [token, setToken] = useState<{ value: string; answer: unknown }>();
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  const { nonce, softNavigation = false } = delivery ?? {};
+
+  useLayoutEffect(() => {
     const node = container.current;
     if (!node || (provider !== "turnstile" && provider !== "hcaptcha")) return;
+    const providerNonce = challengeDocumentNonce(provider, {
+      nonce,
+      softNavigation,
+    });
+    if (!providerNonce) return;
     let active = true;
     let release: (() => void) | undefined;
     function fail() {
@@ -99,7 +111,7 @@ export function BotCheck({
       setFailed(true);
     }
 
-    void load(provider, nonce)
+    void load(provider, providerNonce)
       .then((sdk) => {
         if (!active) return;
         const id = sdk.render(node, {
@@ -128,7 +140,7 @@ export function BotCheck({
       active = false;
       release?.();
     };
-  }, [answer, attempt, nonce, provider, siteKey]);
+  }, [answer, attempt, nonce, provider, siteKey, softNavigation]);
 
   const supported = provider === "turnstile" || provider === "hcaptcha";
   return (
@@ -137,7 +149,7 @@ export function BotCheck({
       {token?.answer === answer && token && (
         <input type="hidden" name="botCheck" value={token.value} />
       )}
-      {(failed || !supported) && (
+      {(failed || !supported || (!nonce && !softNavigation)) && (
         <p role="status">
           We couldn’t finish the security check. Your details are kept.{" "}
           {supported && (

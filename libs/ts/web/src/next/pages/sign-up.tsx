@@ -6,7 +6,7 @@ import { gate } from "../../server/gate";
 import type { SetupLinkContext } from "../../server/auth";
 import { signUpAction } from "../actions/sign-up";
 import {
-  challengeNonce,
+  challengeDelivery,
   documentBotCheck,
   entryAddress,
   entryMethods,
@@ -53,7 +53,7 @@ export async function SignUpPageContent({
         password: !hosted,
         emailLink: !setup && methods.emailLink,
       }}
-      nonce={botCheck ? await challengeNonce() : undefined}
+      delivery={botCheck ? await challengeDelivery() : undefined}
       botCheck={botCheck}
       signInHref={
         isReleased("sign_in", released)
