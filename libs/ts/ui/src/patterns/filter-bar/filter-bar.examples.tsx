@@ -78,7 +78,16 @@ const tasks = [
   },
 ] as const;
 
-type Task = Omit<(typeof tasks)[number], "agent"> & { agent: string };
+type Task = {
+  key: string;
+  title: string;
+  state: (typeof tasks)[number]["state"];
+  agent: string;
+  now: string;
+  age: string;
+  goal?: string;
+  sponsor?: string;
+};
 const longName = "Invoice-reconciliation-eu-west";
 const worstAgents: Record<string, string> = {
   "T-47": longName,
@@ -97,12 +106,17 @@ const definitions = [
     options: ["Harbor", "Tide"],
     of: (task: Task) => task.agent,
   },
-  { id: "for", label: "For", options: ["Elena"], of: () => "Elena" },
+  {
+    id: "for",
+    label: "For",
+    options: ["Elena"],
+    of: (task: Task) => task.sponsor ?? "Elena",
+  },
   {
     id: "goal",
     label: "Goal",
     options: ["Crew launch", "Q4 customer stories", "Customer interview round"],
-    of: (task: Task) => ("goal" in task ? String(task.goal) : ""),
+    of: (task: Task) => task.goal ?? "",
   },
   {
     id: "review",
@@ -154,8 +168,12 @@ const tones = {
 } as const;
 
 export type FilterExampleProps = {
+  source?: readonly Task[];
   scenario?: keyof typeof views;
   defaultOpen?: boolean;
+  initialFilters?: FilterSelections;
+  address?: string;
+  emptyGoal?: string;
   triggerLabel?: string;
   parts?: {
     status: (task: Task) => ReactNode;
@@ -165,33 +183,46 @@ export type FilterExampleProps = {
 
 export function FilterExample({
   scenario = "demo",
+  source: sample,
+  initialFilters,
+  address = "lorebay.example.com/rowanfield/research/tasks",
+  emptyGoal,
   defaultOpen,
   triggerLabel,
   parts,
 }: FilterExampleProps) {
-  const [filters, setFilters] = useState<FilterSelections>(views[scenario]);
+  const [filters, setFilters] = useState<FilterSelections>(
+    initialFilters ?? views[scenario],
+  );
   const [query, setQuery] = useState("");
   const scrollingAddress = useOverflowProps("inline");
   const worst = scenario === "worst";
   const staged = scenario === "staged";
-  const source = worst ? worstTasks : tasks;
+  const source = sample ?? (worst ? worstTasks : tasks);
   const allFields: FilterField[] = definitions.map(
     ({ id, label, triggerLabel, options, of }) => ({
       id,
       label,
       triggerLabel,
-      options: (id === "agent" && worst
+      options: (sample && (id === "agent" || id === "goal" || id === "for")
         ? [
-            ...options,
-            longName,
-            "Quill",
-            "Scout",
-            "Relay",
-            "Pilot",
-            "Beacon",
-            "Scout",
+            ...new Set([
+              ...source.map(of).filter(Boolean),
+              ...(id === "goal" && emptyGoal ? [emptyGoal] : []),
+            ]),
           ]
-        : options
+        : id === "agent" && worst
+          ? [
+              ...options,
+              longName,
+              "Quill",
+              "Scout",
+              "Relay",
+              "Pilot",
+              "Beacon",
+              "Scout",
+            ]
+          : options
       ).map((value) => ({
         value,
         count: source.filter((task) => of(task) === value).length,
@@ -210,7 +241,7 @@ export function FilterExample({
     );
   }
   const rows = matching(filters);
-  const total = worst ? 1284 : source.length;
+  const total = worst && !sample ? 1284 : source.length;
   const hidden = total - rows.length;
   const filtered =
     Boolean(query.trim()) ||
@@ -330,7 +361,7 @@ export function FilterExample({
         aria-label="Task list address"
         {...scrollingAddress}
       >
-        lorebay.example.com/rowanfield/research/tasks
+        {address}
         {params.size > 0 ? `?${params.toString()}` : ""}
       </p>
       <Tray aria-labelledby="filter-example-tasks">

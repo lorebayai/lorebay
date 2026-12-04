@@ -1,0 +1,418 @@
+import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { ChevronRight } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { within } from "storybook/test";
+import { Icon } from "../../icon";
+import { Banner } from "../../patterns/banner";
+import { CopyField } from "../../patterns/copy-field";
+import { Steps, type StepState } from "../../patterns/steps";
+import styles from "../../patterns/steps/steps-stories.module.css";
+import { Card } from "../../primitives/card";
+import { CopyButton } from "../../primitives/copy-button";
+import { Link } from "../../primitives/link";
+import { Tray } from "../../primitives/tray";
+import { HarnessLogo } from "../agents/harness-logo";
+import { ManualCopy } from "../shared/manual-copy";
+import {
+  examplePluginCommands,
+  exampleServerOrigin,
+  namespaceMcpAddress,
+} from "../story-data/agent-connection";
+import {
+  exampleAgentJoinPrompt,
+  exampleJoinCodes,
+} from "../story-data/agent-join-prompt";
+import manualCopyStyles from "./manual-copy-stories.module.css";
+import { agent, space, world } from "../story-data/world";
+
+const research = space("research");
+if (!research) throw new Error("The join steps require their sample space.");
+const spaceName = research.name;
+const harbor = agent("harbor");
+const connectorName = `Lorebay · ${world.org.name}`;
+const joinedMessage = `${harbor?.name ?? "Harbor"} joined ${spaceName}.`;
+const address = namespaceMcpAddress(exampleServerOrigin, world.org.slug);
+const commands = examplePluginCommands(address);
+const prompt = exampleAgentJoinPrompt(
+  { name: spaceName, slug: research.id },
+  world.org,
+  exampleJoinCodes.research,
+);
+
+const tools = {
+  "claude-app": { name: "Claude app", kind: "Chat app" },
+  "claude-code": { name: "Claude Code", kind: "Coding tool" },
+  codex: { name: "Codex", kind: "Coding tool" },
+};
+type Tool = keyof typeof tools;
+const toolIds = ["claude-app", "claude-code", "codex"] satisfies Tool[];
+
+type JoinState = "start" | "connected" | "waiting" | "joined";
+
+function ToolPicker({
+  tool,
+  onChange,
+}: {
+  tool: Tool;
+  onChange: (tool: Tool) => void;
+}) {
+  const label = useId();
+  return (
+    <div className={styles.picker}>
+      <span id={label} className={styles.pickerLabel}>
+        Where do you use agents?
+      </span>
+      <RadioGroup<Tool>
+        aria-labelledby={label}
+        className={styles.options}
+        value={tool}
+        onValueChange={(value) => {
+          if (value !== null) onChange(value);
+        }}
+      >
+        {toolIds.map((id) => {
+          const { name, kind } = tools[id];
+          return (
+            <Radio
+              key={id}
+              value={id}
+              aria-label={`${kind}: ${name}`}
+              className={styles.option}
+            >
+              <span className={styles.radioMark} aria-hidden="true">
+                <RadioIndicator className={styles.radioDot} />
+              </span>
+              <HarnessLogo harness={id} presentation="named" size="header" />
+            </Radio>
+          );
+        })}
+      </RadioGroup>
+    </div>
+  );
+}
+
+function StepCopy({
+  value,
+  label,
+  manualLabel,
+  primary,
+  disabled,
+  focusCopy,
+  onCopied,
+}: {
+  value: string;
+  label: string;
+  manualLabel: string;
+  primary?: boolean;
+  disabled?: boolean;
+  focusCopy?: boolean;
+  onCopied?: () => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const action = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (focusCopy) action.current?.focus({ preventScroll: true });
+  }, [focusCopy]);
+
+  const manual = (
+    <ManualCopy
+      className={manualCopyStyles.manualCopy}
+      value={value}
+      label={manualLabel}
+    />
+  );
+
+  return (
+    <>
+      <CopyButton
+        ref={action}
+        className={styles.action}
+        text={value}
+        label={label}
+        variant={primary ? "primary" : undefined}
+        disabled={disabled}
+        persistFailure
+        failureAnnouncement="Couldn't copy. The text is selected for copying by hand."
+        onClick={() => {
+          setFailed(false);
+        }}
+        onResult={(result) => {
+          setFailed(result === "failed");
+          if (result === "copied") onCopied?.();
+        }}
+      />
+      {failed &&
+        (onCopied ? (
+          <div
+            onCopy={(event) => {
+              const { currentTarget, nativeEvent } = event;
+              const { clipboardData } = nativeEvent;
+              const selection = currentTarget.ownerDocument.getSelection();
+              if (
+                !nativeEvent.isTrusted ||
+                !clipboardData ||
+                !selection ||
+                !currentTarget.contains(selection.anchorNode) ||
+                !currentTarget.contains(selection.focusNode) ||
+                selection.toString() !== value
+              )
+                return;
+
+              // Advancing removes the selected text before the default copy action.
+              clipboardData.setData("text/plain", value);
+              event.preventDefault();
+              onCopied();
+            }}
+          >
+            {manual}
+          </div>
+        ) : (
+          manual
+        ))}
+    </>
+  );
+}
+
+function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
+  const [tool, setTool] = useState<Tool>(() =>
+    state === "waiting"
+      ? "claude-app"
+      : (toolIds.find((id) => tools[id].name === harbor?.vendor) ??
+        "claude-code"),
+  );
+  const [adminStep, setAdminStep] = useState<"connect" | "share" | "waiting">(
+    state === "waiting" ? "waiting" : "connect",
+  );
+  const sharing = adminStep === "share";
+  const guide =
+    tool === "claude-app"
+      ? `${exampleServerOrigin}/auth/connector/${tool}?namespace=${world.org.slug}`
+      : undefined;
+  const connect: StepState =
+    state === "start" || state === "waiting" ? "current" : "done";
+  const join: StepState =
+    state === "connected" ? "current" : state === "joined" ? "done" : "pending";
+
+  const sheet = (
+    <Card className={styles.sheet}>
+      {state === "joined" && (
+        <Banner tone="success" titleElement="span" title={joinedMessage} />
+      )}
+      <h2 className={styles.sheetTitle}>Copy the join prompt · {spaceName}</h2>
+      <Steps
+        steps={[
+          {
+            id: "connect",
+            state: connect,
+            title: "Connect your tool",
+            status: connect === "done" ? "· done" : undefined,
+            children:
+              connect === "done" ? (
+                <p className={styles.connected}>
+                  <HarnessLogo harness={tool} presentation="named" /> is
+                  connected
+                </p>
+              ) : (
+                <>
+                  <ToolPicker
+                    tool={tool}
+                    onChange={(next) => {
+                      setTool(next);
+                      setAdminStep("connect");
+                    }}
+                  />
+                  {guide && adminStep !== "connect" ? (
+                    <div className={styles.wait}>
+                      {sharing ? (
+                        <span>
+                          Your workspace admin adds connectors in Claude. Send
+                          them this link.
+                        </span>
+                      ) : (
+                        <>
+                          <span>
+                            <strong>Waiting for your admin</strong> · when it's
+                            added, choose Connect in Claude
+                          </span>
+                          <span className={styles.mono}>
+                            Settings › Connectors › Lorebay › Connect
+                          </span>
+                        </>
+                      )}
+                      <StepCopy
+                        key={adminStep}
+                        value={guide}
+                        label={sharing ? "Copy link" : "Copy link again"}
+                        manualLabel="Link to copy by hand"
+                        focusCopy
+                        onCopied={
+                          sharing
+                            ? () => {
+                                setAdminStep("waiting");
+                              }
+                            : undefined
+                        }
+                      />
+                    </div>
+                  ) : tool === "claude-app" ? (
+                    <div className={styles.instructions}>
+                      <div>
+                        <strong>Open</strong>
+                        <span className={styles.path}>
+                          Settings › Connectors › Add custom
+                        </span>
+                      </div>
+                      <div>
+                        <strong>Then</strong>
+                        <span>
+                          Paste the name and address, Add, then Connect
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={styles.instructions}>
+                      <div>
+                        <strong>Run in a terminal</strong>
+                        <span>
+                          Installs Lorebay's plugin for {tools[tool].name}.
+                        </span>
+                      </div>
+                      <CopyField
+                        key={tool}
+                        variant="fact"
+                        mono
+                        value={commands[tool]}
+                        copyLabel="Copy command"
+                      />
+                    </div>
+                  )}
+                  {adminStep === "connect" && (
+                    <dl className={styles.facts}>
+                      {tool === "claude-app" && (
+                        <div>
+                          <dt>Name</dt>
+                          <dd>
+                            <CopyField
+                              variant="fact"
+                              mono
+                              value={connectorName}
+                              copyLabel="Copy name"
+                            />
+                          </dd>
+                        </div>
+                      )}
+                      <div>
+                        <dt>Address</dt>
+                        <dd>
+                          <CopyField
+                            variant="fact"
+                            mono
+                            value={address}
+                            copyLabel="Copy address"
+                          />
+                        </dd>
+                      </div>
+                    </dl>
+                  )}
+                  {guide && adminStep !== "waiting" && (
+                    <Link
+                      className={styles.help}
+                      render={<button type="button" />}
+                      onClick={() => {
+                        setAdminStep(sharing ? "connect" : "share");
+                      }}
+                    >
+                      {sharing
+                        ? "I can add connectors"
+                        : "Can't add connectors?"}{" "}
+                      <Icon icon={ChevronRight} />
+                    </Link>
+                  )}
+                </>
+              ),
+          },
+          {
+            id: "join",
+            state: join,
+            title: "Paste the join prompt into a new chat",
+            status: join === "done" ? "· done" : undefined,
+            children: join !== "done" && (
+              <>
+                <StepCopy
+                  value={prompt}
+                  label="Copy the join prompt"
+                  manualLabel="Join prompt to copy by hand"
+                  primary
+                  disabled={join !== "current"}
+                />
+                {join === "pending" && (
+                  <p className={styles.reason}>Connect your tool first.</p>
+                )}
+              </>
+            ),
+          },
+        ]}
+      />
+    </Card>
+  );
+
+  return (
+    <div className={styles.stage}>
+      <div className={styles.railFrame} data-phone={phone || undefined}>
+        {phone ? sheet : <Tray className={styles.tray}>{sheet}</Tray>}
+      </div>
+    </div>
+  );
+}
+
+type CompositionProps = {
+  state: JoinState;
+  phone: boolean;
+};
+
+function Example({ state, phone }: CompositionProps) {
+  return <JoinRail key={state} state={state} phone={phone} />;
+}
+
+const meta = {
+  title: "Product/Compositions/Steps",
+  component: Example,
+  args: { state: "start", phone: false },
+  parameters: { layout: "fullscreen" },
+} satisfies Meta<typeof Example>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+export const Start: Story = {};
+export const Connected: Story = { args: { state: "connected" } };
+export const WaitingForYourAdmin: Story = { args: { state: "waiting" } };
+export const CopyFailed: Story = {
+  ...Connected,
+  beforeEach: () => {
+    const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () => Promise.reject(new Error("Clipboard denied")),
+      },
+    });
+    return () => {
+      if (saved) Object.defineProperty(navigator, "clipboard", saved);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    };
+  },
+  play: async ({ canvasElement, userEvent }) => {
+    await userEvent.click(
+      await within(canvasElement).findByRole("button", {
+        name: /^Copy the join prompt$/u,
+      }),
+    );
+  },
+};
+export const Joined: Story = { args: { state: "joined" } };
+export const Phone: Story = {
+  args: { phone: true },
+  globals: { viewport: { value: "phone", isRotated: false } },
+};

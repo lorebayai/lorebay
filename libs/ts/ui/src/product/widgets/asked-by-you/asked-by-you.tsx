@@ -1,0 +1,410 @@
+"use client";
+
+import { Send } from "lucide-react";
+import { useState } from "react";
+import {
+  BarList,
+  barListTable,
+  type BarListRow,
+} from "../../../patterns/bar-list";
+import { CountStrip, type CountStripItem } from "../../../patterns/count-strip";
+import { Figure } from "../../../patterns/figure";
+import {
+  WidgetFrame,
+  type WidgetFrameProps,
+  type WidgetFrameSeeAll,
+} from "../../../patterns/widget-frame";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "../../../primitives/avatar";
+import { Tile } from "../../../primitives/tile";
+import { cx } from "../../../styles/cx";
+import { HarnessLogo } from "../../agents/harness-logo";
+import type { ActorIdentity } from "../../shared/actor-mark";
+import { StatusLabel } from "../../shared/status-label";
+import styles from "./asked-by-you.module.css";
+
+const title = "Asked by you";
+const verbs = {
+  Question: "answer",
+  "Blocked goal": "answer",
+  Approval: "approve",
+  Review: "review",
+  Result: "review",
+  Proposal: "review",
+  "Goal decision": "decide",
+  Achievement: "decide",
+  Ownership: "decide",
+} as const;
+const orders = [
+  { value: "oldest-first", label: "Oldest first" },
+  { value: "person", label: "By person" },
+] as const;
+const nameOrder = new Intl.Collator("en-US");
+const number = new Intl.NumberFormat("en-US");
+const countWords = [
+  "no",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+];
+
+type Person = Extract<ActorIdentity, { kind: "person" }> & { id: string };
+type Agent = Extract<ActorIdentity, { kind: "agent" }> & {
+  id: string;
+  sponsorId: string;
+  harness?: string;
+};
+type Destination =
+  | Omit<Extract<WidgetFrameSeeAll, { href: string }>, "label">
+  | Omit<Extract<WidgetFrameSeeAll, { onClick: () => void }>, "label">;
+
+export type AskedByYouOrder = (typeof orders)[number]["value"];
+
+export type AskedByYouRecord = {
+  id: string;
+  space: { id: string; name: string };
+  asker: Person | Agent;
+  recipient: Person;
+  kind: keyof typeof verbs;
+  question: string;
+  age: string;
+  /** Nonnegative minutes elapsed at the widget's reporting time. */
+  ageMinutes: number;
+  target?: { label: string; key?: string };
+};
+
+export type AskedByYouProps = Omit<
+  WidgetFrameProps,
+  "title" | "icon" | "children" | "footer" | "seeAll" | "loadingPlaceholder"
+> & {
+  /** Open requests visible to the reader, before applying asker and Space filters. */
+  records: readonly AskedByYouRecord[];
+  reader: Pick<Person, "id">;
+  /** Saved Space IDs for the results, independent of the frame's scope controls. */
+  scopeIds?: readonly string[];
+  order?: AskedByYouOrder;
+  defaultOrder?: AskedByYouOrder;
+  onOrderChange?: (order: AskedByYouOrder) => void;
+  seeAll?: Destination;
+};
+
+type Verb = (typeof verbs)[keyof typeof verbs];
+type Counts = Record<Verb, number>;
+type Recipient = {
+  person: Person;
+  total: number;
+  counts: Counts;
+  oldest: AskedByYouRecord;
+};
+
+function verbCounts(): Counts {
+  return { answer: 0, approve: 0, review: 0, decide: 0 };
+}
+
+function firstName(name: string) {
+  return name.trim().split(/\s+/u)[0];
+}
+
+function initial(name: string) {
+  return Array.from(name.trim())[0] ?? "";
+}
+
+function summarize(records: readonly AskedByYouRecord[]) {
+  const counts = verbCounts();
+  const groups = new Map<string, Recipient>();
+  let oldest: AskedByYouRecord | undefined;
+
+  for (const record of records) {
+    const verb = verbs[record.kind];
+    counts[verb] += 1;
+    if (!oldest || record.ageMinutes > oldest.ageMinutes) oldest = record;
+
+    const { recipient } = record;
+    let group = groups.get(recipient.id);
+    if (!group) {
+      group = {
+        person: recipient,
+        total: 0,
+        counts: verbCounts(),
+        oldest: record,
+      };
+      groups.set(recipient.id, group);
+    }
+    group.total += 1;
+    group.counts[verb] += 1;
+    if (record.ageMinutes > group.oldest.ageMinutes) group.oldest = record;
+  }
+
+  const people = [...groups.values()].sort(({ person: a }, { person: b }) =>
+    comparePeople(a, b),
+  );
+  return { counts, people, oldest };
+}
+
+function comparePeople(a: Person, b: Person) {
+  return nameOrder.compare(a.name, b.name) || nameOrder.compare(a.id, b.id);
+}
+
+function PersonFace({ person }: { person: Person }) {
+  return (
+    <Avatar
+      aria-hidden="true"
+      size="sm"
+      variant={person.state === "removed" ? "pale" : undefined}
+    >
+      {person.src && !person.state && <AvatarImage src={person.src} alt="" />}
+      <AvatarFallback>{person.initials ?? initial(person.name)}</AvatarFallback>
+    </Avatar>
+  );
+}
+
+function RecipientCounts({ people }: { people: readonly Recipient[] }) {
+  return (
+    <ul
+      className={styles.faces}
+      role="list"
+      aria-label="Open requests by recipient"
+    >
+      {people.map(({ person, total }) => (
+        <li key={person.id}>
+          <PersonFace person={person} />
+          <b title={person.name}>{firstName(person.name)}</b>
+          <span>{number.format(total)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function RequestRow({ record }: { record: AskedByYouRecord }) {
+  const { asker, recipient, kind, space, target, question, age } = record;
+
+  return (
+    <li className={styles.row} data-request-id={record.id}>
+      {asker.kind === "agent" ? (
+        <Tile
+          aria-hidden="true"
+          size="sm"
+          letter={asker.letter ?? initial(asker.name)}
+          tone={asker.tone}
+        />
+      ) : (
+        <PersonFace person={asker} />
+      )}
+      <div className={styles.rowBody}>
+        <p className={styles.meta}>
+          <span>
+            <b>{asker.kind === "person" ? "You" : asker.name}</b>
+            {asker.kind === "agent" && (
+              <>
+                {asker.harness && (
+                  <>
+                    {" "}
+                    <HarnessLogo
+                      harness={asker.harness}
+                      presentation="nested"
+                    />
+                  </>
+                )}
+                {" for you"}
+              </>
+            )}
+          </span>
+          <span>{kind}</span>
+          {target && (
+            <span>
+              {target.key && (
+                <>
+                  <span className={styles.key}>{target.key}</span>{" "}
+                </>
+              )}
+              {target.label}
+            </span>
+          )}
+          <span>{space.name}</span>
+        </p>
+        <p className={styles.question} title={question}>
+          {question}
+        </p>
+      </div>
+      <StatusLabel
+        className={styles.recipient}
+        object="request"
+        state="waiting"
+        who={recipient.name}
+        title={recipient.name}
+      />
+      <span className={styles.age}>{age}</span>
+    </li>
+  );
+}
+
+function ByPersonFigure({ people }: { people: readonly Recipient[] }) {
+  const name = "Asked by you, by person";
+  const rows: BarListRow[] = people.map(
+    ({ person, counts, oldest, total }) => ({
+      id: person.id,
+      label: person.name,
+      sublabel: `· oldest ${oldest.age}`,
+      value: total,
+      segments: Object.entries(counts)
+        .filter(([, value]) => value > 0)
+        .map(([id, value]) => ({ id, label: `to ${id}`, value })),
+    }),
+  );
+  const table = barListTable(rows, {
+    caption: name,
+    rowColumn: "Person",
+    valueColumn: "Requests",
+  });
+  const peopleCount = countWords[people.length] ?? number.format(people.length);
+
+  return (
+    <Figure
+      name={name}
+      takeaway={`Waiting on ${peopleCount} ${people.length === 1 ? "person" : "people"}, in name order.`}
+      table={table}
+    >
+      <BarList name="Asked by you by person" rows={rows} />
+    </Figure>
+  );
+}
+
+export function AskedByYou({
+  records,
+  reader,
+  scopeIds,
+  size = "M",
+  state,
+  order,
+  defaultOrder = "oldest-first",
+  onOrderChange,
+  seeAll,
+  menu,
+  cardClassName,
+  ...frameProps
+}: AskedByYouProps) {
+  const [localOrder, setLocalOrder] = useState(defaultOrder);
+  const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
+  const activeOrder = frameOrder?.value ?? order ?? localOrder;
+
+  const scoped = records.filter(
+    ({ asker, recipient, space }) =>
+      recipient.id !== reader.id &&
+      (asker.kind === "agent" ? asker.sponsorId : asker.id) === reader.id &&
+      (!scopeIds?.length || scopeIds.includes(space.id)),
+  );
+  const { counts, people, oldest } = summarize(scoped);
+  const total = scoped.length;
+  const phone = size === "phone";
+  const showRows = size === "M" || size === "L";
+  const items: CountStripItem[] = phone
+    ? [
+        {
+          id: "waiting",
+          label: "waiting on others",
+          count: total,
+          segment: false,
+        },
+      ]
+    : Object.entries(counts).map(([id, count]) => ({
+        id,
+        label: `to ${id}`,
+        count,
+      }));
+  if (oldest) items.push({ id: "oldest", label: `oldest ${oldest.age}` });
+
+  const rows = showRows
+    ? scoped
+        .sort((a, b) => {
+          const personOrder =
+            activeOrder === "person"
+              ? comparePeople(a.recipient, b.recipient)
+              : 0;
+          return personOrder || b.ageMinutes - a.ageMinutes;
+        })
+        .slice(0, size === "M" ? 5 : 8)
+    : [];
+
+  const empty = {
+    kind: "empty",
+    message: "Nothing you asked is waiting",
+  } as const;
+  const frameState =
+    state?.kind === "empty"
+      ? { ...empty, ...state }
+      : state?.kind === "loading"
+        ? { shape: "rows" as const, ...state }
+        : (!state || state.kind === "ready") && !total
+          ? empty
+          : state;
+  const content = total > 0 && (
+    <div className={styles.body} data-size={size}>
+      <div className={styles.main}>
+        <div className={styles.summary}>
+          {!phone && (
+            <p className={styles.lead}>
+              {number.format(total)} {total === 1 ? "waits" : "wait"} on others.
+            </p>
+          )}
+          <CountStrip
+            className={styles.counts}
+            name={title}
+            items={items}
+            variant={phone ? "words" : "thin"}
+          />
+          {!phone && <RecipientCounts people={people} />}
+        </div>
+        {showRows && (
+          <ul className={styles.rows} aria-label="Open requests" role="list">
+            {rows.map((record) => (
+              <RequestRow key={record.id} record={record} />
+            ))}
+          </ul>
+        )}
+      </div>
+      {size === "L" && <ByPersonFigure people={people} />}
+    </div>
+  );
+
+  return (
+    <WidgetFrame
+      {...frameProps}
+      title={title}
+      icon={Send}
+      size={size}
+      state={frameState}
+      cardClassName={cx(styles.card, cardClassName)}
+      loadingPlaceholder={size !== "S" ? content || undefined : undefined}
+      menu={{
+        ...menu,
+        order: {
+          value: activeOrder,
+          options: orders,
+          onChange: (value) => {
+            const next = orders.find((item) => item.value === value)?.value;
+            if (!next) return;
+            setLocalOrder(next);
+            onOrderChange?.(next);
+            menu?.order?.onChange(next);
+          },
+        },
+      }}
+      seeAll={
+        seeAll && total > 0
+          ? { ...seeAll, label: "See all you asked" }
+          : undefined
+      }
+    >
+      {content}
+    </WidgetFrame>
+  );
+}

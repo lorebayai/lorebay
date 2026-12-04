@@ -21,10 +21,12 @@ import styles from "./settings-layout.module.css";
 
 export type SettingsPhonePage = {
   title: string;
-  children: ReactNode;
+  children?: ReactNode;
+  renderChildren?: (closePage: CloseSettingsPage) => ReactNode;
 };
 
 type OpenSettingsPage = (id: string, event: MouseEvent<HTMLElement>) => void;
+type CloseSettingsPage = (event?: MouseEvent<HTMLElement>) => void;
 
 export type SettingsPhoneLayoutProps = Omit<PartProps<"div">, "children"> & {
   header?: ReactNode;
@@ -108,10 +110,11 @@ export function SettingsPhoneLayout({
     }));
   };
 
-  function closePage(event: MouseEvent<HTMLButtonElement>) {
-    const animate = event.detail > 0;
+  function closePage(event?: MouseEvent<HTMLElement>) {
+    const animate = event ? event.detail > 0 : true;
+    const visitKey = visit?.key;
     setVisit((previous) =>
-      previous?.phase === "open"
+      previous?.phase === "open" && previous.key === visitKey
         ? { ...previous, phase: animate ? "closing" : "closed", animate }
         : previous,
     );
@@ -169,7 +172,9 @@ export function SettingsPhoneLayout({
                     key={visit.key}
                     tabIndex={0}
                   >
-                    {page.children}
+                    {page.renderChildren
+                      ? page.renderChildren(closePage)
+                      : page.children}
                   </div>
                 </section>
               )}

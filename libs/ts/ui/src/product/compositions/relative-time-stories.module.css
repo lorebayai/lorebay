@@ -1,0 +1,4 @@
+.phone > div[data-layout="phone"] {
+  width: 100%;
+  padding: 0;
+}

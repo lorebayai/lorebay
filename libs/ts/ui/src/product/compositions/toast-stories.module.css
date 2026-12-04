@@ -1,0 +1,19 @@
+.toastFrame {
+  anchor-scope: --phone-story-dock;
+}
+
+.toastFrame nav[aria-label="Sections"] {
+  anchor-name: --phone-story-dock;
+}
+
+.toastRegion:global([data-slot="toast-region"]) {
+  position-anchor: --phone-story-dock;
+  inset-inline: auto;
+  left: var(--story-toast-left, anchor(left));
+  bottom: calc(
+    var(--story-toast-bottom, anchor(top)) +
+      min(0px, var(--space-sm) - env(safe-area-inset-bottom))
+  );
+  width: var(--story-toast-width, anchor-size(width));
+  margin: 0;
+}

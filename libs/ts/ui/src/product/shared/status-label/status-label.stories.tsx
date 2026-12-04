@@ -9,6 +9,7 @@ import {
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
+import { storyTaskStatus } from "../../story-data/task-status";
 import { person, world } from "../../story-data/world";
 import { StatusLabel, StatusLegend, type StatusLabelProps } from "./index";
 import styles from "./status-label-stories.module.css";
@@ -273,15 +274,6 @@ function PickedExamples({ legend = false }: { legend?: boolean }) {
   );
 }
 
-const taskStates = {
-  Working: "working",
-  Waiting: "waiting",
-  Done: "done",
-  Failed: "failed",
-  Planned: "planned",
-  Quiet: "quiet",
-} as const;
-
 function TaskRows() {
   return (
     <Card className={styles.rowsCard}>
@@ -295,20 +287,12 @@ function TaskRows() {
                 {task.agent} · {task.now}
               </span>
             </div>
-            {task.state === "To review" || task.state === "Delivered" ? (
-              <StatusLabel
-                object="review"
-                state={task.state === "To review" ? "to-review" : "delivered"}
-              />
-            ) : (
-              <StatusLabel
-                object="task"
-                state={taskStates[task.state]}
-                who={dana}
-                viewer={viewer}
-                since={task.age}
-              />
-            )}
+            <StatusLabel
+              {...storyTaskStatus(task.state)}
+              who={task.state === "Waiting" ? dana : undefined}
+              viewer={viewer}
+              since={task.age}
+            />
           </li>
         ))}
         <li className={styles.row}>

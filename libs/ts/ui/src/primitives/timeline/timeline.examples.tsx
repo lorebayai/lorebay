@@ -97,6 +97,8 @@ type ExampleState = "recent" | "worst" | "single" | "loading";
 type ExampleProps = {
   state?: ExampleState;
   title?: string;
+  records?: readonly Version[];
+  currentContext?: { sponsor: string; taskKey: string };
   harness?: ReactNode;
   phone?: ReactNode;
   renderRestored?: (version: number) => ReactNode;
@@ -218,6 +220,8 @@ function restoreMessage(version: number) {
 export function HistoryExample({
   state = "recent",
   title = "Refund policy",
+  records,
+  currentContext = { sponsor: "Elena", taskKey: "T-41" },
   harness,
   phone,
   renderRestored = restoreMessage,
@@ -225,11 +229,12 @@ export function HistoryExample({
 }: ExampleProps) {
   const [restored, setRestored] = useState<number>();
   const data =
-    state === "worst"
+    records ??
+    (state === "worst"
       ? worstVersions
       : state === "single"
         ? [singleVersion]
-        : versions;
+        : versions);
   const entries = data.map(
     ({
       version,
@@ -290,7 +295,7 @@ export function HistoryExample({
                 <b>
                   {author} {harness}
                 </b>{" "}
-                for Elena · from T-41
+                for {currentContext.sponsor} · from {currentContext.taskKey}
               </p>
               <p>
                 approved by {approver} · {approver}'s own agent's work · {where}
@@ -334,11 +339,18 @@ export function FileVersionsExample({
   ),
   size = "184 KB",
   erased,
+  fileHistory,
 }: {
   file?: string;
   mark?: ReactNode;
   size?: string;
   erased?: ReactNode;
+  fileHistory?: {
+    currentAt: string;
+    currentTime: string;
+    priorDay: string;
+    priorSize: string;
+  };
 }) {
   return (
     <TimelineStage label={`Files › ${file} › Versions`} layout="rows">
@@ -352,7 +364,10 @@ export function FileVersionsExample({
               {
                 id: "v3",
                 title: "v3",
-                date: { label: "9:40 AM", dateTime: "2026-11-20T09:40" },
+                date: {
+                  label: fileHistory?.currentTime ?? "9:40 AM",
+                  dateTime: fileHistory?.currentAt ?? "2026-11-20T09:40",
+                },
                 metadata: mark,
                 detail: size,
                 actions: <StateChip tone="on">Current</StateChip>,
@@ -365,9 +380,9 @@ export function FileVersionsExample({
               {
                 id: "v2",
                 title: "v2",
-                date: dateFor("Nov 19"),
+                date: dateFor(fileHistory?.priorDay ?? "Nov 19"),
                 metadata: mark,
-                detail: "180 KB",
+                detail: fileHistory?.priorSize ?? "180 KB",
                 actions: <Button size="sm">Restore</Button>,
               },
               {

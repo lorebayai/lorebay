@@ -24,11 +24,15 @@ export function ConsequenceNumber({ children }: { children: ReactNode }) {
 export function MemberRemovalExample({
   className,
   goalRecipient,
+  memberName = "Miles",
+  goal = { key: "G-2", title: "Support replies" },
   requestRecipient,
   requests,
 }: {
   className?: string;
   goalRecipient?: ReactNode;
+  memberName?: string;
+  goal?: { key: string; title: string };
   requestRecipient?: ReactNode;
   requests: readonly { id: string; q: string }[];
 }) {
@@ -36,15 +40,15 @@ export function MemberRemovalExample({
     {
       id: "access",
       label: "Now",
-      content: "Miles loses access now. What he made stays, marked as his.",
+      content: `${memberName} loses access now. What he made stays, marked as his.`,
     },
     {
       id: "goal",
       label: "Passes",
       content: (
         <>
-          Goal he owns: <ConsequenceNumber>G-2</ConsequenceNumber> Support
-          replies{" "}
+          Goal he owns: <ConsequenceNumber>{goal.key}</ConsequenceNumber>{" "}
+          {goal.title}{" "}
           <span className={styles.handoff}>
             → passes to{goalRecipient ?? " you"}
           </span>
@@ -56,7 +60,7 @@ export function MemberRemovalExample({
       label: "Passes",
       content: (
         <>
-          Waiting on Miles:{" "}
+          Waiting on {memberName}:{" "}
           <ConsequenceNumber>{requests.length}</ConsequenceNumber> requests{" "}
           <span className={styles.handoff}>
             → pass to{requestRecipient ?? " you"}

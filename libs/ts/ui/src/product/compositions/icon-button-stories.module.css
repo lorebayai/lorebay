@@ -1,0 +1,47 @@
+.tray {
+  width: min(100%, 390px);
+}
+
+.tray .sheet {
+  gap: 0;
+  padding-block: var(--space-2xs);
+}
+
+.goal {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding-block: 10px;
+  gap: var(--space-xs);
+}
+
+.goal + .goal {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.name {
+  font: var(--type-label-md);
+}
+
+.name small {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.checks {
+  grid-column: 1 / -1;
+}
+
+@media (pointer: coarse) {
+  .actions button {
+    min-inline-size: var(--space-target-touch);
+    min-block-size: var(--space-target-touch);
+  }
+}

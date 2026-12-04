@@ -1,0 +1,78 @@
+.stage {
+  display: grid;
+  gap: var(--space-sm);
+  width: min(100%, 960px);
+  margin-inline: auto;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.controls p,
+.legend small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.controls button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 var(--space-border) var(--color-primary);
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 220px);
+  align-items: start;
+  gap: var(--space-md);
+}
+
+.body[data-compact] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.body button[role="tab"] {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.rows:not([hidden]) {
+  display: grid;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-sm);
+}
+
+.legend {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.legend li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.legend small {
+  display: block;
+}
+
+.well {
+  --badge-ring-color: var(--color-surface-sunken);
+
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  inline-size: var(--app-shell-rail-icon-width);
+  block-size: var(--app-shell-rail-icon-height);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+}

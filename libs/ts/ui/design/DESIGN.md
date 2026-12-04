@@ -2062,9 +2062,6 @@ components:
   toolbar-story-phone: {width: 390px, height: 600px}
   limit-line: {height: 6px}
   limit-line-phone: {rounded: 30px}
-  limit-line-dialog: {width: 460px, padding: 20px}
-  limit-line-dialog-label: {width: 88px}
-  limit-line-dialog-duration: {size: 200ms}
   toggle-chips-filter-value: {width: 180px}
   toggle-chips-choice-icon: {size: 14px}
   toggle-chips-remove: {size: 22px}

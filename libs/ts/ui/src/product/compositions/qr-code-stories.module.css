@@ -1,0 +1,18 @@
+.phone {
+  --app-shell-phone-height: var(--qr-code-story-phone-height);
+}
+
+.phone :has(> nav[aria-label="Sections"]) {
+  block-size: var(--qr-code-story-phone-height);
+}
+
+.phone main {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.setup {
+  padding-block-start: var(--space-xs);
+}

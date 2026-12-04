@@ -1,0 +1,56 @@
+.stage {
+  max-inline-size: var(--widget-grid-story-width);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+}
+
+@media (width < 640px) {
+  .stage {
+    max-inline-size: var(--widget-grid-story-narrow-width);
+  }
+}
+
+.spaceTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.spaceTitle .spaceTile {
+  inline-size: var(--widget-grid-space-mark-size);
+  block-size: var(--widget-grid-space-mark-size);
+}
+
+.savedPhone {
+  display: grid;
+  gap: var(--space-sm);
+  margin-block-start: 28px;
+}
+
+.caption {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.phone {
+  --app-shell-phone-height: var(--widget-grid-story-shell-height);
+
+  max-inline-size: calc(var(--widget-grid-story-phone-width) + var(--space-xl));
+}
+
+.phone :where(div:has(> nav[aria-label="Sections"])) {
+  block-size: var(--widget-grid-story-shell-height);
+}
+
+.phone main {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.phoneGrid {
+  /* The specimen uses the approved 16px gutters inside the published shell. */
+  margin-inline: -5px;
+}

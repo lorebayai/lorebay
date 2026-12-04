@@ -1,0 +1,19 @@
+.surface.surface {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: min(100%, 44rem);
+  min-inline-size: 0;
+  padding: var(--space-md);
+  overflow-wrap: anywhere;
+}
+
+.surface h2 {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.narrow {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: min(100%, 20rem);
+}
