@@ -42,6 +42,7 @@ pub struct BulkRegistration {
     pub caller: IdempotencyCaller,
     pub key: IdempotencyKey,
     pub call: RouteCall,
+    /// The same whole-input SHA-256 digest accompanies every batch of the run.
     pub input_digest: RequestDigest,
     pub items: Vec<BulkItem>,
     pub received_at: SystemTime,

@@ -463,6 +463,52 @@ async fn bulk_run_registered_in_two_calls_binds_both_to_its_tenant() {
 }
 
 #[tokio::test]
+async fn registration_preserves_whole_input_digest_across_batches() -> Result<()> {
+    let fixture = notes_database().await;
+    let database = &fixture.state.database;
+    let input_digest = [0x5a; 32];
+    let received_at = fixture.state.clock.now();
+    for index in 0..2 {
+        let indices = index..index + 1;
+        let mut batch = bulk_registration(received_at, indices.clone());
+        batch.input_digest = RequestDigest::from_bytes(input_digest);
+        assert_eq!(
+            register(database, &batch).await?,
+            open_items(indices),
+            "each batch belongs to the run with the same whole-input digest"
+        );
+    }
+
+    let mut changed = bulk_registration(received_at, 2..3);
+    let mut changed_digest = input_digest;
+    changed_digest[31] ^= 1;
+    changed.input_digest = RequestDigest::from_bytes(changed_digest);
+    assert!(
+        matches!(
+            register(database, &changed).await,
+            Err(WriteError::Operation(IdempotencyError::KeyReused))
+        ),
+        "a batch with a different whole-input digest cannot reuse the run's key"
+    );
+
+    let stored: Vec<u8> = database
+        .connection()
+        .query_one(
+            Query::select()
+                .column(IdempotencyRun::RequestHash)
+                .from(IdempotencyRun::Table),
+        )
+        .await?
+        .context("the batches must have a run")?
+        .try_get_by_index(0)?;
+    assert_eq!(
+        stored, input_digest,
+        "the run retains the client's exact digest bytes"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn registration_rejects_reuse_and_oversized_batches() {
     let fixture = notes_database().await;
     let database = &fixture.state.database;
@@ -781,6 +827,12 @@ const EXPIRED_RECEIPT_AGE: Duration = Duration::from_secs(31 * 86_400);
 const FIXTURE_DEADLINE: Duration = Duration::from_secs(3);
 const CURRENT_LIMIT_KEY: &str = "sign-in:current";
 const EXPIRED_LIMIT_KEY: &str = "sign-in:expired";
+
+#[derive(DeriveIden)]
+enum IdempotencyRun {
+    RequestHash,
+    Table,
+}
 
 #[derive(DeriveIden)]
 enum RateLimit {

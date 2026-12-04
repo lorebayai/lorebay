@@ -69,7 +69,7 @@ pub struct RouteCall {
     pub object_ids: Vec<Uuid>,
 }
 
-/// SHA-256 over a call's canonical form.
+/// A SHA-256 digest of a canonical call or a bulk run's whole input.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RequestDigest([u8; 32]);
 
@@ -121,6 +121,12 @@ pub enum IdempotencyError {
 }
 
 impl RequestDigest {
+    /// Wraps the bytes of a SHA-256 digest the Host decoded from the wire.
+    /// Bulk registration stores the bytes exactly as given.
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// Digests the call and the typed request as JSON in its declared member order.
     pub fn of(call: &RouteCall, request: &impl Serialize) -> Result<Self, serde_json::Error> {
         Self::hash(call, Some(request))
