@@ -1,3 +1,4 @@
+import { refundPolicyDetail } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { DetailPageExample } from "../../patterns/detail-page/detail-page.examples";
 import { HarnessLogo } from "../agents/harness-logo";
@@ -25,6 +26,7 @@ function RefundPolicyExample({
 }) {
   return (
     <DetailPageExample
+      record={refundPolicyDetail}
       variant={panel || phone ? "facts-strip" : "side-facts"}
       phone={phone}
       status={<StatusLabel object="knowledge" state="to-review" />}

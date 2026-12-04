@@ -359,7 +359,7 @@ export function DoneLately(input: DoneLatelyProps) {
       }
     >
       {showBody &&
-        (totals.goalsAchieved > 0 ? (
+        (totals.goalsAchieved > 0 || totals.resultsAccepted > 0 ? (
           <div className={styles.body}>
             <WeekCounts {...totals} stale={stale} />
             {!compact && (

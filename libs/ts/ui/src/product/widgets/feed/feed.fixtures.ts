@@ -1,3 +1,13 @@
+import { invoiceKnowledgeProposal } from "../../story-data/knowledge-examples";
+import {
+  reconciliationQuestion,
+  couponUpdate,
+} from "../../story-data/work-examples";
+import { scenarioAgents } from "../../story-data/scenario-cast";
+import {
+  deliveredResults,
+  resultScenarios,
+} from "../../story-data/result-examples";
 import {
   agent,
   goalChecks,
@@ -70,7 +80,12 @@ const refundPolicy = required(
 const pricing = task("T-44");
 const refunds = task("T-41");
 const kit = task("T-29");
-const pricingFile = "pricing-sheet.csv";
+const pricingResult = required(
+  deliveredResults.find(({ taskKey }) => taskKey === pricing.key),
+);
+const pricingFile = required(
+  world.files.find(({ name }) => name === pricingResult.file),
+);
 const viewer = personRef(world.me.name);
 
 export const storyFeedEvents: readonly FeedEvent[] = [
@@ -100,19 +115,19 @@ export const storyFeedEvents: readonly FeedEvent[] = [
   },
   {
     ...context(
-      `${pricing.key}-result`,
-      pricing.agent,
-      pricing.space,
-      pricing.age,
+      `${pricingResult.taskKey}-result`,
+      pricingResult.agent,
+      pricingFile.space,
+      pricingResult.age,
     ),
-    goalId: goal("Crew pricing page").goalId,
+    goalId: goal(pricingResult.goal).goalId,
     kind: "result",
-    taskKey: pricing.key,
-    title: pricing.title,
-    state: "to-review",
+    taskKey: pricingResult.taskKey,
+    title: pricingResult.title,
+    state: pricingResult.review,
     file: {
-      name: pricingFile,
-      preview: required(storyLatestResultPreviews[pricingFile]),
+      name: pricingFile.name,
+      preview: required(storyLatestResultPreviews[pricingFile.name]),
     },
   },
   {
@@ -131,23 +146,27 @@ export const storyFeedEvents: readonly FeedEvent[] = [
     note: kit.now,
   },
   {
-    ...context("crew-pricing-page-coupon-update", "Quill", "crew", "1 d"),
+    ...context(
+      couponUpdate.id,
+      couponUpdate.agent,
+      couponUpdate.space,
+      couponUpdate.age,
+    ),
     ...goal("Crew pricing page"),
     kind: "goal-update",
-    text: "Old coupons retired. The pricing page check is next.",
+    text: couponUpdate.text,
   },
   {
     ...context(
-      "holiday-support-rota-achieved",
+      "customer-interview-round-achieved",
       "Tide",
       "research",
       "2 d",
       true,
     ),
-    goalId: "research/G-4",
+    ...goal("Customer interview round"),
     kind: "goal",
-    text: "Holiday support rota achieved · 3 of 3 checks",
-    checks: { passed: 3, failed: 0, total: 3 },
+    text: "Customer interview round achieved · 3 of 3 checks",
   },
 ];
 
@@ -168,39 +187,46 @@ export const storyFeedGallery = {
   size: "S",
 } satisfies FeedProps;
 
-const longAuthor = "Reconciliation helper for EMEA";
-
 export const storyFeedWorstCase = [
   {
-    ...context("emea-close-reconciliation-update", "Scout", "ops", "4 min"),
+    ...context(
+      "emea-close-reconciliation-update",
+      "Scout",
+      resultScenarios.emeaClose.spaceId,
+      "4 min",
+    ),
     actor: {
       kind: "agent",
-      id: "reconciliation-helper",
-      name: longAuthor,
+      ...scenarioAgents.emea,
       tone: "tint-1",
     },
-    goalId: "ops/emea-close",
+    goalId: `${resultScenarios.emeaClose.spaceId}/${resultScenarios.emeaClose.goal.id}`,
     kind: "goal-update",
-    text: "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?",
+    text: reconciliationQuestion,
   },
   {
-    ...context("T-1206-result", "Scout", "ops", "9 d"),
+    ...context(
+      `${resultScenarios.mullerTransfer.taskKey}-result`,
+      resultScenarios.mullerTransfer.agent,
+      resultScenarios.mullerTransfer.spaceId,
+      "9 d",
+    ),
     kind: "result",
-    taskKey: "T-1206",
-    title: "Überweisung an Müller GmbH",
+    taskKey: resultScenarios.mullerTransfer.taskKey,
+    title: resultScenarios.mullerTransfer.title,
     figure: "$1,240,000.00",
     state: "to-review",
   },
   {
     ...context(
-      "pricing-japanese-invoice-proposal",
-      "Quill",
-      "crew",
-      "1 d",
+      invoiceKnowledgeProposal.id,
+      invoiceKnowledgeProposal.proposer,
+      invoiceKnowledgeProposal.spaceId,
+      invoiceKnowledgeProposal.age,
       true,
     ),
     kind: "knowledge",
-    text: "Crew launch › 請求書の確認",
+    text: `${space(invoiceKnowledgeProposal.spaceId)?.name ?? invoiceKnowledgeProposal.spaceId} › ${invoiceKnowledgeProposal.title}`,
     state: "to-review",
   },
 ] satisfies readonly FeedEvent[];

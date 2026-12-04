@@ -1,3 +1,4 @@
+import { longForecast, longLaunchDeck } from "../story-data/task-list-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FileSpreadsheet, FileText, Image, Presentation } from "lucide-react";
 import type { ComponentProps } from "react";
@@ -31,27 +32,20 @@ function FileShelf({
 }) {
   return (
     <RecentFilesShelf {...props}>
-      {world.files.map((file) => {
-        const name =
-          worst && file.kind === "PDF"
-            ? "q4-vendor-payments-reconciliation-final-final-v7-signed.pdf"
-            : worst && file.kind === "Keynote"
-              ? "crew-launch-kit-americas-emea-apac-2026.key"
-              : file.name;
-        const by =
-          worst && file.by === "Dana Brooks"
-            ? "Maximiliana Oyelaran-Featherstonehaugh"
-            : file.by;
+      {(worst
+        ? [longForecast, longLaunchDeck, ...world.files]
+        : world.files
+      ).map((file) => {
         const identity = agent(file.by);
         return (
           <ScrollAreaItem render={<li />} key={file.name}>
             <FileTile
-              name={name}
+              name={file.name}
               href={`#${encodeURIComponent(file.name)}`}
               kind={file.kind}
               age={file.age}
               size={file.size}
-              author={{ kind: identity ? "agent" : "person", name: by }}
+              author={{ kind: identity ? "agent" : "person", name: file.by }}
               preview={{
                 kind: "kind",
                 icon: icons[file.kind],

@@ -11,6 +11,11 @@ import {
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
 import css from "../widget-content/widget-content.module.css";
+import {
+  Arrivals,
+  arrivalPoints,
+  type LatestResultsHistoricalArrival,
+} from "./latest-results";
 type CoverKind = "page" | "letter" | "slide" | "grid";
 
 export type ResultCard = {
@@ -24,6 +29,7 @@ export type ResultCard = {
   ageMinutes: number;
   reviewer?: boolean;
   age: string;
+  deliveredOn?: string;
   goal: string;
   file: string;
   version?: string;
@@ -123,7 +129,12 @@ export function HomeLatestResults({
   contributors,
   order,
 }: WidgetContentProps & {
-  data: { latestResults: readonly ResultCard[]; reviewedResultId?: string };
+  data: {
+    latestResults: readonly ResultCard[];
+    reviewedResultId?: string;
+    today?: string;
+    historicalArrivals?: readonly LatestResultsHistoricalArrival[];
+  };
 }) {
   const stateFor = (record: ResultCard) =>
     record.id === data.reviewedResultId && resultReview
@@ -134,8 +145,8 @@ export function HomeLatestResults({
     .sort(
       (a, b) =>
         (order === "review"
-          ? Number(b.reviewer && stateFor(b) === "to-review") -
-            Number(a.reviewer && stateFor(a) === "to-review")
+          ? Number(Boolean(b.reviewer) && stateFor(b) === "to-review") -
+            Number(Boolean(a.reviewer) && stateFor(a) === "to-review")
           : 0) ||
         (order === "space"
           ? (
@@ -146,7 +157,20 @@ export function HomeLatestResults({
           : 0) ||
         a.ageMinutes - b.ageMinutes,
     );
-  if (!records.length)
+  const points =
+    size === "L" && !phone && data.today
+      ? arrivalPoints(
+          records,
+          (data.historicalArrivals ?? []).filter(({ spaceId }) =>
+            inScope(scope, spaceId),
+          ),
+          data.today,
+        )
+      : undefined;
+  const arrivals = points?.some(({ value }) => value > 0) ? (
+    <Arrivals points={points} />
+  ) : null;
+  if (!records.length && !arrivals)
     return (
       <Empty
         name="Latest results"
@@ -225,9 +249,15 @@ export function HomeLatestResults({
     );
   }
 
-  return fullList ? (
-    <Pages records={records}>{shelf}</Pages>
-  ) : (
-    shelf(records.slice(0, preview ? 3 : sizeLimit[size]))
+  return (
+    <>
+      {records.length > 0 &&
+        (fullList ? (
+          <Pages records={records}>{shelf}</Pages>
+        ) : (
+          shelf(records.slice(0, preview ? 3 : sizeLimit[size]))
+        ))}
+      {arrivals}
+    </>
   );
 }

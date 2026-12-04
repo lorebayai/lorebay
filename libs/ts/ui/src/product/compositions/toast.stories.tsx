@@ -1,5 +1,7 @@
 "use client";
 
+import { longForecast } from "../story-data/task-list-examples";
+
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useLayoutEffect, useRef, useState } from "react";
 import {
@@ -28,7 +30,8 @@ function pinnedItems(worst: boolean): PinnedItem[] {
         ? "Refund policy for orders over the $500 cap, with every exception Dana approved this quarter"
         : entry.title,
       kind: "Knowledge",
-      space: ops.name,
+      space:
+        world.spaces.find(({ id }) => id === entry.space)?.name ?? entry.space,
       pinnedBy: world.me.name,
       pinned: true,
     },
@@ -43,13 +46,11 @@ function pinnedItems(worst: boolean): PinnedItem[] {
       pinned: true,
     },
     {
-      id: "forecast",
-      name: worst
-        ? "q4-vendor-payments-reconciliation-final-final-v7-signed.pdf"
-        : file.name,
+      id: worst ? longForecast.id : file.id,
+      name: worst ? longForecast.name : file.name,
       kind: "File",
       space: finance.name,
-      pinnedBy: file.by,
+      pinnedBy: worst ? longForecast.by : file.by,
       pinned: true,
     },
     {

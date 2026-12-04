@@ -1,3 +1,4 @@
+import { longOrganization } from "../story-data/scenario-cast";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   ChevronDown,
@@ -62,7 +63,7 @@ const organization = {
   word: "rowanfield",
 };
 const international = {
-  name: "Rowanfield Holdings International Research & Development",
+  name: longOrganization.name,
   width: 960,
   height: 240,
   mark: [130, 120, 190] as const,

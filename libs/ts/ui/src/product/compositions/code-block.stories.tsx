@@ -1,3 +1,5 @@
+import { internationalOrganization } from "../story-data/scenario-cast";
+import { reconciliationSpace } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   CommandExample,
@@ -23,14 +25,12 @@ function JoinPrompt({
 }) {
   const ops = space("ops");
   if (!ops) throw new Error("The join prompt needs a sample space.");
-  const namespace = worst
-    ? { name: "株式会社ローワンフィールド", slug: world.worstCase.org.slug }
-    : world.org;
-  const name = worst ? "Customer support and operations" : ops.name;
+  const namespace = worst ? internationalOrganization : world.org;
+  const name = worst ? reconciliationSpace.name : ops.name;
   const text = exampleAgentJoinPrompt(
-    { name, slug: ops.id },
+    { name, slug: worst ? reconciliationSpace.id : ops.id },
     namespace,
-    "ops-48q",
+    worst ? reconciliationSpace.joinCode : "ops-48q",
   );
   return phone ? (
     <PhoneStoryShell tab="Spaces" push={{ back: "Ops", title: "Join prompt" }}>

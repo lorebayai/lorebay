@@ -1,3 +1,4 @@
+import { refundReviewPane } from "../story-data/request-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { Button } from "../../primitives/button";
@@ -10,12 +11,10 @@ import {
   RequestPane,
   RequestRef,
 } from "../requests/request-pane";
-import {
-  storyRequest,
-  worstQuestion,
-} from "../requests/request-row/request-row.fixtures";
+import { storyRequest } from "../requests/request-row/request-row.fixtures";
 import { VerbCounts } from "../requests/verb-counts";
-import { agent, world } from "../story-data/world";
+import { reconciliationRequest } from "../story-data/work-examples";
+import { agent, space, world } from "../story-data/world";
 import styles from "./request-parts-stories.module.css";
 
 const meta = {
@@ -90,24 +89,37 @@ function Rows({
 }) {
   const [selected, select] = useState("r1");
   const [held, setHeld] = useState(true);
+  const items = worst
+    ? [
+        {
+          id: reconciliationRequest.id,
+          data: {
+            ...reconciliationRequest,
+            space: space(reconciliationRequest.spaceId)?.name,
+            target: undefined,
+          },
+        },
+        ...requests,
+      ]
+    : requests;
   return (
     <div className={worst ? styles.largeText : styles.stage}>
-      {requests.map(({ id, data }, index) => (
+      {items.map(({ id, data }, index) => (
         <QueueRow
           key={id}
           id={id}
           kind={data.kind}
           actor={{
             type: "agent",
-            name: worst ? longName : (data.asker?.name ?? world.me.name),
+            name: data.asker?.name ?? world.me.name,
             tint: agent(data.asker?.name ?? "")?.tint,
           }}
-          words={worst ? worstQuestion.data.question : data.question}
+          words={data.question}
           when={data.age}
           detail={
-            held && index === 0
+            held && id === question.id
               ? "Answered Refund $640"
-              : `${worst ? longName : (data.asker?.name ?? world.me.name)} · ${data.target?.title ?? data.space}`
+              : `${data.asker?.name ?? world.me.name} · ${data.target?.title ?? data.space ?? ""}`
           }
           detailSuffix={index === 3 ? "you can also decide" : undefined}
           phone={phone}
@@ -117,7 +129,7 @@ function Rows({
           }}
           outcomeCue={index === 2}
           onUndo={
-            held && index === 0
+            held && id === question.id
               ? () => {
                   setHeld(false);
                 }
@@ -174,7 +186,7 @@ function PaneExample({
   flow?: boolean;
 }) {
   const [open, setOpen] = useState(true);
-  const { data, options } = worst ? worstQuestion : question;
+  const { data, options } = worst ? refundReviewPane : question;
   const [answer, setAnswer] = useState(outcome ? options[0] : undefined);
   const pane = (
     <RequestPane
@@ -182,16 +194,14 @@ function PaneExample({
       head={
         <>
           <RequestChip kind={data.kind} blocking={!answer} />
-          <RequestRef
-            space={room}
-            target={worst ? { ...target, title: data.question } : target}
-          />
+          {!worst && <RequestRef space={room} target={target} />}
         </>
       }
       words={<h2 className={styles.words}>{data.question}</h2>}
       evidence={
         <p className={styles.words}>
-          {worst ? longName : harbor.name} · {data.meanwhile}
+          {data.asker?.name}
+          {"meanwhile" in data && data.meanwhile ? ` · ${data.meanwhile}` : ""}
         </p>
       }
       footer={
@@ -213,7 +223,7 @@ function PaneExample({
         answer ? (
           <OutcomeLine
             words={`Answered ${answer}`}
-            detail={`Relayed by ${worst ? longName : harbor.name}`}
+            detail={`Relayed by ${data.asker?.name ?? world.me.name}`}
             action={{
               label: "Undo",
               run: () => {

@@ -112,8 +112,9 @@ export function SettingsPhoneLayout({
 
   function closePage(event?: MouseEvent<HTMLElement>) {
     const animate = event ? event.detail > 0 : true;
+    const visitKey = visit?.key;
     setVisit((previous) =>
-      previous?.phase === "open"
+      previous?.phase === "open" && previous.key === visitKey
         ? { ...previous, phase: animate ? "closing" : "closed", animate }
         : previous,
     );

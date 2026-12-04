@@ -22,7 +22,7 @@ import {
 import {
   HeldAnswer,
   holdAnswer,
-  holdMilliseconds,
+  useAnswerHold,
   type Held,
 } from "../waiting-on-you/waiting-on-you-answer";
 import styles from "./my-agents.module.css";
@@ -346,18 +346,9 @@ export function MyAgents({
   const [held, setHeld] = useState<ReadonlyMap<string, Held>>(new Map());
   const [settled, setSettled] = useState<ReadonlySet<string>>(new Set());
   const [announcement, setAnnouncement] = useState("");
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const answerHold = useAnswerHold(onAnswer);
   const focus = useRef<FocusTarget>(undefined);
   const root = useRef<HTMLDivElement>(null);
-  const commit = useRef(onAnswer);
-
-  useLayoutEffect(() => {
-    const pending = timers.current;
-    return () => {
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
-    };
-  }, []);
 
   function requestElement(id: string) {
     return Array.from(
@@ -390,33 +381,12 @@ export function MyAgents({
     (control ?? heading)?.focus({ preventScroll: true });
   });
 
-  useLayoutEffect(() => {
-    commit.current = onAnswer;
-    const pending = timers.current;
-    if (onAnswer || !pending.size) return;
-    for (const [requestId, timer] of pending) {
-      clearTimeout(timer);
-      const element = requestElement(requestId);
-      const row = element?.closest<HTMLElement>("[data-agent-row]");
-      if (
-        row?.dataset.agentRow &&
-        element?.contains(row.ownerDocument.activeElement)
-      ) {
-        focus.current = { agentId: row.dataset.agentRow, phase: "recover" };
-      }
-    }
-    pending.clear();
-    setHeld(new Map());
-    setAnnouncement("Answer canceled.");
-  }, [onAnswer]);
-
   function choose(
     agent: MyAgentsRecord,
     request: MyAgentsRequest,
     option: AnswerOption,
   ) {
     const requestId = request.id;
-    if (!commit.current || timers.current.has(requestId)) return;
     const answer = {
       agentId: agent.id,
       requestId,
@@ -424,14 +394,7 @@ export function MyAgents({
       text: option.label,
     };
     const feedback = holdAnswer({ ...answer, kind: "option" });
-    focus.current = { requestId, phase: "undo" };
-    setHeld((previous) => new Map(previous).set(requestId, feedback));
-    // The held answer announces itself; clearing lets a repeated Undo announce again.
-    setAnnouncement("");
-    const timer = setTimeout(() => {
-      const deliver = commit.current;
-      if (!deliver || timers.current.get(requestId) !== timer) return;
-      timers.current.delete(requestId);
+    const pending = answerHold.hold(answer, () => {
       const element = requestElement(requestId);
       if (element?.contains(element.ownerDocument.activeElement)) {
         focus.current = { agentId: agent.id, phase: "recover" };
@@ -442,17 +405,17 @@ export function MyAgents({
         return next;
       });
       setSettled((previous) => new Set(previous).add(requestId));
-      deliver(answer);
-    }, holdMilliseconds);
-    timers.current.set(requestId, timer);
+    });
+    if (!pending) return;
+    focus.current = { requestId, phase: "undo" };
+    setHeld((previous) => new Map(previous).set(requestId, feedback));
+    // The held answer announces itself; clearing lets a repeated Undo announce again.
+    setAnnouncement("");
   }
 
   function undo(requestId: string) {
-    const timer = timers.current.get(requestId);
     const answer = held.get(requestId)?.answer;
-    if (timer === undefined || answer?.kind !== "option") return;
-    clearTimeout(timer);
-    timers.current.delete(requestId);
+    if (!answer || !answerHold.cancel(requestId)) return;
     focus.current = { requestId, optionId: answer.optionId, phase: "answer" };
     setHeld((previous) => {
       const next = new Map(previous);

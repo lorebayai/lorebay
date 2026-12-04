@@ -32,6 +32,8 @@ export async function openApprovalSelect({
 export function ApprovalSelect({
   space = "Customer research",
   organization = "Rowanfield",
+  alternateOrganization = longOrganization,
+  domain,
   worst = false,
   phone = false,
   open = false,
@@ -39,6 +41,8 @@ export function ApprovalSelect({
 }: {
   space?: string;
   organization?: string;
+  alternateOrganization?: string;
+  domain?: string;
   worst?: boolean;
   phone?: boolean;
   open?: boolean;
@@ -49,7 +53,7 @@ export function ApprovalSelect({
   const options = [
     {
       value: "anyone",
-      label: `Anyone in ${worst ? longOrganization : organization}`,
+      label: `Anyone in ${worst ? alternateOrganization : organization}`,
       description: "Joins at once.",
     },
     {
@@ -64,7 +68,7 @@ export function ApprovalSelect({
     },
     {
       value: "domain",
-      label: `Only ${worst ? longDomain : "rowanfield.example"} addresses`,
+      label: `Only ${domain ?? (worst ? longDomain : "rowanfield.example")} addresses`,
       description: "Needs a verified domain.",
       disabled: true,
     },

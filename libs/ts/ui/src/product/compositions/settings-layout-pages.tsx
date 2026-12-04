@@ -9,7 +9,7 @@ import {
   Users,
   Webhook,
 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { sampleProviders } from "../../blocks/auth/oauth-buttons/oauth-buttons.examples";
 import type { SettingsNavSection } from "../../blocks/settings/settings-nav";
 import { Icon } from "../../icon";
@@ -103,20 +103,33 @@ function OpenLink({
   );
 }
 
-function WaysToSignIn({ phone, notify }: { phone: boolean; notify: Notify }) {
+export function useSecurityExample() {
   const [methods, setMethods] = useState<SignInMethodsState>(
     world.signIn.methods,
   );
   const [recentSignIn, setRecentSignIn] = useState(false);
-  const update = useRef<number>(undefined);
+  const [signedOut, setSignedOut] = useState(false);
+  return {
+    methods,
+    setMethods,
+    recentSignIn,
+    setRecentSignIn,
+    signedOut,
+    setSignedOut,
+  };
+}
 
-  useEffect(
-    () => () => {
-      window.clearTimeout(update.current);
-    },
-    [],
-  );
+type SecurityExample = ReturnType<typeof useSecurityExample>;
 
+function WaysToSignIn({
+  phone,
+  notify,
+  example: { methods, setMethods, recentSignIn, setRecentSignIn },
+}: {
+  phone: boolean;
+  notify: Notify;
+  example: SecurityExample;
+}) {
   return (
     <SettingsTray
       heading="Ways to sign in"
@@ -155,7 +168,7 @@ function WaysToSignIn({ phone, notify }: { phone: boolean; notify: Notify }) {
             return true;
           }
           return new Promise((resolve) => {
-            update.current = window.setTimeout(() => {
+            window.setTimeout(() => {
               setMethods((current) => ({
                 ...current,
                 linked: { ...current.linked, [provider]: world.me.email },
@@ -172,17 +185,28 @@ function WaysToSignIn({ phone, notify }: { phone: boolean; notify: Notify }) {
 export function SecuritySettings({
   phone = false,
   notify,
+  example,
 }: {
   phone?: boolean;
   notify: Notify;
+  example?: SecurityExample;
 }) {
+  const ownExample = useSecurityExample();
+  const security = example ?? ownExample;
   const browsers = (
-    <BrowserSettings variant={phone ? "stacked" : undefined} notify={notify} />
+    <BrowserSettings
+      variant={phone ? "stacked" : undefined}
+      notify={notify}
+      signedOut={security.signedOut}
+      onSignOut={() => {
+        security.setSignedOut(true);
+      }}
+    />
   );
   return (
     <>
       {phone && browsers}
-      <WaysToSignIn phone={phone} notify={notify} />
+      <WaysToSignIn phone={phone} notify={notify} example={security} />
       <TwoStepSignIn
         phone={phone}
         variant={phone ? "stacked" : undefined}

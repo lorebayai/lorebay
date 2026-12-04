@@ -1,6 +1,10 @@
+import { knowledgeTree } from "../story-data/knowledge-examples";
+import { recentWork } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   ChevronDown,
+  FileText,
+  Folder,
   House,
   Inbox,
   Layers,
@@ -12,6 +16,8 @@ import {
 import { Breadcrumb } from "../../patterns/breadcrumb";
 import { Icon } from "../../icon";
 import { Badge } from "../../primitives/badge";
+import type { TreeNode } from "../../primitives/tree";
+import { world } from "../story-data/world";
 import { Tile } from "../../primitives/tile";
 import {
   DrillInExample,
@@ -26,6 +32,18 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const stale = <StatusLabel object="knowledge" state="stale" />;
+type SampleNode = (typeof knowledgeTree.standard)[number];
+function treeNodes(entries: readonly SampleNode[]): TreeNode[] {
+  return entries.map((record) => ({
+    value: record.id,
+    label: record.title,
+    icon: record.children ? Folder : FileText,
+    count: record.children?.length,
+    children: record.children && treeNodes(record.children),
+    annotation: record.stale ? stale : undefined,
+  }));
+}
+
 const sections = ["Overview", "Goals", "Tasks", "Knowledge", "Files", "Feed"];
 const tabs = [
   { label: "Home", icon: House },
@@ -42,9 +60,9 @@ function SpaceHeading() {
         <Tile icon={Wrench} size="phone" tone="tint-1" />
         <div className={styles.identity}>
           <strong>
-            Ops <Icon icon={ChevronDown} />
+            {recentWork.goalSpace.name} <Icon icon={ChevronDown} />
           </strong>
-          <span>Rowanfield</span>
+          <span>{world.org.name}</span>
         </div>
         <span className={styles.search}>
           <Icon icon={Search} size="md" />
@@ -84,6 +102,17 @@ function knowledge(state?: TreeExampleState): Story {
     render: () => (
       <TreeExample
         state={state}
+        rootContext={{
+          label: recentWork.goalSpace.name,
+          href: `/${world.org.slug}/${recentWork.goalSpace.id}`,
+        }}
+        source={treeNodes(
+          state === "empty"
+            ? knowledgeTree.empty
+            : state === "worst"
+              ? knowledgeTree.worst
+              : knowledgeTree.standard,
+        )}
         stale={stale}
         renderBreadcrumb={(trail) => (
           <div className={styles.crumb}>
@@ -108,6 +137,7 @@ export const KnowledgeOnPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   render: () => (
     <DrillInExample
+      source={treeNodes(knowledgeTree.standard)}
       stale={stale}
       chromeBefore={<SpaceHeading />}
       chromeAfter={<SpaceTabs />}

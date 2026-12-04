@@ -1,9 +1,13 @@
+import {
+  researchListRows,
+  researchPaginationRows,
+} from "../story-data/task-list-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GroupedExample } from "../../patterns/list-page/list-page.examples";
 import { AgentMark } from "../shared/agent-mark";
 import { SamplePromptAction, SampleRows } from "../shared/sample-rows";
 import { StatusLabel } from "../shared/status-label";
-import { agent, person, world } from "../story-data/world";
+import { agent, person, space, world } from "../story-data/world";
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
@@ -12,9 +16,17 @@ const meta = {
   component: GroupedExample,
   parameters: { layout: "fullscreen" },
   args: {
+    source: researchListRows,
+    scope: {
+      name: space("research")?.name ?? "Customer research",
+      path: `/${world.org.slug}/research`,
+      address: `lorebay.example.com/${world.org.slug}/research/tasks`,
+    },
     sample: <SampleRows />,
     promptAction: (
-      <SamplePromptAction prompt="List the current tasks in Ops and summarize what needs my attention." />
+      <SamplePromptAction
+        prompt={`List the current tasks in ${space("research")?.name ?? "Customer research"} and summarize what needs my attention.`}
+      />
     ),
     parts: {
       label: ({ state, age }) =>
@@ -56,5 +68,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Grouped: Story = {};
-export const WorstCase: Story = { args: { worst: true } };
+export const WorstCase: Story = {
+  args: { worst: true, source: researchPaginationRows },
+};
 export const Empty: Story = { args: { mode: "empty" } };

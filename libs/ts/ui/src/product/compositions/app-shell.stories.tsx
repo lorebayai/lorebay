@@ -1,3 +1,4 @@
+import { recentWork } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   ArrowLeft,
@@ -145,23 +146,30 @@ const summaries = {
   notifications: "Waiting on you · digest 8:00 AM",
 };
 
+const recentGoalRoute = {
+  area: "spaces",
+  spaceId: recentWork.goal.space,
+  section: "goals",
+  goal: recentWork.goal.name,
+} satisfies Route;
+
 const recent: readonly CommandPaletteItem[] = [
   {
     id: "vendor",
-    title: "Vendor payments",
-    description: "Goal in Ops & support · updated 2h ago",
+    title: recentGoalRoute.goal,
+    description: `Goal in ${recentWork.goalSpace.name} · updated 2h ago`,
     icon: Target,
   },
   {
     id: "research",
-    title: "Customer research",
-    description: "Space · 12 people, 4 agents",
+    title: recentWork.space.name,
+    description: `Space · ${String(recentWork.space.people)} people, ${String(recentWork.space.agents)} ${recentWork.space.agents === 1 ? "agent" : "agents"}`,
     icon: Wrench,
   },
   {
     id: "refund",
-    title: "Refund order #4821",
-    description: "Harbor asks you · 1d ago",
+    title: recentWork.requestTitle,
+    description: `${recentWork.request.agent} asks you · ${recentWork.request.age} ago`,
     icon: Inbox,
   },
 ];
@@ -719,14 +727,7 @@ function ShellSpecimen({
             recent={recent}
             groups={[{ id: "matches", label: "Results", items: recent }]}
             onSelect={({ id }) => {
-              if (id === "vendor")
-                navigate(
-                  {
-                    ...spaceRoute("ops", "goals"),
-                    goal: "Vendor payments",
-                  },
-                  route,
-                );
+              if (id === "vendor") navigate(recentGoalRoute, route);
               else navigate(id === "research" ? ops : { area: "inbox" });
             }}
           />

@@ -1,3 +1,6 @@
+import { recentWork } from "../story-data/work-examples";
+import { scenarioPeople } from "../story-data/scenario-cast";
+import { longForecast } from "../story-data/task-list-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   Bell,
@@ -70,23 +73,23 @@ const recent: StoryItem[] = [
   {
     id: "recent-goal",
     icon: Target,
-    title: "Vendor payments",
-    description: "Goal in Ops & support · updated 2h ago",
-    destination: ["Ops & support", "Goals", "Vendor payments"],
+    title: recentWork.goal.name,
+    description: `Goal in ${recentWork.goalSpace.name} · updated 2h ago`,
+    destination: [recentWork.goalSpace.name, "Goals", recentWork.goal.name],
   },
   {
     id: "recent-space",
     icon: Wrench,
-    title: "Customer research",
-    description: "Space · 12 people, 4 agents",
-    destination: ["Customer research", "Overview"],
+    title: recentWork.space.name,
+    description: `Space · ${String(recentWork.space.people)} people, ${String(recentWork.space.agents)} ${recentWork.space.agents === 1 ? "agent" : "agents"}`,
+    destination: [recentWork.space.name, "Overview"],
   },
   {
     id: "recent-request",
     icon: Inbox,
-    title: "Refund order #4821",
-    description: "Harbor asks you · 1d ago",
-    destination: ["Inbox", "Refund order #4821"],
+    title: recentWork.requestTitle,
+    description: `${recentWork.request.agent} asks you · ${recentWork.request.age} ago`,
+    destination: ["Inbox", recentWork.requestTitle],
   },
 ];
 
@@ -159,7 +162,7 @@ function namedGroups(worst: boolean): CommandPaletteGroup[] {
   const goals: StoryItem[] = world.goals.map((goal) => {
     const owner =
       worst && goal.name === "Vendor payments"
-        ? "Maximiliana Oyelaran-Featherstonehaugh"
+        ? scenarioPeople.maximiliana.name
         : goal.owner;
     return {
       id: `goal-${goal.space}-${goal.key}`,
@@ -176,10 +179,8 @@ function namedGroups(worst: boolean): CommandPaletteGroup[] {
   if (worst) {
     files.push(
       fileItem({
-        name: "q4-vendor-payments-reconciliation-final-final-v7-signed.pdf",
+        ...longForecast,
         kind: "PDF",
-        size: "2.4 MB",
-        space: "ops",
       }),
     );
   }

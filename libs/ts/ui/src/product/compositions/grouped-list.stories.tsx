@@ -25,12 +25,13 @@ import { Tray, TrayHeader } from "../../primitives/tray";
 import { AgentMark } from "../shared/agent-mark";
 import { SamplePromptAction, SampleRows } from "../shared/sample-rows";
 import { StatusLabel } from "../shared/status-label";
+import {
+  researchTasks as tasks,
+  worstResearchTasks as worstTasks,
+  type ListTask as Task,
+} from "../story-data/task-list-examples";
 import { agent, person, space, world } from "../story-data/world";
 import styles from "../../patterns/grouped-list/grouped-list-composition.module.css";
-
-type Task = Omit<(typeof world.tasks)[number], "state"> & {
-  state: (typeof world.tasks)[number]["state"] | "Returned";
-};
 
 const stateGroups = [
   { id: "waiting", title: "Waiting on people", states: ["Waiting"] },
@@ -44,62 +45,6 @@ const stateGroups = [
     states: ["Done"],
     defaultOpen: false,
   },
-];
-
-const tasks: readonly Task[] = [
-  ...world.tasks.filter((task) => task.space === "research"),
-  {
-    key: "T-49",
-    title: "Refunds batch 4",
-    agent: "Harbor",
-    space: "research",
-    state: "Planned",
-    now: "Starts after T-41",
-    age: "",
-  },
-  {
-    key: "T-50",
-    title: "Partner FAQ",
-    agent: "Tide",
-    space: "research",
-    state: "Done",
-    now: "Answered 12 questions",
-    age: "1 d",
-  },
-  {
-    key: "T-51",
-    title: "Refund email macros",
-    agent: "Harbor",
-    space: "research",
-    state: "Returned",
-    now: "Miles returned v1: check answer 9 against the cap",
-    age: "5 h",
-  },
-];
-
-const worstAgent: Readonly<Record<string, string>> = {
-  "T-47": "Invoice-reconciliation-eu-west",
-  "T-48": "Quill",
-  "T-49": "Scout",
-};
-
-const worstTasks: readonly Task[] = [
-  ...tasks.map((task) => ({
-    ...task,
-    agent: worstAgent[task.key] ?? task.agent,
-  })),
-  ...Array.from({ length: 12 }, (_, i): Task => ({
-    key: `T-${String(55 + i)}`,
-    title:
-      i === 0
-        ? "Reconcile October refunds for Tidewater Print and three partner accounts in the EU"
-        : `Partner follow-up ${String(i)}`,
-    agent: i % 3 === 2 ? "Tide" : "Harbor",
-    space: "research",
-    state: "Working",
-    age: `${String((i + 1) * 9)} min`,
-    now: i === 0 ? "Matched 41 of 96 orders" : "Reading the partner thread",
-  })),
 ];
 
 const ageUnits = { min: 1, h: 60, d: 1440 } as const;

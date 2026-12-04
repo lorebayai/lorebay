@@ -1,3 +1,6 @@
+import { outcomeSamples } from "../../story-data/work-examples";
+import { scenarioAgents } from "../../story-data/scenario-cast";
+import { scenarioGoals } from "../../story-data/work-examples";
 import { agent, person, space, world } from "../../story-data/world";
 import {
   storyLatestResults,
@@ -101,27 +104,30 @@ export const storyDoneLatelyHidden = {
   weeks: weeks.map((week) => ({
     ...week,
     goalsAchieved: week.weekOf === "2026-11-09" ? 1 : 0,
+    resultsAccepted: week.weekOf === "2026-11-16" ? 0 : week.resultsAccepted,
   })),
 } satisfies DoneLatelyProps;
 
 const reconciliation = {
-  name: "Reconciliation helper for EMEA",
+  name: scenarioAgents.emea.name,
   tone: "tint-1",
 } as const;
 const worstResults = [
   {
-    id: "november-invoices",
-    title:
-      "Überweisung an Müller GmbH: November invoices 4410 to 4480, every credit note matched",
+    id: outcomeSamples.november.id,
+    title: outcomeSamples.november.title,
     agent: reconciliation,
     space: finance,
     acceptedOn: today,
     acceptedBy: dana.name,
-    file: { kind: "PDF", facts: "212 pages" },
+    file: {
+      kind: outcomeSamples.november.kind,
+      facts: outcomeSamples.november.facts,
+    },
   },
   {
-    id: "coupon-export",
-    title: "請求書の確認",
+    id: outcomeSamples.coupon.id,
+    title: outcomeSamples.coupon.title,
     agent: { name: quill.name, tone: tones[quill.tint] },
     space: pricing,
     acceptedOn: "2026-11-20",
@@ -138,11 +144,10 @@ export const storyDoneLatelyWorstCase = {
   ...storyDoneLatelyHome,
   goals: [
     {
-      id: "vendor-reconciliation",
-      title:
-        "Reconcile every vendor invoice from the October and November batches before the year closes",
+      id: scenarioGoals.reconciliation.id,
+      title: scenarioGoals.reconciliation.title,
       agent: reconciliation,
-      space: finance,
+      space: spaceRef(scenarioGoals.reconciliation.spaceId),
       achievedOn: today,
       checks: 12,
     },
@@ -176,9 +181,7 @@ export const storyDoneLatelyOrdering = {
     required(worstResults[0]),
     ...results,
     seventh,
-    { ...seventh, id: "brief", title: "Spring pricing brief" },
-    { ...seventh, id: "catalog", title: "Price catalog" },
-    { ...seventh, id: "quote", title: "Customer quote" },
+    ...outcomeSamples.extra.map((sample) => ({ ...seventh, ...sample })),
   ],
   weeks: [
     ...weeks,

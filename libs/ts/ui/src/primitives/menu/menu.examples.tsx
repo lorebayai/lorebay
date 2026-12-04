@@ -89,6 +89,10 @@ export type RowActionsExampleProps = Pick<
   "defaultOpen" | "presentation"
 > & {
   owner?: string;
+  goal?: string;
+  space?: string;
+  url?: string;
+  alternateOrganization?: string;
   status?: ReactNode;
   progress?: ReactNode;
   renderFrame?: (body: ReactNode) => ReactNode;
@@ -100,6 +104,10 @@ export function RowActionsExample({
   presentation = "popover",
   defaultOpen = true,
   owner = "Dana Brooks",
+  goal = goalName,
+  space = "Ops & support",
+  url = "https://lorebay.example.com/rowanfield/ops/goals/G-1",
+  alternateOrganization = "Rowanfield Holdings International Research & Development",
   status,
   progress,
   renderFrame,
@@ -114,9 +122,7 @@ export function RowActionsExample({
   );
   const requests = worst ? 1284 : 1;
   const requestsCountId = useId();
-  const move = worst
-    ? "Move to Rowanfield Holdings International Research & Development…"
-    : "Move to…";
+  const move = worst ? `Move to ${alternateOrganization}…` : "Move to…";
 
   useEffect(() => {
     if (!open || copyStatus !== "copied") return;
@@ -131,9 +137,7 @@ export function RowActionsExample({
   async function copyLink() {
     if (copyStatus === "copied") return;
     try {
-      await navigator.clipboard.writeText(
-        "https://lorebay.example.com/rowanfield/ops/goals/G-1",
-      );
+      await navigator.clipboard.writeText(url);
       setCopyStatus("copied");
     } catch {
       setCopyStatus("failed");
@@ -154,9 +158,9 @@ export function RowActionsExample({
         <Card size="tight">
           <div className={styles.goal}>
             <div className={styles.goalCopy}>
-              <span>{goalName}</span>
+              <span>{goal}</span>
               <InlineOverflow as="span" className={styles.owner}>
-                Ops & support · {owner}
+                {space} · {owner}
               </InlineOverflow>
             </div>
             {status ?? <StateChip tone="risk">At risk</StateChip>}
@@ -167,7 +171,7 @@ export function RowActionsExample({
                 <IconButton
                   icon={Ellipsis}
                   size="sm"
-                  label={`Actions for ${goalName}`}
+                  label={`Actions for ${goal}`}
                 />
               }
             />
@@ -186,7 +190,7 @@ export function RowActionsExample({
         {copyStatus === "copied" && "Link copied"}
         {copyStatus === "failed" && "Could not copy link"}
       </VisuallyHidden>
-      <MenuContent align="end" aria-label={goalName} className={styles.actions}>
+      <MenuContent align="end" aria-label={goal} className={styles.actions}>
         <MenuItem value="open" label="Open">
           <Icon icon={ArrowRight} />
           <span className={styles.label}>Open</span>

@@ -1,3 +1,9 @@
+import {
+  crewPreviewFolder,
+  pinnedScenarios,
+  reconciliationEvidence,
+} from "../../story-data/access-examples";
+import { deliveredResults } from "../../story-data/result-examples";
 import { File, FileSpreadsheet } from "lucide-react";
 import type { CheckPipItem } from "../../goals/check-pips";
 import { agent, person, space, world } from "../../story-data/world";
@@ -73,12 +79,13 @@ function entryPin(title: string): PinnedRecord {
   };
 }
 
+const refundMacro = deliveredResults.find(({ taskKey }) => taskKey === "T-43");
 const task = world.tasks.find(({ key }) => key === "T-41");
 const forecast = world.files.find(({ name }) => name === "Q4-forecast.xlsx");
 const partnerKit = world.files.find(
   ({ name }) => name === "crew-launch-preview.key",
 );
-if (!task || !forecast || !partnerKit)
+if (!task || !forecast || !partnerKit || !refundMacro?.space)
   throw new Error("The pins example requires a sample file and live view.");
 
 export const storyPinnedInput = {
@@ -116,20 +123,20 @@ export const storyPinnedInput = {
       summary: task.now,
     },
     {
-      id: "partner-kit",
+      id: partnerKit.id,
       kind: "file",
       access: "unavailable",
       title: partnerKit.name,
-      space: spaceLabel("research"),
+      space: spaceLabel(partnerKit.space),
     },
     goalPin("Q4 customer stories"),
     {
       id: "refund-macro",
       kind: "file",
       access: "open",
-      title: "refund-macro.md",
-      space: spaceLabel("research"),
-      href: "/spaces/research/files/refund-macro?v=2",
+      title: refundMacro.file,
+      space: spaceLabel(refundMacro.space),
+      href: `/spaces/${refundMacro.space}/files/refund-macro?v=2`,
       preview: {
         kind: "md",
         head: "Refund macro",
@@ -141,79 +148,86 @@ export const storyPinnedInput = {
     },
     entryPin("Interviewer checklist"),
     {
-      id: "partner-kit-folder",
+      id: crewPreviewFolder.id,
       kind: "link",
-      access: "open",
-      title: "Crew launch preview folder",
-      space: spaceLabel("research"),
-      href: "/spaces/research/files/partner-kit-folder",
-      source: "Google Drive",
+      access: "unavailable",
+      title: crewPreviewFolder.title,
+      space: spaceLabel(crewPreviewFolder.spaceId),
     },
   ],
 } satisfies Pick<PinnedProps, "context" | "pins">;
 
+const { goal, statement } = reconciliationEvidence;
+const { invoice, creditNotes, shortLink, exports: archive } = pinnedScenarios;
+function recordPath(record: { spaceId: string; id: string }, category: string) {
+  return `/spaces/${record.spaceId}/${category}/${record.id}`;
+}
+
 export const storyPinnedWorstCase: readonly PinnedRecord[] = [
   {
-    id: "emea-reconciliation",
+    id: goal.id,
     kind: "goal",
     access: "open",
-    title:
-      "Reconcile every vendor invoice from the October and November batches before the year closes",
-    space: spaceLabel("ops"),
-    href: "/spaces/ops/goals/emea-reconciliation",
+    title: goal.title,
+    space: spaceLabel(goal.spaceId),
+    href: recordPath(goal, "goals"),
     state: "off",
     checks: fillChecks([], 12),
   },
   {
-    id: "november-statements",
+    id: statement.id,
     kind: "file",
     access: "open",
-    title: "Überweisung an Müller GmbH, Kontoauszug November, alle Konten.pdf",
-    space: spaceLabel("ops"),
-    href: "/spaces/ops/files/november-statements?v=12",
-    preview: { kind: "kind", icon: File, extension: "PDF", size: "212 pages" },
+    title: statement.title,
+    space: spaceLabel(statement.spaceId),
+    href: `${recordPath(statement, "files")}?v=${statement.verifiedVersion.slice(1)}`,
+    preview: {
+      kind: "kind",
+      icon: File,
+      extension: "PDF",
+      size: statement.pages,
+    },
     version: {
-      label: "v12",
+      label: statement.verifiedVersion,
       newer: {
-        label: "v13",
-        href: "/spaces/ops/files/november-statements?v=13",
+        label: statement.newerVersion,
+        href: `${recordPath(statement, "files")}?v=${statement.newerVersion.slice(1)}`,
       },
     },
   },
   {
-    id: "invoice-check",
+    id: invoice.id,
     kind: "entry",
     access: "open",
-    title: "請求書の確認",
-    space: spaceLabel("crew"),
-    href: "/spaces/crew/knowledge/invoice-check",
+    title: invoice.title,
+    space: spaceLabel(invoice.spaceId),
+    href: recordPath(invoice, "knowledge"),
   },
   {
-    id: "match-credit-notes",
+    id: creditNotes.id,
     kind: "live-view",
     access: "open",
-    title: "Match every credit note",
-    space: spaceLabel("ops"),
-    href: "/spaces/ops/tasks/match-credit-notes/live",
+    title: creditNotes.title,
+    space: spaceLabel(creditNotes.spaceId),
+    href: `${recordPath(creditNotes, "tasks")}/live`,
     state: "working",
-    by: by("Reconciliation helper for EMEA"),
-    summary: "Matched 1,240,000 of 1,240,000 rows",
+    by: by(creditNotes.agent),
+    summary: creditNotes.summary,
   },
   {
-    id: "x",
+    id: shortLink.id,
     kind: "link",
     access: "open",
-    title: "x",
-    space: spaceLabel("research"),
-    href: "/spaces/research/files/x",
-    source: "Google Drive",
+    title: shortLink.title,
+    space: spaceLabel(shortLink.spaceId),
+    href: recordPath(shortLink, "files"),
+    source: shortLink.source,
   },
   {
-    id: "emea-exports",
+    id: archive.id,
     kind: "file",
     access: "unavailable",
-    title:
-      "Reconciliation helper for EMEA, every export, October to December.zip",
-    space: spaceLabel("research"),
+    title: archive.title,
+    space: spaceLabel(archive.spaceId),
   },
 ];

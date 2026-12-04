@@ -63,6 +63,10 @@ export type ThisWeekProps = Omit<
 
 type ScheduledDeadline = { deadline: ThisWeekDeadline; day: number };
 
+function deadlineTime({ deadline }: ScheduledDeadline) {
+  return deadline.kind === "request" ? (deadline.time ?? "24:00") : "24:00";
+}
+
 const title = "This week";
 const weekLength = 7;
 const agendaLimits = { S: 3, M: 5, L: 8, phone: 3 } as const;
@@ -294,7 +298,11 @@ export function ThisWeek({
     .filter(({ space }) => !scopeIds?.length || scopeIds.includes(space.id))
     .map((deadline) => ({ deadline, day: isoCalendarDay(deadline.due) }))
     .filter(({ day }) => Number.isFinite(day))
-    .sort((first, second) => first.day - second.day);
+    .sort(
+      (first, second) =>
+        first.day - second.day ||
+        deadlineTime(first).localeCompare(deadlineTime(second)),
+    );
   const week = scheduled.filter(
     (entry) => entry.day >= day && entry.day < day + weekLength,
   );

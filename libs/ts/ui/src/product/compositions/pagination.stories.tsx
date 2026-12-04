@@ -1,3 +1,7 @@
+import {
+  feedPreviewRecord,
+  auditPreviewRecord,
+} from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { BookOpen, Newspaper } from "lucide-react";
 import { useState, type ReactNode } from "react";
@@ -31,10 +35,7 @@ const sku = [
   "Crew annual",
   "Fleet annual",
 ] as const;
-const feedAgents = ["Scout", "Harbor", "Quill", "Tide"] as const;
-const auditPeople = ["Alex Novak", "Elena Ortiz", "Dana Brooks"] as const;
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
-const longName = "Maximiliana Oyelaran-Featherstonehaugh";
 const date = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -79,18 +80,7 @@ function PreviewRows({
 }
 
 function FeedRow({ index, worst }: { index: number; worst: boolean }) {
-  const [scout, harbor, quill, tide] = [
-    `matched invoice INV-${String(20400 - index)}`,
-    `replied to ticket #${String(60200 - index)}${
-      worst
-        ? " about a refund for the October invoice and a late delivery to Rotterdam"
-        : ""
-    }`,
-    `updated the ${sku[index % sku.length] ?? sku[0]} price`,
-    "screened a candidate for Support lead",
-  ];
-  const position = index % feedAgents.length;
-  const name = feedAgents[position] ?? feedAgents[0];
+  const { name, event } = feedPreviewRecord(index, worst, sku);
   const identity = agent(name);
   return (
     <>
@@ -100,8 +90,7 @@ function FeedRow({ index, worst }: { index: number; worst: boolean }) {
         tone={identity && tones[identity.tint]}
       />
       <span className={cx(styles.copy, styles.clamp)}>
-        <b className={styles.name}>{name}</b>{" "}
-        {[scout, harbor, quill, tide][position]}
+        <b className={styles.name}>{name}</b> {event}
       </span>
       <span className={styles.age}>{age(index)}</span>
     </>
@@ -109,17 +98,7 @@ function FeedRow({ index, worst }: { index: number; worst: boolean }) {
 }
 
 function AuditRow({ index, worst }: { index: number; worst: boolean }) {
-  const name = auditPeople[index % auditPeople.length] ?? auditPeople[0];
-  const personName = worst && name === "Elena Ortiz" ? longName : name;
-  const other = worst ? longName : "Priya Nair";
-  const actions = [
-    `changed ${other}'s role to Member`,
-    `added ${other}`,
-    "turned on audit",
-    "added Scout to Ops & support",
-    "removed a key from Quill",
-  ];
-  const at = new Date(2026, 10, 21, 9, 14 - index * 47);
+  const { name, personName, action, at } = auditPreviewRecord(index, worst);
   return (
     <>
       <Avatar size="sm" aria-hidden="true">
@@ -128,8 +107,7 @@ function AuditRow({ index, worst }: { index: number; worst: boolean }) {
         </AvatarFallback>
       </Avatar>
       <span className={styles.copy}>
-        <b className={styles.name}>{personName}</b>{" "}
-        {actions[index % actions.length]}
+        <b className={styles.name}>{personName}</b> {action}
         <time dateTime={at.toISOString()} className={styles.time}>
           {date.format(at)}
         </time>

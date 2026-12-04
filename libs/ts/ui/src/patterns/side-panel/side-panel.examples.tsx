@@ -54,6 +54,15 @@ type Task = {
   now: string;
   age: string;
   code: string;
+  url?: string;
+  spaceLabel?: string;
+  spacePath?: string;
+  organization?: string;
+  sponsor?: string;
+  request?: { title: string; href: string };
+  waitingOn?: string;
+  started?: string;
+  visibleTo?: string;
 };
 
 const tasks: [Task, ...Task[]] = [
@@ -244,7 +253,7 @@ function Loading() {
 }
 
 function recordUrl(task: Task) {
-  return `lorebay.example.com/t/${task.code}`;
+  return task.url ?? `lorebay.example.com/t/${task.code}`;
 }
 
 function CopyPrompt({
@@ -256,7 +265,7 @@ function CopyPrompt({
   copy: (value: string, label: string) => void;
   className?: string;
 }) {
-  const prompt = `Connect to the Lorebay server "Lorebay · Rowanfield".\nWork on ${task.key} ${task.title} in Ops as ${task.agent}.\nAsk me before you take any action.`;
+  const prompt = `Connect to the Lorebay server "Lorebay · ${task.organization ?? "Rowanfield"}".\nWork on ${task.key} ${task.title} in ${task.spaceLabel ?? "Ops"} as ${task.agent}.\nAsk me before you take any action.`;
   return (
     <Button
       className={className}
@@ -285,21 +294,27 @@ function Detail({
   promptInFooter?: boolean;
   copy: (value: string, label: string) => void;
 }) {
-  const title = worst
-    ? "Reconcile October refunds for Tidewater Print and three partner accounts in the EU"
-    : task.title;
+  const title =
+    worst && !task.spaceLabel
+      ? "Reconcile October refunds for Tidewater Print and three partner accounts in the EU"
+      : task.title;
   const facts: [string, ReactNode][] = [
-    ["For", "Elena"],
-    ["Started", "Nov 20"],
+    ["For", task.sponsor ?? "Elena"],
+    ["Started", task.started ?? "Nov 20"],
   ];
-  if (task.key === "T-41") {
+  if (task.request || (!task.spaceLabel && task.key === "T-41")) {
     facts.push([
       "Asks you",
-      <Link href="#refund-order">Refund order #4821 in full? · $640</Link>,
+      <Link href={task.request?.href ?? "#refund-order"}>
+        {task.request?.title ?? "Refund order #4821 in full? · $640"}
+      </Link>,
     ]);
   }
-  if (task.state === "Waiting") {
-    facts.push(["Waiting on", "Miles Carter · Which customers go first?"]);
+  if (task.state === "Waiting" && (task.waitingOn || !task.spaceLabel)) {
+    facts.push([
+      "Waiting on",
+      task.waitingOn ?? "Miles Carter · Which customers go first?",
+    ]);
   }
   facts.push([
     "Short link",
@@ -317,10 +332,21 @@ function Detail({
       />
     </span>,
   ]);
-  if (worst) {
+  if (worst && task.spaceLabel) {
+    facts.push(
+      ["Space", task.spaceLabel],
+      [
+        "Agent",
+        <>
+          {task.agent} {parts.harness?.(task.agent)}
+        </>,
+      ],
+    );
+    if (task.visibleTo) facts.push(["Seen by", task.visibleTo]);
+  } else if (worst) {
     facts.push(
       ["Goal", "Q4 customer stories"],
-      ["Space", "Customer research"],
+      ["Space", task.spaceLabel ?? "Customer research"],
       [
         "Agent",
         <>
@@ -344,8 +370,8 @@ function Detail({
         metadataLeading={<Mark agent={task.agent} />}
         metadata={
           <>
-            {task.agent} {parts.harness?.(task.agent)} for Elena · Customer
-            research
+            {task.agent} {parts.harness?.(task.agent)} for{" "}
+            {task.sponsor ?? "Elena"} · {task.spaceLabel ?? "Customer research"}
             {task.age && ` · ${task.age}`}
           </>
         }
@@ -424,7 +450,7 @@ function TaskRows({
                   {" · "}
                 </span>
               )}
-              {task.state === "Waiting"
+              {task.state === "Waiting" && !task.spaceLabel
                 ? "Which customers go first?"
                 : task.state === "Quiet"
                   ? ""
@@ -440,6 +466,7 @@ function TaskRows({
 
 export function PanelExample({
   variant = "push",
+  source = tasks,
   initial = "demo",
   parts = {},
   footer = false,
@@ -447,6 +474,7 @@ export function PanelExample({
   recordTools = false,
   customHeader = false,
 }: {
+  source?: readonly [Task, ...Task[]];
   variant?: "push" | "overlay" | "record";
   initial?: "demo" | "worst" | "loading" | "back" | "expanded";
   parts?: ExampleParts;
@@ -456,7 +484,7 @@ export function PanelExample({
   customHeader?: boolean;
 }) {
   const overlay = variant !== "push" && !keepList;
-  const [task, setTask] = useState(tasks[0]);
+  const [task, setTask] = useState(source[0]);
   const [open, setOpen] = useState(
     initial !== "back" && initial !== "expanded",
   );
@@ -468,19 +496,23 @@ export function PanelExample({
   const fullBack = useRef<HTMLButtonElement>(null);
   const focusFull = useRef(false);
   const focusList = useRef(false);
-  const listTasks = tasks.filter(
-    (item) => !filtered || item.agent === "Harbor",
+  const filterAgent = source[0].agent;
+  const listSpace = source[0].spaceLabel;
+  const listTasks = source.filter(
+    (item) => !filtered || item.agent === filterAgent,
   );
-  const homeTasks = tasks.filter(
-    (item) => item.agent === "Harbor" && item.state === "Working",
+  const homeTasks = source.filter(
+    (item) => item.agent === filterAgent && item.state === "Working",
   );
   const label = `Task ${task.key}`;
-  const location = `lorebay.example.com/rowanfield/research/tasks${open || expanded ? `/${task.key}` : filtered ? "?view=list&goal=G-2" : ""}`;
+  const location = `${task.spacePath ?? "lorebay.example.com/rowanfield/research/tasks"}${open || expanded ? `/${task.key}` : filtered ? (task.spacePath ? "?view=list" : "?view=list&goal=G-2") : ""}`;
 
   useEffect(() => {
     opener.current =
-      listFallback.current?.querySelector('[data-task="T-41"]') ?? null;
-  }, []);
+      listFallback.current?.querySelector(
+        `[data-task="${CSS.escape(source[0].key)}"]`,
+      ) ?? null;
+  }, [source]);
 
   useEffect(() => {
     if (expanded && focusFull.current) {
@@ -534,9 +566,9 @@ export function PanelExample({
         <Tile icon={Wrench} size="phone" />
         <span>
           <b>
-            Ops <Icon icon={ChevronDown} />
+            {listSpace ?? "Ops"} <Icon icon={ChevronDown} />
           </b>
-          <small>Rowanfield</small>
+          <small>{source[0].organization ?? "Rowanfield"}</small>
         </span>
         <Icon icon={Search} />
       </div>
@@ -552,10 +584,10 @@ export function PanelExample({
         <h1>Tasks</h1>
         {filtered && (
           <div className={styles.filter}>
-            Agent: Harbor
+            Agent: {filterAgent}
             <IconButton
               icon={X}
-              label="Remove the filter Agent: Harbor"
+              label={`Remove the filter Agent: ${filterAgent}`}
               size="sm"
               onClick={() => {
                 setFiltered(false);
@@ -618,7 +650,9 @@ export function PanelExample({
         <div hidden={expanded}>
           <div className={styles.desktopCrumb}>
             <Breadcrumb
-              parts={overlay ? ["Home"] : ["Customer research", "Tasks"]}
+              parts={
+                overlay ? ["Home"] : [listSpace ?? "Customer research", "Tasks"]
+              }
             />
           </div>
           {overlay && (
@@ -673,7 +707,13 @@ export function PanelExample({
         </div>
         {expanded && (
           <>
-            <Breadcrumb parts={["Customer research", "Tasks", task.key]} />
+            <Breadcrumb
+              parts={[
+                task.spaceLabel ?? "Customer research",
+                "Tasks",
+                task.key,
+              ]}
+            />
             <div className={styles.full}>
               <Button
                 ref={fullBack}

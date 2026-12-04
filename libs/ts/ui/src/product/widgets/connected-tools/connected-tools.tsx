@@ -81,7 +81,8 @@ type Change = {
   | {
       phase: "undo";
       result: ConnectedToolResult;
-      toast: { id: string; timer: number };
+      send: () => Promise<void>;
+      toast: { id: string; timer: number; dismiss: () => void };
     }
   | {
       phase: "saving" | "done";
@@ -296,8 +297,7 @@ export function ConnectedTools({
             record.status.state === change.result.status.state));
       if (
         unchanged &&
-        (change.phase === "done" ||
-          (allowed(record, change.action) && scoped.includes(record)))
+        (change.phase === "done" || allowed(record, change.action))
       )
         continue;
       const rollback = unchanged && change.previous;
@@ -318,7 +318,7 @@ export function ConnectedTools({
       if (change.phase === "undo") {
         if (feedbackHasFocus(change.toast.id)) focusRowOrHeading(recordId);
         window.clearTimeout(change.toast.timer);
-        toaster.dismiss(change.toast.id);
+        change.toast.dismiss();
       }
     }
 
@@ -352,14 +352,15 @@ export function ConnectedTools({
       const outstanding = Array.from(operations.values());
       operations.clear();
       for (const change of outstanding) {
-        change.controller.abort();
         if (change.phase === "undo") {
           window.clearTimeout(change.toast.timer);
-          toaster.dismiss(change.toast.id);
+          change.toast.dismiss();
+          // A dismissed widget has no surface for reporting a failed write.
+          void change.send().catch(() => undefined);
         }
       }
     };
-  }, [toaster]);
+  }, []);
 
   async function reconnect(
     source: ConnectedToolRecord,
@@ -439,6 +440,10 @@ export function ConnectedTools({
       lastUsed: record.lastUsed,
     };
 
+    async function send() {
+      await onDisconnect?.(record, controller.signal);
+    }
+
     async function persist() {
       if (active.current.get(record.id) !== undo) return;
       const saving = {
@@ -448,7 +453,7 @@ export function ConnectedTools({
       } as const;
       setChange(record.id, saving);
       try {
-        await onDisconnect?.(record, controller.signal);
+        await send();
         if (active.current.get(record.id) === saving) {
           setChange(record.id, { ...saving, phase: "done" });
         }
@@ -508,8 +513,12 @@ export function ConnectedTools({
       ...before,
       phase: "undo",
       result: disconnected,
+      send,
       toast: {
         id: toastId,
+        dismiss: () => {
+          toaster.dismiss(toastId);
+        },
         timer: window.setTimeout(() => {
           toaster.dismiss(toastId);
         }, undoDuration),

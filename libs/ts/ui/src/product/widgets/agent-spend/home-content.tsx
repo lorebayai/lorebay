@@ -16,6 +16,7 @@ import {
   GoalBudgets,
   SpendHistory,
   SpendIntervalCaption,
+  compareReports,
   spendHistory,
   type AgentSpendProps,
 } from "./agent-spend";
@@ -48,10 +49,6 @@ export function HomeAgentSpend({
     spendBudgets?: AgentSpendProps["budgets"];
   };
 }) {
-  const amount = (record: HomeSpendReading) =>
-    record.record?.report.kind === "reported" ? record.record.report.amount : 0;
-  const reportAge = ({ record }: HomeSpendReading) =>
-    record && "reportAgeMinutes" in record ? record.reportAgeMinutes : Infinity;
   const records = data.spend
     .filter(
       (row) =>
@@ -63,8 +60,10 @@ export function HomeAgentSpend({
     )
     .sort(
       (a, b) =>
-        (order === "largest" ? amount(b) - amount(a) : 0) ||
-        reportAge(a) - reportAge(b) ||
+        (order === "largest"
+          ? compareReports(a.record, b.record, "largest-figure")
+          : 0) ||
+        compareReports(a.record, b.record, "latest-report") ||
         a.name.localeCompare(b.name),
     );
   if (!records.length)

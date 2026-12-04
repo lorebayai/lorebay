@@ -1,3 +1,5 @@
+import { longOrganization, scenarioPeople } from "../story-data/scenario-cast";
+import { launchEmail } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Check, Lock, Users } from "lucide-react";
 import { type ReactNode, useId } from "react";
@@ -10,7 +12,7 @@ import { Tray, TrayHeader } from "../../primitives/tray";
 import { cx } from "../../styles/cx";
 import { HarnessLogo } from "../agents/harness-logo";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
-import { world } from "../story-data/world";
+import { member, world } from "../story-data/world";
 
 const meta = {
   title: "Product/Compositions/Tag",
@@ -23,25 +25,19 @@ const quill = world.agents.find(({ id }) => id === "quill");
 if (!quill) throw new Error("The tag examples require a sample agent.");
 const { name: agentName, harness: agentHarness } = quill;
 const worst = {
-  person: "Maximiliana Oyelaran-Featherstonehaugh",
-  org: "Rowanfield Holdings International Research & Development",
+  person: scenarioPeople.maximiliana.name,
+  org: longOrganization.name,
   flag: "1,284 members in 99 spaces across 12 regional teams",
   member: {
-    name: "Maria-Fernanda Oliveira-Castellanos",
+    name: scenarioPeople.maria.name,
     role: "Member",
   },
 };
 
-const members = [
-  {
-    name: "Alex Novak",
-    role: "Admin",
-  },
-  {
-    name: "Noor Haddad",
-    role: "Member",
-  },
-];
+const alex = member("alex");
+if (!alex) throw new Error("The member example needs a sample admin.");
+const { name: alexName, initial: alexInitial, role: alexRole } = alex;
+const members = [alex, { name: scenarioPeople.noor.name, role: "Member" }];
 
 function Face({ initial }: { initial: string }) {
   return (
@@ -117,9 +113,9 @@ function FlagRows({ long, phone }: { long: boolean; phone?: boolean }) {
       {phone ? you : org}
       {phone && (
         <Row
-          mark={<Face initial="A" />}
-          name={<span>Alex Novak</span>}
-          flags={<Tag>Admin</Tag>}
+          mark={<Face initial={alexInitial} />}
+          name={<span>{alexName}</span>}
+          flags={<Tag>{alexRole}</Tag>}
         />
       )}
       {agent}
@@ -133,7 +129,8 @@ function FlagRows({ long, phone }: { long: boolean; phone?: boolean }) {
           }
           name={
             <span>
-              <span className={styles.key}>T-1</span> Draft the launch email
+              <span className={styles.key}>{launchEmail.key}</span>{" "}
+              {launchEmail.title}
             </span>
           }
           flags={<Tag>Sample</Tag>}

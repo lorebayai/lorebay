@@ -22,7 +22,7 @@ import {
   HeldAnswer,
   QuestionActions,
   holdAnswer,
-  holdMilliseconds,
+  useAnswerHold,
   type Held,
   type AnswerChoice,
 } from "./waiting-on-you-answer";
@@ -270,19 +270,15 @@ export function WaitingOnYou({
     new Map(),
   );
   const [announcement, setAnnouncement] = useState("");
-  const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  const answerHold = useAnswerHold(onAnswer);
   const folds = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const recorded = useRef(new Set<string>());
   const surface = useRef<HTMLDivElement>(null);
   const focus = useRef<FocusTarget>(undefined);
-  const commit = useRef(onAnswer);
 
   useLayoutEffect(() => {
-    const pending = timers.current;
     const folding = folds.current;
     return () => {
-      for (const timer of pending.values()) clearTimeout(timer);
-      pending.clear();
       for (const timer of folding.values()) clearTimeout(timer);
       folding.clear();
     };
@@ -401,44 +397,16 @@ export function WaitingOnYou({
     next?.focus({ preventScroll: true });
   });
 
-  useLayoutEffect(() => {
-    commit.current = onAnswer;
-    const pending = timers.current;
-    if (onAnswer || !pending.size) return;
-    const host = surface.current;
-    const row =
-      host?.ownerDocument.activeElement?.closest<HTMLElement>(rowSelector);
-    if (
-      row?.dataset.waitingRequest &&
-      host?.contains(row) &&
-      pending.has(row.dataset.waitingRequest)
-    ) {
-      focus.current = { kind: "recover" };
-    }
-    for (const timer of pending.values()) clearTimeout(timer);
-    pending.clear();
-    setProgress(
-      (current) =>
-        new Map(
-          Array.from(current).filter(
-            ([, status]) => status.state === "resolved",
-          ),
-        ),
-    );
-    setAnnouncement("Answer canceled.");
-  }, [onAnswer]);
-
   function start(
     record: WaitingOnYouRecord,
     choice: AnswerChoice,
     source: HTMLElement,
   ) {
     const row = source.closest<HTMLElement>(rowSelector);
-    const deliver = commit.current;
     if (
       !row ||
-      !deliver ||
-      timers.current.has(record.id) ||
+      !onAnswer ||
+      answerHold.has(record.id) ||
       recorded.current.has(record.id)
     )
       return;
@@ -453,23 +421,13 @@ export function WaitingOnYou({
         new Map(current).set(record.id, { state: "resolved" }),
       );
       setAnnouncement("Answer recorded.");
-      deliver(answer);
+      onAnswer(answer);
       return;
     }
 
     const held = holdAnswer(answer);
-    focus.current = { kind: "undo", row };
-    setProgress((current) =>
-      new Map(current).set(record.id, { state: "held", held }),
-    );
-    // The held row announces the answer itself; clearing lets a repeated Undo announce again.
-    setAnnouncement("");
-
     const id = record.id;
-    const timer = setTimeout(() => {
-      const deliver = commit.current;
-      if (!deliver || timers.current.get(id) !== timer) return;
-      timers.current.delete(id);
+    const pending = answerHold.hold(answer, () => {
       recorded.current.add(id);
       const host = surface.current;
       const renderedRows = Array.from(
@@ -498,9 +456,12 @@ export function WaitingOnYou({
           }, duration + 50),
         );
       }
-      deliver(answer);
-    }, holdMilliseconds);
-    timers.current.set(id, timer);
+    });
+    if (!pending) return;
+    focus.current = { kind: "undo", row };
+    setProgress((current) => new Map(current).set(id, { state: "held", held }));
+    // The held row announces the answer itself; clearing lets a repeated Undo announce again.
+    setAnnouncement("");
   }
 
   function finishFold(id: string) {
@@ -513,10 +474,7 @@ export function WaitingOnYou({
 
   function undo(held: Held, source: HTMLElement) {
     const { answer } = held;
-    const timer = timers.current.get(answer.requestId);
-    if (timer === undefined) return;
-    clearTimeout(timer);
-    timers.current.delete(answer.requestId);
+    if (!answerHold.cancel(answer.requestId)) return;
 
     const row = source.closest<HTMLElement>(rowSelector);
     if (row) focus.current = { kind: "choice", row, optionId: answer.optionId };

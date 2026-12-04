@@ -1,3 +1,8 @@
+import {
+  catchupCounts,
+  catchupScenarioSpaces,
+  catchupUpdates,
+} from "../../story-data/activity-examples";
 import { agent, goalChecks, space, world } from "../../story-data/world";
 import type {
   SinceYouLookedProps,
@@ -32,62 +37,56 @@ function author(name: string) {
   return { name, tone: record ? tones[record.tint] : tones[1] };
 }
 
-function update(name: string, text: string, age: string): SinceYouLookedUpdate {
-  return { author: author(name), text, age };
+function update(record: {
+  agent: string;
+  text: string;
+  age: string;
+}): SinceYouLookedUpdate {
+  return { author: author(record.agent), text: record.text, age: record.age };
 }
 
 const changes = [
   {
     id: ops.id,
     name: ops.name,
-    counts: {
-      goal: 1,
-      result: 2,
-      answer: 1,
-      knowledge: 1,
-      "people-and-live-views": 1,
-    },
-    update: update(
-      "Tide",
-      "Customer stories: 6 of 9 interviews coded.",
-      "20 min",
-    ),
+    counts: catchupCounts.research.counts,
+    update: update(catchupUpdates.research),
     goals: [
       {
         id: support.key,
         name: support.name,
-        counts: { goal: 1, result: 2, knowledge: 1 },
+        counts: catchupCounts.research.goal,
       },
-      { id: hiring.key, name: hiring.name, counts: { answer: 1 } },
+      {
+        id: hiring.key,
+        name: hiring.name,
+        counts: catchupCounts.research.hiring,
+      },
       {
         id: "outside-any-goal",
         name: "Outside any goal",
-        counts: { "people-and-live-views": 1 },
+        counts: catchupCounts.research.unfiled,
       },
     ],
   },
   {
     id: pricing.id,
     name: pricing.name,
-    counts: { goal: 2, result: 3, answer: 1, knowledge: 2 },
+    counts: catchupCounts.crew.counts,
     goals: [
       {
         id: partner.key,
         name: partner.name,
-        counts: { goal: 2, result: 2, answer: 1 },
+        counts: catchupCounts.crew.goal,
       },
     ],
-    update: update(
-      "Quill",
-      "Old coupons retired. The pricing page check is next.",
-      "1 d",
-    ),
+    update: update(catchupUpdates.crew),
   },
   {
     id: finance.id,
     name: finance.name,
-    counts: { result: 2, answer: 1 },
-    update: { noUpdateSince: "Nov 13" },
+    counts: catchupCounts.ops,
+    update: catchupUpdates.ops,
   },
 ] satisfies readonly SinceYouLookedSpaceChanges[];
 
@@ -141,35 +140,8 @@ export const storySinceYouLookedFirstVisit = {
 } satisfies SinceYouLookedProps;
 
 export const storySinceYouLookedWorstCase = {
-  changes: [
-    {
-      id: "emea",
-      name: "EMEA month-end close and vendor reconciliation for the Rotterdam office",
-      counts: { goal: 400, result: 620, answer: 180, knowledge: 40 },
-      update: update(
-        "Reconciliation helper for EMEA",
-        "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?",
-        "4 min",
-      ),
-    },
-    {
-      id: "invoice",
-      name: "請求書の確認",
-      counts: { goal: 2 },
-      update: update("Quill", "請求書の確認", "1 d"),
-    },
-    {
-      id: "vendor",
-      name: "Überweisung an Müller GmbH",
-      counts: { answer: 3 },
-      update: { noUpdateSince: "Oct 2" },
-    },
-    ...["Support", "Sales", "Legal", "Docs", "Design", "Hiring"].map(
-      (name, index) => ({
-        id: name.toLowerCase(),
-        name,
-        counts: { goal: index % 2, result: 1 },
-      }),
-    ),
-  ],
+  changes: catchupScenarioSpaces.map(({ update: latest, ...record }) => ({
+    ...record,
+    update: latest && ("agent" in latest ? update(latest) : latest),
+  })),
 } satisfies SinceYouLookedProps;

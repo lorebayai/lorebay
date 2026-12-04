@@ -67,10 +67,9 @@ export function doneLatelyTotals(input: DoneLatelyVisibilityInput) {
 
 export function isDoneLatelyHidden(input: DoneLatelyVisibilityInput) {
   const state = input.state?.kind ?? "ready";
-  return (
-    state === "empty" ||
-    (state === "ready" && doneLatelyTotals(input).goalsAchieved === 0)
-  );
+  if (state !== "ready") return state === "empty";
+  const { goalsAchieved, resultsAccepted } = doneLatelyTotals(input);
+  return goalsAchieved === 0 && resultsAccepted === 0;
 }
 
 export function doneLatelySeries(input: DoneLatelyVisibilityInput) {

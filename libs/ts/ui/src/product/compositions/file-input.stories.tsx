@@ -1,3 +1,4 @@
+import { longOrganization } from "../story-data/scenario-cast";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Building2, User } from "lucide-react";
 import type { ReactNode } from "react";
@@ -60,11 +61,7 @@ function Organization({
           <FieldLabel>Name</FieldLabel>
           <Input
             autoComplete="organization"
-            defaultValue={
-              worst
-                ? "Rowanfield Holdings International Research & Development"
-                : world.org.name
-            }
+            defaultValue={worst ? longOrganization.name : world.org.name}
           />
         </Field>
         <LogoExample state={uploaded ? "uploaded" : undefined} worst={worst} />

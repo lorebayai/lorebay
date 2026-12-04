@@ -27,6 +27,11 @@ const requests = world.waitingOnOthers.filter(
   (request) => request.who === "Miles Carter" && request.space === "research",
 );
 
+const ownedGoal = world.goals.find(
+  ({ key, space }) => key === "G-3" && space === "research",
+);
+const departingMember = world.people.find(({ id }) => id === "miles");
+
 function RecipientPicker({
   assignment,
   disabled,
@@ -78,6 +83,8 @@ function MemberRemovalWithPickers({ disabled }: { disabled?: boolean }) {
   return (
     <ConsequenceExampleFrame>
       <MemberRemovalExample
+        memberName={departingMember?.name.split(" ")[0]}
+        goal={ownedGoal && { key: ownedGoal.key, title: ownedGoal.name }}
         goalRecipient={
           <RecipientPicker assignment="the goal" disabled={disabled} />
         }

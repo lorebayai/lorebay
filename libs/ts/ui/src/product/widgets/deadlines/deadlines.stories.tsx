@@ -51,7 +51,7 @@ export const Finance: Story = {
   },
 };
 export const WorstCase: Story = {
-  args: { size: "M", records: storyDeadlinesWorstCase },
+  args: { size: "M", records: storyDeadlinesWorstCase, scopeIds: undefined },
 };
 export const Empty: Story = { args: { size: "S", records: [] } };
 export const Loading: Story = {

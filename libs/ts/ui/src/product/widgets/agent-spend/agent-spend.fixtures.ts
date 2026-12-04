@@ -1,56 +1,15 @@
+import {
+  amounts,
+  days,
+  quill,
+  quillInterval,
+  reports,
+  scout,
+  scoutInterval,
+  worstSpendSamples,
+} from "../../story-data/spend-examples";
 import { world } from "../../story-data/world";
-import type {
-  AgentSpendInterval,
-  AgentSpendProps,
-  AgentSpendRecord,
-} from "./agent-spend";
-
-const days = world.spend.map(({ d }, index) => ({
-  id: `2026-11-${String(index + 8).padStart(2, "0")}`,
-  label: d,
-}));
-
-const scout = [
-  13.2, 16.6, 12.6, 16.7, 33.6, 10, 7.3, 16.7, 17.8, 24.4, 16.9, 20, 15,
-];
-const quill = [
-  6.1, 10.4, 4.3, 7.3, 1, 1.5, 1.6, 8.9, 10.5, 11.2, 9.8, 10.5, 9.9,
-];
-const tide = world.spend
-  .slice(0, 10)
-  .map(
-    ({ v }, index) =>
-      Math.round((v - (scout[index] ?? 0) - (quill[index] ?? 0)) * 100) / 100,
-  );
-
-function amounts(values: readonly number[]) {
-  return Object.fromEntries(
-    days
-      .slice(0, values.length)
-      .map(({ id }, index) => [id, values[index] ?? 0]),
-  );
-}
-
-const reports = {
-  scout: {
-    report: { kind: "reported", amount: 16.4, age: "12 min", basis: "metered" },
-    reportAgeMinutes: 12,
-    dailyAmounts: amounts(scout),
-  },
-  quill: {
-    report: { kind: "reported", amount: 21.7, age: "1 h", basis: "estimated" },
-    reportAgeMinutes: 60,
-    dailyAmounts: amounts(quill),
-  },
-  harbor: {
-    report: { kind: "subscription" },
-  },
-  tide: {
-    report: { kind: "stopped", lastReported: "Nov 17", age: "4 d" },
-    lastReportedDayId: "2026-11-17",
-    dailyAmounts: amounts(tide),
-  },
-} as const;
+import type { AgentSpendProps, AgentSpendRecord } from "./agent-spend";
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
@@ -99,19 +58,6 @@ export const storyAgentSpendInput = {
       : [];
   }),
 } satisfies Pick<AgentSpendProps, "records" | "days" | "budgets">;
-
-const scoutInterval: AgentSpendInterval = {
-  id: "scout-nov-9-11",
-  amount: 30,
-  from: { dayId: "2026-11-09", label: "Mon 16:00" },
-  to: { dayId: "2026-11-11", label: "Wed 09:00" },
-};
-
-const quillInterval: AgentSpendInterval = {
-  id: "quill-nov-16",
-  amount: 30,
-  from: { dayId: "2026-11-16", label: "Mon 16:00" },
-};
 
 const scoutAllocated = [scout[0] ?? 0, 0, 0, 0, ...scout.slice(4)];
 const quillAllocated = quill.slice(0, 8);
@@ -175,27 +121,4 @@ export const storyAgentSpendPartialInterval =
     ],
   }));
 
-export const storyAgentSpendWorstCase = [
-  {
-    id: "reconciliation",
-    spaceId: "ops",
-    agent: { name: "Reconciliation helper for EMEA" },
-    report: { kind: "reported", amount: 1240000, age: "1 min" },
-    reportAgeMinutes: 1,
-  },
-  {
-    id: "transfer",
-    spaceId: "ops",
-    agent: { name: "Überweisung an Müller GmbH" },
-    report: { kind: "reported", amount: 41.2, age: "3 h" },
-    reportAgeMinutes: 180,
-    dailyAmounts: { "2026-11-20": 41.2 },
-  },
-  {
-    id: "invoices",
-    spaceId: "ops",
-    agent: { name: "請求書の確認" },
-    report: { kind: "reported", amount: 0, age: "2 h" },
-    reportAgeMinutes: 120,
-  },
-] satisfies readonly AgentSpendRecord[];
+export const storyAgentSpendWorstCase = worstSpendSamples;

@@ -1,3 +1,8 @@
+import {
+  calendarNamesakeRequest,
+  calendarTransferGoals,
+  scenarioGoals,
+} from "../../story-data/work-examples";
 import { person, space, world } from "../../story-data/world";
 import type { ThisWeekDeadline, ThisWeekProps } from "./this-week";
 
@@ -11,20 +16,34 @@ function spaceRef(id: string) {
 }
 
 function goal(
-  title: string,
-  spaceId: string,
+  {
+    id,
+    title,
+    spaceId,
+    owner,
+  }: { id: string; title: string; spaceId: string; owner: string },
   due: string,
   health: Extract<ThisWeekDeadline, { kind: "goal" }>["health"],
-  owner: string,
 ): ThisWeekDeadline {
   return {
-    id: `${spaceId}/${title}`,
+    id,
     kind: "goal",
     title,
     space: spaceRef(spaceId),
     due,
     health,
-    owner: person(owner)?.name ?? owner,
+    owner,
+  };
+}
+
+function calendarGoal(id: string) {
+  const match = world.goals.find(({ key }) => key === id);
+  if (!match) throw new Error("The week requires a sample goal.");
+  return {
+    id: match.key,
+    title: match.name,
+    spaceId: match.space,
+    owner: match.owner,
   };
 }
 
@@ -54,15 +73,9 @@ const refund: ThisWeekDeadline = {
 
 export const storyThisWeekDeadlines = [
   refund,
-  goal("Pricing review", "crew", "2026-11-23", "risk", "Priya Nair"),
-  goal("Vendor payments batch", "ops", "2026-11-25", "risk", "Dana Brooks"),
-  goal(
-    "Q4 customer stories due",
-    "research",
-    "2026-11-27",
-    "on",
-    "Miles Carter",
-  ),
+  goal(calendarGoal("G-4"), "2026-11-23", "risk"),
+  goal(calendarGoal("G-6"), "2026-11-25", "risk"),
+  goal(calendarGoal("G-2"), "2026-11-27", "on"),
 ] satisfies readonly ThisWeekDeadline[];
 
 export const storyThisWeekHome = {
@@ -84,27 +97,30 @@ export const storyThisWeekGallery = {
 
 const runHealth = ["on", "risk", "off"] as const;
 export const storyThisWeekWorstCase = [
-  goal(
-    "Quarterly EMEA reconciliation and vendor master data cleanup for the Rotterdam office",
-    "ops",
-    "2026-11-18",
-    "off",
-    "Bartholomew Featherstonehaugh-Smythe",
-  ),
-  goal("請求書の確認", "crew", "2026-11-20", "off", "Priya Nair"),
-  ...Array.from({ length: 9 }, (_, index) =>
+  goal(scenarioGoals.emeaClose, "2026-11-18", "off"),
+  goal(scenarioGoals.invoice, "2026-11-20", "off"),
+  ...calendarTransferGoals.map((record, index) =>
     goal(
-      `Überweisung ${String(index + 1)} an Müller GmbH`,
-      "ops",
+      record,
       `2026-11-${String(21 + (index % 7))}`,
       runHealth[index % runHealth.length] ?? "on",
-      "Dana Brooks",
     ),
   ),
 ] satisfies readonly ThisWeekDeadline[];
 
+// These labels isolate and describe date geometry in the calendar story.
+function boundary(
+  title: string,
+  spaceId: string,
+  due: string,
+  health: Extract<ThisWeekDeadline, { kind: "goal" }>["health"],
+  owner: string,
+) {
+  return goal({ id: title, title, spaceId, owner }, due, health);
+}
+
 export const storyThisWeekBoundaries = [
-  goal("Past close", "ops", "2026-10-30", "off", "Dana Brooks"),
+  boundary("Past close", "ops", "2026-10-30", "off", "Dana Brooks"),
   {
     ...refund,
     id: "overdue-request",
@@ -114,13 +130,12 @@ export const storyThisWeekBoundaries = [
   { ...refund, due: "2026-10-31" },
   {
     ...refund,
-    id: "namesake-request",
-    title: "Confirm the vendor details?",
+    ...calendarNamesakeRequest,
+    space: spaceRef(calendarNamesakeRequest.spaceId),
     due: "2026-10-31",
-    recipient: { id: "elena-namesake", name: ` ${reader.name} ` },
   },
   ...Array.from({ length: 5 }, (_, index) =>
-    goal(
+    boundary(
       `Payment batch ${String(index + 1)}`,
       "ops",
       "2026-10-31",
@@ -128,15 +143,21 @@ export const storyThisWeekBoundaries = [
       "Dana Brooks",
     ),
   ),
-  goal("Last day inside the window", "crew", "2026-11-06", "on", "Priya Nair"),
-  goal(
+  boundary(
+    "Last day inside the window",
+    "crew",
+    "2026-11-06",
+    "on",
+    "Priya Nair",
+  ),
+  boundary(
     "First day outside the window",
     "research",
     "2026-11-07",
     "on",
     "Miles Carter",
   ),
-  goal(
+  boundary(
     "Invalid calendar day",
     "research",
     "2026-10-32",

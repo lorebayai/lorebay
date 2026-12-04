@@ -90,17 +90,21 @@ const loadingWidths = [120, 92, 140, 80, 110, 100];
 export function TreeExample({
   state = "default",
   narrow = false,
+  source,
+  rootContext = { label: "Customer research", href: "#research" },
   stale,
   renderBreadcrumb,
 }: {
   state?: TreeExampleState;
   narrow?: boolean;
+  source?: readonly TreeNode[];
+  rootContext?: { label: string; href: string };
   stale: ReactNode;
   renderBreadcrumb?: (
     trail: readonly { label: string; href: string }[],
   ) => ReactNode;
 }) {
-  const nodes = makeNodes(state, stale);
+  const nodes = source ?? makeNodes(state, stale);
   const expanded =
     state === "worst"
       ? [...openFolders, "eu-orders", "invoiced", "long-name"]
@@ -113,7 +117,7 @@ export function TreeExample({
         : "refund-caps",
   );
   const trail = [
-    { label: "Customer research", href: "#research" },
+    rootContext,
     { label: "Knowledge", href: "#knowledge" },
     ...findPath(nodes, selected).map(({ value, label }) => ({
       label,
@@ -161,11 +165,13 @@ export function TreeExample({
 
 export function DrillInExample({
   path = ["policies"],
+  source,
   stale,
   chromeBefore,
   chromeAfter,
 }: {
   path?: readonly string[];
+  source?: readonly TreeNode[];
   stale: ReactNode;
   chromeBefore?: ReactNode;
   chromeAfter?: ReactNode;
@@ -181,7 +187,7 @@ export function DrillInExample({
       <TreeDrillIn
         className={styles.drill}
         rootLabel="Knowledge"
-        nodes={makeNodes("default", stale)}
+        nodes={source ?? makeNodes("default", stale)}
         defaultPath={path}
         selected={selected}
         onSelect={setSelected}

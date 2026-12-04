@@ -1,3 +1,5 @@
+import { refundCommentSeeds } from "../story-data/work-examples";
+import { scenarioPeople } from "../story-data/scenario-cast";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   BookOpen,
@@ -22,7 +24,6 @@ import {
   MentionComposer,
   phoneGlobals,
   typeMention,
-  worstPerson,
   worstSpace,
   type MentionExclusion,
   type MentionPerson,
@@ -80,26 +81,20 @@ function RefundComments({
 }) {
   const [inEntry, setInEntry] = useState(true);
   const space = worst ? worstSpace : (ops?.name ?? "Customer research");
-  const miles = { id: "miles", name: worst ? worstPerson : "Miles Carter" };
-  const dana = { id: "dana", name: "Dana Brooks" };
-  const [comments, setComments] = useState<CommentRoot[]>(() => [
-    {
-      id: "refund-cap",
-      author: miles,
-      age: "1 h",
-      text: "Does the $500 cap cover partial refunds too?",
-    },
-    {
-      id: "dana-reply",
-      author: dana,
-      age: "40 min",
-      text: `@${miles.name} yes, any refund over $500 needs one of us.`,
-    },
-  ]);
-  const members: MentionPerson[] = people.map((person) => ({
-    value: person.id,
-    label: person.id === miles.id ? miles.name : person.name,
-  }));
+  const [comments, setComments] = useState<CommentRoot[]>(() =>
+    refundCommentSeeds(worst),
+  );
+  const members: MentionPerson[] = [
+    ...people.map((person) => ({ value: person.id, label: person.name })),
+    ...(worst
+      ? [
+          {
+            value: scenarioPeople.bartholomew.id,
+            label: scenarioPeople.bartholomew.name,
+          },
+        ]
+      : []),
+  ];
 
   function post({ text, replyToId }: CommentSend) {
     const id = crypto.randomUUID();

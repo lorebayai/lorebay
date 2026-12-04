@@ -1,3 +1,5 @@
+import { devicePairing } from "../story-data/work-examples";
+import { world } from "../story-data/world";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ArrowLeftRight, BookOpen, Layers, ShieldCheck } from "lucide-react";
 import { useLayoutEffect, useRef, useState } from "react";
@@ -65,8 +67,12 @@ function ConsentParties() {
       </div>
       <Icon icon={ArrowLeftRight} className={styles.arrow} />
       <div className={styles.party}>
-        <Tile className={styles.partyTile} letter="R" tone="inverse" />
-        <span>Rowanfield</span>
+        <Tile
+          className={styles.partyTile}
+          letter={world.org.initial}
+          tone="inverse"
+        />
+        <span>{world.org.name}</span>
       </div>
     </div>
   );
@@ -78,7 +84,7 @@ function ConsentDetails({ expanded }: { expanded?: boolean }) {
       <ul className={styles.permissions} role="list">
         <li>
           <Icon icon={ShieldCheck} />
-          <span>Works only in Rowanfield.</span>
+          <span>Works only in {world.org.name}.</span>
         </li>
         <li>
           <Icon icon={Layers} />
@@ -154,23 +160,23 @@ function FocusedPagePreview({ initialPage, expanded }: PreviewProps) {
       children: (
         <>
           <div className={styles.code}>
-            <b>KQ7-4M2</b>
+            <b>{devicePairing.code}</b>
             <span>Check that your terminal shows this code.</span>
           </div>
           <FocusedPageFacts
             className={styles.facts}
             rows={[
-              ["Device", "Elena's MacBook Pro"],
-              ["Asked", "just now"],
-              ["Signed in as", "elena@rowanfield.example"],
+              ["Device", devicePairing.device],
+              ["Asked", devicePairing.asked],
+              ["Signed in as", devicePairing.account.email],
             ]}
           />
           <div className={styles.picker}>
-            <Select defaultValue="rowanfield">
+            <Select defaultValue={world.org.slug}>
               <SelectLabel>Works in</SelectLabel>
               <SelectTrigger size="lg" />
               <SelectContent size="lg" sheetTitle="Works in">
-                <SelectItem value="rowanfield">Rowanfield</SelectItem>
+                <SelectItem value={world.org.slug}>{world.org.name}</SelectItem>
                 <SelectItem value="personal">Your personal account</SelectItem>
               </SelectContent>
             </Select>

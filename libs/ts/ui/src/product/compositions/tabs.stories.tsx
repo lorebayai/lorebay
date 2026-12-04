@@ -1,3 +1,5 @@
+import { scenarioPeople } from "../story-data/scenario-cast";
+import { longInboxCases } from "../story-data/request-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   BookOpen,
@@ -55,8 +57,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 const phoneViewport = { viewport: { value: "phone", isRotated: false } };
 const number = new Intl.NumberFormat("en-US");
-const longName = "Maximiliana Oyelaran-Featherstonehaugh";
-const longCompany = "Rowanfield Holdings International Research & Development";
+const longName = scenarioPeople.maximiliana.name;
 const spaceIcons: Partial<Record<string, LucideIcon>> = {
   coins: Coins,
   tag: Tag,
@@ -170,28 +171,9 @@ const normalRequests = {
   asked: world.askedByElena,
 };
 const longRequests = {
-  mine: normalRequests.mine.map((request, index) => ({
-    ...request,
-    q:
-      [
-        `Pay ${longCompany} for the October consulting retainer and travel?`,
-        "Refund order #4821 in full? The customer wrote three times about q4-vendor-payments-reconciliation-final-final-v7-signed.pdf.",
-        "割引ルールを一つにまとめる",
-      ][index] ?? request.q,
-    fig: index === 0 ? "$1,284,000.00" : request.fig,
-  })),
-  others: normalRequests.others.map((request, index) =>
-    index === 0 ? { ...request, who: longName } : request,
-  ),
-  asked: normalRequests.asked.map((request, index) =>
-    index === 0
-      ? {
-          ...request,
-          who: longName,
-          q: `Approve the Q4 forecast for ${longCompany}?`,
-        }
-      : request,
-  ),
+  mine: longInboxCases.mine,
+  others: [longInboxCases.waiting, ...normalRequests.others.slice(1)],
+  asked: [longInboxCases.asked, ...normalRequests.asked.slice(1)],
 };
 
 function ProductInbox({
@@ -281,7 +263,11 @@ function ProductMembers({
     if (worst && index === 0)
       return { name: longName, role: person.role, initial: "M" };
     if (worst && index === 2)
-      return { name: "李 (you)", role: person.role, initial: "李" };
+      return {
+        name: `${scenarioPeople.li.name} (you)`,
+        role: person.role,
+        initial: scenarioPeople.li.initial,
+      };
     return {
       name:
         person.name === world.me.name ? `${person.name} (you)` : person.name,

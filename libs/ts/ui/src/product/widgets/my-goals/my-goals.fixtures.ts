@@ -1,3 +1,5 @@
+import { scenarioAgents } from "../../story-data/scenario-cast";
+import { scenarioGoals } from "../../story-data/work-examples";
 import {
   agent,
   goalChecks,
@@ -104,31 +106,31 @@ export const storyMyGoals = storyGoals.filter(
 export const storyWorstGoals: readonly GoalWidgetGoal[] = (
   [
     {
-      id: "vendor-reconciliation",
-      name: "Reconcile every vendor invoice from the October and November batches before the year closes",
-      owner: person("Dana Brooks"),
-      space: fixtureSpace("ops"),
-      agent: fixtureAgent("Reconciliation helper for EMEA"),
+      id: scenarioGoals.reconciliation.id,
+      name: scenarioGoals.reconciliation.title,
+      owner: person(scenarioGoals.reconciliation.owner),
+      space: fixtureSpace(scenarioGoals.reconciliation.spaceId),
+      agent: fixtureAgent(scenarioAgents.emea.name),
       health: "off",
       deadline: deadline("Dec 31"),
       reason: "Update missing · due Nov 20",
       checks: { passed: 0, failed: 0, total: 12 },
     },
     {
-      id: "muller-transfer",
-      name: "Überweisung an Müller GmbH",
-      owner: person("Dana Brooks"),
-      space: fixtureSpace("ops"),
+      id: scenarioGoals.muller.id,
+      name: scenarioGoals.muller.title,
+      owner: person(scenarioGoals.muller.owner),
+      space: fixtureSpace(scenarioGoals.muller.spaceId),
       agent: fixtureAgent("Scout"),
       health: "risk",
       deadline: deadline("Dec 5"),
       checks: { passed: 41, says: 58, failed: 0, total: 120 },
     },
     {
-      id: "invoice-review",
-      name: "請求書の確認",
-      owner: person("Priya Nair"),
-      space: fixtureSpace("crew"),
+      id: scenarioGoals.invoice.id,
+      name: scenarioGoals.invoice.title,
+      owner: person(scenarioGoals.invoice.owner),
+      space: fixtureSpace(scenarioGoals.invoice.spaceId),
       health: "on",
       deadline: deadline("Nov 22"),
       checks: { passed: 1, failed: 0, total: 1 },

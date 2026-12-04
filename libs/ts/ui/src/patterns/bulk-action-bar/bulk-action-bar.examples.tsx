@@ -171,19 +171,27 @@ function focusSelection(container: HTMLElement | null, checked = true) {
 
 export function DockedExample({
   initial = "selected",
+  source = entries,
+  selectedIds = ["holds", "onboarding"],
+  availableFolders = folders,
+  spaceName = "Customer research",
   renderEntry,
 }: {
   initial?: "selected" | "none" | "marked";
+  source?: readonly ReviewEntry[];
+  selectedIds?: readonly string[];
+  availableFolders?: readonly string[];
+  spaceName?: string;
   renderEntry?: (entry: ReviewEntry) => ReactNode;
 }) {
   const [selected, setSelected] = useState(
-    () => new Set(initial === "selected" ? ["holds", "onboarding"] : []),
+    () => new Set(initial === "selected" ? selectedIds : []),
   );
   const [marked, setMarked] = useState(() =>
-    initial === "marked" ? entries.filter(({ due }) => due) : [],
+    initial === "marked" ? source.filter(({ due }) => due) : [],
   );
   const [rows, setRows] = useState(() =>
-    entries.map((entry) =>
+    source.map((entry) =>
       initial === "marked" && entry.due
         ? { ...entry, status: "Current" as const, due: undefined }
         : entry,
@@ -239,7 +247,7 @@ export function DockedExample({
 
   return (
     <div className={styles.dockedExample}>
-      <p className={styles.path}>Customer research › Knowledge health</p>
+      <p className={styles.path}>{spaceName} › Knowledge health</p>
       <Tray>
         <TrayHeader icon={BookOpen} heading={<h2>Knowledge health</h2>} />
         <Card
@@ -335,7 +343,7 @@ export function DockedExample({
                     <MenuContent aria-label="Move to" align="end">
                       <MenuGroup>
                         <MenuGroupLabel>Move to</MenuGroupLabel>
-                        {folders.map((folder) => (
+                        {availableFolders.map((folder) => (
                           <MenuItem key={folder} value={folder}>
                             <Icon icon={Folder} />
                             {folder}

@@ -57,6 +57,7 @@ import {
   descriptions,
   PersonAvatar,
   SecuritySettings,
+  useSecurityExample,
   SettingsPage,
   titles,
 } from "./settings-layout-pages";
@@ -343,6 +344,7 @@ function MePhone({
   sections: readonly SettingsNavSection[];
   worst: boolean;
 }) {
+  const security = useSecurityExample();
   const handoffs = personHandoffs.filter(({ id }) => sections.includes(id));
   const person = worst ? world.worstCase.long : world.me;
   const open = (label: string) => () => {
@@ -356,7 +358,9 @@ function MePhone({
         ...handoffPages(handoffs, "Back to Me"),
         security: {
           title: "Sign-in & security",
-          children: <SecuritySettings phone notify={notify} />,
+          children: (
+            <SecuritySettings phone notify={notify} example={security} />
+          ),
         },
       }}
     >
@@ -401,7 +405,7 @@ function MePhone({
             <PhoneRow
               label="Where you're signed in"
               icon={Monitor}
-              value={<Mono>3</Mono>}
+              value={<Mono>{security.signedOut ? 1 : 3}</Mono>}
               onClick={(event) => {
                 openPage("security", event);
               }}

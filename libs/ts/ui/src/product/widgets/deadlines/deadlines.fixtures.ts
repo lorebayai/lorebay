@@ -1,3 +1,9 @@
+import {
+  reconciliationRequest,
+  scenarioCloseBatches,
+  weeklyClose,
+  scenarioGoals,
+} from "../../story-data/work-examples";
 import { agent, person, world } from "../../story-data/world";
 import type {
   DeadlinePerson,
@@ -67,14 +73,14 @@ const refund = {
 } satisfies DeadlineRecord;
 
 const close = {
-  id: "weekly-close",
+  id: weeklyClose.id,
   kind: "standing-goal",
-  title: "Weekly close",
+  title: weeklyClose.title,
   spaceId: "ops",
-  ends: ["2026-11-22", "2026-11-29", "2026-12-06", "2026-12-13"],
+  ends: weeklyClose.ends,
   health: "on",
   healthLabel: goalHealth.on,
-  owner: personOwner("Dana Brooks"),
+  owner: personOwner(weeklyClose.owner),
 } satisfies DeadlineRecord;
 
 function date(record: DeadlineRecord) {
@@ -93,55 +99,33 @@ export const storyDeadlinesInput = {
 export const storyDeadlinesWorstCase: readonly DeadlineRecord[] = [
   {
     ...refund,
-    id: "reconciliation-question",
-    title:
-      "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?",
-    asker: { kind: "agent", name: "Reconciliation helper for EMEA" },
+    id: reconciliationRequest.id,
+    title: reconciliationRequest.question,
+    spaceId: reconciliationRequest.spaceId,
+    asker: { kind: "agent", name: reconciliationRequest.asker.name },
   },
-  {
-    id: "muller-transfer",
+  ...(
+    [
+      [scenarioGoals.muller, "2026-10-02", "2026-11-02", "off"],
+      [scenarioGoals.invoice, "2026-11-01", "2026-11-25", "risk"],
+      [scenarioGoals.emeaClose, "2026-10-12", "2026-12-16", "on"],
+    ] as const
+  ).map(([goal, start, due, health]): DeadlineRecord => ({
+    ...goal,
     kind: "goal",
-    title: "Überweisung an Müller GmbH",
-    spaceId: "research",
-    start: "2026-10-02",
-    due: "2026-11-02",
-    health: "off",
-    healthLabel: goalHealth.off,
-    owner: personOwner("Dana Brooks"),
-  },
-  {
-    id: "invoice-check",
+    start,
+    due,
+    health,
+    healthLabel: goalHealth[health],
+    owner: personOwner(goal.owner),
+  })),
+  ...scenarioCloseBatches.map((batch): DeadlineRecord => ({
+    ...batch,
     kind: "goal",
-    title: "請求書の確認",
     spaceId: "research",
-    start: "2026-11-01",
-    due: "2026-11-25",
-    health: "risk",
-    healthLabel: goalHealth.risk,
-  },
-  {
-    id: "emea-reconciliation",
-    kind: "goal",
-    title:
-      "Quarterly EMEA reconciliation and vendor master data cleanup for the Rotterdam office",
-    spaceId: "research",
-    start: "2026-10-12",
-    due: "2026-12-16",
+    start: "2026-11-03",
     health: "on",
     healthLabel: goalHealth.on,
-    owner: personOwner("Bartholomew Featherstonehaugh-Smythe"),
-  },
-  ...["2026-11-24", "2026-11-28", "2026-12-01", "2026-12-03", "2026-12-09"].map(
-    (due, index): DeadlineRecord => ({
-      id: `close-${String(index + 1)}`,
-      title: `Close batch ${String(index + 1)}`,
-      kind: "goal",
-      spaceId: "research",
-      start: "2026-11-03",
-      due,
-      health: "on",
-      healthLabel: goalHealth.on,
-      owner: personOwner("Priya Nair"),
-    }),
-  ),
+    owner: personOwner("Priya Nair"),
+  })),
 ];

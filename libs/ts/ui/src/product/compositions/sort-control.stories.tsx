@@ -1,3 +1,4 @@
+import { sampleTaskRows } from "../story-data/task-list-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { NamedExample } from "../../patterns/sort-control/sort-control.examples";
 import { AgentMark } from "../shared/agent-mark";
@@ -11,6 +12,7 @@ const meta = {
   component: NamedExample,
   parameters: { layout: "fullscreen" },
   args: {
+    source: sampleTaskRows.map((task) => ({ ...task, detail: task.now })),
     renderStatus: ({ state, age }) =>
       state === "Returned" ? (
         <StatusLabel object="review" state="returned" />

@@ -162,8 +162,8 @@ function ResultCard({ result }: { result: LatestResult }) {
   );
 }
 
-function arrivalPoints(
-  results: readonly LatestResult[],
+export function arrivalPoints(
+  results: readonly { deliveredOn?: string }[],
   historicalArrivals: readonly LatestResultsHistoricalArrival[],
   today: string,
 ): BarSeriesPoint[] {
@@ -172,7 +172,8 @@ function arrivalPoints(
     counts.set(date, (counts.get(date) ?? 0) + count);
   }
   for (const { deliveredOn } of results) {
-    counts.set(deliveredOn, (counts.get(deliveredOn) ?? 0) + 1);
+    if (deliveredOn)
+      counts.set(deliveredOn, (counts.get(deliveredOn) ?? 0) + 1);
   }
   const end = calendarDay(today);
   return Array.from({ length: 30 }, (_, index) => {
@@ -187,7 +188,7 @@ function arrivalPoints(
   });
 }
 
-function Arrivals({ points }: { points: readonly BarSeriesPoint[] }) {
+export function Arrivals({ points }: { points: readonly BarSeriesPoint[] }) {
   const total = points.reduce((sum, point) => sum + point.value, 0);
 
   return (

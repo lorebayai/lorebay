@@ -51,7 +51,10 @@ export function HomeAskedByYou({
       />
     );
 
-  const recipients = [...new Set(records.map(({ recipient }) => recipient))];
+  const recipients = [
+    ...new Set(records.map(({ recipient }) => recipient)),
+  ].sort((a, b) => a.localeCompare(b));
+  const oldestFirst = [...records].sort((a, b) => b.ageMinutes - a.ageMinutes);
   const rows = (items: readonly HomeAskedByYouRecord[]) =>
     items.map(({ id, title, recipient, kind, age, detail, href }) => ({
       id,
@@ -73,7 +76,7 @@ export function HomeAskedByYou({
             </h3>
             <Rows
               rows={rows(
-                records.filter((record) => record.recipient === recipient),
+                oldestFirst.filter((record) => record.recipient === recipient),
               )}
             />
           </section>
@@ -123,7 +126,7 @@ export function HomeAskedByYou({
           </div>
         ) : (
           <Rows
-            rows={rows(records.slice(0, preview ? 1 : sizeLimit[size]))}
+            rows={rows(oldestFirst.slice(0, preview ? 1 : sizeLimit[size]))}
             preview={preview}
           />
         ))}

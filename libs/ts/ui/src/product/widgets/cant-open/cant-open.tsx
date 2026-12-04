@@ -340,12 +340,7 @@ export function CantOpen({
     scopedLinks.length > 0 &&
     (!frameState || frameState.kind === "ready" || frameState.kind === "stale");
   const visibleLinks = scopedLinks.slice(0, rowLimit[size]);
-  const groups =
-    size === "L"
-      ? groupBySource(visibleLinks).sort(([a], [b]) =>
-          sourceOrder.compare(a, b),
-        )
-      : [];
+  const groups = size === "L" ? groupBySource(visibleLinks) : [];
 
   return (
     <WidgetFrame

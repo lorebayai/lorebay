@@ -12,6 +12,7 @@ import styles from "../../primitives/search-field/search-field.stories.module.cs
 import { GoalStatusProgress } from "../goals/goal-status";
 import { StatusLabel } from "../shared/status-label";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
+import { searchFiles, searchTasks } from "../story-data/task-list-examples";
 import { goalChecks, space, world } from "../story-data/world";
 
 const meta = {
@@ -50,15 +51,6 @@ const worstGoals = goals.map((goal) => ({
 }));
 
 const spaceName = (id: string) => space(id)?.name ?? id;
-const filesSpace = new Map([
-  ["tidewater-invoice-oct.pdf", "ops"],
-  ["Q4-forecast.xlsx", "ops"],
-  ["crew-launch-preview.key", "crew"],
-  ["pricing-sheet.csv", "crew"],
-  ["refund-policy.md", "ops"],
-  ["rowanfield-logo.png", "research"],
-]);
-
 const records: readonly SearchRecord[] = [
   ...world.goals.map((goal): SearchRecord => ({
     kind: "goal",
@@ -68,61 +60,23 @@ const records: readonly SearchRecord[] = [
       goal.state === "achieved" ? `achieved ${goal.due}` : `due ${goal.due}`,
     texts: goal.checks.map(({ text }) => text),
   })),
-  ...[
-    ...world.tasks,
-    ...world.olderTasks,
-    {
-      key: "T-55",
-      title: "Refresh the vendor list",
-      agent: "Scout",
-      space: "ops",
-      now: "Added 3 vendors",
-    },
-    {
-      key: "T-56",
-      title: "Check the partner list",
-      agent: "Harbor",
-      space: "research",
-      now: "Confirmed all 14 partners",
-    },
-  ].map((task): SearchRecord => ({
-    kind: "task",
-    title: task.title,
-    key: task.key,
-    space: spaceName(task.space),
-    meta: task.agent,
-    texts: "now" in task ? [task.now] : undefined,
-  })),
+  ...[...world.tasks, ...world.olderTasks, ...searchTasks].map(
+    (task): SearchRecord => ({
+      kind: "task",
+      title: task.title,
+      key: task.key,
+      space: spaceName(task.space),
+      meta: task.agent,
+      texts: "now" in task ? [task.now] : undefined,
+    }),
+  ),
   ...world.knowledge.map((entry): SearchRecord => ({
     kind: "knowledge",
     title: entry.title,
     space: spaceName(entry.space),
     meta: `by ${entry.by}`,
   })),
-  ...[
-    ...world.files.map((file) => ({
-      ...file,
-      space: filesSpace.get(file.name) ?? "research",
-    })),
-    {
-      name: "partner-list-signed.pdf",
-      size: "96 KB",
-      by: "Elena Ortiz",
-      space: "research",
-    },
-    {
-      name: "vendor-list-nov.csv",
-      size: "14 KB",
-      by: "Scout",
-      space: "ops",
-    },
-    {
-      name: "supplier-list.xlsx",
-      size: "220 KB",
-      by: "Dana Brooks",
-      space: "ops",
-    },
-  ].map((file): SearchRecord => ({
+  ...[...world.files, ...searchFiles].map((file): SearchRecord => ({
     kind: "file",
     title: file.name,
     space: spaceName(file.space),

@@ -1,3 +1,4 @@
+import { reconciliationSpace } from "../../story-data/work-examples";
 import {
   useEffect,
   useEffectEvent,
@@ -19,7 +20,6 @@ import {
   type GetStartedProps,
 } from "./get-started";
 import { useGetStartedVisibility } from "./get-started-visibility";
-import { storyGetStartedWorstCase } from "./get-started.fixtures";
 import styles from "./get-started.stories.module.css";
 
 const sampleJoinSpaces = [
@@ -34,9 +34,9 @@ const sampleJoinSpaces = [
     code: exampleJoinCodes.crew,
   },
   {
-    name: storyGetStartedWorstCase.data.space,
-    slug: "research",
-    code: exampleJoinCodes.research,
+    name: reconciliationSpace.name,
+    slug: reconciliationSpace.id,
+    code: reconciliationSpace.joinCode,
   },
 ];
 

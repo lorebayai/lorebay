@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
+import { scenarioAgents } from "../../story-data/scenario-cast";
 import { world } from "../../story-data/world";
 import { AgentRow } from "./agent-row";
 import styles from "./agent-row-stories.module.css";
@@ -128,10 +129,7 @@ export const SpaceWorkOnPhone: Story = {
   render: () => (
     <AgentRow
       variant="work-summary"
-      agent={{
-        ...agent,
-        name: "Alexandria-Cassandra Montemayor-Worthington · ملفات إطلاق الخدمة",
-      }}
+      agent={scenarioAgents.internationalLaunch}
       work="Checking the international launch checklist"
       status={{ label: "Working", tone: "working" }}
     />

@@ -1,3 +1,4 @@
+import { pickerSamples } from "../story-data/picker-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   ChevronLeft,
@@ -13,9 +14,7 @@ import {
   filterOwner,
   openOwner,
   openStaged,
-  opsCandidates,
   OwnerExample,
-  ownerCandidates,
   phoneGlobals,
   type PickerCandidate,
   StagedExample,
@@ -26,7 +25,7 @@ import styles from "../../primitives/combobox/combobox.stories.module.css";
 import { ActorMark } from "../shared/actor-mark";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
-import { agent, person, space, world } from "../story-data/world";
+import { agent, space, world } from "../story-data/world";
 
 const meta = {
   title: "Product/Compositions/Combobox",
@@ -57,13 +56,6 @@ const phoneTabs = [
   { id: "spaces", label: "Spaces", icon: Layers, current: true },
   { id: "me", label: "Me", icon: UserRound },
 ] as const;
-
-function candidateName(candidate: PickerCandidate) {
-  if (candidate.invited) return candidate.name;
-  return candidate.kind === "agent"
-    ? (agent(candidate.id)?.name ?? candidate.name)
-    : (person(candidate.id)?.name ?? candidate.name);
-}
 
 function productRow(candidate: PickerCandidate) {
   if (candidate.kind === "agent") {
@@ -96,10 +88,7 @@ function GoalOwner({
   worst?: boolean;
   phone?: boolean;
 }) {
-  const candidates = ownerCandidates(worst).map((candidate) => ({
-    ...candidate,
-    name: worst ? candidate.name : candidateName(candidate),
-  }));
+  const candidates = worst ? pickerSamples.ownerWorst : pickerSamples.owner;
   const picker = (
     <OwnerExample
       {...goalContext}
@@ -130,15 +119,12 @@ function GoalOwner({
 }
 
 function OpsPicker({ worst = false }: { worst?: boolean }) {
-  const candidates = opsCandidates(worst).map((candidate) => ({
-    ...candidate,
-    name: worst ? candidate.name : candidateName(candidate),
-    harness: agent(candidate.id)?.harness ?? candidate.harness,
-  }));
+  const candidates = worst ? pickerSamples.opsWorst : pickerSamples.ops;
   return (
     <main style={{ padding: "var(--space-md)" }}>
       <StagedExample
         candidates={candidates}
+        selection={worst ? pickerSamples.opsWorstSelection : undefined}
         row={productRow}
         space={ops?.name}
       />

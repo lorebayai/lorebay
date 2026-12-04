@@ -1,3 +1,9 @@
+import {
+  diffReviewTask,
+  refundEntries,
+  refundEntryLinks,
+  refundKnowledgeRoot,
+} from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { DiffView, type DiffViewProps } from "../../patterns/diff-view";
@@ -6,14 +12,8 @@ import {
   capsEdits,
   discountsEdit,
   policyEdit,
-  worstAgent,
   worstEdit,
-  worstName,
 } from "../../patterns/diff-view/diff-view.examples";
-import {
-  partnerRefundsTitle,
-  refundEntries,
-} from "../../patterns/markdown-view/markdown-view.examples";
 import { Avatar, AvatarFallback } from "../../primitives/avatar";
 import { Button } from "../../primitives/button";
 import { Tag } from "../../primitives/tag";
@@ -72,7 +72,7 @@ const ruleNotice =
 const specimens = {
   rule: {
     path: "Policies › Refunds",
-    title: "Refund caps",
+    title: refundEntries.rule.title,
     context: "full",
     labels: rule,
     notice: ruleNotice,
@@ -85,7 +85,7 @@ const specimens = {
     path: "Policies",
     title: world.knowledge[0]?.title ?? "Refund policy",
     labels: waiting,
-    entries: refundEntries,
+    entries: refundEntryLinks,
     changes: [{ body: policyEdit, byline: agent("harbor", "T-41 · 2 h") }],
   },
   summary: {
@@ -102,15 +102,21 @@ const specimens = {
   },
   worst: {
     path: "Policies › Refunds",
-    title: partnerRefundsTitle,
+    title: refundEntries.worst.title,
     labels: waiting,
     changes: [
       {
         body: worstEdit,
         byline: (
           <>
-            <AgentMark name={worstAgent} harness="codex" tone="tint-1" />
-            <span>for {worstName} · T-1284 · 41 d</span>
+            <AgentMark
+              name={world.worstCase.agent.name}
+              harness="codex"
+              tone="tint-1"
+            />
+            <span>
+              for {world.worstCase.long.name} · {diffReviewTask.key} · 41 d
+            </span>
           </>
         ),
       },
@@ -219,7 +225,7 @@ export const Phone = {
     <div className={styles.phone}>
       <BackOnlyPhoneStoryShell
         back="Review"
-        href="/rowanfield/research/knowledge?view=review"
+        href={`${refundKnowledgeRoot}?view=review`}
       >
         <DiffView {...specimens.entry} surface="embedded" />
       </BackOnlyPhoneStoryShell>

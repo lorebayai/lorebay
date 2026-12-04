@@ -1,3 +1,5 @@
+import { waitingRequestSamples } from "../../story-data/request-examples";
+import { invoiceRequest } from "../../story-data/work-examples";
 import { agent, person, space, world } from "../../story-data/world";
 import type {
   WaitingOnPeopleProps,
@@ -73,7 +75,6 @@ function storyRecord(request: WorldRequest): WaitingOnPeopleRecord {
 
 const records = [...world.requests, ...world.waitingOnOthers].map(storyRecord);
 const ops = storySpace("research");
-const finance = storySpace("ops");
 export const storyWaitingOnPeopleOverviewInput = {
   records,
   reader,
@@ -81,44 +82,25 @@ export const storyWaitingOnPeopleOverviewInput = {
   space: ops,
 } satisfies WaitingOnPeopleProps;
 
-const longQuestion =
-  "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?";
-
 export const storyWaitingOnPeopleWorstCase = {
   reader,
   today,
   records: [
+    ...Object.values(waitingRequestSamples).map(
+      ({ recipient, agent, spaceId, ...request }): WaitingOnPeopleRecord => ({
+        ...request,
+        recipient: storyPerson(recipient),
+        agent: storyAgent(agent),
+        space: storySpace(spaceId),
+        ageMinutes: ageMinutes(request.age),
+        canAct: recipient === world.me.name,
+      }),
+    ),
     {
-      id: "long-question",
-      recipient: storyPerson("Priya Nair"),
-      agent: storyAgent("Reconciliation helper for EMEA"),
-      space: finance,
-      kind: "Question",
-      question: longQuestion,
-      age: "9 d",
-      ageMinutes: ageMinutes("9 d"),
-      blocking: true,
-    },
-    {
-      id: "muller-approval",
-      recipient: reader,
-      agent: storyAgent("Scout"),
-      space: finance,
-      kind: "Approval",
-      question: "Überweisung an Müller GmbH · $1,240,000.00",
-      age: "3 d",
-      ageMinutes: ageMinutes("3 d"),
-      canAct: true,
-    },
-    {
-      id: "invoice-review",
-      recipient: storyPerson("Dana Brooks"),
-      agent: storyAgent("Quill"),
-      space: storySpace("crew"),
-      kind: "Review",
-      question: "請求書の確認",
-      age: "4 min",
-      ageMinutes: 4,
+      ...invoiceRequest,
+      recipient: storyPerson(invoiceRequest.recipient),
+      agent: storyAgent(invoiceRequest.agent),
+      space: storySpace(invoiceRequest.spaceId),
     },
   ],
 } satisfies WaitingOnPeopleProps;

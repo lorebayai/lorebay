@@ -1,3 +1,5 @@
+import { askedRequestSamples } from "../../story-data/request-examples";
+import { invoiceRequest } from "../../story-data/work-examples";
 import { agent, person, space, world } from "../../story-data/world";
 import type { AskedByYouProps, AskedByYouRecord } from "./asked-by-you";
 
@@ -77,51 +79,23 @@ export const storyAskedByYouInput = {
   records: [...world.askedByElena, ...world.waitingOnOthers].map(storyRecord),
 } satisfies AskedByYouProps;
 
-const longQuestion =
-  "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?";
-
 export const storyAskedByYouWorstCase = {
   reader,
   records: [
+    ...Object.values(askedRequestSamples).map(
+      ({ recipient, asker, spaceId, ...request }): AskedByYouRecord => ({
+        ...request,
+        recipient: { kind: "person", ...recipient },
+        asker: asker === world.me.name ? reader : storyAgent(asker),
+        space: storySpace(spaceId),
+        ageMinutes: ageMinutes(request.age),
+      }),
+    ),
     {
-      id: "long-approval",
-      recipient: {
-        kind: "person",
-        id: "bartholomew",
-        name: "Bartholomew Featherstonehaugh-Smythe",
-        initials: "B",
-      },
-      asker: reader,
-      space: storySpace("ops"),
-      kind: "Approval",
-      question: longQuestion,
-      age: "9 d",
-      ageMinutes: ageMinutes("9 d"),
-    },
-    {
-      id: "muller-question",
-      recipient: {
-        kind: "person",
-        id: "zoe",
-        name: "Zoë Müller-Lüdenscheidt",
-        initials: "Z",
-      },
-      asker: storyAgent("Harbor"),
-      space: storySpace("research"),
-      kind: "Question",
-      question: "Überweisung an Müller GmbH · $1,240,000.00?",
-      age: "3 d",
-      ageMinutes: ageMinutes("3 d"),
-    },
-    {
-      id: "invoice-review",
-      recipient: storyPerson("Dana Brooks"),
-      asker: reader,
-      space: storySpace("crew"),
-      kind: "Review",
-      question: "請求書の確認",
-      age: "4 min",
-      ageMinutes: 4,
+      ...invoiceRequest,
+      recipient: storyPerson(invoiceRequest.recipient),
+      asker: storyAgent(invoiceRequest.agent),
+      space: storySpace(invoiceRequest.spaceId),
     },
   ],
 } satisfies AskedByYouProps;

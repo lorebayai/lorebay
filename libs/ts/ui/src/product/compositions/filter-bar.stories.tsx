@@ -1,3 +1,8 @@
+import { scenarioAgents } from "../story-data/scenario-cast";
+import {
+  researchListRows,
+  researchStressRows,
+} from "../story-data/task-list-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FilterExample } from "../../patterns/filter-bar/filter-bar.examples";
 import { AgentMark } from "../shared/agent-mark";
@@ -11,6 +16,8 @@ const meta = {
   component: FilterExample,
   parameters: { layout: "fullscreen" },
   args: {
+    source: researchListRows,
+    address: `lorebay.example.com/${world.org.slug}/research/tasks`,
     parts: {
       status: ({ state, age }) =>
         state === "Returned" ? (
@@ -47,10 +54,35 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const LabeledChips: Story = {};
-export const WorstCase: Story = { args: { scenario: "worst" } };
-export const Empty: Story = { args: { scenario: "empty" } };
-export const PhoneClosed: Story = { args: { scenario: "staged" } };
+export const WorstCase: Story = {
+  args: {
+    scenario: "worst",
+    source: researchStressRows,
+    initialFilters: { agent: [scenarioAgents.emea.name] },
+  },
+};
+const excludedGoal = world.goals.find(({ key }) => key === "G-1")?.name;
+const harborSponsor = agent("Harbor")?.sponsor ?? world.me.name;
+const stagedFilters = { agent: ["Harbor"], for: [harborSponsor] };
+
+export const Empty: Story = {
+  args: {
+    scenario: "empty",
+    emptyGoal: excludedGoal,
+    initialFilters: {
+      agent: ["Tide"],
+      goal: excludedGoal ? [excludedGoal] : [],
+    },
+  },
+};
+export const PhoneClosed: Story = {
+  args: { scenario: "staged", initialFilters: stagedFilters },
+};
 export const OpenOnPhone: Story = {
-  args: { scenario: "staged", defaultOpen: true },
+  args: {
+    scenario: "staged",
+    initialFilters: stagedFilters,
+    defaultOpen: true,
+  },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

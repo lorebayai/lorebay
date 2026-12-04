@@ -1,3 +1,8 @@
+import {
+  reconciliationQuestion,
+  reconciliationWork,
+} from "../../story-data/work-examples";
+import { storyLatestResults } from "../latest-results/latest-results.fixtures";
 import { world } from "../../story-data/world";
 import type {
   AtWorkNowAgent,
@@ -49,7 +54,13 @@ function age(label: string) {
 }
 
 const tasks = world.tasks.flatMap<AtWorkNowRecord>((task) => {
-  if (task.state === "Done" || task.state === "Planned") return [];
+  if (
+    task.state === "Done" ||
+    task.state === "Planned" ||
+    task.state === "To review" ||
+    task.state === "Delivered"
+  )
+    return [];
 
   const record = {
     id: task.key,
@@ -93,71 +104,24 @@ const tasks = world.tasks.flatMap<AtWorkNowRecord>((task) => {
   ];
 });
 
-const reviews: readonly AtWorkNowRecord[] = [
-  {
-    id: "T-44",
-    agent: "Quill",
-    space: "crew",
-    goal: "Crew pricing page",
-    file: "pricing-sheet.csv",
-    waitsOn: viewer.name,
-    age: "3 h",
-  },
-  {
-    id: "T-43",
-    agent: "Harbor",
-    space: "ops",
-    goal: "Refund policy refresh",
-    file: "refund-macro.md",
-    waitsOn: viewer.name,
-    age: "8 h",
-  },
-  {
-    id: "T-40",
-    agent: "Tide",
-    space: "ops",
-    goal: "Refund policy refresh",
-    file: "support-macros.md",
-    waitsOn: "Miles Carter",
-    age: "1 d",
-  },
-  {
-    id: "T-39",
-    agent: "Quill",
-    space: "crew",
-    goal: "Crew pricing page",
-    file: "coupon-export.csv",
-    waitsOn: "Priya Nair",
-    age: "1 d",
-  },
-  {
-    id: "T-37",
-    agent: "Scout",
-    space: "ops",
-    goal: "Vendor payments",
-    file: "november-match.xlsx",
-    waitsOn: "Dana Brooks",
-    age: "2 d",
-  },
-  {
-    id: "T-36",
-    agent: "Harbor",
-    space: "crew",
-    goal: "Crew launch",
-    file: "partner-call-script.md",
-    waitsOn: "Miles Carter",
-    age: "5 d",
-  },
-].map(({ id, agent, space, goal, file, waitsOn, age: when }) => ({
-  id,
-  state: "review",
-  agent: named(agents, agent),
-  space: named(spaces, space),
-  goal,
-  file,
-  waitingOn: named(people, waitsOn),
-  age: age(when),
-}));
+const reviewTasks = new Set(["T-44", "T-43", "T-40", "T-39", "T-37", "T-36"]);
+const reviews: readonly AtWorkNowRecord[] = storyLatestResults.flatMap(
+  (result) =>
+    result.waitsOn && reviewTasks.has(result.taskKey)
+      ? [
+          {
+            id: result.id,
+            state: "review",
+            agent: named(agents, result.agent.name),
+            space: result.space,
+            goal: result.goal,
+            file: result.file.name,
+            waitingOn: result.waitsOn,
+            age: age(result.age),
+          },
+        ]
+      : [],
+);
 
 const days: readonly AtWorkNowDay[] = [
   [1, 0, 0],
@@ -205,21 +169,20 @@ export const storyAtWorkNowIdle = [
 
 export const storyAtWorkNowWorstCase = [
   {
-    id: "T-99",
+    id: reconciliationWork.activity.id,
     state: "working",
-    space: ops,
-    agent: { id: "emea", name: "Reconciliation helper for EMEA" },
-    goal: "Überweisung an Müller GmbH",
-    headline:
-      "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?",
+    space: named(spaces, reconciliationWork.activity.spaceId),
+    agent: reconciliationWork.activity.agent,
+    goal: reconciliationWork.activity.goal,
+    headline: reconciliationQuestion,
     age: age("1 min"),
   },
   {
-    id: "T-98",
+    id: reconciliationWork.quiet.id,
     state: "quiet",
-    space: ops,
-    agent: named(agents, "Quill"),
-    goal: "請求書の確認",
+    space: named(spaces, reconciliationWork.quiet.spaceId),
+    agent: named(agents, reconciliationWork.quiet.agent),
+    goal: reconciliationWork.quiet.goal,
     age: age("9 d"),
   },
 ] satisfies readonly AtWorkNowRecord[];

@@ -1,3 +1,6 @@
+import { policyErasure, policyVersions } from "../story-data/history-examples";
+import { refundEntries } from "../story-data/work-examples";
+import { larkDeparture } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { within } from "storybook/test";
@@ -29,17 +32,43 @@ type Story = StoryObj<typeof meta>;
 export const ErasedVersion: Story = {
   render: (args) => (
     <ReasonStory
-      args={args}
+      args={{
+        ...args,
+        title: `Erase v${String(policyErasure.version)} of ${refundEntries.policy.title} for good?`,
+        confirmLabel: `Erase v${String(policyErasure.version)} for good`,
+        cancelLabel: `Keep v${String(policyErasure.version)}`,
+      }}
+      record={refundEntries.policy}
       initialValue={{ selectedId: "old-draft", text: "" }}
       status={<StatusLabel object="knowledge" state="to-review" />}
-      historyLabel="Refund policy › History, after the dialog"
-      renderErasedVersion={(reason) => (
-        <Tombstone
-          subject="v2"
-          actor="Elena"
-          date={{ label: "Nov 21", dateTime: "2026-11-21" }}
-          reason={reason}
-        />
+      historyLabel={`${refundEntries.policy.title} › History, after the dialog`}
+      renderHistory={(reason) => (
+        <div role="status">
+          {policyVersions
+            .filter(({ version }) => version <= 3)
+            .map((item) =>
+              item.version === policyErasure.version && reason ? (
+                <Tombstone
+                  key={item.version}
+                  subject={`v${String(item.version)}`}
+                  actor={policyErasure.actor}
+                  date={policyErasure.date}
+                  reason={reason}
+                />
+              ) : (
+                <p key={item.version}>
+                  <b>v{item.version}</b> ·{" "}
+                  {item.version === policyErasure.version
+                    ? policyErasure.originalDay
+                    : item.day}{" "}
+                  · written by{" "}
+                  {item.version === policyErasure.version
+                    ? policyErasure.originalAuthor
+                    : item.author}
+                </p>
+              ),
+            )}
+        </div>
       )}
     />
   ),
@@ -53,7 +82,9 @@ export const ErasedVersion: Story = {
   },
 };
 
-const exampleAgent = world.agents.find(({ id }) => id === "lark");
+const exampleAgent = world.agents.find(
+  ({ id }) => id === larkDeparture.agentId,
+);
 if (!exampleAgent) throw new Error("The confirmation requires a sample agent.");
 const agentName = exampleAgent.name;
 
@@ -112,8 +143,11 @@ function countedEffects(phone: boolean): ConfirmDialogProps {
       {
         heading: "What stops",
         rows: [
-          ["Planned tasks returned for other agents", "1: T-68"],
-          ["Requests withdrawn", "1"],
+          [
+            "Planned tasks returned for other agents",
+            `1: ${larkDeparture.returnedTask}`,
+          ],
+          ["Requests withdrawn", String(larkDeparture.requestsWithdrawn)],
         ],
       },
       {

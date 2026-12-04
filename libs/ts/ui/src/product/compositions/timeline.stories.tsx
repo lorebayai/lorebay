@@ -1,3 +1,8 @@
+import {
+  policyVersions,
+  policyHistoryContext,
+  invoiceHistory,
+} from "../story-data/history-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   ChevronDown,
@@ -130,6 +135,8 @@ export const KnowledgeHistory: Story = {
   render: () => (
     <HistoryExample
       title={entry?.title}
+      records={policyVersions}
+      currentContext={policyHistoryContext}
       harness={harness}
       renderRestored={restored}
       renderErased={renderErased}
@@ -142,6 +149,8 @@ export const KnowledgeHistoryOnPhone: Story = {
   render: () => (
     <HistoryExample
       title={entry?.title}
+      records={policyVersions}
+      currentContext={policyHistoryContext}
       harness={harness}
       phone={<PhoneChrome />}
       renderRestored={restored}
@@ -155,13 +164,14 @@ export const FileVersions: Story = {
     <FileVersionsExample
       file={file?.name}
       size={file?.size}
+      fileHistory={invoiceHistory}
       erased={
         <Tombstone
           variant="file-version"
           subject="v1"
-          actor="Dana"
-          date={{ label: "Nov 19", dateTime: "2026-11-19" }}
-          reason="too large"
+          actor={invoiceHistory.erased.author}
+          date={invoiceHistory.erased.date}
+          reason={invoiceHistory.erased.reason}
         />
       }
       mark={<AgentMark name={scout?.name ?? "Scout"} tone="tint-2" />}

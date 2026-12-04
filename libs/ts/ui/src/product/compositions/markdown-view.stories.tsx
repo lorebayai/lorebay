@@ -1,3 +1,9 @@
+import {
+  refundEntries as refundDocuments,
+  refundEntryLinks,
+  refundKnowledgeRoot,
+  refundPolicyEntry,
+} from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { BookOpen, Ellipsis } from "lucide-react";
 import { useState } from "react";
@@ -6,16 +12,14 @@ import { MarkdownView } from "../../patterns/markdown-view";
 import styles from "../../patterns/markdown-view/markdown-view-stories.module.css";
 import {
   partnerRefunds,
-  partnerRefundsTitle,
   refundCaps,
-  refundEntries,
   refundPolicy,
 } from "../../patterns/markdown-view/markdown-view.examples";
 import { Button } from "../../primitives/button";
 import { Card } from "../../primitives/card";
 import { IconButton } from "../../primitives/icon-button";
 import { Tray, TrayHeader } from "../../primitives/tray";
-import { world } from "../story-data/world";
+import { space } from "../story-data/world";
 import { BackOnlyPhoneStoryShell } from "./markdown-view-phone-shell";
 
 const meta = {
@@ -27,37 +31,14 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-const refundPolicyTitle = world.knowledge[0]?.title ?? "Refund policy";
-const opsName =
-  world.spaces.find(({ id }) => id === "research")?.name ?? "Customer research";
+const refundPolicyTitle = refundPolicyEntry.title;
+const opsName = space(refundPolicyEntry.space)?.name ?? refundPolicyEntry.space;
 
 const documents = {
-  policy: {
-    path: "Policies",
-    title: refundPolicyTitle,
-    summary: "When we refund in full, in part, or not at all.",
-    body: refundPolicy,
-  },
-  rule: {
-    path: "Policies › Refunds",
-    title: "Refund caps",
-    summary: "The most we refund without a lead.",
-    body: refundCaps,
-    rule: true,
-  },
-  empty: {
-    path: "Policies",
-    title: "Vendor holds",
-    summary: "When we pause a vendor's orders, and who lifts the hold.",
-    body: "",
-  },
-  worst: {
-    path: "Policies › Refunds",
-    title: partnerRefundsTitle,
-    summary:
-      "Which partner orders we refund when they ship outside the EU before the holiday cutoff, and who signs each refund off.",
-    body: partnerRefunds,
-  },
+  policy: { ...refundDocuments.policy, body: refundPolicy },
+  rule: { ...refundDocuments.rule, body: refundCaps, rule: true },
+  empty: { ...refundDocuments.empty, body: "" },
+  worst: { ...refundDocuments.worst, body: partnerRefunds },
 };
 
 interface EntryStory {
@@ -96,7 +77,7 @@ function ReadingPage({ document }: { document: EntryStory }) {
           {document.body ? (
             <MarkdownView
               markdown={document.body}
-              entries={refundEntries}
+              entries={refundEntryLinks}
               headingLevel={1}
             />
           ) : (
@@ -123,7 +104,7 @@ function CardReading() {
       <Card>
         <MarkdownView
           markdown={refundPolicy}
-          entries={refundEntries}
+          entries={refundEntryLinks}
           variant="card"
           headingLevel={1}
         />
@@ -163,7 +144,7 @@ export const Phone = {
     <div className={styles.phone}>
       <BackOnlyPhoneStoryShell
         back="Policies"
-        href="/rowanfield/research/knowledge/policies"
+        href={`${refundKnowledgeRoot}/policies`}
       >
         <div
           className={styles.phoneBody}
@@ -174,7 +155,7 @@ export const Phone = {
           <EntryHead document={documents.policy} />
           <MarkdownView
             markdown={refundPolicy}
-            entries={refundEntries}
+            entries={refundEntryLinks}
             headingLevel={1}
           />
         </div>

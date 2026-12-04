@@ -44,11 +44,13 @@ function dueValue(date: string | null) {
     : "None";
 }
 
-export function PhoneDeadline() {
+export function PhoneDeadline({
+  initial = initialDeadline,
+}: { initial?: string } = {}) {
   return (
     <DatePicker
       today={today}
-      defaultValue={initialDeadline}
+      defaultValue={initial}
       presentation="sheet"
       renderTrigger={<button className={styles.dueRow} />}
       triggerLabel={(date) => `Due ${dueValue(date)}`}
@@ -65,11 +67,15 @@ export function PhoneDeadline() {
 
 export async function stagePhoneDeadline({
   canvasElement,
+  initial = initialDeadline,
 }: {
   canvasElement: HTMLElement;
+  initial?: string;
 }) {
   const body = within(canvasElement.ownerDocument.body);
-  await userEvent.click(body.getByRole("button", { name: "Due Dec 12" }));
+  await userEvent.click(
+    body.getByRole("button", { name: `Due ${dueValue(initial)}` }),
+  );
   const dialog = await body.findByRole("dialog", { name: "Deadline" });
   await userEvent.click(
     within(dialog).getByRole("button", { name: "Tomorrow" }),

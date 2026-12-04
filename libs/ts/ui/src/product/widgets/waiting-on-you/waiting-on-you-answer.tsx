@@ -26,6 +26,74 @@ export function holdAnswer(answer: OptionAnswer): Held {
   return { answer, until: Date.now() + holdMilliseconds };
 }
 
+export function useAnswerHold<Answer extends { requestId: string }>(
+  onAnswer: ((answer: Answer) => void) | undefined,
+) {
+  const pending = useRef(
+    new Map<
+      string,
+      {
+        timer: ReturnType<typeof setTimeout>;
+        commit: () => void;
+      }
+    >(),
+  );
+
+  useLayoutEffect(() => {
+    const answers = pending.current;
+    return () => {
+      // Remove every pending answer before a host callback can reenter cleanup.
+      const outstanding = Array.from(answers.values());
+      answers.clear();
+      for (const { timer } of outstanding) clearTimeout(timer);
+      const errors: unknown[] = [];
+      for (const { commit } of outstanding) {
+        try {
+          commit();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length === 1) throw errors[0];
+      if (errors.length > 1)
+        throw new AggregateError(
+          errors,
+          "Multiple accepted answers failed to deliver.",
+        );
+    };
+  }, []);
+
+  function hold(answer: Answer, onExpiry: () => void) {
+    const acceptedBy = onAnswer;
+    if (!acceptedBy || pending.current.has(answer.requestId)) return false;
+    const commit = () => {
+      acceptedBy(answer);
+    };
+    const timer = setTimeout(() => {
+      if (pending.current.get(answer.requestId)?.timer !== timer) return;
+      pending.current.delete(answer.requestId);
+      onExpiry();
+      commit();
+    }, holdMilliseconds);
+    pending.current.set(answer.requestId, { timer, commit });
+    return true;
+  }
+
+  function cancel(requestId: string) {
+    const answer = pending.current.get(requestId);
+    if (!answer) return false;
+    pending.current.delete(requestId);
+    clearTimeout(answer.timer);
+    return true;
+  }
+
+  return {
+    hold,
+    cancel,
+    has: (requestId: string) => pending.current.has(requestId),
+  };
+}
+
 export function QuestionActions({
   options,
   asker,

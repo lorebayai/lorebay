@@ -58,12 +58,13 @@ export function HomeLiveNow({
         (!filters?.agent || run.agent === filters.agent) &&
         (!filters?.goal || run.title === filters.goal),
     )
-    .sort((a, b) =>
-      order === "oldest"
-        ? (a.startedAt ?? a.reportedAt) - (b.startedAt ?? b.reportedAt)
-        : Number(Boolean(b.requestId && waitingIds.has(b.requestId))) -
-            Number(Boolean(a.requestId && waitingIds.has(a.requestId))) ||
-          b.reportedAt - a.reportedAt,
+    .sort(
+      (a, b) =>
+        Number(Boolean(b.requestId && waitingIds.has(b.requestId))) -
+          Number(Boolean(a.requestId && waitingIds.has(a.requestId))) ||
+        (order === "oldest"
+          ? (a.startedAt ?? a.reportedAt) - (b.startedAt ?? b.reportedAt)
+          : b.reportedAt - a.reportedAt),
     );
   if (!items.length)
     return (

@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { fn } from "storybook/test";
 import type { WidgetFrameDesktopSize } from "../../../patterns/widget-frame";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
-import { space, world } from "../../story-data/world";
+import { space } from "../../story-data/world";
 import {
   storyDoneLatelyHidden,
   storyDoneLatelyHome,
@@ -68,8 +68,8 @@ export const Hidden: Story = {
     <div className={styles.story} data-size={args.size}>
       <DoneLately {...args} />
       <p className={styles.hidden}>
-        No goal of {world.me.first}&apos;s was achieved this week, so Done
-        lately leaves Home until one is.
+        Done lately returns to Home when you achieve a goal or accept a result
+        this week.
       </p>
     </div>
   ),

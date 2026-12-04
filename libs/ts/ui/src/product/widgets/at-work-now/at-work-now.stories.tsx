@@ -59,7 +59,12 @@ export const Idle: Story = {
 };
 export const Empty: Story = { args: { size: "S", records: [] } };
 export const ByGoal: Story = { args: { defaultOrder: "goal" } };
-export const WorstCase: Story = { args: { records: storyAtWorkNowWorstCase } };
+export const WorstCase: Story = {
+  args: {
+    records: storyAtWorkNowWorstCase,
+    scopeIds: storyAtWorkNowWorstCase.map(({ space }) => space.id),
+  },
+};
 export const Loading: Story = {
   args: { size: "S", state: { kind: "loading" } },
 };

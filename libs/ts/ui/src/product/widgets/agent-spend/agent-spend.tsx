@@ -137,17 +137,20 @@ const orderOptions = [
 
 const reportRank = { reported: 0, subscription: 1, stopped: 2 } as const;
 
-function compareReports(
-  a: AgentSpendRecord,
-  b: AgentSpendRecord,
+export function compareReports(
+  a: AgentSpendRecord | undefined,
+  b: AgentSpendRecord | undefined,
   order: AgentSpendOrder,
 ) {
-  if ("reportAgeMinutes" in a && "reportAgeMinutes" in b) {
+  if (a && b && "reportAgeMinutes" in a && "reportAgeMinutes" in b) {
     return order === "largest-figure"
       ? b.report.amount - a.report.amount
       : a.reportAgeMinutes - b.reportAgeMinutes;
   }
-  return reportRank[a.report.kind] - reportRank[b.report.kind];
+  return (
+    reportRank[a?.report.kind ?? "stopped"] -
+    reportRank[b?.report.kind ?? "stopped"]
+  );
 }
 
 export function SpendIntervalCaption({

@@ -19,72 +19,13 @@ import { Tile } from "../../primitives/tile";
 import { Tray, TrayHeader } from "../../primitives/tray";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
+import {
+  researchTasks as tasks,
+  researchTaskArrivals as newTasks,
+  type ListTask as Task,
+} from "../story-data/task-list-examples";
 import { agent, person, space, world } from "../story-data/world";
 import styles from "../../patterns/new-items-pill/new-items-pill-composition.module.css";
-
-type Task = Omit<(typeof world.tasks)[number], "state"> & {
-  state: (typeof world.tasks)[number]["state"] | "Returned";
-};
-
-const tasks: readonly Task[] = [
-  ...world.tasks.filter((task) => task.space === "research"),
-  {
-    key: "T-49",
-    title: "Refunds batch 4",
-    agent: "Harbor",
-    space: "research",
-    state: "Planned",
-    now: "Starts after T-41",
-    age: "",
-  },
-  {
-    key: "T-50",
-    title: "Partner FAQ",
-    agent: "Tide",
-    space: "research",
-    state: "Done",
-    now: "Answered 12 questions",
-    age: "1 d",
-  },
-  {
-    key: "T-51",
-    title: "Refund email macros",
-    agent: "Harbor",
-    space: "research",
-    state: "Returned",
-    now: "Miles returned v1: check answer 9 against the cap",
-    age: "5 h",
-  },
-];
-const newTasks: readonly Task[] = [
-  {
-    key: "T-52",
-    title: "Holiday returns",
-    agent: "Harbor",
-    space: "research",
-    state: "Working",
-    now: "Reading the returns window",
-    age: "1 min",
-  },
-  {
-    key: "T-53",
-    title: "Escalation list",
-    agent: "Tide",
-    space: "research",
-    state: "Working",
-    now: "Listing open escalations",
-    age: "1 min",
-  },
-  {
-    key: "T-54",
-    title: "Refund audit",
-    agent: "Harbor",
-    space: "research",
-    state: "Working",
-    now: "Pulling last month's refunds",
-    age: "now",
-  },
-];
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 

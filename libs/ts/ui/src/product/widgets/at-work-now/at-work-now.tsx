@@ -357,8 +357,13 @@ export function AtWorkNow({
       scopedPresence.map(({ agent }) => [agent.id, agent.name]),
     ).values(),
   ];
+  const history =
+    size === "L" ? days.filter(({ spaceId }) => inScope(spaceId)) : [];
   const displayState =
-    (state == null || state.kind === "ready") && !agentCount && !quiet.length
+    (state == null || state.kind === "ready") &&
+    !agentCount &&
+    !quiet.length &&
+    !history.length
       ? emptyState
       : state;
   const body = (
@@ -418,15 +423,17 @@ export function AtWorkNow({
             })}
           </div>
         )}
+        {!agentCount &&
+          !joins.length &&
+          !quiet.length &&
+          history.length > 0 && <QuietAgents message="No current agents" />}
         {!agentCount && !joins.length && quiet.length > 0 && (
           <QuietAgents
             message={`${count.format(quiet.length)} idle ${quiet.length === 1 ? "agent" : "agents"} · ${quiet.join(", ")}`}
           />
         )}
       </div>
-      {size === "L" && (
-        <TasksEnded days={days.filter(({ spaceId }) => inScope(spaceId))} />
-      )}
+      {history.length > 0 && <TasksEnded days={history} />}
     </div>
   );
 

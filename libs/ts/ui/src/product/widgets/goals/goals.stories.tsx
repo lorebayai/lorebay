@@ -1,3 +1,4 @@
+import { world } from "../../story-data/world";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import {
@@ -101,16 +102,20 @@ function OverviewGoals({ phone = false }: { phone?: boolean }) {
         detail
         phone={phone}
         day="2026-11-25"
-        spaces={[{ id: "crew", name: "Crew launch", href: "/rowanfield/crew" }]}
-        goals={storyGoalsInput.slice(0, 3).map((goal) => ({
-          key: goal.id,
+        spaces={world.spaces.map(({ id, name }) => ({
+          id,
+          name,
+          href: `/${world.org.slug}/${id}`,
+        }))}
+        goals={world.goals.slice(0, 3).map((goal) => ({
+          key: goal.key,
           name: phone ? "مراجعة ملفات الإطلاق الدولية " + goal.name : goal.name,
-          space: "crew",
-          state: goal.health,
-          owner: goal.owner.name,
-          passed: goal.checks.passed,
-          total: goal.checks.total,
-          reason: goal.reason,
+          space: goal.space,
+          state: goal.state,
+          owner: goal.owner,
+          passed: goal.passed,
+          total: goal.total,
+          reason: "reason" in goal ? goal.reason : undefined,
         }))}
         onOpen={(title) => {
           setOpened(title);

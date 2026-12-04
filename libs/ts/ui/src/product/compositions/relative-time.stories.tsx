@@ -18,7 +18,7 @@ import { HarnessLogo } from "../agents/harness-logo";
 import { CheckPip } from "../goals/check-pips";
 import { StatusLabel } from "../shared/status-label";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
-import { agent, space, world } from "../story-data/world";
+import { agent, person, space, world } from "../story-data/world";
 import compositionStyles from "./relative-time-stories.module.css";
 
 const meta = {
@@ -75,7 +75,19 @@ export const WorstCase: Story = {
 };
 
 function GradedFeed({ worst = false }: { worst?: boolean }) {
-  const scout = <Tile letter="L" tone="tint-2" size="xs" />;
+  const supplier = world.tasks.find(({ key }) => key === "T-45");
+  const invoice = world.tasks.find(({ key }) => key === "T-38");
+  const actor = agent(supplier?.agent ?? "");
+  const payeeReview = person("dana");
+  if (!supplier || !invoice || !actor || !payeeReview)
+    throw new Error("Timestamp examples need sample tasks and their actors.");
+  const scout = (
+    <Tile
+      letter={actor.name.slice(0, 1)}
+      tone={tileTones[actor.tint]}
+      size="xs"
+    />
+  );
   return (
     <Timeline
       sections={[
@@ -87,20 +99,22 @@ function GradedFeed({ worst = false }: { worst?: boolean }) {
               leading: scout,
               content: (
                 <>
-                  Scout planned <b>Supplier list</b>
+                  {supplier.agent} planned <b>{supplier.title}</b>
                 </>
               ),
-              subtitle: "T-45 · Ops & support",
+              subtitle: `${supplier.key} · ${space(supplier.space)?.name ?? supplier.space}`,
             },
             {
               timestamp: minutesAgo(120),
               leading: scout,
               content: (
                 <>
-                  Scout asked Dana to approve <b>Tidewater invoice</b>
+                  {invoice.agent} asked{" "}
+                  {payeeReview.name.split(" ")[0] ?? payeeReview.name} to
+                  approve <b>{invoice.title}</b>
                 </>
               ),
-              subtitle: "T-38 · Ops & support",
+              subtitle: `${invoice.key} · ${space(invoice.space)?.name ?? invoice.space}`,
             },
           ],
         },

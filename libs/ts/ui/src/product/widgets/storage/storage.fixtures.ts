@@ -1,4 +1,9 @@
-import type { StoragePart } from "../../files/storage-bar";
+import {
+  storageParts,
+  nearLimitParts,
+  worstStorageParts,
+  reconciliationSpace,
+} from "../../story-data/work-examples";
 import { space, world } from "../../story-data/world";
 import type { StorageBreakdown, StorageProps, StorageWeek } from "./storage";
 
@@ -17,18 +22,11 @@ function week(offset: number, gb: number): StorageWeek {
   return { id: date.toISOString(), label: weekLabel.format(date), gb };
 }
 
-const parts = [
-  { id: "current", label: "Current files here", gb: 110 },
-  { id: "versions", label: "Older versions here", gb: 45 },
-  { id: "evidence", label: "Evidence copies here", gb: 25 },
-  { id: "other", label: "Other spaces", gb: 20 },
-] satisfies StoragePart[];
-
 const ops: StorageBreakdown = {
   spaceIds: [opsSpace.id],
   label: opsSpace.name,
   totalGb: 180,
-  parts,
+  parts: storageParts,
 };
 
 export const storyStorageInput = {
@@ -59,9 +57,9 @@ export const storyStorageNearLimit = {
     {
       ...ops,
       totalGb: 370,
-      parts: parts.map((part, index) => ({
+      parts: storageParts.map((part, index) => ({
         ...part,
-        gb: [230, 95, 45, 42][index] ?? 0,
+        gb: nearLimitParts[index] ?? 0,
       })),
     },
   ],
@@ -77,11 +75,11 @@ export const storyStorageWorstCase = {
   breakdowns: [
     {
       ...ops,
-      label: "EMEA reconciliation and vendor master data cleanup",
+      label: reconciliationSpace.name,
       totalGb: 99812.4,
-      parts: parts.map((part, index) => ({
+      parts: storageParts.map((part, index) => ({
         ...part,
-        gb: [99771.2, 41.2, 0, 0][index] ?? 0,
+        gb: worstStorageParts[index] ?? 0,
       })),
     },
   ],

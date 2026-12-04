@@ -1,3 +1,4 @@
+import { scenarioBudgetGoals } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Coins } from "lucide-react";
 import { MeterGauge } from "../../primitives/meter";
@@ -83,24 +84,5 @@ export const GoalBudgets: Story = {
 };
 
 export const WorstCase: Story = {
-  render: () => (
-    <Budgets
-      goals={[
-        {
-          state: "off",
-          space: "research",
-          due: "Dec 12",
-          name: "Crew launch for the EMEA reseller program, including the Überweisung an Müller GmbH",
-          budget: { used: 1240000, cap: 1200000 },
-        },
-        {
-          state: "risk",
-          space: "crew",
-          due: "Dec 10",
-          name: "Q4 audit prep",
-          budget: { used: 0, cap: 41.2 },
-        },
-      ]}
-    />
-  ),
+  render: () => <Budgets goals={scenarioBudgetGoals} />,
 };

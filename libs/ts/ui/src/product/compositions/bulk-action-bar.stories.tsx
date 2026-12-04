@@ -1,3 +1,7 @@
+import {
+  knowledgeDockEntries,
+  knowledgeDockFolders,
+} from "../story-data/knowledge-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FileText } from "lucide-react";
 import {
@@ -9,7 +13,7 @@ import {
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { FileTile } from "../files/file-tile";
 import { EntryRow, EntryRowList } from "../knowledge/entry-row";
-import { agent, world } from "../story-data/world";
+import { agent, space, world } from "../story-data/world";
 
 const meta = {
   title: "Product/Compositions/BulkActionBar",
@@ -50,7 +54,15 @@ function renderFile({ name, kind, size, by, age }: SelectionFile) {
 }
 
 export const KnowledgeHealth: Story = {
-  render: () => <DockedExample renderEntry={renderEntry} />,
+  render: () => (
+    <DockedExample
+      source={knowledgeDockEntries}
+      availableFolders={knowledgeDockFolders}
+      spaceName={space("ops")?.name}
+      selectedIds={["vendor-holds", "refund-caps"]}
+      renderEntry={renderEntry}
+    />
+  ),
 };
 export const Files: Story = {
   render: () => <FilesExample files={world.files} renderFile={renderFile} />,

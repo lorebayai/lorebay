@@ -32,7 +32,10 @@ const meta = {
   parameters: { layout: "fullscreen" },
   args: {
     goal: goal?.name,
-    space: space("ops")?.name,
+    space: goal && space(goal.space)?.name,
+    url:
+      goal &&
+      `https://lorebay.example.com/${world.org.slug}/${goal.space}/goals/${goal.key}`,
     owner: goal?.owner,
     due: goal?.due,
     status: <StatusLabel object="goal" state={goal?.state ?? "risk"} />,

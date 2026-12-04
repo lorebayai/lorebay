@@ -1,5 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { SettingsSwitchExample } from "../../primitives/switch/switch.examples";
+import { scenarioPeople } from "../story-data/scenario-cast";
 import { world } from "../story-data/world";
 import { PhoneToastShell } from "./toast.examples";
 
@@ -15,7 +16,7 @@ function SettingsSwitchComposition({
 
   return (
     <SettingsSwitchExample
-      managedBy={worst ? "Maximiliana Oyelaran-Featherstonehaugh" : admin.name}
+      managedBy={worst ? scenarioPeople.maximiliana.name : admin.name}
       longContent={worst}
       renderFrame={
         phone

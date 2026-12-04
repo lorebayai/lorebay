@@ -1,3 +1,10 @@
+import {
+  deletionSpace as vendorPayments,
+  longDeletionSpace as worst,
+  deletionOrg,
+  personalInventory,
+  rowanfieldTokens,
+} from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useLayoutEffect, useRef, useState } from "react";
 import { within } from "storybook/test";
@@ -30,29 +37,9 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const { me } = world;
-const vendorPayments = {
-  name: "Vendor payments",
-  slug: "vendor-payments",
-  goals: 6,
-  tasks: 13,
-  entries: 14,
-  files: 412,
-  members: 8,
-  agents: 4,
-};
-const worst = {
-  name: "Northwind Industries Holdings International",
-  slug: "northwind-industries-holdings-international",
-  goals: 0,
-  tasks: 312,
-  entries: 41,
-  files: 1284,
-  members: 1284,
-  agents: 1,
-};
 const adminLock =
   "The server's configuration names you an admin. Change it there first.";
-const pinecrest = "Pinecrest";
+
 const countFormat = new Intl.NumberFormat("en-US");
 
 function count(value: number, one: string, many: string) {
@@ -124,16 +111,6 @@ function ExportDialog({
 
 const harbor = agent("harbor");
 const tide = agent("tide");
-const personalTokens = world.tokens.filter(({ space }) => !space).length;
-const rowanfieldTokens = world.tokens.length - personalTokens;
-const personalInventory = [
-  { id: "spaces", label: "spaces", value: 2 },
-  { id: "goals", label: "goals", value: 5 },
-  { id: "files", label: "files", value: 32 },
-  { id: "agents", label: "agent", value: 1 },
-  { id: "tokens", label: "token", value: personalTokens },
-];
-
 const accountConsequences: DangerZoneConsequence[] = [
   {
     id: "goes",
@@ -167,7 +144,7 @@ const accountConsequences: DangerZoneConsequence[] = [
   },
   {
     id: "pinecrest",
-    label: pinecrest,
+    label: deletionOrg.name,
     content: "You leave it. Nothing of yours works there.",
   },
   {

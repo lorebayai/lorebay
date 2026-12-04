@@ -1,3 +1,4 @@
+import { scenarioPeople } from "../story-data/scenario-cast";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Layers, Users, Wrench } from "lucide-react";
 import {
@@ -32,7 +33,7 @@ function castMember(id: string) {
 
 const elena = castMember("elena");
 const miles = castMember("miles");
-const remy = { name: "Remy Vale", initial: "R" };
+const { remy } = scenarioPeople;
 const harbor = agent("Harbor");
 const ops = space("research");
 const sizes = [

@@ -1,3 +1,8 @@
+import {
+  reconciliationQuestion,
+  reconciliationWork,
+  activeTaskSamples,
+} from "../../story-data/work-examples";
 import { agent, person, world } from "../../story-data/world";
 import type { LiveNowAgent, LiveNowItem, LiveNowProps } from "./live-now";
 
@@ -106,42 +111,26 @@ export function storyLiveNowInput(
   };
 }
 
-const longHeadline =
-  "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?";
-
-const worstTasks = [
-  { title: "Überweisung an Müller GmbH", headline: "Sent 3 of 40" },
-  { title: "請求書の確認", headline: "請求書を確認中" },
-  { title: "Refunds batch 4", headline: "Matched 2 of 310 orders" },
-  { title: "Crew launch preview v2", headline: "Drafting the kit" },
-  { title: "Q4 close", headline: "Closing October" },
-  { title: "EU FAQ", headline: "Translating 12 answers" },
-  { title: "Hero images", headline: "Image 4 of 9" },
-  { title: "Weekly close", headline: "Reconciling" },
-];
-
 export function storyLiveNowWorstCase(
   now = Date.now(),
 ): readonly LiveNowItem[] {
   return [
     {
       kind: "task",
-      key: "T-99",
-      title: "Reconciliation helper for EMEA, every vendor batch since October",
-      spaceId: "ops",
-      agent: namedAgent("Quill"),
+      key: reconciliationWork.live.id,
+      title: reconciliationWork.live.title,
+      spaceId: reconciliationWork.live.spaceId,
+      agent: namedAgent(reconciliationWork.live.agent),
       ...workTimes(now, 1),
-      headline: longHeadline,
+      headline: reconciliationQuestion,
       viewers: ["Dana Brooks", "Miles Carter", "Priya Nair", "Alex Novak"].map(
         namedPerson,
       ),
     },
-    ...worstTasks.map<LiveNowItem>((item, index) => ({
-      ...item,
+    ...activeTaskSamples.map<LiveNowItem>(({ agent, ...task }, index) => ({
+      ...task,
       kind: "task",
-      key: `T-${String(80 + index)}`,
-      spaceId: index === 0 ? "ops" : index === 3 ? "crew" : "research",
-      agent: namedAgent(index % 2 ? "Tide" : "Harbor"),
+      agent: namedAgent(agent),
       ...workTimes(now, 5 + index * 37),
     })),
   ];

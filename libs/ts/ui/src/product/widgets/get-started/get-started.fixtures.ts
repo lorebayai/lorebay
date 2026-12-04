@@ -1,3 +1,4 @@
+import { reconciliationSpace } from "../../story-data/work-examples";
 import { agent, space } from "../../story-data/world";
 import type { GetStartedProps } from "./get-started";
 
@@ -24,6 +25,6 @@ export const storyGetStartedWorstCase = {
   data: {
     ...storyGetStartedHome.data,
     tool: "Claude Code on bartholomew.featherstonehaugh-smythe@rowanfield.example",
-    space: "EMEA reconciliation and vendor master data cleanup",
+    space: reconciliationSpace.name,
   },
 } satisfies GetStartedProps;

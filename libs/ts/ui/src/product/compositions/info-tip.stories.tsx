@@ -7,32 +7,37 @@ import {
 } from "../../primitives/info-tip/info-tip.examples";
 import { ConnectedToolRow } from "../agents/connected-tool-row";
 import { AgentMark } from "../shared/agent-mark";
+import {
+  connectionSamples,
+  sharedDriveSignIn,
+} from "../story-data/connection-examples";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
 import { world } from "../story-data/world";
 import styles from "./interactive-phone-stories.module.css";
 
-const harbor = world.agents.find(({ id }) => id === "harbor");
-const harborMark = {
-  name: harbor?.name ?? "Harbor",
-  harness: harbor?.harness ?? "claude-code",
-  tone: "tint-3",
-} as const;
+const harborCode = connectionSamples.find(
+  ({ id }) => id === "harbor-code-laptop",
+);
+if (!harborCode)
+  throw new Error("The shared sign-in example needs a sample tool.");
+const { name: codeTool, lastUsed: codeLastUsed } = harborCode;
+const harborMark = sharedDriveSignIn.agent;
 
 function HarborSignIns({ tip }: { tip: InfoTipProps }) {
   return (
     <>
       <ConnectedToolRow
         variant="sign-in"
-        name="Claude Code"
+        name={codeTool}
         agent={harborMark}
-        timing="Used 4 min ago"
+        timing={`Used ${codeLastUsed}`}
         status={null}
       />
       <ConnectedToolRow
         variant="sign-in"
-        name="Google Drive"
+        name={sharedDriveSignIn.tool}
         agent={harborMark}
-        note={world.me.email}
+        note={sharedDriveSignIn.account}
         status={<InfoTip {...tip} />}
       />
     </>
@@ -43,7 +48,11 @@ const meta = {
   title: "Product/Compositions/InfoTip",
   component: InfoTip,
   parameters: { layout: "fullscreen" },
-  args: sharedTip,
+  args: {
+    ...sharedTip,
+    label: `Shared with ${sharedDriveSignIn.sharedWith.name}`,
+    description: `${sharedDriveSignIn.sharedWith.name} uses your ${sharedDriveSignIn.tool} sign-in too.`,
+  },
 } satisfies Meta<typeof InfoTip>;
 export default meta;
 type Story = StoryObj<typeof meta>;

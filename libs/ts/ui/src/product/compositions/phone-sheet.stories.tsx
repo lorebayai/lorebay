@@ -1,3 +1,5 @@
+import { phoneTaskRows } from "../story-data/task-list-examples";
+import { refundRequestDetails } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { PhoneSheetExample } from "../../patterns/phone-sheet/phone-sheet.examples";
 import { HarnessLogo } from "../agents/harness-logo";
@@ -5,12 +7,11 @@ import { RequestRow } from "../requests/request-row";
 import { ActorMark } from "../shared/actor-mark";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
-import { agent, person, space, world } from "../story-data/world";
+import { agent, space, world } from "../story-data/world";
 
 const refund = world.requests.find((entry) => entry.id === "r2");
 const harbor = refund && agent(refund.agent);
 const ops = refund && space(refund.space);
-const miles = person("miles");
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
 
 if (!refund || !harbor || !ops) {
@@ -25,27 +26,38 @@ const asker = {
   harness: harbor.harness,
 };
 
+const [phoneTask, ...otherTasks] = phoneTaskRows;
+if (!phoneTask) throw new Error("The phone sheet needs a sample task to open.");
+
 const meta = {
   title: "Product/Compositions/PhoneSheet",
   component: PhoneSheetExample,
   parameters: { layout: "fullscreen" },
   args: {
+    source: [phoneTask, ...otherTasks],
+    request: {
+      question: refund.q,
+      details: refundRequestDetails,
+      options: "options" in refund ? refund.options.slice(0, 2) : [],
+    },
     parts: {
-      rowStatus: (state) => (
+      rowStatus: (state, task) => (
         <StatusLabel
           object="task"
           state={state.toLowerCase() as Lowercase<typeof state>}
-          who={state === "Waiting" ? miles?.name : undefined}
+          who={task.waitingOn}
           viewer={world.me.name}
         />
       ),
-      rowAgent: <AgentMark {...asker} />,
-      taskContext: (state) => (
+      rowAgent: ({ agent: name }) =>
+        name && <AgentMark name={name} harness={agent(name)?.harness} />,
+      taskContext: (state, task) => (
         <>
           <ActorMark
-            actor={{ kind: "agent", name: asker.name, tone: asker.tone }}
+            actor={{ kind: "agent", name: task.agent ?? asker.name }}
           />{" "}
-          <HarnessLogo harness={asker.harness} /> for {world.me.first} · {state}
+          <HarnessLogo harness={task.agent && agent(task.agent)?.harness} /> for{" "}
+          {task.agent && agent(task.agent)?.sponsor} · {state}
         </>
       ),
       questionContext: `${asker.name} · ${ops.name} · ${refund.fig} · ${refund.age}`,

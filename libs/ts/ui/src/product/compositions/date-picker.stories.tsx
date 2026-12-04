@@ -21,12 +21,14 @@ type Story = StoryObj<typeof meta>;
 
 const [goal] = world.goals;
 if (!goal) throw new Error("The date picker requires a sample goal.");
+const due = new Date(`${goal.due}, 2026 UTC`).toISOString().slice(0, 10);
 const byline = `${space(goal.space)?.name ?? goal.space} · ${goal.owner}`;
 
 export const Deadline: Story = {
   render: () => (
     <DeadlineExample
       title={goal.name}
+      defaultValue={due}
       byline={byline}
       status={<StatusLabel object="goal" state={goal.state} />}
     />
@@ -35,11 +37,13 @@ export const Deadline: Story = {
 
 export const OnPhone: Story = {
   globals: phoneGlobals,
-  play: stagePhoneDeadline,
+  play: async ({ canvasElement }) => {
+    await stagePhoneDeadline({ canvasElement, initial: due });
+  },
   render: () => (
     <div className={styles.phoneProduct}>
       <PhoneStoryShell
-        space="research"
+        space={goal.space}
         tab="Spaces"
         push={{ back: "Goals", title: "Goals" }}
       >
@@ -50,7 +54,7 @@ export const OnPhone: Story = {
             <span>{byline}</span>
           </p>
           <Card size="tight">
-            <PhoneDeadline />
+            <PhoneDeadline initial={due} />
           </Card>
         </section>
       </PhoneStoryShell>

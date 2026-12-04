@@ -1,3 +1,8 @@
+import {
+  reviewFiles as files,
+  reviewTitles as resultTitles,
+  refundOrders as orders,
+} from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FileText, Inbox, ListChecks } from "lucide-react";
 import {
@@ -41,14 +46,6 @@ const meta = {
 export default meta;
 type Story = StoryObj;
 
-const files = ["orders-nov.csv", "store-export.csv", "cap-exceptions.md"];
-const resultTitles = [
-  "SPRING10 merged into the student rule",
-  "WELCOME5 merged into the new-customer rule",
-  "SUMMER15 retired",
-  "FRIEND20 kept as it is",
-  "Rule order fixed on 3 plans",
-];
 const harborName =
   world.agents.find(({ id }) => id === "harbor")?.name ?? "Harbor";
 const harborTasks: TaskStripTask[] = world.tasks
@@ -70,11 +67,6 @@ const harborRequests = [
     })),
   ...world.waitingOnOthers.filter(({ id }) => id === "o1" || id === "o3"),
 ];
-const orders = Array.from({ length: 18 }, (_, index) => ({
-  id: 4800 + index,
-  total: `$${(120 + index * 17).toFixed(2)}`,
-}));
-
 function Specimen({
   caption,
   children,

@@ -1,4 +1,10 @@
 import type { FileThumbnailPreview } from "../../files/file-thumbnail";
+import {
+  deliveredResults,
+  earlierResultArrivals,
+  resultScenarios,
+  type StoryResultData,
+} from "../../story-data/result-examples";
 import { agent, person, space, world } from "../../story-data/world";
 import type {
   LatestResult,
@@ -112,23 +118,6 @@ const elena = required(person(world.me.name));
 const reportDay = "2026-11-21";
 const dayMs = 86_400_000;
 
-type StoryReview =
-  | { review: "to-review"; waitsOn: string }
-  | { review: "accepted" | "returned"; reviewedBy: string; reviewedOn: string };
-
-type StoryResultData = {
-  taskKey: string;
-  title: string;
-  agent: string;
-  goal: string;
-  space?: string;
-  file: string;
-  kind: string;
-  facts: string;
-  age: string;
-  ageMinutes: number;
-} & StoryReview;
-
 function storyResult(input: StoryResultData) {
   const { taskKey, file, kind, facts, ageMinutes, age } = input;
   const { name, tint, space: agentSpace } = required(agent(input.agent));
@@ -173,182 +162,10 @@ function storyResult(input: StoryResultData) {
   };
 }
 
-export const storyLatestResults = [
-  storyResult({
-    taskKey: "T-44",
-    title: "Merge discount rules",
-    agent: "Quill",
-    goal: "Crew pricing page",
-    file: "pricing-sheet.csv",
-    kind: "CSV",
-    facts: "48 rows · 6 columns",
-    review: "to-review",
-    waitsOn: elena.name,
-    age: "3 h",
-    ageMinutes: 180,
-  }),
-  storyResult({
-    taskKey: "T-43",
-    title: "Refund macro",
-    agent: "Harbor",
-    goal: "Refund policy refresh",
-    space: "ops",
-    file: "refund-macro.md",
-    kind: "Markdown",
-    facts: "1 page",
-    review: "to-review",
-    waitsOn: elena.name,
-    age: "8 h",
-    ageMinutes: 480,
-  }),
-  storyResult({
-    taskKey: "T-40",
-    title: "New support macros",
-    agent: "Tide",
-    goal: "Refund policy refresh",
-    space: "ops",
-    file: "support-macros.md",
-    kind: "Markdown",
-    facts: "12 macros",
-    review: "to-review",
-    waitsOn: "Miles Carter",
-    age: "1 d",
-    ageMinutes: 1440,
-  }),
-  storyResult({
-    taskKey: "T-39",
-    title: "Coupon export",
-    agent: "Quill",
-    goal: "Crew pricing page",
-    file: "coupon-export.csv",
-    kind: "CSV",
-    facts: "212 rows · 4 columns",
-    review: "to-review",
-    waitsOn: "Priya Nair",
-    age: "1 d",
-    ageMinutes: 1500,
-  }),
-  storyResult({
-    taskKey: "T-37",
-    title: "November invoice match",
-    agent: "Scout",
-    goal: "Vendor payments",
-    file: "november-match.xlsx",
-    kind: "Sheet",
-    facts: "1,240 rows · 9 columns",
-    review: "to-review",
-    waitsOn: "Dana Brooks",
-    age: "2 d",
-    ageMinutes: 2880,
-  }),
-  storyResult({
-    taskKey: "T-31",
-    title: "Holiday support rota",
-    agent: "Tide",
-    goal: "Holiday support rota",
-    space: "ops",
-    file: "holiday-rota.xlsx",
-    kind: "Sheet",
-    facts: "6 people · 5 weeks",
-    review: "accepted",
-    reviewedBy: elena.name,
-    reviewedOn: "Nov 19",
-    age: "2 d",
-    ageMinutes: 2900,
-  }),
-  storyResult({
-    taskKey: "T-32",
-    title: "Second interview notes",
-    agent: "Tide",
-    goal: "Customer interview round",
-    file: "interview-notes.md",
-    kind: "Markdown",
-    facts: "3 interviews",
-    review: "accepted",
-    reviewedBy: elena.name,
-    reviewedOn: "Nov 18",
-    age: "3 d",
-    ageMinutes: 4320,
-  }),
-  storyResult({
-    taskKey: "T-34",
-    title: "Refund macros in replies",
-    agent: "Harbor",
-    goal: "Refund policy refresh",
-    space: "ops",
-    file: "sampled-replies.pdf",
-    kind: "PDF",
-    facts: "10 replies",
-    review: "accepted",
-    reviewedBy: "Miles Carter",
-    reviewedOn: "Nov 18",
-    age: "3 d",
-    ageMinutes: 4400,
-  }),
-  storyResult({
-    taskKey: "T-33",
-    title: "Queue cleanup",
-    agent: "Harbor",
-    goal: "Refund policy refresh",
-    space: "ops",
-    file: "queue-export.csv",
-    kind: "CSV",
-    facts: "318 rows · 7 columns",
-    review: "accepted",
-    reviewedBy: "Miles Carter",
-    reviewedOn: "Nov 17",
-    age: "4 d",
-    ageMinutes: 5760,
-  }),
-  storyResult({
-    taskKey: "T-19",
-    title: "Crew FAQ and emails",
-    agent: "Harbor",
-    goal: "Crew launch",
-    file: "crew-faq.md",
-    kind: "Markdown",
-    facts: "2 pages",
-    review: "to-review",
-    waitsOn: "Elena Ortiz",
-    age: "1 d",
-    ageMinutes: 1440,
-  }),
-  storyResult({
-    taskKey: "T-36",
-    title: "Partner call script",
-    agent: "Harbor",
-    goal: "Crew launch",
-    file: "partner-call-script.md",
-    kind: "Markdown",
-    facts: "2 pages",
-    review: "to-review",
-    waitsOn: "Miles Carter",
-    age: "5 d",
-    ageMinutes: 7200,
-  }),
-  storyResult({
-    taskKey: "T-30",
-    title: "Discount rule draft",
-    agent: "Quill",
-    goal: "Crew pricing page",
-    file: "discount-rules.md",
-    kind: "Markdown",
-    facts: "1 page",
-    review: "returned",
-    reviewedBy: "Priya Nair",
-    reviewedOn: "Nov 14",
-    age: "7 d",
-    ageMinutes: 10080,
-  }),
-];
+export const storyLatestResults = deliveredResults.map(storyResult);
 
-const earlierArrivals = {
-  ops: "10021011001201001021010",
-  pricing: "00100100010010000101100",
-  finance: "01001000100001001001010",
-};
 const firstHistoricalDay = Date.parse("2026-10-23");
-const historicalArrivals = Object.entries(earlierArrivals).flatMap(
+const historicalArrivals = Object.entries(earlierResultArrivals).flatMap(
   ([spaceId, counts]) =>
     Array.from(
       counts,
@@ -377,20 +194,19 @@ export const storyLatestResultsInOps = {
   seeAll: { href: `/${org}/research/files?view=all` },
 } satisfies LatestResultsProps;
 
-const finance = required(space("ops"));
+const finance = required(space(resultScenarios.novemberInvoices.spaceId));
 
 export const storyLatestResultsWorstCase = {
   results: [
     {
-      id: "T-1208",
-      taskKey: "T-1208",
-      title:
-        "Überweisung an Müller GmbH: November invoices 4410 to 4480, every credit note matched",
-      href: `/${org}/ops/files?view=all&task=T-1208`,
+      id: resultScenarios.novemberInvoices.taskKey,
+      taskKey: resultScenarios.novemberInvoices.taskKey,
+      title: resultScenarios.novemberInvoices.title,
+      href: `/${org}/${finance.id}/files?view=all&task=${resultScenarios.novemberInvoices.taskKey}`,
       space: { id: finance.id, name: finance.name },
-      agent: { name: "Reconciliation helper for EMEA", tone: "tint-1" },
-      goal: "Reconcile every vendor invoice from the October and November batches before the year closes",
-      file: { name: "emea.zip", kind: "ZIP", facts: "1,240,000 rows" },
+      agent: { name: resultScenarios.novemberInvoices.agent, tone: "tint-1" },
+      goal: resultScenarios.novemberInvoices.goal,
+      file: resultScenarios.novemberInvoices.file,
       review: "to-review",
       waitsOnId: elena.id,
       age: "4 min",

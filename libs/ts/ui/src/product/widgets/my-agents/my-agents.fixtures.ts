@@ -1,3 +1,4 @@
+import { worstAgentRoster } from "../../story-data/roster-examples";
 import { world } from "../../story-data/world";
 import type {
   MyAgentsProps,
@@ -101,90 +102,5 @@ export const storyMyAgentsGallery = { records, size: "M" } satisfies Pick<
   "records" | "size"
 >;
 
-export const storyMyAgentsWorstCase: readonly MyAgentsRecord[] = [
-  {
-    id: "reconciliation",
-    name: "Reconciliation helper for EMEA",
-    spaceIds: ["research"],
-    status: { state: "idle" },
-    requests: [
-      {
-        id: "emea-approval",
-        kind: "Approval",
-        question: "Überweisung an Müller GmbH",
-        age: "9 d",
-        ageMinutes: 12_960,
-        figure: "$1,240,000.00",
-      },
-    ],
-  },
-  {
-    id: "pixel",
-    name: "Pixel",
-    spaceIds: ["research"],
-    harness: "Cursor",
-    status: { state: "failed" },
-    age: "3 h",
-    update: "Couldn't match the brand colors",
-  },
-  {
-    id: "lark",
-    name: "Lark",
-    spaceIds: ["crew"],
-    harness: "ChatGPT",
-    status: { state: "quiet" },
-    age: "4 h",
-  },
-  {
-    id: "moss",
-    name: "Moss",
-    spaceIds: ["research"],
-    harness: "Claude Code",
-    status: { state: "waiting", who: "Dana Brooks" },
-    age: "1 d",
-    update: "請求書の確認",
-  },
-  {
-    id: "briar",
-    name: "Briar",
-    spaceIds: ["research"],
-    harness: "ChatGPT",
-    status: { state: "blocked", who: "T-3" },
-    age: "2 h",
-  },
-  {
-    id: "juno",
-    name: "Juno",
-    spaceIds: ["research"],
-    harness: "Claude Code",
-    status: { state: "working" },
-    age: "4 min",
-    update:
-      "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?",
-  },
-  {
-    id: "scout",
-    name: "Scout",
-    spaceIds: ["ops"],
-    harness: "Cursor",
-    status: { state: "working" },
-    age: "12 min",
-    update: "EU FAQ drafted",
-  },
-  {
-    id: "echo",
-    name: "Echo",
-    spaceIds: ["research"],
-    harness: "Codex",
-    status: { state: "idle" },
-    age: "3 d",
-  },
-  {
-    id: "tern",
-    name: "Tern",
-    spaceIds: ["research"],
-    harness: "Devin",
-    status: { state: "idle" },
-    age: "9 d",
-  },
-];
+export const storyMyAgentsWorstCase: readonly MyAgentsRecord[] =
+  worstAgentRoster;

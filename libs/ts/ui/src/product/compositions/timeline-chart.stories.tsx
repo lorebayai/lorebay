@@ -1,3 +1,8 @@
+import {
+  weeklyClose,
+  reconciliationRequest,
+  scenarioGoals,
+} from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   TimelineChart,
@@ -83,7 +88,7 @@ const goals = world.goals
   .map(
     (goal) =>
       ({
-        id: goal.name,
+        id: goal.key,
         kind: "span",
         label: goal.name,
         start: starts[goal.name] ?? "2026-09-21",
@@ -96,10 +101,10 @@ const goals = world.goals
   .sort((a, b) => a.due.localeCompare(b.due));
 
 const weekly = {
-  id: "weekly-close",
+  id: weeklyClose.id,
   kind: "weekly",
-  label: "Weekly close",
-  ends: ["2026-11-22", "2026-11-29", "2026-12-06", "2026-12-13"],
+  label: weeklyClose.title,
+  ends: weeklyClose.ends,
   owner: personOwner("Dana Brooks"),
   state: goalState("on"),
 } satisfies TimelineChartItem;
@@ -128,45 +133,45 @@ const vendor = goals.filter((goal) => goal.label === "Vendor payments");
 const worst: readonly TimelineChartItem[] = [
   {
     ...refund,
-    label:
-      "Before we pay anything this month, can you confirm that every vendor invoice in the October and November batches has been matched against its purchase order, that the three disputed Tidewater lines are settled, and that nothing in the EMEA ledger is still marked as pending review?",
-    owner: requestingAgent("Reconciliation helper for EMEA"),
+    id: reconciliationRequest.id,
+    label: reconciliationRequest.question,
+    owner: requestingAgent(reconciliationRequest.asker.name),
   },
   {
-    id: "muller",
+    id: scenarioGoals.muller.id,
     kind: "span",
-    label: "Überweisung an Müller GmbH",
+    label: scenarioGoals.muller.title,
     start: "2026-10-02",
     due: "2026-11-02",
     state: goalState("off"),
-    owner: personOwner("Dana Brooks"),
+    owner: personOwner(scenarioGoals.muller.owner),
   },
   {
-    id: "reconcile",
+    id: scenarioGoals.reconciliation.id,
     kind: "span",
-    label:
-      "Reconcile every vendor invoice from the October and November batches before the year closes",
+    label: scenarioGoals.reconciliation.title,
     start: "2026-11-19",
     due: "2026-12-09",
     state: goalState("risk"),
-    owner: personOwner("Priya Nair"),
+    owner: personOwner(scenarioGoals.reconciliation.owner),
   },
   {
-    id: "invoice",
+    id: scenarioGoals.invoice.id,
     kind: "span",
-    label: "請求書の確認",
+    label: scenarioGoals.invoice.title,
     start: "2026-11-20",
     due: "2026-12-03",
     state: goalState("on"),
+    owner: personOwner(scenarioGoals.invoice.owner),
   },
   {
-    id: "holiday",
+    id: scenarioGoals.holidayRota.id,
     kind: "span",
-    label: "Holiday rota 2027",
+    label: scenarioGoals.holidayRota.title,
     start: "2026-11-23",
     due: "2027-01-08",
     state: goalState("on"),
-    owner: personOwner("Miles Carter"),
+    owner: personOwner(scenarioGoals.holidayRota.owner),
   },
 ];
 

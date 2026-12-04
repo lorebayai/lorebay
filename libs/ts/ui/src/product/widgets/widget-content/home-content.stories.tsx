@@ -28,7 +28,10 @@ import {
   HomeLatestResults,
   type ResultCard,
 } from "../latest-results/home-content";
-import { storyLatestResults } from "../latest-results/latest-results.fixtures";
+import {
+  storyLatestResults,
+  storyLatestResultsInput,
+} from "../latest-results/latest-results.fixtures";
 import { HomeLiveNow } from "../live-now/home-content";
 import { storyLiveNowInput } from "../live-now/live-now.fixtures";
 import { HomeStorage } from "../storage/home-content";
@@ -85,6 +88,8 @@ const latestResults = storyLatestResults.map((result): ResultCard => ({
   cover: /csv|sheet/i.test(result.file.kind) ? "grid" : "page",
   state: result.review,
   age: result.age,
+  deliveredOn: result.deliveredOn,
+  reviewer: result.waitsOnId === storyLatestResultsInput.readerId,
   ageMinutes: result.ageMinutes,
   goal: result.goal,
   file: result.file.name,
@@ -162,7 +167,14 @@ export const AtWork: Story = {
 export const LatestResults: Story = {
   render: () => (
     <Surface title="Latest results">
-      <HomeLatestResults {...shared} data={{ latestResults }} />
+      <HomeLatestResults
+        {...shared}
+        data={{
+          latestResults,
+          today: storyLatestResultsInput.today,
+          historicalArrivals: storyLatestResultsInput.historicalArrivals,
+        }}
+      />
     </Surface>
   ),
 };

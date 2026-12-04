@@ -1,9 +1,10 @@
+import { longOrganization } from "../story-data/scenario-cast";
+import { reconciliationSpace } from "../story-data/work-examples";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Users } from "lucide-react";
 import { Card } from "../../primitives/card";
 import {
   ApprovalSelect,
-  longSpace,
   openApprovalSelect,
   phoneGlobals,
 } from "../../primitives/select/select.examples";
@@ -32,7 +33,9 @@ function SpaceSettings({ worst = false }: { worst?: boolean }) {
           <TrayHeader icon={Users} heading={<h2>Joining</h2>} />
           <Card size="tight">
             <ApprovalSelect
-              space={worst ? longSpace : ops}
+              space={worst ? reconciliationSpace.name : ops}
+              alternateOrganization={longOrganization.name}
+              domain={worst ? `${longOrganization.slug}.example` : undefined}
               organization={world.org.name}
               worst={worst}
               phone

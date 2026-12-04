@@ -174,9 +174,13 @@ export function OnlyBrowserFooter() {
 export function BrowserSettings({
   variant,
   notify,
+  signedOut = false,
+  onSignOut,
 }: {
   variant: Layout;
   notify: Notify;
+  signedOut?: boolean;
+  onSignOut?: () => void;
 }) {
   const [phase, setPhase] = useState<"idle" | "pending" | "leaving" | "done">(
     "idle",
@@ -216,8 +220,8 @@ export function BrowserSettings({
     }
   }, [phase, notify]);
 
-  const done = phase === "done";
   const signingOut = phase === "pending" || phase === "leaving";
+  const done = phase === "done" || (signedOut && !signingOut);
 
   return (
     <SettingsTray
@@ -227,12 +231,13 @@ export function BrowserSettings({
         <>
           <Button
             ref={signOutButton}
-            disabled={phase !== "idle"}
+            disabled={phase !== "idle" || done}
             focusableWhenDisabled
             aria-busy={signingOut}
             aria-describedby={done ? reasonId : undefined}
             onClick={() => {
               setPhase("pending");
+              onSignOut?.();
             }}
           >
             {signingOut ? (

@@ -1,3 +1,4 @@
+import { longOrganization, scenarioPeople } from "../story-data/scenario-cast";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import {
   RowActionsExample,
@@ -14,15 +15,6 @@ import styles from "./interactive-phone-stories.module.css";
 
 const fixture = world.goals.find(({ name }) => name === "Vendor payments");
 if (!fixture) throw new Error("The menu requires a sample goal.");
-
-const fileSpaces: Record<string, string> = {
-  "tidewater-invoice-oct.pdf": "ops",
-  "Q4-forecast.xlsx": "ops",
-  "crew-launch-preview.key": "research",
-  "pricing-sheet.csv": "crew",
-  "refund-policy.md": "ops",
-  "rowanfield-logo.png": "research",
-};
 
 const recentWork: RecentWorkItem[] = [
   ...world.goals.map(({ name, space: id, checks }): RecentWorkItem => {
@@ -53,10 +45,10 @@ const recentWork: RecentWorkItem[] = [
     space: space(id)?.name ?? id,
     age: updated,
   })),
-  ...world.files.map(({ name, age }): RecentWorkItem => ({
+  ...world.files.map(({ name, age, space: id }): RecentWorkItem => ({
     kind: "file",
     title: name,
-    space: space(fileSpaces[name] ?? "")?.name ?? "",
+    space: space(id)?.name ?? id,
     age,
   })),
 ];
@@ -65,6 +57,13 @@ function GoalActions(props: RowActionsExampleProps) {
   return (
     <RowActionsExample
       owner={fixture?.owner}
+      goal={fixture?.name}
+      space={fixture && space(fixture.space)?.name}
+      url={
+        fixture &&
+        `https://lorebay.example.com/${world.org.slug}/${fixture.space}/goals/${fixture.key}`
+      }
+      alternateOrganization={longOrganization.name}
       status={<StatusLabel object="goal" state="risk" />}
       progress={
         <CheckPips
@@ -109,5 +108,5 @@ export const OnPhone: Story = {
   parameters: { layout: "fullscreen" },
 };
 export const WorstCase: Story = {
-  args: { owner: "Maximiliana Oyelaran-Featherstonehaugh", worst: true },
+  args: { owner: scenarioPeople.maximiliana.name, worst: true },
 };
