@@ -22,7 +22,7 @@ use opentelemetry_sdk::metrics::SdkMeterProvider;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Alias, Asterisk, ColumnDef, Expr, ExprTrait, Query, Table};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DeriveIden,
+    AccessMode, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DeriveIden,
     IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
@@ -454,10 +454,11 @@ impl BlobStore for ObservedStore {
 
 pub async fn write_tx(db: &DatabaseConnection) -> DatabaseTransaction {
     db.begin_with_options(TransactionOptions {
+        access_mode: (db.get_database_backend() == DbBackend::Postgres)
+            .then_some(AccessMode::ReadWrite),
         isolation_level: (db.get_database_backend() == DbBackend::Postgres)
             .then_some(IsolationLevel::ReadCommitted),
         sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-        ..Default::default()
     })
     .await
     .unwrap()

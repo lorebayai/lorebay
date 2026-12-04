@@ -3,6 +3,8 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use lorebay_database::WriteError;
+
 use crate::{ErasureCause, KeyProviderError, Scope, ScopeKind};
 
 pub type BoxError = Box<dyn Error + Send + Sync>;
@@ -52,4 +54,13 @@ pub enum StorageError {
     TooLarge { limit: u64 },
     #[error("the {0} is not supported")]
     Unsupported(&'static str),
+}
+
+impl From<WriteError<StorageError>> for StorageError {
+    fn from(error: WriteError<Self>) -> Self {
+        match error {
+            WriteError::Operation(error) => error,
+            error => Self::Other(error.into()),
+        }
+    }
 }
