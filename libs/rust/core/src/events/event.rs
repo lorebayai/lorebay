@@ -1,0 +1,159 @@
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::{Map, Value};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::Position;
+
+/// A recorded change carrying references, attribution, timing, and routing facts.
+/// Producers must keep record text and secrets out of events, including metadata.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Event {
+    /// A UUIDv7.
+    pub id: Uuid,
+    /// `<object>.<what>`, such as `task.created`.
+    pub kind: String,
+    /// The kind's schema version, at least 1.
+    pub schema_version: i16,
+    /// The write operation's name, such as `CreateTask`.
+    pub operation: String,
+    /// The append assigns this position. Log readers can resume here once it enters the committed prefix.
+    #[builder(default = Position::START)]
+    pub position: Position,
+    pub occurred_at: DateTime<Utc>,
+    /// `None` for an account's own events, such as `account.deleted`.
+    #[builder(default = None)]
+    #[serde(rename = "tenant")]
+    pub tenant_id: Option<Uuid>,
+    /// The account ID for an account's own event.
+    #[builder(default = None)]
+    #[serde(rename = "account")]
+    pub account_id: Option<Uuid>,
+    /// `None` for a job write that applies no person's act.
+    #[builder(default = None)]
+    pub actor: Option<Actor>,
+    #[builder(default = Refs::default())]
+    pub refs: Refs,
+    #[builder(default = None)]
+    pub states: Option<States>,
+    /// The person IDs a moment is for, in ascending order.
+    #[builder(default = Vec::new())]
+    pub recipients: Vec<Uuid>,
+    #[builder(default = Map::new())]
+    pub metadata: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Actor {
+    pub kind: ActorKind,
+    /// The person, or the agent's sponsor.
+    pub person_id: Uuid,
+    #[builder(default = None)]
+    pub agent_id: Option<Uuid>,
+    #[builder(default = None)]
+    #[serde(rename = "sign_in")]
+    pub sign_in_id: Option<Uuid>,
+    #[builder(default = None)]
+    #[serde(rename = "token")]
+    pub token_id: Option<Uuid>,
+    pub channel: ActorChannel,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorKind {
+    Agent,
+    Person,
+}
+
+/// `Web` is the browser app and `WebApi` is a direct Web API call.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActorChannel {
+    Cli,
+    Mcp,
+    Web,
+    WebApi,
+}
+
+/// The scopes of an event's object. Empty refs serialize as null.
+#[derive(Clone, Debug, Default, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Refs {
+    #[builder(default = None)]
+    pub space_id: Option<Uuid>,
+    #[builder(default = None)]
+    pub record: Option<RecordRef>,
+    #[builder(default = None)]
+    pub outermost: Option<RecordRef>,
+    #[builder(default = None)]
+    pub version: Option<i64>,
+}
+
+/// `key` and `token` are set only where a consumer shows them.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RecordRef {
+    pub kind: String,
+    pub id: Uuid,
+    #[builder(default = None)]
+    pub key: Option<String>,
+    #[builder(default = None)]
+    pub token: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct States {
+    #[builder(default = None)]
+    pub before: Option<String>,
+    #[builder(default = None)]
+    pub after: Option<String>,
+}
+
+impl Event {
+    /// The part of the kind before the first dot.
+    pub fn object(&self) -> &str {
+        self.kind
+            .split_once('.')
+            .map_or(self.kind.as_str(), |(object, _)| object)
+    }
+}
+
+impl Serialize for Refs {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self == &Self::default() {
+            serializer.serialize_none()
+        } else {
+            serializer.serialize_some(&RefsObjectRef(self))
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Refs {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Option::<RefsObject>::deserialize(deserializer)
+            .map(|refs| refs.map_or_else(Self::default, |object| object.0))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct RefsObject(#[serde(with = "RefsFields")] Refs);
+
+#[derive(Serialize)]
+#[serde(transparent)]
+struct RefsObjectRef<'a>(#[serde(with = "RefsFields")] &'a Refs);
+
+#[derive(Deserialize, Serialize)]
+#[serde(remote = "Refs")]
+struct RefsFields {
+    #[serde(rename = "space")]
+    space_id: Option<Uuid>,
+    record: Option<RecordRef>,
+    outermost: Option<RecordRef>,
+    version: Option<i64>,
+}

@@ -53,6 +53,23 @@ that depends on a crate under `libs/rust/` can observe.
   migration adds `job_lease.lock_class`, unique with `lock_key`; a database
   where it already ran must be recreated. Keys 1 (`RETENTION_LEASE`) and 2
   (`ORPHAN_SCAN_LEASE`) are unchanged, and `LeaseKey`'s docs list them.
+- **Breaking:** `ChangeConsumer` names itself with `name`, runs inside the
+  transaction through `in_write`, and returns an optional `LogHandler`
+  from `after_commit`. `Event` carries its ID, kind, schema version,
+  operation, position, occurrence time, tenant, account, actor, refs,
+  states, recipients, and metadata.
+- **Breaking:** Core's existing `create_events` migration changes in place
+  to create `event`, `consumer_position`, and `parked_event`. Recreate
+  databases that already applied it.
+- `lorebay-core` adds transactional event append, committed-prefix
+  positions, log consumers with lease epochs and handler versions, parking
+  with resumable replay, takeover resync for pending publication, and
+  event retention. Each append requires exactly one tenant or account per
+  event and delivers the stored timestamp to in-write consumers. Parking
+  uses `apply_failed` when the handler's code cannot be stored. The bounded
+  `event_scopes` read names up to 1,000 scopes in a range. A backlog skip
+  uses it to request an all-stream resync if the candidate budget or scope
+  limit prevents naming every scope.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
   New scope keys use bounded writes on the runtime pool. `StorageError`

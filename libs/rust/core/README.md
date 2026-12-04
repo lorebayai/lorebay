@@ -40,6 +40,25 @@ transaction before any Host migration and before running any operation.
 Host transactions own commit and rollback.
 The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
 
+For the event log, apply `lorebay_core::migrations()` and
+`lorebay_jobs::migrations()` alongside the domain `Migrator` before using
+the runtime. Call `register_positions` at startup to save each log
+consumer's first position before accepting writes or starting process roles.
+`EventLog::append` records events with exactly one tenant or account and
+calls in-write consumers with assigned positions and stored timestamps.
+Propagate append errors to roll back the enclosing write. Read the log
+from the pool or a transaction with no pending event appends.
+Run a `LogConsumerJob` for each
+`ChangeConsumer` with a `LogHandler`. It resumes from the saved position
+under its own lease, fences stale epochs and handler versions, and parks
+failed events. It publishes after commit and reconstructs scoped resyncs
+on takeover when publication is pending. For a backlog skip, it calls
+`event_scopes`, the bounded read of tenant and space scopes. Resync every
+live stream on every process when the read returns `EventScopes::TooMany`.
+`jobs()` includes `EventRetentionJob`, which keeps events for at least 90 days
+and deletes only behind the applied, published, and pending parked progress
+floors.
+
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the workspace root; `lint` also runs the crate layer check.
 Run the Postgres and SQLite scenarios with
