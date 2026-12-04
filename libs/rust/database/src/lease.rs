@@ -15,7 +15,8 @@ use tracing::Dispatch;
 #[cfg(feature = "postgres")]
 use tracing::instrument::WithSubscriber;
 
-/// The advisory lock class every job lease takes; the one-key form is the migration lock's.
+/// The advisory lock class of the library's job leases; a Host's job leases take its own class.
+/// The one-key form is the migration lock's.
 pub const LEASE_CLASS: i32 = 0x6a6f_6273;
 
 /// One Postgres session outside the pool that holds every job lease of its process.
@@ -25,7 +26,7 @@ pub struct LeaseConnection {
     #[cfg(feature = "postgres")]
     connection: PgConnection,
     #[cfg(feature = "postgres")]
-    held: Option<HashSet<i32>>,
+    held: Option<HashSet<(i32, i32)>>,
     #[cfg(not(feature = "postgres"))]
     unavailable: Infallible,
 }
@@ -69,32 +70,34 @@ impl LeaseConnection {
         })
     }
 
-    /// Returns each distinct requested key the session holds. An empty batch still checks the session.
-    pub async fn try_take(&mut self, keys: &[i32]) -> Result<Vec<i32>, DbErr> {
+    /// Returns each distinct requested `(class, key)` lease the session holds.
+    /// An empty batch still checks the session.
+    pub async fn try_take(&mut self, keys: &[(i32, i32)]) -> Result<Vec<(i32, i32)>, DbErr> {
         self.call(async |connection, held| {
             let mut seen = HashSet::with_capacity(keys.len());
-            let requested: Vec<i32> = keys
+            let requested: Vec<(i32, i32)> = keys
                 .iter()
                 .copied()
                 .filter(|&key| seen.insert(key))
                 .collect();
             // Postgres counts repeated acquisitions, but each lease must be released by a single free.
-            let missing: Vec<i32> = requested
+            let (classes, missing): (Vec<i32>, Vec<i32>) = requested
                 .iter()
                 .copied()
                 .filter(|key| !held.contains(key))
-                .collect();
-            let answers = sqlx::query_as::<_, (i32, bool)>(
-                "SELECT t.k, pg_try_advisory_lock($2, t.k) FROM unnest($1::int4[]) AS t(k)",
+                .unzip();
+            let answers = sqlx::query_as::<_, (i32, i32, bool)>(
+                "SELECT t.c, t.k, pg_try_advisory_lock(t.c, t.k) \
+                 FROM unnest($1::int4[], $2::int4[]) AS t(c, k)",
             )
+            .bind(classes)
             .bind(missing)
-            .bind(LEASE_CLASS)
             .fetch_all(connection)
             .await?;
             held.extend(
                 answers
                     .into_iter()
-                    .filter_map(|(key, taken)| taken.then_some(key)),
+                    .filter_map(|(class, key, taken)| taken.then_some((class, key))),
             );
             Ok(requested
                 .into_iter()
@@ -105,14 +108,14 @@ impl LeaseConnection {
     }
 
     /// Frees the lease, or returns false if this session did not hold it.
-    pub async fn free(&mut self, key: i32) -> Result<bool, DbErr> {
+    pub async fn free(&mut self, class: i32, key: i32) -> Result<bool, DbErr> {
         self.call(async |connection, held| {
             let freed = sqlx::query_scalar("SELECT pg_advisory_unlock($1, $2)")
-                .bind(LEASE_CLASS)
+                .bind(class)
                 .bind(key)
                 .fetch_one(connection)
                 .await?;
-            held.remove(&key);
+            held.remove(&(class, key));
             Ok(freed)
         })
         .await
@@ -138,7 +141,10 @@ impl LeaseConnection {
 
     async fn call<T>(
         &mut self,
-        operation: impl AsyncFnOnce(&mut PgConnection, &mut HashSet<i32>) -> Result<T, sqlx::Error>,
+        operation: impl AsyncFnOnce(
+            &mut PgConnection,
+            &mut HashSet<(i32, i32)>,
+        ) -> Result<T, sqlx::Error>,
     ) -> Result<T, DbErr> {
         // An interrupted query leaves ownership uncertain. Keep its locks until the owner closes or drops the session.
         let mut held = self.held.take().ok_or_else(|| {
@@ -171,11 +177,11 @@ impl LeaseConnection {
         )))
     }
 
-    pub async fn try_take(&mut self, _keys: &[i32]) -> Result<Vec<i32>, DbErr> {
+    pub async fn try_take(&mut self, _keys: &[(i32, i32)]) -> Result<Vec<(i32, i32)>, DbErr> {
         match self.unavailable {}
     }
 
-    pub async fn free(&mut self, _key: i32) -> Result<bool, DbErr> {
+    pub async fn free(&mut self, _class: i32, _key: i32) -> Result<bool, DbErr> {
         match self.unavailable {}
     }
 

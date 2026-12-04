@@ -3,9 +3,10 @@
 `lorebay-jobs` runs background work for Hosts. Each `Job` declares a
 `ProcessRole` (`Serve` or `Work`) and a `RunMode`. A `ClaimsRows` job
 coordinates through its own row claims, and a `Leased` job runs while it
-holds the lease for its fixed `LeaseKey`. The `JobLeases` port opens a
-`LeaseSession` with `try_take` of many keys in one call, `free`, `heartbeat`
-and `close`.
+holds the lease for its fixed `LeaseKey`, a class and a key: library jobs use
+`lorebay_database::LEASE_CLASS`, and a Host's jobs use the Host's own class.
+The `JobLeases` port opens a `LeaseSession` with `try_take` of many keys in
+one call, `free`, `heartbeat` and `close`.
 `InProcessLeases` is the default, and `PostgresLeases` holds session-level
 advisory locks on a dedicated connection. `JobRunner` starts jobs for the
 configured roles and supervises their leases, restarts and shutdown. A job

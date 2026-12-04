@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use futures_util::future::BoxFuture;
-use lorebay_database::Database;
+use lorebay_database::{Database, LEASE_CLASS};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -36,17 +36,43 @@ pub enum RunMode {
     Leased(LeaseKey),
 }
 
-/// A job's fixed second key in the lease class, never reused for another job.
+/// A leased job's advisory lock: a class and a key, fixed per job and never reused or
+/// renumbered, since a running older process may still hold it.
+/// Library jobs take `lorebay_database::LEASE_CLASS` through `new` and are listed below;
+/// a Host gives its jobs its own class through `in_class`, so no Host key can take one
+/// the library gives out.
+///
+/// | Key | Job | Constant | Crate |
+/// | --- | --- | --- | --- |
+/// | 1 | `retention` | `RETENTION_LEASE` | `lorebay-jobs` |
+/// | 2 | `storage.orphan_scan` | `ORPHAN_SCAN_LEASE` | `lorebay-storage` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct LeaseKey(i32);
+pub struct LeaseKey {
+    class: i32,
+    key: i32,
+}
 
 impl LeaseKey {
+    /// A library job's key in `lorebay_database::LEASE_CLASS`.
     pub const fn new(key: i32) -> Self {
-        Self(key)
+        Self {
+            class: LEASE_CLASS,
+            key,
+        }
     }
 
-    pub const fn get(self) -> i32 {
-        self.0
+    /// A key in the given class; a Host passes its own class, distinct from
+    /// `lorebay_database::LEASE_CLASS`.
+    pub const fn in_class(class: i32, key: i32) -> Self {
+        Self { class, key }
+    }
+
+    pub const fn class(self) -> i32 {
+        self.class
+    }
+
+    pub const fn key(self) -> i32 {
+        self.key
     }
 }
 

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -30,16 +30,18 @@ pub struct RunnerSettings {
 pub enum RunnerError {
     #[error(transparent)]
     Database(#[from] DbErr),
-    #[error("jobs {first} and {second} share lease key {key}")]
+    #[error("jobs {first} and {second} share lease key {key} in class {class}")]
     DuplicateLeaseKey {
         first: String,
         second: String,
+        class: i32,
         key: i32,
     },
-    #[error("lease key {key} belongs to job {holder}, not {job}")]
+    #[error("lease key {key} in class {class} belongs to job {holder}, not {job}")]
     LeaseKeyTaken {
         job: String,
         holder: String,
+        class: i32,
         key: i32,
     },
 }
@@ -186,7 +188,8 @@ fn check_lease_keys(jobs: &[Arc<dyn Job>]) -> Result<(), RunnerError> {
             return Err(RunnerError::DuplicateLeaseKey {
                 first: first.to_owned(),
                 second: job.key().to_owned(),
-                key: key.get(),
+                class: key.class(),
+                key: key.key(),
             });
         }
     }
@@ -204,7 +207,8 @@ async fn register_leases(
                 .iter()
                 .map(|(&key, job)| job_lease::ActiveModel {
                     job: Set(job.key().to_owned()),
-                    lock_key: Set(key.get()),
+                    lock_class: Set(key.class()),
+                    lock_key: Set(key.key()),
                     created_at: Set(created_at),
                 })
                 .collect();
@@ -213,11 +217,12 @@ async fn register_leases(
                 .exec_without_returning(transaction)
                 .await?;
 
+            let lock_keys: BTreeSet<i32> = leased.keys().map(|key| key.key()).collect();
             let registered = job_lease::Entity::find()
                 .filter(
                     Condition::any()
                         .add(job_lease::Column::Job.is_in(leased.values().map(|job| job.key())))
-                        .add(job_lease::Column::LockKey.is_in(leased.keys().map(|key| key.get()))),
+                        .add(job_lease::Column::LockKey.is_in(lock_keys)),
                 )
                 .all(transaction)
                 .await?;
@@ -235,17 +240,24 @@ fn check_lease_bindings(
     leased: &BTreeMap<LeaseKey, Arc<dyn Job>>,
     registered: &[job_lease::Model],
 ) -> Result<(), RunnerError> {
-    let by_key: HashMap<_, _> = registered.iter().map(|row| (row.lock_key, row)).collect();
+    let by_key: HashMap<_, _> = registered
+        .iter()
+        .map(|row| ((row.lock_class, row.lock_key), row))
+        .collect();
     for (&key, job) in leased {
         let binding = by_key
-            .get(&key.get())
+            .get(&(key.class(), key.key()))
             .copied()
             .or_else(|| registered.iter().find(|row| row.job == job.key()))
             .ok_or_else(|| DbErr::RecordNotFound("the job has no lease binding".into()))?;
-        if binding.lock_key != key.get() || binding.job != job.key() {
+        if binding.lock_class != key.class()
+            || binding.lock_key != key.key()
+            || binding.job != job.key()
+        {
             return Err(RunnerError::LeaseKeyTaken {
                 job: job.key().to_owned(),
                 holder: binding.job.clone(),
+                class: binding.lock_class,
                 key: binding.lock_key,
             });
         }

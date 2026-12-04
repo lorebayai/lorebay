@@ -42,6 +42,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay_jobs::LeaseKey` holds a lease class and a key.
+  `LeaseKey::new(key)` keeps library jobs in `lorebay_database::LEASE_CLASS`;
+  a Host builds its jobs' keys with `LeaseKey::in_class(class, key)` under its
+  own class, so the same key in two classes names two leases. `class` and
+  `key` replace `get`. `RunnerError::DuplicateLeaseKey` and `LeaseKeyTaken`
+  gain `class`, and the runner refuses two jobs only when both class and key
+  match. `lorebay_database::LeaseConnection::try_take` takes and returns
+  `(class, key)` pairs, and `free` takes a class and a key. The `create_jobs`
+  migration adds `job_lease.lock_class`, unique with `lock_key`; a database
+  where it already ran must be recreated. Keys 1 (`RETENTION_LEASE`) and 2
+  (`ORPHAN_SCAN_LEASE`) are unchanged, and `LeaseKey`'s docs list them.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
   New scope keys use bounded writes on the runtime pool. `StorageError`

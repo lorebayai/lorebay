@@ -7,7 +7,9 @@ use sea_orm::entity::prelude::*;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub job: String,
-    #[sea_orm(unique)]
+    #[sea_orm(unique_key = "job_lease_lock_class_lock_key_key")]
+    pub lock_class: i32,
+    #[sea_orm(unique_key = "job_lease_lock_class_lock_key_key")]
     pub lock_key: i32,
     pub created_at: DateTimeWithTimeZone,
 }

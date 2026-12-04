@@ -12,7 +12,7 @@ use super::{BYTES, database_error};
 use crate::entity::purge_rows::{Column, Entity};
 use crate::{BlobObject, BlobStore, ErasureRegistry, Root, StorageError};
 
-/// Key 1 belongs to retention; this scan keeps key 2 across every work process.
+/// This scan's lease in the library class, listed at `lorebay_jobs::LeaseKey`.
 pub const ORPHAN_SCAN_LEASE: LeaseKey = LeaseKey::new(2);
 
 const ORPHAN_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);

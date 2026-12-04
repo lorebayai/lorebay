@@ -194,7 +194,11 @@ impl Supervisor {
         if let Some(session) = self.session.as_mut() {
             let result = timeout(CALL_TIMEOUT, session.free(key)).await;
             if self.finish_call(result).await == Some(false) {
-                warn!(key = key.get(), "job lease was no longer held");
+                warn!(
+                    class = key.class(),
+                    key = key.key(),
+                    "job lease was no longer held"
+                );
             }
         }
         self.finish_release(key, delay);
