@@ -1,3 +1,4 @@
+use std::num::NonZeroU32;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -11,15 +12,15 @@ use http::header::{CONTENT_TYPE, RETRY_AFTER};
 use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use lorebay_database::{Backend, Database, WriteError};
 use lorebay_http::{
-    BulkItem, BulkRegistration, Claim, Config, IdempotencyCaller, IdempotencyError,
-    IdempotencyItem, IdempotencyKey, ItemCall, ItemClaim, ItemState, KeyedWrite, RecordedOutcome,
-    RequestDigest, RouteCall, claim_item, claim_write, idempotency_layer, register_bulk_run,
-    retention_rules,
+    AttemptLimit, BulkItem, BulkRegistration, Claim, Config, DatabaseRateLimitStore,
+    IdempotencyCaller, IdempotencyError, IdempotencyItem, IdempotencyKey, ItemCall, ItemClaim,
+    ItemState, KeyedWrite, RateLimitStore, RecordedOutcome, RequestDigest, RouteCall, claim_item,
+    claim_write, idempotency_layer, register_bulk_run, retention_rules,
 };
 use lorebay_jobs::{InProcessLeases, JobLeases, JobRunner, ProcessRole, RunnerSettings, jobs};
 use lorebay_types::Clock;
 use sea_orm::sea_query::{Alias, Asterisk, Expr, Func, Query};
-use sea_orm::{ConnectionTrait, DbErr, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbErr, DeriveIden, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 use tower::ServiceExt;
@@ -680,7 +681,7 @@ async fn claim_item_bounds_wait_and_restores_lock_timeout() {
 }
 
 #[tokio::test]
-async fn retention_deletes_expired_runs_and_their_items() -> Result<()> {
+async fn retention_deletes_expired_records_and_counters() -> Result<()> {
     let expired = SystemTime::now() - EXPIRED_RECEIPT_AGE;
     let fixture = notes_database_at(expired).await;
     let database = &fixture.state.database;
@@ -692,8 +693,18 @@ async fn retention_deletes_expired_runs_and_their_items() -> Result<()> {
         open_items(0..2),
         "expired bulk runs can have children to sweep"
     );
+    let limiter = DatabaseRateLimitStore::new(database.clone(), fixture.state.clock.clone());
+    let limit = AttemptLimit::builder().attempts(NonZeroU32::MIN).build();
+    let window = Duration::from_hours(1);
+    limiter.hit(EXPIRED_LIMIT_KEY, window, &limit).await?;
     fixture.state.clock.advance(EXPIRED_RECEIPT_AGE);
+    limiter.hit(CURRENT_LIMIT_KEY, window, &limit).await?;
     let fresh = created(call(router.clone(), note_request(NOTES, OTHER_ACCOUNT, TWO)).await);
+    assert_eq!(
+        rate_limit_keys(database).await?,
+        [CURRENT_LIMIT_KEY, EXPIRED_LIMIT_KEY],
+        "the sweep must start with an expired counter and a current counter"
+    );
 
     let leases: Arc<dyn JobLeases> = Arc::new(InProcessLeases::default());
     let settings = RunnerSettings::builder()
@@ -703,14 +714,22 @@ async fn retention_deletes_expired_runs_and_their_items() -> Result<()> {
         .build();
     let runner = JobRunner::start(settings, jobs(retention_rules(&Config::default()))).await?;
     let swept = timeout(Duration::from_secs(20), async {
-        while retention_row_count(database, "idempotency_run").await? > 1 {
+        while retention_row_count(database, "idempotency_run").await? > 1
+            || retention_row_count(database, "rate_limit").await? > 1
+        {
             sleep(Duration::from_millis(20)).await;
         }
         Ok::<(), DbErr>(())
     })
     .await;
     runner.stop().await;
-    swept.context("the first sweep must remove the expired runs")??;
+    swept.context("the first sweep must remove the expired runs and counters")??;
+
+    assert_eq!(
+        rate_limit_keys(database).await?,
+        [CURRENT_LIMIT_KEY],
+        "only counters whose deadlines have passed are deleted"
+    );
 
     assert_eq!(
         retention_row_count(database, "idempotency_item").await?,
@@ -760,9 +779,33 @@ const TWO: &str = r#"{"text":"two"}"#;
 const KEY_AGE: Duration = Duration::from_secs(30 * 86_400);
 const EXPIRED_RECEIPT_AGE: Duration = Duration::from_secs(31 * 86_400);
 const FIXTURE_DEADLINE: Duration = Duration::from_secs(3);
+const CURRENT_LIMIT_KEY: &str = "sign-in:current";
+const EXPIRED_LIMIT_KEY: &str = "sign-in:expired";
+
+#[derive(DeriveIden)]
+enum RateLimit {
+    Key,
+    Table,
+}
 
 fn open_items(indices: Range<u32>) -> Vec<(u32, ItemState)> {
     indices.map(|item| (item, ItemState::Open)).collect()
+}
+
+async fn rate_limit_keys(database: &Database) -> Result<Vec<String>, DbErr> {
+    let mut keys = database
+        .connection()
+        .query_all(
+            Query::select()
+                .column(RateLimit::Key)
+                .from(RateLimit::Table),
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get_by_index(0))
+        .collect::<Result<Vec<_>, DbErr>>()?;
+    keys.sort();
+    Ok(keys)
 }
 
 async fn retention_row_count(database: &Database, table: &str) -> Result<i64, DbErr> {

@@ -10,8 +10,11 @@ The `RateLimitStore` port supports fixed windows and optional doubling waits.
 The default `MemoryRateLimitStore` shares counters among clones, and
 `DatabaseRateLimitStore` shares counts and waits across processes.
 Both take an injected clock. `address_key` groups peers by IPv4 or IPv6 /64.
-Use disjoint key prefixes for independent limits. `retention_rules` provides
-the expiry rules for idempotency records and database rate-limit windows.
+Use disjoint key prefixes for independent limits. Keys that work with both
+stores contain 1–256 Unicode code points and exclude NUL. `retention_rules`
+provides the expiry rules for idempotency records and database rate-limit
+windows. Postgres stores idempotency receipt times and rate-limit
+timestamps at microsecond precision.
 
 ## Usage
 

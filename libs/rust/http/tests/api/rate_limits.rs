@@ -33,6 +33,50 @@ async fn hit_limits_key_past_its_attempts() {
 }
 
 #[tokio::test]
+async fn hit_starts_fresh_when_shorter_fixed_window_has_elapsed() {
+    let fixture = rate_limit_database().await;
+    let original_window = Duration::from_secs(60);
+    let shorter_window = Duration::from_secs(5);
+    let limit = AttemptLimit::builder().attempts(attempts(1)).build();
+    let stores = stores(&fixture).await;
+    for store in &stores {
+        assert_hit(store.as_ref(), original_window, &limit, Decision::Allowed).await;
+        assert_hit(
+            store.as_ref(),
+            original_window,
+            &limit,
+            limited(original_window),
+        )
+        .await;
+    }
+
+    fixture.clock.advance(Duration::from_secs(10));
+    let decisions = join_all(
+        stores
+            .iter()
+            .map(|store| store.hit(KEY, shorter_window, &limit)),
+    )
+    .await;
+    assert_eq!(
+        decisions
+            .into_iter()
+            .map(|decision| decision.map_err(|error| error.to_string()))
+            .collect::<Vec<_>>(),
+        [Ok(Decision::Allowed), Ok(Decision::Allowed)],
+        "both stores restore the allowance when the shortened window has elapsed"
+    );
+    for store in &stores {
+        assert_hit(
+            store.as_ref(),
+            shorter_window,
+            &limit,
+            limited(shorter_window),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn hit_doubles_wait_up_to_cap() {
     let fixture = rate_limit_database().await;
     let window = Duration::from_secs(900);

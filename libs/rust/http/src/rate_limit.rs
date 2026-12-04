@@ -155,7 +155,12 @@ impl Counter {
         window: Duration,
         limit: &AttemptLimit,
     ) -> Result<(Self, Decision), DbErr> {
-        if self.attempts == 0 || self.expires_at <= now {
+        let fixed_window_elapsed = limit.wait.is_none()
+            && now
+                .signed_duration_since(self.window_started_at)
+                .to_std()
+                .is_ok_and(|elapsed| elapsed >= window);
+        if self.attempts == 0 || self.expires_at <= now || fixed_window_elapsed {
             self = Self::fresh(now);
         }
         self.attempts = self
