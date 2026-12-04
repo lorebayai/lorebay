@@ -8,7 +8,10 @@ const refusal = {
 } as const;
 
 const refuse = () => Promise.resolve(refusal);
-const clear = () => ({ cookies: [], headers: {} });
+const rejectRefusal = () => {
+  // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- Auth methods with a success-only return type reject with the refusal object.
+  return Promise.reject(refusal);
+};
 
 export const host: Host = {
   brand: { name: "Lorebay" },
@@ -20,7 +23,7 @@ export const host: Host = {
   session: {
     read: () => Promise.resolve({ kind: "signed_out" }),
     refresh: refuse,
-    clear,
+    clear: () => ({ cookies: [], headers: {} }),
   },
   auth: {
     signIn: refuse,
@@ -28,14 +31,11 @@ export const host: Host = {
     handOffSignUp: refuse,
     recover: refuse,
     verifySecondStep: refuse,
-    readSecondStep: () => {
-      // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- The unsupported read rejects with the port's structured refusal.
-      return Promise.reject(refusal);
-    },
+    readSecondStep: rejectRefusal,
     setUpSecondStep: refuse,
     newBackupCodes: refuse,
     turnOffSecondStep: refuse,
-    signOut: () => Promise.resolve(clear()),
+    signOut: rejectRefusal,
   },
   roles: coreRoles,
   slots: {},
