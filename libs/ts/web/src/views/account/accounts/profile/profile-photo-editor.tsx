@@ -78,10 +78,9 @@ export function ProfilePhotoEditor({
   const message = save?.state === "error" ? save.message : undefined;
 
   useEffect(() => {
-    if (!lifecycle.open) return;
     if (crop) cropBody.current?.focus();
     else if (cropPreviouslyOpened.current) adjust.current?.focus();
-  }, [crop, compact, lifecycle.open]);
+  }, [crop, compact]);
 
   useEffect(() => {
     if (crop?.objectUrl)
@@ -99,6 +98,7 @@ export function ProfilePhotoEditor({
 
   return (
     <Dialog
+      key={compact ? "sheet" : "dialog"}
       {...lifecycle}
       container={container}
       dismissible={!saving}
@@ -109,7 +109,6 @@ export function ProfilePhotoEditor({
     >
       <DialogBackdrop />
       <DialogContent
-        keepMounted
         inert={!lifecycle.open}
         layout="divided"
         initialFocus="content"

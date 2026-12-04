@@ -577,17 +577,6 @@ export function ProfileView(props: ProfileViewProps) {
   const { frame, state } = props;
   const profile = useRef<HTMLDivElement>(null);
   const [photoLayout, setPhotoLayout] = useState<PhotoLayout>();
-  const photo =
-    state === "ready" && props.panel === "photo" ? props : undefined;
-  const [previousPhoto, setPreviousPhoto] = useState(photo);
-  const photoPaused =
-    state === "loading" ||
-    state === "offline" ||
-    (state === "offline-cached" &&
-      props.account.id === previousPhoto?.account.id);
-  const selectedPhoto = photo ?? (photoPaused ? previousPhoto : undefined);
-  if (selectedPhoto !== previousPhoto) setPreviousPhoto(selectedPhoto);
-
   if (state === "deleted")
     return (
       <DeletedAccountView
@@ -600,6 +589,8 @@ export function ProfileView(props: ProfileViewProps) {
   if (state === "fresh-sign-in") return <ProfileDeleteSignIn {...props} />;
 
   const ready = "account" in props;
+  const photo =
+    state === "ready" && props.panel === "photo" ? props : undefined;
   const viewer = ready
     ? {
         ...frame.viewer,
@@ -665,30 +656,28 @@ export function ProfileView(props: ProfileViewProps) {
       {settings}
       <OverlayPresence
         selection={
-          selectedPhoto
+          photo
             ? {
-                accountId: selectedPhoto.account.id,
-                name: selectedPhoto.account.name,
-                photo: selectedPhoto.account.photo,
+                accountId: photo.account.id,
+                name: photo.account.name,
+                photo: photo.account.photo,
                 compact: photoLayout?.compact ?? false,
-                save:
-                  selectedPhoto.save?.field === "photo"
-                    ? selectedPhoto.save
-                    : undefined,
-                onSavePhoto: selectedPhoto.onSavePhoto,
+                save: photo.save?.field === "photo" ? photo.save : undefined,
               }
             : undefined
         }
-        selectionKey={selectedPhoto?.account.id}
+        selectionKey={photo?.account.id}
       >
-        {({ accountId, onSavePhoto, ...editor }, lifecycle) =>
+        {({ accountId, ...editor }, lifecycle) =>
           photoLayout && (
             <ProfilePhotoEditor
               key={accountId}
               {...editor}
               container={photoLayout.container}
-              lifecycle={{ ...lifecycle, open: lifecycle.open && !photoPaused }}
-              onSave={onSavePhoto}
+              lifecycle={lifecycle}
+              onSave={(file) => {
+                if (lifecycle.open) photo?.onSavePhoto(file);
+              }}
               onClose={() => {
                 if (
                   lifecycle.open &&

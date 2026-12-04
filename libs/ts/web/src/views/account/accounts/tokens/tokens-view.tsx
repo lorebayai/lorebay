@@ -17,13 +17,7 @@ import {
 } from "@lorebay/ui/secret-once-field";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { ChevronRight, Plus, X } from "lucide-react";
-import {
-  Activity,
-  useId,
-  useRef,
-  type MouseEvent,
-  type RefObject,
-} from "react";
+import { Activity, useId, useRef, type MouseEvent } from "react";
 import {
   AccountPage,
   useAccountDestination,
@@ -126,42 +120,31 @@ export function TokensView({
   state,
   onRetry,
   onBack,
-  onDismissSecret,
   ...props
 }: TokensViewProps) {
-  const newButtonRef = useRef<HTMLElement | null>(null);
   return (
-    <>
-      <AccountPage
-        frame={frame}
-        state={state}
-        onRetry={onRetry}
-        onBack={onBack}
-        screen="tokens"
-      >
-        {(_, offline, guardChange) => (
-          <DesktopTokens
-            frame={frame}
-            {...props}
-            newButtonRef={newButtonRef}
-            offline={offline}
-            onOpen={(kind) => {
-              if (kind === "reference") props.onOpen(kind);
-              else guardChange(props.onOpen)(kind);
-            }}
-            onSubmit={guardChange(props.onSubmit)}
-            onFreshSignIn={guardChange(props.onFreshSignIn)}
-            onEnd={guardChange(props.onEnd)}
-          />
-        )}
-      </AccountPage>
-      <SecretOnceField
-        variant="token"
-        secret={props.dialog?.kind === "receipt" ? props.dialog.secret : null}
-        returnFocus={newButtonRef}
-        onDismiss={onDismissSecret}
-      />
-    </>
+    <AccountPage
+      frame={frame}
+      state={state}
+      onRetry={onRetry}
+      onBack={onBack}
+      screen="tokens"
+    >
+      {(_, offline, guardChange) => (
+        <DesktopTokens
+          frame={frame}
+          {...props}
+          offline={offline}
+          onOpen={(kind) => {
+            if (kind === "reference") props.onOpen(kind);
+            else guardChange(props.onOpen)(kind);
+          }}
+          onSubmit={guardChange(props.onSubmit)}
+          onFreshSignIn={guardChange(props.onFreshSignIn)}
+          onEnd={guardChange(props.onEnd)}
+        />
+      )}
+    </AccountPage>
   );
 }
 
@@ -182,12 +165,12 @@ function DesktopTokens({
   onSubmit,
   onFreshSignIn,
   onEnd,
-  newButtonRef,
-}: Omit<TokensViewProps, "state" | "onRetry" | "onBack" | "onDismissSecret"> & {
-  newButtonRef: RefObject<HTMLElement | null>;
+  onDismissSecret,
+}: Omit<TokensViewProps, "state" | "onRetry" | "onBack"> & {
   offline: boolean;
 }) {
   const paneTitle = useId();
+  const newButton = useRef<HTMLElement | null>(null);
   const agentsHref = useAccountDestination(
     frame,
     "my_agents",
@@ -233,7 +216,7 @@ function DesktopTokens({
 
   function openNew() {
     if (document.activeElement instanceof HTMLElement)
-      newButtonRef.current = document.activeElement;
+      newButton.current = document.activeElement;
     onOpen("create");
   }
 
@@ -476,6 +459,12 @@ function DesktopTokens({
           }}
         />
       )}
+      <SecretOnceField
+        variant="token"
+        secret={visibleDialog?.kind === "receipt" ? visibleDialog.secret : null}
+        returnFocus={newButton}
+        onDismiss={onDismissSecret}
+      />
     </div>
   );
 }
