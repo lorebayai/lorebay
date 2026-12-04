@@ -74,7 +74,7 @@ function pageArea(id: RouteId | undefined, inNamespace: boolean) {
   return inNamespace ? "spaces" : "inbox";
 }
 
-export function FrameRoute({
+export default function FrameRoute({
   frame,
   namespace,
   webBase,
@@ -166,7 +166,7 @@ export function FrameRoute({
     return () => {
       countsScope.current = null;
     };
-  }, [namespaceId]);
+  }, [namespaceId, frame.counts]);
 
   useLiveStream(
     {
@@ -183,7 +183,9 @@ export function FrameRoute({
         router.refresh();
         return;
       }
-      const refresh = hint.kind === "access";
+      const refresh =
+        hint.kind === "access" ||
+        (hint.kind === "inbox" && hint.scope === "person");
       const openingFailed = hint.kind === "stream_error";
       if (!refresh && !openingFailed && entry?.hints.includes(hint.kind)) {
         router.refresh();

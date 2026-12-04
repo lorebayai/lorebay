@@ -78,7 +78,11 @@ async function requestNotice(
       title: request.target.title,
       space: slug ? await spaceName({ namespace, space: slug }) : undefined,
     },
-    decide: requestCommands(request, link ?? key, link ? undefined : slug),
+    decide: link
+      ? requestCommands(request, link)
+      : request.key && slug
+        ? requestCommands(request, request.key, `${namespace}/${slug}`)
+        : undefined,
   };
 }
 

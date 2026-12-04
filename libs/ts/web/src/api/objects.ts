@@ -74,7 +74,7 @@ export const getNamespaceRequest = {
 
 export const getKnowledge = {
   method: "GET",
-  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry}",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}",
   input: scope.extend({ entry: z.string(), r: version }),
   answer: keyed.extend({
     path: z.string(),
@@ -117,6 +117,7 @@ export const getFile = {
   answer: file.extend({
     title: z.string().optional(),
     space: space.optional(),
+    task: keyed.nullish(),
     attached_to: attachment.nullish(),
   }),
   surface: "web_api",

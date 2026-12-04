@@ -64,14 +64,27 @@ function addressAndBody(
   if (!parsed.success) invalidInput();
 
   const remaining = new Map(Object.entries(parsed.data));
-  const path = endpoint.path.replace(/\{([^{}]+)\}/g, (_, name: string) => {
-    const part = parsed.data[name];
-    if (typeof part !== "string" || !part || part === "." || part === "..") {
-      invalidInput();
-    }
-    remaining.delete(name);
-    return encodeURIComponent(part);
-  });
+  const path = endpoint.path.replace(
+    /\{([^{}+]+)(\+)?\}/gu,
+    (_, name: string, multiple: string | undefined) => {
+      const value = parsed.data[name];
+      if (typeof value !== "string") invalidInput();
+
+      const parts = multiple ? value.split("/") : [value];
+      if (
+        parts.some(
+          (part) =>
+            !part ||
+            part === "." ||
+            part === ".." ||
+            (multiple && /[\\\p{Cc}]/u.test(part)),
+        )
+      )
+        invalidInput();
+      remaining.delete(name);
+      return parts.map(encodeURIComponent).join("/");
+    },
+  );
   const url = URL.parse(path, origin);
   if (
     !url ||

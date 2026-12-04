@@ -2,7 +2,7 @@ import type { z } from "zod";
 
 import type { Surface } from "./discovery";
 
-/** A Web API operation with path placeholders filled from its validated input. */
+/** A Web API operation where {name} fills one segment and {name+} fills slash-separated segments. */
 export interface Endpoint<In extends z.ZodType, Out extends z.ZodType> {
   readonly method: "GET" | "POST" | "PATCH" | "DELETE";
   readonly path: string;

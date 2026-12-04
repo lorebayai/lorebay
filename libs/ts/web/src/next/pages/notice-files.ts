@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import { z } from "zod";
 
 import { getFile, getGoal, listFiles } from "../../api/objects";
-import { call } from "../../server/caller";
+import { call, WebApiError } from "../../server/caller";
 
 type Scope = { namespace: string; space: string };
 
@@ -61,19 +61,36 @@ export async function readFilePath(
   if (/^F-[1-9][0-9]*$/iu.test(path) || z.uuid().safeParse(path).success)
     return call(getFile, { ...scope, file: path, v: version });
 
+  const task = /^(T-[1-9][0-9]*)\//u.exec(path)?.[1];
+  if (!task) notFound();
+
   let cursor: string | undefined;
   do {
     const page = await call(listFiles, { ...scope, limit: 100, cursor });
     for (const group of page.items) {
-      const listed = group.files.find((file) => file.name === path);
-      if (!listed) continue;
-      const file = await call(getFile, {
-        ...scope,
-        file: listed.id,
-        v: version,
-      });
-      if (file.id !== listed.id || file.name !== path) notFound();
-      return file;
+      if (group.check) continue;
+      for (const listed of group.files) {
+        if (listed.name !== path) continue;
+        const file = await call(getFile, {
+          ...scope,
+          file: listed.id,
+          v: version,
+        }).catch((error: unknown) => {
+          if (
+            error instanceof WebApiError &&
+            (error.code === "not_found.generic" || error.status === 403)
+          )
+            return null;
+          throw error;
+        });
+        if (
+          file?.id === listed.id &&
+          file.name === path &&
+          file.task?.key === task &&
+          !file.attached_to
+        )
+          return file;
+      }
     }
     cursor = page.next_cursor ?? undefined;
   } while (cursor !== undefined);
