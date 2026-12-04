@@ -11,8 +11,8 @@ use futures_util::future::BoxFuture;
 use futures_util::stream::BoxStream;
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventScopes, EventWake, HandlerFailure, Hint, LiveBus,
-    LiveBusCapabilities, LiveMessage, LogConsumerJob, Position, Presence, RecordRef, Refs, Scope,
-    read_events, register_positions,
+    LiveBusCapabilities, LiveMessage, LogConsumerJob, Presence, RecordRef, Refs, Scope,
+    register_positions,
 };
 use lorebay_database::{Backend, Database, DatabaseTimeout, is_database_timeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
@@ -99,14 +99,17 @@ async fn live_hint_consumer_rebuilds_skipped_hints_after_peer_drains() -> Result
     let consumer = task_consumer(bus);
     register_positions(&db.database, from_ref(&consumer)).await?;
     let now = Utc::now();
-    let (events, named, reconstructed) = skipped_events(now - TimeDelta::seconds(2));
+    let (events, reconstructed) = skipped_events(now - TimeDelta::seconds(2));
     append(&db.database, wake.clone(), &events).await?;
     let runner = start_hints(&db, consumer, wake, now).await?;
 
     assert_eq!(
         message(&mut receiver).await?,
-        LiveMessage::Hints(hints(named)),
-        "a bounded skip names only its tenant and space scopes"
+        LiveMessage::Hints(vec![Hint {
+            scope: Scope::All,
+            kinds: ["resync".to_owned()].into(),
+        }]),
+        "the committed skip covers page scopes outside the bounded list"
     );
     assert_eq!(
         message(&mut receiver).await?,
@@ -300,11 +303,9 @@ async fn live_resync_failure(fault: BusFault) -> Result<anyhow::Error> {
         .after_commit()
         .context("the consumer reads the log")?;
     let created = event("task.created", Some(Uuid::now_v7()), Utc::now());
-    append(&db.database, EventWake::default(), from_ref(&created)).await?;
-    let positioned = read_events(db.database.connection(), Position::START, 1).await?;
 
     let error = handler
-        .resync(&db.database, &positioned)
+        .resync(&db.database, from_ref(&created))
         .await
         .err()
         .context("the recovery write was interrupted")?;
@@ -378,7 +379,7 @@ fn scoped_events(tenant_id: Uuid, now: DateTime<Utc>) -> ([Event; 4], ScopeKinds
     ([comment, file, member, account], expected)
 }
 
-fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds, ScopeKinds) {
+fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds) {
     let tenant_id = Uuid::now_v7();
     let space_id = Uuid::now_v7();
     let object_id = Uuid::now_v7();
@@ -394,17 +395,12 @@ fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds, ScopeKinds) {
     unsupported.schema_version = 2;
     let mut account = event("account.deleted", None, now);
     account.account_id = Some(account_id);
-    let named = [
+    let recovered = [
         Scope::Space {
             tenant_id,
             space_id,
         },
         Scope::Tenant { tenant_id },
-    ]
-    .into_iter()
-    .map(|scope| (scope, ["resync".into()].into()))
-    .collect::<ScopeKinds>();
-    let recovered = [
         Scope::LiveView {
             tenant_id,
             object_id,
@@ -413,9 +409,8 @@ fn skipped_events(now: DateTime<Utc>) -> ([Event; 3], ScopeKinds, ScopeKinds) {
     ]
     .into_iter()
     .map(|scope| (scope, ["resync".into()].into()))
-    .chain(named.clone())
     .collect();
-    ([ignored, unsupported, account], named, recovered)
+    ([ignored, unsupported, account], recovered)
 }
 
 async fn start_hints(

@@ -50,3 +50,5 @@ for any number of switcher spaces in the resync.
 To turn Core events into scoped hints, construct `LiveHintConsumer` with the
 bus and the event kinds and schema versions it reads. Register its position
 before accepting writes and run it with `LogConsumerJob`.
+When the oldest pending event is more than one second old, the consumer
+skips to the log head and resyncs all authorized stream scopes.

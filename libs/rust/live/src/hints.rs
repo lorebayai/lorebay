@@ -19,7 +19,7 @@ use uuid::Uuid;
 pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
 pub const LIVE_HINTS_HANDLER_VERSION: i32 = 1;
 pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
-/// A holder further behind than this skips to the head with a scoped resync.
+/// A holder further behind than this skips to the head and resyncs every stream.
 pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
 
 // TODO(#355): register on the server's bus with Core's event kinds.
@@ -141,27 +141,13 @@ impl LogHandler for LiveHintConsumer {
     fn skipped<'a>(
         &'a self,
         transaction: &'a DatabaseTransaction,
-        scopes: &'a EventScopes,
+        _scopes: &'a EventScopes,
     ) -> BoxFuture<'a, Result<()>> {
         Box::pin(async move {
-            let hints: Vec<_> = match scopes {
-                EventScopes::Named(scopes) => scopes
-                    .iter()
-                    .map(|&(tenant_id, space_id)| {
-                        let scope =
-                            space_id.map_or(Scope::Tenant { tenant_id }, |space_id| Scope::Space {
-                                tenant_id,
-                                space_id,
-                            });
-                        hint(scope, RESYNC_KIND)
-                    })
-                    .collect(),
-                EventScopes::TooMany => vec![hint(Scope::All, RESYNC_KIND)],
-            };
-            if !hints.is_empty() {
-                self.bus.publish(transaction, &hints).await?;
-            }
-            Ok(())
+            // The bounded tenant and space list cannot account for account and live-view scopes.
+            self.bus
+                .publish(transaction, &[hint(Scope::All, RESYNC_KIND)])
+                .await
         })
     }
 }

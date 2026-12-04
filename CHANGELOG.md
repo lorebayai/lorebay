@@ -167,6 +167,8 @@ that depends on a crate under `libs/rust/` can observe.
   live-hint consumer in `lorebay-live`. Postgres delivery uses `LISTEN` and
   `NOTIFY` across processes and requests a resync of all scopes on an
   unreadable notification. `LiveOutboxJob` drains rows left by stopped writers.
+  When live hints fall more than one second behind, the consumer skips to the
+  log head and resyncs all stream scopes, including accounts and live views.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
   New scope keys use bounded writes on the runtime pool. `StorageError`

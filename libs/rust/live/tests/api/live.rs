@@ -5,18 +5,16 @@ use anyhow::Result;
 #[cfg(feature = "postgres")]
 use axum::response::IntoResponse;
 use chrono::{TimeDelta, Utc};
-use lorebay_core::{EventWake, Hint, Scope};
+use lorebay_core::{EventWake, Hint, LiveMessage, RecordRef, Scope};
 #[cfg(feature = "postgres")]
 use lorebay_database::Backend;
-use lorebay_live::{Frame, Hub, PageScope, StreamScopes};
-#[cfg(feature = "postgres")]
-use lorebay_live::{LiveStream, LiveViewScope};
+use lorebay_live::{Frame, Hub, LiveStream, LiveViewScope, PageScope, StreamScopes};
 #[cfg(feature = "postgres")]
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use super::helpers::{AllowAll, PublishError, commit, next_frame, test_database};
+use super::helpers::{AllowAll, PublishError, commit, message, next_frame, test_database};
 #[cfg(feature = "postgres")]
 use super::helpers::{backend, sse_event, sse_frame};
 use super::hints::{append, event, run_hints};
@@ -149,6 +147,64 @@ async fn live_hint_consumer_hints_the_space_an_event_names() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn live_hint_consumer_resyncs_account_and_live_view_when_skipping() -> Result<()> {
+    let db = test_database().await?;
+    let bus = db.bus();
+    let wake = EventWake::default();
+    let stop = CancellationToken::new();
+    let hub = Hub::start(bus.clone(), wake.clone(), stop.clone()).await?;
+    let now = Utc::now();
+    let tenant = Uuid::now_v7();
+    let task = Uuid::now_v7();
+    let account = Uuid::now_v7();
+    let mut account_page = hub.open(
+        StreamScopes::builder().account_id(account).build(),
+        Arc::new(AllowAll),
+        now + TimeDelta::minutes(5),
+    );
+    let mut view = open_view(&hub, tenant, task, Uuid::now_v7());
+    assert_eq!(
+        next_frame(&mut view).await,
+        Frame::Hints(vec![(PageScope::LiveView, ["presence".to_owned()].into())])
+    );
+    let mut published = bus.subscribe().await?;
+
+    let aged = now - TimeDelta::seconds(2);
+    let mut deleted = event("account.deleted", None, aged);
+    deleted.account_id = Some(account);
+    let mut created = event("task.created", Some(tenant), aged);
+    created.refs.space_id = Some(Uuid::now_v7());
+    created.refs.record = Some(RecordRef::builder().kind("task").id(task).build());
+    let runner = run_hints(&db, bus, wake.clone(), now).await?;
+    append(&db.database, wake, &[deleted, created]).await?;
+    let skipped = message(&mut published).await?;
+    runner.stop().await;
+
+    assert_eq!(
+        skipped,
+        LiveMessage::Hints(vec![Hint {
+            scope: Scope::All,
+            kinds: ["resync".to_owned()].into(),
+        }]),
+        "the bounded tenant and space list cannot cover every affected page scope"
+    );
+    assert_eq!(
+        next_frame(&mut account_page).await,
+        Frame::Resync(Some(vec![PageScope::Person]))
+    );
+    assert_eq!(
+        next_frame(&mut view).await,
+        Frame::Resync(Some(vec![
+            PageScope::LiveView,
+            PageScope::Person,
+            PageScope::Tenant
+        ]))
+    );
+    stop.cancel();
+    Ok(())
+}
+
 #[cfg(feature = "postgres")]
 async fn confirm_remote_presence(origin: &Hub, receiver: &Hub, tenant: Uuid, object: Uuid) {
     let local_person = Uuid::now_v7();
@@ -169,7 +225,6 @@ async fn confirm_remote_presence(origin: &Hub, receiver: &Hub, tenant: Uuid, obj
     assert_eq!(receiver.viewers(object), vec![local_person]);
 }
 
-#[cfg(feature = "postgres")]
 fn open_view(hub: &Hub, tenant: Uuid, object: Uuid, person: Uuid) -> LiveStream {
     hub.open(
         StreamScopes::builder()
