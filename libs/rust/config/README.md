@@ -5,9 +5,10 @@ applies a JSON file, a dotenv file, and environment variables in that order
 over the target type's serde defaults. Variables use
 `<PREFIX>__<SECTION>__<FIELD>`, and the loader rejects unknown keys in known
 sections while ignoring unrecognized top-level keys. `comma_list` reads
-lists from a JSON array or a comma-separated string. `load_config` loads a
-complete configuration value from `T::default()` and reports `ConfigError`;
-its unknown-field handling follows the target type's serde rules.
+lists from a JSON array or a comma-separated string. `load_config` applies
+the same three `ConfigSources` layers over `T::default()` and reports
+`ConfigError`; its unknown-field handling follows the target type's serde
+rules.
 
 ## Usage
 
