@@ -228,7 +228,7 @@ type PhoneHandoffEntry = {
 const personHandoffs: readonly PhoneHandoffEntry[] = [
   {
     id: "tokens",
-    label: "Open Tokens in Settings on a computer",
+    label: titles.tokens,
     icon: KeyRound,
     message: "Open Tokens in Settings on a computer.",
   },
@@ -258,9 +258,11 @@ const namespaceHandoffs: readonly PhoneHandoffEntry[] = [
 function PhoneHandoff({
   message,
   backLabel,
+  closePage,
 }: {
   message: string;
   backLabel: string;
+  closePage: Parameters<NonNullable<SettingsPhonePage["renderChildren"]>>[0];
 }) {
   const panel = useRef<HTMLDivElement>(null);
 
@@ -280,21 +282,13 @@ function PhoneHandoff({
     };
   }, []);
 
-  function goBack() {
-    // Use the phone page's Back to restore focus to the row that opened it.
-    panel.current
-      ?.closest('[data-slot="settings-phone-detail"]')
-      ?.querySelector("button")
-      ?.click();
-  }
-
   return (
     <div ref={panel} className={styles.phoneHandoff}>
       <SettingsHandoff
         icon={Monitor}
         message={message}
         backLabel={backLabel}
-        onBack={goBack}
+        onBack={closePage}
       />
     </div>
   );
@@ -309,7 +303,13 @@ function handoffPages(
       id,
       {
         title: titles[id],
-        children: <PhoneHandoff message={message} backLabel={backLabel} />,
+        renderChildren: (closePage) => (
+          <PhoneHandoff
+            message={message}
+            backLabel={backLabel}
+            closePage={closePage}
+          />
+        ),
       },
     ]),
   );
@@ -598,7 +598,7 @@ export const PersonalNamespace: Story = {
       account={{
         kind: "namespace",
         name: world.me.personal,
-        initial: "s",
+        initial: world.me.initial,
         caption: "Personal namespace",
       }}
       sections={[]}

@@ -45,7 +45,7 @@ const changes = [
       result: 2,
       answer: 1,
       knowledge: 1,
-      "people-and-scratchpads": 1,
+      "people-and-live-views": 1,
     },
     update: update(
       "Tide",
@@ -62,7 +62,7 @@ const changes = [
       {
         id: "outside-any-goal",
         name: "Outside any goal",
-        counts: { "people-and-scratchpads": 1 },
+        counts: { "people-and-live-views": 1 },
       },
     ],
   },

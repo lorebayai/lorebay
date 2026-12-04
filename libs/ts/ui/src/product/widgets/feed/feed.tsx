@@ -41,7 +41,7 @@ const kinds = {
   request: "Request",
   knowledge: "Knowledge change",
   result: "Result",
-  scratchpad: "Live view",
+  "live-view": "Live view",
   "task-ended": "Task ended",
   goal: "Goal",
 };
@@ -92,7 +92,7 @@ export type FeedEvent = FeedEventIdentity &
         file?: { name: string; preview: FileThumbnailPreview };
         figure?: string;
       }
-    | { kind: "scratchpad"; taskKey: string; title: string }
+    | { kind: "live-view"; taskKey: string; title: string }
     | {
         kind: "task-ended";
         taskKey: string;
@@ -139,7 +139,7 @@ function feedHeadline(event: FeedEvent) {
     case "task-ended":
       return `${event.taskKey} ${event.title}${event.note ? ` · “${event.note}”` : ""}`;
     case "result":
-    case "scratchpad":
+    case "live-view":
       return `${event.taskKey} ${event.title}`;
     case "knowledge":
     case "goal":
@@ -177,7 +177,7 @@ function FeedStatus({
       return <StatusLabel object="knowledge" state={event.state} />;
     case "result":
       return <StatusLabel object="review" state={event.state} />;
-    case "scratchpad":
+    case "live-view":
       return <StatusLabel object="task" state="working" />;
     case "task-ended":
       return <StatusLabel object="task" state={event.state} />;

@@ -60,7 +60,7 @@ export type PinnedContext =
 const kinds = {
   goal: { label: "Goal", icon: Target },
   entry: { label: "Entry", icon: BookOpen },
-  scratchpad: { label: "Live view", icon: Pencil },
+  "live-view": { label: "Live view", icon: Pencil },
   file: { label: "File", icon: FileText },
   link: { label: "Link", icon: Link },
 };
@@ -91,7 +91,7 @@ type OpenPin = PinIdentity & { access: "open"; href: string } & (
         };
       }
     | {
-        kind: "scratchpad";
+        kind: "live-view";
         state: StatusState<"task">;
         by: PinnedActor;
         summary: string;
@@ -175,7 +175,7 @@ function PinFace({ pin }: { pin: OpenPin }) {
           )}
         </div>
       );
-    case "scratchpad":
+    case "live-view":
       return (
         <div className={styles.face}>
           <StatusLabel object="task" state={pin.state} />

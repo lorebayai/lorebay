@@ -79,7 +79,7 @@ const partnerKit = world.files.find(
   ({ name }) => name === "crew-launch-preview.key",
 );
 if (!task || !forecast || !partnerKit)
-  throw new Error("The pins example requires a sample file and scratchpad.");
+  throw new Error("The pins example requires a sample file and live view.");
 
 export const storyPinnedInput = {
   context: { page: "space", spaceId: "research" },
@@ -106,11 +106,11 @@ export const storyPinnedInput = {
     },
     {
       id: task.key,
-      kind: "scratchpad",
+      kind: "live-view",
       access: "open",
       title: task.title,
       space: spaceLabel(task.space),
-      href: `/spaces/${task.space}/tasks/${task.key}/scratchpad`,
+      href: `/spaces/${task.space}/tasks/${task.key}/live`,
       state: "working",
       by: by(task.agent),
       summary: task.now,
@@ -190,11 +190,11 @@ export const storyPinnedWorstCase: readonly PinnedRecord[] = [
   },
   {
     id: "match-credit-notes",
-    kind: "scratchpad",
+    kind: "live-view",
     access: "open",
     title: "Match every credit note",
     space: spaceLabel("ops"),
-    href: "/spaces/ops/tasks/match-credit-notes/scratchpad",
+    href: "/spaces/ops/tasks/match-credit-notes/live",
     state: "working",
     by: by("Reconciliation helper for EMEA"),
     summary: "Matched 1,240,000 of 1,240,000 rows",

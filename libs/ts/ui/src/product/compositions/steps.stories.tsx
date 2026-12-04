@@ -1,7 +1,7 @@
 import { Radio, RadioGroup, RadioIndicator } from "@ui-sdk/react/radio";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ChevronRight } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { within } from "storybook/test";
 import { Icon } from "../../icon";
 import { Banner } from "../../patterns/banner";
@@ -98,17 +98,35 @@ function StepCopy({
   manualLabel,
   primary,
   disabled,
+  focusCopy,
+  onCopied,
 }: {
   value: string;
   label: string;
   manualLabel: string;
   primary?: boolean;
   disabled?: boolean;
+  focusCopy?: boolean;
+  onCopied?: () => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const action = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (focusCopy) action.current?.focus({ preventScroll: true });
+  }, [focusCopy]);
+
+  const manual = (
+    <ManualCopy
+      className={manualCopyStyles.manualCopy}
+      value={value}
+      label={manualLabel}
+    />
+  );
+
   return (
     <>
       <CopyButton
+        ref={action}
         className={styles.action}
         text={value}
         label={label}
@@ -121,15 +139,37 @@ function StepCopy({
         }}
         onResult={(result) => {
           setFailed(result === "failed");
+          if (result === "copied") onCopied?.();
         }}
       />
-      {failed && (
-        <ManualCopy
-          className={manualCopyStyles.manualCopy}
-          value={value}
-          label={manualLabel}
-        />
-      )}
+      {failed &&
+        (onCopied ? (
+          <div
+            onCopy={(event) => {
+              const { currentTarget, nativeEvent } = event;
+              const { clipboardData } = nativeEvent;
+              const selection = currentTarget.ownerDocument.getSelection();
+              if (
+                !nativeEvent.isTrusted ||
+                !clipboardData ||
+                !selection ||
+                !currentTarget.contains(selection.anchorNode) ||
+                !currentTarget.contains(selection.focusNode) ||
+                selection.toString() !== value
+              )
+                return;
+
+              // Advancing removes the selected text before the default copy action.
+              clipboardData.setData("text/plain", value);
+              event.preventDefault();
+              onCopied();
+            }}
+          >
+            {manual}
+          </div>
+        ) : (
+          manual
+        ))}
     </>
   );
 }
@@ -141,7 +181,10 @@ function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
       : (toolIds.find((id) => tools[id].name === harbor?.vendor) ??
         "claude-code"),
   );
-  const [waitingForAdmin, setWaitingForAdmin] = useState(state === "waiting");
+  const [adminStep, setAdminStep] = useState<"connect" | "share" | "waiting">(
+    state === "waiting" ? "waiting" : "connect",
+  );
+  const sharing = adminStep === "share";
   const guide =
     tool === "claude-app"
       ? `${exampleServerOrigin}/auth/connector/${tool}?namespace=${world.org.slug}`
@@ -176,22 +219,40 @@ function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
                     tool={tool}
                     onChange={(next) => {
                       setTool(next);
-                      setWaitingForAdmin(false);
+                      setAdminStep("connect");
                     }}
                   />
-                  {guide && waitingForAdmin ? (
+                  {guide && adminStep !== "connect" ? (
                     <div className={styles.wait}>
-                      <span>
-                        <strong>Waiting for your admin</strong> · when it's
-                        added, choose Connect in Claude
-                      </span>
-                      <span className={styles.mono}>
-                        Settings › Connectors › Lorebay › Connect
-                      </span>
+                      {sharing ? (
+                        <span>
+                          Your workspace admin adds connectors in Claude. Send
+                          them this link.
+                        </span>
+                      ) : (
+                        <>
+                          <span>
+                            <strong>Waiting for your admin</strong> · when it's
+                            added, choose Connect in Claude
+                          </span>
+                          <span className={styles.mono}>
+                            Settings › Connectors › Lorebay › Connect
+                          </span>
+                        </>
+                      )}
                       <StepCopy
+                        key={adminStep}
                         value={guide}
-                        label="Copy link again"
+                        label={sharing ? "Copy link" : "Copy link again"}
                         manualLabel="Link to copy by hand"
+                        focusCopy
+                        onCopied={
+                          sharing
+                            ? () => {
+                                setAdminStep("waiting");
+                              }
+                            : undefined
+                        }
                       />
                     </div>
                   ) : tool === "claude-app" ? (
@@ -218,6 +279,7 @@ function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
                         </span>
                       </div>
                       <CopyField
+                        key={tool}
                         variant="fact"
                         mono
                         value={commands[tool]}
@@ -225,35 +287,46 @@ function JoinRail({ state, phone }: { state: JoinState; phone: boolean }) {
                       />
                     </div>
                   )}
-                  <dl className={styles.facts}>
-                    {tool === "claude-app" && (
+                  {adminStep === "connect" && (
+                    <dl className={styles.facts}>
+                      {tool === "claude-app" && (
+                        <div>
+                          <dt>Name</dt>
+                          <dd>
+                            <CopyField
+                              variant="fact"
+                              mono
+                              value={connectorName}
+                              copyLabel="Copy name"
+                            />
+                          </dd>
+                        </div>
+                      )}
                       <div>
-                        <dt>Name</dt>
+                        <dt>Address</dt>
                         <dd>
                           <CopyField
                             variant="fact"
                             mono
-                            value={connectorName}
-                            copyLabel="Copy name"
+                            value={address}
+                            copyLabel="Copy address"
                           />
                         </dd>
                       </div>
-                    )}
-                    <div>
-                      <dt>Address</dt>
-                      <dd>
-                        <CopyField
-                          variant="fact"
-                          mono
-                          value={address}
-                          copyLabel="Copy address"
-                        />
-                      </dd>
-                    </div>
-                  </dl>
-                  {guide && (
-                    <Link className={styles.help} href={guide}>
-                      Can't add connectors? <Icon icon={ChevronRight} />
+                    </dl>
+                  )}
+                  {guide && adminStep !== "waiting" && (
+                    <Link
+                      className={styles.help}
+                      render={<button type="button" />}
+                      onClick={() => {
+                        setAdminStep(sharing ? "connect" : "share");
+                      }}
+                    >
+                      {sharing
+                        ? "I can add connectors"
+                        : "Can't add connectors?"}{" "}
+                      <Icon icon={ChevronRight} />
                     </Link>
                   )}
                 </>

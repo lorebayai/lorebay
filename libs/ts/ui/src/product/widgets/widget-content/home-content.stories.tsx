@@ -102,7 +102,7 @@ const live = storyLiveNowInput(asOf)
     tasks: item.kind === "goal" ? item.tasks : [],
     startedAt: item.startedAt,
     reportedAt: item.reportedAt,
-    href: `${spacePath(item.spaceId)}/goals/${item.key}/scratchpad`,
+    href: `${spacePath(item.spaceId)}/goals/${item.key}/live`,
   }));
 function Surface({
   title,

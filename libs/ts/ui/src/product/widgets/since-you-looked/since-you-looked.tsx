@@ -32,7 +32,7 @@ const kinds = [
   { id: "answer", one: "answer", many: "answers" },
   { id: "knowledge", one: "Knowledge change", many: "Knowledge changes" },
   {
-    id: "people-and-scratchpads",
+    id: "people-and-live-views",
     one: "people and live views",
     many: "people and live views",
   },

@@ -17,7 +17,7 @@ const kinds = [
   "result",
   "answer",
   "knowledge",
-  "people-and-scratchpads",
+  "people-and-live-views",
 ] as const;
 const parts = (counts: SinceYouLookedCounts) =>
   kinds.map((kind) => counts[kind] ?? 0);

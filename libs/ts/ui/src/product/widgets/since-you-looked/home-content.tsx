@@ -29,7 +29,7 @@ export const homeChangeKinds = [
   "results",
   "answers",
   "Knowledge changes",
-  "people and scratchpads",
+  "people and live views",
 ] as const;
 
 const formatter = new Intl.NumberFormat("en");
@@ -95,7 +95,7 @@ const singularKinds = [
   "result",
   "answer",
   "Knowledge change",
-  "person or scratchpad",
+  "person or live view",
 ] as const;
 
 const totalFor = (parts: readonly number[]) =>

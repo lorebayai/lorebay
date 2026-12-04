@@ -116,13 +116,8 @@ export const storyFeedEvents: readonly FeedEvent[] = [
     },
   },
   {
-    ...context(
-      `${refunds.key}-scratchpad`,
-      refunds.agent,
-      refunds.space,
-      "3 h",
-    ),
-    kind: "scratchpad",
+    ...context(`${refunds.key}-live-view`, refunds.agent, refunds.space, "3 h"),
+    kind: "live-view",
     taskKey: refunds.key,
     title: refunds.title,
   },
