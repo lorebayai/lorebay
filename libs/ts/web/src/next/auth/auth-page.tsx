@@ -1,13 +1,51 @@
 import { host } from "@host";
 import type { Metadata } from "next";
+import type { ReactElement } from "react";
 
 import { requestAddress } from "../../server/address";
+import { WebApiError } from "../../server/caller";
 import type { GateAnswer } from "../../server/gate";
+import {
+  AccountStoreUnreachable,
+  endSessionOnRefusal,
+} from "../../server/session";
 import { StripCode } from "./auth-forms";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
+import { AddressStateView } from "../../shell/not-found/address-state-view";
 
 export function generateMetadata(): Metadata {
   return { referrer: "strict-origin" };
+}
+
+export function withAuthPageRetry<Args extends unknown[]>(
+  render: (...args: Args) => Promise<ReactElement>,
+) {
+  return async (...args: Args) => {
+    try {
+      return await render(...args);
+    } catch (error) {
+      if (
+        !(error instanceof AccountStoreUnreachable) &&
+        !(error instanceof WebApiError)
+      )
+        throw error;
+      const { path, url } = await authRequest();
+      endSessionOnRefusal(error, path);
+      if (
+        error instanceof WebApiError &&
+        error.kind === "problem" &&
+        error.status < 500
+      )
+        throw error;
+      return (
+        <AddressStateView
+          state="error"
+          outside="standalone"
+          retryHref={url.href}
+        />
+      );
+    }
+  };
 }
 
 export async function authRequest() {

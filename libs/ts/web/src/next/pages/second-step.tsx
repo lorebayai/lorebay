@@ -6,12 +6,17 @@ import { gate } from "../../server/gate";
 import { secondStepAction } from "../actions/second-step";
 import { entryAddress, releasedEntryAddress } from "../auth/account-entry";
 import { returnAddress, returnPath, signInAddress } from "../auth/auth-action";
-import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  singleQuery,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { SecondStepClient } from "./second-step-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default async function SecondStepPage() {
+export default withAuthPageRetry(async function SecondStepPage() {
   const access = await gate("second_step");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -43,4 +48,4 @@ export default async function SecondStepPage() {
       codeRules={state.codeRules}
     />
   );
-}
+});

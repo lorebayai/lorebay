@@ -11,7 +11,12 @@ import {
   releasedEntryAddress,
 } from "../auth/account-entry";
 import { returnPath } from "../auth/auth-action";
-import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  singleQuery,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { SignUpClient } from "./sign-up-client";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -59,8 +64,8 @@ export async function SignUpPageContent({
   );
 }
 
-export default async function SignUpPage() {
+export default withAuthPageRetry(async function SignUpPage() {
   const access = await gate("sign_up");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
-  return <SignUpPageContent />;
-}
+  return SignUpPageContent({});
+});

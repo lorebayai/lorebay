@@ -3,12 +3,17 @@ import { gateConfirmation } from "../../server/gate";
 import { confirmAuthAction } from "../actions/auth-confirm";
 import { releasedEntryAddress } from "../auth/account-entry";
 import { confirmationKind, opaqueCode } from "../auth/auth-action";
-import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  singleQuery,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default async function AuthConfirmPage() {
+export default withAuthPageRetry(async function AuthConfirmPage() {
   const { url } = await authRequest();
   const code = opaqueCode.safeParse(singleQuery(url.searchParams, "code"));
   const kind = confirmationKind.safeParse(
@@ -27,4 +32,4 @@ export default async function AuthConfirmPage() {
       )}
     />
   );
-}
+});

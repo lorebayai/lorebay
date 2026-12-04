@@ -10,14 +10,19 @@ import { endSessionOnRefusal } from "../../server/session";
 import { decideCliCodeAction } from "../actions/cli-code";
 import { entryAddress } from "../auth/account-entry";
 import { opaqueCode, signInAddress } from "../auth/auth-action";
-import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  singleQuery,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { CliCodeClient, CliCodeLapsed } from "./cli-code-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
 const codeInput = getDeviceRequest.input.extend({ user_code: opaqueCode });
 
-export default async function CliCodePage() {
+export default withAuthPageRetry(async function CliCodePage() {
   const access = await gate("cli_code");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -59,4 +64,4 @@ export default async function CliCodePage() {
       )}
     />
   );
-}
+});

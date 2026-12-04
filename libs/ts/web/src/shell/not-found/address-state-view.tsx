@@ -21,14 +21,16 @@ export type AddressStateViewProps =
       backHref?: string;
       onNavigate?: (href: string) => void;
     }
-  | {
+  | ({
       state: "error" | "offline";
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
-      onRetry: () => void;
       status?: string;
       detail?: string;
-    }
+    } & (
+      | { onRetry: () => void; retryHref?: never }
+      | { onRetry?: never; retryHref: string }
+    ))
   | { state: "loading" };
 
 function AddressLoading() {
@@ -57,9 +59,9 @@ function AddressLoading() {
 
 export function AddressStateView(props: AddressStateViewProps) {
   if (props.state === "loading") return <AddressLoading />;
-  const unavailable = !("onRetry" in props);
+  const unavailable = !("onRetry" in props || "retryHref" in props);
   const back = (size: "lg" | "page-action") => {
-    if ("onRetry" in props || !(props.backHref || props.onBack)) return;
+    if (!unavailable || !(props.backHref || props.onBack)) return;
     const { backHref, onBack, onNavigate } = props;
     return (
       <Button
@@ -72,6 +74,19 @@ export function AddressStateView(props: AddressStateViewProps) {
         }}
       >
         {props.backLabel ?? "Go back"}
+      </Button>
+    );
+  };
+  const retry = (size: "lg" | "page-action") => {
+    if (unavailable) return;
+    return (
+      <Button
+        size={size}
+        variant="primary"
+        render={props.retryHref ? <a href={props.retryHref} /> : undefined}
+        onClick={props.onRetry}
+      >
+        Try again
       </Button>
     );
   };
@@ -93,15 +108,7 @@ export function AddressStateView(props: AddressStateViewProps) {
                 variant={props.state}
                 appearance="shell"
                 detail={props.detail}
-                action={
-                  <Button
-                    variant="primary"
-                    size="page-action"
-                    onClick={props.onRetry}
-                  >
-                    Try again
-                  </Button>
-                }
+                action={retry("page-action")}
               />
             )}
           </div>
@@ -140,11 +147,6 @@ export function AddressStateView(props: AddressStateViewProps) {
   const detail =
     props.detail ??
     (props.state === "offline" ? "Reconnect to load this page." : undefined);
-  const retry = (
-    <Button size="lg" variant="primary" onClick={props.onRetry}>
-      Try again
-    </Button>
-  );
   if (props.outside) {
     const decision = props.outside === "decision";
     return (
@@ -165,7 +167,7 @@ export function AddressStateView(props: AddressStateViewProps) {
             {detail ?? "Try again in a minute."}
           </FocusedPageLead>
         }
-        primaryAction={retry}
+        primaryAction={retry("lg")}
         actionLayout="stack"
       />
     );
@@ -177,7 +179,7 @@ export function AddressStateView(props: AddressStateViewProps) {
         appearance="shell"
         size={props.phone ? "compact" : "full"}
         detail={detail}
-        action={retry}
+        action={retry("lg")}
       />
       <VisuallyHidden role="status">{props.status}</VisuallyHidden>
     </div>

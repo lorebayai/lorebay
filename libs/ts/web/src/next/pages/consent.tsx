@@ -12,7 +12,11 @@ import {
 } from "../../views/agents/joining/consent-view";
 import { consentAction } from "../actions/consent";
 import { documentAddress, signInAddress } from "../auth/auth-action";
-import { AuthLinkNotice, authRequest } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { ConsentClient } from "./consent-client";
 
 export { generateMetadata } from "../auth/auth-page";
@@ -93,7 +97,7 @@ function consentRequest(record: SignInRequest): ConsentRequest | undefined {
   }
 }
 
-export async function ConsentPageContent({ token }: { token?: string }) {
+async function consentPageContent({ token }: { token?: string }) {
   const access = await gate(token === undefined ? "consent" : "consent_link");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -148,6 +152,8 @@ export async function ConsentPageContent({ token }: { token?: string }) {
     />
   );
 }
+
+export const ConsentPageContent = withAuthPageRetry(consentPageContent);
 
 export default function ConsentPage() {
   return <ConsentPageContent />;

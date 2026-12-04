@@ -13,13 +13,17 @@ import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { passwordRule } from "../../views/account/accounts/sign-up/account-validation";
 import { setupPasswordAction } from "../actions/setup-link";
 import { StripCode } from "../auth/auth-forms";
-import { AuthLinkNotice, authRequest } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { NewPasswordClient, SetupLinkEnded } from "./new-password-client";
 import { SignUpPageContent } from "./sign-up";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default async function SetupLinkPage() {
+export default withAuthPageRetry(async function SetupLinkPage() {
   const access = await gate("setup_link");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -61,10 +65,8 @@ export default async function SetupLinkPage() {
       </>
     );
   }
-  return (
-    <SignUpPageContent
-      setup={{ code }}
-      entry={{ org: link.org, namesAddress: link.namesAddress }}
-    />
-  );
-}
+  return SignUpPageContent({
+    setup: { code },
+    entry: { org: link.org, namesAddress: link.namesAddress },
+  });
+});

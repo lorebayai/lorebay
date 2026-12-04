@@ -6,12 +6,17 @@ import { gate } from "../../server/gate";
 import { endSessionOnRefusal } from "../../server/session";
 import { acceptUsernameAction } from "../actions/sign-in-username";
 import { redirectAfterAuth, returnPath } from "../auth/auth-action";
-import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  singleQuery,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { SignInUsernameClient } from "./sign-in-username-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default async function SignInUsernamePage() {
+export default withAuthPageRetry(async function SignInUsernamePage() {
   const access = await gate("sign_in_username");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { path, url } = await authRequest();
@@ -28,4 +33,4 @@ export default async function SignInUsernamePage() {
       action={acceptUsernameAction.bind(null, next)}
     />
   );
-}
+});

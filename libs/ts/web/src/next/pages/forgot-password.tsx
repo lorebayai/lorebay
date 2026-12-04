@@ -8,12 +8,17 @@ import {
   releasedEntryAddress,
 } from "../auth/account-entry";
 import { returnPath } from "../auth/auth-action";
-import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
+import {
+  AuthLinkNotice,
+  authRequest,
+  singleQuery,
+  withAuthPageRetry,
+} from "../auth/auth-page";
 import { ForgotPasswordClient } from "./forgot-password-client";
 
 export { generateMetadata } from "../auth/auth-page";
 
-export default async function ForgotPasswordPage() {
+export default withAuthPageRetry(async function ForgotPasswordPage() {
   const access = await gate("forgot_password");
   if (access.kind === "notice") return <AuthLinkNotice access={access} />;
   const { url } = await authRequest();
@@ -36,4 +41,4 @@ export default async function ForgotPasswordPage() {
       delivery={botCheck ? await challengeDelivery() : undefined}
     />
   );
-}
+});
