@@ -1,6 +1,8 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { hasBasePath } from "next/dist/client/has-base-path";
+import { removeBasePath } from "next/dist/client/remove-base-path";
 import { usePathname, useRouter } from "next/navigation";
 import {
   startTransition,
@@ -118,9 +120,12 @@ export default function FrameRoute({
   const base = webBase.replace(/\/+$/u, "");
   const { origin: baseOrigin, pathname: basePathname } = new URL(base);
   const basePath = basePathname.replace(/\/+$/u, "");
+  const remainingBasePath = hasBasePath(basePath)
+    ? removeBasePath(basePath).replace(/\/+$/u, "")
+    : basePath;
   const match = matchRoute(
-    withinBasePath(pathname, basePath)
-      ? pathname.slice(basePath.length) || "/"
+    withinBasePath(pathname, remainingBasePath)
+      ? pathname.slice(remainingBasePath.length) || "/"
       : pathname,
   );
   const entry = match && routes[match.id];

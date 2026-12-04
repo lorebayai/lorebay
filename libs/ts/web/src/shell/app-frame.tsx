@@ -264,10 +264,15 @@ const sections = [
   lead?: boolean;
 })[];
 
-function sectionsFor(space: FrameSpace, released?: ReadonlySet<Surface>) {
+function sectionsFor(
+  space: FrameSpace,
+  released?: ReadonlySet<Surface>,
+  restrictedTo?: readonly RouteId[] | null,
+) {
   return sections.filter(
     ({ route, surface, lead }) =>
       routes[route].nav === "spaces" &&
+      (restrictedTo == null || restrictedTo.includes(route)) &&
       isReleased(routes[route].surface, released) &&
       (surface === undefined || isReleased(surface, released)) &&
       (!lead || space.lead),
@@ -438,9 +443,12 @@ export function AppFrame({
     feed: personalLinks?.feed,
     agents: personalLinks?.agents,
   };
-  const allSpacesHref = isReleased("namespace_page", released)
+  const canOpenNamespace = allowedRoute("namespace");
+  const allSpacesHref = canOpenNamespace
     ? namespace.href
-    : frameHref("start");
+    : restrictedTo == null
+      ? frameHref("start")
+      : undefined;
   const inboxCount = counts.waiting;
   const inboxUnread = counts.unread > 0;
   const namedSearch = isReleased("search_by_name", released);
@@ -449,16 +457,47 @@ export function AppFrame({
     (namedSearch || isReleased("search_by_key", released)) &&
     searchGroups !== undefined &&
     onSearchSelect !== undefined;
+  const space =
+    spaces.find(({ id }) => id === spaceId) ??
+    (currentSpace?.id === spaceId ? currentSpace : undefined);
+  const inSpace = area === "spaces" && space != null;
+  if (
+    inSpace &&
+    (lastSpace?.id !== space.id || lastSpace.section !== section)
+  ) {
+    setLastSpace({ id: space.id, section });
+  }
+  function spaceDestination(entry: FrameSpace, preferred?: SpaceSection) {
+    const available = sectionsFor(entry, released, restrictedTo);
+    const selected = available.find(({ id }) => id === preferred);
+    if (selected) return spaceSectionAddress(entry.href, selected.route);
+    if (allowedRoute("space")) return entry.href;
+    const [fallback] = available;
+    return fallback && spaceSectionAddress(entry.href, fallback.route);
+  }
+  const hasSpacePages = isReleased("space_pages", released);
+  const switcherSpaces =
+    restrictedTo == null
+      ? spaces
+      : hasSpacePages
+        ? spaces.filter((entry) => spaceDestination(entry) !== undefined)
+        : [];
+  const canSwitchSpaces = hasSpacePages && switcherSpaces.length > 0;
+  const returnSpace = canSwitchSpaces
+    ? switcherSpaces.find(
+        ({ id }) => id === (inSpace ? space.id : lastSpace?.id),
+      )
+    : undefined;
+  const returnHref =
+    returnSpace &&
+    spaceDestination(returnSpace, inSpace ? section : lastSpace?.section);
+  const [firstSpace] = switcherSpaces;
+  const spacesHref =
+    returnHref ?? allSpacesHref ?? (firstSpace && spaceDestination(firstSpace));
   const canShowSpaces =
-    (restrictedTo == null ||
-      restrictedTo.includes("namespace") ||
-      restrictedTo.some(
-        (id) =>
-          routes[id].nav === "spaces" &&
-          isReleased(routes[id].surface, released),
-      )) &&
-    (isReleased("namespace_page", released) ||
-      isReleased("space_pages", released));
+    canOpenNamespace ||
+    canSwitchSpaces ||
+    (restrictedTo == null && hasSpacePages);
   const visibleRail = defaultRail.filter((id) => {
     if (id === "search") return canSearch;
     if (id === "spaces") return canShowSpaces;
@@ -466,8 +505,6 @@ export function AppFrame({
       (rail === undefined || rail.includes(id)) && allowedRoute(areaRoutes[id])
     );
   });
-  const canSwitchSpaces =
-    canShowSpaces && isReleased("space_pages", released) && spaces.length > 0;
   const availableShortcuts = shortcuts.filter(({ id, surface, route }) => {
     if (
       (surface !== undefined && !isReleased(surface, released)) ||
@@ -499,38 +536,17 @@ export function AppFrame({
     (restrictedTo == null || restrictedTo.includes("settings")) &&
     (settingsHref !== undefined || settingsNavigation !== undefined);
   const compactAccount = !showMe;
-  const space =
-    spaces.find(({ id }) => id === spaceId) ??
-    (currentSpace?.id === spaceId ? currentSpace : undefined);
-  const inSpace = area === "spaces" && space != null;
-  if (
-    inSpace &&
-    (lastSpace?.id !== space.id || lastSpace.section !== section)
-  ) {
-    setLastSpace({ id: space.id, section });
-  }
   const showSpaceChanges = isReleased("seen_state", released);
   const changed = showSpaceChanges && spaces.some((entry) => entry.changed);
-  const visibleSections = space ? sectionsFor(space, released) : [];
+  const visibleSections = space
+    ? sectionsFor(space, released, restrictedTo)
+    : [];
   const defaultSection = isReleased("overview", released)
     ? "overview"
     : "goals";
   const selectedSection = visibleSections.find(
     ({ id }) => id === (section ?? defaultSection),
   );
-  const returnSpace = canSwitchSpaces
-    ? spaces.find(({ id }) => id === (inSpace ? space.id : lastSpace?.id))
-    : undefined;
-  const returnSection =
-    returnSpace &&
-    sectionsFor(returnSpace, released).find(
-      ({ id }) => id === (inSpace ? section : lastSpace?.section),
-    );
-  const spacesHref = returnSpace
-    ? returnSection
-      ? spaceSectionAddress(returnSpace.href, returnSection.route)
-      : returnSpace.href
-    : allSpacesHref;
   const sectionLinks = space
     ? visibleSections.map(({ id, label, icon, route, lead }) => ({
         id,
@@ -645,9 +661,11 @@ export function AppFrame({
   function phoneSpaceTab(item: AppShellItem): AppShellItem {
     return {
       ...item,
-      href: allSpacesHref,
+      href: allSpacesHref ?? item.href,
       onClick:
-        area === "spaces" && !inSpace && spaces.length > 0
+        area === "spaces" &&
+        !inSpace &&
+        (restrictedTo == null ? spaces.length > 0 : canSwitchSpaces)
           ? (event) => {
               if (!isPlainClick(event)) return;
               event.preventDefault();
@@ -678,11 +696,11 @@ export function AppFrame({
     count: counts.spaces[entry.id] ?? entry.waiting,
     pinned: isReleased("space_order", released) && entry.pinned,
   });
-  const scopes = spaces.map(scopeFor);
+  const scopes = switcherSpaces.map(scopeFor);
   const selectedScope = space && scopeFor(space);
   const allSpacesScope: AppShellScope = {
     id: "all-spaces",
-    label: "All spaces",
+    label: allSpacesHref ? "All spaces" : areaItems.spaces.label,
     icon: Layers,
     tone: "tint-1",
   };
@@ -690,7 +708,8 @@ export function AppFrame({
     if (
       !inSpace ||
       !onOpenSpaceJoinPrompt ||
-      !isReleased("space_pages", released)
+      !hasSpacePages ||
+      (restrictedTo != null && !allowedRoute("space_members"))
     )
       return undefined;
     const current = space;
@@ -760,17 +779,21 @@ export function AppFrame({
         label={`${current.label}: switch space`}
         parentLabel={namespace.name}
         groupLabel="Your spaces"
-        allLabel="All spaces"
+        allLabel={allSpacesScope.label}
         createLabel="Create a space"
         onCreate={onCreateSpace}
         createDisabled={createSpaceDisabled}
         compact={compact}
         onSelect={(id) => {
-          const next = spaces.find((entry) => entry.id === id);
-          if (next) onNavigate(next.href);
+          const next = switcherSpaces.find((entry) => entry.id === id);
+          if (!next) return;
+          const destination =
+            restrictedTo == null ? next.href : spaceDestination(next);
+          if (destination) onNavigate(destination);
         }}
         onAll={() => {
-          onNavigate(allSpacesHref);
+          const destination = allSpacesHref ?? spacesHref;
+          if (destination) onNavigate(destination);
         }}
       />
     );
@@ -1055,7 +1078,7 @@ export function AppFrame({
         }
         phoneIdentity={({ compact }) =>
           compact &&
-          (inSpace && selectedScope
+          (inSpace && selectedScope && (restrictedTo == null || canSwitchSpaces)
             ? scopeSwitcher(selectedScope, true)
             : namespaceIdentity(true))
         }
