@@ -46,7 +46,7 @@ export function basedRouteHref(base: string, route: RouteId, params?: Params) {
   return (absolute ? origin : "") + prefix + routePath(route, params);
 }
 
-function basedAddress(base: string, href: string) {
+function basedAddress(base: string, href: string, asPackagePath = false) {
   if (href !== href.trim() || href.startsWith("//") || href.includes("\\"))
     return;
   const configured = configuredBase(base);
@@ -64,7 +64,10 @@ function basedAddress(base: string, href: string) {
     (inputIsAbsolute && (!absolute || !isWithin(target.pathname, prefix)))
   )
     return;
-  const path = isWithin(target.pathname, prefix)
+  const hasPrefix = isWithin(target.pathname, prefix);
+  if (asPackagePath && (inputIsAbsolute || !prefix || !hasPrefix)) return;
+  const alreadyBased = hasPrefix && !asPackagePath;
+  const path = alreadyBased
     ? target.pathname.slice(prefix.length) || "/"
     : target.pathname;
   const match = matchRoute(path);
@@ -76,7 +79,7 @@ function basedAddress(base: string, href: string) {
     href:
       (absolute ? origin : "") +
       prefix +
-      (target.pathname === prefix ? "" : path) +
+      (alreadyBased && target.pathname === prefix ? "" : path) +
       suffix,
   };
 }
@@ -91,15 +94,20 @@ export function routeIsVisible(
   );
 }
 
-/** Validates the address against the active frame and its caller-projected access. */
-export function allowedRouteHref(
+type Destination = NonNullable<ReturnType<typeof basedAddress>>;
+type DestinationOptions = {
+  spaceId?: string;
+  params?: Params;
+  selectNamespace?: boolean;
+};
+
+function isAllowedDestination(
   base: string,
   navigation: RouteNavigation,
-  href: string | undefined,
-  expected?: RouteId | readonly RouteId[],
-  { spaceId, params }: { spaceId?: string; params?: Params } = {},
-): string | undefined {
-  const target = href && basedAddress(base, href);
+  target: Destination | undefined,
+  expected: RouteId | readonly RouteId[] | undefined,
+  { spaceId, params }: DestinationOptions,
+): target is Destination {
   if (
     !target ||
     (expected !== undefined &&
@@ -112,7 +120,7 @@ export function allowedRouteHref(
         ([key, value]) => target.params[key] !== value,
       ))
   )
-    return;
+    return false;
 
   const { audience } = routes[target.id];
   if (
@@ -121,7 +129,7 @@ export function allowedRouteHref(
       !navigation.permissions?.has(audience.permission)) ||
     (audience === "space_lead" && !navigation.permissions?.has("read_content"))
   )
-    return;
+    return false;
 
   const namespace = target.params.namespace;
   const selections = target.query.getAll("namespace");
@@ -133,27 +141,68 @@ export function allowedRouteHref(
           selections.length === 1 &&
           selections[0] !== navigation.namespace)))
   )
-    return;
+    return false;
 
   if (target.params.space !== undefined || spaceId !== undefined) {
-    if (!navigation.permissions?.has("read_content")) return;
-    const accessible = navigation.spaces?.some((space) => {
-      if (
-        (spaceId !== undefined && space.id !== spaceId) ||
-        (audience === "space_lead" && !space.lead)
-      )
-        return false;
-      const location = basedAddress(base, space.href);
-      return (
-        location?.id === "space" &&
-        location.params.namespace === navigation.namespace &&
-        (target.params.space === undefined ||
-          location.params.space === target.params.space)
-      );
-    });
-    if (!accessible) return;
+    if (!navigation.permissions?.has("read_content")) return false;
+    return (
+      navigation.spaces?.some((space) => {
+        if (
+          (spaceId !== undefined && space.id !== spaceId) ||
+          (audience === "space_lead" && !space.lead)
+        )
+          return false;
+        const matchesSpace = (location: Destination | undefined) =>
+          location?.id === "space" &&
+          location.params.namespace === navigation.namespace &&
+          (target.params.space === undefined ||
+            location.params.space === target.params.space);
+        return (
+          matchesSpace(basedAddress(base, space.href)) ||
+          matchesSpace(basedAddress(base, space.href, true))
+        );
+      }) ?? false
+    );
   }
-  return target.href;
+  return true;
+}
+
+function withNamespace(address: Destination, namespace: string) {
+  if (address.query.has("namespace")) return address.href;
+  const { href } = address;
+  const pathAndQuery = href.replace(/#.*$/u, "");
+  const separator = !pathAndQuery.includes("?")
+    ? "?"
+    : /[?&]$/u.test(pathAndQuery)
+      ? ""
+      : "&";
+  return (
+    pathAndQuery +
+    separator +
+    new URLSearchParams({ namespace }).toString() +
+    href.slice(pathAndQuery.length)
+  );
+}
+
+/** Validates the address against the active frame and its caller-projected access. */
+export function allowedRouteHref(
+  base: string,
+  navigation: RouteNavigation,
+  href: string | undefined,
+  expected?: RouteId | readonly RouteId[],
+  options: DestinationOptions = {},
+): string | undefined {
+  if (!href) return;
+  let target = basedAddress(base, href);
+  if (!isAllowedDestination(base, navigation, target, expected, options)) {
+    if (expected === undefined) return;
+    target = basedAddress(base, href, true);
+    if (!isAllowedDestination(base, navigation, target, expected, options))
+      return;
+  }
+  return options.selectNamespace && navigation.namespace
+    ? withNamespace(target, navigation.namespace)
+    : target.href;
 }
 
 export function externalWebHref(base: string, href: string) {

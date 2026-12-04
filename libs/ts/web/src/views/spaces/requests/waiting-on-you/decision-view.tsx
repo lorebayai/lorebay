@@ -5,13 +5,19 @@ import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { Link } from "@lorebay/ui/link";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useId, useRef, useState } from "react";
+import { isReleased } from "../../../../release";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   followRouteLink,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import { requestHref, type Decide, type Request } from "../request";
+import {
+  needsStepUp,
+  requestHref,
+  type Decide,
+  type Request,
+} from "../request";
 import { requestTargetHref } from "../request-target";
 import { ReasonForm, type DecisionReason } from "./decision-reason";
 import { ResultCard } from "./result-card";
@@ -354,12 +360,13 @@ export function DecisionActions({
   const stickyFooter = presentation === "compact-record";
   const density = presentation ? "compact" : undefined;
 
-  if (request.stepUpHref) {
+  if (needsStepUp(request)) {
+    if (!isReleased("step_up", navigation.released)) return null;
     const href = allowedRouteHref(
       base,
       navigation,
       request.stepUpHref,
-      "step_up_link",
+      "request_link",
     );
     if (!href) return null;
     const action = (

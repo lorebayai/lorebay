@@ -65,6 +65,7 @@ export type Request = {
   blocking?: boolean;
   meanwhile?: string;
   options?: readonly Option[];
+  requiresStepUp?: boolean;
   stepUpHref?: string;
   amount?: string;
   payee?: string;
@@ -97,6 +98,12 @@ export type Request = {
   effect?: string;
   ownAgentApproval?: OwnAgentApproval;
 };
+
+export function needsStepUp(
+  request: Pick<Request, "requiresStepUp" | "stepUpHref">,
+) {
+  return Boolean(request.requiresStepUp || request.stepUpHref);
+}
 
 export function requestHref(
   request: Pick<Request, "id" | "target" | "targetRequestId">,

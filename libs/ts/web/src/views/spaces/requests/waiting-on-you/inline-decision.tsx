@@ -9,7 +9,12 @@ import { RequestChip } from "@lorebay/ui/request-chip";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import { useRef, useState, type ReactNode } from "react";
 import type { RouteNavigation } from "../../../../shell/route-navigation";
-import type { Decide, Outcome, Request } from "../request";
+import {
+  needsStepUp,
+  type Decide,
+  type Outcome,
+  type Request,
+} from "../request";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
 
 const ownAnswer = { id: "own", label: "Write my own answer" };
@@ -84,36 +89,37 @@ function RequestDecision({
       </p>
     );
   if (override) return override;
-  const actions = request.options ? (
-    <AnswerOptions
-      variant="stacked"
-      layout={answerLayout}
-      shortcuts={shortcuts}
-      options={[...request.options, ownAnswer]}
-      asker={{ name: request.who ?? request.asker, tint: askerTint }}
-      initialState={
-        initialWrite ? { kind: "editor", option: ownAnswer } : undefined
-      }
-      labels={{ ownAnswerSubmit: "Send answer" }}
-      onPick={({ option, text, keyboard }) => {
-        decide(
-          "Answered",
-          text ?? option.label,
-          (!keyboard || holdKeyboardPicks) && text === undefined,
-          text === undefined ? { pickedOptionId: option.id } : undefined,
-        );
-      }}
-    />
-  ) : (
-    <DecisionActions
-      request={request}
-      phone={phone}
-      stacked
-      initialForm={initialForm}
-      navigation={navigation}
-      decide={decide}
-    />
-  );
+  const actions =
+    !needsStepUp(request) && request.options ? (
+      <AnswerOptions
+        variant="stacked"
+        layout={answerLayout}
+        shortcuts={shortcuts}
+        options={[...request.options, ownAnswer]}
+        asker={{ name: request.who ?? request.asker, tint: askerTint }}
+        initialState={
+          initialWrite ? { kind: "editor", option: ownAnswer } : undefined
+        }
+        labels={{ ownAnswerSubmit: "Send answer" }}
+        onPick={({ option, text, keyboard }) => {
+          decide(
+            "Answered",
+            text ?? option.label,
+            (!keyboard || holdKeyboardPicks) && text === undefined,
+            text === undefined ? { pickedOptionId: option.id } : undefined,
+          );
+        }}
+      />
+    ) : (
+      <DecisionActions
+        request={request}
+        phone={phone}
+        stacked
+        initialForm={initialForm}
+        navigation={navigation}
+        decide={decide}
+      />
+    );
   return (
     <>
       {actions}

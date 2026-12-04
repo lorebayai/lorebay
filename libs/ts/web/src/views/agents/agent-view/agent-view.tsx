@@ -132,17 +132,15 @@ export function AgentView({
     released: released ?? navigationInput.released,
   };
   const { namespace, onNavigate } = navigation;
-  const rosterHref = basedRouteHref(webBase, "my_agents");
-  const backHref =
-    namespace && rosterHref
-      ? allowedRouteHref(
-          webBase,
-          navigation,
-          suppliedBackHref ??
-            `${rosterHref}?${new URLSearchParams({ namespace })}`,
-          "my_agents",
-        )
-      : undefined;
+  const backHref = namespace
+    ? allowedRouteHref(
+        webBase,
+        navigation,
+        suppliedBackHref ?? basedRouteHref(webBase, "my_agents"),
+        "my_agents",
+        { selectNamespace: true },
+      )
+    : undefined;
   if (state === "unknown" || state === "no-access")
     return (
       <AddressStateView
