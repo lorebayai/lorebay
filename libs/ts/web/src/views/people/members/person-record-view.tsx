@@ -97,11 +97,12 @@ type RemoveReview = {
   refusal?: string;
 };
 type WriteResult = { role?: string } | { refusal: string };
+type RoleReceipt = { from: string; role: string; readyRole?: string };
 type ReadyReview = RoleReview | RemoveReview;
 type Operation =
   | ReadyReview
   | { kind: "loading" | "saving"; intent: Intent }
-  | { kind: "done"; intent: Intent; role?: string }
+  | { kind: "done"; intent: Intent }
   | { kind: "failed"; intent: Intent; message: string; accepted?: true };
 
 function coreRole(id: string): id is CoreOrgRole {
@@ -110,17 +111,10 @@ function coreRole(id: string): id is CoreOrgRole {
 
 export function PersonRecordView(props: PersonRecordViewProps) {
   const { namespace, member } = props;
-  return (
-    <Record
-      key={JSON.stringify([
-        namespace.id,
-        member.id,
-        member.added_at,
-        member.removed_at,
-      ])}
-      {...props}
-    />
-  );
+  const identity = [namespace.id, member.id, member.added_at, member.removed_at]
+    .map((part) => (part === null ? "-" : `${String(part.length)}:${part}`))
+    .join("");
+  return <Record key={identity} {...props} />;
 }
 
 function Record({
@@ -144,6 +138,7 @@ function Record({
   const pendingWrites = useRef(new Set<string>());
   const [pickerOpen, setPickerOpen] = useState(false);
   const [operation, setOperation] = useState<Operation>();
+  const [roleReceipt, setRoleReceipt] = useState<RoleReceipt>();
   const suppliedRole = memberRole(member, roles);
   const pendingRole =
     operation?.intent.kind === "role" ? operation.intent : undefined;
@@ -162,12 +157,6 @@ function Record({
       ? undefined
       : operation;
   if (operation && !active) setOperation(undefined);
-  if (
-    active?.kind === "done" &&
-    active.role &&
-    pendingRole?.from !== suppliedRole
-  )
-    setOperation({ ...active, role: undefined });
   useLayoutEffect(() => {
     const intent = latest.current;
     if (
@@ -184,10 +173,16 @@ function Record({
     },
     [],
   );
-  const currentRole =
-    active?.kind === "done" && pendingRole?.from === suppliedRole
-      ? (active.role ?? suppliedRole)
-      : suppliedRole;
+  // A stale frame can carry the pre-write role even after a ready read catches up.
+  const readyRole =
+    roleReceipt &&
+    availability === "ready" &&
+    (roleReceipt.readyRole !== undefined || suppliedRole !== roleReceipt.from)
+      ? suppliedRole
+      : roleReceipt?.readyRole;
+  if (roleReceipt && readyRole !== roleReceipt.readyRole)
+    setRoleReceipt({ ...roleReceipt, readyRole });
+  const currentRole = readyRole ?? roleReceipt?.role ?? suppliedRole;
   const self = member.id === viewerId;
   const removed = Boolean(
     member.removed_at ||
@@ -261,11 +256,9 @@ function Record({
         );
         return;
       }
-      replace(intent, {
-        kind: "done",
-        intent,
-        role: result.role,
-      });
+      if (intent.kind === "role" && result.role && latest.current === intent)
+        setRoleReceipt({ from: intent.from, role: result.role });
+      replace(intent, { kind: "done", intent });
     } catch {
       const message =
         intent.kind === "role"
