@@ -109,6 +109,9 @@ that depends on a crate under `libs/rust/` can observe.
   than 41 days old.
 - `lorebay-testkit` adds `object_store::LockMode` and
   `TestObjectStore::locked_bucket`.
+- **Breaking:** `lorebay-audit`'s existing `create_audit` migration changes
+  in place to create `audit_event`, and `retention_rules` now sweeps that
+  table. Recreate databases that already applied the migration.
 - Add the audit log consumer in `lorebay-audit`: one entry per recorded event, IDs and keys only, kept 400 days.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.

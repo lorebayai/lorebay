@@ -6,18 +6,22 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::BoxFuture;
-use lorebay_audit::{AuditConsumer, AuditEntry, AuditGate, list_audit_entries};
+use lorebay_audit::{
+    AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, Config, list_audit_entries,
+    retention_rules,
+};
 use lorebay_core::{
-    APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
-    EventWake, HandlerFailure, LogHandler, Position, RecordRef, Refs, read_events,
+    APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventWake,
+    HandlerFailure, LogHandler, Position, RecordRef, Refs, parked_events, read_events,
     register_positions,
 };
 use lorebay_database::Database;
+use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Parts;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::helpers::{FixedGate, TestDatabase, WAIT, eventually, test_database};
+use crate::helpers::{FixedGate, TestDatabase, WAIT, append, event, eventually, test_database};
 
 #[tokio::test]
 async fn audit_records_only_tenants_with_audit_on() -> Result<()> {
@@ -111,11 +115,120 @@ async fn audit_records_events_enabled_at_occurrence() -> Result<()> {
     assert_replay_and_limit(&fixture.database, consumer.as_ref(), tenant, expected).await
 }
 
-async fn append(database: &Database, wake: EventWake, events: &[Event]) -> Result<()> {
-    let log = EventLog::new(Vec::new(), wake);
-    Ok(database
-        .write(async |transaction| log.append(transaction, events).await)
-        .await?)
+#[tokio::test]
+async fn audit_parks_events_with_host_gate_diagnostics() -> Result<()> {
+    let fixture = test_database().await?;
+    let tenant = Uuid::now_v7();
+    let rejected_at = Utc::now().with_nanosecond(0).unwrap();
+    let plain_failure_at = rejected_at + TimeDelta::seconds(1);
+    let consumer = Arc::new(AuditConsumer::new(
+        Arc::new(RejectingGate {
+            rejected_at,
+            plain_failure_at,
+        }),
+        BTreeMap::from([("task.created".into(), vec![1])]),
+    ));
+    let rejected = event("task.created", "CreateTask", Some(tenant), rejected_at);
+    let plain = event("task.created", "CreateTask", Some(tenant), plain_failure_at);
+    let accepted = event(
+        "task.created",
+        "CreateTask",
+        Some(tenant),
+        plain_failure_at + TimeDelta::seconds(1),
+    );
+    let expected = [
+        (rejected.id, "invalid_entitlement:lookup", None),
+        (plain.id, "apply_failed", None),
+    ];
+    let accepted_id = accepted.id;
+    let entries = project(
+        &fixture,
+        consumer,
+        &[rejected, plain, accepted],
+        tenant,
+        accepted_id,
+    )
+    .await?;
+    assert_eq!(
+        entry_ids(&entries),
+        [accepted_id],
+        "rejected decisions leave no audit entries and later work continues"
+    );
+    let parked = parked_events(fixture.database.connection(), AUDIT_CONSUMER).await?;
+    let diagnostics: Vec<_> = parked
+        .iter()
+        .map(|row| (row.event_id, row.error.as_str(), row.applied_at))
+        .collect();
+    assert_eq!(
+        diagnostics, expected,
+        "a Host diagnostic survives parking and a plain gate error uses the standard fallback"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> {
+    let fixture = test_database().await?;
+    let tenant = Uuid::now_v7();
+    let consumer = Arc::new(AuditConsumer::new(
+        Arc::new(FixedGate([tenant].into())),
+        BTreeMap::from([("task.created".into(), vec![1])]),
+    ));
+    let now = Utc::now();
+    let mut events = vec![
+        event(
+            "task.created",
+            "CreateTask",
+            Some(tenant),
+            now - TimeDelta::days(401),
+        ),
+        event(
+            "task.created",
+            "CreateTask",
+            Some(tenant),
+            now - TimeDelta::days(399),
+        ),
+    ];
+    events.extend((0..32).rev().map(|seconds| {
+        event(
+            "task.created",
+            "CreateTask",
+            Some(tenant),
+            now - TimeDelta::seconds(seconds),
+        )
+    }));
+    let expected: Vec<_> = events.iter().rev().map(|event| event.id).collect();
+    project(&fixture, consumer, &events, tenant, expected[0]).await?;
+
+    let connection = fixture.database.connection();
+    assert_eq!(
+        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        expected,
+        "events on both sides of the retention window were recorded together"
+    );
+
+    let survivors = &expected[..expected.len() - 1];
+    let runner = JobRunner::start(
+        fixture.runner_settings(),
+        jobs(retention_rules(&Config::default())),
+    )
+    .await?;
+    let swept = eventually(WAIT, async || {
+        list_audit_entries(connection, tenant, u64::MAX)
+            .await
+            .is_ok_and(|entries| entry_ids(&entries) == survivors)
+    })
+    .await;
+    runner.stop().await;
+    swept.context(
+        "retention waits for the occurrence window even when every entry was just recorded",
+    )?;
+    assert_eq!(
+        entry_ids(&list_audit_entries(connection, tenant, u64::MAX).await?),
+        survivors,
+        "the sweep removes only the expired event and keeps the rest of the timeline"
+    );
+    Ok(())
 }
 
 fn assert_created_entry(entry: &AuditEntry, event: &Event) -> Result<()> {
@@ -310,18 +423,6 @@ fn entry_ids(entries: &[AuditEntry]) -> Vec<Uuid> {
     entries.iter().map(|entry| entry.event_id).collect()
 }
 
-fn event(kind: &str, operation: &str, tenant: Option<Uuid>, at: DateTime<Utc>) -> Event {
-    Event::builder()
-        .id(Uuid::now_v7())
-        .kind(kind)
-        .schema_version(1_i16)
-        .operation(operation)
-        .occurred_at(at)
-        .tenant_id(tenant)
-        .account_id(tenant.is_none().then(Uuid::now_v7))
-        .build()
-}
-
 async fn project(
     fixture: &TestDatabase,
     consumer: Arc<dyn ChangeConsumer>,
@@ -358,6 +459,29 @@ struct TimedGate {
     tenant: Uuid,
     enabled_at: DateTime<Utc>,
     calls: Mutex<Vec<(Uuid, DateTime<Utc>)>>,
+}
+
+struct RejectingGate {
+    rejected_at: DateTime<Utc>,
+    plain_failure_at: DateTime<Utc>,
+}
+
+impl AuditGate for RejectingGate {
+    fn records(&self, _tenant_id: Uuid, at: DateTime<Utc>) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(async move {
+            if at == self.rejected_at {
+                return Err(HandlerFailure {
+                    code: "invalid_entitlement",
+                    step: Some("lookup"),
+                }
+                .into());
+            }
+            if at == self.plain_failure_at {
+                return Err(anyhow!("an entitlement lookup failed"));
+            }
+            Ok(true)
+        })
+    }
 }
 
 impl TimedGate {

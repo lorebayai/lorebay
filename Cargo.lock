@@ -2777,7 +2777,6 @@ dependencies = [
  "sea-orm-migration",
  "serde_json",
  "tokio",
- "tracing",
  "typed-builder",
  "uuid",
 ]

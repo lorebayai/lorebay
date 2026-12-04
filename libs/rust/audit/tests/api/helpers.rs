@@ -7,7 +7,7 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_audit::AuditGate;
-use lorebay_core::{ChangeConsumer, EventWake, LogConsumerJob};
+use lorebay_core::{ChangeConsumer, Event, EventLog, EventWake, LogConsumerJob};
 use lorebay_database::{Backend, Database, DatabaseOptions, migrate_database};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
@@ -25,6 +25,7 @@ pub struct FixedGate(pub HashSet<Uuid>);
 
 pub struct TestDatabase {
     pub database: Database,
+    pub options: DatabaseOptions,
     leases: Arc<dyn JobLeases>,
     _guard: DatabaseGuard,
 }
@@ -42,14 +43,24 @@ impl TestDatabase {
         wake: EventWake,
         now: DateTime<Utc>,
     ) -> Result<RunningJobs> {
-        let job = LogConsumerJob::new(consumer, wake, Arc::new(FixedClock(now.into())))?;
-        let settings = RunnerSettings::builder()
+        let job = log_job(consumer, wake, now)?;
+        Ok(JobRunner::start(self.runner_settings(), vec![Arc::new(job)]).await?)
+    }
+
+    pub fn runner_settings(&self) -> RunnerSettings {
+        RunnerSettings::builder()
             .database(self.database.clone())
             .leases(self.leases.clone())
             .roles(vec![ProcessRole::Work])
-            .build();
-        Ok(JobRunner::start(settings, vec![Arc::new(job)]).await?)
+            .build()
     }
+}
+
+pub async fn append(database: &Database, wake: EventWake, events: &[Event]) -> Result<()> {
+    let log = EventLog::new(Vec::new(), wake);
+    Ok(database
+        .write(async |transaction| log.append(transaction, events).await)
+        .await?)
 }
 
 pub fn backend() -> Backend {
@@ -58,6 +69,18 @@ pub fn backend() -> Backend {
         Ok("postgres") => Backend::Postgres,
         _ => Backend::Sqlite,
     })
+}
+
+pub fn event(kind: &str, operation: &str, tenant: Option<Uuid>, at: DateTime<Utc>) -> Event {
+    Event::builder()
+        .id(Uuid::now_v7())
+        .kind(kind)
+        .schema_version(1_i16)
+        .operation(operation)
+        .occurred_at(at)
+        .tenant_id(tenant)
+        .account_id(tenant.is_none().then(Uuid::now_v7))
+        .build()
 }
 
 pub async fn eventually(
@@ -70,6 +93,18 @@ pub async fn eventually(
         }
     })
     .await
+}
+
+pub fn log_job(
+    consumer: Arc<dyn ChangeConsumer>,
+    wake: EventWake,
+    now: DateTime<Utc>,
+) -> Result<LogConsumerJob> {
+    Ok(LogConsumerJob::new(
+        consumer,
+        wake,
+        Arc::new(FixedClock(now.into())),
+    )?)
 }
 
 pub async fn test_database() -> Result<TestDatabase> {
@@ -107,6 +142,7 @@ pub async fn test_database() -> Result<TestDatabase> {
     };
     Ok(TestDatabase {
         database,
+        options,
         leases,
         _guard: guard,
     })

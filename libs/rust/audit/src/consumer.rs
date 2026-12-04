@@ -97,12 +97,9 @@ impl LogHandler for AuditConsumer {
                 };
                 let records = match decisions.entry((tenant_id, event.occurred_at)) {
                     Entry::Occupied(entry) => *entry.get(),
-                    Entry::Vacant(entry) => *entry.insert(
-                        self.gate
-                            .records(tenant_id, event.occurred_at)
-                            .await
-                            .context(AUDIT_FAILURE)?,
-                    ),
+                    Entry::Vacant(entry) => {
+                        *entry.insert(self.gate.records(tenant_id, event.occurred_at).await?)
+                    }
                 };
                 if records {
                     recorded.insert(event.id);
@@ -130,8 +127,7 @@ impl LogHandler for AuditConsumer {
                 Entity::insert(audit_row(event, tenant_id))
                     .on_conflict(OnConflict::column(Column::EventId).do_nothing().to_owned())
                     .exec_without_returning(transaction)
-                    .await
-                    .context(AUDIT_FAILURE)?;
+                    .await?;
             }
             Ok(Applied::Done)
         })
