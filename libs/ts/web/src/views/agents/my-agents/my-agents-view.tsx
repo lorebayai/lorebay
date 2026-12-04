@@ -56,7 +56,7 @@ import {
 import type { Decide, Request } from "../../spaces/requests/request";
 import {
   DisconnectDialog,
-  type DisconnectSubject,
+  type DisconnectSelection,
 } from "../disconnect/disconnect-dialog";
 import {
   JoinCard,
@@ -129,11 +129,7 @@ export interface MyAgentsViewProps {
   history?: readonly (AgentRecord & { historyLine: string })[];
   historyOpen?: boolean;
   onDisconnectAll?: () => void;
-  disconnect?: {
-    subject: DisconnectSubject;
-    onClose: () => void;
-    onConfirm: () => void | Promise<void>;
-  };
+  disconnect?: DisconnectSelection;
   viewerNote?: string;
   filters: FilterSelections;
   onFilters: (filters: FilterSelections) => void;

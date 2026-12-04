@@ -19,29 +19,54 @@ type Work = {
   requests?: number;
 };
 
-type AgentScope = {
+type DisconnectScope = {
+  namespaceId: string;
   namespace: string;
   work?: Work;
+};
+
+type AgentScope = DisconnectScope & {
   remaining?: readonly string[];
   stopPrompt?: string;
 } & (
-  | { kind: "agent"; name: string }
-  | { kind: "space"; name: string; space: string }
-  | { kind: "all"; count: number }
-);
+    | { kind: "agent"; agentId: string; name: string }
+    | {
+        kind: "space";
+        agentId: string;
+        spaceId: string;
+        name: string;
+        space: string;
+      }
+    | { kind: "all"; sponsorId: string; count: number }
+  );
 
-type ToolScope = {
+type ToolScope = DisconnectScope & {
   kind: "sign-in" | "shared";
+  signInId: string;
   tool: string;
-  namespace: string;
   agents: readonly (Pick<AgentMarkProps, "name" | "harness" | "tone"> & {
     id: string;
     keepsWorking: boolean;
   })[];
-  work?: Work;
 };
 
+/** A disconnect target's Core identifiers and the facts shown to the reader. */
 export type DisconnectSubject = AgentScope | ToolScope;
+
+function targetKey(subject: DisconnectSubject) {
+  const namespace = encodeURIComponent(subject.namespaceId);
+  switch (subject.kind) {
+    case "agent":
+      return `${namespace}/agent/${encodeURIComponent(subject.agentId)}`;
+    case "space":
+      return `${namespace}/space/${encodeURIComponent(subject.spaceId)}/${encodeURIComponent(subject.agentId)}`;
+    case "all":
+      return `${namespace}/all/${encodeURIComponent(subject.sponsorId)}`;
+    case "sign-in":
+    case "shared":
+      return `${namespace}/sign-in/${encodeURIComponent(subject.signInId)}`;
+  }
+}
 
 function workSummary(work?: Work): ConfirmDialogSection[] {
   const future = (labels: readonly string[]) =>
@@ -69,7 +94,8 @@ function workSummary(work?: Work): ConfirmDialogSection[] {
   ];
 }
 
-type DisconnectSelection = {
+/** The target and callbacks for a disconnect confirmation. */
+export type DisconnectSelection = {
   subject: DisconnectSubject;
   onClose: () => void;
   onConfirm: () => void | Promise<void>;
@@ -91,6 +117,7 @@ export function DisconnectDialog({
     >
       {(current, presence) => (
         <DisconnectConfirmation
+          key={targetKey(current.subject)}
           selection={current}
           {...presence}
           phone={phone}
@@ -112,36 +139,36 @@ function DisconnectConfirmation({
   offline: boolean;
 }) {
   const { subject, onClose, onConfirm } = selection;
-  const [refused, setRefused] = useState<DisconnectSelection>();
-  const [saving, setSaving] = useState<DisconnectSelection>();
-  const active = useRef<symbol>(undefined);
-  const pending = useRef<symbol>(undefined);
+  const open = presence.open;
+  const [dialog, setDialog] = useState<{
+    open: boolean;
+    phase: "ready" | "saving" | "refused";
+  }>({ open, phase: "ready" });
+  if (dialog.open !== open) setDialog({ open, phase: "ready" });
+
+  const active = useRef<{ accepted: boolean }>(undefined);
   useLayoutEffect(() => {
-    active.current = presence.open ? Symbol() : undefined;
+    active.current = open ? { accepted: false } : undefined;
     return () => {
       active.current = undefined;
     };
-  }, [selection, presence.open]);
+  }, [open]);
 
-  function accept() {
+  async function accept() {
     const intent = active.current;
-    if (!intent || offline || pending.current === intent) return;
-    pending.current = intent;
-    setSaving(selection);
-    setRefused(undefined);
-    async function send() {
-      try {
-        await onConfirm();
-      } catch {
-        if (active.current === intent) setRefused(selection);
-        return;
-      } finally {
-        if (pending.current === intent) pending.current = undefined;
-        if (active.current === intent) setSaving(undefined);
+    if (!intent || offline || intent.accepted) return;
+    intent.accepted = true;
+    setDialog({ open, phase: "saving" });
+    try {
+      await onConfirm();
+    } catch {
+      if (active.current === intent) {
+        intent.accepted = false;
+        setDialog({ open, phase: "refused" });
       }
-      if (active.current === intent) onClose();
+      return;
     }
-    void send();
+    if (active.current === intent) onClose();
   }
   const endsTool = "tool" in subject;
   const name = endsTool
@@ -171,7 +198,7 @@ function DisconnectConfirmation({
     <ConfirmDialog
       {...presence}
       variant="counted-effects"
-      confirmDisabled={offline || saving === selection}
+      confirmDisabled={offline || dialog.phase === "saving"}
       presentation={phone ? "sheet" : "dialog"}
       title={title}
       cancelLabel={endsTool ? "Keep it" : `Keep ${name}`}
@@ -181,11 +208,11 @@ function DisconnectConfirmation({
         if (open) return;
         if (details.returnValue === "confirm") {
           details.cancel();
-          accept();
+          void accept();
         } else onClose();
       }}
       description={
-        refused === selection ? (
+        dialog.phase === "refused" ? (
           <span role="alert">Couldn’t disconnect. Try again.</span>
         ) : undefined
       }

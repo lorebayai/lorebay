@@ -146,5 +146,6 @@ export {
 } from "./agents/join-prompt/join-view";
 export {
   DisconnectDialog,
+  type DisconnectSelection,
   type DisconnectSubject,
 } from "./agents/disconnect/disconnect-dialog";

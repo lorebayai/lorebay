@@ -24,7 +24,7 @@ import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DisconnectDialog,
-  type DisconnectSubject,
+  type DisconnectSelection,
 } from "../disconnect/disconnect-dialog";
 import {
   AgentRecordContent,
@@ -50,11 +50,7 @@ export type AgentViewProps = {
   onBack: () => void;
   offline?: () => void;
   readOnlyNote?: string;
-  disconnect?: {
-    subject: DisconnectSubject;
-    onClose: () => void;
-    onConfirm: () => void | Promise<void>;
-  };
+  disconnect?: DisconnectSelection;
   modal?: {
     title: string;
     description?: ReactNode;
