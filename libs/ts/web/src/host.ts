@@ -1,5 +1,5 @@
 import type { Capabilities, Surface } from "./api/discovery";
-import type { HintKind } from "./routes";
+import { isRouteId, routes, type HintKind } from "./routes";
 import { isReserved } from "./routes/reserved";
 import type { WebAuth } from "./server/auth";
 import type { WebSession } from "./server/session-cookie";
@@ -184,6 +184,17 @@ const personalSettings = new Set([
 ]);
 const namespaceSettings = new Set(["members", "audit-log", "agents"]);
 
+function routeShape(path: string): string {
+  return path
+    .split("/")
+    .map((part) => (part.startsWith("[") && part.endsWith("]") ? "[*]" : part))
+    .join("/");
+}
+
+const sharedPaths = new Set(
+  Object.values(routes).map(({ path }) => routeShape(path)),
+);
+
 /** Throws a HostError for an invalid route or missing initial Core roles. */
 export function checkHost(host: Host): void {
   const problems: string[] = [];
@@ -210,7 +221,10 @@ export function checkHost(host: Host): void {
       problems.push(`Host route ${path} uses a Core settings section.`);
     }
 
-    if (ids.has(id)) problems.push(`Host route ID ${id} is duplicated.`);
+    if (sharedPaths.has(routeShape(path)))
+      problems.push(`Host route ${path} uses a shared route path.`);
+    if (isRouteId(id) || ids.has(id))
+      problems.push(`Host route ID ${id} is duplicated.`);
     ids.add(id);
   }
 

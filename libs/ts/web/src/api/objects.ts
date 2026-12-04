@@ -44,20 +44,32 @@ export const getTask = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+const request = z.object({
+  id: z.string(),
+  key: z.string().nullable(),
+  link: z.string().optional(),
+  kind: z.string(),
+  // Host request kinds supply their own verb.
+  verb: z.string().optional(),
+  target: z.object({ kind: z.string(), title: z.string() }),
+  space: space.nullable(),
+  decisions: z.array(z.record(z.string(), z.unknown())).default([]),
+});
+
 export const getRequest = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
   input: scope.extend({ request: z.string() }),
-  answer: keyed.extend({
-    kind: z.string(),
-    // Host request kinds supply their own verb.
-    verb: z.string().optional(),
-    target: z.object({ kind: z.string(), title: z.string() }),
-    space,
-    decisions: z.array(z.record(z.string(), z.unknown())).default([]),
-  }),
+  answer: request.extend({ key: z.string(), space }),
   surface: "web_api",
   caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getNamespaceRequest = {
+  ...getRequest,
+  path: "/v1/namespaces/{namespace}/requests/{request}",
+  input: z.object({ namespace: z.string(), request: z.string() }),
+  answer: request,
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
 export const getKnowledge = {
