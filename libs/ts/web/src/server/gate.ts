@@ -17,7 +17,7 @@ export type GateAnswer =
 
 /** Applies release, audience and navigation rules before the page reads its data. */
 export async function gate(id: RouteId): Promise<GateAnswer> {
-  const { surface, audience } = routes[id];
+  const { path, surface, audience, frame } = routes[id];
   const [address, discovery] = await Promise.all([
     requestAddress(),
     readDiscovery(),
@@ -41,7 +41,12 @@ export async function gate(id: RouteId): Promise<GateAnswer> {
       audience === "space_lead" ? "read_content" : audience.permission;
     if (!namespace.permissions.has(permission)) notFound();
   }
-  if (host.restrictedTo) {
+  if (
+    host.restrictedTo &&
+    frame === "shell" &&
+    !path.startsWith("/[namespace]") &&
+    !path.endsWith("/[token]")
+  ) {
     const mode = host.restrictedTo({
       surfaces: released,
       capabilities: discovery.capabilities,
