@@ -1,6 +1,6 @@
 import type { Capabilities, Surface } from "./api/discovery";
 import { isRouteId, routes, type HintKind } from "./routes";
-import { isReserved } from "./routes/reserved";
+import { isReservedRoot } from "./routes/reserved";
 import type { WebAuth } from "./server/auth";
 import type { WebSession } from "./server/session-cookie";
 
@@ -201,27 +201,36 @@ export function checkHost(host: Host): void {
   const ids = new Set<string>();
 
   for (const { id, path } of host.routes) {
-    const [prefix, first = "", second, third, fourth] = path.split("/");
-    const personalSection =
-      first === "settings" && third === undefined ? second : undefined;
+    const parts = path.split("/");
+    const [prefix, first = "", second, third, fourth] = parts;
+    const personalSection = first === "settings" ? second : undefined;
     const namespaceSection =
-      first === "[namespace]" && second === "settings" && fourth === undefined
-        ? third
-        : undefined;
+      first === "[namespace]" && second === "settings" ? third : undefined;
+    const canonical =
+      path === "/" ||
+      (prefix === "" &&
+        first !== "" &&
+        !/[\\?#\s]/u.test(path) &&
+        !parts
+          .slice(1)
+          .some((part) => part === "" || /^(?:\.|%2e){1,2}$/iu.test(part)));
 
-    if (
-      prefix !== "" ||
-      (!personalSection && !namespaceSection && !isReserved(first))
-    ) {
-      problems.push(`Host route ${path} needs a reserved first segment.`);
+    if (!canonical) {
+      problems.push(`Host route ${path} needs a canonical path.`);
     } else if (
       (personalSection && personalSettings.has(personalSection)) ||
       (namespaceSection && namespaceSettings.has(namespaceSection))
     ) {
       problems.push(`Host route ${path} uses a Core settings section.`);
+    } else if (
+      path !== "/" &&
+      !(namespaceSection && fourth === undefined) &&
+      !isReservedRoot(first)
+    ) {
+      problems.push(`Host route ${path} needs a reserved first segment.`);
     }
 
-    if (sharedPaths.has(routeShape(path)))
+    if (canonical && sharedPaths.has(routeShape(path)))
       problems.push(`Host route ${path} uses a shared route path.`);
     if (isRouteId(id) || ids.has(id))
       problems.push(`Host route ID ${id} is duplicated.`);

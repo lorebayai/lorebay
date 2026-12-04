@@ -23,7 +23,7 @@ import {
   type ReactNode,
 } from "react";
 import { isReleased } from "../release";
-import { routePath, routes, type Permission, type RouteId } from "../routes";
+import { routePath, routes, type RouteId } from "../routes";
 import {
   AppFrame,
   type AppFrameProps,
@@ -49,7 +49,7 @@ export type SettingsFrameData = Omit<
   settingsNamespace?: {
     slug: string;
     kind: "org" | "personal";
-    permissions: ReadonlySet<Permission>;
+    permissions: ReadonlySet<string>;
   };
 };
 

@@ -450,7 +450,13 @@ export function AppFrame({
     searchGroups !== undefined &&
     onSearchSelect !== undefined;
   const canShowSpaces =
-    (restrictedTo == null || restrictedTo.includes("namespace")) &&
+    (restrictedTo == null ||
+      restrictedTo.includes("namespace") ||
+      restrictedTo.some(
+        (id) =>
+          routes[id].nav === "spaces" &&
+          isReleased(routes[id].surface, released),
+      )) &&
     (isReleased("namespace_page", released) ||
       isReleased("space_pages", released));
   const visibleRail = defaultRail.filter((id) => {

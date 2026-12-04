@@ -124,6 +124,19 @@ function unsupportedSecondStepCases(
     ["turnOffSecondStep", () => adapter.turnOffSecondStep(code)],
   ] as const;
 
+  function isUnsupportedRefusal(refusal: unknown): boolean {
+    return (
+      typeof refusal === "object" &&
+      refusal !== null &&
+      "kind" in refusal &&
+      refusal.kind === "refused" &&
+      "code" in refusal &&
+      refusal.code === "server.feature_unsupported" &&
+      "sentence" in refusal &&
+      refusal.sentence === "This Lorebay server doesn't support this."
+    );
+  }
+
   return [
     {
       name: "readSecondStep gives the unsupported refusal",
@@ -132,14 +145,7 @@ function unsupportedSecondStepCases(
           await adapter.readSecondStep();
         } catch (refusal) {
           check(
-            typeof refusal === "object" &&
-              refusal !== null &&
-              "kind" in refusal &&
-              refusal.kind === "refused" &&
-              "code" in refusal &&
-              refusal.code === "server.feature_unsupported" &&
-              "sentence" in refusal &&
-              refusal.sentence === "This Lorebay server doesn't support this.",
+            isUnsupportedRefusal(refusal),
             "A store without second step must give the structured unsupported refusal.",
           );
           return;
@@ -155,8 +161,8 @@ function unsupportedSecondStepCases(
       async run() {
         const result = await call();
         check(
-          result.kind === "refused",
-          "A store without second step must refuse its changes.",
+          isUnsupportedRefusal(result),
+          "A store without second step must give the structured unsupported refusal.",
         );
       },
     })),

@@ -4,10 +4,6 @@ import tseslint from "typescript-eslint";
 import { restrictedImports, typescriptConfig } from "../../../eslint.base.js";
 
 const serverReadMessage = "Views take plain props; pages read on the server.";
-const noCloud = {
-  regex: "^@lorebay/ui/(?:cloud)(?:/|$)",
-  message: "Shared code draws no host's content.",
-};
 const noNext = { regex: "^next(?:/|$)", message: serverReadMessage };
 const noNextButNavigation = {
   regex: "^next/(?!navigation$)|^next$",
@@ -46,36 +42,35 @@ export default defineConfig([
     extends: [tseslint.configs.disableTypeChecked],
   },
   ...[
-    { files: ["src/**"], patterns: [noCloud] },
     {
       files: ["src/views/**"],
       ignores: ["**/*.stories.tsx"],
-      patterns: [noCloud, noNext, ...noServer, noSample],
+      patterns: [noNext, ...noServer, noSample],
     },
     {
       files: ["src/views/**/*.stories.tsx"],
-      patterns: [noCloud, noNext, ...noServer],
+      patterns: [noNext, ...noServer],
     },
     {
       files: ["src/shell/**"],
       ignores: ["**/*.stories.tsx"],
-      patterns: [noCloud, noNextButNavigation, ...noServer, noSample],
+      patterns: [noNextButNavigation, ...noServer, noSample],
     },
     {
       files: ["src/shell/**/*.stories.tsx"],
-      patterns: [noCloud, noNextButNavigation, ...noServer],
+      patterns: [noNextButNavigation, ...noServer],
     },
     {
       files: ["src/{routes,api,live,tables}/**", "src/release.ts"],
-      patterns: [noCloud, noNext, ...noServer, noSample],
+      patterns: [noNext, ...noServer, noSample],
     },
     {
       files: ["src/sample/**"],
-      patterns: [noCloud, noNext, ...noServer],
+      patterns: [noNext, ...noServer],
     },
     {
       files: ["src/host.ts"],
-      patterns: [noCloud, noNext, noHost, noSample],
+      patterns: [noNext, noHost, noSample],
     },
   ].map(({ patterns, ...scope }) => ({
     ...scope,

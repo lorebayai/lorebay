@@ -81,6 +81,10 @@ function canOpen(
   return audience === "any" || audience === "signed_in";
 }
 
+function withinBasePath(pathname: string, basePath: string): boolean {
+  return pathname === basePath || pathname.startsWith(basePath + "/");
+}
+
 function pageArea(id: RouteId | undefined, inNamespace: boolean) {
   if (id === "home" || id === "feed" || id === "inbox") return id;
   if (id === "my_agents" || id === "agent") return "agents";
@@ -111,10 +115,15 @@ export default function FrameRoute({
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const match = matchRoute(pathname);
-  const entry = match && routes[match.id];
   const base = webBase.replace(/\/+$/u, "");
-  const basePath = new URL(base).pathname.replace(/\/+$/u, "");
+  const { origin: baseOrigin, pathname: basePathname } = new URL(base);
+  const basePath = basePathname.replace(/\/+$/u, "");
+  const match = matchRoute(
+    withinBasePath(pathname, basePath)
+      ? pathname.slice(basePath.length) || "/"
+      : pathname,
+  );
+  const entry = match && routes[match.id];
   const spaceAddress =
     match?.params.namespace && match.params.space
       ? new URL(base + routePath("space", match.params)).href
@@ -201,20 +210,26 @@ export default function FrameRoute({
 
   const follow = useCallback(
     (href: string) => {
-      const pathWithinPackage = href.startsWith("/") && !href.startsWith("//");
+      const [path = ""] = href.split(/[?#]/u, 1);
+      const pathWithinPackage = path.startsWith("/") && !path.startsWith("//");
+      const prefix = withinBasePath(path, basePath) ? baseOrigin : base;
       const target = URL.parse(
-        pathWithinPackage ? base + href : href,
+        pathWithinPackage ? prefix + href : href,
         window.location.href,
       );
-      if (!target || target.protocol === "javascript:") return;
-      const localPath = target.pathname.startsWith(basePath + "/")
-        ? target.pathname.slice(basePath.length)
-        : "/";
-      const destination = matchRoute(localPath);
+      if (
+        !target ||
+        (target.protocol !== "https:" && target.protocol !== "http:")
+      )
+        return;
+      const destination =
+        target.origin === baseOrigin &&
+        withinBasePath(target.pathname, basePath)
+          ? matchRoute(target.pathname.slice(basePath.length) || "/")
+          : null;
       const slug =
         destination?.params.namespace ?? target.searchParams.get("namespace");
       const withinNamespace =
-        target.origin === new URL(base).origin &&
         destination != null &&
         routes[destination.id].frame === "shell" &&
         (slug === null || slug === namespace.slug);
@@ -224,7 +239,7 @@ export default function FrameRoute({
         else window.location.assign(target.href);
       });
     },
-    [base, basePath, namespace.slug, router],
+    [base, baseOrigin, basePath, namespace.slug, router],
   );
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);
