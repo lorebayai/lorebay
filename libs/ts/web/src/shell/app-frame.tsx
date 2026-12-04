@@ -681,7 +681,8 @@ export function AppFrame({
     ...navigation
       .filter(
         ({ id }) =>
-          id !== "search" && (restrictedTo != null || id !== "agents"),
+          id !== "search" &&
+          (restrictedTo != null || !showMe || id !== "agents"),
       )
       .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
     ...(showMe ? [meTab] : []),
