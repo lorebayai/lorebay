@@ -49,7 +49,7 @@ cargo run -p lorebay-server --features entity-generation \
 | `data_directory` | `data` | Database, signing keys and local file storage |
 | `public_url` | `http://127.0.0.1:8080` | Public origin for library and file URLs |
 | `users_file` | None | Optional YAML or JSON users file |
-| `tenant_slug` | `lorebay` | Tenant joined by users-file people; changing it renames the tenant |
+| `tenant_slug` | `lorebay` | Tenant joined by users-file people |
 | `auth` | 900s access tokens, 2592000s refresh tokens | Token lifetimes, sign-in and registration limits |
 | `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | Maximum upload size |
