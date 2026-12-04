@@ -1,7 +1,8 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
@@ -11,17 +12,152 @@ use lorebay_audit::{
     retention_rules,
 };
 use lorebay_core::{
-    APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventWake,
-    HandlerFailure, LogHandler, Position, RecordRef, Refs, parked_events, read_events,
-    register_positions,
+    APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
+    EventWake, HandlerFailure, Hint, LogHandler, Position, RecordRef, Refs, Scope, parked_events,
+    read_events, register_positions,
 };
-use lorebay_database::Database;
+use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Parts;
+use sea_orm::{ConnAcquireErr, DatabaseTransaction, DbErr};
 use serde_json::json;
 use uuid::Uuid;
 
 use crate::helpers::{FixedGate, TestDatabase, WAIT, append, event, eventually, test_database};
+use crate::recording_bus::RecordingBus;
+
+#[tokio::test]
+async fn recorded_audit_entry_hints_its_tenant() -> Result<()> {
+    let fixture = test_database().await?;
+    let database = &fixture.database;
+    let tenant = Uuid::now_v7();
+    let recording = Arc::new(RecordingBus::new(database).await?);
+    let consumer = Arc::new(
+        AuditConsumer::new(
+            Arc::new(FixedGate([tenant].into())),
+            BTreeMap::from([("task.created".into(), vec![1])]),
+        )
+        .with_bus(recording.clone()),
+    );
+    let registered: Arc<dyn ChangeConsumer> = consumer.clone();
+    register_positions(database, from_ref(&registered)).await?;
+    let wake = EventWake::default();
+    let created = event("task.created", "CreateTask", Some(tenant), Utc::now());
+    let positioned = append_positioned(database, wake.clone(), &created).await?;
+    let created = &positioned;
+    assert_audit_rollback(database, consumer.as_ref(), created, &recording, tenant).await?;
+
+    let runner = fixture.run(registered, wake, Utc::now()).await?;
+    let delivered = eventually(Duration::from_secs(3), async || {
+        recording
+            .delivered()
+            .is_ok_and(|batches| !batches.is_empty())
+    })
+    .await;
+    runner.stop().await;
+    delivered.context("a recorded change is due on open audit pages within three seconds")?;
+    assert_eq!(
+        recording.delivered()?,
+        [vec![audit_hint(tenant, "audit")]],
+        "drain sees the committed hint for the tenant that owns the audit entry"
+    );
+    assert_audit_duplicate(database, consumer.as_ref(), created, &recording, tenant).await
+}
+
+#[tokio::test]
+async fn audit_rebuilds_hints_from_stored_entries_after_peer_drains() -> Result<()> {
+    let fixture = test_database().await?;
+    let database = &fixture.database;
+    let tenant = Uuid::now_v7();
+    let denied = Uuid::now_v7();
+    let missing = Uuid::now_v7();
+    let at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+    let gate = Arc::new(TimedGate::new(tenant, at));
+    let recording = Arc::new(RecordingBus::new(database).await?);
+    recording.fail_next_drain(Database::connect(&fixture.options).await?)?;
+    let consumer: Arc<dyn ChangeConsumer> = Arc::new(
+        AuditConsumer::new(
+            gate.clone(),
+            BTreeMap::from([
+                ("account.deleted".into(), vec![1]),
+                ("task.created".into(), vec![1]),
+            ]),
+        )
+        .with_bus(recording.clone()),
+    );
+    register_positions(database, from_ref(&consumer)).await?;
+    let wake = EventWake::default();
+    let accepted = [
+        event("task.created", "CreateTask", Some(tenant), at),
+        event("task.created", "CreateTask", Some(tenant), at),
+    ];
+    let events = [
+        accepted[0].clone(),
+        event("task.created", "CreateTask", Some(denied), at),
+        event("space.created", "CreateSpace", Some(missing), at),
+        event("account.deleted", "DeleteAccount", None, at),
+        accepted[1].clone(),
+    ];
+    append(database, wake.clone(), &events).await?;
+    let runner = fixture.run(consumer, wake, Utc::now()).await?;
+    let recovered = eventually(WAIT, async || {
+        recording
+            .delivered()
+            .is_ok_and(|batches| batches.len() >= 2)
+    })
+    .await;
+    runner.stop().await;
+    recovered
+        .context("the current holder recovers missing publication with an empty old outbox")?;
+
+    assert_eq!(
+        recording.delivered()?,
+        [
+            vec![audit_hint(tenant, "audit"); 2],
+            vec![audit_hint(tenant, "resync")]
+        ],
+        "recovery names only tenants with stored entries and deduplicates their resyncs"
+    );
+    assert!(recording.pending(database).await?.is_empty());
+    let decisions = BTreeSet::from([(tenant, at), (denied, at)]);
+    assert!(
+        gate.calls()?.into_iter().eq(decisions),
+        "recovery does not ask today's gate to reconstruct history"
+    );
+    let entries = list_audit_entries(database.connection(), tenant, 10).await?;
+    assert_eq!(entry_ids(&entries), [accepted[1].id, accepted[0].id]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn audit_resync_preserves_bus_failure_sources() -> Result<()> {
+    let fixture = test_database().await?;
+    let database = &fixture.database;
+    let tenant = Uuid::now_v7();
+    let recording = Arc::new(RecordingBus::new(database).await?);
+    let consumer = Arc::new(
+        AuditConsumer::new(
+            Arc::new(FixedGate([tenant].into())),
+            BTreeMap::from([("task.created".into(), vec![1])]),
+        )
+        .with_bus(recording.clone()),
+    );
+    let created = event("task.created", "CreateTask", Some(tenant), Utc::now());
+    project(
+        &fixture,
+        consumer.clone(),
+        from_ref(&created),
+        tenant,
+        created.id,
+    )
+    .await?;
+    let positioned = read_events(database.connection(), Position::START, 1).await?;
+    for cause in [ConnAcquireErr::ConnectionClosed, ConnAcquireErr::Timeout] {
+        assert_audit_resync_failure(consumer.as_ref(), database, &recording, &positioned, cause)
+            .await?;
+    }
+    Ok(())
+}
 
 #[tokio::test]
 async fn audit_records_only_tenants_with_audit_on() -> Result<()> {
@@ -229,6 +365,156 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
         "the sweep removes only the expired event and keeps the rest of the timeline"
     );
     Ok(())
+}
+
+#[derive(Default)]
+struct AppendedEvent(Mutex<Option<Event>>);
+
+impl ChangeConsumer for AppendedEvent {
+    fn name(&self) -> &str {
+        "audit_fixture_append"
+    }
+
+    fn in_write<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            *self
+                .0
+                .lock()
+                .map_err(|error| anyhow!("audit fixture append lock: {error}"))? =
+                events.first().cloned();
+            Ok(())
+        })
+    }
+}
+
+async fn append_positioned(database: &Database, wake: EventWake, event: &Event) -> Result<Event> {
+    let appended = Arc::new(AppendedEvent::default());
+    // An older Postgres transaction can keep a committed append outside the log's readable prefix.
+    let log = EventLog::new(vec![appended.clone()], wake);
+    database
+        .write(async |transaction| log.append(transaction, from_ref(event)).await)
+        .await?;
+    appended
+        .0
+        .lock()
+        .map_err(|error| anyhow!("audit fixture append lock: {error}"))?
+        .take()
+        .context("the in-write consumer received the positioned event")
+}
+
+async fn assert_audit_resync_failure(
+    handler: &dyn LogHandler,
+    database: &Database,
+    recording: &RecordingBus,
+    positioned: &[Event],
+    cause: ConnAcquireErr,
+) -> Result<()> {
+    recording.fail_next_publish(anyhow::Error::new(DbErr::ConnectionAcquire(cause)).context(
+        HandlerFailure {
+            code: "publish_unavailable",
+            step: Some("replica"),
+        },
+    ))?;
+
+    let error = handler
+        .resync(database, positioned)
+        .await
+        .err()
+        .context("the bus failed the recovery write")?;
+    assert_eq!(
+        error
+            .downcast_ref::<HandlerFailure>()
+            .map(|failure| (failure.code, failure.step)),
+        Some(("publish_unavailable", Some("replica"))),
+        "the bus's diagnostic survives the recovery transaction"
+    );
+    assert!(
+        error.chain().any(|source| matches!(
+            source.downcast_ref::<DbErr>(),
+            Some(DbErr::ConnectionAcquire(acquire)) if *acquire == cause
+        )),
+        "the connection failure remains identifiable as an outage"
+    );
+    assert_eq!(
+        is_database_timeout(error.as_ref()),
+        cause == ConnAcquireErr::Timeout,
+        "the pool timeout remains distinguishable from a closed connection"
+    );
+    assert!(
+        recording.pending(database).await?.is_empty(),
+        "the failed recovery transaction exposes no partial hints"
+    );
+    Ok(())
+}
+
+async fn assert_audit_rollback(
+    database: &Database,
+    handler: &dyn LogHandler,
+    event: &Event,
+    recording: &RecordingBus,
+    tenant: Uuid,
+) -> Result<()> {
+    let parts = handler.read(database, from_ref(event)).await?;
+    let rolled_back = database
+        .write(async |tx| {
+            handler
+                .apply(tx, event, &parts, None)
+                .await
+                .map_err(io::Error::other)?;
+            Err::<(), _>(io::Error::other("rollback after applying the audit entry"))
+        })
+        .await;
+    assert!(
+        matches!(rolled_back, Err(WriteError::Operation(error)) if error.to_string() == "rollback after applying the audit entry")
+    );
+    assert!(
+        list_audit_entries(database.connection(), tenant, 10)
+            .await?
+            .is_empty()
+            && recording.pending(database).await?.is_empty()
+            && recording.delivered()?.is_empty(),
+        "the projection and its hint roll back together"
+    );
+    Ok(())
+}
+
+async fn assert_audit_duplicate(
+    database: &Database,
+    handler: &dyn LogHandler,
+    event: &Event,
+    recording: &RecordingBus,
+    tenant: Uuid,
+) -> Result<()> {
+    let parts = handler.read(database, from_ref(event)).await?;
+    database
+        .write(async |tx| {
+            handler
+                .apply(tx, event, &parts, None)
+                .await
+                .map_err(io::Error::other)
+        })
+        .await?;
+    assert!(
+        recording.pending(database).await?.is_empty(),
+        "an idempotent audit replay queues no ordinary hint"
+    );
+    assert_eq!(
+        entry_ids(&list_audit_entries(database.connection(), tenant, 10).await?),
+        [event.id],
+        "the original entry remains visible"
+    );
+    Ok(())
+}
+
+fn audit_hint(tenant_id: Uuid, kind: &str) -> Hint {
+    Hint {
+        scope: Scope::Tenant { tenant_id },
+        kinds: [kind.to_owned()].into(),
+    }
 }
 
 fn assert_created_entry(entry: &AuditEntry, event: &Event) -> Result<()> {

@@ -154,6 +154,21 @@ that depends on a crate under `libs/rust/` can observe.
   in place to create `audit_event`, and `retention_rules` now sweeps that
   table. Recreate databases that already applied the migration.
 - Add the audit log consumer in `lorebay-audit`: one entry per recorded event, IDs and keys only, kept 400 days.
+- **Breaking:** `LiveBus`, `Hint` and the bus capabilities move to `lorebay-core`.
+  `publish` writes hints to the live outbox in the publisher's transaction,
+  with `drain`, `announce`, `wake` and `subscribe` on the port. The default
+  factory supplies the in-process adapter.
+- **Breaking:** Live's existing `create_live` migration creates `live_outbox`.
+  Recreate databases that already applied it.
+- **Breaking:** `lorebay-audit` uses handler version 2. With `AuditConsumer::with_bus`,
+  publishing a tenant hint is a required effect of inserting an audit entry.
+  Publication recovery rebuilds tenant resync hints from stored audit entries.
+- Add the in-process and Postgres live buses, the hub, the live stream and the
+  live-hint consumer in `lorebay-live`. Postgres delivery uses `LISTEN` and
+  `NOTIFY` across processes and requests a resync of all scopes on an
+  unreadable notification. `LiveOutboxJob` drains rows left by stopped writers.
+  When live hints fall more than one second behind, the consumer skips to the
+  log head and resyncs all stream scopes, including accounts and live views.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
   New scope keys use bounded writes on the runtime pool. `StorageError`

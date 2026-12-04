@@ -1,0 +1,108 @@
+use std::collections::BTreeSet;
+use std::time::Duration;
+
+use anyhow::Result;
+use futures_util::future::BoxFuture;
+use futures_util::stream::BoxStream;
+use lorebay_database::Database;
+use sea_orm::DatabaseTransaction;
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+/// A kind that asks a stream to refetch what it shows of the scope.
+pub const RESYNC_KIND: &str = "resync";
+
+/// Fans hints out to every process's streams.
+pub trait LiveBus: Send + Sync {
+    fn capabilities(&self) -> LiveBusCapabilities;
+
+    /// Writes hints to the live outbox in the publisher's transaction, so they exist exactly when it commits.
+    fn publish<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        hints: &'a [Hint],
+    ) -> BoxFuture<'a, Result<()>>;
+
+    /// Hands outbox rows older than `age` to every process once each; a publisher calls it after its commit with `Duration::ZERO`.
+    fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>>;
+
+    /// Hands a presence to every process, with no row.
+    fn announce(&self, presence: Presence) -> BoxFuture<'_, Result<()>>;
+
+    /// Wakes every process's log consumers.
+    fn wake(&self) -> BoxFuture<'_, Result<()>>;
+
+    /// Yields every message the bus carries from now on, from any process.
+    fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>>;
+}
+
+/// Says what kinds of thing changed in one scope; never an ID, key, text or count reaches a page.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize, Deserialize)]
+#[builder(field_defaults(setter(into)))]
+pub struct Hint {
+    pub scope: Scope,
+    pub kinds: BTreeSet<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct LiveBusCapabilities {
+    /// Whether a hint published on one process reaches the streams of every other.
+    pub multi_replica: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum LiveMessage {
+    Hints(Vec<Hint>),
+    Presence(Presence),
+    Resync(Resync),
+    Wake,
+}
+
+/// Who has a live view open, held in memory alone.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder, Serialize, Deserialize)]
+#[builder(field_defaults(setter(into)))]
+pub struct Presence {
+    pub stream_id: Uuid,
+    pub person_id: Uuid,
+    pub live_view: Uuid,
+    #[builder(default = PresenceState::default())]
+    pub state: PresenceState,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceState {
+    #[default]
+    Here,
+    Leaving,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Resync {
+    All,
+    Scopes(Vec<Scope>),
+    Tenants(Vec<Uuid>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "scope")]
+pub enum Scope {
+    Account {
+        account_id: Uuid,
+    },
+    /// Every stream on every process; only with the `resync` kind.
+    All,
+    LiveView {
+        tenant_id: Uuid,
+        object_id: Uuid,
+    },
+    Space {
+        tenant_id: Uuid,
+        space_id: Uuid,
+    },
+    Tenant {
+        tenant_id: Uuid,
+    },
+}

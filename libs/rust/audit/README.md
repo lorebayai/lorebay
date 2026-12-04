@@ -27,6 +27,13 @@ map of event kinds and schema versions to record. Register it with Core's
 A first registration starts at the current log head. Include the rules returned
 by `lorebay_audit::retention_rules` when calling `lorebay_jobs::jobs`.
 
+Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
+entry in the same transaction. The consumer drains after commit and rebuilds
+resync hints from stored entries when recovering publication. The audit
+handler uses library version 2. All holders sharing a consumer position
+must use the same bus configuration. For the built-in adapters and their
+migration and job setup, see [Live usage](../live/README.md#usage).
+
 ## Invariants
 
 - An `AuditGate` answers for the supplied event time and returns false for a
