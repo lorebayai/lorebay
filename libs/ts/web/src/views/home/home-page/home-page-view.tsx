@@ -68,7 +68,14 @@ import {
   widgetKind,
   type WidgetKind,
 } from "./catalog";
-import { EditableWidgets, EditBar, EditPanels, type LayoutItem } from "./edit";
+import {
+  EditablePins,
+  EditableWidgets,
+  EditBar,
+  EditPanels,
+  LayoutChangedNotice,
+  type LayoutItem,
+} from "./edit";
 import css from "./home-page-view.module.css";
 import { KnowledgeFocus, type HomeKnowledgeReview } from "./knowledge-focus";
 import {
@@ -257,6 +264,7 @@ function frontWaiting(items: readonly LayoutItem[]) {
 function copyLayout(layout: HomeLayout): HomeLayout {
   return {
     ...layout,
+    pinIds: layout.pinIds && [...layout.pinIds],
     items: layout.items.map((item) => ({
       ...item,
       scope: item.scope && [...item.scope],
@@ -264,8 +272,16 @@ function copyLayout(layout: HomeLayout): HomeLayout {
   };
 }
 
-function sameLayout(a: HomeLayout, b: HomeLayout) {
+function sameLayout(
+  a: HomeLayout,
+  b: HomeLayout,
+  projectedPinIds: readonly string[],
+) {
+  const oldPins = a.pinIds ?? projectedPinIds;
+  const newPins = b.pinIds ?? projectedPinIds;
   return (
+    oldPins.length === newPins.length &&
+    oldPins.every((id, index) => id === newPins[index]) &&
     a.id === b.id &&
     a.trackTemplate === b.trackTemplate &&
     a.items.length === b.items.length &&
@@ -283,6 +299,14 @@ function sameLayout(a: HomeLayout, b: HomeLayout) {
       );
     })
   );
+}
+
+function pinsInOrder(
+  pins: HomeSecondaryData["pinned"]["pins"],
+  pinIds: readonly string[],
+) {
+  const known = new Map(pins.map((pin) => [pin.id, pin]));
+  return pinIds.flatMap((id) => known.get(id) ?? []);
 }
 
 function arrangement(
@@ -497,7 +521,7 @@ function HomePageContent({
   contributors,
   changes: projectedChanges,
   changesByGoal = [],
-  widgets,
+  widgets: projectedWidgets,
 }: HomePageViewProps) {
   const viewer = attention === "changes";
   const noSpace = mode === "no-space";
@@ -527,7 +551,13 @@ function HomePageContent({
     : [];
   const [localPrefs, setLocalPrefs] = useState<Record<string, Preferences>>({});
   const prefs = preferences ?? localPrefs;
-  const optionData = { goals, widgets, agents: roster, queue, spaces };
+  const optionData = {
+    goals,
+    widgets: projectedWidgets,
+    agents: roster,
+    queue,
+    spaces,
+  };
   function changePreferences(id: string, value: Preferences) {
     if (preferences === undefined)
       setLocalPrefs((current) => ({ ...current, [id]: value }));
@@ -556,14 +586,27 @@ function HomePageContent({
   const [undoing, setUndoing] = useState<
     Readonly<Record<string, { text: string; done: boolean }>>
   >({});
+  const pinRecords = projectedWidgets.pinned.pins.filter(
+    ({ kind }) => kind !== "file" && kind !== "link",
+  );
+  const projectedPinIds = pinRecords.map(({ id }) => id);
   const [canonicalLayout, setCanonicalLayout] = useState(projectedLayout);
   if (ready && canonicalLayout !== projectedLayout)
     setCanonicalLayout(projectedLayout);
-  const layout = localLayout ?? (ready ? projectedLayout : canonicalLayout);
+  const shownLayout = ready ? projectedLayout : canonicalLayout;
+  const layout = localLayout ?? shownLayout;
+  const pinIds = layout.pinIds ?? projectedPinIds;
+  const widgets = {
+    ...projectedWidgets,
+    pinned: {
+      ...projectedWidgets.pinned,
+      pins: pinsInOrder(pinRecords, pinIds),
+    },
+  };
   if (
     localLayout &&
     ready &&
-    (sameLayout(localLayout, projectedLayout) ||
+    (sameLayout(localLayout, projectedLayout, projectedPinIds) ||
       (projectedLayout.revision !== undefined &&
         localLayout.revision !== undefined &&
         projectedLayout.revision > localLayout.revision))
@@ -657,8 +700,25 @@ function HomePageContent({
 
   function changeDraft(items: LayoutItem[]) {
     if (!editing) return;
-    latestDraft.current = { ...editing.layout, items };
+    latestDraft.current = { ...(latestDraft.current ?? editing.layout), items };
     editing.onItemsChange(items);
+  }
+
+  function editDraft(initial: HomeLayout) {
+    const draft = latestDraft.current ?? initial;
+    return { ...draft, pinIds: draft.pinIds ?? pinIds };
+  }
+
+  function changePinOrder(orderedIds: readonly string[]) {
+    if (!editing?.onPinOrderChange) return;
+    const draft = editDraft(editing.layout);
+    const visible = new Set(orderedIds);
+    const order = orderedIds[Symbol.iterator]();
+    const next = draft.pinIds.map((id) =>
+      visible.has(id) ? (order.next().value ?? id) : id,
+    );
+    latestDraft.current = { ...draft, pinIds: next };
+    editing.onPinOrderChange(next);
   }
 
   const receiptFocus = useRef<HTMLDivElement>(null);
@@ -1986,11 +2046,13 @@ function HomePageContent({
               <>
                 <EditBar
                   onSave={() => {
-                    const draft = latestDraft.current ?? editing.layout;
+                    const draft = editDraft(editing.layout);
                     writeLayout(() => draft, editing.onSave, "save");
                   }}
                   onCancel={editing.onCancel}
-                  onReset={editing.onReset}
+                  onReset={() => {
+                    editing.onReset(editDraft(editing.layout));
+                  }}
                   onTemplates={() => {
                     editing.onPanelChange("templates");
                   }}
@@ -1998,6 +2060,7 @@ function HomePageContent({
                     editing.onPanelChange("gallery");
                   }}
                 />
+                {editing.layoutChanged && <LayoutChangedNotice />}
                 <EditableWidgets
                   items={editing.layout.items}
                   setItems={changeDraft}
@@ -2026,6 +2089,16 @@ function HomePageContent({
                     )
                   }
                 />
+                {editing.onPinOrderChange &&
+                  isReleased("pins", navigation.released) && (
+                    <EditablePins
+                      pins={pinsInOrder(
+                        pinRecords,
+                        editing.layout.pinIds ?? pinIds,
+                      )}
+                      onReorder={changePinOrder}
+                    />
+                  )}
                 <EditPanels
                   panel={editing.panel}
                   onClose={() => {

@@ -14,6 +14,7 @@ import {
   SelectItem,
   SelectTrigger,
 } from "@lorebay/ui/select";
+import { SortableList } from "@lorebay/ui/sortable-list";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import {
   useColumnWidgetReorder,
@@ -112,6 +113,41 @@ export function EditBar({
         </Button>
       </div>
     </div>
+  );
+}
+
+const pinZones = [
+  { id: "home-pins", label: "Pinned items", emptyLabel: "Nothing pinned yet." },
+];
+
+export function EditablePins({
+  pins,
+  onReorder,
+}: {
+  pins: readonly { id: string; title: string }[];
+  onReorder: (pinIds: readonly string[]) => void;
+}) {
+  return (
+    <SortableList
+      label="Home pin order"
+      zones={pinZones}
+      items={pins.map(({ id, title }) => ({
+        id,
+        label: title,
+        zone: "home-pins",
+      }))}
+      onReorder={(items) => {
+        onReorder(items.map(({ id }) => id));
+      }}
+    />
+  );
+}
+
+export function LayoutChangedNotice() {
+  return (
+    <Notice tone="warning" role="alert">
+      Your Home changed on another device. Look it over and save again.
+    </Notice>
   );
 }
 

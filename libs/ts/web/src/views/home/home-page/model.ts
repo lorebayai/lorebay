@@ -29,6 +29,8 @@ export { requestHref } from "../../spaces/requests/request";
 export type HomeLayout = {
   id: string;
   items: readonly LayoutItem[];
+  /** Saved pin IDs in order, including pins the reader cannot open. */
+  pinIds?: readonly string[];
   revision?: number;
   trackTemplate?: "first" | "setup";
 };
@@ -49,9 +51,13 @@ export type HomeEdit = {
   layout: HomeLayout;
   panel: HomePanel;
   onItemsChange: (items: LayoutItem[]) => void;
-  onSave: (layout: HomeLayout, scope: HomeActionScope) => void | Promise<void>;
+  onPinOrderChange?: (pinIds: readonly string[]) => void;
+  onSave: HomeAction<[layout: HomeLayout, scope: HomeActionScope]>;
+  /** Set after a refused Save once both the current layout and the draft contain the refreshed layout. */
+  layoutChanged?: boolean;
   onCancel: () => void;
-  onReset: () => void;
+  /** Resets the draft widgets to the template, keeping the draft's pin order. */
+  onReset: (draft: HomeLayout) => void;
   onPanelChange: (panel: HomePanel) => void;
   onAdd: (kind: string, spaceId?: string) => boolean;
 };
