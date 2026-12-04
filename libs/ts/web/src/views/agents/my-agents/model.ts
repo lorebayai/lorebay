@@ -1,0 +1,128 @@
+import type { AgentActivity, AgentIdentity } from "@lorebay/ui/at-work-now";
+import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import type { TrackRecordProps } from "@lorebay/ui/track-record";
+import type { Outcome, Request } from "../../spaces/requests/request";
+
+export const groups = [
+  { key: "Waiting on you", statuses: ["Waiting on you"] },
+  { key: "Failed or quiet", statuses: ["Failed", "Quiet"] },
+  {
+    key: "Working",
+    statuses: [
+      "Waiting on another person",
+      "Blocked by task",
+      "Working",
+      "Closing",
+    ],
+  },
+  { key: "Idle", statuses: ["Idle"] },
+] as const;
+
+export type AgentStatus = (typeof groups)[number]["statuses"][number];
+export type AgentSpace = {
+  id: string;
+  name: string;
+  href: string;
+  role: string;
+};
+export type AgentTask = {
+  title: string;
+  key: string;
+  href: string;
+  spaceId: string;
+};
+
+export interface AgentSignIn {
+  id: string;
+  tool: string;
+  used: string;
+  sharedWith?: readonly string[];
+}
+
+export interface AgentRecord extends AgentIdentity {
+  id: string;
+  vendor: string;
+  sponsor?: string;
+  spaces: readonly AgentSpace[];
+  connection: "live" | "expired" | "read-only";
+  statusLabel?: string;
+  task?: AgentTask;
+  status: AgentStatus;
+  line: string;
+  outcome?: string;
+  signsIn: readonly AgentSignIn[];
+  disconnectedTools?: readonly (AgentSignIn & { disconnected: string })[];
+  activity?: AgentActivity;
+  trackRecord?: Omit<
+    Extract<TrackRecordProps, { variant?: "cells" }>,
+    "variant"
+  >;
+  spendToday?: string;
+  spendNote?: string;
+  usage?: {
+    verified: boolean;
+    joined: string;
+  };
+  request?: Request;
+  decisionTint?: 1 | 2 | 3;
+  bringBack?: () => void;
+}
+
+export interface AgentActions {
+  stopPrompt?: string;
+  retryPrompt?: string;
+  followUpPrompt?: string;
+  renamePrompt?: string;
+  addSpace?: () => void;
+  reconnect?: () => void;
+  disconnect?: () => void;
+  spaceRemovals?: Readonly<Record<string, (() => void) | undefined>>;
+  toolDisconnects?: Readonly<Record<string, (() => void) | undefined>>;
+}
+
+export type AgentDecision = { outcome: Outcome; undo?: () => void };
+
+export type AgentOrder = "attention" | "name";
+
+export function groupFor(status: AgentStatus) {
+  return groups.find(({ statuses }) =>
+    (statuses as readonly AgentStatus[]).includes(status),
+  );
+}
+
+export function sortAgents(records: readonly AgentRecord[], order: AgentOrder) {
+  return [...records].sort((first, second) => {
+    if (order === "attention") {
+      const rank =
+        groups.findIndex((item) => item === groupFor(first.status)) -
+        groups.findIndex((item) => item === groupFor(second.status));
+      if (rank) return rank;
+    }
+    return first.name.localeCompare(second.name);
+  });
+}
+
+export function connectionFor(record: AgentRecord) {
+  return record.connection;
+}
+
+export function matchingAgents(
+  records: readonly AgentRecord[],
+  selections: FilterSelections,
+  search: string,
+) {
+  const includes = (key: string, value: string) =>
+    !selections[key]?.length || selections[key].includes(value);
+  return records.filter(
+    (record) =>
+      record.name
+        .toLocaleLowerCase()
+        .includes(search.trim().toLocaleLowerCase()) &&
+      includes("status", groupFor(record.status)?.key ?? "") &&
+      (record.spaces.length
+        ? record.spaces.some(({ id }) => includes("space", id))
+        : includes("space", "unassigned")) &&
+      includes("tool", record.harness ?? "") &&
+      includes("connection", connectionFor(record)),
+  );
+}

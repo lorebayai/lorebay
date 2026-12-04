@@ -92,3 +92,59 @@ export type {
   ProviderRefusal,
 } from "./account/accounts/sign-up/account-parts";
 export type { AccountEntry } from "./account/accounts/sign-up/entry-context";
+export {
+  AgentView,
+  type AgentViewProps,
+  type AgentViewRecord,
+} from "./agents/agent-view/agent-view";
+export {
+  AgentsRegistryView,
+  type AgentsRegistryViewProps,
+} from "./agents/agents-registry/agents-registry-view";
+export type {
+  RegistryAgentRecord,
+  RegistryDisconnectPreview,
+  RegistryDisconnectResult,
+  RegistryDisconnection,
+  RegistryFilters,
+  RegistryPastRequest,
+  RegistryStatusDetail,
+  RegistryTarget,
+} from "./agents/agents-registry/model";
+export {
+  ConnectorView,
+  type ConnectorViewProps,
+} from "./agents/joining/connector-view";
+export {
+  ConsentView,
+  type ConsentPostDestination,
+  type ConsentRequest,
+  type ConsentTool,
+  type ConsentViewProps,
+} from "./agents/joining/consent-view";
+export type { OrgOption } from "./agents/joining/org-pick";
+export {
+  MyAgentsView,
+  type MyAgentsViewProps,
+} from "./agents/my-agents/my-agents-view";
+export type {
+  AgentActions,
+  AgentDecision,
+  AgentOrder,
+  AgentRecord,
+  AgentSpace,
+} from "./agents/my-agents/model";
+export {
+  JoinCard,
+  JoinFlow,
+  JoinToolConnection,
+  type JoinCardProps,
+  type JoinFlowProps,
+  type JoinTarget,
+  type JoinTool,
+  type ToolConnection,
+} from "./agents/join-prompt/join-view";
+export {
+  DisconnectDialog,
+  type DisconnectSubject,
+} from "./agents/disconnect/disconnect-dialog";

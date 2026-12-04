@@ -1,0 +1,381 @@
+"use client";
+
+import type { Surface } from "../../../api/discovery";
+import { isReleased } from "../../../release";
+import { ActionDialog } from "../../../shell/dialog-parts";
+import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
+import { OfflineNotice } from "../../../shell/state-view";
+import { AddressStateView } from "../../../shell/not-found/address-state-view";
+import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
+import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
+import { Dock } from "@lorebay/ui/dock";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { SearchField } from "@lorebay/ui/search-field";
+import { Separator } from "@lorebay/ui/separator";
+import { TrackRecord } from "@lorebay/ui/track-record";
+import { SidePanel } from "@lorebay/ui/side-panel";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { ArrowLeft, ChevronDown, Ellipsis } from "lucide-react";
+import type { ReactNode } from "react";
+import { createPortal } from "react-dom";
+import {
+  DisconnectDialog,
+  type DisconnectSubject,
+} from "../disconnect/disconnect-dialog";
+import {
+  AgentRecordContent,
+  statusTones,
+  type AgentViewRecord,
+} from "../my-agents/agent-detail";
+import type { AgentRecord } from "../my-agents/model";
+import css from "./agent-view.module.css";
+
+export type { AgentViewRecord } from "../my-agents/agent-detail";
+export type AgentViewProps = {
+  phone: boolean;
+  released?: ReadonlySet<Surface>;
+  state: "ready" | "loading" | "unknown" | "no-access";
+  record?: AgentViewRecord;
+  roster?: {
+    label: string;
+    entries: readonly AgentRecord[];
+    query: string;
+    onQueryChange: (value: string) => void;
+    onSelect: (id: string) => void;
+  };
+  onBack: () => void;
+  offline?: () => void;
+  readOnlyNote?: string;
+  disconnect?: {
+    subject: DisconnectSubject;
+    onClose: () => void;
+    onConfirm: () => void | Promise<void>;
+  };
+  modal?: {
+    title: string;
+    description?: ReactNode;
+    body: ReactNode;
+    actions?: ReactNode;
+    onClose: () => void;
+  };
+  receipt?: string;
+  phoneFooter?: HTMLElement | null;
+};
+
+function MenuButton({
+  actions,
+  prompt,
+  quiet,
+  label,
+}: {
+  actions: readonly { label: string; onOpen: () => void }[];
+  prompt?: boolean;
+  quiet?: boolean;
+  label: string;
+}) {
+  return (
+    <Menu>
+      <MenuTrigger
+        render={
+          prompt ? (
+            <Button
+              size="page-action"
+              variant={quiet ? "ghost" : "primary"}
+              trailingIcon={ChevronDown}
+            >
+              {label}
+            </Button>
+          ) : (
+            <IconButton icon={Ellipsis} label={label} />
+          )
+        }
+      />
+      <MenuContent>
+        {actions.map(({ label, onOpen }) => (
+          <MenuItem key={label} onSelect={onOpen}>
+            {label}
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+export function AgentView({
+  phone,
+  released,
+  record,
+  roster,
+  modal,
+  disconnect,
+  state,
+  onBack,
+  offline,
+  readOnlyNote,
+  receipt,
+  phoneFooter,
+}: AgentViewProps) {
+  if (state === "unknown" || state === "no-access")
+    return (
+      <AddressStateView
+        state={state}
+        backLabel="Back to My agents"
+        onBack={onBack}
+        phone={phone}
+      />
+    );
+  if (state === "loading")
+    return (
+      <div
+        className={css.loading}
+        role="status"
+        aria-label="Loading the agent view"
+      >
+        <VisuallyHidden render={<h1 />}>Agent</VisuallyHidden>
+        <Skeleton className={css.loadingTitle} />
+        <div className={css.loadingGroups}>
+          {[1, 2].map((group) => (
+            <div key={group} className={css.loadingGroup}>
+              <Skeleton className={css.loadingSection} />
+              {[1, 2, 3].map((row) => (
+                <div key={row} className={css.loadingRow}>
+                  <Separator className={css.loadingRule} aria-hidden="true" />
+                  <Skeleton shape="circle" />
+                  <Skeleton className={css.loadingLine} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  const identity = record?.identity;
+  const trackRecord = isReleased("track_record", released)
+    ? identity?.trackRecord
+    : undefined;
+  const request = identity?.request;
+  const waiting = record?.waiting;
+  const answer = request && waiting?.decide && !waiting.outcome;
+  const promptLabel = identity
+    ? `Copy a prompt for ${identity.name}`
+    : "Copy a prompt";
+  const shortLabel = phone ? "Copy a prompt" : promptLabel;
+  const prompt = record?.onReturn ? (
+    <Button size="page-action" variant="primary" onClick={record.onReturn}>
+      Bring {identity?.name} back
+    </Button>
+  ) : record?.prompts?.length ? (
+    <MenuButton
+      prompt
+      quiet={!!answer}
+      actions={record.prompts}
+      label={shortLabel}
+    />
+  ) : undefined;
+  const options = [
+    ...(record?.options ?? []),
+    ...(answer && phone ? (record?.prompts ?? []) : []),
+  ];
+  const optionButton = options.length ? (
+    <MenuButton actions={options} label="Agent actions" />
+  ) : undefined;
+  const back = (
+    <Button
+      size="page-action"
+      variant="ghost"
+      leadingIcon={ArrowLeft}
+      onClick={onBack}
+    >
+      My agents
+    </Button>
+  );
+  const action =
+    phone && answer ? (
+      <Button
+        variant="primary"
+        size="page-action"
+        onClick={() => {
+          waiting.onOpenChange(true);
+        }}
+      >
+        Answer
+      </Button>
+    ) : (
+      prompt
+    );
+  const title = identity && (
+    <span className={css.identity}>
+      <AgentFace agent={identity} size="roster" />
+      <span className={css.name}>{identity.name}</span>
+      {trackRecord && (
+        <TrackRecord variant="line" current={trackRecord.current} />
+      )}
+    </span>
+  );
+  const cards = record && (
+    <AgentRecordContent
+      record={record}
+      phone={phone}
+      inPane={!!roster}
+      released={released}
+    />
+  );
+  const dock = phone && action && (
+    <Dock variant="workspace" label="Agent actions">
+      {action}
+    </Dock>
+  );
+  const rosterContent = roster && (
+    <div className={css.roster}>
+      <PageHeader variant="list" title="My agents" metadata={roster.label} />
+      <SearchField
+        data-section-search=""
+        label="Find an agent"
+        value={roster.query}
+        onValueChange={roster.onQueryChange}
+      />
+      <Card className={css.rosterCards}>
+        <ul>
+          {roster.entries
+            .filter(({ name }) =>
+              name
+                .toLocaleLowerCase()
+                .includes(roster.query.trim().toLocaleLowerCase()),
+            )
+            .map((entry) => (
+              <li key={entry.id}>
+                <AgentRow
+                  variant="roster"
+                  agent={entry}
+                  phone={phone}
+                  status={{
+                    label: entry.statusLabel ?? entry.status,
+                    tone: statusTones[entry.status],
+                  }}
+                  selected={identity?.id === entry.id}
+                  onOpen={() => {
+                    roster.onSelect(entry.id);
+                  }}
+                />
+              </li>
+            ))}
+        </ul>
+      </Card>
+    </div>
+  );
+  const pane = {
+    open: !!record,
+    label: identity?.name ?? "My agents",
+    onOpenChange: (open: boolean) => {
+      if (!open) onBack();
+    },
+    footer: phone ? (
+      action
+    ) : (
+      <>
+        {record?.onDisconnect && (
+          <Button variant="ghost" onClick={record.onDisconnect}>
+            Disconnect {identity?.name}…
+          </Button>
+        )}
+        {action}
+      </>
+    ),
+  };
+  return (
+    <div className={css.page} data-phone={phone || undefined}>
+      {roster && phone ? (
+        <>
+          {rosterContent}
+          {record && (
+            <SidePanel
+              {...pane}
+              variant="record"
+              closeLabel="Close agent"
+              recordHeader={{ title, actions: optionButton }}
+            >
+              {cards}
+            </SidePanel>
+          )}
+        </>
+      ) : roster ? (
+        <SidePanel
+          {...pane}
+          variant="record"
+          list={rosterContent}
+          recordHeader={{ title, actions: optionButton }}
+        >
+          {cards}
+        </SidePanel>
+      ) : (
+        <>
+          {phone && <div className={css.back}>{back}</div>}
+          {record && (
+            <PageHeader
+              className={css.pageHeader}
+              variant={phone ? undefined : "list"}
+              title={title}
+              description={record.disconnectedNote}
+              actions={
+                <>
+                  {!phone && action}
+                  {optionButton}
+                </>
+              }
+            />
+          )}
+          {offline && (
+            <OfflineNotice onRetry={offline}>
+              You’re offline. This is the last saved copy.
+            </OfflineNotice>
+          )}
+          {readOnlyNote && <p role="status">{readOnlyNote}</p>}
+          {receipt && <p role="status">{receipt}</p>}
+          {cards}
+          {dock && (phoneFooter ? createPortal(dock, phoneFooter) : dock)}
+        </>
+      )}
+      <DisconnectDialog
+        selection={disconnect}
+        phone={phone}
+        offline={!!offline}
+      />
+      {modal && (
+        <ActionDialog
+          title={modal.title}
+          backLabel="Back to agent"
+          description={modal.description}
+          phone={phone}
+          actions={modal.actions}
+          onClose={modal.onClose}
+        >
+          {modal.body}
+        </ActionDialog>
+      )}
+      {waiting?.open && request && waiting.decide && (
+        <ActionDialog
+          title="Waiting on you"
+          backLabel="Back to agent"
+          phone={phone}
+          onClose={() => {
+            waiting.onOpenChange(false);
+          }}
+        >
+          <p>{request.question}</p>
+          <InlineDecision
+            request={request}
+            phone={phone}
+            shortcuts={false}
+            onDecision={waiting.decide}
+            held={waiting.outcome}
+            onUndo={waiting.onUndo}
+          />
+        </ActionDialog>
+      )}
+    </div>
+  );
+}

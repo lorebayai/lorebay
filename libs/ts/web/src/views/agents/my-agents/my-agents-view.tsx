@@ -1,0 +1,1160 @@
+"use client";
+
+import {
+  NamedOrderMotion,
+  useNamedOrderMotion,
+} from "../../../shell/list-motion";
+import { OverlayPresence } from "../../../shell/overlay-presence";
+import { AgentFace, AgentRow } from "@lorebay/ui/at-work-now";
+import { AgentSpend, type AgentSpendProps } from "@lorebay/ui/agent-spend";
+import {
+  ConnectedTools,
+  type ConnectedToolsProps,
+} from "@lorebay/ui/connected-tools";
+import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
+import { AgentPromptCopy } from "../join-prompt/join-view";
+import { DialogTitle } from "@lorebay/ui/dialog";
+import { Dock } from "@lorebay/ui/dock";
+import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { IconButton } from "@lorebay/ui/icon-button";
+import {
+  ReturnedAndFailed,
+  type ReturnedAndFailedProps,
+} from "@lorebay/ui/returned-and-failed";
+import { Link } from "@lorebay/ui/link";
+import { OutcomeLine } from "@lorebay/ui/request-pane";
+import { SearchField } from "@lorebay/ui/search-field";
+import { SetupCard } from "@lorebay/ui/setup-card";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { SortControl } from "@lorebay/ui/sort-control";
+import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { Bot, Check, Ellipsis, Search } from "lucide-react";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { isReleased } from "../../../release";
+import { routePath, routes, type RouteId } from "../../../routes";
+import {
+  AppFrame,
+  FrameWebBase,
+  type AppFrameProps,
+} from "../../../shell/app-frame";
+import { AddressStateView } from "../../../shell/not-found/address-state-view";
+import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
+import {
+  InlineDecision,
+  InlineDecisionEvidence,
+} from "../../spaces/requests/waiting-on-you/inline-decision";
+import type { Decide, Request } from "../../spaces/requests/request";
+import {
+  DisconnectDialog,
+  type DisconnectSubject,
+} from "../disconnect/disconnect-dialog";
+import {
+  JoinCard,
+  JoinFlow,
+  type JoinCardProps,
+  type JoinFlowProps,
+} from "../join-prompt/join-view";
+import { AgentDetail, statusTones } from "./agent-detail";
+import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
+import {
+  connectionFor,
+  groups,
+  matchingAgents,
+  sortAgents,
+  type AgentActions,
+  type AgentDecision,
+  type AgentOrder,
+  type AgentRecord,
+  type AgentSpace,
+} from "./model";
+import styles from "./my-agents-view.module.css";
+
+type Selection =
+  { kind: "agent" | "request"; id: string } | { kind: "join" } | null;
+type Empty = {
+  createSpaceHref?: string;
+  connectHref?: string;
+  goalHref?: string;
+  sample?: AgentRecord;
+};
+export interface MyAgentsViewProps {
+  frame: Omit<
+    AppFrameProps,
+    "children" | "area" | "hideDesktopHeader" | "phoneWorkspaceFooter"
+  >;
+  namespace: string;
+  phone: boolean;
+  records: readonly AgentRecord[];
+  sponsoredCount: number;
+  personalAgents: number;
+  namespaceKind: "personal" | "org";
+  username?: string;
+  otherNamespaces?: readonly { slug: string; name: string; count: number }[];
+  agentSpend?: Omit<AgentSpendProps, "size">;
+  connectedTools?: Omit<ConnectedToolsProps, "size">;
+  returnedAndFailed?: Omit<ReturnedAndFailedProps, "size">;
+  spaces: readonly AgentSpace[];
+  state?:
+    | "ready"
+    | "loading"
+    | "offline"
+    | "offline-cached"
+    | "not-found"
+    | "no-access";
+  selection: Selection;
+  onSelection: (selection: Selection) => void;
+  canAnswer?: (requestId: string) => boolean;
+  actionsFor?: (id: string) => AgentActions | undefined;
+  decisions?: Readonly<Record<string, AgentDecision | undefined>>;
+  onDecision?: (
+    requestId: string,
+    ...details: Parameters<Decide>
+  ) => ReturnType<Decide>;
+  join?: Omit<JoinCardProps, "namespace" | "phone" | "offline">;
+  joinFlow?: Omit<
+    JoinFlowProps,
+    keyof JoinCardProps | "released" | "onClose" | "lifecycle"
+  >;
+  empty?: Empty;
+  history?: readonly (AgentRecord & { historyLine: string })[];
+  historyOpen?: boolean;
+  onDisconnectAll?: () => void;
+  disconnect?: {
+    subject: DisconnectSubject;
+    onClose: () => void;
+    onConfirm: () => void | Promise<void>;
+  };
+  viewerNote?: string;
+  filters: FilterSelections;
+  onFilters: (filters: FilterSelections) => void;
+  search: string;
+  onSearch: (query: string) => void;
+  order: AgentOrder;
+  onOrder: (order: AgentOrder) => void;
+  receipt?: string;
+  onBack: () => void;
+  onRefresh?: () => void;
+}
+
+function RosterRow({
+  record,
+  phone,
+  selected,
+  expandedRequest,
+  requestOpen,
+  openerId,
+  onOpen,
+  onDetails,
+}: {
+  record: AgentRecord;
+  phone: boolean;
+  selected?: boolean;
+  expandedRequest?: boolean;
+  requestOpen?: boolean;
+  openerId?: string;
+  onOpen?: () => void;
+  onDetails?: (trigger: HTMLElement) => void;
+}) {
+  const readOnly = record.connection === "read-only";
+  const line = readOnly
+    ? record.line
+      ? `Last read · ${record.line}`
+      : "Nothing read yet"
+    : expandedRequest
+      ? (record.task?.title ?? record.line)
+      : record.line;
+  return (
+    <AgentRow
+      variant="roster"
+      agent={record}
+      vendor={record.vendor}
+      status={{
+        label: record.statusLabel ?? record.status,
+        tone: statusTones[record.status],
+      }}
+      line={line}
+      sponsor={record.sponsor}
+      activity={!readOnly ? record.activity : undefined}
+      phone={phone}
+      wrapLine={readOnly}
+      selected={selected}
+      requestOpen={requestOpen}
+      openerId={openerId}
+      onOpen={onOpen}
+      onDetails={onDetails}
+    />
+  );
+}
+
+function AgentSetup({
+  namespace,
+  phone,
+  join,
+  empty,
+  offline,
+  hasSpaces,
+  onJoin,
+}: {
+  namespace: string;
+  phone: boolean;
+  join?: MyAgentsViewProps["join"];
+  empty?: Empty;
+  offline: boolean;
+  hasSpaces: boolean;
+  onJoin: () => void;
+}) {
+  const sampleHeading = useRef<HTMLHeadingElement>(null);
+  if (!join && hasSpaces)
+    return <p>Your agents can only read in {namespace}.</p>;
+  return (
+    <section className={styles.setup} aria-label="Set up your agent">
+      {join && hasSpaces && empty?.connectHref && empty.goalHref && !offline ? (
+        <SetupCard
+          step={join.connected ? "join" : "connect"}
+          data={{
+            tool: "your tool",
+            space: join.target.name,
+            agent: "Your agent",
+          }}
+          joinPrompt={join.target.prompt}
+          connectHref={empty.connectHref}
+          goalHref={empty.goalHref}
+          focusAfterExit={sampleHeading}
+          onConnect={join.onConnect}
+        />
+      ) : join && hasSpaces ? (
+        <JoinCard
+          {...join}
+          namespace={namespace}
+          phone={phone}
+          offline={offline}
+          primary
+        />
+      ) : (
+        <Card className={styles.setupCard}>
+          <h2>
+            {join || empty?.createSpaceHref
+              ? "Create your first space"
+              : "You don’t have any agents yet"}
+          </h2>
+          <p>Your agent can join once you have a space.</p>
+          <div className={styles.setupActions}>
+            {join && (
+              <Button
+                size={phone ? "touch" : "lg"}
+                variant="primary"
+                disabled={offline}
+                onClick={onJoin}
+              >
+                Set up with your agent
+              </Button>
+            )}
+            {empty?.createSpaceHref && !offline && (
+              <Link href={empty.createSpaceHref}>
+                {join ? "or create it here" : "Create a space"}
+              </Link>
+            )}
+          </div>
+        </Card>
+      )}
+      {empty?.sample && (
+        <Tray>
+          <TrayHeader
+            icon={Bot}
+            heading={
+              <h2 tabIndex={-1} ref={sampleHeading}>
+                Sample
+              </h2>
+            }
+          />
+          <Card className={styles.rosterSheet}>
+            <RosterRow record={empty.sample} phone={phone} />
+          </Card>
+        </Tray>
+      )}
+    </section>
+  );
+}
+
+function AgentRequest({
+  request,
+  record,
+  phone,
+}: {
+  request: Request;
+  record: AgentRecord;
+  phone: boolean;
+}) {
+  if (!phone)
+    return <p className={styles.inlineQuestion}>{request.question}</p>;
+  return (
+    <div className={styles.request}>
+      <p className={styles.requestByline}>
+        <strong dir="auto">{record.name}</strong>
+        {record.harness && (
+          <HarnessLogo harness={record.harness} presentation="nested" />
+        )}{" "}
+        asks · {request.age}
+      </p>
+      <p className={styles.requestTarget}>
+        {record.spaces.find(({ id }) => id === request.target.spaceId)?.name} ·{" "}
+        <Link href={request.target.href}>
+          {request.target.title}
+          {request.target.objectKey && ` · ${request.target.objectKey}`}
+        </Link>
+      </p>
+      <DialogTitle className={styles.question} render={<h2 />}>
+        “{request.question}”
+      </DialogTitle>
+      {request.meanwhile && (
+        <p className={styles.meanwhile}>Meanwhile · “{request.meanwhile}”</p>
+      )}
+    </div>
+  );
+}
+
+function RosterDecision({
+  record,
+  phone,
+  held,
+  offline,
+  canAnswer,
+  onDecision,
+}: {
+  record: AgentRecord;
+  phone: boolean;
+  held?: AgentDecision;
+  offline: boolean;
+  canAnswer?: boolean;
+  onDecision?: MyAgentsViewProps["onDecision"];
+}) {
+  const region = useRef<HTMLDivElement>(null);
+  const wasHeld = useRef(Boolean(held?.undo && canAnswer && !offline));
+  const undo = Boolean(held?.undo && canAnswer && !offline);
+  useLayoutEffect(() => {
+    if (undo !== wasHeld.current) {
+      region.current
+        ?.querySelector<HTMLElement>(undo ? "[data-outcome] button" : "button")
+        ?.focus({ preventScroll: true });
+      wasHeld.current = undo;
+    }
+  }, [undo]);
+  const request = record.request;
+  if (!request) return null;
+  const outcome = held?.outcome;
+  const onUndo = canAnswer && !offline ? held?.undo : undefined;
+  return (
+    <div className={styles.decision} ref={region}>
+      <InlineDecisionEvidence request={request} />
+      {outcome ? (
+        <div className={styles.outcome} data-phone={phone || undefined}>
+          <Check size={18} aria-hidden="true" />
+          <OutcomeLine
+            className={styles.outcomeLine}
+            words={outcome.message ?? `${outcome.verb} · ${outcome.answer}`}
+            action={onUndo && { label: "Undo", run: onUndo }}
+          />
+        </div>
+      ) : (
+        <InlineDecision
+          request={request}
+          phone={phone}
+          shortcuts={false}
+          holdKeyboardPicks
+          askerTint={record.decisionTint}
+          onDecision={(...details) => {
+            if (!offline && canAnswer)
+              return onDecision?.(request.id, ...details);
+          }}
+          override={
+            offline || !canAnswer || !onDecision ? (
+              <p>
+                {offline
+                  ? "Reconnect to answer."
+                  : "You can read this request."}
+              </p>
+            ) : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+export function MyAgentsView({
+  frame,
+  namespace,
+  phone,
+  records,
+  sponsoredCount,
+  personalAgents,
+  namespaceKind,
+  username,
+  otherNamespaces,
+  agentSpend,
+  connectedTools,
+  returnedAndFailed,
+  spaces,
+  state = "ready",
+  selection,
+  onSelection,
+  canAnswer,
+  decisions,
+  onDecision,
+  actionsFor,
+  join,
+  joinFlow,
+  empty,
+  history = [],
+  historyOpen,
+  onDisconnectAll,
+  disconnect,
+  viewerNote,
+  filters,
+  onFilters,
+  search,
+  onSearch,
+  order,
+  onOrder,
+  receipt,
+  onBack,
+  onRefresh,
+}: MyAgentsViewProps) {
+  const webBase = useContext(FrameWebBase);
+  const rosterHeading = useId();
+  const rosterId = useId();
+  const {
+    list: orderList,
+    intent: orderIntent,
+    select: selectOrder,
+  } = useNamedOrderMotion(order);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [more, setMore] = useState(false);
+  const [detailFocus, setDetailFocus] = useState<AgentPaneFocusReturn>();
+  const searchInput = useRef<HTMLInputElement>(null);
+  const connectTrigger = useRef<HTMLButtonElement>(null);
+  const joinDock = useRef<HTMLDivElement>(null);
+  const restoreJoinFocus = useRef<
+    (() => HTMLElement | null | undefined) | undefined
+  >(undefined);
+  useEffect(() => {
+    if (phone && searchOpen) searchInput.current?.focus();
+  }, [phone, searchOpen]);
+  useLayoutEffect(() => {
+    const restore = restoreJoinFocus.current;
+    if (selection || !restore) return;
+    restoreJoinFocus.current = undefined;
+    const frame = requestAnimationFrame(() =>
+      restore()?.focus({ preventScroll: true }),
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [selection]);
+
+  function inFrame(content: ReactNode, footer?: ReactNode) {
+    return (
+      <AppFrame
+        {...frame}
+        area="agents"
+        hideDesktopHeader
+        phoneWorkspaceFooter={footer}
+      >
+        {content}
+      </AppFrame>
+    );
+  }
+
+  if (state === "not-found" || state === "no-access")
+    return inFrame(
+      <AddressStateView
+        state={state === "not-found" ? "unknown" : state}
+        onBack={onBack}
+        phone={phone}
+      />,
+    );
+  if (state === "offline")
+    return inFrame(
+      <AddressStateView
+        state="offline"
+        onRetry={onRefresh ?? onBack}
+        phone={phone}
+      />,
+    );
+  if (state === "loading")
+    return inFrame(
+      <section
+        className={styles.workspace}
+        data-phone={phone || undefined}
+        aria-busy="true"
+        aria-label="Loading My agents"
+      >
+        <header className={styles.header}>
+          <h1>My agents</h1>
+        </header>
+        <Card className={styles.loadingRows}>
+          {[54, 72, 61, 46, 67].map((width) => (
+            <div className={styles.loadingRow} key={width}>
+              <Skeleton shape="block" className={styles.loadingTile} />
+              <div className={styles.loadingWords}>
+                <Skeleton style={{ inlineSize: `${String(width)}%` }} />
+                <Skeleton />
+              </div>
+              <Skeleton className={styles.loadingLine} />
+            </div>
+          ))}
+        </Card>
+        {!phone && (
+          <Card className={styles.loadingAside}>
+            <Skeleton />
+            <Skeleton />
+            <Skeleton shape="block" className={styles.loadingPrompt} />
+            <Skeleton shape="block" className={styles.loadingButton} />
+          </Card>
+        )}
+      </section>,
+    );
+
+  const offline = state === "offline-cached";
+  const allowedRoute = (id: RouteId) =>
+    isReleased(routes[id].surface, frame.released) &&
+    (frame.restrictedTo == null || frame.restrictedTo.includes(id));
+  const canOpenAgent = allowedRoute("agent");
+  const returnedWidget = isReleased("returned_failed", frame.released)
+    ? returnedAndFailed
+    : undefined;
+  const inboxHref = allowedRoute("inbox")
+    ? (frame.accountLinks?.personal.inbox ?? webBase + routePath("inbox"))
+    : undefined;
+  const namespaceLinks = !allowedRoute("my_agents")
+    ? []
+    : namespaceKind === "org"
+      ? username && personalAgents > 0
+        ? [
+            {
+              slug: username,
+              name: "your personal namespace",
+              count: personalAgents,
+            },
+          ]
+        : []
+      : (otherNamespaces?.filter(({ count }) => count > 0) ?? []);
+  const showGroups = sponsoredCount >= 6;
+  const showRosterControls = showGroups;
+  const rosterOrder = showRosterControls ? order : "name";
+  const visible = sortAgents(
+    showGroups ? matchingAgents(records, filters, search) : records,
+    rosterOrder,
+  );
+  const shown =
+    canOpenAgent && selection?.kind === "agent"
+      ? records.find(({ id }) => id === selection.id)
+      : undefined;
+  const answer =
+    selection?.kind === "request"
+      ? records.find(({ request }) => request?.id === selection.id)
+      : undefined;
+  const waiting = records.find(
+    ({ status, request }) =>
+      status === "Waiting on you" && request && !decisions?.[request.id],
+  );
+  const noAgents = !records.length;
+  const size = phone ? "touch" : "lg";
+  const grouped = showGroups && rosterOrder === "attention";
+  const canJoinFromMore = Boolean(phone && waiting && join);
+  const hasMore = !noAgents && Boolean(onDisconnectAll || canJoinFromMore);
+  const joinCard = join && {
+    ...join,
+    namespace,
+    phone,
+    offline,
+    connectButton: connectTrigger,
+    onConnect: () => {
+      restoreJoinFocus.current = () => connectTrigger.current;
+      join.onConnect();
+    },
+  };
+  const openJoin = (restore?: () => HTMLElement | null | undefined) => {
+    restoreJoinFocus.current = restore;
+    onSelection({ kind: "join" });
+  };
+  const close = () => {
+    setDetailFocus(undefined);
+    onSelection(null);
+  };
+  const blocks = [
+    {
+      id: "status",
+      label: "Status",
+      options: groups.map(({ key }) => ({ value: key, label: key })),
+    },
+    {
+      id: "space",
+      label: "Space",
+      options: [
+        ...spaces.map(({ id, name }) => ({ value: id, label: name })),
+        ...(records.some(({ spaces }) => !spaces.length)
+          ? [{ value: "unassigned", label: "No space yet" }]
+          : []),
+      ],
+    },
+    {
+      id: "tool",
+      label: "Tool",
+      options: [
+        ...new Map(
+          records.map(({ harness, vendor }) => [harness ?? "", vendor]),
+        ),
+      ].map(([value, label]) => ({ value, label })),
+    },
+    {
+      id: "connection",
+      label: "Connection",
+      options: [
+        { value: "live", label: "Connected" },
+        { value: "expired", label: "Needs sign-in" },
+        ...(records.some((record) => connectionFor(record) === "read-only")
+          ? [{ value: "read-only", label: "Reads only" }]
+          : []),
+      ],
+    },
+  ].map(({ id, label, options }) => ({
+    id,
+    label,
+    options: options.map((option) => ({
+      ...option,
+      count: matchingAgents(records, { [id]: [option.value] }, "").length,
+    })),
+  }));
+
+  function decisionFor(record: AgentRecord) {
+    const request = record.request;
+    if (!request) return null;
+    return (
+      <RosterDecision
+        key={request.id}
+        record={record}
+        phone={phone}
+        held={decisions?.[request.id]}
+        canAnswer={canAnswer?.(request.id)}
+        onDecision={onDecision}
+        offline={offline}
+      />
+    );
+  }
+
+  function renderRows(items: readonly AgentRecord[]) {
+    return items.map((record) => {
+      const request = record.request;
+      const answered = request && decisions?.[request.id];
+      const current = answer?.id === record.id;
+      const opensRequest =
+        request &&
+        ((record.status === "Waiting on you" && !answered) || answered?.undo);
+      const openerId = `${rosterId}-${record.id}`;
+      const openDetails = (trigger?: HTMLElement) => {
+        if (!canOpenAgent) return;
+        setDetailFocus(trigger ? { trigger, fallbackId: openerId } : undefined);
+        onSelection({ kind: "agent", id: record.id });
+      };
+      const failedRecovery =
+        !phone && record.status === "Failed"
+          ? actionsFor?.(record.id)?.retryPrompt
+          : undefined;
+      return (
+        <li key={`agent:${record.id}`} data-roster-row>
+          <RosterRow
+            record={record}
+            phone={phone}
+            expandedRequest={!phone && (current || Boolean(answered?.undo))}
+            selected={current || shown?.id === record.id}
+            requestOpen={opensRequest ? current : undefined}
+            openerId={openerId}
+            onDetails={opensRequest && canOpenAgent ? openDetails : undefined}
+            onOpen={
+              opensRequest || canOpenAgent
+                ? () => {
+                    if (current) close();
+                    else if (opensRequest)
+                      onSelection({ kind: "request", id: request.id });
+                    else openDetails();
+                  }
+                : undefined
+            }
+          />
+          {failedRecovery && (
+            <div className={styles.failedRecovery}>
+              <p>{record.outcome ?? record.line}</p>
+              <AgentPromptCopy
+                size={size}
+                variant="ghost"
+                text={failedRecovery}
+                label="Copy a prompt to retry"
+                disabled={offline}
+              />
+            </div>
+          )}
+          {((!phone && current) || (answered?.undo && (!phone || !current))) &&
+            request && (
+              <div className={styles.answers}>
+                {!phone && (
+                  <AgentRequest
+                    request={request}
+                    record={record}
+                    phone={false}
+                  />
+                )}
+                {decisionFor(record)}
+              </div>
+            )}
+        </li>
+      );
+    });
+  }
+
+  const rosterRows = grouped
+    ? groups.flatMap(({ key, statuses }) => {
+        const items = visible.filter(({ status }) =>
+          (statuses as readonly string[]).includes(status),
+        );
+        return items.length
+          ? [
+              <li key={`group:${key}`} className={styles.groupHeading}>
+                <h3>
+                  {key}
+                  <small>{items.length}</small>
+                </h3>
+              </li>,
+              ...renderRows(items),
+            ]
+          : [];
+      })
+    : renderRows(visible);
+
+  const searchControl = (
+    <SearchField
+      data-section-search=""
+      label="Search agents"
+      value={search}
+      inputRef={searchInput}
+      onValueChange={onSearch}
+      className={styles.search}
+    />
+  );
+  const filterControl = (
+    <FilterBar
+      variant="staged"
+      className={phone ? styles.phoneFilters : undefined}
+      fields={blocks}
+      value={filters}
+      onValueChange={onFilters}
+      getResultCount={(draft) => matchingAgents(records, draft, search).length}
+      labels={{
+        results: (count) =>
+          `${String(count)} ${count === 1 ? "agent" : "agents"}`,
+      }}
+    />
+  );
+  const sortControl = (
+    <SortControl
+      value={order}
+      options={[
+        { value: "attention", label: "Attention first" },
+        { value: "name", label: "A to Z" },
+      ]}
+      onValueChange={(value) => {
+        if (value === "attention" || value === "name") {
+          selectOrder(value);
+          onOrder(value);
+        }
+      }}
+      size={phone ? "phone" : "sm"}
+      presentation={phone ? "sheet" : "popover"}
+    />
+  );
+
+  const joinFlowProps =
+    selection?.kind === "join" && joinCard && joinFlow
+      ? { ...joinCard, ...joinFlow, released: frame.released, onClose: close }
+      : undefined;
+  const pane = shown ? (
+    <AgentDetail
+      key={shown.id}
+      record={shown}
+      released={frame.released}
+      actions={actionsFor?.(shown.id)}
+
+      phone={phone}
+      viewerNote={viewerNote}
+      offline={offline}
+      focusReturn={
+        detailFocus?.fallbackId === `${rosterId}-${shown.id}`
+          ? detailFocus
+          : undefined
+      }
+      onClose={close}
+    />
+  ) : joinFlowProps && !phone ? (
+    <JoinFlow {...joinFlowProps} />
+  ) : !phone &&
+    answer?.request &&
+    !visible.some(({ id }) => id === answer.id) ? (
+    <AgentPane
+      variant="request"
+      title={answer.request.question}
+      onClose={close}
+      actions={decisionFor(answer)}
+    >
+      <p className={styles.requestTarget}>
+        {answer.name} asks · {answer.request.age} ·{" "}
+        <Link href={answer.request.target.href}>
+          {answer.request.target.title}
+          {answer.request.target.objectKey &&
+            ` · ${answer.request.target.objectKey}`}
+        </Link>
+      </p>
+      {answer.request.meanwhile && (
+        <p className={styles.meanwhile}>
+          Meanwhile · “{answer.request.meanwhile}”
+        </p>
+      )}
+    </AgentPane>
+  ) : null;
+
+  const dock =
+    phone && !noAgents && !selection && (waiting || (join && !offline)) ? (
+      <div ref={joinDock}>
+        <Dock
+          variant="compact"
+          action={{
+            id: waiting?.request?.id ?? "join",
+            title: waiting?.request?.question ?? "Join from chat",
+            actor: waiting && <AgentFace agent={waiting} size="compact" />,
+            short: waiting ? (
+              <span>
+                {waiting.name}{" "}
+                {waiting.harness && (
+                  <HarnessLogo
+                    harness={waiting.harness}
+                    presentation="nested"
+                  />
+                )}
+              </span>
+            ) : (
+              "Join from chat"
+            ),
+            subtitle: waiting ? "Waiting on you" : "",
+            openLabel: waiting ? "Review" : "Copy the join prompt",
+            openDirect: () => {
+              if (waiting?.request)
+                onSelection({ kind: "request", id: waiting.request.id });
+              else openJoin(() => joinDock.current?.querySelector("button"));
+            },
+            actions: null,
+          }}
+        />
+      </div>
+    ) : null;
+
+  return inFrame(
+    <section
+      className={styles.workspace}
+      data-empty={(noAgents && !pane) || undefined}
+      data-phone={phone || undefined}
+      data-grouped-roster={showGroups || undefined}
+      aria-label="My agents"
+    >
+      <header className={styles.header}>
+        <div className={styles.titleLine}>
+          <h1 tabIndex={-1}>My agents</h1>
+          {!noAgents && (
+            <span>
+              {records.length} {records.length === 1 ? "agent" : "agents"}
+            </span>
+          )}
+        </div>
+        <div className={styles.headerActions}>
+          {showRosterControls && phone && (
+            <>
+              <IconButton
+                data-section-search=""
+                label="Search agents"
+                icon={Search}
+                aria-expanded={searchOpen}
+                onClick={() => {
+                  setSearchOpen(!searchOpen);
+                }}
+              />
+              {filterControl}
+            </>
+          )}
+          {hasMore && (
+            <IconButton
+              label="More agent actions"
+              icon={Ellipsis}
+              aria-expanded={more}
+              onClick={() => {
+                setMore(!more);
+              }}
+            />
+          )}
+        </div>
+      </header>
+      {(agentSpend || connectedTools || returnedWidget) && (
+        <div className={styles.widgetBand}>
+          {agentSpend && (
+            <AgentSpend {...agentSpend} size={phone ? "phone" : "M"} />
+          )}
+          {connectedTools && (
+            <ConnectedTools {...connectedTools} size={phone ? "phone" : "S"} />
+          )}
+          {returnedWidget && (
+            <ReturnedAndFailed
+              {...returnedWidget}
+              size={phone ? "phone" : "M"}
+            />
+          )}
+        </div>
+      )}
+      {offline && (
+        <div className={styles.notice}>
+          <OfflineNotice onRetry={onRefresh} />
+        </div>
+      )}
+      <div className={styles.main}>
+        {more && hasMore && (
+          <div className={styles.more}>
+            {canJoinFromMore && (
+              <Button
+                size={size}
+                disabled={offline}
+                onClick={(event) => {
+                  const trigger = event.currentTarget;
+                  openJoin(() => trigger);
+                }}
+              >
+                Copy the join prompt
+              </Button>
+            )}
+            {onDisconnectAll && (
+              <Button
+                size={size}
+                variant="ghost"
+                disabled={offline}
+                onClick={onDisconnectAll}
+              >
+                Disconnect all in {namespace}…
+              </Button>
+            )}
+          </div>
+        )}
+        {viewerNote && !(phone && shown) && (
+          <p className={styles.note}>{viewerNote}</p>
+        )}
+        {namespaceLinks.map(({ slug, name, count }) => {
+          const href = `${webBase}${routePath("my_agents")}?${new URLSearchParams({ namespace: slug }).toString()}`;
+          return (
+            <p key={slug}>
+              <Link
+                href={href}
+                onClick={(event) => {
+                  if (
+                    event.button !== 0 ||
+                    event.altKey ||
+                    event.ctrlKey ||
+                    event.metaKey ||
+                    event.shiftKey
+                  )
+                    return;
+                  event.preventDefault();
+                  frame.onNavigate(href);
+                }}
+              >
+                {count} more {count === 1 ? "agent" : "agents"} in {name}
+                {" "}
+                <span aria-hidden="true">›</span>
+              </Link>
+            </p>
+          );
+        })}
+        {noAgents && frame.counts.waiting > 0 && inboxHref && (
+          <p>
+            {frame.counts.waiting} waiting on you ·{" "}
+            <Link href={inboxHref}>Open</Link>
+          </p>
+        )}
+        {noAgents ? (
+          <AgentSetup
+            namespace={namespace}
+            phone={phone}
+            empty={empty}
+            join={join}
+            offline={offline}
+            hasSpaces={spaces.length > 0}
+            onJoin={openJoin}
+          />
+        ) : (
+          <>
+            {showRosterControls && (
+              <div className={styles.filters}>
+                {phone && searchOpen && searchControl}
+                <div className={styles.controls}>
+                  {!phone && (
+                    <>
+                      {searchControl}
+                      {filterControl}
+                    </>
+                  )}
+                  {sortControl}
+                </div>
+                <div
+                  className={styles.counts}
+                  aria-label="Agent counts by status"
+                >
+                  {blocks
+                    .find(({ id }) => id === "status")
+                    ?.options.map(({ value, label, count }) => {
+                      const selected = filters.status?.includes(value) ?? false;
+                      return (
+                        <Button
+                          key={value}
+                          className={styles.countButton}
+                          size={size}
+                          aria-pressed={selected}
+                          onClick={() => {
+                            onFilters({
+                              ...filters,
+                              status: selected
+                                ? (filters.status ?? []).filter(
+                                    (key) => key !== value,
+                                  )
+                                : [value],
+                            });
+                          }}
+                        >
+                          <span className={styles.countChip} data-mark={value}>
+                            {count} {label.toLocaleLowerCase()}
+                          </span>
+                        </Button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
+            <Tray aria-labelledby={rosterHeading} className={styles.roster}>
+              <TrayHeader
+                icon={Bot}
+                heading={<h2 id={rosterHeading}>Agents in {namespace}</h2>}
+              />
+              <NamedOrderMotion
+                list={orderList}
+                intent={orderIntent}
+                order={rosterOrder}
+                query={search}
+                filters={filters}
+                rowSelector="[data-roster-row]"
+              >
+                <Card ref={orderList} className={styles.rosterSheet}>
+                  {!visible.length ? (
+                    <NoListMatches
+                      message="No agents match"
+                      onClear={() => {
+                        onSearch("");
+                        onFilters({});
+                      }}
+                    />
+                  ) : (
+                    <ul className={styles.list} role="list">
+                      {rosterRows}
+                    </ul>
+                  )}
+                </Card>
+              </NamedOrderMotion>
+            </Tray>
+          </>
+        )}
+        {history.length > 0 && (
+          <details className={styles.history} open={historyOpen || undefined}>
+            <summary>
+              Disconnected in the last 30 days · {history.length}
+            </summary>
+            <Card className={styles.rosterSheet}>
+              <ul className={styles.list}>
+                {history.map((record) => (
+                  <li key={record.id}>
+                    <AgentRow
+                      variant="roster"
+                      agent={record}
+                      line={record.historyLine}
+                      phone={phone}
+                      action={
+                        record.bringBack && (
+                          <Button
+                            variant="ghost"
+                            size={size}
+                            disabled={offline}
+                            onClick={record.bringBack}
+                          >
+                            Bring {record.name} back
+                          </Button>
+                        )
+                      }
+                    />
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          </details>
+        )}
+        {receipt && <p role="status">{receipt}</p>}
+      </div>
+      {!phone && (pane || (!noAgents && joinCard)) && (
+        <aside
+          className={styles.aside}
+          aria-label={
+            shown
+              ? "Agent details"
+              : pane && answer
+                ? "Agent request"
+                : "Join from chat"
+          }
+        >
+          {pane ?? (joinCard && <JoinCard {...joinCard} primary={!waiting} />)}
+        </aside>
+      )}
+      {phone && answer?.request && (
+        <AgentPane
+          phone
+          title={answer.request.question}
+          variant="request"
+          onClose={close}
+          actions={decisionFor(answer)}
+        >
+          <AgentRequest request={answer.request} record={answer} phone />
+        </AgentPane>
+      )}
+      {phone && pane}
+      {phone && (
+        <OverlayPresence selection={joinFlowProps}>
+          {(flow, lifecycle) => <JoinFlow {...flow} lifecycle={lifecycle} />}
+        </OverlayPresence>
+      )}
+      <DisconnectDialog
+        selection={disconnect}
+        phone={phone}
+        offline={offline}
+      />
+    </section>,
+    dock,
+  );
+}

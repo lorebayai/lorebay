@@ -1,0 +1,130 @@
+"use client";
+
+import {
+  AnswerOptions,
+  type AnswerOptionsProps,
+} from "@lorebay/ui/answer-options";
+import { Link } from "@lorebay/ui/link";
+import { RequestChip } from "@lorebay/ui/request-chip";
+import { WaitingHint } from "@lorebay/ui/waiting-card";
+import { useRef, useState, type ReactNode } from "react";
+import type { Decide, Outcome, Request } from "../request";
+import { DecisionActions, DecisionEvidence } from "./decision-view";
+
+const ownAnswer = { id: "own", label: "Write my own answer" };
+
+interface InlineDecisionProps {
+  request: Request;
+  phone: boolean;
+  shortcuts: boolean;
+  onDecision: Decide;
+  held?: Outcome;
+  onUndo?: () => void;
+  initialWrite?: boolean;
+  initialForm?: number;
+  override?: ReactNode;
+  holdKeyboardPicks?: boolean;
+  askerTint?: 1 | 2 | 3;
+  answerLayout?: AnswerOptionsProps["layout"];
+  chatHint?: string;
+}
+
+export function InlineDecision({
+  request,
+  phone,
+  shortcuts,
+  onDecision,
+  held,
+  onUndo,
+  initialWrite,
+  initialForm,
+  override,
+  askerTint,
+  answerLayout,
+  chatHint,
+  holdKeyboardPicks = false,
+}: InlineDecisionProps) {
+  const [refusal, setRefusal] = useState(false);
+  const pending = useRef(false);
+  function decide(...details: Parameters<Decide>) {
+    if (pending.current) return;
+    pending.current = true;
+    setRefusal(false);
+    async function send() {
+      try {
+        await onDecision(...details);
+      } catch {
+        setRefusal(true);
+      } finally {
+        pending.current = false;
+      }
+    }
+    void send();
+  }
+  if (held)
+    return (
+      <p role="status" tabIndex={-1} data-decision-receipt="">
+        {held.message ?? `${held.verb} ${held.answer}`}
+        {onUndo && (
+          <>
+            {" "}
+            ·{" "}
+            <Link render={<button type="button" />} onClick={onUndo}>
+              Undo
+            </Link>
+          </>
+        )}
+      </p>
+    );
+  if (override) return override;
+  const actions = request.options ? (
+    <AnswerOptions
+      variant="stacked"
+      layout={answerLayout}
+      shortcuts={shortcuts}
+      options={[...request.options, ownAnswer]}
+      asker={{ name: request.who ?? request.asker, tint: askerTint }}
+      initialState={
+        initialWrite ? { kind: "editor", option: ownAnswer } : undefined
+      }
+      labels={{ ownAnswerSubmit: "Send answer" }}
+      onPick={({ option, text, keyboard }) => {
+        decide(
+          "Answered",
+          text ?? option.label,
+          (!keyboard || holdKeyboardPicks) && text === undefined,
+          text === undefined ? { pickedOptionId: option.id } : undefined,
+        );
+      }}
+    />
+  ) : (
+    <DecisionActions
+      request={request}
+      phone={phone}
+      stacked
+      initialForm={initialForm}
+      decide={decide}
+    />
+  );
+  return (
+    <>
+      {actions}
+      {refusal && <p role="alert">Couldn’t send your decision. Try again.</p>}
+      <WaitingHint>{chatHint}</WaitingHint>
+    </>
+  );
+}
+
+export function InlineDecisionEvidence({ request }: { request: Request }) {
+  return (
+    <>
+      {request.blocking && <RequestChip kind={request.kind} blocking />}
+      {!request.amount && <DecisionEvidence request={request} />}
+      {request.amount && (
+        <span>
+          {[request.payee, request.approvalPeriod].filter(Boolean).join(" · ")}
+        </span>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,167 @@
+.column {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  grid-area: work;
+}
+
+.facts {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  grid-area: about;
+}
+
+.usage {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  grid-area: usage;
+}
+
+.page,
+.card,
+.work,
+.waiting,
+.roster {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.page[data-phone] .work {
+  gap: var(--space-lg);
+  min-block-size: 116px;
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  grid-template-areas: "work about" "usage about";
+  gap: var(--space-md);
+  align-items: start;
+}
+
+.page:not([data-phone]) {
+  padding-block-start: var(--space-lg);
+}
+
+.pageHeader.pageHeader {
+  flex-flow: row wrap;
+  align-items: start;
+  margin-block-end: 0;
+}
+
+.spread {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  justify-content: space-between;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.identity {
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.name {
+  min-inline-size: 0;
+}
+
+.roster ul {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.rosterCards.rosterCards {
+  padding: 0;
+}
+
+.roster li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.back {
+  justify-self: start;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+  padding-block-start: var(--space-lg);
+}
+
+.loadingTitle {
+  --skeleton-height: 35px;
+
+  inline-size: min(75%, 19rem);
+}
+
+.page[data-phone] .columns,
+.columns[data-in-pane] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "work" "about" "usage";
+}
+
+.loadingGroup {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.loadingGroups {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  gap: var(--space-lg);
+}
+
+.loadingSection {
+  --skeleton-height: 1.125rem;
+
+  inline-size: min(65%, 9rem);
+}
+
+.loadingRow {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: 48px;
+}
+
+.loadingRule {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+}
+
+.loadingLine {
+  --skeleton-height: 1rem;
+
+  inline-size: min(68%, 32rem);
+}
+
+@media (width < 640px),
+  (height <= 430px) and (orientation: landscape) and (pointer: coarse) {
+  .loading {
+    padding-block-start: var(--space-xs);
+  }
+
+  .loadingGroups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -1,0 +1,248 @@
+.card.card {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  padding: var(--space-lg);
+  align-content: start;
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  gap: var(--space-2xs);
+  font: var(--type-label-md);
+}
+
+.picture {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  align-content: start;
+  padding: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
+.stack,
+.promptStack {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+}
+
+.heading svg,
+.connected svg {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.stack h3 {
+  font: var(--type-headline-sm);
+}
+
+.picker.picker {
+  --select-width: 100%;
+
+  inline-size: 100%;
+  min-block-size: var(--space-control-lg);
+}
+
+.field[data-phone] .picker {
+  min-block-size: var(--space-2xl);
+}
+
+.prompt {
+  margin: 0;
+  padding: var(--space-sm);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.hint {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.quiet.quiet {
+  --button-press-scale: 1;
+
+  inline-size: 100%;
+  justify-items: start;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: 0;
+  padding-inline: 0 var(--space-lg);
+  text-align: start;
+}
+
+.quietChevron {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: 0;
+  translate: 0 -50%;
+}
+
+.leftAction.leftAction {
+  justify-self: start;
+  padding-inline: 0;
+  text-align: start;
+}
+
+.toolOptions {
+  display: grid;
+  gap: var(--space-xs);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.illustration {
+  --setup-picture-window-width: 100%;
+}
+
+.steps {
+  --setup-picture-window-width: 100%;
+
+  display: grid;
+  gap: var(--space-xs);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.toolList {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.toolChoice {
+  inline-size: 100%;
+  max-inline-size: 100%;
+  justify-items: start;
+}
+
+.toolChoice[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 var(--space-focus-ring) var(--color-primary);
+}
+
+.toolIdentity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  inline-size: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.picture > span {
+  font: var(--type-label-md);
+}
+
+.copyField {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.manual {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: 100%;
+}
+
+.manual[hidden] {
+  display: none;
+}
+
+.connected {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  font: var(--type-body-md);
+}
+
+.command {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.command code {
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  padding: var(--space-sm);
+}
+
+.advanced summary {
+  min-block-size: var(--space-control-lg);
+  align-content: center;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  cursor: pointer;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.stack[data-phone] {
+  container: join-tools / inline-size;
+}
+
+@container join-tools (width < 11rem) {
+  .toolOptions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.stack[data-phone] .steps {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.stack[data-phone] .toolChoice {
+  justify-items: center;
+  min-block-size: 72px;
+}
+
+.stack[data-phone] .toolIdentity {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2xs);
+  text-align: center;
+}
+
+.toolChoice[data-other] {
+  grid-column: 1 / -1;
+}
+
+.stack[data-phone] .toolOptions > :only-child {
+  grid-column: 1 / -1;
+}
+
+.prompt[data-variant="body"] {
+  border-radius: var(--radius-md);
+  font: var(--type-body-md);
+}
+
+.prompt[data-variant="body"] details,
+.prompt[data-variant="body"] details p {
+  margin-block-start: var(--space-xs);
+}
+
+.prompt[data-variant="body"] summary {
+  cursor: pointer;
+  font: var(--type-label-md);
+}

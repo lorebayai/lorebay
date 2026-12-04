@@ -1,0 +1,80 @@
+.factRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.viewerNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  margin-block: var(--space-sm);
+}
+
+.writesEmpty {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  max-inline-size: 12rem;
+  padding-block-start: var(--space-xs);
+  border-block-start: var(--space-border) dashed var(--color-outline-strong);
+}
+
+.factRow small,
+.actions small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.writes {
+  display: block;
+  max-inline-size: 12rem;
+}
+
+.actions {
+  display: grid;
+  justify-items: stretch;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.morePrompts {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.fold {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.fold summary {
+  cursor: pointer;
+  min-block-size: var(--space-control-lg);
+  align-content: center;
+}
+
+.facts {
+  --fact-list-label-width: min(7rem, 38%);
+}
+
+.phoneFacts.phoneFacts {
+  --fact-list-label-width: min(7rem, 38%);
+  --fact-list-detail-height: var(--space-2xl);
+
+  padding-inline: 0;
+}
+
+.trackRecord {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.trackRecord h3 {
+  font: var(--type-title-md);
+}

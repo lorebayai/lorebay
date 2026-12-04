@@ -1,0 +1,420 @@
+"use client";
+
+import { isOtherTaskKey } from "../../tasks/task-page/task-verdict-reason";
+import { Button, type ButtonProps } from "@lorebay/ui/button";
+import { DialogFooter } from "@lorebay/ui/dialog";
+import { Field, FieldError, FieldLabel } from "@lorebay/ui/field";
+import { Input } from "@lorebay/ui/input";
+import {
+  ReasonField,
+  resolveReasonField,
+  type ReasonFieldOption,
+  type ReasonFieldValue,
+} from "@lorebay/ui/reason-field";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectLabel,
+  SelectList,
+  SelectTrigger,
+  SelectValue,
+} from "@lorebay/ui/select";
+import { Textarea } from "@lorebay/ui/textarea";
+import { useEffect, useId, useRef, useState } from "react";
+import css from "./decision-view.module.css";
+
+export type DecisionReason = {
+  label: string;
+  variant: "optional" | "required";
+  options: readonly ReasonFieldOption[];
+  placeholder?: string;
+  duplicatePlaceholder?: string;
+  duplicateKind?: "task";
+  hint?: string;
+  submit: string;
+  // Request changes requires written words even when the reader chooses a tag.
+  written?: boolean;
+};
+
+export type FocusedReason = {
+  disabled?: boolean;
+  currentTaskKey?: string;
+  focusOnOpen?: boolean;
+};
+
+export type ReasonDraft = {
+  value: ReasonFieldValue;
+  focus: boolean;
+  onValueChange: (value: ReasonFieldValue) => void;
+};
+
+export const emptyReason: ReasonFieldValue = { selectedId: null, text: "" };
+
+export const declineKnowledge: readonly ReasonFieldOption[] = [
+  { id: "duplicate", label: "Duplicate of…" },
+  { id: "untrue", label: "Not true", value: "Not true" },
+  { id: "place", label: "Wrong place", value: "Wrong place" },
+  { id: "unneeded", label: "Not needed", value: "Not needed" },
+];
+export const declineResult: readonly ReasonFieldOption[] = [
+  { id: "duplicate", label: "Duplicate of…" },
+  { id: "unneeded", label: "Not needed", value: "Not needed" },
+  { id: "approach", label: "Wrong approach", value: "Wrong approach" },
+];
+export const changeTags: readonly ReasonFieldOption[] = [
+  { id: "incomplete", label: "Incomplete" },
+  { id: "evidence", label: "Needs evidence" },
+  { id: "errors", label: "Has errors" },
+];
+
+function FocusedReasonFields({
+  form,
+  phone,
+  disabled,
+  value,
+  setValue,
+  duplicate,
+  invalidDuplicate,
+  choiceLabel,
+}: {
+  form: DecisionReason;
+  phone: boolean;
+  disabled?: boolean;
+  value: ReasonFieldValue;
+  setValue: (value: ReasonFieldValue) => void;
+  duplicate: boolean;
+  invalidDuplicate: boolean;
+  choiceLabel?: string;
+}) {
+  const optionalChoice = form.written || form.variant === "optional";
+  const choice = choiceLabel ?? (form.written ? "Tag" : "Reason");
+  const field = (
+    <Field className={css.focusedField}>
+      <FieldLabel>
+        {form.label}
+        {form.variant === "optional" && " (optional)"}
+      </FieldLabel>
+      <Textarea
+        rows={3}
+        required={form.variant === "required"}
+        disabled={disabled}
+        value={value.text}
+        onValueChange={(text) => {
+          setValue({ ...value, text });
+        }}
+      />
+    </Field>
+  );
+  return (
+    <>
+      {(form.written || form.options.length === 0) && field}
+      {form.options.length > 0 && (
+        <div className={css.focusedField}>
+          <Select
+            value={value.selectedId ?? "none"}
+            presentation={phone ? "sheet" : "popover"}
+            disabled={disabled}
+            onValueChange={(id) => {
+              if (typeof id !== "string") return;
+              setValue({
+                selectedId: id === "none" ? null : id,
+                text:
+                  id === "duplicate" || value.selectedId === "duplicate"
+                    ? ""
+                    : value.text,
+              });
+            }}
+          >
+            <SelectLabel>
+              {choice}
+              {optionalChoice && " (optional)"}
+            </SelectLabel>
+            <SelectTrigger className={css.fullChoice}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent sheetTitle={choice}>
+              <SelectList>
+                <SelectItem value="none">
+                  {form.written
+                    ? "No tag"
+                    : optionalChoice
+                      ? "No reason"
+                      : "Choose a reason"}
+                </SelectItem>
+                {form.options.map(({ id, label }) => (
+                  <SelectItem key={id} value={id}>
+                    {id === "duplicate"
+                      ? form.duplicateKind === "task"
+                        ? "Duplicate of T-n"
+                        : "Duplicate of an entry"
+                      : label}
+                  </SelectItem>
+                ))}
+              </SelectList>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+      {duplicate ? (
+        <Field className={css.focusedField} invalid={invalidDuplicate}>
+          <FieldLabel>
+            {form.duplicateKind === "task"
+              ? "Duplicate task key"
+              : "Entry name or key"}
+          </FieldLabel>
+          <Input
+            required
+            disabled={disabled}
+            placeholder={form.duplicateKind === "task" ? "T-41" : undefined}
+            value={value.text}
+            onChange={(event) => {
+              setValue({ ...value, text: event.target.value });
+            }}
+          />
+          {invalidDuplicate && (
+            <FieldError>Enter another task’s key, such as T-41.</FieldError>
+          )}
+        </Field>
+      ) : (
+        !form.written &&
+        form.variant === "optional" &&
+        form.options.length > 0 &&
+        field
+      )}
+    </>
+  );
+}
+
+export function ReasonForm({
+  form,
+  size,
+  phone,
+  send,
+  cancel,
+  stacked,
+  actionSize,
+  actionDensity,
+  stickyFooter,
+  submitVariant,
+  actionClassName,
+  confirmation,
+  focused,
+  compactTaskKey,
+  currentTaskKey,
+  draft,
+}: {
+  form: DecisionReason;
+  size?: "compact";
+  phone: boolean;
+  send: (reason: string) => void;
+  cancel: () => void;
+  stacked?: boolean;
+  actionSize?: ButtonProps["size"];
+  actionDensity?: ButtonProps["density"];
+  stickyFooter?: boolean;
+  submitVariant?: "primary" | "secondary";
+  actionClassName?: string;
+  confirmation?: { blockedLabel: string; tone?: "danger" };
+  focused?: FocusedReason;
+  compactTaskKey?: string;
+  currentTaskKey?: string;
+  /** Holds the reason above the form, so it outlives a remount; the form takes focus only when `focus` is set. */
+  draft?: ReasonDraft;
+}) {
+  const [ownValue, setOwnValue] = useState<ReasonFieldValue>(emptyReason);
+  const value = draft?.value ?? ownValue;
+  const setValue = draft?.onValueChange ?? setOwnValue;
+  const body = useRef<HTMLFormElement>(null);
+  const taskChangeHintId = useId();
+  const compactChanges = Boolean(compactTaskKey && form.written);
+  const duplicate = value.selectedId === "duplicate";
+  const text = value.text.trim();
+  const { filled, value: resolved } = resolveReasonField(value, form.options);
+  const label = form.options.find(({ id }) => id === value.selectedId)?.label;
+  const duplicateText =
+    form.duplicateKind === "task" ? text.toUpperCase() : text;
+  const validDuplicate =
+    !duplicate ||
+    form.duplicateKind !== "task" ||
+    isOtherTaskKey(
+      text,
+      currentTaskKey ?? focused?.currentTaskKey ?? compactTaskKey,
+    );
+  const ready =
+    !focused?.disabled &&
+    validDuplicate &&
+    (form.variant === "optional"
+      ? !duplicate || !!text
+      : form.written || duplicate || form.options.length === 0
+        ? !!text
+        : filled);
+  const focusOnOpen = draft?.focus ?? focused?.focusOnOpen ?? true;
+  useEffect(() => {
+    if (!focusOnOpen) return;
+    body.current
+      ?.querySelector<HTMLElement>("button, textarea")
+      ?.focus({ preventScroll: true });
+    body.current?.scrollIntoView({ block: "nearest" });
+  }, [focusOnOpen]);
+  const buttonSize = actionSize ?? (stacked ? (phone ? "touch" : "lg") : "md");
+  const submitLabel =
+    !ready && confirmation
+      ? duplicate && form.duplicateKind === "task"
+        ? "Enter a task key"
+        : confirmation.blockedLabel
+      : form.submit;
+  const submit = (
+    <Button
+      className={actionClassName}
+      variant={confirmation?.tone ?? submitVariant ?? "primary"}
+      size={buttonSize}
+      density={actionDensity}
+      type="submit"
+      disabled={!ready}
+    >
+      {submitLabel}
+    </Button>
+  );
+  const safe = (
+    <Button
+      type="button"
+      className={actionClassName}
+      size={buttonSize}
+      density={actionDensity}
+      variant={confirmation ? "secondary" : "ghost"}
+      onClick={cancel}
+    >
+      {focused ? "Back" : "Cancel"}
+    </Button>
+  );
+  return (
+    <form
+      ref={body}
+      data-decision-reason=""
+      data-focused={focused ? "" : undefined}
+      data-task-change={compactChanges || undefined}
+      className={css.editor}
+      data-size={size}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!ready) return;
+        const words = duplicate ? `Duplicate of ${duplicateText}` : text;
+        send(
+          form.written
+            ? [label, words].filter(Boolean).join(" · ")
+            : duplicate
+              ? words
+              : [label, text].filter(Boolean).join(" · ") || resolved,
+        );
+      }}
+      onKeyDown={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          event.target instanceof HTMLTextAreaElement
+        ) {
+          event.preventDefault();
+          event.currentTarget.requestSubmit();
+          return;
+        }
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancel();
+      }}
+    >
+      {compactChanges ? (
+        <>
+          <div
+            className={css.taskChangeTags}
+            role="group"
+            aria-label="What should change?"
+          >
+            {form.options.map(({ id, label }) => {
+              const pressed = value.selectedId === id;
+              return (
+                <Button
+                  key={id}
+                  type="button"
+                  size={phone ? "touch" : "md"}
+                  aria-pressed={pressed}
+                  disabled={focused?.disabled}
+                  onClick={() => {
+                    setValue({ ...value, selectedId: pressed ? null : id });
+                  }}
+                >
+                  <span className={css.taskChangeTag}>{label}</span>
+                </Button>
+              );
+            })}
+          </div>
+          <Field className={css.focusedField}>
+            <FieldLabel>{form.label}</FieldLabel>
+            <Textarea
+              aria-describedby={form.hint ? taskChangeHintId : undefined}
+              rows={1}
+              required
+              disabled={focused?.disabled}
+              value={value.text}
+              onValueChange={(text) => {
+                setValue({ ...value, text });
+              }}
+            />
+          </Field>
+          {form.hint && (
+            <p className={css.taskChangeHint} id={taskChangeHintId}>
+              {form.hint}
+            </p>
+          )}
+        </>
+      ) : focused || compactTaskKey ? (
+        <FocusedReasonFields
+          form={form}
+          phone={phone}
+          disabled={focused?.disabled}
+          value={value}
+          setValue={setValue}
+          duplicate={duplicate}
+          invalidDuplicate={duplicate && !!text && !validDuplicate}
+          choiceLabel={compactTaskKey && !form.written ? form.label : undefined}
+        />
+      ) : (
+        <ReasonField
+          label={form.label}
+          size={phone ? "phone" : "default"}
+          variant={form.variant}
+          options={form.options}
+          placeholder={
+            duplicate
+              ? (form.duplicatePlaceholder ?? "Which one? Its name or key")
+              : form.placeholder
+          }
+          hint={form.hint}
+          value={value}
+          onValueChange={setValue}
+        />
+      )}
+      {confirmation ? (
+        <DialogFooter
+          className={css.confirmationActions}
+          data-phone={phone || undefined}
+        >
+          {submit}
+          {safe}
+        </DialogFooter>
+      ) : (
+        <div
+          className={css.actions}
+          data-pair
+          data-stacked={stacked || undefined}
+          data-sticky={stickyFooter || undefined}
+        >
+          {submit}
+          {safe}
+        </div>
+      )}
+    </form>
+  );
+}

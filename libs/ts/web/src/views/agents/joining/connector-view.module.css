@@ -1,0 +1,5 @@
+.values {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+}
