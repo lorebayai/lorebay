@@ -166,6 +166,44 @@ impl Config {
         self.logging.validate()
     }
 
+    // TODO(#347): replace the flat daemon config with the server's sections.
+    pub(crate) fn server_config(&self) -> lorebay_server::ServerConfig {
+        lorebay_server::ServerConfig::builder()
+            .data_directory(self.data_directory.clone())
+            .database_url(self.database_url.clone())
+            .public_url(self.public_url.clone())
+            .users_file(self.users_file.clone())
+            .upload_url_lifetime_seconds(self.upload_url_lifetime_seconds)
+            .upload_size_limit_bytes(self.upload_size_limit_bytes)
+            .upload_concurrency_limit(self.upload_concurrency_limit)
+            .upload_idle_timeout_seconds(self.upload_idle_timeout_seconds)
+            .abandoned_file_lifetime_seconds(self.abandoned_file_lifetime_seconds)
+            .orphaned_file_lifetime_seconds(self.orphaned_file_lifetime_seconds)
+            .auth(
+                lorebay_auth::Config::builder()
+                    .registration_rate_limit(self.registration_rate_limit)
+                    .registration_rate_window_seconds(self.registration_rate_window_seconds)
+                    .access_token_lifetime_seconds(self.access_token_lifetime_seconds)
+                    .refresh_token_lifetime_seconds(self.refresh_token_lifetime_seconds)
+                    .login_rate_limit(self.login_rate_limit)
+                    .login_rate_window_seconds(self.login_rate_window_seconds)
+                    .registration_client_name_max_bytes(self.registration_client_name_max_bytes)
+                    .registration_redirect_uri_limit(self.registration_redirect_uri_limit)
+                    .registration_redirect_uri_max_bytes(self.registration_redirect_uri_max_bytes)
+                    .registration_body_limit_bytes(self.registration_body_limit_bytes)
+                    .device_request_lifetime_seconds(self.device_request_lifetime_seconds)
+                    .device_poll_interval_seconds(self.device_poll_interval_seconds)
+                    .device_rate_limit(self.device_rate_limit)
+                    .device_rate_window_seconds(self.device_rate_window_seconds)
+                    .device_verification_rate_limit(self.device_verification_rate_limit)
+                    .device_verification_rate_window_seconds(
+                        self.device_verification_rate_window_seconds,
+                    )
+                    .build(),
+            )
+            .build()
+    }
+
     fn validate_agent_file_cleanup(&self) -> Result<(), ConfigError> {
         for (key, value) in [
             (

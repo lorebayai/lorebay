@@ -1,8 +1,9 @@
 use std::error::Error as StdError;
 
 use axum::extract::rejection::JsonRejection;
-use axum::http::{HeaderValue, StatusCode, header};
+use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use lorebay_auth::PersonCallerError;
 use lorebay_core::{
     AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
     PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
@@ -16,14 +17,9 @@ use lorebay_problem::{
 use thiserror::Error;
 
 use super::invalid_query;
-use crate::domain::access::AccessError;
-use crate::domain::caller::PersonCallerError;
-use crate::domain::person_sign_in::LoginError;
 
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {
-    #[error("Agent not found")]
-    AgentNotFound(Vec<FieldError>),
     #[error("Internal Server Error")]
     Internal,
     #[error("Bad Request")]
@@ -47,16 +43,12 @@ pub(crate) enum ApiError {
     PayloadTooLarge,
     #[error("A person's sign-in is required")]
     PersonRequired,
-    #[error("Too Many Requests")]
-    RateLimited(u64),
     #[error("The person is already in the space")]
     SpaceMemberAlreadyExists,
     #[error("Space member not found")]
     SpaceMemberNotFound,
     #[error("{}", SERVER_TIMEOUT.title)]
     Timeout,
-    #[error("Unauthorized")]
-    Unauthorized,
     #[error("Service Unavailable")]
     Unavailable,
     #[error("User not found")]
@@ -103,7 +95,6 @@ impl ApiError {
 
     fn parts(&self) -> (StatusCode, &'static str) {
         match self {
-            Self::AgentNotFound(_) => (StatusCode::NOT_FOUND, "agent.not_found"),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "server.internal"),
             Self::InvalidBody(_) => (StatusCode::BAD_REQUEST, "request.invalid_body"),
             Self::InvalidPath(_) => (StatusCode::BAD_REQUEST, "request.invalid_path"),
@@ -115,24 +106,13 @@ impl ApiError {
             Self::SpaceMemberNotFound => (StatusCode::NOT_FOUND, "space_member.not_found"),
             Self::PayloadTooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "request.body_too_large"),
             Self::PersonRequired => (StatusCode::FORBIDDEN, "auth.person_required"),
-            Self::RateLimited(_) => (StatusCode::TOO_MANY_REQUESTS, "auth.rate_limited"),
             Self::Timeout => (
                 StatusCode::from_u16(SERVER_TIMEOUT.status)
                     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
                 SERVER_TIMEOUT.code,
             ),
-            Self::Unauthorized => (StatusCode::UNAUTHORIZED, "auth.unauthorized"),
             Self::Unavailable => (StatusCode::SERVICE_UNAVAILABLE, "server.not_ready"),
             Self::UserNotFound => (StatusCode::NOT_FOUND, "user.not_found"),
-        }
-    }
-}
-
-impl From<AccessError> for ApiError {
-    fn from(error: AccessError) -> Self {
-        match error {
-            AccessError::Unauthorized => Self::Unauthorized,
-            error => Self::internal(&error, "caller verification failed"),
         }
     }
 }
@@ -141,17 +121,6 @@ impl From<PersonCallerError> for ApiError {
     fn from(error: PersonCallerError) -> Self {
         match error {
             PersonCallerError::PersonRequired => Self::PersonRequired,
-        }
-    }
-}
-
-impl From<LoginError> for ApiError {
-    fn from(error: LoginError) -> Self {
-        match error {
-            LoginError::Caller(error) => error.into(),
-            LoginError::RateLimited(wait) => Self::RateLimited(wait),
-            LoginError::Unauthorized => Self::Unauthorized,
-            error => Self::internal(&error, "sign-in operation failed"),
         }
     }
 }
@@ -345,8 +314,7 @@ impl From<ApiError> for ProblemDetails {
         let (status, code) = error.parts();
         let title = error.to_string();
         let errors = match error {
-            ApiError::AgentNotFound(errors)
-            | ApiError::InvalidBody(errors)
+            ApiError::InvalidBody(errors)
             | ApiError::InvalidPath(errors)
             | ApiError::InvalidQuery(errors)
             | ApiError::Library { errors, .. } => errors,
@@ -364,9 +332,7 @@ impl From<ApiError> for ProblemDetails {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let (status, _) = self.parts();
         let wait = match &self {
-            Self::RateLimited(wait) => Some(*wait),
             Self::Timeout => Some(1),
             _ => None,
         };
@@ -376,11 +342,6 @@ impl IntoResponse for ApiError {
             && let Ok(value) = wait.to_string().parse()
         {
             response.headers_mut().insert(header::RETRY_AFTER, value);
-        }
-        if status == StatusCode::UNAUTHORIZED {
-            response
-                .headers_mut()
-                .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
         }
         response
     }

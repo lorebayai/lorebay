@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use lorebay_auth::VerifiedCaller;
 use lorebay_core::SpaceRole;
 use lorebay_core::members::{
     SpaceMember, SpaceMemberError, add_space_member, change_space_member_role, list_space_members,
@@ -13,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
 use crate::api::{ApiError, invalid_json, invalid_query, page_options};
-use crate::domain::caller::VerifiedCaller;
 use crate::server::ServerState;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]

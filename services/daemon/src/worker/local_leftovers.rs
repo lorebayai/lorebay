@@ -4,7 +4,7 @@ use std::time::Duration;
 use lorebay_jobs::run_job;
 use tokio::sync::watch;
 
-use crate::storage::LocalDirectory;
+use lorebay_server::local_files::LocalDirectory;
 
 pub(crate) async fn remove_local_leftovers(
     storage: Arc<LocalDirectory>,

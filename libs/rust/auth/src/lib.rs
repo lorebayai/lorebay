@@ -2,10 +2,30 @@
 
 pub use account_store::*;
 pub use bot_check::*;
+pub use caller_resolver::*;
 pub use config::*;
+pub use consent_pages::*;
+pub use domain::TENANT_ID;
+pub use domain::metadata::MCP_PATH;
+
+// TODO(#348): replace these sign-in contracts with the identity ports.
+pub use domain::{
+    access::{AgentCaller, PersonCaller},
+    account::sync_people,
+    caller::{PersonCallerError, VerifiedCaller},
+    credential_cleanup::{CredentialCleanupError, RemovedCredentials, remove_expired_credentials},
+    password::hash_password,
+    person_sign_in::Identity,
+    user_store::UserStore,
+    users::FileUserStore,
+};
+
+pub use error::*;
 pub use inbound::*;
 pub use jobs::*;
 pub use migration::*;
+pub use oauth::{no_store_headers, oauth_routes};
+pub use pagination::list_options;
 pub use retention::*;
 pub use routes::*;
 pub use sign_in::*;
@@ -15,10 +35,28 @@ pub use token_verifier::*;
 
 mod account_store;
 mod bot_check;
+mod caller;
+mod caller_resolver;
 mod config;
+mod consent_pages;
+mod domain;
+#[expect(
+    dead_code,
+    reason = "sea-orm-cli emits relations before all consumers exist"
+)]
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "sea-orm-cli emits column enums in database column order"
+)]
+mod entity;
+mod error;
 mod inbound;
 mod jobs;
 mod migration;
+mod oauth;
+mod pagination;
+mod rate_limit;
+mod repository;
 mod retention;
 mod routes;
 mod sign_in;

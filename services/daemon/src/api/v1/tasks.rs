@@ -2,6 +2,7 @@ use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use lorebay_auth::VerifiedCaller;
 use lorebay_core::{
     AgentFile, Checkpoint, CheckpointAdded, CheckpointContent, CreatedTask, Page, PageOptions,
     TaskChanges, TaskError, TaskFilters, TaskInclude, TaskKeyword, TaskRead, TaskResult,
@@ -16,7 +17,6 @@ use serde::{Deserialize, Deserializer, Serialize};
 use typed_builder::TypedBuilder;
 
 use crate::api::{ApiError, invalid_json, invalid_query, page_options};
-use crate::domain::caller::VerifiedCaller;
 use crate::server::ServerState;
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]

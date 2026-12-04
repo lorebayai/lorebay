@@ -3,15 +3,18 @@ use axum::http::header;
 use axum::response::{Html, IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use lorebay_auth::{ConsentPages, no_store_headers};
 
-use crate::oauth::no_store_headers;
+pub(crate) struct EmbeddedConsentPages;
 
-pub(crate) async fn authorization() -> Response {
-    page(DOCUMENT, SCRIPT)
-}
+impl ConsentPages for EmbeddedConsentPages {
+    fn authorization(&self) -> Response {
+        page(DOCUMENT, SCRIPT)
+    }
 
-pub(crate) async fn device() -> Response {
-    page(DEVICE_DOCUMENT, DEVICE_SCRIPT)
+    fn device(&self) -> Response {
+        page(DEVICE_DOCUMENT, DEVICE_SCRIPT)
+    }
 }
 
 const DEVICE_DOCUMENT: &str = include_str!("../../../../libs/ts/pages/out/device.html");

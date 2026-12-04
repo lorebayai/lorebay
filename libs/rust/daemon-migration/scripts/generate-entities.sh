@@ -7,5 +7,5 @@ source libs/rust/core-migration/scripts/entity-generation.sh
 
 generation_mode="${1:-}"
 [[ "$generation_mode" == "" || "$generation_mode" == "--check" ]]
-entity_generation lorebay-daemon-migration prepare-lorebay-entity-database services/daemon/src/entity \
+entity_generation lorebay-daemon-migration prepare-lorebay-entity-database libs/rust/auth/src/entity \
   agent_sign_in,person_sign_in,oauth_client,oauth_code,refresh_token_history,device_sign_in_request "$generation_mode"
