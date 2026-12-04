@@ -145,6 +145,7 @@ export function SettingsFrame({
   const origin = useRef<HTMLElement | null>(null);
   const {
     released,
+    restrictedTo,
     viewer,
     namespace,
     phoneNotificationsSummary,
@@ -170,28 +171,33 @@ export function SettingsFrame({
     });
   }
   const index = phoneIndex === undefined ? visit.index : phoneIndex;
+  const allowedRoute = (id: RouteId) =>
+    isReleased(routes[id].surface, released) &&
+    (restrictedTo == null || restrictedTo.includes(id));
   const visiblePersonal = personalSections.filter(({ route }) =>
-    isReleased(routes[route].surface, released),
+    allowedRoute(route),
   );
   const visibleNamespace =
     activeNamespace?.kind === "org"
       ? namespaceSections.filter(({ route }) => {
-          const { audience, surface } = routes[route];
+          const { audience } = routes[route];
           return (
-            isReleased(surface, released) &&
+            allowedRoute(route) &&
             (typeof audience !== "object" ||
               activeNamespace.permissions.has(audience.permission))
           );
         })
       : [];
-  const externals: SettingsNavExternal[] = [
-    ...(isReleased("api_reference", released)
-      ? ["api-reference" as const]
-      : []),
-    ...(pluginCommandsHref && isReleased("profile", released)
-      ? ["plugin-commands" as const]
-      : []),
-  ];
+  const externals: SettingsNavExternal[] = [];
+  if (!inNamespace) {
+    if (allowedRoute("api_reference")) externals.push("api-reference");
+    if (
+      restrictedTo == null &&
+      pluginCommandsHref &&
+      isReleased("profile", released)
+    )
+      externals.push("plugin-commands");
+  }
   const account: SettingsNavAccount = inNamespace
     ? {
         kind: "namespace",
@@ -241,7 +247,7 @@ export function SettingsFrame({
           ({ id }) => id,
         )}
         entries={[]}
-        externals={inNamespace ? [] : externals}
+        externals={externals}
         current={!compact && !unavailable ? screen : undefined}
         onSelect={(id) => {
           const entry = visibleNamespace.find((entry) => entry.id === id);
@@ -257,6 +263,7 @@ export function SettingsFrame({
           }
         }}
         onOpenExternal={(destination) => {
+          if (!externals.includes(destination)) return;
           const href =
             destination === "api-reference"
               ? routePath("api_reference")
@@ -389,20 +396,21 @@ export function SettingsFrame({
                       profileHref: personalHref("profile") ?? "",
                       appearanceHref: personalHref("appearance"),
                       showComputerOnly:
-                        isReleased("tokens", released) &&
+                        allowedRoute("settings_tokens") &&
+                        allowedRoute("settings_profile") &&
                         isReleased("account_deletion", released),
                       onNavigate: follow,
                     }}
                     summaries={{ notifications: phoneNotificationsSummary }}
                     actions={{
-                      agents: isReleased("my_agents", released)
+                      agents: allowedRoute("my_agents")
                         ? {
                             href:
                               personalLinks.agents ?? routePath("my_agents"),
                           }
                         : undefined,
                       notifications: { href: personalHref("notifications") },
-                      sessions: isReleased("sign_in_security", released)
+                      sessions: allowedRoute("settings_security")
                         ? {
                             href:
                               personalLinks.sessions ??
