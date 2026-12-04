@@ -29,7 +29,11 @@ interface InlineDecisionProps {
   chatHint?: string;
 }
 
-export function InlineDecision({
+export function InlineDecision(props: InlineDecisionProps) {
+  return <RequestDecision key={props.request.id} {...props} />;
+}
+
+function RequestDecision({
   request,
   phone,
   shortcuts,

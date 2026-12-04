@@ -4,7 +4,7 @@ import {
   ConfirmDialog,
   type ConfirmDialogSection,
 } from "@lorebay/ui/confirm-dialog";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AgentPromptCopy } from "../join-prompt/join-view";
 import { AgentMark, type AgentMarkProps } from "@lorebay/ui/agent-mark";
 import {
@@ -91,7 +91,7 @@ export function DisconnectDialog({
     >
       {(current, presence) => (
         <DisconnectConfirmation
-          {...current}
+          selection={current}
           {...presence}
           phone={phone}
           offline={offline}
@@ -102,18 +102,47 @@ export function DisconnectDialog({
 }
 
 function DisconnectConfirmation({
-  subject,
+  selection,
   phone,
   offline,
-  onClose,
-  onConfirm,
   ...presence
-}: DisconnectSelection &
-  ConfirmationPresence & {
-    phone: boolean;
-    offline: boolean;
-  }) {
-  const [refused, setRefused] = useState(false);
+}: ConfirmationPresence & {
+  selection: DisconnectSelection;
+  phone: boolean;
+  offline: boolean;
+}) {
+  const { subject, onClose, onConfirm } = selection;
+  const [refused, setRefused] = useState<DisconnectSelection>();
+  const [saving, setSaving] = useState<DisconnectSelection>();
+  const active = useRef<symbol>(undefined);
+  const pending = useRef<symbol>(undefined);
+  useLayoutEffect(() => {
+    active.current = presence.open ? Symbol() : undefined;
+    return () => {
+      active.current = undefined;
+    };
+  }, [selection, presence.open]);
+
+  function accept() {
+    const intent = active.current;
+    if (!intent || offline || pending.current === intent) return;
+    pending.current = intent;
+    setSaving(selection);
+    setRefused(undefined);
+    async function send() {
+      try {
+        await onConfirm();
+      } catch {
+        if (active.current === intent) setRefused(selection);
+        return;
+      } finally {
+        if (pending.current === intent) pending.current = undefined;
+        if (active.current === intent) setSaving(undefined);
+      }
+      if (active.current === intent) onClose();
+    }
+    void send();
+  }
   const endsTool = "tool" in subject;
   const name = endsTool
     ? ""
@@ -142,28 +171,21 @@ function DisconnectConfirmation({
     <ConfirmDialog
       {...presence}
       variant="counted-effects"
-      confirmDisabled={offline}
+      confirmDisabled={offline || saving === selection}
       presentation={phone ? "sheet" : "dialog"}
       title={title}
       cancelLabel={endsTool ? "Keep it" : `Keep ${name}`}
       confirmLabel={confirm}
       tone="danger"
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      onConfirm={async () => {
-        if (offline) return false;
-        setRefused(false);
-        try {
-          await onConfirm();
-          return true;
-        } catch {
-          setRefused(true);
-          return false;
-        }
+      onOpenChange={(open, details) => {
+        if (open) return;
+        if (details.returnValue === "confirm") {
+          details.cancel();
+          accept();
+        } else onClose();
       }}
       description={
-        refused ? (
+        refused === selection ? (
           <span role="alert">Couldn’t disconnect. Try again.</span>
         ) : undefined
       }

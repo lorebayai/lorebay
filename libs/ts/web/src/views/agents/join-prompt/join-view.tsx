@@ -306,30 +306,27 @@ function ConnectionCopy({
 }) {
   const [state, setState] = useState<CopyButtonState>("idle");
   const pending = useRef(false);
-  const attempt = useRef({ accepted: false });
+  const accepted = useRef(false);
   const [refusal, setRefusal] = useState(false);
 
   function accept() {
-    const current = attempt.current;
-    if (current.accepted) return;
-    current.accepted = true;
+    if (accepted.current) return;
+    accepted.current = true;
     setState("copied");
     void Promise.resolve()
       .then(onCopied)
       .catch(() => {
-        if (attempt.current === current) setRefusal(true);
+        setRefusal(true);
       });
   }
 
   async function copy() {
-    if (pending.current) return;
+    if (pending.current || accepted.current) return;
     pending.current = true;
-    attempt.current = { accepted: false };
-    setRefusal(false);
     try {
       await copyText(value);
     } catch {
-      setState("failed");
+      setState((current) => (current === "copied" ? current : "failed"));
       return;
     } finally {
       pending.current = false;
@@ -345,7 +342,7 @@ function ConnectionCopy({
         leadingIcon={
           state === "copied" ? Check : state === "failed" ? CircleAlert : Copy
         }
-        disabled={offline}
+        disabled={offline || state === "copied"}
         onClick={() => void copy()}
       >
         {state === "copied"
@@ -791,7 +788,7 @@ export function JoinFlow(props: JoinFlowProps) {
       <div className={styles.command}>
         <code>{tool.command}</code>
         <ConnectionCopy
-          key={tool.command}
+          key={`${tool.id}:${tool.command}`}
           value={tool.command}
           label="Copy the command"
           size={phone ? "touch" : "lg"}

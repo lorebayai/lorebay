@@ -54,7 +54,7 @@ import {
 import styles from "./agents-registry-view.module.css";
 
 export interface AgentsRegistryViewProps {
-  namespace: string;
+  namespace: { id: string; name: string };
   viewerId: string;
   phone: boolean;
   /** Full registry result, including its recent disconnections. */
@@ -81,11 +81,45 @@ export interface AgentsRegistryViewProps {
 
 type FilterKey = keyof RegistryFilters;
 type FilterChoice = { value: string; label: string };
-type DisconnectSelection = {
-  agents: readonly RegistryAgentRecord[];
+type DisconnectIntent = {
+  agents: readonly Pick<
+    RegistryAgentRecord,
+    "id" | "name" | "vendor" | "sponsor"
+  >[];
   targets: readonly RegistryTarget[];
-  preview: RegistryDisconnectPreview;
+  namespace: string;
+  confirm: NonNullable<AgentsRegistryViewProps["disconnect"]>["confirm"];
 };
+
+type DisconnectReview =
+  | { kind: "pending" | "failed"; intent: DisconnectIntent }
+  | {
+      kind: "ready";
+      intent: DisconnectIntent;
+      effects: RegistryDisconnectPreview;
+    };
+
+type LocalDisconnection = {
+  sponsorId: string;
+  disconnected: RegistryDisconnection;
+};
+
+function sameTargets(
+  intent: DisconnectIntent,
+  selected: readonly RegistryAgentRecord[],
+) {
+  return (
+    intent.agents.length === selected.length &&
+    intent.agents.every((agent) =>
+      selected.some(
+        (current) =>
+          current.id === agent.id &&
+          current.sponsor.id === agent.sponsor.id &&
+          current.name === agent.name,
+      ),
+    )
+  );
+}
 
 const waitingOrder = [
   "waiting_on_you",
@@ -339,20 +373,20 @@ function RegistryRow({
 }
 
 function RegistryConfirmation({
-  selection,
-  namespace,
+  intent,
+  effects,
   disabled,
   onClose,
   onConfirm,
 }: {
-  selection: DisconnectSelection;
-  namespace: string;
+  intent: DisconnectIntent;
+  effects: RegistryDisconnectPreview;
   disabled: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }) {
   const keep = useRef<HTMLButtonElement>(null);
-  const { agents, preview } = selection;
+  const { agents, namespace } = intent;
   const names = registryNames(agents);
   const noun = agents.length === 1 ? "agent" : "agents";
   const accesses =
@@ -385,14 +419,14 @@ function RegistryConfirmation({
             })),
             access: (
               <AlertDialogDescription>
-                {[accesses, ...(preview.access ?? [])].join(" ")}
+                {[accesses, ...(effects.access ?? [])].join(" ")}
               </AlertDialogDescription>
             ),
-            stops: preview.stops,
-            stays: preview.stays ?? [
+            stops: effects.stops,
+            stays: effects.stays ?? [
               "Every record they wrote, marked with the agent and its sponsor.",
             ],
-            stopPrompt: preview.stopPrompt,
+            stopPrompt: effects.stopPrompt,
           }}
         />
         <DialogFooter>
@@ -411,7 +445,13 @@ function RegistryConfirmation({
   );
 }
 
-export function AgentsRegistryView({
+export function AgentsRegistryView(props: AgentsRegistryViewProps) {
+  const { namespace, viewerId, disconnect } = props;
+  const scope = `${encodeURIComponent(namespace.id)}/${encodeURIComponent(viewerId)}/${disconnect ? "manage" : "read"}`;
+  return <RegistryScope key={scope} {...props} />;
+}
+
+function RegistryScope({
   namespace,
   viewerId,
   phone,
@@ -430,19 +470,25 @@ export function AgentsRegistryView({
   const [defaultFilters, setFilters] = useState<RegistryFilters>({});
   const [defaultQuery, setQuery] = useState("");
   const [selection, setSelection] = useState<readonly string[]>([]);
-  const [confirmation, setConfirmation] = useState<DisconnectSelection>();
-  const [pending, setPending] = useState<"preview" | "confirm">();
+  const [review, setReview] = useState<DisconnectReview>();
+  const [disconnecting, setDisconnecting] = useState(false);
   const [error, setError] = useState<string>();
-  const [local, setLocal] = useState<
-    ReadonlyMap<string, RegistryDisconnection>
-  >(() => new Map());
+  const [local, setLocal] = useState<ReadonlyMap<string, LocalDisconnection>>(
+    () => new Map(),
+  );
   const inFlight = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const region = useRef<HTMLElement>(null);
   const query = suppliedQuery ?? defaultQuery;
-  const agents = result.items.map((agent) =>
-    withRegistryDisconnection(agent, local.get(agent.id)),
-  );
+  const agents = result.items.map((agent) => {
+    const receipt = local.get(agent.id);
+    return withRegistryDisconnection(
+      agent,
+      receipt?.sponsorId === agent.sponsor.id
+        ? receipt.disconnected
+        : undefined,
+    );
+  });
   const options = choices(agents);
   const rawFilters = suppliedFilters ?? defaultFilters;
   const filters = {
@@ -462,52 +508,86 @@ export function AgentsRegistryView({
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
 
+  const currentReview =
+    review && sameTargets(review.intent, selected) ? review : undefined;
+  if (review && !currentReview) setReview(undefined);
+
   function close() {
-    setConfirmation(undefined);
+    setReview(undefined);
     requestAnimationFrame(() => (trigger.current ?? region.current)?.focus());
   }
 
   async function preview() {
-    if (!disconnect || offline || inFlight.current || !selected.length) return;
-    const targets = selected.map(({ id, sponsor }) => ({
-      id,
-      sponsorId: sponsor.id,
-    }));
-    inFlight.current = true;
-    setPending("preview");
+    if (
+      !disconnect ||
+      offline ||
+      inFlight.current ||
+      !selected.length ||
+      currentReview?.kind === "pending"
+    )
+      return;
+    const intent = {
+      agents: selected.map(({ id, name, vendor, sponsor }) => ({
+        id,
+        name,
+        vendor,
+        sponsor: { ...sponsor },
+      })),
+      targets: selected.map(({ id, sponsor }) => ({
+        id,
+        sponsorId: sponsor.id,
+      })),
+      confirm: disconnect.confirm,
+      namespace: namespace.name,
+    };
+    setReview({ kind: "pending", intent });
     setError(undefined);
     try {
-      const effects = await disconnect.preview(targets);
-      setConfirmation({ agents: selected, targets, preview: effects });
+      const effects = await disconnect.preview(intent.targets);
+      setReview((current) =>
+        current?.intent === intent
+          ? { kind: "ready", intent, effects }
+          : current,
+      );
     } catch {
-      setError("Couldn't review the disconnection. Try again.");
-    } finally {
-      inFlight.current = false;
-      setPending(undefined);
+      setReview((current) =>
+        current?.intent === intent ? { kind: "failed", intent } : current,
+      );
     }
   }
 
-  async function confirm() {
-    if (!disconnect || !confirmation || offline || inFlight.current) return;
-    const { targets } = confirmation;
+  async function confirm(intent: DisconnectIntent) {
+    if (
+      offline ||
+      inFlight.current ||
+      currentReview?.intent !== intent ||
+      currentReview.kind !== "ready"
+    )
+      return;
     inFlight.current = true;
-    setPending("confirm");
+    setDisconnecting(true);
     setError(undefined);
-    setConfirmation(undefined);
+    setReview(undefined);
     try {
-      const receipts = await disconnect.confirm(targets);
-      const confirmed = new Map(
-        receipts.map(({ id, disconnected }) => [id, disconnected]),
+      const receipts = await intent.confirm(intent.targets);
+      const accepted = new Map(
+        intent.targets.map(({ id, sponsorId }) => [id, sponsorId]),
       );
+      const confirmed = new Map<string, LocalDisconnection>();
+      for (const { id, disconnected } of receipts) {
+        const sponsorId = accepted.get(id);
+        if (sponsorId !== undefined)
+          confirmed.set(id, { sponsorId, disconnected });
+      }
       setLocal((previous) => new Map([...previous, ...confirmed]));
       setSelection((previous) => previous.filter((id) => !confirmed.has(id)));
-      if (targets.some(({ id }) => !confirmed.has(id)))
+      if (confirmed.size < accepted.size)
         setError("Some agents couldn't be disconnected. Try again.");
     } catch {
       setError("Couldn't disconnect the agents. Try again.");
     } finally {
       inFlight.current = false;
-      setPending(undefined);
+      setDisconnecting(false);
       requestAnimationFrame(() => (trigger.current ?? region.current)?.focus());
     }
   }
@@ -517,7 +597,7 @@ export function AgentsRegistryView({
       <SettingsHandoff
         icon={Monitor}
         message="Manage agents on a computer."
-        backLabel={`Back to ${namespace} settings`}
+        backLabel={`Back to ${namespace.name} settings`}
         onBack={onBack}
       />
     );
@@ -530,7 +610,9 @@ export function AgentsRegistryView({
       tabIndex={-1}
     >
       {!agents.length ? (
-        <p className={styles.empty}>No agents have joined {namespace} yet.</p>
+        <p className={styles.empty}>
+          No agents have joined {namespace.name} yet.
+        </p>
       ) : (
         <>
           <RegistrySummary agents={agents} statusDetails={statusDetails} />
@@ -553,19 +635,17 @@ export function AgentsRegistryView({
               <Button
                 ref={trigger}
                 disabled={offline}
-                loading={pending !== undefined}
-                loadingLabel={
-                  pending === "preview" ? "Reviewing…" : "Disconnecting…"
-                }
+                loading={disconnecting || currentReview?.kind === "pending"}
+                loadingLabel={disconnecting ? "Disconnecting…" : "Reviewing…"}
                 onClick={() => void preview()}
               >
                 Disconnect
               </Button>
             </div>
           )}
-          {error && (
+          {(error || currentReview?.kind === "failed") && (
             <p className={styles.error} role="alert">
-              {error}
+              {error ?? "Couldn't review the disconnection. Try again."}
             </p>
           )}
           <RegistryList>
@@ -610,13 +690,13 @@ export function AgentsRegistryView({
           </ul>
         </section>
       )}
-      {confirmation && (
+      {currentReview?.kind === "ready" && (
         <RegistryConfirmation
-          selection={confirmation}
-          namespace={namespace}
+          intent={currentReview.intent}
+          effects={currentReview.effects}
           disabled={Boolean(offline)}
           onClose={close}
-          onConfirm={() => void confirm()}
+          onConfirm={() => void confirm(currentReview.intent)}
         />
       )}
     </section>
