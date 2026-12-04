@@ -45,12 +45,23 @@ export function ConsentClient({
   const [chosenNamespace, setNamespace] = useState<string>();
   const initialNamespace =
     namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "";
-  const [posting, setPosting] = useState<ConsentPostDestination | null>(null);
+  const [posting, setPosting] = useState<ConsentPostDestination | null>(
+    () => result?.draft?.posting ?? null,
+  );
   const outcome = result?.ok ? result.value : undefined;
   const reviewedNamespace =
     outcome?.kind === "review" ? outcome.namespace : result?.namespace;
   const namespace = chosenNamespace ?? reviewedNamespace ?? initialNamespace;
   const org = namespaces.find(({ id: candidate }) => candidate === namespace);
+  const draftNamespace = namespaces.find(
+    ({ id: candidate }) => candidate === result?.draft?.namespace,
+  )?.id;
+  const useReviewPicker =
+    namespaces.length > 1 &&
+    (!hydrated ||
+      (chosenNamespace === undefined &&
+        draftNamespace !== undefined &&
+        draftNamespace !== namespace));
   if (outcome?.kind === "connected" || outcome?.kind === "canceled")
     return (
       <>
@@ -75,14 +86,14 @@ export function ConsentClient({
     onChange: setNamespace,
   };
   const words = consentWords.prompt;
-  const picker = !hydrated && namespaces.length > 1 && (
+  const picker = useReviewPicker && (
     <form action={formAction} onSubmit={onSubmit}>
       <input type="hidden" name="intent" value="review_namespace" />
       <label>
         {words.namespace}{" "}
         <select
           name="namespace"
-          defaultValue={result?.draft?.namespace ?? namespace}
+          defaultValue={draftNamespace ?? namespace}
           required
         >
           <option value="">Choose a namespace</option>
@@ -114,7 +125,7 @@ export function ConsentClient({
               type="radio"
               name="posting"
               value="private"
-              defaultChecked={result?.draft?.posting === "private"}
+              defaultChecked={posting === "private"}
             />{" "}
             {words.private}
           </label>
@@ -123,7 +134,7 @@ export function ConsentClient({
               type="radio"
               name="posting"
               value="shared"
-              defaultChecked={result?.draft?.posting === "shared"}
+              defaultChecked={posting === "shared"}
             />{" "}
             {words.shared}
           </label>
@@ -137,7 +148,9 @@ export function ConsentClient({
       tool={tool}
       request={request}
       org={org}
-      namespacePick={hydrated && namespaces.length > 1 ? choices : undefined}
+      namespacePick={
+        namespaces.length > 1 && !useReviewPicker ? choices : undefined
+      }
       readOnly={readOnly}
       posting={
         declaredPosting

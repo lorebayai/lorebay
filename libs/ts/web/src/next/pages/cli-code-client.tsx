@@ -52,7 +52,9 @@ function CliDecision({
     stripCode: true,
   });
   const [namespace, setNamespace] = useState(
-    namespaces.length === 1 ? (namespaces[0]?.id ?? "") : "",
+    () =>
+      namespaces.find(({ id }) => id === result?.draft?.namespace)?.id ??
+      (namespaces.length === 1 ? (namespaces[0]?.id ?? "") : ""),
   );
   if (result?.ok)
     return result.value === "confirm" ? (
@@ -67,7 +69,7 @@ function CliDecision({
   const nativeChoice = !hydrated && namespaces.length > 1 && (
     <label>
       Works in{" "}
-      <select name="namespace" defaultValue={result?.draft?.namespace ?? ""}>
+      <select name="namespace" defaultValue={namespace}>
         <option value="">Choose a namespace</option>
         {namespaces.map(({ id, name }) => (
           <option key={id} value={id}>
