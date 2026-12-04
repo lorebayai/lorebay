@@ -3,7 +3,7 @@ use sea_orm::{ConnectionTrait, DbErr};
 use crate::repository::MemberRepository;
 use crate::{Membership, MembershipPage, OperationHandle, SpaceRole};
 
-pub use create_space::create_space;
+pub use create_space::create_space_as_owner;
 pub use rules::{
     SpaceMember, SpaceMemberError, add_space_member, change_space_member_role, list_space_members,
     read_role, remove_space_member,

@@ -2902,6 +2902,7 @@ dependencies = [
  "lorebay-telemetry",
  "lorebay-testkit",
  "lorebay-types",
+ "lorebay-web-api",
  "reqwest",
  "sea-orm",
  "sea-orm-migration",
@@ -2909,7 +2910,6 @@ dependencies = [
  "serde_json",
  "sqlx",
  "tempfile",
- "thiserror",
  "tokio",
  "tracing",
  "typed-builder",
@@ -3101,7 +3101,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror",
  "tokio",
  "tower",
  "typed-builder",
@@ -3190,8 +3189,20 @@ dependencies = [
 name = "lorebay-web-api"
 version = "0.1.4"
 dependencies = [
+ "anyhow",
  "axum",
+ "futures-util",
+ "lorebay-core",
+ "lorebay-database",
+ "lorebay-http",
+ "lorebay-problem",
+ "lorebay-storage",
  "lorebay-types",
+ "serde",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "typed-builder",
 ]
 
 [[package]]

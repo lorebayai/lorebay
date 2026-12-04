@@ -53,10 +53,21 @@ that depends on a crate under `libs/rust/` can observe.
   acquisition or a write past its bound) with HTTP 503 `server.timeout` and
   `Retry-After: 1` instead of a tool error result. A timeout while resolving
   the caller returns the same 503 instead of a bare 500.
+- **Breaking:** `lorebay-web-api` removes `ApiState`, `lorebay_web_api::state`
+  and `FromRef<AppState> for ApiState`. Hosts implement `WebApiState` with
+  Core's library state, a Web API caller resolver and a `LocalFiles` store.
+  API routes are relative to the host's API prefix; `file_routes()` serves
+  signed content URLs at the root. The crate exports `ApiCaller`,
+  `WebApiError`, `LocalFiles`, `LocalFilesError` and `list_options`. A
+  database pool or write timeout answers 503 `server.timeout` with
+  `Retry-After: 1`, including during caller resolution and signed-file
+  downloads; other internal failures remain 500.
+- **Breaking:** `lorebay_server::local_files::StorageError` moves to
+  `lorebay_web_api::LocalFilesError`; update imports for local store errors.
 - **Breaking:** `AuthState` no longer implements `Default`;
   `lorebay_auth::state(&Parts)` returns a `Result` that names a missing
   part. Supply the database, library, identity, consent pages, rate limits,
-  clock, public origin as `lorebay_types::public_url::PublicUrl`, and auth
+  clock, public origin as `lorebay_types::PublicUrl`, and auth
   config before constructing it.
 - **Breaking:** `ServerBuilder::build()` is async and returns
   `Result<Router>`; call `build().await?` to create the data directory and
@@ -79,16 +90,19 @@ that depends on a crate under `libs/rust/` can observe.
   `hash_password`, `no_store_headers`, `CredentialCleanupError`,
   `RemovedCredentials` and `remove_expired_credentials`.
 - `lorebay-server` adds `consent_pages` on its builder, `create_data_directory`,
-  `library_settings` (with the host's MCP server name), `library_state`,
-  and the `local_files` module with the URL-based store. The builder's MCP
+  `library_settings` (with the host's MCP server name), `library_state`
+  and `LocalDirectory`, the URL-based file store. The builder's MCP
   server name defaults to `Lorebay`; the daemon supplies `lorebayd`.
 - **Breaking:** `lorebay-core-migration`'s create migration also creates
   `member`; a database where it already ran lacks the table and must be
   recreated.
-- `lorebay-core` adds the public module `members`: space creation that makes
-  the caller owner, adding, changing and removing members, the roster (which
-  reads the Host's `agent_sign_in`), role and membership reads, and membership
-  deletion for account removal.
+- `lorebay-core` adds member operations: `create_space_as_owner` creates a
+  space and makes the caller its owner. Other operations add, change and
+  remove members, read the roster (using the Host's `agent_sign_in`), read
+  roles and memberships, and delete memberships for account removal.
+- **Breaking:** `lorebay_core::members`, `lorebay_server::local_files`
+  and `lorebay_types::public_url` are private; import their items from
+  the crate roots. `members::create_space` is `create_space_as_owner`.
 - **Breaking:** `lorebay-storage` removes `KeyProvider::signing_key` and
   `SigningKey`; the refusing default key provider is removed. Providers
   implement `generate` and return `KeyMaterial`/`WrappedKey` through typed

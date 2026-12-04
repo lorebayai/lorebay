@@ -7,8 +7,7 @@ use anyhow::{Context, Result};
 use lorebay_config::ConfigError;
 use lorebay_core::LibraryState;
 use lorebay_http::RateLimitStore;
-use lorebay_types::public_url::PublicUrl;
-use lorebay_types::{Clock, Parts};
+use lorebay_types::{Clock, Parts, PublicUrl};
 use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
 

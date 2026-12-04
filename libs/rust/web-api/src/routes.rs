@@ -1,13 +1,14 @@
 use axum::Router;
-use axum::extract::FromRef;
 
-use crate::ApiState;
+use crate::{WebApiState, agent_files, knowledge, person_requests, space_members, spaces, tasks};
 
-pub fn routes<S>() -> Router<S>
-where
-    ApiState: FromRef<S>,
-    S: Clone + Send + Sync + 'static,
-{
-    // TODO(#349): serve the core Web API.
+/// Exports API paths relative to the host's API prefix, without a fallback.
+pub fn routes<S: WebApiState>() -> Router<S> {
     Router::new()
+        .merge(spaces::routes())
+        .merge(space_members::routes())
+        .merge(tasks::routes())
+        .merge(knowledge::routes())
+        .merge(person_requests::routes())
+        .merge(agent_files::routes())
 }

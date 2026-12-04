@@ -1,8 +1,9 @@
-use axum::Json;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use lorebay_auth::VerifiedCaller;
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
 use lorebay_core::{
     KnowledgeChanges, KnowledgeTarget, NewKnowledgeEntry, PageOptions, PersonRequest,
     PersonRequestContent, PersonRequestFilters, PersonRequestListItem, PersonRequestRejection,
@@ -16,9 +17,8 @@ use lorebay_types::Secret;
 use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
-use super::knowledge::present_string;
-use crate::api::{ApiError, invalid_json, invalid_query};
-use crate::server::ServerState;
+use crate::knowledge::{KNOWLEDGE_BODY_MAX_BYTES, present_string};
+use crate::{ApiCaller, WebApiError, WebApiState, invalid_json, invalid_query};
 
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -89,12 +89,12 @@ pub(crate) struct ReviseRequest {
     content: Option<String>,
 }
 
-pub(crate) async fn revise(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn revise<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<PersonRequestPath>, PathRejection>,
     request: Result<Json<ReviseRequest>, JsonRejection>,
-) -> Result<Envelope<RevisedPersonRequest>, ApiError> {
+) -> Result<Envelope<RevisedPersonRequest>, WebApiError> {
     let Path(path) = path.map_err(|_| invalid_query("path"))?;
     let Json(request) = request.map_err(invalid_json)?;
     let changes =
@@ -107,9 +107,8 @@ pub(crate) async fn revise(
                 request.content,
             )?)
         };
-    let caller = caller.library_caller();
     let result = state
-        .library
+        .library()
         .run_write(async |write| {
             revise_person_request(write, &caller, &path.space, &path.key, changes).await
         })
@@ -118,7 +117,7 @@ pub(crate) async fn revise(
 }
 
 impl TryFrom<SubmitRequest> for PersonRequestContent {
-    type Error = ApiError;
+    type Error = WebApiError;
 
     fn try_from(value: SubmitRequest) -> Result<Self, Self::Error> {
         Ok(match value.action.as_str() {
@@ -156,18 +155,17 @@ impl TryFrom<SubmitRequest> for PersonRequestContent {
     }
 }
 
-pub(crate) async fn submit_person(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn submit_person<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<String>, PathRejection>,
     request: Result<Json<SubmitRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<SubmittedPersonRequest>), ApiError> {
+) -> Result<(StatusCode, Envelope<SubmittedPersonRequest>), WebApiError> {
     let Path(space) = path.map_err(|_| invalid_query("space"))?;
     let Json(request) = request.map_err(invalid_json)?;
     let content = request.try_into()?;
-    let caller = caller.library_caller();
     let result = state
-        .library
+        .library()
         .run_write(async |write| {
             submit_person_request(write, &caller, PersonRequestSource::Space(&space), content).await
         })
@@ -178,12 +176,12 @@ pub(crate) async fn submit_person(
     ))
 }
 
-pub(crate) async fn submit_agent(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn submit_agent<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<TaskPath>, PathRejection>,
     request: Result<Json<SubmitRequest>, JsonRejection>,
-) -> Result<(StatusCode, Envelope<SubmittedPersonRequest>), ApiError> {
+) -> Result<(StatusCode, Envelope<SubmittedPersonRequest>), WebApiError> {
     let Path(path) = path.map_err(|_| invalid_query("path"))?;
     let Json(request) = request.map_err(invalid_json)?;
     let content = request.try_into()?;
@@ -191,9 +189,8 @@ pub(crate) async fn submit_agent(
         path_space: Some(&path.space),
         task_id: path.task_id.expose(),
     });
-    let caller = caller.library_caller();
     let result = state
-        .library
+        .library()
         .run_write(async |write| submit_person_request(write, &caller, source, content).await)
         .await?;
     Ok((
@@ -202,12 +199,12 @@ pub(crate) async fn submit_agent(
     ))
 }
 
-pub(crate) async fn list(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn list<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<String>, PathRejection>,
     query: Result<Query<ListQuery>, QueryRejection>,
-) -> Result<Envelope<Vec<PersonRequestListItem>>, ApiError> {
+) -> Result<Envelope<Vec<PersonRequestListItem>>, WebApiError> {
     let Path(space) = path.map_err(|_| invalid_query("space"))?;
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
     let options = PageOptions::from_text(query.page_size.as_deref(), query.cursor)
@@ -219,47 +216,33 @@ pub(crate) async fn list(
         .transpose()
         .map_err(|_| invalid_query("status"))?;
     let filters = PersonRequestFilters::new(status, query.keyword)?;
-    let page = list_person_requests(
-        &state.library,
-        &caller.library_caller(),
-        &space,
-        options,
-        filters,
-    )
-    .await?;
+    let page = list_person_requests(state.library(), &caller, &space, options, filters).await?;
     Ok(Envelope::builder()
         .data(page.items)
         .meta(Meta::builder().next_cursor(page.next_cursor).build())
         .build())
 }
 
-pub(crate) async fn read(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn read<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<PersonRequestPath>, PathRejection>,
-) -> Result<Envelope<PersonRequest>, ApiError> {
+) -> Result<Envelope<PersonRequest>, WebApiError> {
     let Path(path) = path.map_err(|_| invalid_query("path"))?;
-    let result = read_person_request(
-        &state.library,
-        &caller.library_caller(),
-        &path.space,
-        &path.key,
-    )
-    .await?;
+    let result = read_person_request(state.library(), &caller, &path.space, &path.key).await?;
     Ok(Envelope::builder().data(result).build())
 }
 
-pub(crate) async fn approve(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn approve<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<PersonRequestPath>, PathRejection>,
     request: Result<Json<DecisionRequest>, JsonRejection>,
-) -> Result<Envelope<PersonRequest>, ApiError> {
+) -> Result<Envelope<PersonRequest>, WebApiError> {
     let Path(path) = path.map_err(|_| invalid_query("path"))?;
     let Json(request) = request.map_err(invalid_json)?;
-    let caller = caller.library_caller();
     let result = state
-        .library
+        .library()
         .run_write(async |write| {
             approve_person_request(write, &caller, &path.space, &path.key, request.revision).await
         })
@@ -267,18 +250,17 @@ pub(crate) async fn approve(
     Ok(Envelope::builder().data(result).build())
 }
 
-pub(crate) async fn reject(
-    State(state): State<ServerState>,
-    caller: VerifiedCaller,
+pub(crate) async fn reject<S: WebApiState>(
+    State(state): State<S>,
+    ApiCaller(caller): ApiCaller,
     path: Result<Path<PersonRequestPath>, PathRejection>,
     request: Result<Json<RejectRequest>, JsonRejection>,
-) -> Result<Envelope<PersonRequest>, ApiError> {
+) -> Result<Envelope<PersonRequest>, WebApiError> {
     let Path(path) = path.map_err(|_| invalid_query("path"))?;
     let Json(request) = request.map_err(invalid_json)?;
     let rejection = PersonRequestRejection::new(request.reason, request.revision)?;
-    let caller = caller.library_caller();
     let result = state
-        .library
+        .library()
         .run_write(async |write| {
             reject_person_request(write, &caller, &path.space, &path.key, rejection).await
         })
@@ -286,11 +268,11 @@ pub(crate) async fn reject(
     Ok(Envelope::builder().data(result).build())
 }
 
-fn required(field: &str, value: Option<String>) -> Result<String, ApiError> {
+fn required(field: &str, value: Option<String>) -> Result<String, WebApiError> {
     value.ok_or_else(|| invalid_field(field, "required", &format!("`{field}` is required.")))
 }
 
-fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), ApiError> {
+fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), WebApiError> {
     if let Some((field, _)) = fields.iter().find(|(_, value)| value.is_some()) {
         return Err(invalid_field(
             field,
@@ -301,12 +283,33 @@ fn refuse_fields(fields: &[(&str, &Option<String>)]) -> Result<(), ApiError> {
     Ok(())
 }
 
-fn invalid_field(field: &str, code: &str, message: &str) -> ApiError {
-    ApiError::InvalidBody(vec![
+fn invalid_field(field: &str, code: &str, message: &str) -> WebApiError {
+    WebApiError::InvalidBody(vec![
         FieldError::builder()
             .field(field)
             .code(code)
             .message(message)
             .build(),
     ])
+}
+
+pub(crate) fn routes<S: WebApiState>() -> Router<S> {
+    Router::new()
+        .route(
+            "/spaces/{space}/requests",
+            get(list::<S>).merge(
+                post(submit_person::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES)),
+            ),
+        )
+        .route(
+            "/spaces/{space}/tasks/{task}/requests",
+            post(submit_agent::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES)),
+        )
+        .route(
+            "/spaces/{space}/requests/{key}",
+            get(read::<S>)
+                .merge(patch(revise::<S>).layer(DefaultBodyLimit::max(KNOWLEDGE_BODY_MAX_BYTES))),
+        )
+        .route("/spaces/{space}/requests/{key}/approve", post(approve::<S>))
+        .route("/spaces/{space}/requests/{key}/reject", post(reject::<S>))
 }

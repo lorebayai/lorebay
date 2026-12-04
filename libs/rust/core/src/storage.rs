@@ -7,6 +7,7 @@ use lorebay_types::Secret;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+// TODO(#350): replace URL-based storage with BlobStore.
 pub trait FileStorage: Send + Sync {
     fn upload_url<'a>(&'a self, upload: UploadSpec<'a>) -> BoxFuture<'a, Result<UploadRequest>>;
 

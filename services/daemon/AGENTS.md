@@ -19,8 +19,8 @@ Follow these playbook fragments:
 - `lorebay-daemon-migration`, in `libs/rust/daemon-migration/`, owns sign-in
   schema migrations and generates their entities in
   `libs/rust/auth/src/entity/`. Core's migrations own spaces and members.
-- The source keeps `api/` for Web API handlers, `files/` for
-  file content URLs, `pages/` for the embedded consent pages and `domain/`
+- `lorebay-web-api` owns Web API handlers and file content URLs.
+  The source keeps `pages/` for the embedded consent pages and `domain/`
   for the tenant bootstrap. `lorebay-server` owns the library adapters and
   the local file store.
 
@@ -29,21 +29,18 @@ Follow these playbook fragments:
 Transports and workers call the owning crate's rules. The local-directory
 worker calls `lorebay-server`'s local file store.
 
-- Web API operations on shared content call the same public core functions
-  as MCP. The embedded MCP router comes from `lorebay-mcp`.
-- Web API handlers convert verified callers to the library's person ID,
-  optional agent name and tenant ID before calling Core.
-- Space creation and member operations call `lorebay_core::members`;
-  `lorebay_auth::sync_people` calls the daemon's tenant bootstrap before
+- The embedded MCP router comes from `lorebay-mcp`.
+- `lorebay_auth::sync_people` calls the daemon's tenant bootstrap before
   synchronizing people.
 - `AuthState` implements `FromRef<ServerState>`. Auth's routers extract
-  their own state.
+  their own state. `ServerState` implements `WebApiState`.
 - Library writes use the library's write entry with Lorebay's transaction
   adapter, including the tenant bootstrap.
 
 ### Transports
 
 - The library's MCP layer converts its own errors.
+- `fallback.rs` holds the 404, 405 and readiness answers.
 
 ### Configuration
 

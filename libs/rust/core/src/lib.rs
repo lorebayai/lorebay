@@ -1,12 +1,12 @@
 //! Library operations for tenants, spaces, tasks, and files.
 
-pub mod members;
-
 pub use config::*;
 pub use consumers::*;
+pub use domain::*;
 pub use entitlements::*;
 pub use events::*;
 pub use jobs::*;
+pub use members::*;
 pub use migration::*;
 pub use operation::*;
 pub use retention::*;
@@ -24,11 +24,10 @@ mod entitlements;
 mod entity;
 mod events;
 mod jobs;
+mod members;
 mod migration;
 mod operation;
 mod repository;
 mod retention;
 mod storage;
 mod transaction;
-
-pub use domain::*;
