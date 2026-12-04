@@ -16,10 +16,7 @@ import {
   type CommandPaletteItem,
   type CommandPaletteProps,
 } from "@lorebay/ui/command-palette";
-import { Icon } from "@lorebay/ui/icon";
 import { IconButton } from "@lorebay/ui/icon-button";
-import { Kbd } from "@lorebay/ui/kbd";
-import { MenuItem, MenuSeparator } from "@lorebay/ui/menu";
 import { Sidebar } from "@lorebay/ui/sidebar";
 import { SidebarItem } from "@lorebay/ui/sidebar-item";
 import { SpaceMenu, SpaceMenuFoot } from "@lorebay/ui/space-menu";
@@ -34,7 +31,6 @@ import {
   ArrowLeft,
   BookOpen,
   Bot,
-  CircleHelp,
   Coins,
   Flag,
   Folder,
@@ -43,7 +39,6 @@ import {
   Layers,
   LayoutDashboard,
   ListChecks,
-  LogOut,
   Newspaper,
   Search,
   Settings,
@@ -67,6 +62,7 @@ import {
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../release";
 import { routePath, routes, type RouteId } from "../routes";
+import { AccountMenuItems } from "./account-menu-items";
 import css from "./app-frame.module.css";
 import { ArrangeSpaces } from "./arrange-spaces";
 import { FrameShortcuts } from "./frame-shortcuts";
@@ -100,6 +96,7 @@ export interface FrameSpace {
 }
 
 export const FrameSpaceScope = createContext<FrameSpace | undefined>(undefined);
+export const FrameWebBase = createContext("");
 
 export type FramePersonalLinks = {
   settings: string;
@@ -371,6 +368,8 @@ export function AppFrame({
   children,
 }: AppFrameProps): ReactNode {
   const currentSpace = useContext(FrameSpaceScope);
+  const webBase = useContext(FrameWebBase);
+  const frameHref = (id: RouteId) => webBase + routePath(id);
   const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
   const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
   const [scopeMenu, setScopeMenu] = useState<{
@@ -427,10 +426,10 @@ export function AppFrame({
     isReleased(routes[id].surface, released) &&
     (restrictedTo == null || restrictedTo.includes(id));
   const profileHref = allowedRoute("settings_profile")
-    ? (personalLinks?.profile ?? routePath("settings_profile"))
+    ? (personalLinks?.profile ?? frameHref("settings_profile"))
     : undefined;
   const settingsHref = allowedRoute("settings")
-    ? (personalLinks?.settings ?? routePath("settings"))
+    ? (personalLinks?.settings ?? frameHref("settings"))
     : undefined;
   const sparseAccountLinks = !profileHref || !settingsHref;
   const areaLinks = {
@@ -441,7 +440,7 @@ export function AppFrame({
   };
   const allSpacesHref = isReleased("namespace_page", released)
     ? namespace.href
-    : routePath("start");
+    : frameHref("start");
   const inboxCount = counts.waiting;
   const inboxUnread = counts.unread > 0;
   const namedSearch = isReleased("search_by_name", released);
@@ -590,7 +589,7 @@ export function AppFrame({
         ? spacesHref
         : id === "search"
           ? undefined
-          : (areaLinks[id] ?? routePath(areaRoutes[id])),
+          : (areaLinks[id] ?? frameHref(areaRoutes[id])),
     current: id === area,
     count: id === "inbox" ? inboxCount : undefined,
     changed:
@@ -795,6 +794,8 @@ export function AppFrame({
   }
 
   function accountMenu(compact = false) {
+    const customized = sparseAccountLinks || !helpKeyAvailable;
+    const theme = isReleased("appearance", released) ? appearance : undefined;
     const menu = (
       <UserMenu
         labels={accountLabels}
@@ -805,7 +806,7 @@ export function AppFrame({
         placement="rail"
         presentation={compact ? "auto" : undefined}
         railLabel={compact ? undefined : viewer.name.split(" ")[0]}
-        appearance={isReleased("appearance", released) ? appearance : undefined}
+        appearance={customized ? undefined : theme}
         actions={{
           profile: { href: profileHref },
           settings: { href: settingsHref },
@@ -813,44 +814,16 @@ export function AppFrame({
           signOut: { onSelect: onSignOut },
         }}
       >
-        {sparseAccountLinks || !helpKeyAvailable ? (
-          <>
-            {profileHref && (
-              <MenuItem
-                label={accountLabels.profile}
-                render={<a href={profileHref} />}
-              >
-                <Icon icon={User} />
-                {accountLabels.profile}
-              </MenuItem>
-            )}
-            {settingsHref && (
-              <MenuItem
-                label={accountLabels.settings}
-                render={<a href={settingsHref} />}
-              >
-                <Icon icon={Settings} />
-                {accountLabels.settings}
-              </MenuItem>
-            )}
-            <MenuItem label={accountLabels.help} onSelect={showHelp}>
-              <Icon icon={CircleHelp} />
-              {accountLabels.help}
-              {helpKeyAvailable && (
-                <Kbd
-                  className={css.accountShortcut}
-                  label={accountLabels.helpKey}
-                >
-                  ?
-                </Kbd>
-              )}
-            </MenuItem>
-            <MenuSeparator />
-            <MenuItem label={accountLabels.signOut} onSelect={onSignOut}>
-              <Icon icon={LogOut} />
-              {accountLabels.signOut}
-            </MenuItem>
-          </>
+        {customized ? (
+          <AccountMenuItems
+            labels={accountLabels}
+            profile={profileHref}
+            settings={settingsHref}
+            helpKey={helpKeyAvailable}
+            appearance={theme}
+            onHelp={showHelp}
+            onSignOut={onSignOut}
+          />
         ) : undefined}
       </UserMenu>
     );

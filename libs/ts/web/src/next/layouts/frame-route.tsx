@@ -5,7 +5,6 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   startTransition,
   useCallback,
-  useEffect,
   useLayoutEffect,
   useOptimistic,
   useRef,
@@ -27,9 +26,13 @@ import {
 } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import type { ActionResult } from "../../shell/action-result";
-import { AppFrame, type SpaceSection } from "../../shell/app-frame";
+import {
+  AppFrame,
+  FrameWebBase,
+  type SpaceSection,
+} from "../../shell/app-frame";
 import { useAppNavigate } from "../../shell/navigation";
-import { UnavailablePage } from "./current-namespace";
+import { CurrentNamespace } from "./current-namespace";
 
 const railAreas = {
   home: "home",
@@ -133,10 +136,14 @@ export default function FrameRoute({
   const switcher = frame.spaces
     .slice(0, 100)
     .map(({ id }: { id: string }) => id);
+  const switcherScope = switcher.join(",");
   const [updates, setUpdates] = useState<{
     initial: FrameData["counts"];
     counts: z.output<typeof countsSchema>;
-    changed: ReadonlySet<string>;
+  }>();
+  const [changes, setChanges] = useState<{
+    namespaceId: string;
+    spaces: ReadonlySet<string>;
   }>();
   const currentUpdates =
     updates && updates.initial === frame.counts ? updates : undefined;
@@ -146,42 +153,66 @@ export default function FrameRoute({
   );
   const [singleKeyShortcutsRefused, setSingleKeyShortcutsRefused] =
     useState(false);
-  const unavailable = useRef<string | undefined>(undefined);
   const postedNamespace = useRef<string | undefined>(undefined);
+  const drawnNamespace = useRef<string | undefined>(undefined);
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
-
-  const markUnavailable = useCallback((path: string) => {
-    unavailable.current = path;
-    return () => {
-      if (unavailable.current === path) unavailable.current = undefined;
-    };
-  }, []);
+  const signingOut = useRef(false);
   const currentTenantAddress = base + "/web/current-tenant";
   const namespaceId = namespace.id;
-  const matchesSharedPage = match !== null;
-  useEffect(() => {
-    let active = true;
-    if (!matchesSharedPage || unavailable.current === pathname) return;
-
-    pendingPost.current = pendingPost.current
-      .then(async () => {
-        if (!active || postedNamespace.current === namespaceId) return;
-        const response = await fetch(currentTenantAddress, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-Lorebay-Request": "1",
-          },
-          body: await Response.json({ id: namespaceId }).text(),
+  const draw = useCallback(
+    (id: string) => {
+      if (signingOut.current) return;
+      drawnNamespace.current = id;
+      let active = true;
+      if (id !== namespaceId) {
+        void pendingPost.current.then(() => {
+          if (active && !signingOut.current) router.refresh();
         });
-        if (response.ok) postedNamespace.current = namespaceId;
-      })
-      .catch(() => undefined);
+      } else {
+        pendingPost.current = pendingPost.current
+          .then(async () => {
+            if (!active || signingOut.current || postedNamespace.current === id)
+              return;
+            const response = await fetch(currentTenantAddress, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "X-Lorebay-Request": "1",
+              },
+              body: await Response.json({ id }).text(),
+            });
+            if (response.ok) postedNamespace.current = id;
+          })
+          .catch(() => undefined);
+      }
 
-    return () => {
-      active = false;
-    };
-  }, [currentTenantAddress, matchesSharedPage, namespaceId, pathname]);
+      return () => {
+        active = false;
+        if (drawnNamespace.current === id) drawnNamespace.current = undefined;
+      };
+    },
+    [currentTenantAddress, namespaceId, router],
+  );
+
+  function follow(href: string) {
+    const target = new URL(href, base + "/");
+    const localPath = target.pathname.startsWith(basePath + "/")
+      ? target.pathname.slice(basePath.length)
+      : "/";
+    const destination = matchRoute(localPath);
+    const slug =
+      destination?.params.namespace ?? target.searchParams.get("namespace");
+    const withinNamespace =
+      target.origin === new URL(base).origin &&
+      destination != null &&
+      routes[destination.id].frame === "shell" &&
+      (slug === null || slug === namespace.slug);
+    void pendingPost.current.then(() => {
+      if (signingOut.current) return;
+      if (withinNamespace) navigate(target.href);
+      else window.location.assign(target.href);
+    });
+  }
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);
   useLayoutEffect(() => {
@@ -189,7 +220,7 @@ export default function FrameRoute({
     return () => {
       countsScope.current = null;
     };
-  }, [namespaceId, frame.counts]);
+  }, [namespaceId, frame.counts, pathname, switcherScope]);
 
   useLiveStream(
     {
@@ -202,35 +233,60 @@ export default function FrameRoute({
       switcher,
     },
     (hint) => {
-      if (hint.kind === "resync") {
+      const { kind } = hint;
+      function showingNamespace() {
+        return (
+          !signingOut.current &&
+          (drawnNamespace.current === undefined ||
+            drawnNamespace.current === namespaceId)
+        );
+      }
+      if (!showingNamespace()) return;
+      if (kind === "resync") {
         router.refresh();
         return;
       }
-      const openingFailed = hint.kind === "stream_error";
-      const accessChanged = hint.kind === "access" || openingFailed;
+      if (kind === "feed") {
+        const changed = hint.scopes.flatMap((scope) => {
+          const id =
+            scope.scope === "switcher" ? switcher[scope.at] : undefined;
+          return id === undefined ? [] : [id];
+        });
+        if (changed.length)
+          setChanges((previous) => ({
+            namespaceId,
+            spaces: new Set([
+              ...(previous?.namespaceId === namespaceId ? previous.spaces : []),
+              ...changed,
+            ]),
+          }));
+      }
+      const openingFailed = kind === "stream_error";
+      const accessChanged = kind === "access" || openingFailed;
       const recheckNamespace =
-        accessChanged || (hint.kind === "inbox" && hint.scope === "person");
-      const pageShowsHint = !openingFailed && entry?.hints.includes(hint.kind);
+        accessChanged ||
+        (kind === "inbox" &&
+          hint.scopes.some(({ scope }) => scope === "person"));
+      const pageShowsHint =
+        !openingFailed &&
+        entry?.hints.includes(kind) &&
+        hint.scopes.some(({ scope }) => scope !== "switcher");
       const refreshAfterCounts = accessChanged || pageShowsHint;
       if (!recheckNamespace) {
         if (pageShowsHint) {
           router.refresh();
           return;
         }
-        if (!shellHints.has(hint.kind)) return;
+        if (!shellHints.has(kind)) return;
       }
 
       const url = new URL(base + "/web/counts");
       url.searchParams.set("namespace", namespace.slug);
-      const changed =
-        hint.kind === "feed" && hint.scope === "switcher"
-          ? switcher[hint.at]
-          : undefined;
       const active = countsScope.current;
       if (!active || active.id !== namespace.id) return;
       const readNumber = ++active.latest;
       function stillActive() {
-        return countsScope.current === active;
+        return countsScope.current === active && showingNamespace();
       }
       function finish() {
         if (stillActive() && refreshAfterCounts) router.refresh();
@@ -249,25 +305,8 @@ export default function FrameRoute({
           if (response.ok) {
             const answer: unknown = await response.json();
             const parsed = countsSchema.safeParse(answer);
-            if (parsed.success && stillActive()) {
-              setUpdates((previous) => {
-                const existing =
-                  previous && previous.initial === frame.counts
-                    ? previous
-                    : undefined;
-                const latest = readNumber === active.latest;
-                if (!latest && !changed) return previous;
-                const dots = new Set(existing?.changed);
-                if (changed) dots.add(changed);
-                return {
-                  initial: frame.counts,
-                  counts: latest
-                    ? parsed.data
-                    : (existing?.counts ?? frame.counts),
-                  changed: dots,
-                };
-              });
-            }
+            if (parsed.success && stillActive() && readNumber === active.latest)
+              setUpdates({ initial: frame.counts, counts: parsed.data });
           }
           finish();
         })
@@ -277,55 +316,59 @@ export default function FrameRoute({
   );
 
   return (
-    <UnavailablePage.Provider value={markUnavailable}>
-      <AppFrame
-        {...frame}
-        area={pageArea(match?.id, match?.params.namespace !== undefined)}
-        spaceId={spaceId}
-        section={match ? spaceSections[match.id] : undefined}
-        counts={counts}
-        spaces={frame.spaces.map((space: FrameData["spaces"][number]) => ({
-          ...space,
-          waiting: counts.spaces[space.id] ?? 0,
-          changed:
-            space.changed || currentUpdates?.changed.has(space.id) === true,
-        }))}
-        rail={rail}
-        accountLinks={{
-          personal: {
-            inbox: rail.includes("inbox") ? routePath("inbox") : undefined,
-          },
-        }}
-        singleKeyShortcuts={singleKeyShortcuts}
-        singleKeyShortcutsRefused={singleKeyShortcutsRefused}
-        onSingleKeyShortcutsChange={(on: boolean) => {
-          setSingleKeyShortcutsRefused(false);
-          startTransition(async () => {
-            showSingleKeyShortcuts(on);
-            const result = await saveShortcuts(on).catch((): ActionResult => ({
-              ok: false,
-              code: "unavailable",
-            }));
-            if (!result.ok) setSingleKeyShortcutsRefused(true);
-          });
-        }}
-        hideDesktopHeader
-        onNavigate={navigate}
-        onSignOut={() => {
-          startTransition(async () => {
-            await signOut();
-          });
-        }}
-      >
-        {children}
-        <noscript>
-          <form action={signOut}>
-            <Button type="submit" variant="ghost">
-              Sign out
-            </Button>
-          </form>
-        </noscript>
-      </AppFrame>
-    </UnavailablePage.Provider>
+    <CurrentNamespace.Provider value={draw}>
+      <FrameWebBase.Provider value={base}>
+        <AppFrame
+          {...frame}
+          area={pageArea(match?.id, match?.params.namespace !== undefined)}
+          spaceId={spaceId}
+          section={match ? spaceSections[match.id] : undefined}
+          counts={counts}
+          spaces={frame.spaces.map((space: FrameData["spaces"][number]) => ({
+            ...space,
+            waiting: counts.spaces[space.id] ?? 0,
+            changed:
+              space.changed ||
+              (changes?.namespaceId === namespaceId &&
+                changes.spaces.has(space.id)),
+          }))}
+          rail={rail}
+          singleKeyShortcuts={singleKeyShortcuts}
+          singleKeyShortcutsRefused={singleKeyShortcutsRefused}
+          onSingleKeyShortcutsChange={(on: boolean) => {
+            setSingleKeyShortcutsRefused(false);
+            startTransition(async () => {
+              showSingleKeyShortcuts(on);
+              const result = await saveShortcuts(on).catch(
+                (): ActionResult => ({
+                  ok: false,
+                  code: "unavailable",
+                }),
+              );
+              if (!result.ok) setSingleKeyShortcutsRefused(true);
+            });
+          }}
+          hideDesktopHeader
+          onNavigate={follow}
+          onSignOut={() => {
+            if (signingOut.current) return;
+            signingOut.current = true;
+            startTransition(async () => {
+              await pendingPost.current;
+              await signOut();
+            });
+          }}
+        >
+          {children}
+          <noscript>
+            <form action={signOut}>
+              <Button type="submit" variant="ghost">
+                Sign out
+              </Button>
+            </form>
+          </noscript>
+        </AppFrame>
+      </FrameWebBase.Provider>
+    </CurrentNamespace.Provider>
   );
 }

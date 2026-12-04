@@ -52,23 +52,26 @@ function checkCookieAttributes(cookie: CookieChange): void {
   );
 }
 
-/** Requires a live session write with the shared cookie names and lifetime. */
+/** Checks shared session writes and expirations and requires a live successor. */
 export function checkSessionWrites(cookies: readonly CookieChange[]): void {
-  check(
-    cookies.length > 0,
-    "A new session needs a cookie to reach the browser.",
-  );
+  const live = new Set<string>();
   for (const cookie of cookies) {
     check(
       isSessionCookie(cookie.name),
       "A session uses the shared cookie names.",
     );
     checkCookieAttributes(cookie);
+    if (cookie.maxAge === 0) {
+      live.delete(cookie.name);
+      continue;
+    }
     check(
       cookie.maxAge === cookieMaxAge && cookie.value.length > 0,
       "The session cookie must carry the session for its full browser lifetime.",
     );
+    live.add(cookie.name);
   }
+  check(live.size > 0, "A new session needs a cookie to reach the browser.");
 }
 
 /** Requires expiry of the base cookie and every observed name, preserving the device. */

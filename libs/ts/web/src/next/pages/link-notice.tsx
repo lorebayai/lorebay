@@ -14,10 +14,12 @@ import {
 import { matchRoute, routePath, routes } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { call, WebApiError } from "../../server/caller";
+import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { endSessionOnRefusal, requireViewer } from "../../server/session";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { requestCommands } from "../../tables/request-commands";
+import { DrawnNamespace } from "../layouts/current-namespace";
 import { readCheckFile, readFilePath } from "./notice-files";
 
 type ObjectKind = "space" | "goal" | "task" | "request" | "knowledge" | "file";
@@ -156,8 +158,13 @@ async function readObject(
   }
 }
 
-async function spaceNotice(scope: Scope): Promise<Notice> {
+async function spaceNotice(
+  scope: Scope,
+  leadRequired = false,
+): Promise<Notice> {
   const space = await call(getSpace, scope);
+  if (leadRequired && space.role !== "owner" && space.role !== "admin")
+    notFound();
   return { object: { kind: "space", key: space.slug, title: space.name } };
 }
 
@@ -223,13 +230,13 @@ async function shortNotice(
 async function resolveNotice(
   match: NonNullable<ReturnType<typeof matchRoute>>,
   query: URLSearchParams,
+  leadRequired: boolean,
 ): Promise<Notice> {
   const { id, params } = match;
   const { namespace, space, key, path, check, name, token } = params;
   if (token && Object.hasOwn(shortLinks, id))
     return shortNotice(id as keyof typeof shortLinks, token, query);
 
-  if (namespace) await pageNamespace();
   if (!namespace || !space) return {};
 
   const scope = { namespace, space };
@@ -281,7 +288,7 @@ async function resolveNotice(
       };
     }
     default:
-      return spaceNotice(scope);
+      return spaceNotice(scope, leadRequired);
   }
 }
 
@@ -292,26 +299,35 @@ export default async function LinkNoticePage() {
   const match = matchRoute(relativePath(parsed.pathname));
   if (!match) notFound();
 
-  const notice = await resolveNotice(match, parsed.searchParams).catch(
-    (error: unknown) => {
-      endSessionOnRefusal(error, address);
-      if (
-        error instanceof WebApiError &&
-        (error.code === "not_found.generic" || error.status === 403)
-      )
-        notFound();
-      throw error;
-    },
-  );
+  const { frame, audience } = routes[match.id];
+  const page = await (async () => {
+    const access = await gate(match.id);
+    const namespace = frame === "shell" ? await pageNamespace() : undefined;
+    const notice = await resolveNotice(
+      match,
+      parsed.searchParams,
+      access.kind === "open" && audience === "space_lead",
+    );
+    return { namespace, notice };
+  })().catch((error: unknown) => {
+    endSessionOnRefusal(error, address);
+    if (
+      error instanceof WebApiError &&
+      (error.code === "not_found.generic" || error.status === 403)
+    )
+      notFound();
+    throw error;
+  });
   const full = new URL(
     parsed.pathname + parsed.search,
     new URL(host.bases.web).origin,
   );
   return (
-    <LinkNoticeView
-      {...notice}
-      address={full.href}
-      frame={routes[match.id].frame}
-    />
+    <>
+      {page.namespace && (
+        <DrawnNamespace id={page.namespace.id} address={address} />
+      )}
+      <LinkNoticeView {...page.notice} address={full.href} frame={frame} />
+    </>
   );
 }

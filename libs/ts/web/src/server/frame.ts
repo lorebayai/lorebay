@@ -5,15 +5,14 @@ import { cache } from "react";
 import type { z } from "zod";
 
 import { getAppearance, getProfile } from "../api/accounts";
-import { releasedSurfaces } from "../api/discovery";
-import { getInboxCounts } from "../api/notifications";
-import { listRequests } from "../api/requests";
 import { listSpaces } from "../api/spaces";
-import { isRouteId, routePath } from "../routes";
+import { isReleased } from "../release";
+import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
 import { requestAddress, webAddress } from "./address";
 import { call } from "./caller";
 import { readDiscovery } from "./discovery";
+import { frameAvailability, readFrameCounts } from "./frame-counts";
 import { pageNamespace } from "./namespace";
 import { endSessionOnRefusal } from "./session";
 
@@ -59,39 +58,31 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     throw error;
   }
 
-  const [profile, singleKeyShortcuts, discovery, namespace] = await Promise.all(
-    [
-      call(getProfile, {}).catch(onRefusal),
-      call(getAppearance, {}).then(
-        (appearance) => appearance.single_key_shortcuts,
-        (error: unknown) => {
-          endSessionOnRefusal(error, address);
-          return false;
-        },
-      ),
-      readDiscovery().catch(onRefusal),
-      pageNamespace().catch(onRefusal),
-    ],
-  );
-  const [inbox, waiting, spaces] = await Promise.all([
-    call(getInboxCounts, { namespace: namespace.slug }).catch(onRefusal),
-    call(listRequests, {
-      namespace: namespace.slug,
-      view: "waiting",
-      limit: 1,
-    }).catch(onRefusal),
-    readAllSpaces(namespace.slug).catch(onRefusal),
+  const [discovery, namespace] = await Promise.all([
+    readDiscovery().catch(onRefusal),
+    pageNamespace().catch(onRefusal),
   ]);
-  const released = releasedSurfaces(discovery);
-  const restrictedTo =
-    host
-      .restrictedTo?.({
-        surfaces: released,
-        capabilities: discovery.capabilities,
-        namespace,
-        space: null,
-      })
-      ?.entries.filter(isRouteId) ?? null;
+  const availability = frameAvailability(discovery, namespace);
+  const { released, restrictedTo } = availability;
+  const profileAvailable = isReleased("profile", released);
+  const appearanceAvailable =
+    profileAvailable ||
+    isReleased("appearance", released) ||
+    isReleased("single_key_shortcuts", released);
+  const [profile, singleKeyShortcuts, counts, spaces] = await Promise.all([
+    profileAvailable ? call(getProfile, {}).catch(onRefusal) : undefined,
+    appearanceAvailable
+      ? call(getAppearance, {}).then(
+          (appearance) => appearance.single_key_shortcuts,
+          (error: unknown) => {
+            endSessionOnRefusal(error, address);
+            return false;
+          },
+        )
+      : false,
+    readFrameCounts(namespace.slug, availability).catch(onRefusal),
+    availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
+  ]);
 
   return {
     namespace: {
@@ -103,18 +94,11 @@ export const readFrame = cache(async (): Promise<FrameData> => {
       ).href,
     },
     viewer: {
-      name: profile.name,
-      email: profile.email ?? "",
-      initial: initials(profile.name, 2),
+      name: profile?.name ?? "Account",
+      email: profile?.email ?? "",
+      initial: profile ? initials(profile.name, 2) : "A",
     },
-    counts: {
-      unread: inbox.unread,
-      waiting: Object.values(waiting.counts).reduce(
-        (total, count) => total + count,
-        0,
-      ),
-      spaces: waiting.counts,
-    },
+    counts,
     spaces: spaces.map(({ id, slug, name, role }) => ({
       id,
       name,
@@ -124,7 +108,7 @@ export const readFrame = cache(async (): Promise<FrameData> => {
         host.bases,
         routePath("space", { namespace: namespace.slug, space: slug }),
       ).href,
-      waiting: waiting.counts[id] ?? 0,
+      waiting: counts.spaces[id] ?? 0,
       changed: false,
       lead: role === "owner" || role === "admin",
     })),

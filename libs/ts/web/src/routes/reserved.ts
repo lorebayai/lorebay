@@ -64,3 +64,7 @@ export const reservedWords: ReadonlySet<string> = new Set([
 export function isReserved(word: string): boolean {
   return (word.length >= 1 && word.length <= 2) || reservedWords.has(word);
 }
+
+export function isReservedRoot(word: string): boolean {
+  return reservedWords.has(word) || /^[a-z0-9]{1,2}$/u.test(word);
+}

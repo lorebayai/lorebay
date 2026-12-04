@@ -2,6 +2,7 @@ import { Button } from "@lorebay/ui/button";
 import { EmptyState } from "@lorebay/ui/empty-state";
 import { Notice } from "@lorebay/ui/notice";
 import type { ReactNode } from "react";
+import { OfflineRetry } from "./offline-retry";
 import css from "./state-view.module.css";
 
 export function PageListState({
@@ -42,9 +43,7 @@ export function PageListState({
 }
 
 export function OfflineNotice({
-  onRetry = () => {
-    window.location.reload();
-  },
+  onRetry,
   children = "You’re offline. Your last view is shown here.",
 }: {
   onRetry?: () => void;
@@ -55,14 +54,7 @@ export function OfflineNotice({
       <Notice tone="warning" role="status">
         {children}
       </Notice>
-      <Button
-        className={css.offlineRetry}
-        variant="secondary"
-        size="sm"
-        onClick={onRetry}
-      >
-        Try again
-      </Button>
+      <OfflineRetry onRetry={onRetry} />
     </div>
   );
 }

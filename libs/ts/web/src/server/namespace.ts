@@ -8,8 +8,10 @@ import type { z } from "zod";
 
 import { releasedSurfaces } from "../api/discovery";
 import { getNamespace, listNamespaces } from "../api/tenants";
+import { liveSlug } from "../live/scope";
 import { isReleased } from "../release";
-import { routePath } from "../routes";
+import { isReserved, routePath } from "../routes";
+import { firstPathSegment } from "../routes/namespace";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
 import { call, WebApiError } from "./caller";
 import { readDiscovery } from "./discovery";
@@ -70,10 +72,9 @@ function movedAddress(path: string, from: string, to: string): string {
   const target = new URL(base.origin + path);
   const prefix = base.pathname.replace(/\/+$/, "");
   const addressPrefix = target.pathname.startsWith(`${prefix}/`) ? prefix : "";
-  const [, first, ...rest] = target.pathname
-    .slice(addressPrefix.length)
-    .split("/");
-  if (first === from || first === encodeURIComponent(from)) {
+  const localPath = target.pathname.slice(addressPrefix.length);
+  const [, , ...rest] = localPath.split("/");
+  if (firstPathSegment(localPath) === from) {
     target.pathname = `${addressPrefix}/${[encodeURIComponent(to), ...rest].join("/")}`;
   } else {
     target.searchParams.set("namespace", to);
@@ -105,8 +106,13 @@ export const pageNamespace = cache(async (): Promise<PageNamespace> => {
     });
     if (move) redirect(move);
   }
-  let slug = incoming.get(namespaceHeader);
-  if (!slug) {
+  async function unknownNamespace(): Promise<never> {
+    if (currentId) await moveIfLost(await list(), currentId);
+    notFound();
+  }
+  const candidate = incoming.get(namespaceHeader);
+  let slug = candidate === null ? null : decodeURIComponent(candidate);
+  if (slug === null) {
     const namespaces = await list();
     const current = namespaces.find(({ id }) => id === currentId);
     if (!current && currentId) await moveIfLost(namespaces, currentId);
@@ -118,6 +124,8 @@ export const pageNamespace = cache(async (): Promise<PageNamespace> => {
         : namespaces.find(({ kind }) => kind === "personal");
     slug = (current ?? fallback)?.slug ?? null;
     if (!slug) notFound();
+  } else if (!liveSlug.safeParse(slug).success || isReserved(slug)) {
+    return unknownNamespace();
   }
 
   const namespace = await call(getNamespace, { namespace: slug }).catch(
@@ -125,8 +133,7 @@ export const pageNamespace = cache(async (): Promise<PageNamespace> => {
       endSessionOnRefusal(error, address);
       if (!(error instanceof WebApiError) || error.code !== "not_found.generic")
         throw error;
-      if (currentId) await moveIfLost(await list(), currentId);
-      notFound();
+      return unknownNamespace();
     },
   );
   if (namespace.slug !== slug)

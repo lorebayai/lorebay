@@ -1,4 +1,5 @@
 import type { Surface } from "../api/discovery";
+import { isReservedRoot } from "./reserved";
 
 /** Permissions Core's namespace read can grant. */
 export const permissions = [
@@ -625,6 +626,8 @@ export function matchRoute(
   }
 
   for (const [id, pattern] of matchOrder) {
+    if (pattern[0]?.kind === "param" && parts[0] && isReservedRoot(parts[0]))
+      continue;
     const params = matchParts(pattern, parts);
     if (params) return { id, params };
   }

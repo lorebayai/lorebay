@@ -166,9 +166,13 @@ export function AppPinUndoRegion({ children }: { children: ReactNode }) {
       settled = true;
       if (current.current?.id === id) current.current = undefined;
       if (!restored) {
-        notice.onDismiss?.(
-          Boolean(toast.current?.contains(document.activeElement)),
-        );
+        try {
+          notice.onDismiss?.(
+            Boolean(toast.current?.contains(document.activeElement)),
+          );
+        } catch {
+          // A dismissal callback cannot prevent the next Undo from opening.
+        }
       }
     }
 

@@ -2,10 +2,6 @@
   display: contents;
 }
 
-.accountShortcut {
-  margin-inline-start: auto;
-}
-
 .namespaceIdentity {
   display: grid;
   justify-items: center;

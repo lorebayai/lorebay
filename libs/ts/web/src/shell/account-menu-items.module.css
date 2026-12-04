@@ -1,0 +1,105 @@
+.items {
+  display: contents;
+}
+
+.helpKey {
+  margin-inline-start: auto;
+}
+
+.theme {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(var(--space-xs) + var(--space-3xs));
+  min-height: var(--space-row-table);
+  padding-inline: var(--space-xs) var(--space-2xs);
+  font: var(--type-label-md);
+}
+
+.theme > svg {
+  flex: none;
+  color: var(--color-on-surface-muted);
+}
+
+.theme .themeControl {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs);
+  width: fit-content;
+  max-width: 100%;
+  margin-inline-start: auto;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-3xs);
+  background: var(--color-surface-hover);
+}
+
+.themeControl .choice[role="menuitemradio"] {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--user-menu-theme-choice-width);
+  min-width: 0;
+  min-height: var(--space-target-min);
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0;
+  background: transparent;
+  color: var(--color-on-surface-muted);
+  transition:
+    transform var(--duration-popover) var(--easing-out),
+    background-color var(--duration-popover) var(--easing-out),
+    color var(--duration-popover) var(--easing-out);
+}
+
+.themeControl .choice[role="menuitemradio"] > svg {
+  color: inherit;
+}
+
+.themeControl .choice[aria-checked="true"] {
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  box-shadow: var(--shadow-control);
+}
+
+.themeControl .choice:focus-visible {
+  outline-offset: 0;
+}
+
+.themeControl .choice:active {
+  transform: scale(var(--scale-popover));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .themeControl .choice[role="menuitemradio"]:hover,
+  .themeControl .choice[role="menuitemradio"]:focus-visible {
+    color: var(--color-on-surface);
+  }
+}
+
+@media (pointer: coarse) {
+  .theme {
+    min-height: var(--space-target-touch);
+  }
+
+  .themeControl .choice[role="menuitemradio"] {
+    width: var(--space-target-touch);
+    min-height: var(--space-control-lg);
+  }
+
+  .themeControl .choice[role="menuitemradio"]::before {
+    inset-inline: 0;
+    height: var(--space-target-touch);
+    min-height: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .themeControl .choice:active {
+    transform: none;
+  }
+}
+
+:global(:root[data-motion="reduce"]) .themeControl .choice:active {
+  transform: none;
+}

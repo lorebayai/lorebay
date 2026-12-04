@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { checkHost, type Bases, type Host } from "../host";
-import { isReserved, matchRoute, routes } from "../routes";
+import { namespaceCandidate } from "../routes/namespace";
 import { addressHeader, namespaceHeader, webAddress } from "./address";
 import { getConfig } from "./config";
 import {
@@ -12,6 +12,7 @@ import {
   type CookieChanges,
   type SessionCookies,
   type SessionRefresh,
+  type SessionState,
   type WebSession,
 } from "./session-cookie";
 
@@ -56,23 +57,21 @@ function documentPolicy(
   ].join("; ");
 }
 
-function sessionIdentity(cookies: SessionCookies): string | undefined {
-  const whole = cookies[sessionCookie];
-  if (whole !== undefined) return `whole:${whole}`;
-
+function sessionIdentity(
+  session: Extract<SessionState, { kind: "signed_in" }>,
+  cookies: SessionCookies,
+): string {
   const prefix = `${sessionCookie}.`;
-  const chunks = Object.entries(cookies)
+  const sharedCookies = Object.entries(cookies)
     .filter(
       ([name]) =>
-        name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length)),
+        name === sessionCookie ||
+        (name.startsWith(prefix) && /^\d+$/.test(name.slice(prefix.length))),
     )
-    .sort(
-      ([a], [b]) =>
-        Number(a.slice(prefix.length)) - Number(b.slice(prefix.length)),
-    );
-  return chunks.length
-    ? `chunks:${new URLSearchParams(chunks).toString()}`
-    : undefined;
+    .sort(([left], [right]) => left.localeCompare(right));
+  return [session.userId, session.accessToken, ...sharedCookies.flat()]
+    .map((part) => `${String(part.length)}:${part}`)
+    .join("");
 }
 
 function refresh(
@@ -110,7 +109,7 @@ async function refreshChanges(
     return undefined;
   }
 
-  const key = sessionIdentity(cookies) ?? `access_token:${session.accessToken}`;
+  const key = sessionIdentity(session, cookies);
   const result = await refresh(key, host.session, cookies);
   return result.kind === "refreshed" ? result.changes : undefined;
 }
@@ -129,16 +128,6 @@ function pathnameAtBase(
     : { path: pathname, prefix: "" };
 }
 
-function namespaceFor(path: string, query: URLSearchParams): string | null {
-  const match = matchRoute(path);
-  const template = match ? routes[match.id].path.split("/")[1] : undefined;
-  const first = path.split("/")[1];
-  if (first && !isReserved(first) && (!template || template.startsWith("["))) {
-    return match?.params.namespace ?? first;
-  }
-  return query.get("namespace");
-}
-
 /** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
@@ -152,7 +141,7 @@ export function createProxy(
         ([name]) => name !== "_rsc",
       ),
     );
-    const namespace = namespaceFor(path, query);
+    const namespace = namespaceCandidate(path, query);
     const search = query.toString();
 
     const documentPath = path.replace(/\/$/, "");
@@ -185,7 +174,8 @@ export function createProxy(
       headers.delete(name);
     }
     headers.set(addressHeader, `${prefix}${path}${search ? `?${search}` : ""}`);
-    if (namespace) headers.set(namespaceHeader, namespace);
+    if (namespace !== null)
+      headers.set(namespaceHeader, encodeURIComponent(namespace));
     if (nonce && policy) {
       headers.set(nonceHeader, nonce);
       headers.set(cspHeader, policy);

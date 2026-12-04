@@ -1,7 +1,8 @@
-import { getInboxCounts } from "../../api/notifications";
-import { listRequests } from "../../api/requests";
+import { getNamespace } from "../../api/tenants";
 import { liveSlug } from "../../live/scope";
 import { call } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
+import { frameAvailability, readFrameCounts } from "../../server/frame-counts";
 import { getViewer } from "../../server/session";
 import { emptyResponse, privateHeaders, readFailure } from "./response";
 
@@ -12,23 +13,13 @@ export async function GET(request: Request): Promise<Response> {
     const namespace = liveSlug.safeParse(query.get("namespace"));
     if (!namespace.success) return emptyResponse(400);
 
-    const [inbox, requests] = await Promise.all([
-      call(getInboxCounts, { namespace: namespace.data }),
-      call(listRequests, {
-        namespace: namespace.data,
-        view: "waiting",
-        limit: 1,
-      }),
-    ]);
-    const spaces = requests.counts;
-    const waiting = Object.values(spaces).reduce(
-      (total, count) => total + count,
-      0,
-    );
-    return Response.json(
-      { unread: inbox.unread, waiting, spaces },
-      { headers: privateHeaders },
-    );
+    const record = await call(getNamespace, { namespace: namespace.data });
+    const availability = frameAvailability(await readDiscovery(), {
+      ...record,
+      permissions: new Set(record.permissions),
+    });
+    const counts = await readFrameCounts(record.slug, availability);
+    return Response.json(counts, { headers: privateHeaders });
   } catch (error) {
     return readFailure(error);
   }

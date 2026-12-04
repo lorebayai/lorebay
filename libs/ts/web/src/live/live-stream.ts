@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useEffectEvent } from "react";
+import { useEffectEvent, useLayoutEffect } from "react";
 import { z } from "zod";
 
 import { hintKinds, type HintKind } from "../routes";
@@ -21,10 +21,17 @@ const eventData = z.intersection(
 
 const knownKind = z.enum(hintKinds);
 
-export type LiveHint =
-  | (z.output<typeof eventScope> & { kind: HintKind })
-  | { kind: "resync" }
-  | { kind: "stream_error" };
+type EventScope = z.output<typeof eventScope>;
+type LiveHint = {
+  kind: HintKind | "resync" | "stream_error";
+  scopes: readonly EventScope[];
+};
+
+type HintBatch = {
+  sentAt?: number;
+  timer?: ReturnType<typeof setTimeout>;
+  scopes: Map<string | number, EventScope>;
+};
 
 /** Observes the current scope and backs off from one to thirty seconds on reconnect. */
 export function useLiveStream(
@@ -35,21 +42,40 @@ export function useLiveStream(
   const address = scope.namespace ? basePath + liveStreamAddress(scope) : null;
   const deliver = useEffectEvent(onHint);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!address) return;
     const url = address;
 
-    const lastHint = new Map<LiveHint["kind"], number>();
+    const batches = new Map<LiveHint["kind"], HintBatch>();
     let source: EventSource | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
     let delay = 1000;
+    let gap = false;
 
-    function send(hint: LiveHint) {
-      const now = performance.now();
-      const last = lastHint.get(hint.kind);
-      if (last !== undefined && now - last < 1000) return;
-      lastHint.set(hint.kind, now);
-      deliver(hint);
+    function send(kind: LiveHint["kind"], scope?: EventScope) {
+      const batch: HintBatch = batches.get(kind) ?? { scopes: new Map() };
+      batches.set(kind, batch);
+      if (scope)
+        batch.scopes.set(
+          scope.scope === "switcher" ? scope.at : scope.scope,
+          scope,
+        );
+      if (batch.timer !== undefined) return;
+
+      function flush() {
+        batch.timer = undefined;
+        batch.sentAt = performance.now();
+        const scopes = [...batch.scopes.values()];
+        batch.scopes.clear();
+        deliver({ kind, scopes });
+      }
+
+      const remaining =
+        batch.sentAt === undefined
+          ? 0
+          : batch.sentAt + 1000 - performance.now();
+      if (remaining > 0) batch.timer = setTimeout(flush, Math.ceil(remaining));
+      else flush();
     }
 
     function connect() {
@@ -57,28 +83,33 @@ export function useLiveStream(
       source = current;
       let opened = false;
 
-      function reconnect(hint: LiveHint) {
+      function reconnect(kind: "resync" | "stream_error") {
         if (source !== current) return;
         current.close();
         source = undefined;
-        timer = setTimeout(connect, delay);
+        reconnectTimer = setTimeout(connect, delay);
         delay = Math.min(delay * 2, 30_000);
-        send(hint);
+        gap = true;
+        send(kind);
       }
 
       current.addEventListener("open", () => {
         if (source !== current) return;
         opened = true;
         delay = 1000;
+        if (gap) {
+          gap = false;
+          send("resync");
+        }
       });
       current.addEventListener("end", () => {
-        reconnect({ kind: "resync" });
+        reconnect("resync");
       });
       current.addEventListener("error", () => {
-        reconnect({ kind: opened ? "resync" : "stream_error" });
+        reconnect(opened ? "resync" : "stream_error");
       });
       current.addEventListener("resync", () => {
-        if (source === current) send({ kind: "resync" });
+        if (source === current) send("resync");
       });
       current.addEventListener("hint", ({ data }: MessageEvent<unknown>) => {
         if (source !== current || typeof data !== "string") return;
@@ -94,7 +125,7 @@ export function useLiveStream(
         const { kinds, ...scope } = parsed.data;
         for (const value of kinds) {
           const kind = knownKind.safeParse(value);
-          if (kind.success) send({ ...scope, kind: kind.data });
+          if (kind.success) send(kind.data, scope);
         }
       });
     }
@@ -103,7 +134,8 @@ export function useLiveStream(
     return () => {
       source?.close();
       source = undefined;
-      clearTimeout(timer);
+      clearTimeout(reconnectTimer);
+      for (const { timer } of batches.values()) clearTimeout(timer);
     };
   }, [address]);
 }
