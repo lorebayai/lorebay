@@ -408,7 +408,6 @@ async fn apply_entry(
     form: &EntryForm,
     created_at: DateTimeWithTimeZone,
 ) -> Result<bool, StorageError> {
-    let erasures = replay_erasures(registry, form)?;
     let now = database_time(tx).await?;
     let inserted = entries::Entity::insert(entries::ActiveModel {
         id: Set(form.id),
@@ -430,6 +429,7 @@ async fn apply_entry(
         TryInsertResult::Empty => return Err(StorageError::Corrupt),
         TryInsertResult::Inserted(_) => (),
     }
+    let erasures = replay_erasures(registry, form)?;
     for (name, part) in &form.parts {
         registry
             .replay(name)

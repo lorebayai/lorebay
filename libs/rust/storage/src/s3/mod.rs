@@ -41,7 +41,7 @@ pub struct S3BlobStore {
 impl S3BlobStore {
     /// Builds the client; a bucket name with a dot, or any endpoint, forces path-style
     /// addressing. Checks the journal bucket's compliance retention (at least 42 days).
-    /// A failed lock-check request returns an error; a definitive lock refusal disables the journal.
+    /// `ObjectLockConfigurationNotFoundError` disables the journal; other failed lock checks error.
     /// With no bucket it logs an error and every call answers `NotConfigured`.
     pub async fn connect(config: &S3Config) -> Result<Self, StorageError> {
         let client = client::connect(config).await?;

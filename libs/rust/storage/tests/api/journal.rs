@@ -252,6 +252,7 @@ async fn journal_connect_refuses_failed_lock_check() {
     for (status, code) in [
         (503, "ServiceUnavailable"),
         (404, "ObjectLockConfigurationNotFoundError"),
+        (404, "NoSuchBucket"),
     ] {
         server.reset().await;
         Mock::given(method("GET"))
@@ -266,7 +267,7 @@ async fn journal_connect_refuses_failed_lock_check() {
         let result = S3BlobStore::connect(&config)
             .with_subscriber(capture.dispatch.clone())
             .await;
-        if status == 503 {
+        if code != "ObjectLockConfigurationNotFoundError" {
             assert!(
                 matches!(result, Err(StorageError::Other(_))),
                 "result={:?}; logs={}",

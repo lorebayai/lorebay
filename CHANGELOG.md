@@ -88,9 +88,10 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `S3BlobStore::connect` reads the journal bucket's Object
   Lock configuration when `storage.s3.bucket` is set. It offers
   `erasure_journal` only under compliance mode with at least 42 days of
-  default retention. A failed check request returns an error; an unset
-  journal bucket, absent lock configuration (404), wrong mode or short
-  retention logs an error and disables the journal. The journal bucket needs
+  default retention. An unset journal bucket, absent lock configuration
+  (`ObjectLockConfigurationNotFoundError`), wrong mode or short retention
+  logs an error and disables the journal. Every other failed check request,
+  including `NoSuchBucket`, returns an error. The journal bucket needs
   `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`,
   `s3:ListBucketVersions` and `s3:GetObjectVersion`.
 - **Breaking:** `PurgeJob` writes the journal entry of each unjournaled

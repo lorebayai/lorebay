@@ -14,6 +14,7 @@ use crate::{JOURNAL_ENTRY_MAX_BYTES, JournalEntry, JournalPage, StorageError};
 const JOURNAL_PAGE_LIMIT: i32 = 32;
 const RETENTION_DAYS: i32 = 42;
 const JOURNAL_BUCKET_KEY: &str = "storage.s3.journal_bucket";
+const NO_LOCK_CONFIGURATION: &str = "ObjectLockConfigurationNotFoundError";
 
 #[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -70,10 +71,10 @@ pub(super) async fn check_lock(
         Ok(output) => output.object_lock_configuration,
         Err(error) => {
             tracing::error!(%bucket, error = %DisplayErrorContext(&error), "could not check erasure journal Object Lock");
-            if error.as_service_error().is_some()
-                && error
-                    .raw_response()
-                    .is_some_and(|response| response.status().as_u16() == 404)
+            if error
+                .as_service_error()
+                .and_then(|error| error.meta().code())
+                == Some(NO_LOCK_CONFIGURATION)
             {
                 return Ok(None);
             }
