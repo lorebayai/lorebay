@@ -1,0 +1,1190 @@
+"use client";
+
+import {
+  AppShell,
+  AppShellScopeSwitcher,
+  AppShellSections,
+  type AppShellItem,
+  type AppShellScope,
+  type AppShellLayout,
+} from "@lorebay/ui/app-shell";
+import { Breadcrumb } from "@lorebay/ui/breadcrumb";
+import { Button } from "@lorebay/ui/button";
+import {
+  CommandPalette,
+  type CommandPaletteGroup,
+  type CommandPaletteItem,
+  type CommandPaletteProps,
+} from "@lorebay/ui/command-palette";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Kbd } from "@lorebay/ui/kbd";
+import { MenuItem, MenuSeparator } from "@lorebay/ui/menu";
+import { Sidebar } from "@lorebay/ui/sidebar";
+import { SidebarItem } from "@lorebay/ui/sidebar-item";
+import { SpaceMenu, SpaceMenuFoot } from "@lorebay/ui/space-menu";
+import { Tile } from "@lorebay/ui/tile";
+import {
+  UserMenu,
+  type UserMenuLabels,
+  type UserMenuTheme,
+} from "@lorebay/ui/user-menu";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import {
+  ArrowLeft,
+  BookOpen,
+  Bot,
+  CircleHelp,
+  Coins,
+  Flag,
+  Folder,
+  House,
+  Inbox,
+  Layers,
+  LayoutDashboard,
+  ListChecks,
+  LogOut,
+  Newspaper,
+  Search,
+  Settings,
+  Tag,
+  Target,
+  User,
+  Users,
+  Wrench,
+} from "lucide-react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import type { Surface } from "../api/discovery";
+import { isReleased } from "../release";
+import { routePath, routes, type RouteId } from "../routes";
+import css from "./app-frame.module.css";
+import { ArrangeSpaces } from "./arrange-spaces";
+import { FrameShortcuts } from "./frame-shortcuts";
+import { shortcuts } from "./shortcuts";
+
+export type Area = "home" | "search" | "inbox" | "feed" | "spaces" | "agents";
+
+export type SpaceSection =
+  | "overview"
+  | "goals"
+  | "tasks"
+  | "knowledge"
+  | "files"
+  | "feed"
+  | "members"
+  | "settings";
+
+export interface FrameSpace {
+  id: string;
+  name: string;
+  icon: string;
+  tint: 1 | 2 | 3;
+  href: string;
+  waiting: number;
+  changed: boolean;
+  lead: boolean;
+  peopleCount?: number;
+  agentCount?: number;
+  /** Pinned spaces lead the switcher; the array is the saved order. */
+  pinned?: boolean;
+}
+
+export const FrameSpaceScope = createContext<FrameSpace | undefined>(undefined);
+
+export type FramePersonalLinks = {
+  settings: string;
+  profile: string;
+  notifications: string;
+  security: string;
+  sessions: string;
+  appearance: string;
+  tokens: string;
+  webhooks: string;
+  home: string;
+  feed: string;
+  agents: string;
+  inbox: string;
+};
+
+export interface AppFrameProps {
+  released?: ReadonlySet<Surface>;
+  restrictedTo?: readonly RouteId[] | null;
+  rail?: readonly Area[];
+  namespace: { name: string; initial: string; href: string; logo?: string };
+  counts: {
+    unread: number;
+    waiting: number;
+    spaces: Readonly<Record<string, number>>;
+  };
+  viewer: {
+    name: string;
+    initial: string;
+    email: string;
+  };
+  area: Area | "settings";
+  spaces: readonly FrameSpace[];
+  spaceId?: string;
+  section?: SpaceSection;
+  breadcrumb?: {
+    ancestors: readonly { label: string; href: string }[];
+    current: string;
+  };
+  title?: ReactNode;
+  onInboxKey?: (key: string) => boolean;
+  initialPanel?: "spaces" | "search" | "shortcuts";
+  initialSearch?: string;
+  singleKeyShortcuts: boolean;
+  /** The last change to the switch wasn't saved; the shortcuts list says so. */
+  singleKeyShortcutsRefused?: boolean;
+  onSingleKeyShortcutsChange?: (enabled: boolean) => void;
+  spacePageLayout?: boolean;
+  appearance?: {
+    value: UserMenuTheme;
+    onValueChange: (value: UserMenuTheme) => void;
+  };
+  phoneNotificationsSummary?: string;
+  scrollPhoneWorkspace?: boolean;
+  scrollDesktopNavigation?: boolean;
+  hideDesktopHeader?: boolean;
+  phoneWorkspaceFooter?: ReactNode;
+  onInboxNavigate?: () => void;
+  back?: { label: string; href: string };
+  searchGroups?: readonly CommandPaletteGroup[];
+  searchRecent?: CommandPaletteProps["recent"];
+  sectionSearch?: CommandPaletteProps["sectionSearch"];
+  onSearchSelect?: (item: CommandPaletteItem) => void;
+  /** Absent when the viewer may not create a space. */
+  onCreateSpace?: () => void;
+  createSpaceDisabled?: boolean;
+  /** Shows the space menu's count row, with both counts on the space. */
+  onOpenSpaceJoinPrompt?: (spaceId: string) => void;
+  onLeaveSpace?: (spaceId: string) => void;
+  /** Adds Arrange spaces to the switcher; called once on Save. */
+  onSpaceOrderChange?: (
+    spaces: readonly { id: string; pinned: boolean }[],
+  ) => void;
+  onNavigate: (href: string) => void;
+  onSignOut: () => void;
+  accountLinks?: {
+    personal: Partial<FramePersonalLinks>;
+  };
+  settingsNavigation?: {
+    sidebar: ReactNode;
+    current?: "me" | false;
+    onOpenMe: (origin: HTMLElement) => void;
+  };
+  children:
+    | ReactNode
+    | ((viewport: AppShellLayout & { openHelp: () => void }) => ReactNode);
+}
+
+const areaRoutes = {
+  home: "home",
+  inbox: "inbox",
+  feed: "feed",
+  agents: "my_agents",
+} as const satisfies Partial<Record<Area, RouteId>>;
+
+const defaultRail: readonly Area[] = [
+  "home",
+  "search",
+  "inbox",
+  "feed",
+  "spaces",
+  "agents",
+];
+
+const areaItems = {
+  home: { label: "Home", icon: House },
+  search: { label: "Search", icon: Search },
+  inbox: { label: "Inbox", icon: Inbox },
+  feed: { label: "Feed", icon: Newspaper },
+  spaces: { label: "Spaces", icon: Layers },
+  agents: { label: "Agents", icon: Bot },
+} satisfies Record<Area, Pick<AppShellItem, "label" | "icon">>;
+
+const alwaysOnShortcuts = new Set(["search", "open-item", "files", "close"]);
+
+function spaceSectionAddress(href: string, route: RouteId) {
+  const scope = /\/([^/?#]+)\/([^/?#]+)\/?$/u.exec(href);
+  const namespace = scope?.[1];
+  const space = scope?.[2];
+  if (!scope || !namespace || !space) return href;
+  return (
+    href.slice(0, scope.index) +
+    routePath(route, {
+      namespace: decodeURIComponent(namespace),
+      space: decodeURIComponent(space),
+    })
+  );
+}
+
+export function spaceActivityAddress(href: string) {
+  return spaceSectionAddress(href, "space_feed");
+}
+
+const sections = [
+  {
+    id: "overview",
+    label: "Overview",
+    icon: LayoutDashboard,
+    route: "space",
+    surface: "overview",
+  },
+  { id: "goals", label: "Goals", icon: Target, route: "goals" },
+  { id: "tasks", label: "Tasks", icon: ListChecks, route: "tasks" },
+  { id: "knowledge", label: "Knowledge", icon: BookOpen, route: "knowledge" },
+  { id: "files", label: "Files", icon: Folder, route: "files" },
+  { id: "feed", label: "Activity", icon: Newspaper, route: "space_feed" },
+  {
+    id: "members",
+    label: "Members",
+    icon: Users,
+    route: "space_members",
+    lead: true,
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    icon: Settings,
+    route: "space_settings",
+    lead: true,
+  },
+] satisfies readonly (AppShellItem & {
+  id: SpaceSection;
+  route: RouteId;
+  surface?: Surface;
+  lead?: boolean;
+})[];
+
+function sectionsFor(space: FrameSpace, released?: ReadonlySet<Surface>) {
+  return sections.filter(
+    ({ route, surface, lead }) =>
+      routes[route].nav === "spaces" &&
+      isReleased(routes[route].surface, released) &&
+      (surface === undefined || isReleased(surface, released)) &&
+      (!lead || space.lead),
+  );
+}
+
+const spaceIcons = new Map([
+  ["coins", Coins],
+  ["flag", Flag],
+  ["tag", Tag],
+  ["wrench", Wrench],
+]);
+
+const spaceTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
+function waitingLabel(count: number) {
+  return `${String(count)} waiting on you`;
+}
+
+const accountLabels: UserMenuLabels = {
+  profile: "Profile",
+  settings: "Settings",
+  help: "Help and shortcuts",
+  helpKey: "Question mark",
+  signOut: "Sign out",
+  theme: "Theme",
+  themes: { light: "Light", dark: "Dark", system: "Match my device" },
+};
+
+function emptySubscription() {
+  return () => {};
+}
+
+function AccountMenuSurface({ children }: { children: ReactNode }) {
+  const hydrated = useSyncExternalStore(
+    emptySubscription,
+    () => true,
+    () => false,
+  );
+  return (
+    <div className={css.accountMenu} inert={!hydrated}>
+      {children}
+    </div>
+  );
+}
+
+export function AppFrame({
+  released,
+  restrictedTo,
+  rail,
+  namespace,
+  counts,
+  viewer,
+  area,
+  spaces,
+  spaceId,
+  section,
+  breadcrumb,
+  title,
+  onInboxKey,
+  initialPanel,
+  initialSearch,
+  singleKeyShortcuts,
+  singleKeyShortcutsRefused,
+  onSingleKeyShortcutsChange,
+  spacePageLayout,
+  appearance,
+  onInboxNavigate,
+  scrollPhoneWorkspace,
+  scrollDesktopNavigation,
+  hideDesktopHeader,
+  phoneWorkspaceFooter,
+  back,
+  searchGroups,
+  searchRecent,
+  sectionSearch,
+  onSearchSelect,
+  onCreateSpace,
+  createSpaceDisabled,
+  onOpenSpaceJoinPrompt,
+  onLeaveSpace,
+  onSpaceOrderChange,
+  onNavigate,
+  onSignOut,
+  settingsNavigation,
+  accountLinks,
+  children,
+}: AppFrameProps): ReactNode {
+  const currentSpace = useContext(FrameSpaceScope);
+  const [searchOpen, setSearchOpen] = useState(initialPanel === "search");
+  const [helpOpen, setHelpOpen] = useState(initialPanel === "shortcuts");
+  const [scopeMenu, setScopeMenu] = useState<{
+    anchor: HTMLElement;
+    origin: HTMLElement;
+  }>();
+  const [arranging, setArranging] = useState(false);
+  const [orderMessage, setOrderMessage] = useState("");
+  const [lastSpace, setLastSpace] = useState<{
+    id: string;
+    section?: SpaceSection;
+  }>();
+  const frameRoot = useRef<HTMLDivElement>(null);
+  const [localSearch, setLocalSearch] =
+    useState<AppFrameProps["sectionSearch"]>();
+  useEffect(() => {
+    if (!searchOpen || sectionSearch) return;
+    const tick = requestAnimationFrame(() => {
+      const controls = frameRoot.current?.querySelectorAll<HTMLElement>(
+        'main [data-section-search] input[type="search"][aria-label], main button[data-section-search]',
+      );
+      const visible = [...(controls ?? [])].filter(
+        (node) =>
+          node.getClientRects().length &&
+          !node.matches(":disabled") &&
+          !node.closest('[role="dialog"],dialog'),
+      );
+      const control =
+        visible.find((node) => node instanceof HTMLInputElement) ?? visible[0];
+      const label = control?.getAttribute("aria-label");
+      setLocalSearch(
+        control && label
+          ? {
+              label,
+              onSelect: () => {
+                if (control instanceof HTMLButtonElement) control.click();
+                else control.focus();
+              },
+            }
+          : undefined,
+      );
+    });
+    return () => {
+      cancelAnimationFrame(tick);
+    };
+  }, [searchOpen, sectionSearch]);
+  const fallbackSearch = sectionSearch ?? localSearch;
+  const helpOrigin = useRef<HTMLElement>(null);
+  const chord = useRef<{ key: string; time: number }>(undefined);
+  const searchOrigin = useRef<HTMLElement>(null);
+  const phoneSearchTrigger = useRef<HTMLButtonElement>(null);
+  const personalLinks = accountLinks?.personal;
+  const allowedRoute = (id: RouteId) =>
+    isReleased(routes[id].surface, released) &&
+    (restrictedTo == null || restrictedTo.includes(id));
+  const profileHref = allowedRoute("settings_profile")
+    ? (personalLinks?.profile ?? routePath("settings_profile"))
+    : undefined;
+  const settingsHref = allowedRoute("settings")
+    ? (personalLinks?.settings ?? routePath("settings"))
+    : undefined;
+  const sparseAccountLinks = !profileHref || !settingsHref;
+  const areaLinks = {
+    home: personalLinks?.home,
+    inbox: personalLinks?.inbox,
+    feed: personalLinks?.feed,
+    agents: personalLinks?.agents,
+  };
+  const allSpacesHref = isReleased("namespace_page", released)
+    ? namespace.href
+    : routePath("start");
+  const inboxCount = counts.waiting;
+  const inboxUnread = counts.unread > 0;
+  const namedSearch = isReleased("search_by_name", released);
+  const canSearch =
+    restrictedTo == null &&
+    (namedSearch || isReleased("search_by_key", released)) &&
+    searchGroups !== undefined &&
+    onSearchSelect !== undefined;
+  const canShowSpaces =
+    (restrictedTo == null || restrictedTo.includes("namespace")) &&
+    (isReleased("namespace_page", released) ||
+      isReleased("space_pages", released));
+  const visibleRail = defaultRail.filter((id) => {
+    if (id === "search") return canSearch;
+    if (id === "spaces") return canShowSpaces;
+    return (
+      (rail === undefined || rail.includes(id)) && allowedRoute(areaRoutes[id])
+    );
+  });
+  const canSwitchSpaces =
+    canShowSpaces && isReleased("space_pages", released) && spaces.length > 0;
+  const availableShortcuts = shortcuts.filter(({ id, surface, route }) => {
+    if (
+      (surface !== undefined && !isReleased(surface, released)) ||
+      (!singleKeyShortcuts && !alwaysOnShortcuts.has(id))
+    )
+      return false;
+    if (route)
+      return allowedRoute(route) && visibleRail.some((area) => area === id);
+    if (id === "spaces") return canSwitchSpaces;
+    if (id === "search" || id === "page-search") return canSearch;
+    if (sparseAccountLinks && area === "inbox") {
+      if (id === "files" || id === "compare" || id === "answer") return false;
+      if (id === "list-focus" || id === "open-item")
+        return onInboxKey !== undefined;
+    }
+    return true;
+  });
+  const searchKeys =
+    availableShortcuts.find(({ id }) => id === "search")?.keys ?? [];
+  const pageSearchKeys =
+    availableShortcuts.find(({ id }) => id === "page-search")?.keys ?? [];
+  const helpKeyAvailable = availableShortcuts.some(({ id }) => id === "help");
+  const searchKeyHint = [...searchKeys, ...pageSearchKeys]
+    .map((key) => key.replace("⌘", "Meta+").replace("Ctrl+", "Control+"))
+    .join(" ");
+  const openInbox = personalLinks ? undefined : onInboxNavigate;
+  const showMe =
+    isReleased("me_tab", released) &&
+    (restrictedTo == null || restrictedTo.includes("settings")) &&
+    (settingsHref !== undefined || settingsNavigation !== undefined);
+  const compactAccount = !showMe;
+  const space =
+    spaces.find(({ id }) => id === spaceId) ??
+    (currentSpace?.id === spaceId ? currentSpace : undefined);
+  const inSpace = area === "spaces" && space != null;
+  if (
+    inSpace &&
+    (lastSpace?.id !== space.id || lastSpace.section !== section)
+  ) {
+    setLastSpace({ id: space.id, section });
+  }
+  const showSpaceChanges = isReleased("seen_state", released);
+  const changed = showSpaceChanges && spaces.some((entry) => entry.changed);
+  const visibleSections = space ? sectionsFor(space, released) : [];
+  const selectedSection = visibleSections.find(
+    ({ id }) => id === (section ?? "overview"),
+  );
+  const returnSpace = canSwitchSpaces
+    ? spaces.find(({ id }) => id === (inSpace ? space.id : lastSpace?.id))
+    : undefined;
+  const returnSection =
+    returnSpace &&
+    sectionsFor(returnSpace, released).find(
+      ({ id }) => id === (inSpace ? section : lastSpace?.section),
+    );
+  const spacesHref = returnSpace
+    ? returnSection
+      ? spaceSectionAddress(returnSpace.href, returnSection.route)
+      : returnSpace.href
+    : allSpacesHref;
+  const sectionLinks = space
+    ? visibleSections.map(({ id, label, icon, route, lead }) => ({
+        id,
+        label,
+        icon,
+        lead,
+        href: spaceSectionAddress(space.href, route),
+        current: id === selectedSection?.id,
+      }))
+    : [];
+  const taskRecordReader =
+    inSpace &&
+    selectedSection?.id === "tasks" &&
+    breadcrumb?.ancestors.at(-1)?.href ===
+      spaceSectionAddress(space.href, selectedSection.route) &&
+    !spacePageLayout &&
+    scrollPhoneWorkspace === false &&
+    phoneWorkspaceFooter == null;
+
+  useEffect(() => {
+    if (initialPanel !== "spaces") return;
+    const frame = requestAnimationFrame(() => {
+      const anchor = [
+        ...(frameRoot.current?.querySelectorAll<HTMLElement>(
+          'nav [data-area="spaces"]',
+        ) ?? []),
+      ].find((node) => node.getClientRects().length > 0);
+      if (anchor) {
+        setScopeMenu({ anchor, origin: anchor });
+      }
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [initialPanel]);
+
+  function showHelp() {
+    const focused = document.activeElement;
+    const account = frameRoot.current?.querySelector<HTMLElement>(
+      '[aria-label$="your account"]',
+    );
+    helpOrigin.current =
+      focused instanceof HTMLElement && !focused.closest('[role="menu"]')
+        ? focused
+        : (account ?? null);
+    setHelpOpen(true);
+  }
+
+  function closeHelp(open: boolean) {
+    setHelpOpen(open);
+    if (!open)
+      requestAnimationFrame(() => {
+        helpOrigin.current?.focus({ preventScroll: true });
+      });
+  }
+
+  const navigation: AppShellItem[] = visibleRail.map((id) => ({
+    id,
+    ...areaItems[id],
+    href:
+      id === "spaces"
+        ? spacesHref
+        : id === "search"
+          ? undefined
+          : (areaLinks[id] ?? routePath(areaRoutes[id])),
+    current: id === area,
+    count: id === "inbox" ? inboxCount : undefined,
+    changed:
+      (id === "spaces" && changed) ||
+      (id === "inbox" && inboxCount === 0 && inboxUnread),
+    phoneChanged: id === "inbox" && inboxCount === 0 && inboxUnread,
+    description:
+      id === "inbox" && inboxCount > 0
+        ? waitingLabel(inboxCount)
+        : id === "spaces" && changed
+          ? "A space changed"
+          : id === "inbox" && inboxUnread
+            ? "Unread updates"
+            : undefined,
+    onClick:
+      id === "search"
+        ? (event) => {
+            showSearch(event.currentTarget);
+          }
+        : id === "inbox" && openInbox
+          ? (event) => {
+              event.preventDefault();
+              openInbox();
+            }
+          : undefined,
+  }));
+
+  const meTab: AppShellItem = {
+    id: "me",
+    label: "Me",
+    icon: User,
+    href: settingsHref,
+    current:
+      (settingsNavigation != null &&
+        (settingsNavigation.current == null ||
+          settingsNavigation.current === "me")) ||
+      area === "agents",
+    onClick: (event) => {
+      event.preventDefault();
+      if (settingsNavigation) settingsNavigation.onOpenMe(event.currentTarget);
+      else if (settingsHref) onNavigate(settingsHref);
+    },
+  };
+  function phoneSpaceTab(item: AppShellItem): AppShellItem {
+    return {
+      ...item,
+      href: allSpacesHref,
+      onClick:
+        area === "spaces" && !inSpace && spaces.length > 0
+          ? (event) => {
+              event.preventDefault();
+              setScopeMenu({
+                anchor: event.currentTarget,
+                origin: event.currentTarget,
+              });
+            }
+          : undefined,
+    };
+  }
+  const phoneTabs: AppShellItem[] = [
+    ...navigation
+      .filter(({ id }) => id !== "search" && id !== "agents")
+      .map((item) => (item.id === "spaces" ? phoneSpaceTab(item) : item)),
+    ...(showMe ? [meTab] : []),
+  ];
+
+  const scopeFor = (entry: FrameSpace): AppShellScope => ({
+    id: entry.id,
+    label: entry.name,
+    icon: spaceIcons.get(entry.icon) ?? Layers,
+    tone: spaceTones[entry.tint],
+    changed: showSpaceChanges && entry.changed,
+    count: counts.spaces[entry.id] ?? entry.waiting,
+    pinned: isReleased("space_order", released) && entry.pinned,
+  });
+  const scopes = spaces.map(scopeFor);
+  const selectedScope = space && scopeFor(space);
+  const allSpacesScope: AppShellScope = {
+    id: "all-spaces",
+    label: "All spaces",
+    icon: Layers,
+    tone: "tint-1",
+  };
+  function spaceMenuParts() {
+    if (
+      !inSpace ||
+      !onOpenSpaceJoinPrompt ||
+      !isReleased("space_pages", released)
+    )
+      return undefined;
+    const current = space;
+    const { peopleCount, agentCount } = current;
+    if (peopleCount === undefined || agentCount === undefined) return undefined;
+    return {
+      lead: current.lead,
+      menu: {
+        spaceName: current.name,
+        peopleCount,
+        agentCount,
+        onOpenMembers: () => {
+          onNavigate(spaceSectionAddress(current.href, "space_members"));
+        },
+        onOpenJoinPrompt: () => {
+          onOpenSpaceJoinPrompt(current.id);
+        },
+        onLeave:
+          onLeaveSpace &&
+          (() => {
+            onLeaveSpace(current.id);
+          }),
+      },
+    };
+  }
+  const spaceMenu = spaceMenuParts();
+  function scopeSwitcher(
+    current: AppShellScope,
+    compact: boolean,
+    menu?: { anchor: HTMLElement; origin: HTMLElement },
+  ) {
+    return (
+      <AppShellScopeSwitcher
+        currentSpaceMenu={
+          compact && spaceMenu ? (
+            <SpaceMenu {...spaceMenu.menu} phone />
+          ) : undefined
+        }
+        currentSpaceFoot={
+          compact && spaceMenu ? (
+            <SpaceMenuFoot
+              onLeave={spaceMenu.menu.onLeave}
+              lead={spaceMenu.lead}
+            />
+          ) : undefined
+        }
+        onArrange={
+          isReleased("space_order", released) && onSpaceOrderChange
+            ? () => {
+                setOrderMessage("");
+                setArranging(true);
+              }
+            : undefined
+        }
+        open={menu ? true : undefined}
+        onOpenChange={
+          menu
+            ? (open) => {
+                if (!open) setScopeMenu(undefined);
+              }
+            : undefined
+        }
+        anchor={menu?.anchor}
+        finalFocus={menu?.origin}
+        scopes={scopes}
+        current={current}
+        label={`${current.label}: switch space`}
+        parentLabel={namespace.name}
+        groupLabel="Your spaces"
+        allLabel="All spaces"
+        createLabel="Create a space"
+        onCreate={onCreateSpace}
+        createDisabled={createSpaceDisabled}
+        compact={compact}
+        onSelect={(id) => {
+          const next = spaces.find((entry) => entry.id === id);
+          if (next) onNavigate(next.href);
+        }}
+        onAll={() => {
+          onNavigate(allSpacesHref);
+        }}
+      />
+    );
+  }
+
+  function namespaceIdentity(compact: boolean) {
+    return (
+      <div
+        className={css.namespaceIdentity}
+        data-compact={compact || undefined}
+      >
+        <Tile
+          {...(namespace.logo
+            ? {
+                image: {
+                  src: namespace.logo,
+                  fallbackLetter: namespace.initial,
+                },
+              }
+            : { letter: namespace.initial })}
+          size={compact ? "phone" : "md"}
+          variant="label"
+        />
+        <span className={css.namespaceName}>{namespace.name}</span>
+      </div>
+    );
+  }
+
+  function accountMenu(compact = false) {
+    const menu = (
+      <UserMenu
+        labels={accountLabels}
+        name={viewer.name}
+        email={viewer.email}
+        initials={viewer.initial}
+        label={`${viewer.initial} ${viewer.name}: your account`}
+        placement="rail"
+        presentation={compact ? "auto" : undefined}
+        railLabel={compact ? undefined : viewer.name.split(" ")[0]}
+        appearance={isReleased("appearance", released) ? appearance : undefined}
+        actions={{
+          profile: { href: profileHref },
+          settings: { href: settingsHref },
+          help: { onSelect: showHelp },
+          signOut: { onSelect: onSignOut },
+        }}
+      >
+        {sparseAccountLinks ? (
+          <>
+            {profileHref && (
+              <MenuItem
+                label={accountLabels.profile}
+                render={<a href={profileHref} />}
+              >
+                <Icon icon={User} />
+                {accountLabels.profile}
+              </MenuItem>
+            )}
+            {settingsHref && (
+              <MenuItem
+                label={accountLabels.settings}
+                render={<a href={settingsHref} />}
+              >
+                <Icon icon={Settings} />
+                {accountLabels.settings}
+              </MenuItem>
+            )}
+            <MenuItem label={accountLabels.help} onSelect={showHelp}>
+              <Icon icon={CircleHelp} />
+              {accountLabels.help}
+              {helpKeyAvailable && (
+                <Kbd
+                  className={css.accountShortcut}
+                  label={accountLabels.helpKey}
+                >
+                  ?
+                </Kbd>
+              )}
+            </MenuItem>
+            <MenuSeparator />
+            <MenuItem label={accountLabels.signOut} onSelect={onSignOut}>
+              <Icon icon={LogOut} />
+              {accountLabels.signOut}
+            </MenuItem>
+          </>
+        ) : undefined}
+      </UserMenu>
+    );
+    return <AccountMenuSurface>{menu}</AccountMenuSurface>;
+  }
+
+  function showSearch(origin: HTMLElement) {
+    searchOrigin.current = origin;
+    setSearchOpen(true);
+  }
+
+  function changeSearchOpen(open: boolean) {
+    setSearchOpen(open);
+    if (open) {
+      const focused = document.activeElement;
+      searchOrigin.current = focused instanceof HTMLElement ? focused : null;
+      return;
+    }
+    const origin = searchOrigin.current;
+    searchOrigin.current = null;
+    requestAnimationFrame(() => {
+      const target = [
+        origin,
+        phoneSearchTrigger.current,
+        frameRoot.current?.querySelector<HTMLElement>(
+          'nav[aria-label="Areas"] [data-area="search"]',
+        ),
+      ].find(
+        (element) =>
+          element !== document.body &&
+          element?.getClientRects().length &&
+          !element.matches(":disabled"),
+      );
+      target?.focus({ preventScroll: true });
+    });
+  }
+
+  const handleFrameShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.repeat ||
+      event.altKey
+    )
+      return;
+
+    const { key } = event;
+    if (event.metaKey || event.ctrlKey) {
+      const modifier = event.metaKey ? "⌘" : "Ctrl+";
+      if (
+        !event.shiftKey &&
+        searchKeys.includes(`${modifier}${key.toUpperCase()}`)
+      ) {
+        event.preventDefault();
+        changeSearchOpen(!searchOpen);
+      }
+      return;
+    }
+    if ((canSearch && searchOpen) || helpOpen) return;
+
+    const target = event.composedPath()[0];
+    if (
+      target instanceof HTMLElement &&
+      (target.isContentEditable ||
+        target.closest(
+          "input, textarea, select, [role=textbox], [role=menu], [role=dialog], [role=listbox]",
+        ))
+    )
+      return;
+
+    if (pageSearchKeys.includes(key)) {
+      event.preventDefault();
+      changeSearchOpen(true);
+      return;
+    }
+
+    const railElement = frameRoot.current?.querySelector(
+      'nav[aria-label="Areas"]',
+    );
+    if (!railElement?.getClientRects().length) return;
+
+    const chordBindings = availableShortcuts.filter(
+      ({ id, route }) => route || id === "spaces",
+    );
+    const prior = chord.current;
+    chord.current = chordBindings.some(({ keys }) => keys[0] === key)
+      ? { key, time: event.timeStamp }
+      : undefined;
+    if (prior && event.timeStamp - prior.time <= 1000) {
+      const binding = chordBindings.find(
+        ({ keys }) => keys[0] === prior.key && keys[1] === key,
+      );
+      if (binding?.id === "spaces") {
+        const anchor = railElement.querySelector<HTMLElement>(
+          '[data-area="spaces"]',
+        );
+        if (anchor) {
+          event.preventDefault();
+          setScopeMenu({
+            anchor,
+            origin: target instanceof HTMLElement ? target : anchor,
+          });
+        }
+        return;
+      }
+      if (binding?.route) {
+        const href = navigation.find(({ id }) => id === binding.id)?.href;
+        if (href) {
+          event.preventDefault();
+          if (binding.id === "inbox" && openInbox) openInbox();
+          else onNavigate(href);
+          return;
+        }
+      }
+    }
+
+    const matches = (id: string) =>
+      availableShortcuts.some(
+        (binding) => binding.id === id && binding.keys.includes(key),
+      );
+    if (matches("help")) {
+      event.preventDefault();
+      showHelp();
+    } else if (
+      area === "inbox" &&
+      (matches("list-focus") ||
+        (matches("open-item") &&
+          !(
+            target instanceof HTMLElement &&
+            target.closest("button, a, summary, [role=button], [role=tab]")
+          ))) &&
+      onInboxKey?.(key)
+    ) {
+      event.preventDefault();
+    }
+  });
+
+  useEffect(() => {
+    function keydown(event: KeyboardEvent) {
+      handleFrameShortcut(event);
+    }
+    document.addEventListener("keydown", keydown);
+    return () => {
+      document.removeEventListener("keydown", keydown);
+    };
+  }, []);
+
+  return (
+    <div
+      ref={frameRoot}
+      className={taskRecordReader ? css.taskReader : undefined}
+      onClick={
+        settingsNavigation &&
+        ((event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey
+          )
+            return;
+          if (!(event.target instanceof Element)) return;
+          const link = event.target.closest<HTMLAnchorElement>(
+            'a[href^="/"]:not([target]):not([download])',
+          );
+          const href = link?.getAttribute("href");
+          if (!href || href.startsWith("//")) return;
+          event.preventDefault();
+          onNavigate(href);
+        })
+      }
+    >
+      <AppShell
+        className={taskRecordReader ? css.taskShell : undefined}
+        areas={navigation}
+        scrollPhoneWorkspace={taskRecordReader || scrollPhoneWorkspace}
+        scrollDesktopNavigation={scrollDesktopNavigation}
+        hideDesktopHeader={hideDesktopHeader}
+        phoneWorkspaceFooter={phoneWorkspaceFooter}
+        phoneTabs={phoneTabs}
+        areasLabel="Areas"
+        phoneTabsLabel="Phone navigation"
+        namespaceMenu={namespaceIdentity(false)}
+        account={accountMenu()}
+        sidebar={
+          settingsNavigation?.sidebar ??
+          (area === "spaces" && canSwitchSpaces ? (
+            <Sidebar
+              layout="shell"
+              aria-label={
+                selectedScope ? `${selectedScope.label} sections` : "Spaces"
+              }
+              header={
+                <div className={css.spaceHeader}>
+                  {scopeSwitcher(selectedScope ?? allSpacesScope, false)}
+                  {spaceMenu && <SpaceMenu {...spaceMenu.menu} phone={false} />}
+                </div>
+              }
+            >
+              {sectionLinks.map(({ id, label, icon, href, current }) => (
+                <SidebarItem key={id} icon={icon} href={href} current={current}>
+                  {label}
+                </SidebarItem>
+              ))}
+            </Sidebar>
+          ) : undefined)
+        }
+        breadcrumb={
+          inSpace && breadcrumb ? (
+            <Breadcrumb label="You are here" {...breadcrumb} />
+          ) : (
+            (title ?? breadcrumb?.current)
+          )
+        }
+        back={
+          back && (
+            <Button
+              variant="ghost"
+              leadingIcon={ArrowLeft}
+              render={<a href={back.href} />}
+            >
+              {back.label}
+            </Button>
+          )
+        }
+        phoneIdentity={({ compact }) =>
+          compact &&
+          (inSpace && selectedScope
+            ? scopeSwitcher(selectedScope, true)
+            : namespaceIdentity(true))
+        }
+        phoneSections={
+          inSpace &&
+          sectionLinks.length > 0 && (
+            <AppShellSections
+              label={`${space.name} sections`}
+              sections={sectionLinks.filter(
+                ({ id }) => id !== "members" && id !== "settings",
+              )}
+            />
+          )
+        }
+        search={({ compact }) =>
+          compact && (
+            <>
+              {canSearch && (
+                <IconButton
+                  ref={phoneSearchTrigger}
+                  icon={Search}
+                  label="Search"
+                  aria-haspopup="dialog"
+                  aria-keyshortcuts={searchKeyHint || undefined}
+                  onClick={(event) => {
+                    showSearch(event.currentTarget);
+                  }}
+                />
+              )}
+              {compactAccount && accountMenu(true)}
+            </>
+          )
+        }
+      >
+        {({ compact }) => {
+          const page =
+            typeof children === "function"
+              ? children({ compact, openHelp: showHelp })
+              : children;
+          return (
+            <>
+              {canSearch && (
+                <CommandPalette
+                  open={searchOpen}
+                  initialQuery={initialSearch}
+                  shortcuts={false}
+                  onOpenChange={changeSearchOpen}
+                  mode={namedSearch ? "named" : "key"}
+                  presentation={compact ? "phone" : "desktop"}
+                  placeholder={
+                    namedSearch ? "Search by name or key" : "Search by key"
+                  }
+                  emptyMessage={`No matches in ${namespace.name}`}
+                  recent={searchRecent}
+                  sectionSearch={
+                    fallbackSearch && {
+                      label: fallbackSearch.label,
+                      onSelect: () => {
+                        // Move focus after the palette has restored its origin.
+                        requestAnimationFrame(() => {
+                          fallbackSearch.onSelect();
+                        });
+                      },
+                    }
+                  }
+                  groups={searchGroups}
+                  onSelect={onSearchSelect}
+                />
+              )}
+              {spacePageLayout && inSpace ? (
+                <div
+                  className={css.spacePage}
+                  data-compact={compact || undefined}
+                >
+                  {page}
+                </div>
+              ) : (
+                page
+              )}
+              {arranging && onSpaceOrderChange && (
+                <ArrangeSpaces
+                  spaces={spaces.map(({ id, name, pinned = false }) => ({
+                    id,
+                    name,
+                    pinned,
+                  }))}
+                  phone={compact}
+                  onSave={(order) => {
+                    setArranging(false);
+                    onSpaceOrderChange(order);
+                    setOrderMessage("Order saved for every device");
+                  }}
+                  onCancel={() => {
+                    setArranging(false);
+                    setOrderMessage("Changes canceled");
+                  }}
+                />
+              )}
+            </>
+          );
+        }}
+      </AppShell>
+      {scopeMenu && canSwitchSpaces && (
+        <nav aria-label="Space switcher">
+          {scopeSwitcher(
+            selectedScope ?? allSpacesScope,
+            Boolean(
+              scopeMenu.anchor.closest('nav[aria-label="Phone navigation"]'),
+            ),
+            scopeMenu,
+          )}
+        </nav>
+      )}
+      <VisuallyHidden role="status">{orderMessage}</VisuallyHidden>
+      <FrameShortcuts
+        open={helpOpen}
+        shortcuts={availableShortcuts}
+        singleKeys={singleKeyShortcuts}
+        refused={singleKeyShortcutsRefused}
+        onOpenChange={closeHelp}
+        onSingleKeys={
+          isReleased("single_key_shortcuts", released)
+            ? onSingleKeyShortcutsChange
+            : undefined
+        }
+      />
+    </div>
+  );
+}

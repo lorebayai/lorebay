@@ -1,0 +1,305 @@
+"use client";
+
+import type { PinnedProps, UnavailablePin } from "@lorebay/ui/pinned";
+import {
+  createToaster,
+  Toast,
+  ToastAction,
+  ToastRegion,
+  ToastTitle,
+} from "@lorebay/ui/toast";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import css from "./pin-undo.module.css";
+
+type RemovePin = NonNullable<PinnedProps["onUnpin"]>;
+type Restore = Extract<ReturnType<RemovePin>, () => unknown>;
+type UndoNotice = {
+  key: string;
+  message: string;
+  restoredMessage: string;
+  restore: Restore;
+  focusUndo?: boolean;
+  onDismiss?: (focusInsideToast: boolean) => void;
+};
+type PendingUndo = { id: string; key: string; settle: () => void };
+
+export type PinUndoFeedback = {
+  actionOrigin: () => HTMLElement | null;
+  withActionOrigin: <T>(element: HTMLElement | null, action: () => T) => T;
+  pinned: (key: string, message: string) => void;
+  unpinned: (notice: UndoNotice) => void;
+  removeHomePin: (
+    pin: UnavailablePin,
+    removePin: RemovePin,
+    source: HTMLElement,
+    keyboard: boolean,
+  ) => void;
+  focusHomePin: (id: string, element: HTMLElement | null) => void;
+};
+
+const PinUndoContext = createContext<PinUndoFeedback | undefined>(undefined);
+
+function UndoTimer() {
+  const [pagePaused, setPagePaused] = useState(false);
+
+  useEffect(() => {
+    let windowFocused = document.hasFocus();
+    function update() {
+      setPagePaused(document.hidden || !windowFocused);
+    }
+    function focus() {
+      windowFocused = true;
+      update();
+    }
+    function blur() {
+      if (document.activeElement?.tagName === "IFRAME") return;
+      windowFocused = false;
+      update();
+    }
+
+    update();
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+    document.addEventListener("visibilitychange", update);
+    return () => {
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+      document.removeEventListener("visibilitychange", update);
+    };
+  }, []);
+
+  return (
+    <span
+      className={css.timer}
+      data-page-paused={pagePaused || undefined}
+      aria-hidden="true"
+    />
+  );
+}
+
+export function usePinUndoFeedback() {
+  return useContext(PinUndoContext);
+}
+
+export function usePinUndoOrigin(trigger: { current: HTMLElement | null }) {
+  const feedback = usePinUndoFeedback();
+  return <T,>(action: () => T) =>
+    feedback ? feedback.withActionOrigin(trigger.current, action) : action();
+}
+
+export function PinUndoScope({ children }: { children: ReactNode }) {
+  const feedback = usePinUndoFeedback();
+  return feedback ? children : <AppPinUndoRegion>{children}</AppPinUndoRegion>;
+}
+
+export function AppPinUndoRegion({ children }: { children: ReactNode }) {
+  const [toaster] = useState(() => createToaster({ duration: 10_000 }));
+  const [announcement, setAnnouncement] = useState({ text: "", revision: 0 });
+  const toast = useRef<HTMLLIElement>(null);
+  const focusUndo = useRef(false);
+  const current = useRef<PendingUndo>(undefined);
+  const actionOrigin = useRef<HTMLElement | null>(null);
+  const restoreFocus = useRef<{ id: string; surface?: HTMLElement }>(undefined);
+
+  useEffect(
+    () => () => {
+      try {
+        current.current?.settle();
+      } finally {
+        toaster.dismiss();
+      }
+    },
+    [toaster],
+  );
+
+  function announce(text: string) {
+    setAnnouncement(({ revision }) => ({ text, revision: revision + 1 }));
+  }
+
+  function withActionOrigin<T>(element: HTMLElement | null, action: () => T) {
+    const previous = actionOrigin.current;
+    actionOrigin.current = element;
+    try {
+      return action();
+    } finally {
+      actionOrigin.current = previous;
+    }
+  }
+
+  function pinned(key: string, message: string) {
+    const pending = current.current;
+    if (pending?.key === key) {
+      try {
+        pending.settle();
+      } finally {
+        toaster.dismiss(pending.id);
+      }
+    }
+    announce(message);
+  }
+
+  function unpinned(notice: UndoNotice) {
+    const previous = current.current;
+    if (previous) {
+      try {
+        previous.settle();
+      } finally {
+        toaster.dismiss(previous.id);
+      }
+    }
+    focusUndo.current = Boolean(notice.focusUndo);
+    let restoring = false;
+    let restored = false;
+    let dismissed = false;
+    let settled = false;
+    function settle() {
+      dismissed = true;
+      if (restoring || settled) return;
+      settled = true;
+      if (current.current?.id === id) current.current = undefined;
+      if (!restored) {
+        notice.onDismiss?.(
+          Boolean(toast.current?.contains(document.activeElement)),
+        );
+      }
+    }
+
+    const id = toaster(notice.message, {
+      action: {
+        label: "Undo",
+        dismiss: false,
+        onAction: () => {
+          if (current.current?.id !== id || restoring || dismissed) return;
+          restoring = true;
+          try {
+            restored = notice.restore() !== false;
+          } catch {
+            dismissed = true;
+          } finally {
+            restoring = false;
+            if (restored || dismissed) {
+              try {
+                settle();
+              } finally {
+                toaster.dismiss(id);
+              }
+            }
+          }
+          if (restored) announce(notice.restoredMessage);
+        },
+      },
+      onDismiss: settle,
+    });
+    current.current = { id, key: notice.key, settle };
+  }
+
+  function focusHomePin(id: string, element: HTMLElement | null) {
+    const target = restoreFocus.current;
+    const row = element?.closest("button");
+    if (target?.id !== id || !row) return;
+    if (target.surface?.isConnected && !target.surface.contains(row)) return;
+    requestAnimationFrame(() => {
+      if (restoreFocus.current !== target || !row.isConnected) return;
+      row.focus({ preventScroll: true });
+      if (row.ownerDocument.activeElement === row)
+        restoreFocus.current = undefined;
+    });
+  }
+
+  const removeHomePin: PinUndoFeedback["removeHomePin"] = (
+    pin,
+    removePin,
+    source,
+    keyboard,
+  ) => {
+    const undo = removePin(pin);
+    if (!undo) return;
+    const dialog = source.closest<HTMLElement>('[role="dialog"]');
+    const surface =
+      dialog ??
+      source.closest<HTMLElement>('[data-kind="pinned"]') ??
+      undefined;
+    const fallback = surface?.querySelector<HTMLElement>("h2 button, h2");
+    if (keyboard) fallback?.focus({ preventScroll: true });
+    unpinned({
+      key: pin.id,
+      message: `Unpinned ${pin.title}`,
+      restoredMessage: `Pinned ${pin.title}`,
+      focusUndo: keyboard,
+      onDismiss: (focusInsideToast) => {
+        if (
+          fallback?.isConnected &&
+          (focusInsideToast ||
+            (keyboard &&
+              source.ownerDocument.activeElement === source.ownerDocument.body))
+        )
+          fallback.focus({ preventScroll: true });
+      },
+      restore: () => {
+        const target = { id: pin.id, surface };
+        restoreFocus.current = target;
+        let restored = false;
+        try {
+          restored = undo() !== false;
+          if (!restored) return false;
+        } finally {
+          if (!restored && restoreFocus.current === target)
+            restoreFocus.current = undefined;
+        }
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            if (restoreFocus.current === target)
+              restoreFocus.current = undefined;
+          });
+        });
+      },
+    });
+  };
+
+  return (
+    <PinUndoContext.Provider
+      value={{
+        actionOrigin: () => actionOrigin.current,
+        withActionOrigin,
+        pinned,
+        unpinned,
+        removeHomePin,
+        focusHomePin,
+      }}
+    >
+      {children}
+      <VisuallyHidden aria-live="polite">
+        <span key={announcement.revision}>{announcement.text}</span>
+      </VisuallyHidden>
+      <ToastRegion
+        aria-label="Pin notifications"
+        className={css.region}
+        toaster={toaster}
+        maxVisible={1}
+      >
+        {() => (
+          <Toast ref={toast} className={css.toast}>
+            <ToastTitle className={css.title} />
+            <ToastAction
+              className={css.action}
+              ref={(button) => {
+                if (!button || !focusUndo.current) return;
+                focusUndo.current = false;
+                button.focus({ preventScroll: true });
+              }}
+            />
+            <UndoTimer />
+          </Toast>
+        )}
+      </ToastRegion>
+    </PinUndoContext.Provider>
+  );
+}

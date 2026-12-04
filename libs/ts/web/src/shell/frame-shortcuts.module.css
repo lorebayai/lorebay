@@ -1,0 +1,24 @@
+.refused {
+  margin-block-start: var(--space-xs);
+}
+
+.bindings {
+  display: grid;
+  gap: var(--space-xs);
+  margin-block: var(--space-md) 0;
+}
+
+.bindings > div,
+.bindings dd {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+}
+
+.bindings > div {
+  justify-content: space-between;
+}
+
+.bindings dd {
+  margin: 0;
+}

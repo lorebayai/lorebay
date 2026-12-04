@@ -1,0 +1,175 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { IconButton } from "@lorebay/ui/icon-button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectList,
+  SelectTrigger,
+  SelectValue,
+} from "@lorebay/ui/select";
+import { ArrowLeft } from "lucide-react";
+import { Fragment, useRef, type ReactNode } from "react";
+import styles from "./dialog-parts.module.css";
+
+export function EmailAddress({ address }: { address: string }) {
+  return (
+    <bdi>
+      {address.split(/(?<=[@.\-])/u).map((part, index) => (
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </bdi>
+  );
+}
+
+export function Choice<Value extends string>({
+  label,
+  value,
+  choices,
+  onChange,
+  wide,
+  phone,
+}: {
+  label: string;
+  value: Value;
+  choices: readonly { value: Value; label: string }[];
+  onChange: (value: Value) => void;
+  wide?: boolean;
+  phone?: boolean;
+}) {
+  const selected = choices.find((choice) => choice.value === value);
+  return (
+    <Select<Value | string>
+      value={value}
+      presentation={phone ? "sheet" : "auto"}
+      onValueChange={(next) => {
+        const choice = choices.find((item) => item.value === next);
+        if (choice) onChange(choice.value);
+      }}
+    >
+      <SelectTrigger
+        aria-label={selected ? `${label}, ${selected.label}` : label}
+        wrap={wide}
+        className={styles.choice}
+        data-phone={phone || undefined}
+        data-wide={wide || undefined}
+      >
+        <SelectValue>{selected?.label}</SelectValue>
+      </SelectTrigger>
+      <SelectContent sheetTitle={phone ? label : undefined}>
+        <SelectList>
+          {choices.map((choice) => (
+            <SelectItem key={choice.value} value={choice.value}>
+              {choice.label}
+            </SelectItem>
+          ))}
+        </SelectList>
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function ActionDialog({
+  title,
+  backLabel,
+  children,
+  actions,
+  phone,
+  full,
+  onClose,
+  finalFocus,
+  appearance,
+  description,
+  open = true,
+  onOpenChangeComplete,
+}: {
+  title: ReactNode;
+  backLabel: string;
+  children: ReactNode;
+  actions?: ReactNode;
+  phone: boolean;
+  full?: boolean;
+  onClose: () => void;
+  finalFocus?: () => HTMLElement | null;
+  appearance?: "form";
+  description?: ReactNode;
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
+}) {
+  const fullPanel = phone && full;
+  const origin = useRef<HTMLElement | null>(
+    typeof document !== "undefined" &&
+      document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
+  return (
+    <Dialog
+      key={phone ? "phone" : "desktop"}
+      open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
+      presentation={phone && !full ? "sheet" : "dialog"}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        inert={!open}
+        layout={fullPanel ? "full" : (appearance ?? "divided")}
+        initialFocus="content"
+        finalFocus={
+          finalFocus ??
+          (() => (origin.current?.isConnected ? origin.current : null))
+        }
+      >
+        <DialogHeader leadingAction={fullPanel}>
+          {fullPanel && (
+            <IconButton label={backLabel} icon={ArrowLeft} onClick={onClose} />
+          )}
+          <DialogTitle>{title}</DialogTitle>
+          {!fullPanel && <DialogClose />}
+        </DialogHeader>
+        {(description || children) && (
+          <DialogBody>
+            {description && (
+              <DialogDescription>{description}</DialogDescription>
+            )}
+            {children}
+          </DialogBody>
+        )}
+        {actions && <DialogFooter>{actions}</DialogFooter>}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function DialogCancel({
+  onClick,
+  phone,
+}: {
+  onClick: () => void;
+  phone: boolean;
+}) {
+  return (
+    <Button size={phone ? "touch" : "lg"} variant="ghost" onClick={onClick}>
+      Cancel
+    </Button>
+  );
+}

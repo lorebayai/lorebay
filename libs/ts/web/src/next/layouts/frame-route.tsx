@@ -27,7 +27,7 @@ import {
 } from "../../routes";
 import type { FrameData } from "../../server/frame";
 import type { ActionResult } from "../../shell/action-result";
-import { AppFrame } from "../../shell/app-frame";
+import { AppFrame, type SpaceSection } from "../../shell/app-frame";
 import { useAppNavigate } from "../../shell/navigation";
 import { UnavailablePage } from "./current-namespace";
 
@@ -37,6 +37,24 @@ const railAreas = {
   feed: "feed",
   my_agents: "agents",
 } as const satisfies Partial<Record<RouteId, string>>;
+
+const spaceSections: Partial<Record<RouteId, SpaceSection>> = {
+  space: "overview",
+  goals: "goals",
+  goal: "goals",
+  goal_history: "goals",
+  goal_live: "goals",
+  goal_check_file: "goals",
+  tasks: "tasks",
+  task: "tasks",
+  task_live: "tasks",
+  knowledge: "knowledge",
+  files: "files",
+  file: "files",
+  space_feed: "feed",
+  space_members: "members",
+  space_settings: "settings",
+};
 
 const shellHints: ReadonlySet<HintKind> = new Set([
   "inbox",
@@ -96,6 +114,12 @@ export default function FrameRoute({
   const entry = match && routes[match.id];
   const base = webBase.replace(/\/+$/u, "");
   const basePath = new URL(base).pathname.replace(/\/+$/u, "");
+  const spaceAddress =
+    match?.params.namespace && match.params.space
+      ? new URL(base + routePath("space", match.params)).href
+      : undefined;
+  const spaceId =
+    spaceAddress && frame.spaces.find(({ href }) => href === spaceAddress)?.id;
   const rail = Object.keys(routes)
     .filter(isRouteId)
     .flatMap((id) => {
@@ -258,6 +282,8 @@ export default function FrameRoute({
       <AppFrame
         {...frame}
         area={pageArea(match?.id, match?.params.namespace !== undefined)}
+        spaceId={spaceId}
+        section={match ? spaceSections[match.id] : undefined}
         counts={counts}
         spaces={frame.spaces.map((space: FrameData["spaces"][number]) => ({
           ...space,
