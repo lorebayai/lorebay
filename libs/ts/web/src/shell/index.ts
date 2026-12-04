@@ -1,5 +1,14 @@
 export * from "./action-result";
-export * from "./app-frame";
+export {
+  AppFrame,
+  FrameSpaceScope,
+  spaceActivityAddress,
+  type AppFrameProps,
+  type Area,
+  type FramePersonalLinks,
+  type FrameSpace,
+  type SpaceSection,
+} from "./app-frame";
 export * from "./arrange-spaces";
 export * from "./cached-account";
 export * from "./confirm-dialog-presence";

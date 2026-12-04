@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffectEvent, useLayoutEffect } from "react";
+import { useEffectEvent, useLayoutEffect, useRef } from "react";
 import { z } from "zod";
 
 import { hintKinds, type HintKind } from "../routes";
@@ -36,11 +36,13 @@ type HintBatch = {
 /** Observes the current scope and backs off from one to thirty seconds on reconnect. */
 export function useLiveStream(
   scope: LiveScope,
+  switcherSnapshot: object,
   onHint: (hint: LiveHint) => void,
   basePath = "",
 ): void {
   const address = scope.namespace ? basePath + liveStreamAddress(scope) : null;
   const deliver = useEffectEvent(onHint);
+  const pendingFeed = useRef<HintBatch | null>(null);
 
   useLayoutEffect(() => {
     if (!address) return;
@@ -55,6 +57,7 @@ export function useLiveStream(
     function send(kind: LiveHint["kind"], scope?: EventScope) {
       const batch: HintBatch = batches.get(kind) ?? { scopes: new Map() };
       batches.set(kind, batch);
+      if (kind === "feed") pendingFeed.current = batch;
       if (scope)
         batch.scopes.set(
           scope.scope === "switcher" ? scope.at : scope.scope,
@@ -136,6 +139,19 @@ export function useLiveStream(
       source = undefined;
       clearTimeout(reconnectTimer);
       for (const { timer } of batches.values()) clearTimeout(timer);
+      pendingFeed.current = null;
     };
   }, [address]);
+
+  useLayoutEffect(() => {
+    const batch = pendingFeed.current;
+    if (!batch?.scopes.size) return;
+    for (const [key, scope] of batch.scopes) {
+      if (scope.scope === "switcher") batch.scopes.delete(key);
+    }
+    if (!batch.scopes.size) {
+      clearTimeout(batch.timer);
+      batch.timer = undefined;
+    }
+  }, [switcherSnapshot]);
 }

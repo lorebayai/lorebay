@@ -136,14 +136,21 @@ export default function FrameRoute({
     .slice(0, 100)
     .map(({ id }: { id: string }) => id);
   const switcherScope = switcher.join(",");
+  const namespaceId = namespace.id;
   const [updates, setUpdates] = useState<{
     initial: FrameData["counts"];
     counts: z.output<typeof countsSchema>;
   }>();
   const [changes, setChanges] = useState<{
     namespaceId: string;
+    initial: FrameData["spaces"];
     spaces: ReadonlySet<string>;
   }>();
+  const currentChanges =
+    changes?.namespaceId === namespaceId && changes.initial === frame.spaces
+      ? changes
+      : undefined;
+  if (changes && !currentChanges) setChanges(undefined);
   const currentUpdates =
     updates && updates.initial === frame.counts ? updates : undefined;
   const counts = currentUpdates?.counts ?? frame.counts;
@@ -157,7 +164,6 @@ export default function FrameRoute({
   const pendingPost = useRef<Promise<void>>(Promise.resolve());
   const signingOut = useRef(false);
   const currentTenantAddress = base + "/web/current-tenant";
-  const namespaceId = namespace.id;
   const draw = useCallback(
     (id: string) => {
       if (signingOut.current) return;
@@ -239,6 +245,7 @@ export default function FrameRoute({
           : undefined,
       switcher,
     },
+    frame.spaces,
     (hint) => {
       const { kind } = hint;
       function showingNamespace() {
@@ -262,8 +269,12 @@ export default function FrameRoute({
         if (changed.length)
           setChanges((previous) => ({
             namespaceId,
+            initial: frame.spaces,
             spaces: new Set([
-              ...(previous?.namespaceId === namespaceId ? previous.spaces : []),
+              ...(previous?.namespaceId === namespaceId &&
+              previous.initial === frame.spaces
+                ? previous.spaces
+                : []),
               ...changed,
             ]),
           }));
@@ -335,9 +346,7 @@ export default function FrameRoute({
             ...space,
             waiting: counts.spaces[space.id] ?? 0,
             changed:
-              space.changed ||
-              (changes?.namespaceId === namespaceId &&
-                changes.spaces.has(space.id)),
+              space.changed || currentChanges?.spaces.has(space.id) === true,
           }))}
           rail={rail}
           singleKeyShortcuts={singleKeyShortcuts}
