@@ -5,7 +5,8 @@ use sea_orm::{
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::domain::{primary_key, random_id};
+use crate::domain::stored::stored_time;
+use crate::domain::{encode_random_id, primary_key, random_uuid};
 use crate::entity::oauth_client::ActiveModel;
 use crate::repository::OAuthClientRepository;
 
@@ -31,13 +32,13 @@ pub(crate) async fn register_client(
     input: NewOAuthClient,
     clock: &dyn Clock,
 ) -> Result<String, OAuthClientError> {
-    let client_id = random_id()?;
+    let client_id = random_uuid()?;
     let model = ActiveModel {
         id: Set(primary_key()),
-        client_id: Set(client_id.clone()),
+        client_id: Set(client_id),
         client_name: Set(input.client_name),
         metadata: Set(input.metadata),
-        created_at: Set(unix_millis(clock.now())?),
+        created_at: Set(stored_time(unix_millis(clock.now())?)?),
         first_authorized_at: Set(None),
     };
     let transaction = database
@@ -50,5 +51,5 @@ pub(crate) async fn register_client(
         .insert(model)
         .await?;
     transaction.commit().await?;
-    Ok(client_id)
+    Ok(encode_random_id(client_id))
 }

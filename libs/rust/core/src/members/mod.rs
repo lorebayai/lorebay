@@ -22,7 +22,7 @@ pub async fn read_memberships(
     rows.into_iter()
         .map(|row| {
             Ok(Membership {
-                space_id: row.space_id,
+                space_id: row.space_id.to_string(),
                 space_number: row.space_number,
                 role: SpaceRole::try_from(row.role.as_str())?,
             })

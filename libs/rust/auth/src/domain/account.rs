@@ -40,7 +40,7 @@ pub async fn sync_people(
         .context("user store returned no usernames")?;
     let creator = people
         .get(first)
-        .map_or_else(primary_key, |person| person.id.clone());
+        .map_or_else(|| primary_key().to_string(), |person| person.id.clone());
     bootstrap(&creator).await?;
     // Each person change and its product effects require their own handed transaction.
     for username in &usernames {
@@ -56,7 +56,7 @@ pub async fn sync_people(
                 if username == first {
                     creator.clone()
                 } else {
-                    primary_key()
+                    primary_key().to_string()
                 }
             },
             |person| person.id,

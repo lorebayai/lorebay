@@ -1,6 +1,8 @@
 use std::fs::{self, File, FileTimes};
 use std::time::UNIX_EPOCH;
 
+use chrono::DateTime;
+
 use reqwest::StatusCode;
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, Query};
@@ -26,11 +28,10 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
     }
     let database = server.open_database().await;
     database
-        .execute(
-            Query::update()
-                .table(Alias::new("space_agent_file"))
-                .value(Alias::new("created_at"), Expr::value(0_i64)),
-        )
+        .execute(Query::update().table(Alias::new("space_agent_file")).value(
+            Alias::new("created_at"),
+            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+        ))
         .await
         .unwrap();
     database.close().await.unwrap();

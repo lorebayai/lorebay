@@ -50,7 +50,7 @@ impl CallerError {
 mod agent_file_cleanup;
 mod agent_file_input;
 mod agent_files;
-mod id;
+pub(crate) mod id;
 mod key;
 mod knowledge;
 mod knowledge_error;
@@ -66,6 +66,7 @@ mod person_request_revise;
 mod person_requests;
 mod space_access;
 mod spaces;
+pub(crate) mod stored;
 mod task_access;
 mod task_filter;
 mod task_holds;

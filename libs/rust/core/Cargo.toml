@@ -23,7 +23,7 @@ lorebay-database.workspace = true
 lorebay-jobs.workspace = true
 lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
-sea-orm-migration.workspace = true
+sea-orm-migration = { workspace = true, features = ["with-chrono", "with-uuid"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

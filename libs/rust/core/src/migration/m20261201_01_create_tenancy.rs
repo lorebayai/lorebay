@@ -1,5 +1,7 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, text};
+use sea_orm_migration::schema::{
+    big_integer, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+};
 
 use super::identifiers::*;
 
@@ -19,11 +21,11 @@ impl MigrationTrait for Migration {
 fn tenant() -> TableCreateStatement {
     Table::create()
         .table(SpaceTenant::Table)
-        .col(text(SpaceTenant::Id).primary_key())
+        .col(uuid(SpaceTenant::Id).primary_key())
         .col(text(SpaceTenant::Name))
         .col(text(SpaceTenant::Slug))
-        .col(text(SpaceTenant::CreatorPersonId))
-        .col(big_integer(SpaceTenant::CreatedAt))
+        .col(uuid(SpaceTenant::CreatorPersonId))
+        .col(timestamp_with_time_zone(SpaceTenant::CreatedAt))
         .col(big_integer(SpaceTenant::NextSpaceNumber).default(1))
         .to_owned()
 }
@@ -32,8 +34,8 @@ fn tenant_slug() -> TableCreateStatement {
     Table::create()
         .table(SpaceTenantSlug::Table)
         .col(text(SpaceTenantSlug::Slug).primary_key())
-        .col(text(SpaceTenantSlug::TenantId))
-        .col(big_integer_null(SpaceTenantSlug::RetiredAt))
+        .col(uuid(SpaceTenantSlug::TenantId))
+        .col(timestamp_with_time_zone_null(SpaceTenantSlug::RetiredAt))
         .foreign_key(
             ForeignKey::create()
                 .from(SpaceTenantSlug::Table, SpaceTenantSlug::TenantId)
@@ -45,12 +47,12 @@ fn tenant_slug() -> TableCreateStatement {
 fn person() -> TableCreateStatement {
     Table::create()
         .table(SpacePerson::Table)
-        .col(text(SpacePerson::Id).primary_key())
-        .col(text(SpacePerson::TenantId))
+        .col(uuid(SpacePerson::Id).primary_key())
+        .col(uuid(SpacePerson::TenantId))
         .col(text(SpacePerson::Username))
         .col(text(SpacePerson::Name))
-        .col(big_integer(SpacePerson::CreatedAt))
-        .col(big_integer_null(SpacePerson::RemovedAt))
+        .col(timestamp_with_time_zone(SpacePerson::CreatedAt))
+        .col(timestamp_with_time_zone_null(SpacePerson::RemovedAt))
         .index(
             Index::create()
                 .name("space_person_tenant_username")

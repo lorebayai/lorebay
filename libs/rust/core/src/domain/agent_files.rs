@@ -3,6 +3,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{stored_id, stored_time, wire_time};
 use crate::entity::{space, space_agent_file as agent_file, space_task as task};
 use crate::operation::OperationAccess;
 use crate::repository::{AgentFileRepository, SpaceRepository, TaskRepository};
@@ -137,12 +138,12 @@ impl TryFrom<agent_file::Model> for AgentFile {
                     .size
                     .ok_or_else(|| DbErr::Type("Incomplete file size".into()))?,
             )
-            .created_at(model.created_at)
-            .completed_at(
+            .created_at(wire_time(model.created_at))
+            .completed_at(wire_time(
                 model
                     .completed_at
                     .ok_or_else(|| DbErr::Type("Incomplete file time".into()))?,
-            )
+            ))
             .build())
     }
 }
@@ -201,7 +202,7 @@ pub async fn get_agent_file_download_url(
             AgentFileRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .completed_by_space_number(&space.space.id, number)
+                .completed_by_space_number(&space.space.id.to_string(), number)
                 .await?
                 .ok_or(AgentFileError::NotFound)
         })
@@ -279,11 +280,14 @@ pub async fn delete_agent_file(
     let location = AgentFileRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_completed(&task.id, number)
+        .delete_completed(&task.id.to_string(), number)
         .await?
         .ok_or(AgentFileError::NotFound)?;
     write.delete.push(location);
-    write.record(WriteOperation::DeleteAgentFile, Some(task.space_id));
+    write.record(
+        WriteOperation::DeleteAgentFile,
+        Some(task.space_id.to_string()),
+    );
     Ok(())
 }
 
@@ -297,13 +301,13 @@ pub async fn complete_agent_file(
     caller.agent()?;
     let (task, current) =
         checked_agent_file(write.access(), caller, target, &completion.key).await?;
-    if current.id != completion.agent_file_id {
+    if Some(current.id) != stored_id(&completion.agent_file_id) {
         return Err(AgentFileError::NotFound);
     }
     if current.refused_at.is_some() {
         return Err(AgentFileError::Refused);
     }
-    let space_id = task.space_id.clone();
+    let space_id = task.space_id;
     if current.completed_at.is_some() {
         let result = completed(current, task.title)?;
         write.finish_without_record();
@@ -311,14 +315,14 @@ pub async fn complete_agent_file(
     }
     let size = completion.size.ok_or(AgentFileError::NotUploaded)?;
     if size > write.state().settings().upload_size_limit {
-        return refuse_completion(write, current, space_id, completion.time).await;
+        return refuse_completion(write, current, space_id.to_string(), completion.time).await;
     }
     let size = i64::try_from(size).map_err(anyhow::Error::from)?;
-    let time = completion.time.max(task.last_activity_at);
+    let time = completion.time.max(wire_time(task.last_activity_at));
     let transaction = write.transaction();
     let mut current = current.into_active_model();
     current.size = Set(Some(size));
-    current.completed_at = Set(Some(time));
+    current.completed_at = Set(Some(stored_time(time)?));
     let current = AgentFileRepository::builder()
         .connection(transaction)
         .build()
@@ -327,14 +331,17 @@ pub async fn complete_agent_file(
     let title = task.title.clone();
     let mut task = task.into_active_model();
     task.work_recorded = Set(1);
-    task.last_activity_at = Set(time);
+    task.last_activity_at = Set(stored_time(time)?);
     TaskRepository::builder()
         .connection(transaction)
         .build()
         .update(task)
         .await?;
     let result = completed(current, title)?;
-    write.record(WriteOperation::CompleteAgentFile, Some(space_id));
+    write.record(
+        WriteOperation::CompleteAgentFile,
+        Some(space_id.to_string()),
+    );
     Ok(AgentFileCompletion::Completed(result))
 }
 
@@ -352,8 +359,8 @@ async fn insert_registration(
     .await?;
     let transaction = write.transaction();
     let title = task.title.clone();
-    let space_id = task.space_id.clone();
-    let task_id = task.id.clone();
+    let space_id = task.space_id;
+    let task_id = task.id;
     let mut model = task.into_active_model();
     model.work_recorded = Set(1);
     TaskRepository::builder()
@@ -364,15 +371,15 @@ async fn insert_registration(
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .take_number(&space_id, space::Column::NextAgentFileNumber)
+        .take_number(&space_id.to_string(), space::Column::NextAgentFileNumber)
         .await?;
-    let location = primary_key();
+    let location = primary_key().to_string();
     AgentFileRepository::builder()
         .connection(transaction)
         .build()
         .insert(agent_file::ActiveModel {
             id: Set(primary_key()),
-            space_id: Set(space_id.clone()),
+            space_id: Set(space_id),
             task_id: Set(task_id),
             agent_name: Set(caller.agent()?.to_owned()),
             number: Set(number),
@@ -380,13 +387,16 @@ async fn insert_registration(
             summary: Set(input.summary.into()),
             storage_key: Set(location.clone()),
             size: Set(None),
-            created_at: Set(now_millis()?),
+            created_at: Set(stored_time(now_millis()?)?),
             completed_at: Set(None),
             refused_at: Set(None),
         })
         .await?;
-    write.record(WriteOperation::RegisterAgentFile, Some(space_id));
-    Ok((number, location, title))
+    write.record(
+        WriteOperation::RegisterAgentFile,
+        Some(space_id.to_string()),
+    );
+    Ok((number, location.to_string(), title))
 }
 
 async fn refuse_completion(
@@ -397,7 +407,7 @@ async fn refuse_completion(
 ) -> Result<AgentFileCompletion, AgentFileError> {
     let location = current.storage_key.clone();
     let mut current = current.into_active_model();
-    current.refused_at = Set(Some(time));
+    current.refused_at = Set(Some(stored_time(time)?));
     AgentFileRepository::builder()
         .connection(write.transaction())
         .build()
@@ -429,7 +439,7 @@ async fn checked_agent_file(
         .connection(handle.transaction())
         .build()
         .by_number(
-            &task.id,
+            &task.id.to_string(),
             number,
             matches!(handle, OperationHandle::Write(_)),
         )

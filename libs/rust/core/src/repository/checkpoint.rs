@@ -1,9 +1,11 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder,
     QuerySelect,
 };
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_checkpoint::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -13,11 +15,11 @@ pub(crate) struct CheckpointRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
-    pub async fn latest_time(&self, task_id: &str) -> Result<Option<i64>, DbErr> {
+    pub async fn latest_time(&self, task_id: &str) -> Result<Option<DateTimeWithTimeZone>, DbErr> {
         Entity::find()
             .select_only()
             .column(Column::CreatedAt)
-            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::TaskId.eq(stored_id(task_id)))
             .order_by_desc(Column::CreatedAt)
             .into_tuple()
             .one(self.connection)
@@ -30,9 +32,9 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
         after: Option<i64>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::TaskId.eq(task_id));
+        let mut query = Entity::find().filter(Column::TaskId.eq(stored_id(task_id)));
         if let Some(after) = after {
-            query = query.filter(Column::CreatedAt.gt(after));
+            query = query.filter(Column::CreatedAt.gt(stored_time(after)?));
         }
         query
             .order_by_asc(Column::CreatedAt)
@@ -47,8 +49,8 @@ impl<C: ConnectionTrait> CheckpointRepository<'_, C> {
 
     pub async fn delete_by_time(&self, task_id: &str, time: i64) -> Result<u64, DbErr> {
         let result = Entity::delete_many()
-            .filter(Column::TaskId.eq(task_id))
-            .filter(Column::CreatedAt.eq(time))
+            .filter(Column::TaskId.eq(stored_id(task_id)))
+            .filter(Column::CreatedAt.eq(stored_time(time)?))
             .exec(self.connection)
             .await?;
         Ok(result.rows_affected)

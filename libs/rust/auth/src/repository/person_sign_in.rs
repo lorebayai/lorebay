@@ -3,7 +3,10 @@ use sea_orm::{
     QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::domain::id::decode_random_id;
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::person_sign_in::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -13,14 +16,14 @@ pub(crate) struct PersonSignInRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
-    pub async fn delete_by_id(&self, id: &str) -> Result<(), DbErr> {
+    pub async fn delete_by_id(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }
 
     pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
         Ok(Entity::delete_many()
-            .filter(Column::ExpiresAt.lte(now))
+            .filter(Column::ExpiresAt.lte(stored_time(now)?))
             .exec(self.connection)
             .await?
             .rows_affected)
@@ -28,7 +31,7 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
 
     pub async fn by_random_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::RandomId.eq(id))
+            .filter(Column::RandomId.eq(decode_random_id(id)))
             .one(self.connection)
             .await
     }
@@ -51,7 +54,7 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn delete(&self, id: &str, account_id: &str) -> Result<u64, DbErr> {
+    pub async fn delete(&self, id: Uuid, account_id: Uuid) -> Result<u64, DbErr> {
         Ok(Entity::delete_by_id(id)
             .filter(Column::AccountId.eq(account_id))
             .exec(self.connection)
@@ -61,7 +64,7 @@ impl<C: ConnectionTrait> PersonSignInRepository<'_, C> {
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
         Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().cloned()))
+            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
             .exec(self.connection)
             .await?;
         Ok(())

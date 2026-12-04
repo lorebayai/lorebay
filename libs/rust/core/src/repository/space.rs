@@ -2,6 +2,7 @@ use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::stored_id;
 use crate::entity::space::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -12,12 +13,15 @@ pub(crate) struct SpaceRepository<'a, C> {
 
 impl<C: ConnectionTrait> SpaceRepository<'_, C> {
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
         Entity::find_by_id(id).one(self.connection).await
     }
 
     pub async fn by_number(&self, tenant: &str, number: i64) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Number.eq(number))
             .one(self.connection)
             .await
@@ -25,7 +29,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
 
     pub async fn by_ids(&self, ids: Vec<String>) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::Id.is_in(ids))
+            .filter(Column::Id.is_in(ids.into_iter().filter_map(|id| stored_id(&id))))
             .all(self.connection)
             .await
     }
@@ -37,7 +41,7 @@ impl<C: ConnectionTrait> SpaceRepository<'_, C> {
                 Query::update()
                     .table(Entity)
                     .value(counter, Expr::col(counter).add(1))
-                    .and_where(Column::Id.eq(id))
+                    .and_where(Column::Id.eq(stored_id(id)))
                     .and_where(counter.lt(i64::MAX))
                     .returning_col(counter),
             )

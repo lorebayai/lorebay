@@ -6,6 +6,7 @@ use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::wire_time;
 use crate::operation::OperationAccess;
 use crate::repository::{
     KnowledgeRepository, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
@@ -80,7 +81,7 @@ pub async fn list_person_requests(
                 .connection(handle.transaction())
                 .build()
                 .list(PersonRequestListRequest {
-                    space: &space.space.id,
+                    space: &space.space.id.to_string(),
                     status: filters.status.map(PersonRequestStatus::as_str),
                     keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
                     after,
@@ -98,8 +99,8 @@ pub async fn list_person_requests(
                 .iter()
                 .flat_map(|row| {
                     [
-                        Some(row.model.requested_by.clone()),
-                        row.model.revised_by.clone(),
+                        Some(row.model.requested_by.to_string()),
+                        row.model.revised_by.map(|id| id.to_string()),
                     ]
                     .into_iter()
                     .flatten()
@@ -132,7 +133,7 @@ pub(super) async fn named_items(
     let occupied: HashSet<_> = KnowledgeRepository::builder()
         .connection(transaction)
         .build()
-        .by_names(&first.model.space_id, proposed_names)
+        .by_names(&first.model.space_id.to_string(), proposed_names)
         .await?
         .into_iter()
         .map(|entry| entry.name_key)
@@ -159,7 +160,7 @@ pub(super) fn named_item(
         action,
         status: PersonRequestStatus::try_from(model.status.as_str())?,
         requested_by: names
-            .get(&model.requested_by)
+            .get(&model.requested_by.to_string())
             .cloned()
             .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?,
         requester_agent_name: model.requester_agent_name.clone(),
@@ -169,12 +170,12 @@ pub(super) fn named_item(
             .as_ref()
             .map(|id| {
                 names
-                    .get(id)
+                    .get(&id.to_string())
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("Person name is missing"))
             })
             .transpose()?,
-        revised_at: model.revised_at,
+        revised_at: model.revised_at.map(wire_time),
         revision: model.revision,
         outdated: if model.status != "pending" {
             None
@@ -198,7 +199,7 @@ pub(super) fn named_item(
             }),
         new_name: model.new_name.clone(),
         new_summary: model.new_summary.clone(),
-        created_at: model.created_at,
+        created_at: wire_time(model.created_at),
     })
 }
 
@@ -208,7 +209,7 @@ fn cursor(
     row: &PersonRequestRow,
 ) -> Result<String, PersonRequestError> {
     let position = serde_json::to_string(&PersonRequestAfter {
-        created_at: row.model.created_at,
+        created_at: wire_time(row.model.created_at),
         number: row.model.number,
     })
     .map_err(anyhow::Error::from)?;

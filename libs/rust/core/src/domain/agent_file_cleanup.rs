@@ -7,6 +7,7 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{stored_time, wire_time};
 use crate::entity::{space_cleanup, space_cleanup_file};
 use crate::repository::{AgentFileRepository, CleanupFileRepository, CleanupRepository};
 use crate::{FilePage, LibraryState, StoredFilePage, Write, WriteOperation};
@@ -134,7 +135,7 @@ async fn cleanup_batch(
             CleanupFileRepository::builder()
                 .connection(write.transaction())
                 .build()
-                .acknowledge(&file.id)
+                .acknowledge(file.id)
                 .await?;
             if deleted {
                 write.record(kind.operation(), None);
@@ -157,12 +158,12 @@ async fn load(
         let pending = CleanupFileRepository::builder()
             .connection(transaction)
             .build()
-            .pending(&progress.id)
+            .pending(progress.id)
             .await?;
         if pending.is_empty() && progress.cutoff_at.is_none() {
             let age =
                 i64::try_from(kind.lifetime(state).as_millis()).map_err(anyhow::Error::from)?;
-            progress.cutoff_at = Some(now_millis()?.saturating_sub(age));
+            progress.cutoff_at = Some(stored_time(now_millis()?.saturating_sub(age))?);
             progress = repository.save(progress).await?;
         }
         Ok((progress, pending))
@@ -182,14 +183,16 @@ async fn abandoned_batch(
             .build();
         let candidates = repository
             .abandoned(
-                progress
-                    .cutoff_at
-                    .ok_or_else(|| anyhow::anyhow!("Cleanup has no cutoff"))?,
+                wire_time(
+                    progress
+                        .cutoff_at
+                        .ok_or_else(|| anyhow::anyhow!("Cleanup has no cutoff"))?,
+                ),
                 progress.cursor.as_deref(),
                 AGENT_FILE_CLEANUP_BATCH_SIZE as u64,
             )
             .await?;
-        progress.cursor = candidates.last().map(|file| file.id.clone());
+        progress.cursor = candidates.last().map(|file| file.id.to_string());
         if candidates.len() < AGENT_FILE_CLEANUP_BATCH_SIZE {
             progress.cutoff_at = None;
             progress.cursor = None;
@@ -252,6 +255,7 @@ fn scan_page(
     let cutoff = progress
         .cutoff_at
         .ok_or_else(|| anyhow::anyhow!("Cleanup has no cutoff"))?;
+    let cutoff = wire_time(cutoff);
     let age = Duration::from_millis(cutoff.unsigned_abs());
     let before = if cutoff >= 0 {
         UNIX_EPOCH.checked_add(age)
@@ -280,13 +284,13 @@ async fn save_batch(
     let files = CleanupFileRepository::builder()
         .connection(transaction)
         .build();
-    files.enqueue(&progress.id, locations).await?;
+    files.enqueue(progress.id, locations).await?;
     let progress = CleanupRepository::builder()
         .connection(transaction)
         .build()
         .save(progress)
         .await?;
-    let pending = files.pending(&progress.id).await?;
+    let pending = files.pending(progress.id).await?;
     Ok((progress, pending))
 }
 

@@ -5,12 +5,11 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_agent_file")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
-    #[sea_orm(column_type = "Text", unique_key = "space_agent_file_space_number")]
-    pub space_id: String,
-    #[sea_orm(column_type = "Text")]
-    pub task_id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    #[sea_orm(unique_key = "space_agent_file_space_number")]
+    pub space_id: Uuid,
+    pub task_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub agent_name: String,
     #[sea_orm(unique_key = "space_agent_file_space_number")]
@@ -22,9 +21,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text", unique)]
     pub storage_key: String,
     pub size: Option<i64>,
-    pub created_at: i64,
-    pub completed_at: Option<i64>,
-    pub refused_at: Option<i64>,
+    pub created_at: DateTimeWithTimeZone,
+    pub completed_at: Option<DateTimeWithTimeZone>,
+    pub refused_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

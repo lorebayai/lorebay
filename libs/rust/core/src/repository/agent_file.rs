@@ -4,7 +4,9 @@ use sea_orm::{
     QueryOrder, QuerySelect, QueryTrait,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_agent_file::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -23,8 +25,10 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         let query = Entity::find()
             .filter(Column::CompletedAt.is_null())
             .filter(Column::RefusedAt.is_null())
-            .filter(Column::CreatedAt.lt(before))
-            .apply_if(after, |query, after| query.filter(Column::Id.gt(after)))
+            .filter(Column::CreatedAt.lt(stored_time(before)?))
+            .apply_if(after, |query, after| {
+                query.filter(Column::Id.gt(stored_id(after)))
+            })
             .order_by_asc(Column::Id)
             .limit(limit);
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
@@ -35,7 +39,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         query.all(self.connection).await
     }
 
-    pub async fn delete_abandoned(&self, ids: Vec<String>) -> Result<Vec<String>, DbErr> {
+    pub async fn delete_abandoned(&self, ids: Vec<Uuid>) -> Result<Vec<String>, DbErr> {
         self.delete_returning(
             Expr::col(Column::Id)
                 .is_in(ids)
@@ -70,7 +74,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         number: i64,
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(Column::Number.eq(number))
             .filter(Column::CompletedAt.is_not_null())
             .one(self.connection)
@@ -84,7 +88,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         lock: bool,
     ) -> Result<Option<Model>, DbErr> {
         let query = Entity::find()
-            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::TaskId.eq(stored_id(task_id)))
             .filter(Column::Number.eq(number));
         let query = if lock && self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()
@@ -96,7 +100,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
 
     pub async fn completed(&self, task_id: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::TaskId.eq(task_id))
+            .filter(Column::TaskId.eq(stored_id(task_id)))
             .filter(Column::CompletedAt.is_not_null())
             .order_by_asc(Column::Number)
             .all(self.connection)
@@ -108,7 +112,8 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
     }
 
     pub async fn delete_task_agent_files(&self, task_id: &str) -> Result<Vec<String>, DbErr> {
-        self.delete_returning(Column::TaskId.eq(task_id)).await
+        self.delete_returning(Column::TaskId.eq(stored_id(task_id)))
+            .await
     }
 
     pub async fn delete_completed(
@@ -119,7 +124,7 @@ impl<C: ConnectionTrait> AgentFileRepository<'_, C> {
         let rows = self
             .delete_returning(
                 Column::TaskId
-                    .eq(task_id)
+                    .eq(stored_id(task_id))
                     .and(Column::Number.eq(number))
                     .and(Column::CompletedAt.is_not_null()),
             )

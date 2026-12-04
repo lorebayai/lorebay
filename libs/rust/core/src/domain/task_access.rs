@@ -1,6 +1,7 @@
 use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 
+use crate::domain::stored::stored_id;
 use crate::entity::space_task::Model;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, TaskRepository};
@@ -99,11 +100,11 @@ pub(super) async fn check_task(
         return Err(TaskAccessError::NotFound);
     }
     if let Some(task) = task.as_ref() {
-        access.check_space(&task.space_id)?;
+        access.check_space(&task.space_id.to_string())?;
     }
     let path_role = match path.as_ref() {
         Some(space) => Some(
-            role_in_space(state, handle, caller, &space.id)
+            role_in_space(state, handle, caller, &space.id.to_string())
                 .await?
                 .ok_or(SpaceAccessError::NotFound)?,
         ),
@@ -112,7 +113,7 @@ pub(super) async fn check_task(
     let task = task.ok_or(TaskAccessError::NotFound)?;
     let role = match path_role {
         Some(role) => role,
-        None => role_in_space(state, handle, caller, &task.space_id)
+        None => role_in_space(state, handle, caller, &task.space_id.to_string())
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
@@ -122,7 +123,7 @@ pub(super) async fn check_task(
         (OperationHandle::Write(_), TaskAction::DeleteAgentFile | TaskAction::DeleteCheckpoint)
         | (OperationHandle::Read(_), _) => task,
         (OperationHandle::Write(_), _) => tasks
-            .lock_by_id(&task.id)
+            .lock_by_id(&task.id.to_string())
             .await?
             .ok_or(TaskAccessError::NotFound)?,
     };
@@ -153,9 +154,9 @@ async fn tenant_task(
         let space = SpaceRepository::builder()
             .connection(transaction)
             .build()
-            .by_id(&task.space_id)
+            .by_id(&task.space_id.to_string())
             .await?;
-        if space.is_none_or(|space| space.tenant_id != caller.tenant_id) {
+        if space.is_none_or(|space| Some(space.tenant_id) != stored_id(&caller.tenant_id)) {
             return Err(TaskAccessError::NotFound);
         }
     }
@@ -175,7 +176,7 @@ fn check_party(
         if !matches!(task.state.as_str(), "planned" | "working" | "waiting") {
             return Err(claim_state_error(task, caller));
         }
-        if task.state == "planned" || task.person_id == caller.person_id() {
+        if task.state == "planned" || Some(task.person_id) == stored_id(caller.person_id()) {
             return Ok(());
         }
         return Err(TaskAccessError::HeldByAnotherParty(
@@ -189,7 +190,9 @@ fn check_party(
             | TaskAction::DeleteAgentFile
             | TaskAction::DeleteCheckpoint
     ) && matches!(role, SpaceRole::Owner | SpaceRole::Admin);
-    if (task.person_id != caller.person_id() && !may_manage_others) || role == SpaceRole::Viewer {
+    if (Some(task.person_id) != stored_id(caller.person_id()) && !may_manage_others)
+        || role == SpaceRole::Viewer
+    {
         return Err(TaskAccessError::PermissionRequired);
     }
     Ok(())
@@ -235,7 +238,7 @@ fn check_task_state(
 }
 
 pub(super) fn claim_state_error(task: &Model, caller: &Caller) -> TaskAccessError {
-    let hint = if task.state == "done" && task.person_id != caller.person_id() {
+    let hint = if task.state == "done" && Some(task.person_id) != stored_id(caller.person_id()) {
         "create a new task"
     } else {
         invalid_state_hint(&task.state)

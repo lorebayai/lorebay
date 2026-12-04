@@ -1,5 +1,6 @@
 use sea_orm::{ActiveModelTrait, IntoActiveModel};
 
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task;
 use crate::repository::TaskRepository;
 use crate::{Caller, Write, WriteOperation};
@@ -21,10 +22,10 @@ pub async fn claim_task(
     match task.state.as_str() {
         "planned" => {
             let time = now_millis()?;
-            record_state_change(&mut task, caller, time);
+            record_state_change(&mut task, caller, time)?;
             task.state = "working".to_owned();
-            task.person_id = caller.person_id.clone();
-            task.started_at = task.started_at.or(Some(time));
+            task.person_id = require_stored_id(&caller.person_id)?;
+            task.started_at = task.started_at.or(Some(stored_time(time)?));
         }
         "working" | "waiting" => {}
         _ => return Err(claim_state_error(&task, caller).into()),
@@ -46,17 +47,17 @@ pub async fn release_task(
         return Err(TaskError::HasWork);
     }
     if task.planner_person_id.is_none() {
-        task.planner_person_id = Some(task.person_id.clone());
+        task.planner_person_id = Some(task.person_id);
         task.planner_agent_name = caller.agent_name.clone();
     }
     task.state = "planned".to_owned();
-    record_state_change(&mut task, caller, now_millis()?);
+    record_state_change(&mut task, caller, now_millis()?)?;
     task.holder = None;
     task.agent_name = None;
     task.state_reason = None;
     task.waiting_request_id = None;
     if let Some(planner) = &task.planner_person_id {
-        task.person_id = planner.clone();
+        task.person_id = *planner;
     }
     save_hold(write, &caller.tenant_id, task, WriteOperation::ReleaseTask).await
 }
@@ -67,13 +68,13 @@ async fn save_hold(
     task: space_task::Model,
     operation: WriteOperation,
 ) -> Result<TaskRead, TaskError> {
-    let space = task.space_id.clone();
+    let space = task.space_id;
     let task = TaskRepository::builder()
         .connection(write.transaction())
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
     let result = full_task(tenant, write.handle(), task, None).await?;
-    write.record(operation, Some(space));
+    write.record(operation, Some(space.to_string()));
     Ok(result)
 }

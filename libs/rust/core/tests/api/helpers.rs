@@ -35,6 +35,12 @@ use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
+pub const TENANT_ID: &str = "019b0200-0000-7000-8000-000000000012";
+pub const FIRST_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000013";
+pub const SECOND_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000014";
+pub const OTHER_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000015";
+
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 pub const SPACE: &str = "SPACE-1";
 pub const POSTGRES_CONNECTIONS: usize = 6;
@@ -229,10 +235,7 @@ async fn initialize_tenant(fixture: &Fixture) {
                 write,
                 &fixture.person.tenant_id,
                 &fixture.person.person_id,
-                PersonDetails::new(
-                    fixture.person.person_id.clone(),
-                    fixture.person.person_id.clone(),
-                )?,
+                PersonDetails::new("alice".to_owned(), "alice".to_owned())?,
             )
             .await?;
             Ok::<_, anyhow::Error>(())
@@ -784,9 +787,9 @@ fn fixture(database: DatabaseConnection) -> Fixture {
     let storage = Arc::new(Files::default());
     let roles = Arc::new(Identity::default());
     let person = Caller {
-        person_id: "alice".to_owned(),
+        person_id: PERSON_ID.to_owned(),
         agent_name: None,
-        tenant_id: "team".to_owned(),
+        tenant_id: TENANT_ID.to_owned(),
     };
     let agent = Caller {
         agent_name: Some("research".to_owned()),

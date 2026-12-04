@@ -1,5 +1,8 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, text, text_null, text_uniq};
+use sea_orm_migration::schema::{
+    big_integer, text, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    uuid_null, uuid_uniq,
+};
 
 use super::identifiers::*;
 
@@ -18,12 +21,12 @@ impl MigrationTrait for Migration {
 fn person_sign_in() -> TableCreateStatement {
     Table::create()
         .table(PersonSignIn::Table)
-        .col(text(PersonSignIn::Id).primary_key())
-        .col(text(PersonSignIn::AccountId))
-        .col(text_uniq(PersonSignIn::RandomId))
+        .col(uuid(PersonSignIn::Id).primary_key())
+        .col(uuid(PersonSignIn::AccountId))
+        .col(uuid_uniq(PersonSignIn::RandomId))
         .col(text_uniq(PersonSignIn::RefreshTokenHash))
-        .col(big_integer(PersonSignIn::CreatedAt))
-        .col(big_integer(PersonSignIn::ExpiresAt))
+        .col(timestamp_with_time_zone(PersonSignIn::CreatedAt))
+        .col(timestamp_with_time_zone(PersonSignIn::ExpiresAt))
         .foreign_key(
             ForeignKey::create()
                 .from(PersonSignIn::Table, PersonSignIn::AccountId)
@@ -35,15 +38,17 @@ fn person_sign_in() -> TableCreateStatement {
 fn device_sign_in_request() -> TableCreateStatement {
     Table::create()
         .table(DeviceSignInRequest::Table)
-        .col(text(DeviceSignInRequest::Id).primary_key())
+        .col(uuid(DeviceSignInRequest::Id).primary_key())
         .col(text_uniq(DeviceSignInRequest::DeviceCodeHash))
         .col(text_uniq(DeviceSignInRequest::UserCodeHash))
         .col(text(DeviceSignInRequest::Status))
-        .col(text_null(DeviceSignInRequest::AccountId))
-        .col(big_integer(DeviceSignInRequest::CreatedAt))
-        .col(big_integer(DeviceSignInRequest::ExpiresAt))
+        .col(uuid_null(DeviceSignInRequest::AccountId))
+        .col(timestamp_with_time_zone(DeviceSignInRequest::CreatedAt))
+        .col(timestamp_with_time_zone(DeviceSignInRequest::ExpiresAt))
         .col(big_integer(DeviceSignInRequest::PollIntervalSeconds))
-        .col(big_integer_null(DeviceSignInRequest::LastPolledAt))
+        .col(timestamp_with_time_zone_null(
+            DeviceSignInRequest::LastPolledAt,
+        ))
         .check(Expr::col(DeviceSignInRequest::Status).is_in(["pending", "approved", "declined"]))
         .foreign_key(
             ForeignKey::create()

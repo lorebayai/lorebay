@@ -78,7 +78,7 @@ pub async fn list_knowledge(
                 .connection(handle.transaction())
                 .build()
                 .list(KnowledgeListRequest {
-                    space: &space.space.id,
+                    space: &space.space.id.to_string(),
                     prefix: filters.prefix.as_deref(),
                     keyword: filters.keyword.as_ref().map(TaskKeyword::as_str),
                     after: after.as_deref(),

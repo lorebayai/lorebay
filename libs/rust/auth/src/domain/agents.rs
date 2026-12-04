@@ -7,7 +7,10 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use super::caller::{PersonCallerError, VerifiedCaller};
+use super::encode_random_id;
+use crate::domain::stored::wire_time;
 use crate::entity::agent_sign_in::Model;
+use crate::entity::oauth_client;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
 #[derive(Debug, Error)]
@@ -30,13 +33,16 @@ pub(crate) struct Agent {
     pub created_at: i64,
 }
 
-impl From<Model> for Agent {
-    fn from(model: Model) -> Self {
-        Self::builder()
+impl TryFrom<(Model, Option<oauth_client::Model>)> for Agent {
+    type Error = DbErr;
+
+    fn try_from((model, client): (Model, Option<oauth_client::Model>)) -> Result<Self, DbErr> {
+        let client = client.ok_or_else(|| DbErr::Type("Agent OAuth client is missing".into()))?;
+        Ok(Self::builder()
             .name(model.name)
-            .client_id(model.client_id)
-            .created_at(model.created_at)
-            .build()
+            .client_id(encode_random_id(client.client_id))
+            .created_at(wire_time(model.created_at))
+            .build())
     }
 }
 
@@ -63,9 +69,14 @@ pub(crate) async fn list(
     let next_cursor = records
         .last()
         .filter(|_| has_more)
-        .map(|record| encode_cursor(CURSOR_VERSION, account_id, &record.name));
+        .map(|record| encode_cursor(CURSOR_VERSION, account_id, &record.0.name));
     Ok(Page::builder()
-        .items(records.into_iter().map(Agent::from).collect::<Vec<_>>())
+        .items(
+            records
+                .into_iter()
+                .map(Agent::try_from)
+                .collect::<Result<Vec<_>, _>>()?,
+        )
         .next_cursor(next_cursor)
         .build())
 }

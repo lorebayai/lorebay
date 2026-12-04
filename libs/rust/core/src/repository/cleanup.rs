@@ -22,7 +22,7 @@ impl<C: ConnectionTrait> CleanupRepository<'_, C> {
             return Ok(row);
         }
         ActiveModel {
-            id: Set(Uuid::now_v7().to_string()),
+            id: Set(Uuid::now_v7()),
             name: Set(name.to_owned()),
             cursor: Set(None),
             cutoff_at: Set(None),

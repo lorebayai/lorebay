@@ -1,19 +1,37 @@
 use uuid::Uuid;
 
-pub(crate) fn primary_key() -> String {
-    Uuid::now_v7().to_string()
+pub(crate) fn decode_task_id(id: &str) -> Option<Uuid> {
+    if id.len() != TASK_ID_CHARS || id.as_bytes()[0] >= b'8' {
+        return None;
+    }
+    let mut value = 0_u128;
+    for digit in id.bytes() {
+        let digit = CROCKFORD_ALPHABET
+            .iter()
+            .position(|&candidate| candidate == digit)?;
+        value = (value << 5) | digit as u128;
+    }
+    Some(Uuid::from_u128(value))
 }
 
-pub(crate) fn random_task_id() -> Result<String, getrandom::Error> {
-    let mut bytes = [0; RANDOM_ID_BYTES];
-    getrandom::fill(&mut bytes)?;
-    let mut value = u128::from_be_bytes(bytes);
+pub(crate) fn encode_task_id(id: Uuid) -> String {
+    let mut value = id.as_u128();
     let mut encoded = [b'0'; TASK_ID_CHARS];
     for digit in encoded.iter_mut().rev() {
         *digit = CROCKFORD_ALPHABET[(value & 31) as usize];
         value >>= 5;
     }
-    Ok(encoded.into_iter().map(char::from).collect())
+    encoded.into_iter().map(char::from).collect()
+}
+
+pub(crate) fn primary_key() -> Uuid {
+    Uuid::now_v7()
+}
+
+pub(crate) fn random_task_id() -> Result<Uuid, getrandom::Error> {
+    let mut bytes = [0; RANDOM_ID_BYTES];
+    getrandom::fill(&mut bytes)?;
+    Ok(Uuid::from_bytes(bytes))
 }
 
 const CROCKFORD_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";

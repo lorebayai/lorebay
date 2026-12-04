@@ -1,9 +1,12 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, FromQueryResult, JoinType,
     QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::domain::stored::stored_id;
 use crate::entity::space_knowledge_version::{ActiveModel, Column, Entity, Model, Relation};
 use crate::entity::space_person_request::Column as PersonRequestColumn;
 
@@ -18,15 +21,15 @@ pub(crate) struct KnowledgeVersionRepository<'a, C> {
 pub(crate) struct KnowledgeVersionRow {
     pub version: i64,
     pub kind: String,
-    pub applied_by: String,
-    pub created_at: i64,
+    pub applied_by: Uuid,
+    pub created_at: DateTimeWithTimeZone,
     pub person_request_number: Option<i64>,
 }
 
 impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
     pub async fn last_content(&self, entry: &str) -> Result<Model, DbErr> {
         Entity::find()
-            .filter(Column::KnowledgeId.eq(entry))
+            .filter(Column::KnowledgeId.eq(stored_id(entry)))
             .filter(Column::Kind.eq("content"))
             .order_by_desc(Column::Version)
             .one(self.connection)
@@ -42,7 +45,7 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
 
     pub async fn find_by_number(&self, entry: &str, version: i64) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::KnowledgeId.eq(entry))
+            .filter(Column::KnowledgeId.eq(stored_id(entry)))
             .filter(Column::Version.eq(version))
             .one(self.connection)
             .await
@@ -68,7 +71,7 @@ impl<C: ConnectionTrait> KnowledgeVersionRepository<'_, C> {
             ])
             .column_as(PersonRequestColumn::Number, "person_request_number")
             .join(JoinType::LeftJoin, Relation::SpacePersonRequest.def())
-            .filter(Column::KnowledgeId.eq(entry));
+            .filter(Column::KnowledgeId.eq(stored_id(entry)));
         if let Some(before) = before {
             query = query.filter(Column::Version.lt(before));
         }

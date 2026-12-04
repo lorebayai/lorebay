@@ -11,6 +11,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
 use crate::operation::OperationAccess;
 use crate::repository::{
@@ -19,7 +20,7 @@ use crate::repository::{
 };
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
-use super::id::{primary_key, random_task_id};
+use super::id::{encode_task_id, primary_key, random_task_id};
 use super::key::{format_key, parse_key};
 use super::pagination::{Page, PageOptions, PageSizeError};
 use super::space_access::{READ_ROLES, SpaceAccessError, WRITE_ROLES, check_space};
@@ -165,7 +166,7 @@ impl TryFrom<(task::Model, String)> for Task {
     fn try_from((task, person): (task::Model, String)) -> Result<Self, Self::Error> {
         Ok(Self::builder()
             .key(format_key("TK", task.number))
-            .task_id(Secret::from(task.random_id))
+            .task_id(Secret::from(encode_task_id(task.random_id)))
             .title(task.title)
             .state(
                 TaskState::try_from(task.state.as_str())
@@ -175,17 +176,17 @@ impl TryFrom<(task::Model, String)> for Task {
             .agent_name(task.agent_name)
             .holder(task.holder)
             .state_reason(task.state_reason)
-            .state_changed_by(task.state_changed_by)
+            .state_changed_by(task.state_changed_by.to_string())
             .state_changed_agent_name(task.state_changed_agent_name)
-            .state_changed_at(task.state_changed_at)
-            .planner(task.planner_person_id)
+            .state_changed_at(wire_time(task.state_changed_at))
+            .planner(task.planner_person_id.map(|id| id.to_string()))
             .planner_agent_name(task.planner_agent_name)
-            .created_at(task.created_at)
+            .created_at(wire_time(task.created_at))
             .result(task.result)
             .result_version(task.result_version)
-            .started_at(task.started_at)
-            .ended_at(task.ended_at)
-            .last_activity_at(task.last_activity_at)
+            .started_at(task.started_at.map(wire_time))
+            .ended_at(task.ended_at.map(wire_time))
+            .last_activity_at(wire_time(task.last_activity_at))
             .build())
     }
 }
@@ -193,7 +194,7 @@ impl TryFrom<(task::Model, String)> for Task {
 impl From<checkpoint::Model> for Checkpoint {
     fn from(checkpoint: checkpoint::Model) -> Self {
         Self::builder()
-            .time(checkpoint.created_at)
+            .time(wire_time(checkpoint.created_at))
             .agent_name(checkpoint.agent_name)
             .content(checkpoint.content)
             .build()
@@ -296,35 +297,35 @@ pub async fn add_checkpoint(
         .connection(transaction)
         .build();
     let latest = checkpoints
-        .latest_time(&task.id)
+        .latest_time(&task.id.to_string())
         .await?
         .unwrap_or(task.last_activity_at)
         .max(task.last_activity_at);
     let time = now_millis()?.max(
-        latest
+        wire_time(latest)
             .checked_add(1)
             .ok_or_else(|| DbErr::Type("Checkpoint times exhausted".into()))?,
     );
     checkpoints
         .insert(checkpoint::ActiveModel {
             id: Set(primary_key()),
-            task_id: Set(task.id.clone()),
+            task_id: Set(task.id),
             agent_name: Set(caller.agent()?.to_owned()),
             content: Set(content.into()),
-            created_at: Set(time),
+            created_at: Set(stored_time(time)?),
         })
         .await?;
     let title = task.title.clone();
-    let space_id = task.space_id.clone();
+    let space_id = task.space_id;
     let mut task = task.into_active_model();
-    task.last_activity_at = Set(time);
+    task.last_activity_at = Set(stored_time(time)?);
     task.work_recorded = Set(1);
     TaskRepository::builder()
         .connection(transaction)
         .build()
         .update(task)
         .await?;
-    write.record(WriteOperation::AddCheckpoint, Some(space_id));
+    write.record(WriteOperation::AddCheckpoint, Some(space_id.to_string()));
     Ok(CheckpointAdded {
         time,
         task_title: title,
@@ -359,9 +360,9 @@ pub async fn change_task(
         .build()
         .update(task.into_active_model().reset_all())
         .await?;
-    let space_id = task.space_id.clone();
+    let space_id = task.space_id;
     let result = full_task(&caller.tenant_id, handle, task, None).await?;
-    write.record(WriteOperation::ChangeTask, Some(space_id));
+    write.record(WriteOperation::ChangeTask, Some(space_id.to_string()));
     Ok(result)
 }
 
@@ -377,15 +378,15 @@ pub async fn delete_task(
     let locations = AgentFileRepository::builder()
         .connection(transaction)
         .build()
-        .delete_task_agent_files(&task.id)
+        .delete_task_agent_files(&task.id.to_string())
         .await?;
     TaskRepository::builder()
         .connection(transaction)
         .build()
-        .delete(&task.id)
+        .delete(task.id)
         .await?;
     write.delete.extend(locations);
-    write.record(WriteOperation::DeleteTask, Some(task.space_id));
+    write.record(WriteOperation::DeleteTask, Some(task.space_id.to_string()));
     Ok(())
 }
 
@@ -406,12 +407,15 @@ pub async fn delete_checkpoint(
     let deleted = CheckpointRepository::builder()
         .connection(write.transaction())
         .build()
-        .delete_by_time(&task.id, time)
+        .delete_by_time(&task.id.to_string(), time)
         .await?;
     if deleted == 0 {
         return Err(TaskError::CheckpointNotFound);
     }
-    write.record(WriteOperation::DeleteCheckpoint, Some(task.space_id));
+    write.record(
+        WriteOperation::DeleteCheckpoint,
+        Some(task.space_id.to_string()),
+    );
     Ok(())
 }
 
@@ -454,7 +458,7 @@ pub async fn list_tasks(
                 .connection(handle.transaction())
                 .build()
                 .list(
-                    &authorized.space.id,
+                    &authorized.space.id.to_string(),
                     &filter,
                     after.as_ref(),
                     options.page_size + 1,
@@ -466,7 +470,7 @@ pub async fn list_tasks(
                 encode_cursor(
                     &version,
                     caller.person_id(),
-                    &format!("{}:{}", task.last_activity_at, task.number),
+                    &format!("{}:{}", wire_time(task.last_activity_at), task.number),
                 )
             });
             let people = names_for(&caller.tenant_id, handle, &records, empty()).await?;
@@ -567,7 +571,7 @@ async fn create_new_task(
     let number = SpaceRepository::builder()
         .connection(transaction)
         .build()
-        .take_number(&space_id, space::Column::NextTaskNumber)
+        .take_number(&space_id.to_string(), space::Column::NextTaskNumber)
         .await?;
     let now = now_millis()?;
     let task_id = random_task_id().map_err(anyhow::Error::from)?;
@@ -576,35 +580,35 @@ async fn create_new_task(
         .build()
         .insert(task::ActiveModel {
             id: Set(primary_key()),
-            space_id: Set(space_id.clone()),
+            space_id: Set(space_id),
             number: Set(number),
-            random_id: Set(task_id.clone()),
-            person_id: Set(caller.person_id.clone()),
+            random_id: Set(task_id),
+            person_id: Set(require_stored_id(&caller.person_id)?),
             agent_name: Set(agent.clone()),
             holder: Set(agent),
-            planner_person_id: Set(planned.then(|| caller.person_id.clone())),
+            planner_person_id: Set(planned.then_some(require_stored_id(&caller.person_id)?)),
             planner_agent_name: Set(planned.then(|| caller.agent_name.clone()).flatten()),
             state_reason: Set(None),
-            state_changed_by: Set(caller.person_id.clone()),
+            state_changed_by: Set(require_stored_id(&caller.person_id)?),
             state_changed_agent_name: Set(caller.agent_name.clone()),
-            state_changed_at: Set(now),
+            state_changed_at: Set(stored_time(now)?),
             waiting_request_id: Set(None),
             work_recorded: Set(0),
-            created_at: Set(now),
+            created_at: Set(stored_time(now)?),
             title: Set(title.into()),
             state: Set(if planned { "planned" } else { "working" }.to_owned()),
             result: Set(String::new()),
             result_version: Set(0),
-            started_at: Set((!planned).then_some(now)),
+            started_at: Set((!planned).then_some(stored_time(now)?)),
             ended_at: Set(None),
-            last_activity_at: Set(now),
+            last_activity_at: Set(stored_time(now)?),
         })
         .await?;
-    write.record(WriteOperation::CreateTask, Some(space_id));
+    write.record(WriteOperation::CreateTask, Some(space_id.to_string()));
     Ok(CreatedTask {
         task_title: task.title,
         key: format_key("TK", number),
-        task_id: Secret::from(task_id),
+        task_id: Secret::from(encode_task_id(task_id)),
     })
 }
 
@@ -650,7 +654,7 @@ fn changed_task(
             .ok_or_else(|| anyhow::anyhow!("Result version overflow"))?;
         task.result = result.into();
         task.work_recorded = 1;
-        task.last_activity_at = now_millis()?.max(task.last_activity_at);
+        task.last_activity_at = stored_time(now_millis()?.max(wire_time(task.last_activity_at)))?;
     }
     Ok(task)
 }
@@ -663,7 +667,12 @@ async fn names_for(
 ) -> anyhow::Result<HashMap<String, String>> {
     let mut ids: Vec<String> = tasks
         .iter()
-        .flat_map(|task| [Some(task.person_id.clone()), task.planner_person_id.clone()])
+        .flat_map(|task| {
+            [
+                Some(task.person_id.to_string()),
+                task.planner_person_id.map(|id| id.to_string()),
+            ]
+        })
         .flatten()
         .chain(state_changers)
         .collect();
@@ -677,7 +686,7 @@ async fn names_for(
 
 fn named_task(task: task::Model, names: &HashMap<String, String>) -> Result<Task, DbErr> {
     let name = names
-        .get(&task.person_id)
+        .get(&task.person_id.to_string())
         .cloned()
         .ok_or_else(|| DbErr::Type("Missing task person name".into()))?;
     let planner = task
@@ -685,7 +694,7 @@ fn named_task(task: task::Model, names: &HashMap<String, String>) -> Result<Task
         .as_ref()
         .map(|id| {
             names
-                .get(id)
+                .get(&id.to_string())
                 .cloned()
                 .ok_or_else(|| DbErr::Type("Missing planner person name".into()))
         })
@@ -705,10 +714,10 @@ pub(super) async fn full_task(
         tenant,
         handle,
         from_ref(&task),
-        once(task.state_changed_by.clone()),
+        once(task.state_changed_by.to_string()),
     )
     .await?;
-    let files = completed_agent_files(handle.transaction(), &task.id).await?;
+    let files = completed_agent_files(handle.transaction(), &task.id.to_string()).await?;
     let mut task = named_task(task, &names)?;
     task.state_changed_by = names
         .get(&task.state_changed_by)
@@ -735,7 +744,7 @@ pub(super) async fn task_by_key(
     TaskRepository::builder()
         .connection(handle.transaction())
         .build()
-        .by_number(&authorized.space.id, number)
+        .by_number(&authorized.space.id.to_string(), number)
         .await?
         .ok_or(TaskError::NotFound)
 }
@@ -775,7 +784,7 @@ async fn checkpoint_page(
     let mut records = CheckpointRepository::builder()
         .connection(transaction)
         .build()
-        .list(&task.id, after, options.page_size + 1)
+        .list(&task.id.to_string(), after, options.page_size + 1)
         .await?;
     let has_more = records.len() as u64 > options.page_size;
     records.truncate(options.page_size as usize);
@@ -783,7 +792,7 @@ async fn checkpoint_page(
         encode_cursor(
             &version,
             caller.person_id(),
-            &checkpoint.created_at.to_string(),
+            &wire_time(checkpoint.created_at).to_string(),
         )
     });
     Ok(Page::builder()

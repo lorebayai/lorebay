@@ -1,5 +1,9 @@
 use std::env;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use uuid::Uuid;
+
 use futures_util::future::join_all;
 use reqwest::{Method, Response};
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, Query};
@@ -141,7 +145,9 @@ pub async fn wait_for_cleanup(server: &Server, client: &str) {
                     Query::select()
                         .column(Alias::new("id"))
                         .from(Alias::new("oauth_client"))
-                        .and_where(Expr::col(Alias::new("client_id")).eq(client)),
+                        .and_where(Expr::col(Alias::new("client_id")).eq(
+                            Uuid::from_slice(&URL_SAFE_NO_PAD.decode(client).unwrap()).unwrap(),
+                        )),
                 )
                 .await
                 .unwrap();
