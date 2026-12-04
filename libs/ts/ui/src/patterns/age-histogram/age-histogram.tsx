@@ -31,7 +31,7 @@ export interface AgeHistogramLabels {
 
 export const ageHistogramLabels: AgeHistogramLabels = {
   buckets: {
-    today: { tick: "today", label: "Waiting since today" },
+    today: { tick: "today", label: "Waiting under 1 day" },
     oneToThreeDays: { tick: "1–3 d", label: "Waiting 1 to 3 days" },
     fourToSevenDays: { tick: "4–7 d", label: "Waiting 4 to 7 days" },
     older: { tick: "older", label: "Waiting longer than 7 days" },

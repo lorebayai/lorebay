@@ -6,7 +6,6 @@ import { BarSeries, barSeriesTable } from "../../../patterns/bar-series";
 import { CountStrip, type CountStripItem } from "../../../patterns/count-strip";
 import { EmptyState } from "../../../patterns/empty-state";
 import { Figure } from "../../../patterns/figure";
-import { calendarDay } from "../../../patterns/timeline-chart";
 import {
   WidgetFrame,
   type WidgetFrameProps,
@@ -42,13 +41,7 @@ const orders = [
 ] as const;
 const number = new Intl.NumberFormat("en-US");
 const nameOrder = new Intl.Collator("en-US");
-const dateLabel = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  timeZone: "UTC",
-});
 const minutesPerDay = 24 * 60;
-const millisecondsPerDay = minutesPerDay * 60_000;
 
 type Space = { id: string; name: string };
 type Person = {
@@ -99,7 +92,7 @@ export type WaitingOnPeopleProps = Omit<
   audience?: "editor" | "viewer";
   /** Saved Space IDs for the results, independent of the frame's scope controls. */
   scopeIds?: readonly string[];
-  /** Reporting date (YYYY-MM-DD) for the final day of the large chart. */
+  /** Reporting date (YYYY-MM-DD) at which request ages were measured. */
   today: string;
   order?: WaitingOnPeopleOrder;
   defaultOrder?: WaitingOnPeopleOrder;
@@ -263,46 +256,45 @@ function WaitingPersonRow({
 }
 
 function RequestHistory({
-  today,
   records,
   oldest,
 }: {
-  today: string;
   records: readonly WaitingOnPeopleRecord[];
   oldest: string;
 }) {
-  const end = calendarDay(today);
   const counts = new Map<number, number>();
   for (const { ageMinutes } of records) {
-    const daysAgo = Math.floor(ageMinutes / minutesPerDay);
-    counts.set(daysAgo, (counts.get(daysAgo) ?? 0) + 1);
+    const wholeDays = Math.floor(ageMinutes / minutesPerDay);
+    counts.set(wholeDays, (counts.get(wholeDays) ?? 0) + 1);
   }
   const points = Array.from({ length: 14 }, (_, index) => {
-    const daysAgo = 13 - index;
-    const date = new Date((end - daysAgo) * millisecondsPerDay);
-    const label = dateLabel.format(date);
+    const wholeDays = 13 - index;
     return {
-      id: date.toISOString().slice(0, 10),
-      label,
-      tick: daysAgo === 0 ? "Today" : label,
-      value: counts.get(daysAgo) ?? 0,
+      id: String(wholeDays),
+      label:
+        wholeDays === 0
+          ? "Under 1 day"
+          : `${String(wholeDays)} ${wholeDays === 1 ? "day" : "days"}`,
+      value: counts.get(wholeDays) ?? 0,
     };
   });
-  const name = "Open requests by the day they were asked, last 14 days";
+  const name = "Open requests by age, last 14 days";
   return (
     <Figure
       name={name}
       takeaway={`None has waited more than ${oldest}.`}
       table={barSeriesTable(points, {
         caption: name,
-        periodColumn: "Asked",
+        periodColumn: "Days waiting",
         valueColumn: "Open requests",
+        latestLabel: "",
         unit: "count",
       })}
     >
       <BarSeries
-        name="Open requests by the day they were asked"
+        name="Open requests by age"
         points={points}
+        latestLabel=""
         unit="count"
         values="peak"
       />
@@ -337,6 +329,7 @@ export function WaitingOnPeople({
   space,
   audience = "editor",
   scopeIds,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- The required reporting date must stay out of the forwarded frame props.
   today,
   size = "M",
   state,
@@ -481,11 +474,7 @@ export function WaitingOnPeople({
                 ))}
               </ul>
               {size === "L" && oldest && (
-                <RequestHistory
-                  today={today}
-                  records={scoped}
-                  oldest={oldest.age}
-                />
+                <RequestHistory records={scoped} oldest={oldest.age} />
               )}
             </div>
           </>

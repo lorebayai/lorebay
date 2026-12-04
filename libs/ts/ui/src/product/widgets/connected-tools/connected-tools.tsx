@@ -271,6 +271,7 @@ export function ConnectedTools({
   }, []);
 
   useLayoutEffect(() => {
+    if (!readyBody) return;
     for (const [recordId, change] of active.current) {
       const record = records.find((row) => row.id === recordId);
       if (
@@ -321,7 +322,9 @@ export function ConnectedTools({
         change.toast.dismiss();
       }
     }
+  });
 
+  useLayoutEffect(() => {
     const document = root.current?.ownerDocument;
     if (!document) return;
     const currentFocus = document.activeElement;
