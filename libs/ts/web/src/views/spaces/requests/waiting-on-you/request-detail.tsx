@@ -328,6 +328,31 @@ export function RequestDetail({
       >
         {request.person ? request.question : `“${request.question}”`}
       </h2>
+      {request.why && <p className={css.subdued}>{request.why}</p>}
+      {request.approval && (
+        <>
+          {request.approval.values.length > 0 && (
+            <dl>
+              {request.approval.values.map(({ name, value }, index) => (
+                <div key={index}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
+          {request.approval.gate && (
+            <p className={css.subdued}>{request.approval.gate}</p>
+          )}
+          {!!request.approval.preview?.length && (
+            <ul>
+              {request.approval.preview.map((line, index) => (
+                <li key={index}>{line}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
       {changes ? (
         <div ref={evidence}>
           <KnowledgeReview
@@ -381,6 +406,9 @@ export function RequestDetail({
             <span>{receipt.trail.addressed}</span>
           </li>
         </ol>
+      )}
+      {!receipt && request.ifNoAnswer && (
+        <p className={css.subdued}>{request.ifNoAnswer}</p>
       )}
       {!receipt && request.meanwhile && (
         <p className={css.subdued}>Meanwhile · “{request.meanwhile}”</p>

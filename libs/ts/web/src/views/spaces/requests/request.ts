@@ -67,6 +67,14 @@ export type Request = {
   options?: readonly Option[];
   requiresStepUp?: boolean;
   stepUpHref?: string;
+  stepUpScope?: { spaceId?: string };
+  approval?: {
+    values: readonly { name: string; value: string }[];
+    gate?: string;
+    preview?: readonly string[];
+  };
+  why?: string;
+  ifNoAnswer?: string;
   amount?: string;
   payee?: string;
   approvalPeriod?: string;

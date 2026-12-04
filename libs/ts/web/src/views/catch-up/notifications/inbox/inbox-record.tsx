@@ -52,7 +52,11 @@ export function receiptOf(
       [outcome?.actor ?? item.actor, receipt.verb.toLowerCase(), receipt.text]
         .filter(Boolean)
         .join(" "),
-    detail: [receipt.channel, receipt.reply && `you said “${receipt.reply}”`]
+    detail: [
+      receipt.channel,
+      item.after,
+      receipt.reply && `you said “${receipt.reply}”`,
+    ]
       .filter(Boolean)
       .join(" · "),
     when,
@@ -373,15 +377,29 @@ export function InboxRecord({
         phone={phone}
         offline={view.offline}
         afterActions={
-          readAction && (
-            <Button
-              variant="ghost"
-              disabled={readAction.disabled}
-              onClick={readAction.toggle}
-            >
-              {readAction.unread ? "Mark as read" : "Mark as unread"}
-            </Button>
-          )
+          <>
+            {view.history?.[id]?.map((entry) => {
+              const facts = receiptOf(entry, view, takeBack(entry));
+              if (!facts) return null;
+              return (
+                <OutcomeLine
+                  key={entry.receipt?.takeBack?.version ?? facts.when}
+                  words={facts.words}
+                  detail={facts.detail}
+                  action={facts.action}
+                />
+              );
+            })}
+            {readAction && (
+              <Button
+                variant="ghost"
+                disabled={readAction.disabled}
+                onClick={readAction.toggle}
+              >
+                {readAction.unread ? "Mark as read" : "Mark as unread"}
+              </Button>
+            )}
+          </>
         }
         settled={view.settledChanges[id] ?? {}}
         navigation={view.navigation}

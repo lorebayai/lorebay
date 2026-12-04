@@ -256,6 +256,7 @@ export function ActivityDetail({
       {destination}
     </Button>
   );
+  const action = item.action;
   const second = readAction && (
     <Button
       variant="ghost"
@@ -353,6 +354,47 @@ export function ActivityDetail({
             {!phone && open}
           </div>
         )
+      )}
+      {!!item.records?.length && (
+        <ul>
+          {item.records.map((record, index) => {
+            const href = allowedRouteHref(
+              base,
+              navigation,
+              record.href,
+              undefined,
+              { spaceId: item.space },
+            );
+            return (
+              <li key={index}>
+                {href ? (
+                  <Link
+                    href={href}
+                    onClick={(event) => {
+                      followRouteLink(event, href, navigation.onNavigate);
+                    }}
+                  >
+                    {record.key}
+                  </Link>
+                ) : (
+                  <strong>{record.key}</strong>
+                )}
+                {record.title && <> · {record.title}</>}
+                {record.state && <> · {record.state}</>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {action && (
+        <Link
+          href={action.href}
+          onClick={(event) => {
+            followRouteLink(event, action.href, navigation.onNavigate);
+          }}
+        >
+          {action.label}
+        </Link>
       )}
     </RequestPane>
   );

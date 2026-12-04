@@ -1,3 +1,18 @@
 /** The value or refusal returned to the browser by a Server Action. */
 export type ActionResult<T = undefined> =
   { ok: true; value: T } | { ok: false; code: string; detail?: string };
+
+/** Makes the UUIDv7 idempotency key for one submission. */
+export function newIdempotencyKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const view = new DataView(bytes.buffer);
+  const timestamp = Date.now();
+  view.setUint16(0, Math.floor(timestamp / 2 ** 32));
+  view.setUint32(2, timestamp % 2 ** 32);
+  view.setUint8(6, (view.getUint8(6) & 0x0f) | 0x70);
+  view.setUint8(8, (view.getUint8(8) & 0x3f) | 0x80);
+  const hex = Array.from(bytes, (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}

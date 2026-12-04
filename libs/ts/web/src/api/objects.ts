@@ -47,7 +47,10 @@ export const getTask = {
 const request = z.object({
   id: z.string(),
   key: z.string().nullable(),
-  link: z.string().optional(),
+  link: z
+    .string()
+    .nullish()
+    .transform((link) => link ?? undefined),
   kind: z.string(),
   // Host request kinds supply their own verb.
   verb: z.string().optional(),

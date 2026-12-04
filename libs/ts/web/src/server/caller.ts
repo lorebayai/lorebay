@@ -10,6 +10,8 @@ import { getConfig } from "./config";
 import { deviceId, validDeviceId } from "./device";
 import { getAccessToken } from "./session";
 
+export { newIdempotencyKey } from "../shell/action-result";
+
 type ErrorKind = "problem" | "unreachable" | "invalid_answer";
 
 /** A refusal from the Web API, or a failure to obtain an answer. */
@@ -19,6 +21,7 @@ export class WebApiError extends Error {
   readonly kind: ErrorKind;
   readonly detail?: string;
   readonly suggestion?: string;
+  readonly preview?: unknown[];
 
   constructor(
     status: number,
@@ -26,6 +29,7 @@ export class WebApiError extends Error {
     kind: ErrorKind,
     detail?: string,
     suggestion?: string,
+    preview?: unknown[],
   ) {
     super("Web API request failed");
     this.name = "WebApiError";
@@ -34,6 +38,7 @@ export class WebApiError extends Error {
     this.kind = kind;
     this.detail = detail;
     this.suggestion = suggestion;
+    this.preview = preview;
   }
 }
 
@@ -58,6 +63,7 @@ const problemSchema = z.object({
   code: z.string(),
   detail: z.string().optional(),
   suggestion: z.string().optional(),
+  preview: z.array(z.unknown()).optional().catch(undefined),
 });
 const endpointInput = z.record(z.string(), z.unknown());
 const idempotencyKey = z.uuidv7();
@@ -214,6 +220,7 @@ async function send(
         "problem",
         problem.data.detail,
         problem.data.suggestion,
+        problem.data.preview,
       );
     }
     throw new WebApiError(
@@ -327,19 +334,4 @@ export function stream<In extends z.ZodType, Out extends z.ZodType>(
     request.signal,
     endpoint.surface === "live" ? "text/event-stream" : "*/*",
   );
-}
-
-/** Makes the UUIDv7 idempotency key for one submission. */
-export function newIdempotencyKey(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const view = new DataView(bytes.buffer);
-  const timestamp = Date.now();
-  view.setUint16(0, Math.floor(timestamp / 2 ** 32));
-  view.setUint32(2, timestamp % 2 ** 32);
-  view.setUint8(6, (view.getUint8(6) & 0x0f) | 0x70);
-  view.setUint8(8, (view.getUint8(8) & 0x3f) | 0x80);
-  const hex = Array.from(bytes, (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }

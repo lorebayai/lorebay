@@ -362,32 +362,36 @@ export function DecisionActions({
   const stickyFooter = presentation === "compact-record";
   const density = presentation ? "compact" : undefined;
 
-  if (needsStepUp(request)) {
-    if (!isReleased("step_up", navigation.released)) return null;
-    const href = allowedRouteHref(base, navigation, request.stepUpHref, [
-      "request_link",
-      "goal_link",
-      "step_up_link",
-    ]);
-    if (!href) return null;
-    const action = (
-      <Button
-        render={<a href={href} />}
-        onClick={(event) => {
-          followRouteLink(event, href, navigation.onNavigate);
-        }}
-        variant="primary"
-        size={presentation ? "page-action" : "md"}
-      >
-        Continue to approval
-      </Button>
-    );
-    return presentation ? (
-      <span className={css.recordHandoff}>{action}</span>
+  const stepUp = needsStepUp(request);
+  const scope = request.stepUpScope;
+  const href =
+    stepUp && isReleased("step_up", navigation.released)
+      ? allowedRouteHref(
+          base,
+          navigation,
+          request.stepUpHref,
+          ["request_link", "goal_link", "step_up_link"],
+          { spaceId: scope?.spaceId ?? (request.target.spaceId || undefined) },
+        )
+      : undefined;
+  const handoff = href && (
+    <Button
+      render={<a href={href} />}
+      onClick={(event) => {
+        followRouteLink(event, href, navigation.onNavigate);
+      }}
+      variant="primary"
+      size={presentation ? "page-action" : "md"}
+    >
+      Continue to approval
+    </Button>
+  );
+  if (stepUp && !scope)
+    return handoff && presentation ? (
+      <span className={css.recordHandoff}>{handoff}</span>
     ) : (
-      action
+      handoff
     );
-  }
   if (request.goalAction === "provide")
     return isDecisionAllowed("Provided") ? (
       <ProvideAnswer
@@ -477,7 +481,8 @@ export function DecisionActions({
       ref={buttons}
       data-stacked={stacked || undefined}
     >
-      {isDecisionAllowed(verb) && (
+      {handoff}
+      {!stepUp && isDecisionAllowed(verb) && (
         <Button
           variant="primary"
           size={size}

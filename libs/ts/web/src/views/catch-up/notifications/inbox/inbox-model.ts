@@ -117,6 +117,7 @@ interface InboxContentProps {
       { transfer?: RequestTransfer; canAcknowledge?: boolean } | undefined
     >
   >;
+  history?: Readonly<Record<string, readonly Activity[] | undefined>>;
   answerDays?: readonly string[];
   initiallyOpen?: boolean;
   initiallyResolved?: boolean;

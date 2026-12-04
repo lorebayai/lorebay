@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { Endpoint } from "./endpoint";
+import { notMe } from "./requests";
 
 const named = z.object({ id: z.string(), name: z.string() });
 const scoped = named.extend({ slug: z.string() });
@@ -87,6 +88,7 @@ export const getInboxUpdate = {
       }),
     ),
     not_me_command: z.string().nullable(),
+    not_me: notMe.nullable(),
     action: z.object({ label: z.string(), url: z.string() }).nullable(),
   }),
   surface: "inbox",

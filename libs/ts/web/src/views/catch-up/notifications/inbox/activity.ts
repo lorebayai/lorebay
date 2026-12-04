@@ -53,6 +53,13 @@ export type Activity = {
     undoTakeBack?: InboxDecisionBinding;
     effect?: string;
   };
+  records?: readonly {
+    key: string;
+    title?: string;
+    state?: string;
+    href?: string;
+  }[];
+  action?: { label: string; href: string };
   earlier?: boolean;
 };
 
