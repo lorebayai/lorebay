@@ -201,7 +201,10 @@ export function ConnectedTools({
     undefined,
   );
   const toaster = feedback?.toaster ?? localToaster;
-  const resolvedOrder = order ?? localOrder;
+  const menuOrder = orderOptions.find(
+    ({ value }) => value === menu?.order?.value,
+  );
+  const resolvedOrder = menuOrder?.value ?? order ?? localOrder;
   const readyBody = state.kind === "ready" || state.kind === "stale";
   const compact = size === "S" || size === "phone";
   const scoped = records.filter(

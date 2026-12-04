@@ -5,6 +5,7 @@ import { HarnessLogo } from "../agents/harness-logo";
 import { GoalStatus } from "../goals/goal-status";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
+import { storyTaskStatus } from "../story-data/task-status";
 import { agent, goalChecks, space, world } from "../story-data/world";
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -19,18 +20,14 @@ const meta = {
   args: {
     source: [sideTask, ...otherTasks],
     parts: {
-      status: ({ state, age, waitingOn }, inList) =>
-        state === "Returned" ? (
-          <StatusLabel object="review" state="returned" />
-        ) : (
-          <StatusLabel
-            object="task"
-            state={state.toLowerCase() as Lowercase<typeof state>}
-            who={waitingOn}
-            viewer={world.me.name}
-            since={inList ? age : undefined}
-          />
-        ),
+      status: ({ state, age, waitingOn }, inList) => (
+        <StatusLabel
+          {...storyTaskStatus(state)}
+          who={waitingOn}
+          viewer={world.me.name}
+          since={inList ? age : undefined}
+        />
+      ),
       rowAgent: (name) => {
         const entry = agent(name);
         return (

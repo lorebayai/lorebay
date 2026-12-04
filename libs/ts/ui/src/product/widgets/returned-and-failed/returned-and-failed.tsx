@@ -148,7 +148,7 @@ export function ReturnedAndFailed({
 }: ReturnedAndFailedProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? frameOrder?.value ?? localOrder;
+  const activeOrder = frameOrder?.value ?? order ?? localOrder;
   const scopedRecords = records.filter(
     ({ spaceId }) => !scopeIds?.length || scopeIds.includes(spaceId),
   );

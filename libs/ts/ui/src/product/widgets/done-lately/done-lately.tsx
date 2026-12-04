@@ -314,7 +314,7 @@ export function DoneLately(input: DoneLatelyProps) {
   } = input;
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? boardOrder?.value ?? localOrder;
+  const activeOrder = boardOrder?.value ?? order ?? localOrder;
   const visibility = { weeks, today, scopeIds, state };
 
   const hidden = isDoneLatelyHidden(visibility);

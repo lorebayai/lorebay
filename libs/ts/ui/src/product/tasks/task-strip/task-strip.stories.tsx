@@ -5,6 +5,7 @@ import { Card } from "../../../primitives/card";
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { FaceTab } from "../../requests/face-tab";
 import { PhoneStoryShell } from "../../story-data/phone-story-shell";
+import { storyTaskStatus } from "../../story-data/task-status";
 import { agent, person, space, world } from "../../story-data/world";
 import {
   TaskStatusBoard,
@@ -30,10 +31,13 @@ function task(
   overrides: Partial<TaskStripTask> = {},
 ): TaskStripTask {
   const record = fixture(world.tasks.find(({ key }) => key === taskKey));
+  const status = storyTaskStatus(record.state);
+  if (status.object !== "task")
+    throw new Error("The task strip example needs an execution state.");
   return {
     taskKey,
     title: record.title,
-    state: record.state.toLowerCase() as TaskStripTask["state"],
+    state: status.state,
     now: record.now,
     age: record.age,
     ...overrides,

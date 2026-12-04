@@ -310,7 +310,7 @@ export function AtWorkNow({
 }: AtWorkNowProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? frameOrder?.value ?? localOrder;
+  const activeOrder = frameOrder?.value ?? order ?? localOrder;
   const inScope = (id: string) => !scopeIds?.length || scopeIds.includes(id);
   const scopedRecords = records.filter(({ space }) => inScope(space.id));
   const scopedPresence = presence.filter(({ space }) => inScope(space.id));

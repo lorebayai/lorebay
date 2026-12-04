@@ -294,7 +294,7 @@ export function AskedByYou({
 }: AskedByYouProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? frameOrder?.value ?? localOrder;
+  const activeOrder = frameOrder?.value ?? order ?? localOrder;
 
   const scoped = records.filter(
     ({ asker, recipient, space }) =>

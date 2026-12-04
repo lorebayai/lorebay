@@ -30,6 +30,7 @@ import {
   worstResearchTasks as worstTasks,
   type ListTask as Task,
 } from "../story-data/task-list-examples";
+import { storyTaskStatus } from "../story-data/task-status";
 import { agent, person, space, world } from "../story-data/world";
 import styles from "../../patterns/grouped-list/grouped-list-composition.module.css";
 
@@ -70,22 +71,12 @@ function TaskRow({ task }: { task: Task }) {
   return (
     <div className={styles.task}>
       <span className={styles.state}>
-        {state === "Returned" ? (
-          <StatusLabel object="review" state="returned" />
-        ) : state === "To review" || state === "Delivered" ? (
-          <StatusLabel
-            object="review"
-            state={state === "To review" ? "to-review" : "delivered"}
-          />
-        ) : (
-          <StatusLabel
-            object="task"
-            state={state.toLowerCase() as Lowercase<typeof state>}
-            who={who}
-            viewer={world.me.name}
-            since={age}
-          />
-        )}
+        <StatusLabel
+          {...storyTaskStatus(state)}
+          who={who}
+          viewer={world.me.name}
+          since={age}
+        />
       </span>
       <span className={styles.taskMain}>
         <span className={styles.title}>

@@ -345,7 +345,7 @@ export function WaitingOnPeople({
 }: WaitingOnPeopleProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? frameOrder?.value ?? localOrder;
+  const activeOrder = frameOrder?.value ?? order ?? localOrder;
 
   const scoped = records.filter(
     (record) =>

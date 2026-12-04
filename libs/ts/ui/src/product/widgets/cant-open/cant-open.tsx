@@ -301,7 +301,7 @@ export function CantOpen({
 }: CantOpenProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? boardOrder?.value ?? localOrder;
+  const activeOrder = boardOrder?.value ?? order ?? localOrder;
   const scopedLinks = links
     .filter((link) =>
       spaceId === undefined

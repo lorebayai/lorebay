@@ -281,7 +281,7 @@ export function KnowledgeToReview({
 }: KnowledgeToReviewProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? boardOrder?.value ?? localOrder;
+  const activeOrder = boardOrder?.value ?? order ?? localOrder;
   const inScope = (id: string) => !scopeIds?.length || scopeIds.includes(id);
   const scoped = batches.filter(({ space }) => inScope(space.id));
   const scopedFlags =

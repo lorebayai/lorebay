@@ -328,7 +328,7 @@ export function KnowledgeHealth({
 }: KnowledgeHealthProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? boardOrder?.value ?? localOrder;
+  const activeOrder = boardOrder?.value ?? order ?? localOrder;
   const visibleDrift = viewer ? undefined : driftCounts;
   const inScope = !scopeIds?.length || scopeIds.includes(space.id);
   const hasFlags =

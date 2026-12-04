@@ -10,7 +10,8 @@ import {
 import { Tile, type TileProps } from "../../primitives/tile";
 import { CheckPip } from "../goals/check-pips";
 import { GoalStatus } from "../goals/goal-status";
-import { StatusLabel, type StatusState } from "../shared/status-label";
+import { StatusLabel } from "../shared/status-label";
+import { storyTaskStatus } from "../story-data/task-status";
 import { agent, goalChecks, space, world } from "../story-data/world";
 
 const tones = ["tint-1", "tint-2", "tint-3"] satisfies TileProps["tone"][];
@@ -39,13 +40,7 @@ const slots: NonNullable<Parameters<typeof mapGraphStoryProps>[3]> = {
     const who = world.people.find(
       (person) => person.name.split(" ")[0] === name,
     )?.name;
-    return (
-      <StatusLabel
-        object="task"
-        state={task.state.toLowerCase() as StatusState<"task">}
-        who={who}
-      />
-    );
+    return <StatusLabel {...storyTaskStatus(task.state)} who={who} />;
   },
   firstCheckName: (name) =>
     name === world.me.name ? "you" : name?.split(" ")[0],

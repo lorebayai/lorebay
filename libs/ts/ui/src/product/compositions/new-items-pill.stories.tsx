@@ -19,6 +19,7 @@ import { Tile } from "../../primitives/tile";
 import { Tray, TrayHeader } from "../../primitives/tray";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
+import { storyTaskStatus } from "../story-data/task-status";
 import {
   researchTasks as tasks,
   researchTaskArrivals as newTasks,
@@ -36,22 +37,12 @@ function TaskRow({ task }: { task: Task }) {
   return (
     <div className={styles.task}>
       <span className={styles.state}>
-        {state === "Returned" ? (
-          <StatusLabel object="review" state="returned" />
-        ) : state === "To review" || state === "Delivered" ? (
-          <StatusLabel
-            object="review"
-            state={state === "To review" ? "to-review" : "delivered"}
-          />
-        ) : (
-          <StatusLabel
-            object="task"
-            state={state.toLowerCase() as Lowercase<typeof state>}
-            who={state === "Waiting" ? person("miles")?.name : undefined}
-            viewer={world.me.name}
-            since={age}
-          />
-        )}
+        <StatusLabel
+          {...storyTaskStatus(state)}
+          who={state === "Waiting" ? person("miles")?.name : undefined}
+          viewer={world.me.name}
+          since={age}
+        />
       </span>
       <span className={styles.taskMain}>
         <span className={styles.title}>

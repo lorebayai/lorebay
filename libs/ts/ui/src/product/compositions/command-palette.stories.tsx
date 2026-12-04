@@ -47,13 +47,14 @@ import {
 } from "../../primitives/toast";
 import { VisuallyHidden } from "../../primitives/visually-hidden";
 import { HarnessLogo } from "../agents/harness-logo";
-import { StatusLabel, type StatusState } from "../shared/status-label";
+import { StatusLabel } from "../shared/status-label";
 import { ManualCopy } from "../shared/manual-copy";
 import manualCopyStyles from "./manual-copy-stories.module.css";
 import {
   exampleAgentJoinPrompt,
   exampleJoinCodes,
 } from "../story-data/agent-join-prompt";
+import { storyTaskStatus } from "../story-data/task-status";
 import { member, space, world } from "../story-data/world";
 import appShellStage from "../../blocks/shell/app-shell/app-shell-stories.module.css";
 import { cx } from "../../styles/cx";
@@ -112,7 +113,7 @@ const tasks = [
 function taskItems(named: boolean): StoryItem[] {
   return tasks.map((task) => {
     const name = spaceName(task.space);
-    const state = task.state?.toLowerCase() as StatusState<"task"> | undefined;
+    const status = task.state && storyTaskStatus(task.state);
     const first = /Waiting on (\w+)/.exec(task.now)?.[1];
     const who = world.people.find(
       (person) => person.name.split(" ")[0] === first,
@@ -130,9 +131,7 @@ function taskItems(named: boolean): StoryItem[] {
       trailing: named ? (
         <Tag truncate={false}>{name}</Tag>
       ) : (
-        state && (
-          <StatusLabel object="task" state={state} who={who} since={task.age} />
-        )
+        status && <StatusLabel {...status} who={who} since={task.age} />
       ),
       destination: [name, "Tasks", `${task.key} ${task.title}`],
     };

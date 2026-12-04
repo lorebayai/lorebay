@@ -3,6 +3,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { NamedExample } from "../../patterns/sort-control/sort-control.examples";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
+import { storyTaskStatus } from "../story-data/task-status";
 import { agent, person, world } from "../story-data/world";
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -13,20 +14,14 @@ const meta = {
   parameters: { layout: "fullscreen" },
   args: {
     source: sampleTaskRows.map((task) => ({ ...task, detail: task.now })),
-    renderStatus: ({ state, age }) =>
-      state === "Returned" ? (
-        <StatusLabel object="review" state="returned" />
-      ) : (
-        <StatusLabel
-          object="task"
-          state={
-            state.toLowerCase() as Lowercase<Exclude<typeof state, "Returned">>
-          }
-          who={state === "Waiting" ? person("miles")?.name : undefined}
-          viewer={world.me.name}
-          since={age}
-        />
-      ),
+    renderStatus: ({ state, age }) => (
+      <StatusLabel
+        {...storyTaskStatus(state)}
+        who={state === "Waiting" ? person("miles")?.name : undefined}
+        viewer={world.me.name}
+        since={age}
+      />
+    ),
     renderAgent: ({ agent: name }) => {
       const details = agent(name);
       return <AgentMark name={name} tone={details && tones[details.tint]} />;

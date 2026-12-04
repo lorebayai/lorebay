@@ -302,7 +302,7 @@ export function EvidenceForChecks({
 }: EvidenceForChecksProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? boardOrder?.value ?? localOrder;
+  const activeOrder = boardOrder?.value ?? order ?? localOrder;
   const byEvidence = indexByCheck(evidence);
   const byAccess = indexByCheck(accessReports);
   const rows: Row[] = goals

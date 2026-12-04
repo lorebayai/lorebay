@@ -249,7 +249,7 @@ export function LatestResults({
 }: LatestResultsProps) {
   const [localOrder, setLocalOrder] = useState(defaultOrder);
   const boardOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? boardOrder?.value ?? localOrder;
+  const activeOrder = boardOrder?.value ?? order ?? localOrder;
   const inScope = (id: string) =>
     spaceId !== undefined
       ? id === spaceId

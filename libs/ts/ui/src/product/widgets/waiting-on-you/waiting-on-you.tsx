@@ -285,7 +285,7 @@ export function WaitingOnYou({
   }, []);
 
   const frameOrder = orders.find(({ value }) => value === menu?.order?.value);
-  const activeOrder = order ?? frameOrder?.value ?? localOrder;
+  const activeOrder = frameOrder?.value ?? order ?? localOrder;
   const inScope = ({ space }: { space: Space }) =>
     !scopeIds?.length || scopeIds.includes(space.id);
   const scoped = records.filter(inScope);

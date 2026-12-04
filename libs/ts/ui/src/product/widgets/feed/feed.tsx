@@ -351,14 +351,19 @@ export function Feed({
       cardClassName={cx(pending && styles.pending, cardClassName)}
       menu={{
         ...menu,
-        order: menu?.order ?? {
-          value: order,
-          options: orders,
-          onChange: (value) => {
-            const selected = orders.find((option) => option.value === value);
-            if (selected) setOrder(selected.value);
-          },
-        },
+        order:
+          size === "phone"
+            ? undefined
+            : (menu?.order ?? {
+                value: order,
+                options: orders,
+                onChange: (value) => {
+                  const selected = orders.find(
+                    (option) => option.value === value,
+                  );
+                  if (selected) setOrder(selected.value);
+                },
+              }),
       }}
       seeAll={seeAll && { ...seeAll, label: "See all in Feed" }}
     >

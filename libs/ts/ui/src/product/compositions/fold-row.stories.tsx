@@ -27,8 +27,9 @@ import { reviewFrame } from "../requests/answer-card/answer-card.fixtures";
 import type { AnswerPick } from "../requests/answer-options";
 import { RequestRowHeld } from "../requests/request-row";
 import { AgentMark } from "../shared/agent-mark";
-import { StatusLabel, type StatusState } from "../shared/status-label";
+import { StatusLabel } from "../shared/status-label";
 import { PhoneStoryShell } from "../story-data/phone-story-shell";
+import { storyTaskStatus } from "../story-data/task-status";
 import { world } from "../story-data/world";
 import {
   TaskStrip,
@@ -50,13 +51,18 @@ const harborName =
   world.agents.find(({ id }) => id === "harbor")?.name ?? "Harbor";
 const harborTasks: TaskStripTask[] = world.tasks
   .filter(({ key }) => ["T-41", "T-47", "T-48", "T-29"].includes(key))
-  .map(({ key, state, title, now }) => ({
-    taskKey: key,
-    title,
-    state: state.toLowerCase() as StatusState<"task">,
-    now: state === "Working" ? now : undefined,
-    who: key === "T-48" ? "Miles Carter" : undefined,
-  }))
+  .map(({ key, state, title, now }) => {
+    const status = storyTaskStatus(state);
+    if (status.object !== "task")
+      throw new Error("Harbor’s open work needs tasks in execution states.");
+    return {
+      taskKey: key,
+      title,
+      state: status.state,
+      now: state === "Working" ? now : undefined,
+      who: key === "T-48" ? "Miles Carter" : undefined,
+    };
+  })
   .sort((a, b) => Number(a.state === "failed") - Number(b.state === "failed"));
 const harborRequests = [
   ...world.requests

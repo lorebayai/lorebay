@@ -7,6 +7,7 @@ import { GroupedExample } from "../../patterns/list-page/list-page.examples";
 import { AgentMark } from "../shared/agent-mark";
 import { SamplePromptAction, SampleRows } from "../shared/sample-rows";
 import { StatusLabel } from "../shared/status-label";
+import { storyTaskStatus } from "../story-data/task-status";
 import { agent, person, space, world } from "../story-data/world";
 
 const tones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
@@ -29,26 +30,18 @@ const meta = {
       />
     ),
     parts: {
-      label: ({ state, age }) =>
-        state === "Returned" ? (
-          <StatusLabel object="review" state="returned" />
-        ) : (
-          <StatusLabel
-            object="task"
-            state={
-              state.toLowerCase() as Lowercase<
-                Exclude<typeof state, "Returned">
-              >
-            }
-            who={
-              state === "Waiting"
-                ? (person("Miles")?.name ?? "Miles Carter")
-                : undefined
-            }
-            viewer={world.me.name}
-            since={age}
-          />
-        ),
+      label: ({ state, age }) => (
+        <StatusLabel
+          {...storyTaskStatus(state)}
+          who={
+            state === "Waiting"
+              ? (person("Miles")?.name ?? "Miles Carter")
+              : undefined
+          }
+          viewer={world.me.name}
+          since={age}
+        />
+      ),
       agent: ({ agent: name }) => {
         const entry = agent(name);
         return (

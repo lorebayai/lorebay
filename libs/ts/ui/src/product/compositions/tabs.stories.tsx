@@ -48,6 +48,7 @@ import { EntryRow, EntryRowList } from "../knowledge/entry-row";
 import { RequestRow, type RequestRowData } from "../requests/request-row";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel, type StatusState } from "../shared/status-label";
+import { storyTaskStatus } from "../story-data/task-status";
 import { agent, member, space, world } from "../story-data/world";
 import { TaskStrip } from "../tasks/task-strip";
 import phoneStyles from "./interactive-phone-stories.module.css";
@@ -331,17 +332,6 @@ const sectionNames = [
   { name: "Feed", title: "Feed", icon: Newspaper },
 ] as const;
 
-const taskStates = {
-  Working: "working",
-  Failed: "failed",
-  Quiet: "quiet",
-  Waiting: "waiting",
-  Done: "done",
-  "To review": "done",
-  Delivered: "done",
-  Planned: "planned",
-} satisfies Record<(typeof world.tasks)[number]["state"], StatusState<"task">>;
-
 const knowledgeStates = {
   "To review": "to-review",
   Current: "current",
@@ -406,19 +396,26 @@ function SectionContent({
         <ul role="list" className={styles.rows}>
           {world.tasks
             .filter(({ space }) => space === "research")
-            .map((task) => (
-              <TaskStrip
-                key={task.key}
-                task={{
-                  taskKey: task.key,
-                  title: task.title,
-                  state: taskStates[task.state],
-                  age: task.age,
-                  since: task.state === "Quiet" ? task.age : undefined,
-                  who: task.state === "Waiting" ? "Miles Carter" : undefined,
-                }}
-              />
-            ))}
+            .map((task) => {
+              const status = storyTaskStatus(task.state);
+              if (status.object !== "task")
+                throw new Error(
+                  "The tabs example needs execution-state tasks.",
+                );
+              return (
+                <TaskStrip
+                  key={task.key}
+                  task={{
+                    taskKey: task.key,
+                    title: task.title,
+                    state: status.state,
+                    age: task.age,
+                    since: task.state === "Quiet" ? task.age : undefined,
+                    who: task.state === "Waiting" ? "Miles Carter" : undefined,
+                  }}
+                />
+              );
+            })}
         </ul>
       );
     case "Knowledge":

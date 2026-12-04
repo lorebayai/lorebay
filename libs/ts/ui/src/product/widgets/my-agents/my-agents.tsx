@@ -428,7 +428,7 @@ export function MyAgents({
   const frameOrder = orders.find(
     ({ value }) => value === menu?.order?.value,
   )?.value;
-  const activeOrder = order ?? frameOrder ?? localOrder;
+  const activeOrder = frameOrder ?? order ?? localOrder;
   const rows = records
     .filter(
       (agent) =>

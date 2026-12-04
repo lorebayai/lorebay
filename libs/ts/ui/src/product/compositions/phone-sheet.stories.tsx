@@ -7,6 +7,7 @@ import { RequestRow } from "../requests/request-row";
 import { ActorMark } from "../shared/actor-mark";
 import { AgentMark } from "../shared/agent-mark";
 import { StatusLabel } from "../shared/status-label";
+import { storyTaskStatus } from "../story-data/task-status";
 import { agent, space, world } from "../story-data/world";
 
 const refund = world.requests.find((entry) => entry.id === "r2");
@@ -43,8 +44,7 @@ const meta = {
     parts: {
       rowStatus: (state, task) => (
         <StatusLabel
-          object="task"
-          state={state.toLowerCase() as Lowercase<typeof state>}
+          {...storyTaskStatus(state)}
           who={task.waitingOn}
           viewer={world.me.name}
         />
