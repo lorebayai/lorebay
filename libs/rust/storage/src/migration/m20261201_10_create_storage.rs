@@ -340,6 +340,15 @@ fn purge_table() -> TableCreateStatement {
         .to_owned()
 }
 
+fn tombstone_entry_index() -> IndexCreateStatement {
+    Index::create()
+        .name("erasure_tombstones_entry_id_id_idx")
+        .table(ErasureTombstones::Table)
+        .col(ErasureTombstones::EntryId)
+        .col(ErasureTombstones::Id)
+        .to_owned()
+}
+
 fn erasure_indexes() -> Vec<IndexCreateStatement> {
     use ErasureTombstones as T;
     use PurgeRows as P;
@@ -351,6 +360,7 @@ fn erasure_indexes() -> Vec<IndexCreateStatement> {
             .col(ErasureEntries::CreatedAt)
             .and_where(Expr::col(ErasureEntries::JournaledAt).is_null())
             .to_owned(),
+        tombstone_entry_index(),
         Index::create()
             .name("erasure_tombstones_cause_scope_kind_scope_id_key")
             .table(T::Table)

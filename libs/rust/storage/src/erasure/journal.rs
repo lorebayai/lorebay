@@ -25,8 +25,8 @@ use crate::entity::{
     scope_keys,
 };
 use crate::{
-    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRegistry, JOURNAL_ENTRY_MAX_BYTES,
-    JournalEntry, PurgeClass, Scope, StorageError,
+    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
+    JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, Scope, StorageError,
 };
 
 const JOURNAL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -88,34 +88,29 @@ impl TombstoneForm {
     }
 }
 
-/// Writes the committed erasure's journal entry before the caller answers; append failures
-/// leave it committed but not done. Without `erasure_journal` it does nothing.
+/// Journals unjournaled entries oldest first for the record and its tombstone owners.
+/// Confirms all in one write; without `erasure_journal` it does nothing. Errors propagate.
 pub async fn journal_entry(
     database: &Database,
     store: &dyn BlobStore,
-    entry_id: Uuid,
+    record: &ErasureRecord,
 ) -> Result<(), StorageError> {
     if !store.capabilities().erasure_journal {
         return Ok(());
     }
-    let entry = entries::Entity::find_by_id(entry_id)
-        .one(database.connection())
-        .await
-        .map_err(database_error)?
-        .ok_or_else(|| anyhow!("erasure entry {entry_id} is not recorded"))?;
-    if entry.journaled_at.is_some() {
+    let batch = record_entries(database.connection(), record).await?;
+    if batch.is_empty() {
         return Ok(());
     }
-    let forms = entry_forms(database.connection(), &[entry]).await?;
-    let (_, form) = forms.into_iter().next().ok_or(StorageError::Corrupt)?;
-    append(store, &form).await?;
-    if let Err(error) = database
-        .write(async |tx| set_journaled(tx, &[entry_id]).await)
-        .await
-    {
-        tracing::warn!(%entry_id, %error, "journal entry exists but its database flag was not set");
+    let forms = entry_forms(database.connection(), &batch).await?;
+    for (_, form) in &forms {
+        append(store, form).await?;
     }
-    Ok(())
+    let ids: Vec<_> = batch.iter().map(|entry| entry.id).collect();
+    database
+        .write(async |tx| set_journaled(tx, &ids).await)
+        .await
+        .map_err(StorageError::from)
 }
 
 // TODO(#350): call at server start, before any role runs.
@@ -345,6 +340,33 @@ async fn append(store: &dyn BlobStore, entry: &JournalEntry) -> Result<(), Stora
     .await
     .map_err(|_| anyhow!("journal write timed out"))?
     .map_err(|error| StorageError::Other(error.into()))
+}
+
+async fn record_entries<C: ConnectionTrait>(
+    db: &C,
+    record: &ErasureRecord,
+) -> Result<Vec<entries::Model>, StorageError> {
+    let entry = entries::Entity::find_by_id(record.entry_id)
+        .one(db)
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| anyhow!("erasure entry {} is not recorded", record.entry_id))?;
+    let owners = Query::select()
+        .column(tombstones::Column::EntryId)
+        .from(tombstones::Entity)
+        .and_where(tombstones::Column::Id.is_in(record.tombstone_ids.iter().copied()))
+        .to_owned();
+    let mut batch = entries::Entity::find()
+        .filter(entries::Column::Id.in_subquery(owners))
+        .filter(entries::Column::JournaledAt.is_null())
+        .all(db)
+        .await
+        .map_err(database_error)?;
+    if entry.journaled_at.is_none() && !batch.iter().any(|owner| owner.id == entry.id) {
+        batch.push(entry);
+    }
+    batch.sort_unstable_by_key(|entry| (entry.created_at, entry.id));
+    Ok(batch)
 }
 
 async fn set_journaled<C: ConnectionTrait>(tx: &C, ids: &[Uuid]) -> Result<(), StorageError> {

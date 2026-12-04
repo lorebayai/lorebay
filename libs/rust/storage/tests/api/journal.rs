@@ -43,7 +43,7 @@ async fn erasure_is_journaled_before_it_answers() {
         .erase_with(slice::from_ref(&a), &parts)
         .await
         .unwrap();
-    journal_entry(&fixture.db.runtime, &*store, first.entry_id)
+    journal_entry(&fixture.db.runtime, &*store, &first)
         .await
         .unwrap();
     let page = store.list_journal("", None).await.unwrap();
@@ -55,14 +55,17 @@ async fn erasure_is_journaled_before_it_answers() {
         .append_journal(&page.entries[0].name, page.entries[0].bytes.clone())
         .await
         .unwrap();
-    journal_entry(&fixture.db.runtime, &*store, first.entry_id)
+    store.journal_failing.store(true, Ordering::SeqCst);
+    journal_entry(&fixture.db.runtime, &*store, &first)
         .await
         .unwrap();
+    store.journal_failing.store(false, Ordering::SeqCst);
     assert_eq!(store.list_journal("", None).await.unwrap().entries.len(), 1);
+    assert_reused_tombstone_is_journaled(&fixture, &store).await;
     store.journal_failing.store(true, Ordering::SeqCst);
     let second = fixture.erase(scope(), PurgeClass::Hour).await;
     assert!(
-        journal_entry(&fixture.db.runtime, &*store, second.entry_id)
+        journal_entry(&fixture.db.runtime, &*store, &second)
             .await
             .is_err()
     );
@@ -85,7 +88,7 @@ async fn erasure_is_journaled_before_it_answers() {
     })
     .await;
     runner.stop().await;
-    assert_eq!(store.list_journal("", None).await.unwrap().entries.len(), 2);
+    assert_eq!(store.list_journal("", None).await.unwrap().entries.len(), 4);
     assert!(journaled(&fixture.db.database, second.entry_id).await);
     assert_paging_past_delete_marker(&service).await;
     fixture.db.close().await;
@@ -157,7 +160,7 @@ async fn journal_mark_older_than_41_days_is_refused() {
     let store = compliance_store(&service).await;
     let erased = scope();
     let record = fixture.erase(erased, PurgeClass::Hour).await;
-    journal_entry(&fixture.db.runtime, &*store, record.entry_id)
+    journal_entry(&fixture.db.runtime, &*store, &record)
         .await
         .unwrap();
     lose_entry(&fixture.db.database, &record, &[(erased, None)]).await;
@@ -216,7 +219,7 @@ async fn journal_bucket_without_compliance_lock_offers_no_journal() {
     let old = database_now(&fixture.db.database).await - Duration::from_secs(60);
     set_mark(&fixture.db.database, old).await;
     let record = fixture.erase(scope(), PurgeClass::Hour).await;
-    journal_entry(&fixture.db.runtime, &*store, record.entry_id)
+    journal_entry(&fixture.db.runtime, &*store, &record)
         .await
         .unwrap();
     assert!(!journaled(&fixture.db.database, record.entry_id).await);
@@ -283,7 +286,7 @@ async fn append_journal_retries_conflicts_before_confirming_entry() {
     let fixture = Fixture::new(ScopeKind::Version, None).await;
     let record = fixture.erase(scope(), PurgeClass::Hour).await;
     assert!(
-        journal_entry(&fixture.db.runtime, &store, record.entry_id)
+        journal_entry(&fixture.db.runtime, &store, &record)
             .await
             .is_err()
     );
@@ -504,7 +507,7 @@ async fn erase_and_lose(
 ) -> (ErasureRecord, SystemTime) {
     let record = fixture.erase_with(erasures, parts).await.unwrap();
     let time = created_at(&fixture.db.database, record.entry_id).await;
-    journal_entry(&fixture.db.runtime, store, record.entry_id)
+    journal_entry(&fixture.db.runtime, store, &record)
         .await
         .unwrap();
     lose_entry(&fixture.db.database, &record, restore).await;
@@ -577,6 +580,50 @@ async fn assert_oversized_erasure_rolls_back(fixture: &Fixture, store: &dyn Blob
         panic!("{error:?}")
     };
     assert_eq!(limit, JOURNAL_ENTRY_MAX_BYTES);
+}
+
+async fn assert_reused_tombstone_is_journaled(fixture: &Fixture, store: &ObservedStore) {
+    store.journal_failing.store(true, Ordering::SeqCst);
+    let erased = erasure(scope());
+    let parts = parts();
+    let first = fixture
+        .erase_with(slice::from_ref(&erased), &parts)
+        .await
+        .unwrap();
+    assert!(
+        journal_entry(&fixture.db.runtime, store, &first)
+            .await
+            .is_err()
+    );
+    assert!(!journaled(&fixture.db.database, first.entry_id).await);
+    store.journal_failing.store(false, Ordering::SeqCst);
+    let retry = fixture
+        .erase_with(slice::from_ref(&erased), &ErasureParts::new())
+        .await
+        .unwrap();
+    assert_ne!(retry.entry_id, first.entry_id);
+    assert_eq!(retry.tombstone_ids, first.tombstone_ids);
+    journal_entry(&fixture.db.runtime, store, &retry)
+        .await
+        .unwrap();
+    assert!(journaled(&fixture.db.database, first.entry_id).await);
+    let page = store.list_journal("", None).await.unwrap();
+    assert!(page.cursor.is_none());
+    let first_id = first.entry_id.to_string();
+    let entry = page
+        .entries
+        .iter()
+        .find(|entry| entry.name.ends_with(&first_id))
+        .unwrap();
+    assert_form(
+        &fixture.db.database,
+        &first,
+        slice::from_ref(&erased),
+        &parts,
+        entry,
+    )
+    .await;
+    assert!(journaled(&fixture.db.database, retry.entry_id).await);
 }
 
 async fn assert_form(
