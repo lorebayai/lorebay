@@ -31,7 +31,7 @@ import {
   FrameWebBase,
   type SpaceSection,
 } from "../../shell/app-frame";
-import { useAppNavigate } from "../../shell/navigation";
+import { AppNavigateScope } from "../../shell/navigation";
 import { CurrentNamespace } from "./current-namespace";
 
 const railAreas = {
@@ -109,7 +109,6 @@ export default function FrameRoute({
   saveShortcuts: (on: boolean) => Promise<ActionResult>;
   children: ReactNode;
 }) {
-  const navigate = useAppNavigate();
   const pathname = usePathname();
   const router = useRouter();
   const match = matchRoute(pathname);
@@ -194,25 +193,33 @@ export default function FrameRoute({
     [currentTenantAddress, namespaceId, router],
   );
 
-  function follow(href: string) {
-    const target = new URL(href, base + "/");
-    const localPath = target.pathname.startsWith(basePath + "/")
-      ? target.pathname.slice(basePath.length)
-      : "/";
-    const destination = matchRoute(localPath);
-    const slug =
-      destination?.params.namespace ?? target.searchParams.get("namespace");
-    const withinNamespace =
-      target.origin === new URL(base).origin &&
-      destination != null &&
-      routes[destination.id].frame === "shell" &&
-      (slug === null || slug === namespace.slug);
-    void pendingPost.current.then(() => {
-      if (signingOut.current) return;
-      if (withinNamespace) navigate(target.href);
-      else window.location.assign(target.href);
-    });
-  }
+  const follow = useCallback(
+    (href: string) => {
+      const pathWithinPackage = href.startsWith("/") && !href.startsWith("//");
+      const target = URL.parse(
+        pathWithinPackage ? base + href : href,
+        window.location.href,
+      );
+      if (!target || target.protocol === "javascript:") return;
+      const localPath = target.pathname.startsWith(basePath + "/")
+        ? target.pathname.slice(basePath.length)
+        : "/";
+      const destination = matchRoute(localPath);
+      const slug =
+        destination?.params.namespace ?? target.searchParams.get("namespace");
+      const withinNamespace =
+        target.origin === new URL(base).origin &&
+        destination != null &&
+        routes[destination.id].frame === "shell" &&
+        (slug === null || slug === namespace.slug);
+      void pendingPost.current.then(() => {
+        if (signingOut.current) return;
+        if (withinNamespace) router.push(target.href);
+        else window.location.assign(target.href);
+      });
+    },
+    [base, basePath, namespace.slug, router],
+  );
 
   const countsScope = useRef<{ id: string; latest: number } | null>(null);
   useLayoutEffect(() => {
@@ -315,7 +322,7 @@ export default function FrameRoute({
     basePath,
   );
 
-  return (
+  const shell = (
     <CurrentNamespace.Provider value={draw}>
       <FrameWebBase.Provider value={base}>
         <AppFrame
@@ -370,5 +377,10 @@ export default function FrameRoute({
         </AppFrame>
       </FrameWebBase.Provider>
     </CurrentNamespace.Provider>
+  );
+  return (
+    <AppNavigateScope.Provider value={follow}>
+      {shell}
+    </AppNavigateScope.Provider>
   );
 }
