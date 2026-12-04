@@ -7,8 +7,7 @@ use lorebay_core::{CallerResolver, LibraryState};
 use lorebay_types::Parts;
 use lorebay_web_api::{LocalFiles, WebApiState};
 
-use crate::AppState;
-use crate::local_files::LocalDirectory;
+use crate::{AppState, LocalDirectory};
 
 #[derive(Clone)]
 pub(crate) struct WebApiParts {

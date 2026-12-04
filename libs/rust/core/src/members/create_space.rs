@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Creates the space and makes the caller its owner.
-pub async fn create_space(
+pub async fn create_space_as_owner(
     state: &LibraryState,
     caller: &Caller,
     input: NewSpace,

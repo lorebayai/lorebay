@@ -9,8 +9,8 @@ ports, `OrgDirectory` and `ReleaseGates`, with their defaults, and its
 create migration. `build().await?` creates the data directory, opens the
 database, loads the optional users file and signing key, and constructs the
 library, auth and Web API states. With no users file it uses an empty user list.
-`consent_pages` supplies the host's embedded pages; `local_files` holds the
-URL-based file store.
+`consent_pages` supplies the host's embedded pages; `LocalDirectory` holds
+the URL-based file store.
 
 ## Usage
 

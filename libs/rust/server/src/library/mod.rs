@@ -6,8 +6,7 @@ use lorebay_auth::MCP_PATH;
 use lorebay_core::{CallerResolver, LibraryInterfaces, LibrarySettings, LibraryState};
 use sea_orm::DatabaseConnection;
 
-use crate::ServerConfig;
-use crate::local_files::LocalDirectory;
+use crate::{LocalDirectory, ServerConfig};
 
 /// Uses the public origin and the host's MCP server name for client-visible metadata.
 pub fn library_settings(config: &ServerConfig, server_name: &str) -> LibrarySettings {

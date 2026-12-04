@@ -3,8 +3,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::{Json, Router};
-use lorebay_core::members::create_space;
-use lorebay_core::{NewSpace, Space, SpaceChanges, change_space, list_spaces, read_space};
+use lorebay_core::{
+    NewSpace, Space, SpaceChanges, change_space, create_space_as_owner, list_spaces, read_space,
+};
 use lorebay_http::{Envelope, ListQuery, Meta};
 use lorebay_problem::FieldError;
 use serde::{Deserialize, Deserializer};
@@ -52,7 +53,7 @@ pub(crate) async fn create<S: WebApiState>(
     request: Result<Json<CreateSpaceRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Envelope<Space>), WebApiError> {
     let Json(request) = request.map_err(invalid_json)?;
-    let space = create_space(state.library(), &caller, request.try_into()?).await?;
+    let space = create_space_as_owner(state.library(), &caller, request.try_into()?).await?;
     Ok((StatusCode::CREATED, Envelope::builder().data(space).build()))
 }
 

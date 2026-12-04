@@ -19,11 +19,9 @@ use lorebay_core_migration::Migrator as LibraryMigrator;
 use lorebay_daemon_migration::Migrator as ProductMigrator;
 use lorebay_database::DATABASE_FILE;
 use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, serve};
-use lorebay_server::local_files::LocalDirectory;
-use lorebay_server::{create_data_directory, library_settings, library_state};
-use lorebay_types::public_url::PublicUrl;
-use lorebay_types::{Clock, Parts, SystemClock};
-use lorebay_web_api::{LocalFiles, WebApiState, files};
+use lorebay_server::{LocalDirectory, create_data_directory, library_settings, library_state};
+use lorebay_types::{Clock, Parts, PublicUrl, SystemClock};
+use lorebay_web_api::{LocalFiles, WebApiState, file_routes};
 use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
 use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
@@ -360,7 +358,7 @@ fn router(state: ServerState) -> Result<Router> {
             lorebay_web_api::routes().merge(lorebay_auth::routes()),
         )
         .merge(lorebay_auth::oauth_routes())
-        .merge(files::routes())
+        .merge(file_routes())
         .with_state(state)
         .merge(mcp)
         .fallback(fallback::not_found)

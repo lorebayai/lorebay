@@ -30,8 +30,7 @@ Transports and workers call the owning crate's rules. The local-directory
 worker calls `lorebay-server`'s local file store.
 
 - The embedded MCP router comes from `lorebay-mcp`.
-- Space creation and member operations call `lorebay_core::members`;
-  `lorebay_auth::sync_people` calls the daemon's tenant bootstrap before
+- `lorebay_auth::sync_people` calls the daemon's tenant bootstrap before
   synchronizing people.
 - `AuthState` implements `FromRef<ServerState>`. Auth's routers extract
   their own state. `ServerState` implements `WebApiState`.

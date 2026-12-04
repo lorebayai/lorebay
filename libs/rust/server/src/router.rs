@@ -1,5 +1,5 @@
 use axum::Router;
-use lorebay_web_api::files;
+use lorebay_web_api::file_routes;
 
 use crate::previews;
 use crate::{AppState, HostRoute, Listener};
@@ -22,7 +22,7 @@ fn oss_routes() -> Router<AppState> {
             lorebay_auth::routes().merge(lorebay_web_api::routes()),
         )
         .merge(lorebay_auth::oauth_routes())
-        .merge(files::routes())
+        .merge(file_routes())
         .merge(lorebay_mcp::routes())
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes())

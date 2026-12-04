@@ -3,10 +3,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use lorebay_core::SpaceRole;
-use lorebay_core::members::{
-    SpaceMember, SpaceMemberError, add_space_member, change_space_member_role, list_space_members,
-    remove_space_member,
+use lorebay_core::{
+    SpaceMember, SpaceMemberError, SpaceRole, add_space_member, change_space_member_role,
+    list_space_members, remove_space_member,
 };
 use lorebay_http::{Envelope, ListQuery, Meta};
 use lorebay_problem::FieldError;
