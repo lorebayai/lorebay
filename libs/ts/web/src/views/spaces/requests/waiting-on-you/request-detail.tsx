@@ -141,6 +141,7 @@ export function RequestDetail({
     />
   ) : outcome && held && onUndo ? (
     <RequestRowHeld
+      className={phone ? css.heldOnPhone : undefined}
       verb={outcome.verb}
       detail={outcome.answer}
       variant="line"

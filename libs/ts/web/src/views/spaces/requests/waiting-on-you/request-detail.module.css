@@ -95,3 +95,8 @@
 [data-request-phone-pane] .answerOptions {
   inline-size: 100%;
 }
+
+.heldOnPhone {
+  flex-wrap: wrap;
+  justify-content: end;
+}
