@@ -36,38 +36,16 @@ pub use mcp_tool::*;
 pub use routes::*;
 pub use state::*;
 
+// TODO(#351): serve MCP at each namespace's address, then drop this path.
+pub const MCP_PATH: &str = "/mcp";
+
 pub fn router(state: LibraryState) -> Result<Router> {
     let display_name = state.settings().server_name.clone();
     router_with_display_name(state, &display_name)
 }
 
 pub fn router_with_display_name(state: LibraryState, display_name: &str) -> Result<Router> {
-    let url = Url::parse(&state.settings().public_url)?;
-    let origin = format!(
-        "{}://{}:{}",
-        url.scheme(),
-        url.host().context("public_url must have a host")?,
-        url.port_or_known_default()
-            .context("public_url must have a port")?
-    );
-    let config = StreamableHttpServerConfig::default()
-        .with_legacy_session_mode(false)
-        .with_json_response(true)
-        .with_max_request_body_bytes(MCP_REQUEST_BODY_MAX_BYTES)
-        .disable_allowed_hosts()
-        .with_allowed_origins([origin]);
-    let server_state = state.clone();
-    let request_card = Arc::<str>::from(request_card::document(display_name));
-    let transport = StreamableHttpService::new(
-        move || {
-            Ok(McpServer {
-                state: server_state.clone(),
-                request_card: Arc::clone(&request_card),
-            })
-        },
-        Arc::new(NeverSessionManager::default()),
-        config,
-    );
+    let transport = transport(&state, display_name)?;
     let path = &state.settings().mcp_path;
     let metadata = metadata_path(path);
     Ok(Router::new()
@@ -223,14 +201,50 @@ impl ServerHandler for McpServer {
     }
 }
 
-async fn authenticate(
-    State(state): State<LibraryState>,
+fn transport(
+    state: &LibraryState,
+    display_name: &str,
+) -> Result<StreamableHttpService<McpServer, NeverSessionManager>> {
+    let url = Url::parse(&state.settings().public_url)?;
+    let origin = format!(
+        "{}://{}:{}",
+        url.scheme(),
+        url.host().context("public_url must have a host")?,
+        url.port_or_known_default()
+            .context("public_url must have a port")?
+    );
+    let config = StreamableHttpServerConfig::default()
+        .with_legacy_session_mode(false)
+        .with_json_response(true)
+        .with_max_request_body_bytes(MCP_REQUEST_BODY_MAX_BYTES)
+        .disable_allowed_hosts()
+        .with_allowed_origins([origin]);
+    let server_state = state.clone();
+    let request_card = Arc::<str>::from(request_card::document(display_name));
+    Ok(StreamableHttpService::new(
+        move || {
+            Ok(McpServer {
+                state: server_state.clone(),
+                request_card: Arc::clone(&request_card),
+            })
+        },
+        Arc::new(NeverSessionManager::default()),
+        config,
+    ))
+}
+
+async fn authenticate(State(state): State<LibraryState>, request: Request, next: Next) -> Response {
+    authenticated(&state, request, async |request| next.run(request).await).await
+}
+
+async fn authenticated(
+    state: &LibraryState,
     mut request: Request,
-    next: Next,
+    handle: impl AsyncFnOnce(Request) -> Response,
 ) -> Response {
     let caller = match state.resolve_caller(request.headers()).await {
         Ok(Some(caller)) => caller,
-        Ok(None) => return challenge(&state),
+        Ok(None) => return challenge(state),
         Err(error) => {
             if is_database_timeout(error.as_ref()) {
                 tracing::warn!(%error, "caller resolution failed");
@@ -254,7 +268,7 @@ async fn authenticate(
     }
     let timeout = PoolTimeout(Arc::new(AtomicBool::new(false)));
     request.extensions_mut().insert(timeout.clone());
-    let response = next.run(request).await;
+    let response = handle(request).await;
     if timeout.0.load(Ordering::Relaxed) {
         timeout_response()
     } else {

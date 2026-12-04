@@ -2798,6 +2798,7 @@ dependencies = [
  "lorebay-database",
  "lorebay-http",
  "lorebay-jobs",
+ "lorebay-mcp",
  "lorebay-problem",
  "lorebay-types",
  "sea-orm",

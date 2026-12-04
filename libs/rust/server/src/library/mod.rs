@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use lorebay_auth::MCP_PATH;
 use lorebay_core::{CallerResolver, LibraryInterfaces, LibrarySettings, LibraryState};
+use lorebay_mcp::MCP_PATH;
 use sea_orm::DatabaseConnection;
 
 use crate::{LocalDirectory, ServerConfig};
