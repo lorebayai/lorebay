@@ -32,7 +32,7 @@ checks = [
   { id = "C25", fixed_by = 356, state = "pending", run = "cargo test --locked rate_limiter_conformance && cargo test --locked job_lease_conformance" },
   { id = "C26", fixed_by = 347, state = "pending", run = "cargo test --locked core_timers_set_from_config" },
   { id = "C27", fixed_by = 357, state = "pending", run = '''test -z "$(git ls-files -- 'tests/e2e/*.py')"''' },
-  { id = "C29", fixed_by = 346, state = "pending", run = '''! git ls-files | grep -qE '(^|/)app/api/(.+/)?route\.[cm]?[jt]sx?$' ''' },
+  { id = "C29", fixed_by = 346, state = "enforced", run = '''! git ls-files | grep -qE '(^|/)app/api/(.+/)?route\.[cm]?[jt]sx?$' ''' },
   { id = "C30", fixed_by = 343, state = "enforced", run = "bash ci/refactor/checks/C30.sh" },
   { id = "C32", fixed_by = 353, state = "pending", run = "bash ci/refactor/checks/C32.sh" },
   { id = "C33", fixed_by = 353, state = "pending", run = "git grep -qF views-gate-on-capabilities -- '*eslint.config.*' && CI= moon run :lint --query language=typescript" },
