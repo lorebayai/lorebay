@@ -27,8 +27,8 @@ pub trait BlobStore: Send + Sync {
     /// Abandons a multipart write; aborting one that is gone succeeds.
     fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>>;
 
-    /// Writes once per name; an existing name succeeds. `TooLarge` past
-    /// `JOURNAL_ENTRY_MAX_BYTES`; `Unsupported` without `erasure_journal`.
+    /// Writes once per name; an existing name succeeds. `Ok` confirms a stored entry.
+    /// `TooLarge` past `JOURNAL_ENTRY_MAX_BYTES`; `Unsupported` without `erasure_journal`.
     fn append_journal<'a>(
         &'a self,
         name: &'a str,

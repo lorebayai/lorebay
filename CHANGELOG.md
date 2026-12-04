@@ -81,6 +81,8 @@ that depends on a crate under `libs/rust/` can observe.
   `JOURNAL_ENTRY_MAX_BYTES`; implement both, answering `Unsupported`
   without `erasure_journal`. Listings read each name's oldest version,
   including across delete markers, replacement writes and page boundaries.
+  S3 journal writes make up to three attempts on a 409 conflict; the last
+  conflict returns an error, and 412 confirms an existing entry.
 - **Breaking:** `lorebay-storage::StorageError` adds `JournalMarkTooOld`
   with `mark`; update exhaustive matches.
 - **Breaking:** the storage create migration adds `erasure_journal_mark`,

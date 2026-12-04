@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_bytes, header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::erasure::support::{
@@ -239,16 +239,63 @@ async fn journal_bucket_without_compliance_lock_offers_no_journal() {
 }
 
 #[tokio::test]
+async fn append_journal_retries_conflicts_before_confirming_entry() {
+    let server = MockServer::start().await;
+    let store = accepted_journal_store(&server).await;
+    assert!(store.capabilities().erasure_journal);
+    let conflict = ResponseTemplate::new(409).set_body_raw(
+        "<Error><Code>ConditionalRequestConflict</Code></Error>",
+        "application/xml",
+    );
+    Mock::given(method("PUT"))
+        .and(path("/journal/retry"))
+        .respond_with(conflict.clone())
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PUT"))
+        .and(path("/journal/retry"))
+        .and(header("if-none-match", "*"))
+        .and(body_bytes(b"entry"))
+        .respond_with(ResponseTemplate::new(200))
+        .mount(&server)
+        .await;
+    store
+        .append_journal("retry", Bytes::from_static(b"entry"))
+        .await
+        .unwrap();
+    assert_eq!(journal_put_count(&server).await, 2);
+
+    server.reset().await;
+    Mock::given(method("PUT"))
+        .and(header("if-none-match", "*"))
+        .respond_with(conflict)
+        .mount(&server)
+        .await;
+    let error = store
+        .append_journal("refused", Bytes::from_static(b"entry"))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, StorageError::Conflict(_)), "{error:?}");
+    assert_eq!(journal_put_count(&server).await, 3);
+
+    let fixture = Fixture::new(ScopeKind::Version, None).await;
+    let record = fixture.erase(scope(), PurgeClass::Hour).await;
+    assert!(
+        journal_entry(&fixture.db.runtime, &store, record.entry_id)
+            .await
+            .is_err()
+    );
+    assert!(!journaled(&fixture.db.database, record.entry_id).await);
+    assert_eq!(journal_put_count(&server).await, 6);
+    fixture.db.close().await;
+}
+
+#[tokio::test]
 async fn journal_connect_refuses_failed_lock_check() {
     let server = MockServer::start().await;
-    let config = S3Config::builder()
-        .bucket("objects")
-        .journal_bucket("journal")
-        .endpoint(server.uri())
-        .region("us-east-1")
-        .access_key_id("fake-access-key".to_owned())
-        .secret_access_key("fake-secret-key".to_owned())
-        .build();
+    let config = fake_journal_config(&server);
     for (status, code) in [
         (503, "ServiceUnavailable"),
         (404, "ObjectLockConfigurationNotFoundError"),
@@ -282,6 +329,44 @@ async fn journal_connect_refuses_failed_lock_check() {
         assert!(logs.contains("journal"), "{logs}");
         assert!(logs.contains(code), "{logs}");
     }
+}
+
+async fn accepted_journal_store(server: &MockServer) -> S3BlobStore {
+    Mock::given(method("GET"))
+        .and(path("/journal/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            concat!(
+                "<ObjectLockConfiguration><ObjectLockEnabled>Enabled</ObjectLockEnabled>",
+                "<Rule><DefaultRetention><Mode>COMPLIANCE</Mode><Days>42</Days>",
+                "</DefaultRetention></Rule></ObjectLockConfiguration>"
+            ),
+            "application/xml",
+        ))
+        .mount(server)
+        .await;
+    let config = fake_journal_config(server);
+    S3BlobStore::connect(&config).await.unwrap()
+}
+
+fn fake_journal_config(server: &MockServer) -> S3Config {
+    S3Config::builder()
+        .bucket("objects")
+        .journal_bucket("journal")
+        .endpoint(server.uri())
+        .region("us-east-1")
+        .access_key_id("fake-access-key".to_owned())
+        .secret_access_key("fake-secret-key".to_owned())
+        .build()
+}
+
+async fn journal_put_count(server: &MockServer) -> usize {
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|request| request.method == "PUT")
+        .count()
 }
 
 fn erasure(scope: Scope) -> Erasure {

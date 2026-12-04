@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use anyhow::anyhow;
 use aws_sdk_s3::Client;
 use aws_sdk_s3::error::DisplayErrorContext;
@@ -6,12 +8,15 @@ use aws_sdk_s3::types::{ObjectLockEnabled, ObjectLockRetentionMode};
 use bytes::{Bytes, BytesMut};
 use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
+use tokio::time::sleep;
 use typed_builder::TypedBuilder;
 
 use super::{client, reader};
 use crate::{JOURNAL_ENTRY_MAX_BYTES, JournalEntry, JournalPage, StorageError};
 
 const JOURNAL_PAGE_LIMIT: i32 = 32;
+const JOURNAL_WRITE_ATTEMPTS: u32 = 3;
+const JOURNAL_RETRY_BACKOFF: Duration = Duration::from_millis(100);
 const RETENTION_DAYS: i32 = 42;
 const JOURNAL_BUCKET_KEY: &str = "storage.s3.journal_bucket";
 const NO_LOCK_CONFIGURATION: &str = "ObjectLockConfigurationNotFoundError";
@@ -109,9 +114,19 @@ pub(super) async fn append(
             limit: JOURNAL_ENTRY_MAX_BYTES,
         });
     }
-    match client::create(client, bucket, name, entry).await {
-        Ok(()) | Err(StorageError::AlreadyExists(_) | StorageError::Conflict(_)) => Ok(()),
-        Err(error) => Err(error),
+    let mut attempt = 0;
+    let mut backoff = JOURNAL_RETRY_BACKOFF;
+    loop {
+        attempt += 1;
+        match client::create(client, bucket, name, entry.clone()).await {
+            Ok(()) | Err(StorageError::AlreadyExists(_)) => return Ok(()),
+            // S3 requires retrying 409 uploads: https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html
+            Err(StorageError::Conflict(_)) if attempt < JOURNAL_WRITE_ATTEMPTS => {
+                sleep(backoff).await;
+                backoff *= 2;
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
