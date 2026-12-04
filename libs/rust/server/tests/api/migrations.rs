@@ -80,7 +80,7 @@ async fn one_migration_lock_one_ordered_run() {
 }
 
 #[tokio::test]
-async fn host_failure_rolls_back_both_migration_sets() {
+async fn one_migration_lock_one_ordered_run_rolls_back_host_failure() {
     for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
         let fixture = Fixture::open(backend).await;
         let error = migrate(
@@ -98,7 +98,18 @@ async fn host_failure_rolls_back_both_migration_sets() {
         let oss_tables = tables(&fixture.database).await;
         let host_tables = BTreeSet::from(["ref_run".to_owned(), "ref_migration".to_owned()]);
         assert!(oss_tables.is_disjoint(&host_tables));
-        assert!(oss_tables.contains("scope_keys"));
+        for table in [
+            "erasure_entries",
+            "erasure_journal_mark",
+            "erasure_tombstones",
+            "purge_rows",
+            "scope_keys",
+            "event",
+            "consumer_position",
+            "parked_event",
+        ] {
+            assert!(oss_tables.contains(table), "missing OSS table {table}");
+        }
         assert!(oss_tables.contains("space_person_request"));
         assert!(oss_tables.contains("space_knowledge_version"));
         migrate(&fixture.database, OssMigrator, HostMigrations::of::<Host>())
