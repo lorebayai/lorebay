@@ -11,7 +11,8 @@ import {
   PaginationPrevious,
 } from "@lorebay/ui/pagination";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useId } from "react";
+import { useContext, useId } from "react";
+import { FrameWebBase } from "../../../shell/app-frame";
 import { ComputerHandoff } from "../../../shell/computer-handoff";
 import { Choice } from "../../../shell/dialog-parts";
 import {
@@ -95,8 +96,10 @@ export function AuditLogView({
   onExport,
   canReadSettings,
   onBack,
+  webBase,
   ...navigation
 }: AuditLogViewProps) {
+  const frameBase = useContext(FrameWebBase);
   const heading = useId();
   const dateLabel = useId();
   if (phone) {
@@ -105,7 +108,7 @@ export function AuditLogView({
       peopleHref(
         "namespace_settings",
         { namespace: namespace.slug },
-        navigation,
+        { ...navigation, webBase: webBase ?? frameBase },
       );
     return (
       <ComputerHandoff

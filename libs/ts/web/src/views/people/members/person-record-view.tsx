@@ -14,9 +14,10 @@ import {
   type RoleChangeImpact,
 } from "@lorebay/ui/role-picker";
 import { ArrowLeft } from "lucide-react";
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useId, useLayoutEffect, useRef, useState } from "react";
 import type { HostRole, HostRoleAdapter, RoleChange } from "../../../host";
 import { isReleased } from "../../../release";
+import { FrameWebBase } from "../../../shell/app-frame";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../shell/state-view";
 import { MemberEffects } from "./member-effects";
@@ -129,8 +130,13 @@ function Record({
   roleChange,
   removal,
   onRetry,
-  ...navigation
+  ...suppliedNavigation
 }: PersonRecordViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const navigation = {
+    ...suppliedNavigation,
+    webBase: suppliedNavigation.webBase ?? frameBase,
+  };
   const titleId = useId();
   const panel = useRef<HTMLElement>(null);
   const latest = useRef<Intent>(undefined);

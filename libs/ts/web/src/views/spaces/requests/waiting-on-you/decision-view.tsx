@@ -362,12 +362,11 @@ export function DecisionActions({
 
   if (needsStepUp(request)) {
     if (!isReleased("step_up", navigation.released)) return null;
-    const href = allowedRouteHref(
-      base,
-      navigation,
-      request.stepUpHref,
+    const href = allowedRouteHref(base, navigation, request.stepUpHref, [
       "request_link",
-    );
+      "goal_link",
+      "step_up_link",
+    ]);
     if (!href) return null;
     const action = (
       <Button

@@ -23,7 +23,7 @@ import {
   type ReactNode,
 } from "react";
 import { isReleased } from "../release";
-import { routePath, routes, type RouteId } from "../routes";
+import { routes, type RouteId } from "../routes";
 import {
   AppFrame,
   FrameWebBase,
@@ -281,7 +281,9 @@ export function SettingsFrame({
           const href = inNamespace
             ? entry &&
               activeNamespace &&
-              routePath(entry.route, { namespace: activeNamespace.slug })
+              basedRouteHref(webBase, entry.route, {
+                namespace: activeNamespace.slug,
+              })
             : personalEntry && personal[personalEntry.link];
           if (href) {
             setIndex(null);
@@ -292,7 +294,7 @@ export function SettingsFrame({
           if (!externals.includes(destination)) return;
           const href =
             destination === "api-reference"
-              ? routePath("api_reference")
+              ? basedRouteHref(webBase, "api_reference")
               : pluginCommandsHref;
           if (href) onNavigate(href);
         }}

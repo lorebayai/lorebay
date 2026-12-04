@@ -634,7 +634,10 @@ export function MyAgentsView({
       status === "Waiting on you" && request && !decisions?.[request.id],
   );
   const total = page?.total ?? records.length;
-  const noAgents = total === 0 && (!page || page.continuation.kind === "end");
+  const noAgents =
+    total === 0 &&
+    (!page || (recent.length === 0 && page.continuation.kind === "end"));
+  const historyOnlyPage = Boolean(page && recent.length);
   const size = phone ? "touch" : "lg";
   const grouped = showGroups && rosterOrder === "attention";
   const canJoinFromMore = Boolean(phone && waiting && join);
@@ -1199,10 +1202,18 @@ export function MyAgentsView({
                   {!visible.length &&
                   page &&
                   page.continuation.kind !== "end" ? (
-                    <p role="status">No agents on this page.</p>
+                    <p role="status">
+                      {historyOnlyPage
+                        ? "No current agents on this page."
+                        : "No agents on this page."}
+                    </p>
                   ) : !visible.length ? (
                     <NoListMatches
-                      message="No agents match"
+                      message={
+                        historyOnlyPage
+                          ? "No current agents match"
+                          : "No agents match"
+                      }
                       onClear={() => {
                         onSearch("");
                         onFilters({});

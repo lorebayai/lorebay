@@ -660,16 +660,12 @@ function AgentRecordFacts({
         ),
       });
     }
-    facts.push({
-      label: "Spend today",
-      value: (
-        <span>
-          {record.spendToday ?? "Nothing reported yet"}
-          {record.spendNote && <small> · {record.spendNote}</small>}
-        </span>
-      ),
-    });
   }
+  facts.push({
+    label: "Spend today",
+    value: record.spendToday ?? "Nothing reported yet",
+    detail: record.spendNote ? `Reported ${record.spendNote}` : "Reported",
+  });
   facts.push(
     ...(spaces.length
       ? spaces.map((space, index) => ({
@@ -825,11 +821,6 @@ function AgentRecordFacts({
       ),
     });
   }
-  facts.push({
-    label: "Spend today",
-    value: record.spendToday ?? "Nothing reported yet",
-    detail: record.spendNote ? `Reported ${record.spendNote}` : "Reported",
-  });
   return (
     <FactList
       className={phone ? styles.phoneFacts : styles.facts}

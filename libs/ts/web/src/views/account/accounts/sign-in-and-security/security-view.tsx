@@ -313,7 +313,7 @@ export function SecurityView({
                     Every other browser signed in to your account is signed out.
                     Ends your CLI sign-ins
                     {tokenCount
-                      ? ` and ${String(tokenCount)} personal tokens`
+                      ? ` and ${String(tokenCount)} personal ${tokenCount === 1 ? "token" : "tokens"}`
                       : ""}
                     .
                   </p>

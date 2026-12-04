@@ -9,8 +9,9 @@ import {
   type PaginationLabels,
 } from "@lorebay/ui/pagination";
 import { SearchField } from "@lorebay/ui/search-field";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { coreRoles, type HostRole } from "../../../host";
+import { FrameWebBase } from "../../../shell/app-frame";
 import { Choice } from "../../../shell/dialog-parts";
 import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
 import { MemberRoster } from "./member-roster";
@@ -73,8 +74,10 @@ export function MembersView({
   children,
   offline,
   onRetry,
+  webBase,
   ...navigation
 }: MembersViewProps) {
+  const frameBase = useContext(FrameWebBase);
   const query = filters.q ?? "";
   const role = filters.role;
   const currentRole =
@@ -150,7 +153,7 @@ export function MembersView({
             roles={roles}
             selectedUsername={selectedUsername}
             phone={phone}
-            navigation={navigation}
+            navigation={{ ...navigation, webBase: webBase ?? frameBase }}
           />
         ) : sliceEmpty ? (
           <p className={styles.muted} role="status">
