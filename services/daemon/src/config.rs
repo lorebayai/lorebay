@@ -169,6 +169,17 @@ impl Config {
     // TODO(#347): replace the flat daemon config with the server's sections.
     pub(crate) fn server_config(&self) -> lorebay_server::ServerConfig {
         lorebay_server::ServerConfig::builder()
+            .server(
+                lorebay_server::Config::builder()
+                    .bind(self.listen_address)
+                    .build(),
+            )
+            .tenant_slug(self.tenant_slug.clone())
+            .storage(
+                lorebay_storage::Config::builder()
+                    .key_file(self.data_directory.join("keys"))
+                    .build(),
+            )
             .data_directory(self.data_directory.clone())
             .database_url(self.database_url.clone())
             .public_url(self.public_url.clone())

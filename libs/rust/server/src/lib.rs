@@ -3,11 +3,7 @@
 pub use app_state::*;
 pub use builder::*;
 pub use config::*;
-// TODO(#347): make startup helpers private when hosts use the builder.
-pub use data_directory::*;
 pub use host_route::*;
-// TODO(#347): make library assembly private when hosts use the builder.
-pub use library::*;
 // TODO(#350): replace the URL-based store with BlobStore.
 pub use local_files::*;
 pub use migration::*;
@@ -16,10 +12,13 @@ pub use org_directory::*;
 pub use release_gates::*;
 
 mod app_state;
+mod bootstrap;
 mod builder;
 mod config;
 mod consumers;
 mod data_directory;
+mod fallback;
+mod health;
 mod host_route;
 mod jobs;
 mod library;

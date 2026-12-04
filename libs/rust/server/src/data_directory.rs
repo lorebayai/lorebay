@@ -4,7 +4,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 
 /// Creates missing parents with mode 0700 and preserves permissions on existing directories.
-pub fn create_data_directory(directory: &Path) -> IoResult<()> {
+pub(crate) fn create_data_directory(directory: &Path) -> IoResult<()> {
     match DirBuilder::new()
         .mode(DATA_DIRECTORY_MODE)
         .create(directory)
