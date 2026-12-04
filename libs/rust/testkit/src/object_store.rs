@@ -6,6 +6,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow};
 use aws_sdk_s3::Client;
 use aws_sdk_s3::config::{BehaviorVersion, Builder, Credentials, Region};
+use aws_sdk_s3::types::{
+    DefaultRetention, ObjectLockConfiguration, ObjectLockEnabled, ObjectLockRetentionMode,
+    ObjectLockRule,
+};
 use testcontainers::core::IntoContainerPort;
 use testcontainers::runners::AsyncRunner;
 use testcontainers::{ContainerAsync, GenericImage, ImageExt};
@@ -14,6 +18,13 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use tokio::time::sleep;
 use uuid::Uuid;
+
+/// A bucket's Object Lock default retention mode.
+#[derive(Clone, Copy, Debug)]
+pub enum LockMode {
+    Compliance,
+    Governance,
+}
 
 /// A fresh bucket on the S3-compatible test service, which stays up while any is held.
 #[derive(Debug)]
@@ -35,6 +46,42 @@ impl TestObjectStore {
 
     pub fn endpoint(&self) -> &str {
         &self.endpoint
+    }
+
+    /// Makes a fresh bucket with `days` of default retention in `mode` under Object Lock.
+    pub async fn locked_bucket(&self, mode: LockMode, days: i32) -> Result<String> {
+        let bucket = format!("journal-{}", Uuid::now_v7().simple());
+        self.client
+            .create_bucket()
+            .bucket(&bucket)
+            .object_lock_enabled_for_bucket(true)
+            .send()
+            .await
+            .with_context(|| format!("could not create locked test bucket {bucket}"))?;
+        let retention = DefaultRetention::builder()
+            .mode(match mode {
+                LockMode::Compliance => ObjectLockRetentionMode::Compliance,
+                LockMode::Governance => ObjectLockRetentionMode::Governance,
+            })
+            .days(days)
+            .build();
+        self.client
+            .put_object_lock_configuration()
+            .bucket(&bucket)
+            .object_lock_configuration(
+                ObjectLockConfiguration::builder()
+                    .object_lock_enabled(ObjectLockEnabled::Enabled)
+                    .rule(
+                        ObjectLockRule::builder()
+                            .default_retention(retention)
+                            .build(),
+                    )
+                    .build(),
+            )
+            .send()
+            .await
+            .with_context(|| format!("could not set test bucket {bucket}'s default retention"))?;
+        Ok(bucket)
     }
 
     /// The numbers of the parts that have landed in the multipart writes open at `location`.

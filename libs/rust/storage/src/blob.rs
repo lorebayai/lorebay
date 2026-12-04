@@ -15,6 +15,9 @@ use crate::{Config, StorageError};
 /// The most bytes `write` holds in memory: one part of a multipart write.
 pub const PART_LEN: usize = 8 * 1024 * 1024;
 
+/// The largest journal entry `append_journal` writes and `list_journal` reads.
+pub const JOURNAL_ENTRY_MAX_BYTES: u64 = 1024 * 1024;
+
 pub type ByteStream<'a> = BoxStream<'a, Result<Bytes, StorageError>>;
 
 /// Stores sealed bytes under their locations; a location is written once.
@@ -23,6 +26,14 @@ pub trait BlobStore: Send + Sync {
 
     /// Abandons a multipart write; aborting one that is gone succeeds.
     fn abort<'a>(&'a self, upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>>;
+
+    /// Writes once per name; an existing name succeeds. `TooLarge` past
+    /// `JOURNAL_ENTRY_MAX_BYTES`; `Unsupported` without `erasure_journal`.
+    fn append_journal<'a>(
+        &'a self,
+        name: &'a str,
+        entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>>;
 
     /// Finishes a multipart write from its parts, in order; `AlreadyExists` or `Conflict` when
     /// the location holds an object.
@@ -54,6 +65,14 @@ pub trait BlobStore: Send + Sync {
         prefix: &'a str,
         cursor: Option<&'a str>,
     ) -> BoxFuture<'a, Result<BlobPage, StorageError>>;
+
+    /// Entries strictly after `after`, in name order, including ones hidden by delete markers.
+    /// `TooLarge` past `JOURNAL_ENTRY_MAX_BYTES`; `Unsupported` without `erasure_journal`.
+    fn list_journal<'a>(
+        &'a self,
+        after: &'a str,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>>;
 
     /// Uploads one part of at least 5 MiB, except the last; parts are numbered from 1.
     fn put_part<'a>(
@@ -99,6 +118,21 @@ pub struct BlobStoreCapabilities {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct JournalEntry {
+    pub name: String,
+    pub bytes: Bytes,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct JournalPage {
+    pub entries: Vec<JournalEntry>,
+    /// Continues even after a page with no entries; `None` on the last page.
+    pub cursor: Option<String>,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct Part {
     pub number: u32,
     /// The store's tag for the part, which `complete` sends back.
@@ -124,6 +158,14 @@ impl BlobStore for RefusingBlobs {
     }
 
     fn abort<'a>(&'a self, _upload: &'a Upload) -> BoxFuture<'a, Result<(), StorageError>> {
+        refuse()
+    }
+
+    fn append_journal<'a>(
+        &'a self,
+        _name: &'a str,
+        _entry: Bytes,
+    ) -> BoxFuture<'a, Result<(), StorageError>> {
         refuse()
     }
 
@@ -177,6 +219,14 @@ impl BlobStore for RefusingBlobs {
         _range: Option<Range<u64>>,
         _max_bytes: u64,
     ) -> BoxFuture<'a, Result<ByteStream<'static>, StorageError>> {
+        refuse()
+    }
+
+    fn list_journal<'a>(
+        &'a self,
+        _after: &'a str,
+        _cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<JournalPage, StorageError>> {
         refuse()
     }
 }

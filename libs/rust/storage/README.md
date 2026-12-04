@@ -12,6 +12,8 @@ obligations every second in each work process through `JobRunner`.
 `OrphanScan` runs at startup and daily under its lease, keeping locations
 named by purge rows or owners. Both jobs use the runner context database.
 `retention_rules` removes done purge rows at the next retention run.
+`journal_entry`, `reapply_journal` and the purge job keep the erasure
+journal on a store that offers it.
 
 ## Usage
 
@@ -32,7 +34,7 @@ scenarios also need the test server described in [testkit](../testkit/README.md)
 | `storage.key_file` | unset | Master-key JSON file; created 0600 on first use; unset, the provider refuses calls |
 | `storage.root` | `lorebay` | Object-key root passed to `Root::new`; `ext` is reserved for the Host |
 | `storage.s3.bucket` | unset | The bucket `S3BlobStore` writes; unset, every call fails with `NotConfigured` |
-| `storage.s3.journal_bucket` | unset | The bucket of the erasure journal |
+| `storage.s3.journal_bucket` | unset | The erasure journal's bucket, under Object Lock in compliance mode with at least 42 days of default retention; otherwise no journal. The key needs `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`, `s3:ListBucketVersions` and `s3:GetObjectVersion` on it |
 | `storage.s3.endpoint` | unset | An S3-compatible service's URL; set, requests use path-style addressing |
 | `storage.s3.region` | the environment's | The bucket's region |
 | `storage.s3.access_key_id` | unset | A static key's ID; set with `secret_access_key`, or neither for the environment's credential chain |

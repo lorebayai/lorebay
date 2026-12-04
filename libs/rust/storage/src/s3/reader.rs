@@ -11,6 +11,7 @@ pub(super) struct ReadRequest<'a> {
     pub(super) location: &'a str,
     pub(super) range: Option<Range<u64>>,
     pub(super) max_bytes: u64,
+    pub(super) version_id: Option<&'a str>,
 }
 
 pub(super) async fn read(
@@ -22,6 +23,7 @@ pub(super) async fn read(
         location,
         range,
         max_bytes,
+        version_id,
     } = request;
     if range.as_ref().is_some_and(Range::is_empty) {
         return Ok(stream::empty().boxed());
@@ -30,6 +32,7 @@ pub(super) async fn read(
         .get_object()
         .bucket(bucket)
         .key(location)
+        .set_version_id(version_id.map(str::to_owned))
         .set_range(range.map(|range| format!("bytes={}-{}", range.start, range.end - 1)))
         .send()
         .await

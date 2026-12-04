@@ -1,0 +1,453 @@
+use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime};
+
+use anyhow::anyhow;
+use bytes::Bytes;
+use chrono::{DateTime, NaiveDateTime, Utc};
+use lorebay_database::Database;
+use lorebay_jobs::JobContext;
+use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
+use sea_orm::sea_query::{Expr, ExprTrait, JoinType, OnConflict, Query};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
+    QueryResult, QuerySelect, Set, TryInsertResult,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tokio::time::timeout;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use super::tombstones::{TombstoneStamp, erase_key, lock_order, record_tombstone};
+use super::{database_error, database_time, scope_kind};
+use crate::entity::{
+    erasure_entries as entries, erasure_journal_mark as marks, erasure_tombstones as tombstones,
+    scope_keys,
+};
+use crate::{
+    BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRegistry, JOURNAL_ENTRY_MAX_BYTES,
+    JournalEntry, PurgeClass, Scope, StorageError,
+};
+
+const JOURNAL_TIMEOUT: Duration = Duration::from_secs(5);
+const JOURNAL_BATCH: u64 = 100;
+const MARK_LAG: Duration = Duration::from_secs(2);
+const MARK_MAX_AGE: Duration = Duration::from_secs(41 * 24 * 60 * 60);
+const ENTRY_VERSION: u8 = 1;
+const NAME_TIME_FORMAT: &str = "%Y%m%dT%H%M%S%.6fZ";
+const FORM_TIME_FORMAT: &str = "%Y-%m-%dT%H:%M:%S%.6fZ";
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct EntryForm {
+    version: u8,
+    id: Uuid,
+    created_at: String,
+    parts: ErasureParts,
+    tombstones: Vec<TombstoneForm>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+#[serde(deny_unknown_fields)]
+struct TombstoneForm {
+    id: Uuid,
+    cause: String,
+    scope_kind: String,
+    scope_id: Uuid,
+    tenant_id: Option<Uuid>,
+    space_id: Option<Uuid>,
+    class: String,
+}
+
+impl TombstoneForm {
+    fn from_row(row: &QueryResult) -> Result<Self, StorageError> {
+        Ok(Self {
+            id: row.try_get("", "id").map_err(database_error)?,
+            cause: row.try_get("", "cause").map_err(database_error)?,
+            class: row.try_get("", "class").map_err(database_error)?,
+            scope_kind: row.try_get("", "scope_kind").map_err(database_error)?,
+            scope_id: row.try_get("", "scope_id").map_err(database_error)?,
+            tenant_id: row.try_get("", "tenant_id").map_err(database_error)?,
+            space_id: row.try_get("", "space_id").map_err(database_error)?,
+        })
+    }
+
+    fn erasure(&self) -> Result<Erasure, StorageError> {
+        Ok(Erasure {
+            scope: Scope {
+                kind: scope_kind(&self.scope_kind)?,
+                id: self.scope_id,
+            },
+            tenant_id: self.tenant_id,
+            space_id: self.space_id,
+            cause: ErasureCause::parse(&self.cause)?,
+            class: PurgeClass::parse(&self.class)?,
+        })
+    }
+}
+
+/// Writes the committed erasure's journal entry before the caller answers; append failures
+/// leave it committed but not done. Without `erasure_journal` it does nothing.
+pub async fn journal_entry(
+    database: &Database,
+    store: &dyn BlobStore,
+    entry_id: Uuid,
+) -> Result<(), StorageError> {
+    if !store.capabilities().erasure_journal {
+        return Ok(());
+    }
+    let entry = entries::Entity::find_by_id(entry_id)
+        .one(database.connection())
+        .await
+        .map_err(database_error)?
+        .ok_or_else(|| anyhow!("erasure entry {entry_id} is not recorded"))?;
+    if entry.journaled_at.is_some() {
+        return Ok(());
+    }
+    let forms = entry_forms(database.connection(), &[entry]).await?;
+    let (_, form) = forms.into_iter().next().ok_or(StorageError::Corrupt)?;
+    append(store, &form).await?;
+    if let Err(error) = database
+        .write(async |tx| set_journaled(tx, &[entry_id]).await)
+        .await
+    {
+        tracing::warn!(%entry_id, %error, "journal entry exists but its database flag was not set");
+    }
+    Ok(())
+}
+
+// TODO(#350): call at server start, before any role runs.
+/// Re-applies missing entries in bounded writes, then moves the mark; returns the applied count.
+/// `JournalMarkTooOld` past 41 days, `InvalidScope` for unregistered parts, `Corrupt` for bad
+/// entries. Without `erasure_journal` it does nothing and returns 0.
+pub async fn reapply_journal(
+    database: &Database,
+    store: &dyn BlobStore,
+    registry: &ErasureRegistry,
+) -> Result<u64, StorageError> {
+    if !store.capabilities().erasure_journal {
+        return Ok(0);
+    }
+    let mark = marks::Entity::find_by_id(true)
+        .one(database.connection())
+        .await
+        .map_err(database_error)?
+        .ok_or(StorageError::Corrupt)?
+        .mark;
+    let now = database_time(database.connection()).await?;
+    if SystemTime::from(mark) < SystemTime::from(now) - MARK_MAX_AGE {
+        return Err(StorageError::JournalMarkTooOld { mark: mark.into() });
+    }
+    let after = DateTimeUtc::from(mark).format(NAME_TIME_FORMAT).to_string();
+    let mut cursor = None;
+    let mut applied = 0;
+    loop {
+        let page = store.list_journal(&after, cursor.as_deref()).await?;
+        for entry in page.entries {
+            let (form, created_at) = parse_entry(&entry)?;
+            let inserted = database
+                .write(async |tx| apply_entry(tx, registry, &form, created_at).await)
+                .await
+                .map_err(StorageError::from)?;
+            applied += u64::from(inserted);
+        }
+        cursor = page.cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    move_mark(database, true).await?;
+    Ok(applied)
+}
+
+pub(super) async fn check_entry_size<C: ConnectionTrait>(
+    tx: &C,
+    id: Uuid,
+    now: DateTimeWithTimeZone,
+    erasures: &[Erasure],
+) -> Result<(), StorageError> {
+    let entry = entries::Entity::find_by_id(id)
+        .one(tx)
+        .await
+        .map_err(database_error)?
+        .ok_or(StorageError::Corrupt)?;
+    let tombstones = erasures
+        .iter()
+        .map(|erasure| TombstoneForm {
+            id: Uuid::nil(),
+            cause: erasure.cause.as_str().to_owned(),
+            scope_kind: erasure.scope.kind.as_str().to_owned(),
+            scope_id: erasure.scope.id,
+            tenant_id: Some(erasure.tenant_id.unwrap_or(Uuid::nil())),
+            space_id: Some(erasure.space_id.unwrap_or(Uuid::nil())),
+            class: erasure.class.as_str().to_owned(),
+        })
+        .collect();
+    let form = form(id, now, entry.parts, tombstones)?;
+    let bytes = serde_json::to_vec(&form).map_err(anyhow::Error::from)?;
+    if bytes.len() as u64 > JOURNAL_ENTRY_MAX_BYTES {
+        return Err(StorageError::TooLarge {
+            limit: JOURNAL_ENTRY_MAX_BYTES,
+        });
+    }
+    Ok(())
+}
+
+pub(super) async fn entry_forms<C: ConnectionTrait>(
+    db: &C,
+    batch: &[entries::Model],
+) -> Result<Vec<(Uuid, JournalEntry)>, StorageError> {
+    use scope_keys::{Column as K, Entity as Keys};
+    use tombstones::{Column as T, Entity as Tombstones};
+    let query = Query::select()
+        .columns(
+            [
+                T::Id,
+                T::EntryId,
+                T::Cause,
+                T::Class,
+                T::ScopeKind,
+                T::ScopeId,
+                T::TenantId,
+            ]
+            .map(|column| (Tombstones, column)),
+        )
+        .column((Keys, K::SpaceId))
+        .from(Tombstones)
+        .join(
+            JoinType::LeftJoin,
+            Keys,
+            Expr::col((Keys, K::ScopeKind))
+                .eq(Expr::col((Tombstones, T::ScopeKind)))
+                .and(Expr::col((Keys, K::ScopeId)).eq(Expr::col((Tombstones, T::ScopeId)))),
+        )
+        .and_where(Expr::col((Tombstones, T::EntryId)).is_in(batch.iter().map(|entry| entry.id)))
+        .order_by((Tombstones, T::EntryId), sea_orm::Order::Asc)
+        .order_by((Tombstones, T::Id), sea_orm::Order::Asc)
+        .to_owned();
+    let mut grouped: BTreeMap<Uuid, Vec<TombstoneForm>> = BTreeMap::new();
+    for row in db.query_all(&query).await.map_err(database_error)? {
+        grouped
+            .entry(row.try_get("", "entry_id").map_err(database_error)?)
+            .or_default()
+            .push(TombstoneForm::from_row(&row)?);
+    }
+    batch
+        .iter()
+        .map(|entry| {
+            let form = form(
+                entry.id,
+                entry.created_at,
+                entry.parts.clone(),
+                grouped.remove(&entry.id).unwrap_or_default(),
+            )?;
+            Ok((
+                entry.id,
+                JournalEntry {
+                    name: entry_name(entry.created_at, entry.id),
+                    bytes: Bytes::from(serde_json::to_vec(&form).map_err(anyhow::Error::from)?),
+                },
+            ))
+        })
+        .collect()
+}
+
+pub(super) async fn journal_pending(
+    context: &JobContext,
+    store: &dyn BlobStore,
+) -> Result<(), StorageError> {
+    if !store.capabilities().erasure_journal {
+        return Ok(());
+    }
+    let batch = context
+        .step(
+            entries::Entity::find()
+                .filter(entries::Column::JournaledAt.is_null())
+                .order_by_asc(entries::Column::CreatedAt)
+                .order_by_asc(entries::Column::Id)
+                .limit(JOURNAL_BATCH)
+                .all(context.database().connection()),
+        )
+        .await
+        .map_err(database_error)?;
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let forms = context
+        .step(entry_forms(context.database().connection(), &batch))
+        .await?;
+    let mut written = Vec::new();
+    // One object per entry requires a separate append outside the database write.
+    for (id, form) in forms {
+        if context.is_stopping() {
+            break;
+        }
+        if let Err(error) = context.step(append(store, &form)).await {
+            tracing::warn!(entry_id = %id, %error, "could not write erasure journal entry");
+            break;
+        }
+        written.push(id);
+    }
+    if !written.is_empty() {
+        context
+            .step(
+                context
+                    .database()
+                    .write(async |tx| set_journaled(tx, &written).await),
+            )
+            .await
+            .map_err(StorageError::from)?;
+    }
+    Ok(())
+}
+
+pub(super) async fn move_mark(database: &Database, journal: bool) -> Result<(), StorageError> {
+    database
+        .write(async |tx| {
+            let now = database_time(tx).await?;
+            let oldest = if journal {
+                entries::Entity::find()
+                    .filter(entries::Column::JournaledAt.is_null())
+                    .order_by_asc(entries::Column::CreatedAt)
+                    .one(tx)
+                    .await
+                    .map_err(database_error)?
+                    .map(|entry| SystemTime::from(entry.created_at))
+            } else {
+                None
+            };
+            let lagged = SystemTime::from(now) - MARK_LAG;
+            let mark: DateTimeWithTimeZone =
+                DateTimeUtc::from(oldest.map_or(lagged, |oldest| oldest.min(lagged))).into();
+            let result = marks::Entity::update_many()
+                .filter(marks::Column::Id.eq(true))
+                .col_expr(marks::Column::Mark, Expr::val(mark))
+                .col_expr(marks::Column::UpdatedAt, Expr::val(now))
+                .exec(tx)
+                .await
+                .map_err(database_error)?;
+            if result.rows_affected != 1 {
+                return Err(StorageError::Corrupt);
+            }
+            Ok(())
+        })
+        .await
+        .map_err(StorageError::from)
+}
+
+async fn append(store: &dyn BlobStore, entry: &JournalEntry) -> Result<(), StorageError> {
+    timeout(
+        JOURNAL_TIMEOUT,
+        store.append_journal(&entry.name, entry.bytes.clone()),
+    )
+    .await
+    .map_err(|_| anyhow!("journal write timed out"))?
+    .map_err(|error| StorageError::Other(error.into()))
+}
+
+async fn set_journaled<C: ConnectionTrait>(tx: &C, ids: &[Uuid]) -> Result<(), StorageError> {
+    let now = database_time(tx).await?;
+    entries::Entity::update_many()
+        .filter(entries::Column::Id.is_in(ids.iter().copied()))
+        .filter(entries::Column::JournaledAt.is_null())
+        .col_expr(entries::Column::JournaledAt, Expr::val(now))
+        .exec(tx)
+        .await
+        .map_err(database_error)?;
+    Ok(())
+}
+
+fn form(
+    id: Uuid,
+    created_at: DateTimeWithTimeZone,
+    parts: Value,
+    tombstones: Vec<TombstoneForm>,
+) -> Result<EntryForm, StorageError> {
+    Ok(EntryForm {
+        version: ENTRY_VERSION,
+        id,
+        created_at: DateTimeUtc::from(created_at)
+            .format(FORM_TIME_FORMAT)
+            .to_string(),
+        parts: serde_json::from_value(parts).map_err(anyhow::Error::from)?,
+        tombstones,
+    })
+}
+
+fn entry_name(created_at: DateTimeWithTimeZone, id: Uuid) -> String {
+    format!(
+        "{}-{id}",
+        DateTimeUtc::from(created_at).format(NAME_TIME_FORMAT)
+    )
+}
+
+fn parse_entry(entry: &JournalEntry) -> Result<(EntryForm, DateTimeWithTimeZone), StorageError> {
+    let form: EntryForm =
+        serde_json::from_slice(&entry.bytes).map_err(|_| StorageError::Corrupt)?;
+    let created_at: DateTime<Utc> =
+        NaiveDateTime::parse_from_str(&form.created_at, FORM_TIME_FORMAT)
+            .map_err(|_| StorageError::Corrupt)?
+            .and_utc();
+    if form.version != ENTRY_VERSION
+        || created_at.format(FORM_TIME_FORMAT).to_string() != form.created_at
+        || entry_name(created_at.into(), form.id) != entry.name
+    {
+        return Err(StorageError::Corrupt);
+    }
+    for tombstone in &form.tombstones {
+        tombstone.erasure()?;
+    }
+    Ok((form, created_at.into()))
+}
+
+async fn apply_entry(
+    tx: &DatabaseTransaction,
+    registry: &ErasureRegistry,
+    form: &EntryForm,
+    created_at: DateTimeWithTimeZone,
+) -> Result<bool, StorageError> {
+    let now = database_time(tx).await?;
+    let inserted = entries::Entity::insert(entries::ActiveModel {
+        id: Set(form.id),
+        created_at: Set(created_at),
+        parts: Set(serde_json::to_value(&form.parts).map_err(anyhow::Error::from)?),
+        journaled_at: Set(Some(now)),
+    })
+    .on_conflict(
+        OnConflict::column(entries::Column::Id)
+            .do_nothing()
+            .to_owned(),
+    )
+    .try_insert()
+    .exec(tx)
+    .await
+    .map_err(database_error)?;
+    match inserted {
+        TryInsertResult::Conflicted => return Ok(false),
+        TryInsertResult::Empty => return Err(StorageError::Corrupt),
+        TryInsertResult::Inserted(_) => (),
+    }
+    for (name, part) in &form.parts {
+        registry
+            .replay(name)
+            .ok_or_else(|| {
+                StorageError::InvalidScope(format!("unregistered erasure part: {name}"))
+            })?
+            .replay(tx, part)
+            .await?;
+    }
+    let mut erasures = form
+        .tombstones
+        .iter()
+        .map(|tombstone| Ok((tombstone.id, tombstone.erasure()?)))
+        .collect::<Result<Vec<_>, StorageError>>()?;
+    erasures.sort_by_key(|(_, erasure)| (lock_order(erasure.scope.kind), erasure.scope.id));
+    // Each tombstone locks its key root to leaf before recording the dependent purge row.
+    for (id, erasure) in erasures {
+        erase_key(tx, &erasure, created_at).await?;
+        record_tombstone(tx, &erasure, form.id, TombstoneStamp { id, created_at }).await?;
+    }
+    Ok(true)
+}

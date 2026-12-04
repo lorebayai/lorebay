@@ -1,5 +1,7 @@
 use sea_orm_migration::prelude::*;
 
+use crate::erasure::database_now;
+
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
 
@@ -45,7 +47,8 @@ impl MigrationTrait for Migration {
         for index in erasure_indexes() {
             manager.create_index(index).await?;
         }
-        // TODO(#343): create and seed `erasure_journal_mark` with the journal.
+        manager.create_table(journal_mark_table()).await?;
+        seed_journal_mark(manager).await?;
         Ok(())
     }
 }
@@ -66,6 +69,15 @@ enum ErasureEntries {
     JournaledAt,
     Parts,
     Table,
+}
+
+#[derive(DeriveIden)]
+enum ErasureJournalMark {
+    CreatedAt,
+    Id,
+    Mark,
+    Table,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]
@@ -188,6 +200,48 @@ fn entries_table() -> TableCreateStatement {
                 .not_null(),
         )
         .to_owned()
+}
+
+fn journal_mark_table() -> TableCreateStatement {
+    use ErasureJournalMark as M;
+    Table::create()
+        .table(M::Table)
+        .col(ColumnDef::new(M::Id).boolean().not_null())
+        .primary_key(Index::create().name("erasure_journal_mark_pkey").col(M::Id))
+        .col(
+            ColumnDef::new(M::Mark)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(M::CreatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .col(
+            ColumnDef::new(M::UpdatedAt)
+                .timestamp_with_time_zone()
+                .not_null(),
+        )
+        .check((
+            Alias::new("erasure_journal_mark_id_check"),
+            Expr::col(M::Id).eq(true),
+        ))
+        .to_owned()
+}
+
+async fn seed_journal_mark(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    use ErasureJournalMark as M;
+    let db = manager.get_connection();
+    let now = database_now(db).await?;
+    db.execute(
+        Query::insert()
+            .into_table(M::Table)
+            .columns([M::Id, M::Mark, M::CreatedAt, M::UpdatedAt])
+            .values_panic([true.into(), now.into(), now.into(), now.into()]),
+    )
+    .await?;
+    Ok(())
 }
 
 fn tombstones_table() -> TableCreateStatement {

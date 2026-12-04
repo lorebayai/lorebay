@@ -10,7 +10,7 @@ use opentelemetry::{
     metrics::{Counter, Meter},
 };
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
-use sea_orm::sea_query::{Expr, ExprTrait, Func, LockBehavior, LockType};
+use sea_orm::sea_query::{Expr, ExprTrait, Func, LockBehavior, LockType, Query};
 use sea_orm::{
     ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, Set,
@@ -19,9 +19,11 @@ use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 use uuid::Uuid;
 
+use super::journal::{journal_pending, move_mark};
 use super::purge_rows::new_row;
 use super::{BYTES, database_error, database_time, scope_kind};
 use crate::entity::purge_rows::{Column as P, Entity as Rows, Model};
+use crate::entity::{erasure_entries, erasure_tombstones};
 use crate::{
     BlobStore, ErasureCause, ErasureRegistry, KeyRange, PurgeClass, PurgeFunction, PurgeRequest,
     Scope, StorageError,
@@ -125,9 +127,9 @@ struct FunctionOutcome {
 
 impl PurgeJob {
     async fn run_round(&self, context: &JobContext) -> Result<(), StorageError> {
-        context
-            .step(self.alert(context.database().connection()))
-            .await?;
+        if !self.prepare_round(context).await? {
+            return Ok(());
+        }
         let mut active: Option<Model> = None;
         let mut parked = Vec::new();
         let mut blocked = HashSet::new();
@@ -179,6 +181,23 @@ impl PurgeJob {
         Ok(())
     }
 
+    async fn prepare_round(&self, context: &JobContext) -> Result<bool, StorageError> {
+        context
+            .step(self.alert(context.database().connection()))
+            .await?;
+        journal_pending(context, self.store.as_ref()).await?;
+        if context.is_stopping() {
+            return Ok(false);
+        }
+        context
+            .step(move_mark(
+                context.database(),
+                self.store.capabilities().erasure_journal,
+            ))
+            .await?;
+        Ok(true)
+    }
+
     async fn claim(
         &self,
         context: &JobContext,
@@ -224,6 +243,9 @@ impl PurgeJob {
             .order_by_asc(P::DueAt)
             .order_by_asc(P::Id)
             .limit(1);
+        if self.store.capabilities().erasure_journal {
+            query = query.filter(journaled());
+        }
         if tx.get_database_backend() == DbBackend::Postgres {
             query = query.lock_with_behavior(LockType::Update, LockBehavior::SkipLocked);
         }
@@ -537,6 +559,24 @@ fn available(now: DateTimeWithTimeZone) -> Condition {
     Condition::any()
         .add(P::ClaimedUntil.is_null())
         .add(P::ClaimedUntil.lte(now))
+}
+
+fn journaled() -> Condition {
+    use erasure_entries::{Column as E, Entity as Entries};
+    use erasure_tombstones::{Column as T, Entity as Tombstones};
+    let unjournaled = Query::select()
+        .expr(Expr::val(1))
+        .from(Tombstones)
+        .inner_join(
+            Entries,
+            Expr::col((Entries, E::Id)).eq(Expr::col((Tombstones, T::EntryId))),
+        )
+        .and_where(Expr::col((Tombstones, T::Id)).eq(Expr::col((Rows, P::TombstoneId))))
+        .and_where(Expr::col((Entries, E::JournaledAt)).is_null())
+        .to_owned();
+    Condition::any()
+        .add(P::TombstoneId.is_null())
+        .add(Expr::exists(unjournaled).not())
 }
 
 fn timestamp(time: SystemTime) -> DateTimeWithTimeZone {

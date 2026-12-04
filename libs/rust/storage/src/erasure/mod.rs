@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 pub use jobs::*;
+pub use journal::{journal_entry, reapply_journal};
 pub use orphans::*;
 pub use purge_rows::{record_bytes, take_bytes};
 pub use registry::*;
@@ -17,6 +18,7 @@ pub(crate) use tombstones::{key_tombstones, refuse_tombstones};
 use crate::{Scope, ScopeKind, StorageError};
 
 mod jobs;
+mod journal;
 mod key_rows;
 mod orphans;
 mod purge_rows;
@@ -26,7 +28,7 @@ mod tombstones;
 const BYTES: &str = "bytes";
 const LOCATION: &str = "location";
 
-/// Each registered part's replay input, keyed by its purge function's name.
+/// Each registered part's replay input, keyed by its purge function's name; IDs only, never text.
 pub type ErasureParts = BTreeMap<String, Value>;
 
 /// Each cause records a separate permanent tombstone for the same scope.
@@ -116,12 +118,17 @@ fn database_error(error: DbErr) -> StorageError {
 }
 
 async fn database_time<C: ConnectionTrait>(db: &C) -> Result<DateTimeWithTimeZone, StorageError> {
+    database_now(db).await.map_err(database_error)
+}
+
+pub(crate) async fn database_now<C: ConnectionTrait>(
+    db: &C,
+) -> Result<DateTimeWithTimeZone, DbErr> {
     let row = db
         .query_one(Query::select().expr_as(Expr::current_timestamp(), Alias::new("now")))
-        .await
-        .map_err(database_error)?
-        .ok_or(StorageError::Corrupt)?;
-    let now: DateTimeUtc = row.try_get("", "now").map_err(database_error)?;
+        .await?
+        .ok_or_else(|| DbErr::Custom("database clock returned no row".to_owned()))?;
+    let now: DateTimeUtc = row.try_get("", "now")?;
     Ok(now.into())
 }
 

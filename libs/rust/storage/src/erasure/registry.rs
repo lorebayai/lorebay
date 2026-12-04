@@ -59,7 +59,8 @@ pub trait PurgeFunction: Send + Sync {
         request: &'a PurgeRequest<'a>,
     ) -> BoxFuture<'a, Result<PurgeStep, StorageError>>;
 
-    /// Re-applies this function's extra state inside the journal replay transaction.
+    /// Re-applies this part inside the replay's 1-second write; functions registered under
+    /// one name share this replay.
     fn replay<'a>(
         &'a self,
         tx: &'a DatabaseTransaction,
@@ -83,6 +84,7 @@ pub struct ErasureRegistry {
     pub(super) functions:
         HashMap<(ScopeKind, ErasureCause), BTreeMap<String, Arc<dyn PurgeFunction>>>,
     pub(super) owners: Vec<Arc<dyn LocationOwner>>,
+    replays: BTreeMap<String, Arc<dyn PurgeFunction>>,
 }
 
 impl ErasureRegistry {
@@ -92,9 +94,13 @@ impl ErasureRegistry {
         owners: Vec<Arc<dyn LocationOwner>>,
     ) -> Result<Self, StorageError> {
         let mut registered: HashMap<_, BTreeMap<_, _>> = HashMap::new();
+        let mut replays = BTreeMap::new();
         for function in functions {
             let key = (function.scope_kind(), function.cause());
             let name = function.name().to_owned();
+            replays
+                .entry(name.clone())
+                .or_insert_with(|| function.clone());
             if registered
                 .entry(key)
                 .or_default()
@@ -111,6 +117,7 @@ impl ErasureRegistry {
         Ok(Self {
             functions: registered,
             owners,
+            replays,
         })
     }
 
@@ -120,6 +127,10 @@ impl ErasureRegistry {
         cause: ErasureCause,
     ) -> Option<&BTreeMap<String, Arc<dyn PurgeFunction>>> {
         self.functions.get(&(scope.kind, cause))
+    }
+
+    pub(super) fn replay(&self, name: &str) -> Option<&Arc<dyn PurgeFunction>> {
+        self.replays.get(name)
     }
 }
 
