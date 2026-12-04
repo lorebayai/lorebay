@@ -1,0 +1,415 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { QueueRow } from "@lorebay/ui/queue-row";
+import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
+import { RequestChip } from "@lorebay/ui/request-chip";
+import { useState, type RefObject } from "react";
+import {
+  RequestManagementForm,
+  RequestManagementMenu,
+  type ManagementMode,
+} from "../../../spaces/requests/hand-off/hand-off-view";
+import {
+  needsStepUp,
+  type DecisionDetails,
+  type Receipt,
+  type Request,
+} from "../../../spaces/requests/request";
+import {
+  RequestDetail,
+  RequestReference,
+} from "../../../spaces/requests/waiting-on-you/request-detail";
+import { ActivityDetail } from "./all";
+import { isOpenRequest, type Activity } from "./activity";
+import {
+  requestWords,
+  type InboxDecisionBinding,
+  type InboxViewProps,
+} from "./inbox-model";
+import { requestActor } from "./waiting-list";
+import css from "./inbox-view.module.css";
+
+export function receiptOf(
+  item: Activity,
+  view: InboxViewProps,
+  takeBack?: () => void,
+  undoTakeBack?: () => void,
+): Receipt | undefined {
+  const { receipt, minutes, id } = item;
+  if (!receipt || view.heldPicks[id]) return undefined;
+  const when = view.readTime(minutes).label;
+  if (view.takenBack === id)
+    return {
+      words: "Taken back",
+      when,
+      action: undoTakeBack && { label: "Undo", run: undoTakeBack },
+    };
+  const outcome = view.outcomes[id];
+  return {
+    words:
+      outcome?.message ??
+      [outcome?.actor ?? item.actor, receipt.verb.toLowerCase(), receipt.text]
+        .filter(Boolean)
+        .join(" "),
+    detail: [receipt.channel, receipt.reply && `you said “${receipt.reply}”`]
+      .filter(Boolean)
+      .join(" · "),
+    when,
+    trail: view.receiptTrails?.[id],
+    action: takeBack && { label: "Not me", run: takeBack },
+  };
+}
+
+export function InboxRecord({
+  view,
+  request,
+  activity,
+  answerScope,
+  focusPane,
+  viewed,
+  onView,
+  undo,
+  takeBack,
+  readChange,
+  writeManagement,
+  busy,
+  next,
+  decide,
+  showEffects,
+}: {
+  view: InboxViewProps;
+  request?: Request;
+  activity?: Activity;
+  answerScope: RefObject<HTMLElement | null>;
+  focusPane: () => void;
+  viewed: Readonly<Record<string, readonly string[]>>;
+  onView: (id: string, changes: readonly string[]) => void;
+  undo: (id: string) => (() => void) | undefined;
+  takeBack: (activity: Activity, undoing?: boolean) => (() => void) | undefined;
+  readChange: (activity: Activity, read: boolean) => void;
+  busy: ReadonlySet<string>;
+  writeManagement: (
+    request: Request,
+    intent: "transfer" | "later",
+    choice: string,
+    reason?: string,
+    done?: () => void,
+  ) => void;
+  next: (id: string) => void;
+  showEffects: () => void;
+  decide: (
+    request: Request,
+    binding: InboxDecisionBinding,
+    answer: string,
+    pointer?: boolean,
+    details?: DecisionDetails,
+  ) => void;
+}) {
+  const [mode, setMode] = useState<ManagementMode>(
+    view.initiallyManage ?? "menu",
+  );
+  const [foldId, setFoldId] = useState<string>();
+  const { phone, actors, spaces, readTime } = view;
+  const readAction =
+    phone &&
+    view.tab === "all" &&
+    activity?.updateId &&
+    !isOpenRequest(activity)
+      ? {
+          unread: view.unread.has(activity.id),
+          disabled: busy.has(`read:${activity.updateId}`),
+          toggle: () => {
+            readChange(activity, view.unread.has(activity.id));
+          },
+        }
+      : undefined;
+
+  function openFoldChild(id?: string) {
+    setFoldId(id);
+    setMode("menu");
+    focusPane();
+  }
+
+  const takeBackAction = activity && takeBack(activity);
+  const receipt =
+    activity &&
+    receiptOf(
+      activity,
+      view,
+      takeBackAction &&
+        (activity.receipt?.effect ? showEffects : takeBackAction),
+      takeBack(activity, true),
+    );
+
+  if (!request)
+    return (
+      activity && (
+        <ActivityDetail
+          item={activity}
+          phone={phone}
+          actors={actors}
+          spaces={spaces}
+          readTime={readTime}
+          readAction={readAction}
+          navigation={view.navigation}
+          receipt={
+            receipt && (
+              <OutcomeLine
+                words={receipt.words}
+                detail={receipt.detail}
+                action={receipt.action}
+              />
+            )
+          }
+        />
+      )
+    );
+
+  const current = request.fold?.find(({ id }) => id === foldId) ?? request;
+  const { id } = current;
+  const targetSpace = spaces[current.target.spaceId];
+  const space = targetSpace && {
+    href: targetSpace.href,
+    label: targetSpace.name,
+  };
+  const outcome = view.outcomes[id];
+  const held = view.heldPicks[id];
+  const callbacks = view.decisions?.[id];
+  const allowed =
+    !(view.canDecide && !view.canDecide(current)) &&
+    !view.unavailable?.[id] &&
+    !busy.has(`decision:${id}`);
+  const stepUp = needsStepUp(current);
+  const inlineAllowed = (verb: string) =>
+    allowed &&
+    !!callbacks?.inline?.[verb] &&
+    (!view.offline || verb === "Answered");
+  const changesDecisions = allowed &&
+    !stepUp &&
+    !view.offline &&
+    callbacks && {
+      approve: (change: string) => {
+        const binding = callbacks.changes?.[change]?.approve;
+        return (
+          binding &&
+          (() => {
+            decide(current, binding, "");
+          })
+        );
+      },
+      decline: (change: string) => {
+        const binding = callbacks.changes?.[change]?.decline;
+        return (
+          binding &&
+          ((reason: string) => {
+            decide(current, binding, "", false, { reason });
+          })
+        );
+      },
+      approveRemaining:
+        callbacks.approveRemaining &&
+        (() => {
+          const binding = callbacks.approveRemaining;
+          if (binding) decide(current, binding, "");
+        }),
+    };
+  const notice =
+    view.remoteOutcome === id
+      ? {
+          words: outcome?.message ?? "This request was answered elsewhere",
+          detail: outcome?.answer,
+          when: current.age,
+          action: {
+            label: "Next request",
+            run: () => {
+              next(id);
+            },
+          },
+        }
+      : view.offline && held && outcome
+        ? {
+            words: `${outcome.verb} ${outcome.answer}`,
+            detail: "Offline · Held until you’re back online.",
+            when: current.age,
+            action: {
+              label: "Undo",
+              run: () => {
+                undo(id);
+              },
+            },
+          }
+        : receipt || outcome
+          ? undefined
+          : (view.unavailable?.[id] ??
+            (view.canDecide && !view.canDecide(current)
+              ? {
+                  words: "You can read this request.",
+                  when: current.age,
+                }
+              : view.offline && current.kind !== "Question"
+                ? {
+                    words: "Reconnect to decide this request.",
+                    when: current.age,
+                  }
+                : undefined));
+
+  if (current.fold)
+    return (
+      <RequestPane>
+        <RequestChip kind={current.kind} blocking={current.blocking} />
+        <RequestReference
+          space={space}
+          request={current}
+          navigation={view.navigation}
+        />
+        <h2 tabIndex={-1} data-pane-heading className={css.foldTitle}>
+          {current.question}
+        </h2>
+        <div className={css.foldList}>
+          {current.fold.map((child) => {
+            const outcome = view.outcomes[child.id];
+            const error = view.errors?.[child.id];
+            return (
+              <QueueRow
+                key={child.id}
+                id={child.id}
+                kind={child.kind}
+                actor={requestActor(child, actors)}
+                phone={phone}
+                when={child.age}
+                words={requestWords(child)}
+                detail={
+                  error ??
+                  (outcome
+                    ? `${outcome.verb} ${outcome.answer}`
+                    : `${child.asker} · ${child.target.title}`)
+                }
+                detailError={!!error}
+                detailSuffix={outcome || error ? undefined : child.note}
+                pressed={false}
+                choose={() => {
+                  openFoldChild(child.id);
+                }}
+                onUndo={undo(child.id)}
+              />
+            );
+          })}
+        </div>
+      </RequestPane>
+    );
+
+  const policy = view.management?.[id];
+  const managed =
+    ((policy?.transfer && view.onTransfer) ||
+      (policy?.canAcknowledge && view.onAnswerLater)) &&
+    !view.alsoDecide?.some((request) => request.id === id) &&
+    !receipt &&
+    !outcome &&
+    !view.offline &&
+    !view.unavailable?.[id] &&
+    (!notice || policy.transfer?.intent === "reassign");
+  const management = {
+    request: current,
+    phone,
+    transfer: view.onTransfer ? policy?.transfer : undefined,
+    days:
+      policy?.canAcknowledge && view.onAnswerLater
+        ? (view.answerDays ?? [])
+        : [],
+    openInitially: view.initiallyMenu,
+    mode,
+    onMode: setMode,
+    onTransfer: (person: string, reason: string) => {
+      writeManagement(current, "transfer", person, reason, () => {
+        if (policy?.transfer?.intent === "reassign") return;
+        if (foldId) openFoldChild();
+        else next(id);
+      });
+    },
+    onLater: (day: string) => {
+      writeManagement(current, "later", day);
+    },
+  };
+  const form = managed &&
+    (mode === "hand-off"
+      ? policy.transfer
+      : mode === "answer-later" && policy.canAcknowledge) && (
+      <RequestManagementForm {...management} />
+    );
+  const reassigning =
+    mode === "hand-off" && policy?.transfer?.intent === "reassign";
+  return (
+    <>
+      <RequestDetail
+        key={[
+          id,
+          ...Object.values(callbacks?.inline ?? {}).flatMap((decision) =>
+            decision ? [decision.operation, decision.version] : [],
+          ),
+        ].join(":")}
+        request={current}
+        shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? true}
+        answerScope={answerScope}
+        actor={requestActor(current, actors)}
+        space={space}
+        provenance={view.provenance[id] ?? []}
+        outcome={outcome}
+        receipt={receipt}
+        notice={notice}
+        chatHint={view.chatHints?.[id]}
+        back={
+          foldId && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                openFoldChild();
+              }}
+            >
+              Back to grouped requests
+            </Button>
+          )
+        }
+        management={managed && <RequestManagementMenu {...management} />}
+        actionOverride={reassigning ? undefined : form || undefined}
+        error={view.errors?.[id]}
+        phone={phone}
+        offline={view.offline}
+        afterActions={
+          readAction && (
+            <Button
+              variant="ghost"
+              disabled={readAction.disabled}
+              onClick={readAction.toggle}
+            >
+              {readAction.unread ? "Mark as read" : "Mark as unread"}
+            </Button>
+          )
+        }
+        settled={view.settledChanges[id] ?? {}}
+        navigation={view.navigation}
+        isDecisionAllowed={inlineAllowed}
+        changesDecisions={changesDecisions || undefined}
+        approveLabel={callbacks?.inline?.Approved?.label}
+        approveAccessibleName={callbacks?.inline?.Approved?.accessibleName}
+        approveBlocked={callbacks?.approveBlocked}
+        held={held}
+        initialDecisionForm={view.initialDecisionForm}
+        initialKnowledgeDecline={view.initialKnowledgeDecline}
+        initialWriteAnswer={view.initialWriteAnswer}
+        onDecision={(verb, answer, pointer, details) => {
+          const binding = callbacks?.inline?.[verb];
+          if (binding && inlineAllowed(verb))
+            decide(current, binding, answer, pointer, details);
+        }}
+        viewed={viewed[id] ?? []}
+        onView={(changes) => {
+          onView(id, changes);
+        }}
+        onUndo={undo(id)}
+      />
+      {reassigning && form}
+    </>
+  );
+}

@@ -1,0 +1,1337 @@
+"use client";
+
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@lorebay/ui/accordion";
+import { ActorMark } from "@lorebay/ui/actor-mark";
+import { AgentMark } from "@lorebay/ui/agent-mark";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
+import { Button } from "@lorebay/ui/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { Link } from "@lorebay/ui/link";
+import { MarkdownView } from "@lorebay/ui/markdown-view";
+import { RequestChip } from "@lorebay/ui/request-chip";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import { Tag } from "@lorebay/ui/tag";
+import { ArrowLeft, Eye, MessageSquare } from "lucide-react";
+import {
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { isReleased } from "../../../../release";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  isPlainLinkClick,
+} from "../../../../shell/route-navigation";
+import { OverlayPresence } from "../../../../shell/overlay-presence";
+import {
+  CommentsPanel,
+  commentLauncher,
+  type RecordComments,
+} from "../../comments/comments-panel";
+import { ChangeActions } from "../../requests/waiting-on-you/knowledge-review";
+import { knowledgeLinks } from "../library/model";
+import css from "./focused-review.module.css";
+import {
+  ReviewChangeActions,
+  type FormDraft,
+  type FormMode,
+} from "./review-change-actions";
+import {
+  ChangeEvidence,
+  ResultPreview,
+  type DiffLayout,
+} from "./review-evidence";
+import {
+  changeRevision,
+  changeStatus,
+  isRuleChange,
+  previewApprovals,
+  proposalDecisions,
+  reversalApplies,
+  reviewAfter,
+  type ReviewChange as Change,
+  type Decision,
+  type Decisions,
+  type ReviewProposal as Proposal,
+  type ReviewContext,
+  type ReviewDrafts,
+  type ReviewEntryIntent,
+  type ReviewEdits,
+  type ReviewOpening,
+} from "./review-model";
+import {
+  RuleConfirmation,
+  ruleImpact,
+  ruleOperation,
+  type RuleConfirmationSnapshot,
+} from "./rule-confirmation";
+
+const changeKinds = {
+  edit: undefined,
+  new: "New entry",
+  move: "Move",
+  rename: "Rename",
+  remove: "Removal",
+  rule: "Becomes a Rule",
+} as const;
+
+function ChangeRowLabel({
+  change,
+  status,
+}: {
+  change: Change;
+  status?: string;
+}) {
+  const detail = [status, changeKinds[change.kind]].filter(Boolean).join(" · ");
+  return (
+    <span className={css.changeTitle}>
+      <span>{change.title}</span>
+      {detail && <span className={css.kind}>{detail}</span>}
+    </span>
+  );
+}
+
+export function FocusedReview({
+  proposal,
+  decisions: allDecisions,
+  opening,
+  context,
+  onViewedChange,
+  phone,
+  onDecision,
+  onApproveAll,
+  onEntry,
+  onBack,
+  backHref,
+  focusOnOpen,
+  arrangeConfirmation = false,
+  ruleSnapshot,
+  completedAction,
+  paneRef,
+  comments: recordComments,
+}: {
+  proposal: Proposal;
+  decisions: Decisions;
+  context: ReviewContext;
+  opening: ReviewOpening;
+  onViewedChange?: (viewed: readonly string[]) => void;
+  phone: boolean;
+  onDecision: (id: string, decision: Decision) => void;
+  onApproveAll: (decisions: Decisions) => void;
+  onEntry?: (id: string, intent?: ReviewEntryIntent) => void;
+  onBack?: () => void;
+  backHref?: string;
+  focusOnOpen: boolean;
+  arrangeConfirmation?: boolean;
+  ruleSnapshot?: Omit<RuleConfirmationSnapshot, "proposal" | "agent">;
+  completedAction?: ReactNode;
+  paneRef?: Ref<HTMLElement>;
+  comments?: RecordComments;
+}) {
+  const inheritedBase = useContext(FrameWebBase);
+  const base = context.webBase ?? inheritedBase;
+  const { navigation } = context;
+  const comments = isReleased("comments", navigation.released)
+    ? recordComments
+    : undefined;
+  const back = allowedRouteHref(base, navigation, backHref, "knowledge");
+  const backAllowed = !!(back || (!backHref && onBack));
+  function leaveReview() {
+    if (back) {
+      if (navigation.onNavigate) navigation.onNavigate(back);
+      else window.location.assign(back);
+    } else if (!backHref) onBack?.();
+  }
+  const { changes } = proposal;
+  const reversing = proposal.condition === "reversing";
+  const decisions = proposalDecisions(proposal, allDecisions);
+  const ruleChanges = changes.filter((change) => isRuleChange(change, context));
+  const ruleIds = new Set(ruleChanges.map(({ id }) => id));
+  const first = changes[0];
+  const reversalEntry =
+    reversing && first
+      ? context.entries.find(({ id }) => id === first.entryId)
+      : undefined;
+  const reversalBlocked =
+    reversing &&
+    (!first ||
+      !reversalEntry ||
+      Boolean(reversalEntry.removed) ||
+      !reversalApplies(reversalEntry.body, first));
+  const { reviewer, space: crew } = context;
+  const headingId = useId();
+  const [viewed, setViewed] = useState(() => [...opening.viewed]);
+  const latestViewed = useRef(viewed);
+  const reportViewed = useRef(onViewedChange);
+  const [phoneEnd, setPhoneEnd] = useState(!!opening.end);
+  const [open, setOpen] = useState(
+    !phone && opening.collapsed ? "" : (changes[0]?.id ?? ""),
+  );
+  const [layout, setLayout] = useState<DiffLayout>("inline");
+  const [showResult, setShowResult] = useState(!!opening.preview);
+  const [confirmation, setConfirmation] = useState<string | null>(
+    opening.confirmation && first && ruleIds.has(first.id) ? first.id : null,
+  );
+  const [ruleDrafts, setRuleDrafts] = useState<ReviewDrafts>({});
+  const preview = context.preview(
+    proposal,
+    reversalBlocked
+      ? decisions
+      : previewApprovals(proposal, decisions, ruleDrafts),
+  );
+  const { markdown: links } = knowledgeLinks(
+    preview,
+    context.baseHref,
+    undefined,
+    { base, navigation },
+  );
+  const [form, setForm] = useState<FormMode | null>(opening.form ?? null);
+  const [formDraft, setFormDraft] = useState<FormDraft>({ focus: true });
+  const activeHeading = useRef<HTMLHeadingElement>(null);
+  const paneBody = useRef<HTMLDivElement>(null);
+  const itemTriggers = useRef(new Map<string, HTMLButtonElement>());
+  const editTrigger = useRef<HTMLButtonElement>(null);
+  const declineTrigger = useRef<HTMLButtonElement>(null);
+  const restoreForm = useRef<FormMode | null>(null);
+  const focusNext = useRef(focusOnOpen);
+  const focusReady = useRef<HTMLButtonElement>(null);
+  const lastFocus = useRef<string | null>(null);
+  const [commentsOpen, setCommentsShown] = useState(false);
+  const commentsButton = useRef<HTMLButtonElement>(null);
+  const restoreComments = useRef(false);
+  const sheetFoot = useRef<HTMLDivElement>(null);
+  const sheetReturn = useRef<"launcher" | "heading">("launcher");
+  const settleFocus = useRef<"sheet" | "heading" | null>(null);
+  const paneFoot = useRef<HTMLElement>(null);
+  const commentsSheet = phone && commentsOpen && comments;
+  const single = changes.length === 1;
+  const rule = single ? ruleChanges[0] : undefined;
+  const current = single ? changes[0] : undefined;
+  const phoneIndex = Math.max(
+    0,
+    changes.findIndex(({ id }) => id === open),
+  );
+  const phoneChange = changes[phoneIndex];
+  const actionSize = phone ? "touch" : "lg";
+  const ownParty = proposal.condition === "own-party";
+  const decidedElsewhere = proposal.condition === "decided";
+  const viewer = proposal.condition === "viewer";
+  const pending = decidedElsewhere
+    ? []
+    : changes.filter(({ id, stale }) => !stale && !decisions[id]);
+  const stale = changes.filter((change) => change.stale);
+  const reviewable = changes.filter((change) => !change.stale);
+  const declined = changes.filter(
+    ({ id }) => decisions[id]?.kind === "declined",
+  ).length;
+  const approved = changes.filter(
+    ({ id }) => decisions[id]?.kind === "approved",
+  ).length;
+  const isViewed = (id: string) =>
+    viewed.includes(id) || Boolean(decisions[id]);
+  const viewedCount = reviewable.filter(({ id }) => isViewed(id)).length;
+  const hasPendingRule = pending.some(({ id }) => ruleIds.has(id));
+  const batchReady =
+    !ownParty &&
+    !viewer &&
+    !reversalBlocked &&
+    pending.length > 0 &&
+    viewedCount === reviewable.length &&
+    !hasPendingRule;
+  const confirmationRule =
+    !ownParty && !viewer && !reversalBlocked
+      ? pending.find(({ id }) => id === confirmation && ruleIds.has(id))
+      : undefined;
+  const impact =
+    confirmationRule &&
+    ruleImpact(
+      context,
+      confirmationRule,
+      reviewAfter(confirmationRule, ruleDrafts[confirmationRule.id], context),
+    );
+  const settled = Object.fromEntries(
+    reviewable.flatMap(({ id }) => {
+      const decision = decisions[id];
+      return decision
+        ? [
+            [
+              id,
+              {
+                verb:
+                  decision.kind === "approved"
+                    ? ("Approved" as const)
+                    : ("Declined" as const),
+                reason: decision.reason ?? "",
+              },
+            ],
+          ]
+        : [];
+    }),
+  );
+  const receipt = [
+    approved ? `${String(approved)} approved` : "",
+    declined ? `${String(declined)} declined` : "",
+    stale.length ? `${String(stale.length)} needs redoing` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const hasRecordedReviewer = reviewable.some(
+    ({ id }) => decisions[id]?.recordedBy,
+  );
+  const batchReceipt = pending.length ? (
+    `${String(viewedCount)} of ${String(reviewable.length)} viewed`
+  ) : (approved || declined) && !hasRecordedReviewer ? (
+    <>
+      <span>{receipt} by</span>
+      <ActorMark actor={reviewer} />
+    </>
+  ) : (
+    receipt
+  );
+
+  useLayoutEffect(() => {
+    reportViewed.current = onViewedChange;
+  }, [onViewedChange]);
+
+  useLayoutEffect(() => {
+    if (!focusNext.current) return;
+    focusNext.current = false;
+    if (phone) paneBody.current?.scrollTo(0, 0);
+    activeHeading.current?.focus({ preventScroll: phone });
+  }, [phone, confirmation, open, phoneEnd]);
+
+  useLayoutEffect(() => {
+    if (restoreForm.current) {
+      const target =
+        restoreForm.current === "edit" ? editTrigger : declineTrigger;
+      restoreForm.current = null;
+      (target.current ?? activeHeading.current)?.focus();
+    }
+    if (lastFocus.current === null) return;
+    const id = lastFocus.current;
+    lastFocus.current = null;
+    if (focusReady.current && batchReady) {
+      focusReady.current.focus();
+    } else {
+      (itemTriggers.current.get(id) ?? activeHeading.current)?.focus();
+    }
+  }, [batchReady, form, viewedCount, decisions]);
+
+  useLayoutEffect(() => {
+    const target = settleFocus.current;
+    if (!target) return;
+    settleFocus.current = null;
+    // The pane behind the sheet is inert, so the sheet takes focus back as it does on opening.
+    if (target === "sheet")
+      sheetFoot.current?.closest<HTMLElement>('[role="dialog"]')?.focus();
+    else activeHeading.current?.focus();
+  }, [decisions]);
+
+  useLayoutEffect(() => {
+    // The pane can end below the fold; the review actions stay in view beside the thread.
+    if (commentsOpen && !phone)
+      paneFoot.current?.scrollIntoView({ block: "nearest" });
+  }, [commentsOpen, phone]);
+
+  useLayoutEffect(() => {
+    if (commentsOpen || !restoreComments.current) return;
+    restoreComments.current = false;
+    commentsButton.current?.focus();
+  }, [commentsOpen]);
+
+  const sheetFinalFocus = useCallback(
+    () =>
+      sheetReturn.current === "heading"
+        ? activeHeading.current
+        : commentsButton.current,
+    [],
+  );
+
+  const markViewed = useCallback((id: string) => {
+    if (latestViewed.current.includes(id)) return;
+    const next = [...latestViewed.current, id];
+    latestViewed.current = next;
+    setViewed(next);
+    reportViewed.current?.(next);
+  }, []);
+
+  function showComments(open: boolean) {
+    setFormDraft((draft) => (draft.focus ? { ...draft, focus: false } : draft));
+    setCommentsShown(open);
+  }
+
+  function leaveComments() {
+    if (!commentsOpen) return;
+    sheetReturn.current = "heading";
+    showComments(false);
+  }
+
+  function openForm(mode: FormMode) {
+    setFormDraft({ focus: true });
+    setForm(mode);
+  }
+
+  function revealChange(id: string) {
+    leaveComments();
+    setShowResult(false);
+    setForm(null);
+    if (phone) {
+      focusNext.current = true;
+      setPhoneEnd(false);
+    }
+    setOpen(id);
+    requestAnimationFrame(() => {
+      const trigger = itemTriggers.current.get(id);
+      trigger?.focus({ preventScroll: true });
+      trigger?.scrollIntoView({ block: phone ? "start" : "nearest" });
+    });
+  }
+
+  function finish(change: Change, decision: Decision) {
+    if (
+      change.stale ||
+      decisions[change.id] ||
+      decidedElsewhere ||
+      viewer ||
+      (decision.kind === "approved" && (ownParty || reversalBlocked))
+    )
+      return;
+    markViewed(change.id);
+    setForm(null);
+    const following =
+      !phone && !single && pending.find(({ id }) => id !== change.id);
+    if (following) revealChange(following.id);
+    else if (commentsSheet) settleFocus.current = "sheet";
+    else lastFocus.current = change.id;
+    onDecision(change.id, { ...decision, revision: changeRevision(change) });
+  }
+
+  function nextChange() {
+    const next =
+      pending.find(({ id }) => !isViewed(id)) ??
+      pending.find(({ id }) => ruleIds.has(id)) ??
+      pending.find(({ id }) => id !== open) ??
+      pending[0];
+    if (!next) return;
+    revealChange(next.id);
+  }
+
+  function openStepUp(change: Change) {
+    leaveComments();
+    focusNext.current = true;
+    setForm(null);
+    setConfirmation(change.id);
+  }
+
+  function closeStepUp() {
+    focusNext.current = true;
+    setConfirmation(null);
+  }
+
+  function evidenceChange(change: Change): Change {
+    if (!ruleIds.has(change.id)) return change;
+    const after = reviewAfter(
+      change,
+      decisions[change.id] ?? ruleDrafts[change.id],
+      context,
+    );
+    const limit = ruleImpact(context, change, after);
+    const effects = change.effects.filter(
+      (effect) => !effect.startsWith("Rules limit"),
+    );
+    return {
+      ...change,
+      effects: limit ? [...effects, limit.text] : change.effects,
+    };
+  }
+
+  function submitBatch() {
+    if (!batchReady) return;
+    if (phone) leaveComments();
+    settleFocus.current = "heading";
+    onApproveAll(
+      Object.fromEntries(
+        pending.map((change) => [
+          change.id,
+          {
+            kind: "approved",
+            revision: changeRevision(change),
+          } satisfies Decision,
+        ]),
+      ),
+    );
+  }
+
+  const actions = {
+    decisions,
+    phone,
+    single,
+    ownParty,
+    decidedElsewhere,
+    form,
+    draft: formDraft,
+    reviewer,
+    agent: proposal.agent,
+    revised: proposal.condition === "revised",
+    folders: context.folders,
+    ruleDrafts,
+    ruleIds,
+    editTrigger,
+    declineTrigger,
+    isViewed,
+    onOpenForm: openForm,
+    onDraftChange: setFormDraft,
+    onCancelForm: () => {
+      restoreForm.current = form;
+      setForm(null);
+    },
+    onConfirm: (change: Change, edits?: ReviewEdits) => {
+      if (edits !== undefined) {
+        setRuleDrafts((previous) => ({ ...previous, [change.id]: edits }));
+      }
+      openStepUp(change);
+    },
+    onDecision: finish,
+    onMarkViewed: (id: string) => {
+      lastFocus.current = id;
+      markViewed(id);
+    },
+  };
+
+  const approvalLabel =
+    pending.length === changes.length
+      ? `Approve all ${String(changes.length)}`
+      : pending.length > 1
+        ? `Approve the other ${String(pending.length)}`
+        : "Approve 1";
+
+  const Heading = phone ? DialogTitle : "h2";
+  const headingProps = {
+    ref: activeHeading,
+    tabIndex: -1,
+    "data-review-heading": "",
+    onKeyDown: (event: KeyboardEvent<HTMLHeadingElement>) => {
+      if (event.key !== "ArrowLeft" || event.target !== event.currentTarget)
+        return;
+      event.preventDefault();
+      if (confirmation) closeStepUp();
+      else if (backAllowed) leaveReview();
+    },
+    ...(!phone && { id: headingId }),
+  };
+
+  function closeComments() {
+    restoreComments.current = true;
+    showComments(false);
+  }
+
+  function renderPane(body: ReactNode, foot?: ReactNode) {
+    const completed =
+      pending.length === 0 && stale.length === 0 && completedAction;
+    const pinned = (foot || completed) && (
+      <>
+        {foot}
+        {completed}
+      </>
+    );
+    const pane = (
+      <section
+        className={css.review}
+        ref={paneRef}
+        data-phone={phone || undefined}
+        aria-labelledby={phone ? undefined : headingId}
+      >
+        <div
+          className={css.paneBody}
+          ref={paneBody}
+          tabIndex={phone ? 0 : undefined}
+          role={phone ? "region" : undefined}
+          aria-label={phone ? "Proposal details" : undefined}
+          data-pinned={pinned && !commentsSheet ? "" : undefined}
+        >
+          {body}
+        </div>
+        {pinned && !commentsSheet && (
+          <footer ref={paneFoot} className={css.cardFoot}>
+            <div className={css.footScroll}>{pinned}</div>
+          </footer>
+        )}
+      </section>
+    );
+    if (!phone) return pane;
+
+    return (
+      <Dialog
+        open
+        presentation="dialog"
+        onOpenChange={(open) => {
+          if (!open && backAllowed) leaveReview();
+        }}
+      >
+        <DialogBackdrop className={css.phoneBackdrop} />
+        <DialogContent className={css.phonePane} initialFocus="content">
+          <div className={css.phoneHead}>
+            {backAllowed && (
+              <Button
+                className={css.phoneBack}
+                size="touch"
+                variant="ghost"
+                leadingIcon={ArrowLeft}
+                render={back ? <a href={back} /> : undefined}
+                onClick={(event) => {
+                  if (back) followRouteLink(event, back, navigation.onNavigate);
+                  else onBack?.();
+                }}
+              >
+                Back to Review
+              </Button>
+            )}
+          </div>
+          {pane}
+          <OverlayPresence
+            selection={
+              commentsSheet ? { record: commentsSheet, pinned } : undefined
+            }
+          >
+            {(shown, lifecycle) => (
+              <CommentsPanel
+                {...lifecycle}
+                record={shown.record}
+                layout="proposal"
+                phone
+                footer={
+                  shown.pinned && (
+                    <div ref={sheetFoot} className={css.sheetFoot}>
+                      {shown.pinned}
+                    </div>
+                  )
+                }
+                onClose={() => {
+                  showComments(false);
+                }}
+                finalFocus={sheetFinalFocus}
+              />
+            )}
+          </OverlayPresence>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+
+  const entryId = changes[0]?.entryId;
+  const entryHref =
+    entryId &&
+    allowedRouteHref(
+      base,
+      navigation,
+      context.entryHref?.(entryId),
+      "knowledge",
+    );
+  const spaceHref = allowedRouteHref(base, navigation, crew.href, "space");
+  const requestMeta = (
+    <div className={css.requestMeta}>
+      {rule ? <Tag icon={Eye}>Rule change</Tag> : <RequestChip kind="Review" />}
+      <span>{proposal.age}</span>
+    </div>
+  );
+  const reference = (
+    <div className={css.reference}>
+      {spaceHref ? (
+        <Link
+          href={spaceHref}
+          onClick={(event) => {
+            followRouteLink(event, spaceHref, navigation.onNavigate);
+          }}
+        >
+          {crew.name}
+        </Link>
+      ) : (
+        crew.name
+      )}
+      <span aria-hidden="true">·</span>
+      {entryId && entryHref ? (
+        <Link
+          href={entryHref}
+          onClick={(event) => {
+            if (onEntry && isPlainLinkClick(event)) {
+              event.preventDefault();
+              onEntry(entryId);
+            } else followRouteLink(event, entryHref, navigation.onNavigate);
+          }}
+        >
+          {reversalEntry?.name ?? proposal.title}
+        </Link>
+      ) : (
+        <span>{proposal.title}</span>
+      )}
+    </div>
+  );
+  const byline = (
+    <span className={css.byline}>
+      {reversing ? (
+        "Lorebay by rule"
+      ) : (
+        <AgentMark name={proposal.agent} harness={proposal.harness} />
+      )}{" "}
+      <span>for {proposal.sponsor}</span>
+    </span>
+  );
+  const commentsLauncher = comments && (
+    <Button
+      ref={commentsButton}
+      className={css.commentLauncher}
+      variant="ghost"
+      size={actionSize}
+      leadingIcon={MessageSquare}
+      aria-expanded={phone ? undefined : commentsOpen}
+      aria-haspopup={phone ? "dialog" : undefined}
+      onClick={() => {
+        sheetReturn.current = "launcher";
+        if (phone || !commentsOpen) showComments(true);
+        else closeComments();
+      }}
+    >
+      {commentLauncher(comments)}
+    </Button>
+  );
+  const commentsPanel = comments && commentsOpen && !phone && (
+    <CommentsPanel
+      record={comments}
+      layout="proposal"
+      phone={false}
+      autoFocus
+      onClose={closeComments}
+    />
+  );
+  const viewerFoot = (
+    <p className={css.outcome}>Viewers can read this proposal.</p>
+  );
+  function changeFoot(change: Change) {
+    return viewer && !decisions[change.id] && !change.stale ? (
+      viewerFoot
+    ) : (
+      <ReviewChangeActions change={change} {...actions} />
+    );
+  }
+
+  if (proposal.erasure) {
+    const { erasure } = proposal;
+    const recorded = changes.filter(
+      (change) => change.stale || decisions[change.id],
+    );
+    return renderPane(
+      <header className={css.requestHead}>
+        {requestMeta}
+        {reference}
+        {byline}
+        <Heading {...headingProps}>
+          Change erased by {erasure.name} ·{" "}
+          <time dateTime={erasure.isoDate}>{erasure.date}</time>
+        </Heading>
+        <p className={css.outcome}>
+          The proposal’s text, rationale and difference were erased.
+        </p>
+      </header>,
+      recorded.length > 0 && (
+        <div className={css.outcomes}>
+          {recorded.map((change) => {
+            const decision = decisions[change.id];
+            return decision ? (
+              <p key={change.id} className={css.outcome} role="status">
+                <span>{changeStatus(decision, true)} by</span>
+                <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
+                {decision.reason && <span>· {decision.reason}</span>}
+              </p>
+            ) : (
+              <ReviewChangeActions
+                key={change.id}
+                change={change}
+                {...actions}
+              />
+            );
+          })}
+        </div>
+      ),
+    );
+  }
+
+  if (reversing && first && !decisions[first.id] && !confirmationRule) {
+    const entry = reversalEntry;
+    const clean = !reversalBlocked;
+    return renderPane(
+      <>
+        <header className={css.requestHead}>
+          {requestMeta}
+          {reference}
+          {byline}
+          <Heading {...headingProps}>{proposal.title}</Heading>
+          {!clean && (
+            <p className={css.outcome}>
+              This reversal does not apply cleanly to the current text.
+            </p>
+          )}
+        </header>
+        <ChangeEvidence
+          proposal={proposal}
+          change={first}
+          context={context}
+          layout={layout}
+          result={false}
+          decisions={decisions}
+          drafts={ruleDrafts}
+          links={links}
+          onViewed={markViewed}
+          titleLevel={2}
+        />
+        {!clean && entry && (
+          <section className={css.evidence} aria-label="Current text">
+            <h3>Current text</h3>
+            <MarkdownView markdown={entry.body} entries={links} />
+          </section>
+        )}
+      </>,
+      <div className={css.actions}>
+        {clean && (
+          <Button
+            size={actionSize}
+            variant="primary"
+            onClick={() => {
+              if (rule) openStepUp(first);
+              else finish(first, { kind: "approved" });
+            }}
+          >
+            {rule ? "Continue to approval" : "Approve"}
+          </Button>
+        )}
+        {entry && !entry.removed && entryHref && onEntry && (
+          <Button
+            size={actionSize}
+            render={<a href={entryHref} />}
+            onClick={(event) => {
+              if (!isPlainLinkClick(event)) return;
+              event.preventDefault();
+              onEntry(first.entryId, {
+                kind: "edit-reversal",
+                proposalId: proposal.id,
+                changeId: first.id,
+              });
+            }}
+          >
+            Edit entry
+          </Button>
+        )}
+        <Button
+          size={actionSize}
+          onClick={() => {
+            finish(first, { kind: "declined" });
+          }}
+        >
+          Dismiss proposal
+        </Button>
+      </div>,
+    );
+  }
+
+  if (confirmationRule) {
+    const draft = ruleDrafts[confirmationRule.id];
+    const operation = ruleOperation(confirmationRule, context);
+    const stepUp = confirmationRule.stepUp;
+    const handoff =
+      stepUp &&
+      isReleased("step_up", navigation.released) &&
+      allowedRouteHref(base, navigation, stepUp.href, [
+        "request_link",
+        "goal_link",
+        "step_up_link",
+      ]);
+    const confirm = (!stepUp || handoff) && (
+      <Button
+        size={actionSize}
+        variant="primary"
+        disabled={!impact || Boolean(impact.restriction)}
+        data-agent-confirm={`${operation} this Rule`}
+        render={handoff ? <a href={handoff} /> : undefined}
+        onClick={(event) => {
+          if (!impact || impact.restriction) return;
+          if (handoff) {
+            followRouteLink(event, handoff, navigation.onNavigate);
+            return;
+          }
+          closeStepUp();
+          finish(confirmationRule, { kind: "approved", ...draft });
+        }}
+      >
+        Approve Rule
+      </Button>
+    );
+    const cancel = (
+      <Button
+        size={actionSize}
+        variant={arrangeConfirmation ? "secondary" : "ghost"}
+        onClick={closeStepUp}
+      >
+        Back to Rule change
+      </Button>
+    );
+    return renderPane(
+      <>
+        <header className={css.requestHead}>
+          {requestMeta}
+          {reference}
+          {byline}
+          <Heading {...headingProps}>Approve Rule change</Heading>
+        </header>
+        <RuleConfirmation
+          rule={confirmationRule}
+          after={reviewAfter(confirmationRule, draft, context)}
+          entries={links}
+          impact={impact}
+          context={context}
+          snapshot={
+            ruleSnapshot && {
+              ...ruleSnapshot,
+              proposal: proposal.id,
+              agent: { name: proposal.agent, harness: proposal.harness },
+            }
+          }
+        />
+      </>,
+      <div
+        className={css.actions}
+        data-confirmation={arrangeConfirmation || undefined}
+      >
+        {arrangeConfirmation && !phone ? (
+          <>
+            {cancel}
+            {confirm}
+          </>
+        ) : (
+          <>
+            {confirm}
+            {cancel}
+          </>
+        )}
+      </div>,
+    );
+  }
+
+  const countWord =
+    ["", "one", "two", "three"][pending.length] ?? pending.length;
+  const words =
+    pending.length === 0
+      ? stale.length
+        ? "Needs redoing"
+        : "Review complete"
+      : rule
+        ? `Review the Rule change to ${proposal.title}.`
+        : `Review ${String(countWord)} ${pending.length === 1 ? "change" : "changes"} to ${proposal.title}.`;
+  const notices = (
+    <>
+      {proposal.condition === "revised" && (
+        <p className={css.outcome} role="status">
+          Changed since you opened it. Read the updated words before approving.
+        </p>
+      )}
+      {ownParty && (
+        <p className={css.outcome}>
+          Your agent proposed this, so an owner or admin approves it.
+        </p>
+      )}
+    </>
+  );
+  const rationale = (!reversing || proposal.rationale) && (
+    <p className={css.rationale}>
+      <q>{proposal.rationale}</q>
+    </p>
+  );
+  const header = (
+    <header className={css.requestHead}>
+      {requestMeta}
+      {reference}
+      {byline}
+      <Heading {...headingProps}>{words}</Heading>
+      {notices}
+      {rationale}
+      {commentsLauncher}
+    </header>
+  );
+  const tools = (
+    <div className={css.tools}>
+      <SegmentedControl
+        className={css.wideToggle}
+        aria-label="Difference layout"
+        value={layout}
+        onValueChange={(value) => {
+          if (value === "inline" || value === "side-by-side") {
+            setShowResult(false);
+            setLayout(value);
+          }
+        }}
+      >
+        <SegmentedControlItem className={css.toolOption} value="inline">
+          Inline
+        </SegmentedControlItem>
+        <SegmentedControlItem className={css.toolOption} value="side-by-side">
+          Side by side
+        </SegmentedControlItem>
+      </SegmentedControl>
+      <Button
+        size="lg"
+        variant="ghost"
+        onClick={() => {
+          setForm(null);
+          setShowResult((value) => !value);
+        }}
+      >
+        {showResult ? "Back to changes" : "Preview as approved"}
+      </Button>
+    </div>
+  );
+
+  if (decidedElsewhere) {
+    const settlement = proposal.settlement;
+    return renderPane(
+      <>
+        <header className={css.requestHead}>
+          {requestMeta}
+          {reference}
+          {byline}
+          <Heading {...headingProps} className={css.decisionTitle}>
+            {settlement ? (
+              <>
+                <Avatar size="sm" aria-hidden="true">
+                  <AvatarFallback>{settlement.initials}</AvatarFallback>
+                </Avatar>
+                <span>{settlement.name} approved this</span>
+              </>
+            ) : (
+              "Already decided"
+            )}
+          </Heading>
+          {settlement && (
+            <time className={css.meta} dateTime={settlement.isoDate}>
+              {settlement.date}
+            </time>
+          )}
+          {commentsLauncher}
+        </header>
+        {commentsPanel || (
+          <>
+            {changes.map((change) => (
+              <MarkdownView
+                key={change.id}
+                markdown={change.after}
+                entries={links}
+                variant="compact"
+                headingLevel={3}
+              />
+            ))}
+            {rationale}
+          </>
+        )}
+      </>,
+    );
+  }
+
+  if (phone && phoneChange) {
+    function openEnd() {
+      leaveComments();
+      focusNext.current = true;
+      setShowResult(false);
+      setPhoneEnd(true);
+    }
+    if (phoneEnd && !single) {
+      return renderPane(
+        <>
+          {header}
+          {!ownParty && (
+            <p role="status" className={css.outcome}>
+              {batchReceipt}
+            </p>
+          )}
+          <ul className={css.phoneSummary} aria-label="Changes in this batch">
+            {changes.map((change) => {
+              const status = changeStatus(
+                decisions[change.id],
+                ownParty ? undefined : isViewed(change.id),
+                change.stale,
+              );
+              return (
+                <li key={change.id}>
+                  <Button
+                    variant="ghost"
+                    size="touch"
+                    onClick={() => {
+                      revealChange(change.id);
+                    }}
+                  >
+                    <span className={css.phoneSummaryWords}>
+                      <strong>{change.title}</strong>
+                      {status && <span>{status}</span>}
+                    </span>
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </>,
+        viewer && pending.length > 0
+          ? viewerFoot
+          : !ownParty && pending.length > 0 && (
+              <div className={css.phoneStack}>
+                <Button
+                  variant="primary"
+                  size="touch"
+                  disabled={!batchReady}
+                  onClick={submitBatch}
+                >
+                  {approvalLabel}
+                </Button>
+                {!batchReady && (
+                  <p className={css.outcome}>
+                    View every change you can approve to approve them together.
+                  </p>
+                )}
+              </div>
+            ),
+      );
+    }
+    const status = changeStatus(
+      decisions[phoneChange.id],
+      ownParty ? undefined : isViewed(phoneChange.id),
+      phoneChange.stale,
+    );
+    const kind = changeKinds[phoneChange.kind];
+    const followingChange = changes[phoneIndex + 1];
+    return renderPane(
+      <>
+        <header className={css.requestHead}>
+          <p className={css.meta} aria-live="polite">
+            Change {phoneIndex + 1} of {changes.length}
+            {status && ` · ${status.toLowerCase()}`}
+          </p>
+          <div className={css.changeHeading}>
+            <Heading {...headingProps}>{phoneChange.title}</Heading>
+            {kind && <span className={css.kind}>{kind}</span>}
+          </div>
+          {reference}
+          <div className={css.phoneAttribution}>
+            {byline}
+            <span>{proposal.age}</span>
+          </div>
+          {notices}
+          {rationale}
+          {commentsLauncher}
+        </header>
+        <SegmentedControl
+          className={css.phoneToggle}
+          aria-label="Change preview"
+          value={showResult ? "result" : "changes"}
+          onValueChange={(value) => {
+            if (!value) return;
+            setForm(null);
+            setShowResult(value === "result");
+          }}
+        >
+          <SegmentedControlItem className={css.phoneToggleItem} value="changes">
+            Changes
+          </SegmentedControlItem>
+          <SegmentedControlItem className={css.phoneToggleItem} value="result">
+            Result
+          </SegmentedControlItem>
+        </SegmentedControl>
+        <ChangeEvidence
+          context={context}
+          key={phoneChange.id}
+          proposal={proposal}
+          change={evidenceChange(phoneChange)}
+          titleLevel={2}
+          layout="inline"
+          result={showResult}
+          decisions={decisions}
+          drafts={ruleDrafts}
+          links={links}
+          onViewed={markViewed}
+        />
+        {!single && form && !commentsSheet && (
+          <ReviewChangeActions change={phoneChange} {...actions} />
+        )}
+      </>,
+      single ? (
+        changeFoot(phoneChange)
+      ) : form ? (
+        commentsSheet && (
+          <ReviewChangeActions change={phoneChange} {...actions} />
+        )
+      ) : (
+        <div className={css.phoneStack}>
+          {changeFoot(phoneChange)}
+          <Button
+            variant="ghost"
+            size="touch"
+            onClick={() => {
+              if (followingChange) revealChange(followingChange.id);
+              else openEnd();
+            }}
+          >
+            {followingChange ? "Next change" : "Finish review"}
+          </Button>
+        </div>
+      ),
+    );
+  }
+
+  if (current) {
+    const kind = changeKinds[current.kind];
+    return renderPane(
+      <>
+        {header}
+        {commentsPanel || (
+          <>
+            {tools}
+            <article className={css.article}>
+              {!showResult && (
+                <div className={css.changeHeading}>
+                  <h3>{current.title}</h3>
+                  {kind && <span className={css.kind}>{kind}</span>}
+                </div>
+              )}
+              <ChangeEvidence
+                context={context}
+                key={current.id}
+                proposal={proposal}
+                change={evidenceChange(current)}
+                layout={layout}
+                result={showResult}
+                decisions={decisions}
+                drafts={ruleDrafts}
+                links={links}
+                onViewed={markViewed}
+              />
+            </article>
+          </>
+        )}
+      </>,
+      changeFoot(current),
+    );
+  }
+
+  // Comments covers the open change, so its form moves into the foot beside the thread.
+  const openChange = changes.find(({ id }) => id === open);
+  return renderPane(
+    <>
+      {header}
+      {commentsPanel || tools}
+      {commentsPanel ? null : showResult ? (
+        <ResultPreview
+          context={context}
+          proposal={proposal}
+          decisions={decisions}
+          drafts={ruleDrafts}
+        />
+      ) : (
+        <Accordion
+          value={open ? [open] : []}
+          onValueChange={(value) => {
+            setOpen(value.at(-1) ?? "");
+            setForm(null);
+          }}
+        >
+          {changes.map((change) => (
+            <AccordionItem key={change.id} value={change.id}>
+              <AccordionHeader>
+                <AccordionTrigger
+                  className={css.changeTrigger}
+                  ref={(button) => {
+                    if (button) itemTriggers.current.set(change.id, button);
+                    else itemTriggers.current.delete(change.id);
+                  }}
+                >
+                  <ChangeRowLabel
+                    change={change}
+                    status={changeStatus(
+                      decisions[change.id],
+                      ownParty ? undefined : isViewed(change.id),
+                      change.stale,
+                    )}
+                  />
+                </AccordionTrigger>
+              </AccordionHeader>
+              <AccordionPanel>
+                {open === change.id && (
+                  <div className={css.article}>
+                    <ChangeEvidence
+                      context={context}
+                      proposal={proposal}
+                      change={evidenceChange(change)}
+                      layout={phone ? "inline" : layout}
+                      result={false}
+                      decisions={decisions}
+                      drafts={ruleDrafts}
+                      links={links}
+                      onViewed={markViewed}
+                    />
+                    {changeFoot(change)}
+                  </div>
+                )}
+              </AccordionPanel>
+            </AccordionItem>
+          ))}
+        </Accordion>
+      )}
+    </>,
+    form
+      ? commentsPanel && openChange && (
+          <ReviewChangeActions change={openChange} {...actions} />
+        )
+      : !ownParty && (
+          <div className={css.footer}>
+            {pending.length > 0 && viewer ? (
+              viewerFoot
+            ) : pending.length > 0 ? (
+              <ChangeActions
+                className={css.actions}
+                progressClassName={css.outcome}
+                changes={reviewable}
+                viewed={viewed}
+                settled={settled}
+                nextChange={nextChange}
+                onReviewReady={() => focusReady.current?.focus()}
+                approveRemaining={submitBatch}
+                actionSize="lg"
+                canApprove={!hasPendingRule}
+                canReviewMore={hasPendingRule}
+                approvalLabel={approvalLabel}
+                actionRef={focusReady}
+              />
+            ) : (
+              <p className={css.outcome} role="status">
+                {batchReceipt}
+              </p>
+            )}
+          </div>
+        ),
+  );
+}

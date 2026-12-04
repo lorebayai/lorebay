@@ -1,0 +1,225 @@
+"use client";
+
+import { ActorMark } from "@lorebay/ui/actor-mark";
+import { Button } from "@lorebay/ui/button";
+import type { ReasonFieldValue } from "@lorebay/ui/reason-field";
+import type { Ref } from "react";
+import {
+  declineKnowledge,
+  emptyReason,
+  ReasonForm,
+} from "../../requests/waiting-on-you/decision-reason";
+import { editDraft, ReviewEdit, type EditDraft } from "./review-edit";
+import {
+  changeStatus,
+  folderLabel,
+  type Decision,
+  type Decisions,
+  type ReviewChange,
+  type ReviewContext,
+  type ReviewDrafts,
+  type ReviewEdits,
+} from "./review-model";
+import css from "./focused-review.module.css";
+
+export type FormMode = "edit" | "decline";
+
+export interface FormDraft {
+  edit?: EditDraft;
+  decline?: ReasonFieldValue;
+  /** Set when the reader opens the form and cleared when Comments moves it, so only opening takes focus. */
+  focus: boolean;
+}
+
+export function ReviewChangeActions({
+  change,
+  decisions,
+  phone,
+  single,
+  ownParty,
+  decidedElsewhere,
+  form,
+  draft,
+  reviewer,
+  agent,
+  revised,
+  folders,
+  ruleDrafts,
+  ruleIds,
+  editTrigger,
+  declineTrigger,
+  isViewed,
+  onOpenForm,
+  onDraftChange,
+  onCancelForm,
+  onConfirm,
+  onDecision,
+  onMarkViewed,
+}: {
+  change: ReviewChange;
+  decisions: Decisions;
+  phone: boolean;
+  single: boolean;
+  ownParty: boolean;
+  decidedElsewhere: boolean;
+  form: FormMode | null;
+  draft: FormDraft;
+  reviewer: ReviewContext["reviewer"];
+  agent: string;
+  revised: boolean;
+  folders: ReviewContext["folders"];
+  ruleDrafts: ReviewDrafts;
+  ruleIds: ReadonlySet<string>;
+  editTrigger: Ref<HTMLButtonElement>;
+  declineTrigger: Ref<HTMLButtonElement>;
+  isViewed: (id: string) => boolean;
+  onOpenForm: (form: FormMode) => void;
+  onDraftChange: (draft: FormDraft) => void;
+  onCancelForm: () => void;
+  onConfirm: (change: ReviewChange, edits?: ReviewEdits) => void;
+  onDecision: (change: ReviewChange, decision: Decision) => void;
+  onMarkViewed: (id: string) => void;
+}) {
+  const { id, kind, stale, staleRevision } = change;
+  const decision = decisions[id];
+  if (decidedElsewhere) return null;
+  if (stale) {
+    if (change.staleReason === "removed")
+      return <p className={css.outcome}>Entry was removed</p>;
+    return (
+      <p className={css.outcome}>
+        Needs redoing · the entry changed since this was written
+        {staleRevision && ` for version ${staleRevision}`}.
+      </p>
+    );
+  }
+  if (decision) {
+    const destination =
+      decision.destinationPath &&
+      folderLabel(folders, decision.destinationPath);
+    return (
+      <p className={css.outcome} role="status">
+        <span>{changeStatus(decision, true)} by</span>
+        <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
+        {destination && <span>· Destination · {destination}</span>}
+        {decision.name && <span>· {decision.name}</span>}
+        {decision.reason && <span>· {decision.reason}</span>}
+      </p>
+    );
+  }
+
+  const actionSize = phone ? "touch" : "lg";
+  const rule = ruleIds.has(id);
+  const viewed = isViewed(id);
+  const mustView = revised && !viewed;
+  const canEdit =
+    !ownParty && kind !== "remove" && (kind !== "move" || folders.length > 0);
+
+  if (form === "decline") {
+    return (
+      <div className={css.declineForm}>
+        <ReasonForm
+          key={id}
+          form={{
+            label: "Why decline?",
+            variant: "optional",
+            options: declineKnowledge,
+            placeholder: "Write a reason",
+            duplicatePlaceholder: "Entry name or key",
+            hint: `Your reason goes back to ${agent}.`,
+            submit: "Decline change",
+          }}
+          phone={phone}
+          stacked={phone}
+          actionSize={actionSize}
+          actionClassName={css.formAction}
+          submitVariant={ownParty ? "secondary" : "primary"}
+          draft={{
+            value: draft.decline ?? emptyReason,
+            focus: draft.focus,
+            onValueChange: (decline) => {
+              onDraftChange({ ...draft, decline });
+            },
+          }}
+          send={(reason) => {
+            onDecision(change, { kind: "declined", reason });
+          }}
+          cancel={onCancelForm}
+        />
+      </div>
+    );
+  }
+
+  if (form === "edit" && canEdit && !mustView) {
+    return (
+      <ReviewEdit
+        key={id}
+        change={change}
+        value={draft.edit ?? editDraft(change, ruleDrafts[id])}
+        folders={folders}
+        phone={phone}
+        rule={rule}
+        focusOnOpen={draft.focus}
+        onValueChange={(edit) => {
+          onDraftChange({ ...draft, edit });
+        }}
+        onCancel={onCancelForm}
+        onSubmit={(edits) => {
+          if (rule) onConfirm(change, edits);
+          else onDecision(change, { kind: "approved", ...edits });
+        }}
+      />
+    );
+  }
+
+  return (
+    <div className={css.actions}>
+      {!ownParty && (
+        <Button
+          size={actionSize}
+          variant={single || phone ? "primary" : "secondary"}
+          disabled={mustView}
+          onClick={() => {
+            if (rule) onConfirm(change);
+            else onDecision(change, { kind: "approved" });
+          }}
+        >
+          {rule ? "Continue to approval" : "Approve"}
+        </Button>
+      )}
+      {canEdit && (
+        <Button
+          ref={editTrigger}
+          size={actionSize}
+          disabled={mustView}
+          onClick={() => {
+            onOpenForm("edit");
+          }}
+        >
+          Edit
+        </Button>
+      )}
+      <Button
+        ref={declineTrigger}
+        variant={ownParty ? "ghost" : "secondary"}
+        size={actionSize}
+        onClick={() => {
+          onOpenForm("decline");
+        }}
+      >
+        Decline…
+      </Button>
+      {!phone && !ownParty && !single && !viewed && (
+        <Button
+          size={actionSize}
+          variant="ghost"
+          onClick={() => {
+            onMarkViewed(id);
+          }}
+        >
+          Mark viewed
+        </Button>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,14 @@
+.settings {
+  text-align: center;
+
+  @container (width <= 520px) {
+    --link-target-size: var(--space-target-touch);
+    --link-target-alignment: center;
+  }
+}
+
+@container (width <= 520px) {
+  .receiptTitleLine {
+    display: block;
+  }
+}

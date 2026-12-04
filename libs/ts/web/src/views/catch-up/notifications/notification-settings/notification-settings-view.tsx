@@ -1,0 +1,572 @@
+"use client";
+
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { OfflineNotice } from "../../../../shell/state-view";
+import { isReleased } from "../../../../release";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  followRouteLink,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
+import {
+  currentSettingsNamespace,
+  SettingsFrame,
+  type SettingsFrameData,
+} from "../../../../shell/settings-frame";
+import { SettingsSheet } from "../../../../shell/settings-sheet";
+import { SettingsTray } from "@lorebay/ui/tray";
+import { AgentMark } from "@lorebay/ui/agent-mark";
+import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
+import { Icon } from "@lorebay/ui/icon";
+import { Link } from "@lorebay/ui/link";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectList,
+  SelectTrigger,
+  SelectValue,
+} from "@lorebay/ui/select";
+import { SettingsRow } from "@lorebay/ui/settings-row";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { Switch, SwitchThumb } from "@lorebay/ui/switch";
+import { Tile } from "@lorebay/ui/tile";
+import { TimeInput } from "@lorebay/ui/time-input";
+import { Bell, ChevronDown, Target } from "lucide-react";
+import {
+  useContext,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { EmailPreview } from "./email-preview";
+import {
+  digestTime,
+  frequencyLabels,
+  type MutedItem,
+  type NotificationExample,
+  type NotificationPreferences,
+  type NotificationPreview,
+} from "./model";
+import styles from "./notification-settings-view.module.css";
+
+type ViewState =
+  | { state: "loading" }
+  | { state: "unknown" | "no-access"; backHref?: string; onBack?: () => void }
+  | { state: "offline"; onRetry: () => void }
+  | {
+      state: "ready" | "offline-cached";
+      accountId: string;
+      preferences: NotificationPreferences;
+      example?: NotificationExample;
+      mutedItems: readonly MutedItem[];
+      canEdit: boolean;
+      onPreferencesChange: (
+        preferences: NotificationPreferences,
+        preview?: NotificationPreview,
+      ) => void;
+      onUnmute: (id: string) => void;
+      onRetry?: () => void;
+      preview: NotificationPreview;
+      previewOpen: boolean;
+      onPreviewOpenChange: (open: boolean) => void;
+      initialDisclosure?: "always-sent" | "muted";
+    };
+
+export type NotificationSettingsViewProps = ViewState & {
+  frame: SettingsFrameData;
+  initialIndex?: "me" | "namespace";
+  navigation?: RouteNavigation;
+  webBase?: string;
+};
+
+function ToggleSetting({
+  label,
+  description,
+  checked,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  description?: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const id = useId();
+  const descriptionId = description ? `${id}-description` : undefined;
+  return (
+    <SettingsRow
+      empty
+      value={
+        <div className={styles.option}>
+          <div>
+            <label htmlFor={id}>{label}</label>
+            {description && <p id={descriptionId}>{description}</p>}
+          </div>
+          <Switch
+            className={styles.switch}
+            id={id}
+            checked={checked}
+            disabled={disabled}
+            aria-describedby={descriptionId}
+            onCheckedChange={onChange}
+          >
+            <SwitchThumb />
+          </Switch>
+        </div>
+      }
+    />
+  );
+}
+
+function Fold({
+  label,
+  initiallyOpen,
+  summaryRef,
+  children,
+}: {
+  label: string;
+  initiallyOpen: boolean;
+  summaryRef?: Ref<HTMLElement>;
+  children: ReactNode;
+}) {
+  return (
+    <details className={styles.fold} open={initiallyOpen || undefined}>
+      <summary ref={summaryRef}>
+        {label}
+        <Icon icon={ChevronDown} />
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+function LoadingSettings({ compact }: { compact: boolean }) {
+  return (
+    <div
+      role="status"
+      aria-label="Loading notification preferences"
+      aria-busy="true"
+      className={styles.layout}
+      data-compact={compact || undefined}
+    >
+      <Card className={styles.skeletonRows} aria-hidden="true">
+        {Array.from({ length: 5 }, (_, row) => (
+          <div key={row} className={styles.skeletonRow}>
+            <Skeleton />
+            <Skeleton />
+          </div>
+        ))}
+      </Card>
+      {!compact && (
+        <Card className={styles.skeletonMail} aria-hidden="true">
+          {Array.from({ length: 5 }, (_, line) => (
+            <Skeleton key={line} />
+          ))}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function Preferences({
+  compact,
+  mutes,
+  feedHref,
+  base,
+  navigation,
+  props,
+}: {
+  compact: boolean;
+  mutes: boolean;
+  feedHref?: string;
+  base: string;
+  navigation: RouteNavigation;
+  props: Extract<ViewState, { state: "ready" | "offline-cached" }>;
+}) {
+  const {
+    preferences,
+    example,
+    mutedItems,
+    canEdit,
+    onPreferencesChange,
+    onUnmute,
+    preview,
+    previewOpen,
+    onPreviewOpenChange,
+    initialDisclosure,
+  } = props;
+  const disabled = !canEdit || props.state === "offline-cached";
+  const { digest, requestEmails } = preferences;
+  const mode = preview;
+  const timeId = useId();
+  const frequencyId = useId();
+  const zoneId = useId();
+  const previewTrigger = useRef<HTMLButtonElement>(null);
+  const alwaysSent = useRef<HTMLElement>(null);
+  const unmuteButtons = useRef(new Map<string, HTMLButtonElement>());
+  const unmuteFocus = useRef<{
+    id: string;
+    nextId?: string;
+    previousId?: string;
+  }>(null);
+
+  useLayoutEffect(() => {
+    const origin = unmuteFocus.current;
+    if (!origin || mutedItems.some(({ id }) => id === origin.id)) return;
+    unmuteFocus.current = null;
+    if (document.activeElement !== document.body) return;
+
+    const target =
+      (origin.nextId && unmuteButtons.current.get(origin.nextId)) ||
+      (origin.previousId && unmuteButtons.current.get(origin.previousId)) ||
+      unmuteButtons.current.get(mutedItems.at(-1)?.id ?? "");
+    if (target && !target.disabled) target.focus();
+    else alwaysSent.current?.focus();
+  }, [mutedItems]);
+
+  function unmute(item: MutedItem, button: HTMLElement) {
+    if (disabled) return;
+    if (button.ownerDocument.activeElement === button) {
+      const index = mutedItems.findIndex(({ id }) => id === item.id);
+      unmuteFocus.current = {
+        id: item.id,
+        nextId: mutedItems[index + 1]?.id,
+        previousId: mutedItems[index - 1]?.id,
+      };
+    }
+    onUnmute(item.id);
+  }
+
+  function changeDigest(
+    update: Partial<NotificationPreferences["digest"]>,
+    showPreview = true,
+  ) {
+    if (disabled) return;
+    onPreferencesChange(
+      { ...preferences, digest: { ...digest, ...update } },
+      showPreview ? "digest" : undefined,
+    );
+  }
+
+  return (
+    <div className={styles.layout} data-compact={compact || undefined}>
+      <SettingsTray
+        icon={Bell}
+        heading="Email preferences"
+        description="These choices apply in every organization."
+        actions={
+          compact && (
+            <Button
+              ref={previewTrigger}
+              size="touch"
+              variant="ghost"
+              className={styles.previewButton}
+              onClick={() => {
+                onPreviewOpenChange(true);
+              }}
+            >
+              Preview email
+            </Button>
+          )
+        }
+      >
+        <ToggleSetting
+          label="Email me at once when something waits on me"
+          description="When off, requests still show in your Inbox and the digest."
+          checked={requestEmails}
+          disabled={disabled}
+          onChange={(checked) => {
+            if (!disabled)
+              onPreferencesChange(
+                { ...preferences, requestEmails: checked },
+                "request",
+              );
+          }}
+        />
+        <ToggleSetting
+          label="Send the digest"
+          checked={digest.enabled}
+          disabled={disabled}
+          onChange={(enabled) => {
+            changeDigest({ enabled });
+          }}
+        />
+        {digest.enabled && (
+          <>
+            <SettingsRow
+              empty
+              value={
+                <div className={styles.schedule}>
+                  <span id={frequencyId}>How often</span>
+                  <Select
+                    value={digest.frequency}
+                    disabled={disabled}
+                    onValueChange={(value) => {
+                      if (value === "daily" || value === "weekly")
+                        changeDigest({ frequency: value });
+                    }}
+                  >
+                    <SelectTrigger
+                      className={styles.control}
+                      aria-labelledby={frequencyId}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectList>
+                        <SelectItem value="daily">
+                          {frequencyLabels.daily}
+                        </SelectItem>
+                        <SelectItem value="weekly">
+                          {frequencyLabels.weekly}
+                        </SelectItem>
+                      </SelectList>
+                    </SelectContent>
+                  </Select>
+                </div>
+              }
+            />
+            <SettingsRow
+              empty
+              value={
+                <div className={styles.schedule}>
+                  <div>
+                    <label htmlFor={timeId}>Time</label>
+                    <p id={zoneId}>{digest.timeZone}</p>
+                  </div>
+                  <TimeInput
+                    id={timeId}
+                    aria-describedby={zoneId}
+                    className={styles.control}
+                    appearance="settings"
+                    clock="24"
+                    value={digest.time}
+                    required
+                    disabled={disabled}
+                    onValueChange={(value) => {
+                      if (value != null) changeDigest({ time: value });
+                    }}
+                  />
+                </div>
+              }
+            />
+            <ToggleSetting
+              label="Skip days with nothing new"
+              checked={digest.skipQuiet}
+              disabled={disabled}
+              onChange={(skipQuiet) => {
+                changeDigest({ skipQuiet }, false);
+              }}
+            />
+          </>
+        )}
+        {mutes && mutedItems.length > 0 && (
+          <Fold
+            label="Muted items"
+            initiallyOpen={initialDisclosure === "muted"}
+          >
+            <ul className={styles.muteList}>
+              {mutedItems.map((item) => (
+                <li key={item.id}>
+                  {item.kind === "agent" ? (
+                    <AgentMark
+                      variant="plain"
+                      name={item.name}
+                      harness={item.harness}
+                      tone={item.tone}
+                      nested
+                      description={item.label}
+                    />
+                  ) : (
+                    <div className={styles.muteGoal}>
+                      <Tile icon={Target} size="sm" />
+                      <div>
+                        <strong>{item.name}</strong>
+                        <p>{item.key}</p>
+                      </div>
+                    </div>
+                  )}
+                  <Button
+                    ref={(button) => {
+                      if (button) unmuteButtons.current.set(item.id, button);
+                      else unmuteButtons.current.delete(item.id);
+                    }}
+                    size={compact ? "touch" : "lg"}
+                    variant="ghost"
+                    aria-label={`Unmute ${item.name}`}
+                    disabled={disabled}
+                    onBlur={() => {
+                      if (unmuteFocus.current?.id === item.id)
+                        unmuteFocus.current = null;
+                    }}
+                    onClick={(event) => {
+                      unmute(item, event.currentTarget);
+                    }}
+                  >
+                    Unmute
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {feedHref && (
+              <Link
+                href={feedHref}
+                onClick={(event) => {
+                  followRouteLink(event, feedHref, navigation.onNavigate);
+                }}
+              >
+                Mute more in the Feed
+              </Link>
+            )}
+          </Fold>
+        )}
+        <Fold
+          label="Always sent"
+          initiallyOpen={initialDisclosure === "always-sent"}
+          summaryRef={alwaysSent}
+        >
+          <p>
+            Security notices, answers to your requests and changes to your
+            access, your exports and copies of decisions recorded in your name.
+          </p>
+        </Fold>
+      </SettingsTray>
+      {compact ? (
+        <SettingsSheet
+          title="Email preview"
+          open={previewOpen}
+          onOpenChange={onPreviewOpenChange}
+          finalFocus={() => previewTrigger.current}
+        >
+          <EmailPreview
+            mode={mode}
+            preferences={preferences}
+            example={example}
+            base={base}
+            navigation={navigation}
+          />
+        </SettingsSheet>
+      ) : (
+        <div className={styles.stickyPreview}>
+          <EmailPreview
+            mode={mode}
+            preferences={preferences}
+            example={example}
+            caption
+            base={base}
+            navigation={navigation}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function NotificationSettingsView(props: NotificationSettingsViewProps) {
+  const { frame, state, initialIndex } = props;
+  const inheritedBase = useContext(FrameWebBase);
+  const base = props.webBase ?? inheritedBase;
+  const namespace = currentSettingsNamespace(frame);
+  const navigation: RouteNavigation = {
+    ...props.navigation,
+    released: frame.released ?? props.navigation?.released,
+    restrictedTo:
+      frame.restrictedTo === undefined
+        ? props.navigation?.restrictedTo
+        : frame.restrictedTo,
+    namespace: props.navigation?.namespace ?? namespace?.slug,
+    permissions: props.navigation?.permissions ?? namespace?.permissions,
+    spaces: props.navigation?.spaces ?? frame.spaces,
+    onNavigate: props.navigation?.onNavigate ?? frame.onNavigate,
+  };
+  if (!routeIsVisible(navigation, "settings_notifications")) return null;
+  const mutes = isReleased("mutes", navigation.released);
+  const feedHref = allowedRouteHref(
+    base,
+    navigation,
+    frame.personalLinks.feed ?? basedRouteHref(base, "feed"),
+    "feed",
+    { selectNamespace: true },
+  );
+  const ready = "preferences" in props;
+  const summary = ready
+    ? [
+        props.preferences.requestEmails
+          ? "Waiting on you"
+          : "Request emails off",
+        props.preferences.digest.enabled
+          ? `${props.preferences.digest.frequency === "weekly" ? "weekly" : "daily"} digest at ${digestTime(props.preferences.digest.time)}`
+          : "Digest off",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : undefined;
+  return (
+    <FrameWebBase.Provider value={base}>
+      <SettingsFrame
+        {...frame}
+        screen="notifications"
+        title="Notifications"
+        hideHeading={!ready && state !== "loading"}
+        unavailable={state === "unknown" || state === "no-access"}
+        initialIndex={initialIndex}
+        phoneNotificationsSummary={summary}
+      >
+        {({ compact }) => {
+          if (state === "loading") return <LoadingSettings compact={compact} />;
+          if (props.state === "unknown" || props.state === "no-access") {
+            const backHref = allowedRouteHref(
+              base,
+              navigation,
+              props.backHref ??
+                frame.personalLinks.profile ??
+                basedRouteHref(base, "settings_profile"),
+            );
+            return (
+              <AddressStateView
+                phone={compact}
+                state={props.state}
+                backHref={backHref}
+                onNavigate={props.onBack ?? navigation.onNavigate}
+              />
+            );
+          }
+          if (state === "offline")
+            return (
+              <AddressStateView
+                phone={compact}
+                state={state}
+                onRetry={props.onRetry}
+                detail="Reconnect to load this page."
+              />
+            );
+          if (!("preferences" in props)) return null;
+          return (
+            <>
+              {state === "offline-cached" && (
+                <OfflineNotice onRetry={props.onRetry} />
+              )}
+              <Preferences
+                key={props.accountId}
+                compact={compact}
+                mutes={mutes}
+                feedHref={feedHref}
+                base={base}
+                navigation={navigation}
+                props={props}
+              />
+            </>
+          );
+        }}
+      </SettingsFrame>
+    </FrameWebBase.Provider>
+  );
+}

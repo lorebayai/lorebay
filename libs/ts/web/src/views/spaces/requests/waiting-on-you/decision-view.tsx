@@ -337,6 +337,7 @@ export function DecisionActions({
   presentation,
   decide,
   navigation,
+  isDecisionAllowed = () => true,
 }: {
   request: Request;
   phone: boolean;
@@ -345,6 +346,7 @@ export function DecisionActions({
   presentation?: "record" | "compact-record" | "proposal";
   decide: (...details: Parameters<Decide>) => void;
   navigation: RouteNavigation;
+  isDecisionAllowed?: (verb: string) => boolean;
 }) {
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
@@ -387,7 +389,7 @@ export function DecisionActions({
     );
   }
   if (request.goalAction === "provide")
-    return (
+    return isDecisionAllowed("Provided") ? (
       <ProvideAnswer
         request={request}
         decide={decide}
@@ -395,7 +397,7 @@ export function DecisionActions({
         size={size}
         density={density}
       />
-    );
+    ) : null;
 
   const decisions = decisionsFor(request, presentation === "proposal");
   if (!decisions) {
@@ -406,6 +408,9 @@ export function DecisionActions({
     };
     return (
       <ResultVerdictActions
+        canAccept={isDecisionAllowed(verbs.accepted)}
+        canRequestChanges={isDecisionAllowed(verbs.changes)}
+        canDecline={isDecisionAllowed(verbs.declined)}
         asker={request.asker}
         currentTaskKey={
           request.target.section === "tasks"
@@ -437,7 +442,7 @@ export function DecisionActions({
 
   const { yes, verb, answer, others } = decisions;
   const form = others[writing];
-  if (form?.form)
+  if (form?.form && isDecisionAllowed(form.verb))
     return (
       <ReasonForm
         key={form.label}
@@ -457,8 +462,10 @@ export function DecisionActions({
           setWriting(-1);
           requestAnimationFrame(() =>
             buttons.current
-              ?.querySelectorAll<HTMLElement>("button")
-              [opened.current + 1]?.focus(),
+              ?.querySelector<HTMLElement>(
+                `[data-decision-option="${String(opened.current)}"]`,
+              )
+              ?.focus(),
           );
         }}
       />
@@ -470,33 +477,39 @@ export function DecisionActions({
       ref={buttons}
       data-stacked={stacked || undefined}
     >
-      <Button
-        variant="primary"
-        size={size}
-        density={density}
-        onClick={(event) => {
-          decide(verb, answer, event.detail > 0);
-        }}
-      >
-        {yes}
-      </Button>
-      {others.map((other, index) => (
+      {isDecisionAllowed(verb) && (
         <Button
-          key={other.label}
+          variant="primary"
           size={size}
           density={density}
           onClick={(event) => {
-            if (!other.form) {
-              decide(other.verb, other.answer ?? "", event.detail > 0);
-              return;
-            }
-            opened.current = index;
-            setWriting(index);
+            decide(verb, answer, event.detail > 0);
           }}
         >
-          {other.label}
+          {yes}
         </Button>
-      ))}
+      )}
+      {others.map(
+        (other, index) =>
+          isDecisionAllowed(other.verb) && (
+            <Button
+              key={other.label}
+              data-decision-option={index}
+              size={size}
+              density={density}
+              onClick={(event) => {
+                if (!other.form) {
+                  decide(other.verb, other.answer ?? "", event.detail > 0);
+                  return;
+                }
+                opened.current = index;
+                setWriting(index);
+              }}
+            >
+              {other.label}
+            </Button>
+          ),
+      )}
     </div>
   );
 }

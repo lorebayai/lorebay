@@ -1,0 +1,457 @@
+"use client";
+
+import { AnswerOptions } from "@lorebay/ui/answer-options";
+import type { KindActor } from "@lorebay/ui/kind-mark";
+import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
+import {
+  ProvenanceLine,
+  type ProvenanceSegment,
+} from "@lorebay/ui/provenance-line";
+import { RequestChip } from "@lorebay/ui/request-chip";
+import { isReleased } from "../../../../release";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
+import { needsStepUp, requestHref } from "../request";
+import { requestTargetHref } from "../request-target";
+import type { RequestReviewDecisions } from "./request-review";
+import { RequestRowHeld } from "@lorebay/ui/request-row";
+import { RequestPane, RequestRef, OutcomeLine } from "@lorebay/ui/request-pane";
+import { WaitingHint } from "@lorebay/ui/waiting-card";
+import {
+  useContext,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
+import { ChangeActions, KnowledgeReview } from "./knowledge-review";
+import { DecisionActions, DecisionEvidence } from "./decision-view";
+import type {
+  Decide,
+  HeldPick,
+  Outcome,
+  Receipt,
+  Request,
+  Settled,
+} from "../request";
+import css from "./request-detail.module.css";
+
+const ownAnswer = { id: "own", label: "Write my own answer" };
+
+export function RequestDetail({
+  request,
+  shortcuts,
+  answerScope,
+  actor,
+  space,
+  provenance,
+  outcome,
+  receipt,
+  onDecision,
+  isDecisionAllowed,
+  navigation,
+  changesDecisions,
+  approveLabel,
+  approveAccessibleName,
+  approveBlocked,
+  held,
+  onUndo,
+  viewed,
+  onView,
+  settled,
+  phone,
+  offline,
+  initialDecisionForm,
+  initialKnowledgeDecline,
+  initialWriteAnswer,
+  notice,
+  management,
+  actionOverride,
+  chatHint,
+  error,
+  back,
+  afterActions,
+}: {
+  request: Request;
+  shortcuts: boolean;
+  answerScope?: RefObject<HTMLElement | null>;
+  actor: KindActor;
+  space?: { href: string; label: string };
+  provenance: readonly ProvenanceSegment[];
+  outcome?: Outcome;
+  /** Set once the request is resolved; it takes the place of the actions. */
+  receipt?: Receipt;
+  onDecision: (...details: Parameters<Decide>) => void;
+  isDecisionAllowed: (verb: string) => boolean;
+  navigation: RouteNavigation;
+  changesDecisions?: RequestReviewDecisions;
+  approveLabel?: string;
+  approveAccessibleName?: string;
+  approveBlocked?: string;
+  held?: HeldPick;
+  onUndo?: () => void;
+  viewed: readonly string[];
+  onView: (changes: readonly string[]) => void;
+  settled: Settled;
+  phone: boolean;
+  offline?: boolean;
+  initialDecisionForm?: number;
+  initialKnowledgeDecline?: boolean;
+  initialWriteAnswer?: boolean;
+  notice?: Receipt;
+  management?: ReactNode;
+  actionOverride?: ReactNode;
+  chatHint?: string;
+  error?: string;
+  back?: ReactNode;
+  afterActions?: ReactNode;
+}) {
+  const currentReceipt = notice ?? receipt;
+  const base = useContext(FrameWebBase);
+  const stepUp = needsStepUp(request);
+  const proposal =
+    request.kind === "Review" && request.target.section === "knowledge";
+  const waiting = !currentReceipt && !outcome;
+  const canAct = waiting && !actionOverride;
+  const trailHref = allowedRouteHref(
+    base,
+    navigation,
+    receipt?.trail?.href,
+    undefined,
+    { spaceId: request.target.spaceId || undefined },
+  );
+  const [openChange, setOpenChange] = useState(request.changes?.[0]?.id ?? "");
+  const [declining, setDeclining] = useState(
+    initialKnowledgeDecline ? (request.changes?.[0]?.id ?? "") : "",
+  );
+  if (actionOverride && declining) setDeclining("");
+  const changes = request.changes;
+  const evidence = useRef<HTMLDivElement>(null);
+  const resolved = currentReceipt ? (
+    <OutcomeLine
+      words={currentReceipt.words}
+      detail={currentReceipt.detail}
+      action={currentReceipt.action}
+    />
+  ) : outcome && held && onUndo ? (
+    <RequestRowHeld
+      verb={outcome.verb}
+      detail={outcome.answer}
+      variant="line"
+      until={held.until}
+      paused={offline}
+      onUndo={onUndo}
+    />
+  ) : outcome ? (
+    <OutcomeLine
+      words={outcome.message ?? `${outcome.verb} ${outcome.answer}`}
+      action={onUndo && { label: "Undo", run: onUndo }}
+    />
+  ) : undefined;
+  if (request.ownAgentApproval)
+    return (
+      <OwnAgentApprovalView
+        approval={request.ownAgentApproval}
+        presentation="inbox"
+        phone={phone}
+        resolution={
+          resolved ??
+          (stepUp ? (
+            <DecisionActions
+              request={request}
+              phone={phone}
+              navigation={navigation}
+              decide={onDecision}
+              isDecisionAllowed={isDecisionAllowed}
+            />
+          ) : undefined)
+        }
+        approveLabel={approveLabel}
+        contextLabel={space?.label}
+        approveAccessibleName={approveAccessibleName}
+        approveBlocked={approveBlocked}
+        error={error}
+        back={back}
+        afterActions={
+          <>
+            {!resolved && <WaitingHint>{chatHint}</WaitingHint>}
+            {afterActions}
+          </>
+        }
+        onApprove={
+          canAct && !stepUp && isDecisionAllowed("Approved")
+            ? () => {
+                onDecision("Approved", request.question);
+              }
+            : undefined
+        }
+        onDecline={
+          canAct && !stepUp && isDecisionAllowed("Declined")
+            ? (reason) => {
+                onDecision("Declined", request.question, false, { reason });
+              }
+            : undefined
+        }
+      />
+    );
+  function nextChange() {
+    const next = changes?.find(
+      ({ id }) => !settled[id] && !viewed.includes(id),
+    );
+    if (!next) return;
+    setOpenChange(next.id);
+    requestAnimationFrame(() => {
+      const active = evidence.current?.querySelector(
+        "button[aria-expanded=true]",
+      );
+      active?.scrollIntoView({ block: "nearest" });
+    });
+  }
+  function focusChange() {
+    evidence.current
+      ?.querySelector<HTMLElement>("button[aria-expanded=true]")
+      ?.focus();
+  }
+
+  const actions =
+    actionOverride ??
+    resolved ??
+    (!stepUp && request.kind === "Question" ? (
+      isDecisionAllowed("Answered") && (
+        <AnswerOptions
+          options={[
+            ...(request.options ?? []),
+            { id: "own", label: "Write my own answer" },
+          ]}
+          asker={{ name: actor.name, tint: actor.tint }}
+          className={css.answerOptions}
+          shortcuts={shortcuts}
+          canSendWrittenAnswer={!offline}
+          scopeRef={answerScope}
+          variant="stacked"
+          layout={phone ? "phone" : undefined}
+          labels={{
+            ownAnswerSubmit: offline ? "Reconnect to send" : "Send answer",
+          }}
+          initialState={
+            initialWriteAnswer
+              ? { kind: "editor", option: ownAnswer }
+              : undefined
+          }
+          onPick={({ option, text, keyboard }) => {
+            onDecision(
+              "Answered",
+              text ?? option.label,
+              !keyboard && text === undefined,
+              text === undefined ? { pickedOptionId: option.id } : undefined,
+            );
+          }}
+        />
+      )
+    ) : !stepUp && declining ? null : !stepUp && changes ? (
+      <ChangeActions
+        changes={changes}
+        viewed={viewed}
+        settled={settled}
+        nextChange={nextChange}
+        onReviewReady={focusChange}
+        approveRemaining={
+          canAct ? changesDecisions?.approveRemaining : undefined
+        }
+      />
+    ) : (
+      <DecisionActions
+        request={request}
+        phone={phone}
+        initialForm={initialDecisionForm}
+        decide={onDecision}
+        navigation={navigation}
+        isDecisionAllowed={isDecisionAllowed}
+        presentation={proposal ? "proposal" : undefined}
+        stacked={phone}
+      />
+    ));
+  return (
+    <RequestPane
+      footer={
+        (!declining || actionOverride || currentReceipt || outcome) &&
+        (error || actions || afterActions) && (
+          <>
+            {error && (
+              <Notice tone="danger" role="alert">
+                {error}
+              </Notice>
+            )}
+            {actions}
+            {!actionOverride && !currentReceipt && !outcome && (
+              <WaitingHint>{chatHint}</WaitingHint>
+            )}
+            {afterActions}
+          </>
+        )
+      }
+      flow={
+        !outcome &&
+        !currentReceipt &&
+        !actionOverride &&
+        (request.options?.length ?? 0) >= 3
+      }
+    >
+      {back}
+      <div className={css.requestMeta}>
+        <RequestChip
+          kind={request.kind}
+          blocking={!receipt && (!outcome || !!onUndo) && request.blocking}
+        />
+        <span className={css.paneMetaEnd}>
+          {currentReceipt?.when ?? request.age}
+          {!receipt && !outcome && management}
+        </span>
+      </div>
+      <RequestReference
+        request={request}
+        space={space}
+        navigation={navigation}
+      />
+      <ProvenanceLine segments={provenance} />
+      <h2
+        data-pane-heading
+        tabIndex={-1}
+        className={request.question.length > 140 ? css.longWords : css.question}
+      >
+        {request.person ? request.question : `“${request.question}”`}
+      </h2>
+      {changes ? (
+        <div ref={evidence}>
+          <KnowledgeReview
+            changes={changes}
+            entries={request.knowledgeEntries}
+            targetTitle={request.target.title}
+            asker={actor.name}
+            phone={phone}
+            openChange={openChange}
+            setOpenChange={setOpenChange}
+            viewed={viewed}
+            view={(id) => {
+              onView([id]);
+            }}
+            settled={settled}
+            approve={changesDecisions?.approve ?? (() => undefined)}
+            decline={changesDecisions?.decline ?? (() => undefined)}
+            declining={declining}
+            setDeclining={setDeclining}
+            locked={!canAct || stepUp || !changesDecisions}
+          />
+        </div>
+      ) : (
+        <DecisionEvidence request={request} navigation={navigation} />
+      )}
+      {receipt?.trail && (
+        <ol className={css.answerTrail} aria-label="Answer receipt">
+          <li>
+            <strong>Answered</strong>
+            <span>{receipt.trail.answered}</span>
+          </li>
+          <li>
+            <strong>Picked up</strong>
+            <span>
+              {request.asker} · {receipt.trail.pickedUp}
+            </span>
+          </li>
+          <li>
+            {trailHref ? (
+              <Link
+                href={trailHref}
+                onClick={(event) => {
+                  followRouteLink(event, trailHref, navigation.onNavigate);
+                }}
+              >
+                Addressed ›
+              </Link>
+            ) : (
+              <strong>Addressed</strong>
+            )}
+            <span>{receipt.trail.addressed}</span>
+          </li>
+        </ol>
+      )}
+      {!receipt && request.meanwhile && (
+        <p className={css.subdued}>Meanwhile · “{request.meanwhile}”</p>
+      )}
+    </RequestPane>
+  );
+}
+
+export function RequestReference({
+  request,
+  space,
+  navigation,
+}: {
+  request: Request;
+  space?: { href: string; label: string };
+  navigation: RouteNavigation;
+}) {
+  const base = useContext(FrameWebBase);
+  const { target } = request;
+  const targetHref = requestTargetHref(base, navigation, target);
+  const href =
+    targetHref &&
+    request.targetRequestId &&
+    isReleased("focused_view", navigation.released)
+      ? requestHref({ ...request, target: { ...target, href: targetHref } })
+      : targetHref;
+  const spaceHref = allowedRouteHref(base, navigation, space?.href, "space", {
+    spaceId: target.spaceId,
+  });
+  if (spaceHref && space && href)
+    return (
+      <RequestRef
+        space={{ ...space, href: spaceHref }}
+        target={{ ...target, href }}
+        onClick={(event) => {
+          const node = event.target;
+          const clicked =
+            node instanceof Element && node.closest("a")?.getAttribute("href");
+          if (clicked === spaceHref || clicked === href)
+            followRouteLink(event, clicked, navigation.onNavigate);
+        }}
+      />
+    );
+  return (
+    <div className={css.reference}>
+      {spaceHref ? (
+        <Link
+          href={spaceHref}
+          onClick={(event) => {
+            followRouteLink(event, spaceHref, navigation.onNavigate);
+          }}
+        >
+          {space?.label}
+        </Link>
+      ) : (
+        space?.label
+      )}
+      <span>
+        {target.objectKey && `${target.objectKey} `}
+        {href ? (
+          <Link
+            href={href}
+            onClick={(event) => {
+              followRouteLink(event, href, navigation.onNavigate);
+            }}
+          >
+            {target.title}
+          </Link>
+        ) : (
+          target.title
+        )}
+      </span>
+    </div>
+  );
+}

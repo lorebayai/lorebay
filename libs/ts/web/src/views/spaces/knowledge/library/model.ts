@@ -1,0 +1,335 @@
+import {
+  allowedRouteHref,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
+import type { CoverHue } from "@lorebay/ui/cover";
+import type { ProvenanceActor, ProvenanceFact } from "@lorebay/ui/byline";
+import { dateLabel, elapsedDays } from "../../goals/goal-page/goal-model";
+
+export type Hue = CoverHue;
+export type Mark = "review" | "fix" | "new";
+
+export interface Entry {
+  id: string;
+  slug?: string;
+  changedAt?: string;
+  canonicalPath?: readonly string[];
+  name: string;
+  summary: string;
+  body: string;
+  rule?: boolean;
+  proposed?: boolean;
+  waitingChanges?: number;
+  changeWaiting?: boolean;
+  fresh?: boolean;
+  flag?: "review-due" | "broken-links";
+  approver?: ProvenanceFact & { initials: string };
+  writtenBy?: ProvenanceFact;
+  markedUpToDateBy?: ProvenanceFact;
+  removed?: { name: string; date: string };
+  reviewBy?: string;
+  attachment?: { name: string; href: string; by: string; date: string };
+  dailyReads: readonly number[];
+  readsInTasks?: number;
+  linkedFrom?: readonly string[];
+  linksTo?: readonly { name: string; entryId?: string }[];
+}
+
+export interface Folder {
+  id: string;
+  slug?: string;
+  name: string;
+  hue: Hue;
+  entries: readonly Entry[];
+  folders: readonly Folder[];
+}
+
+export type KnowledgeOrder = "name" | "recent" | "reads" | "attention";
+
+export interface Location {
+  path: readonly string[];
+  entryId?: string;
+  trail?: readonly string[];
+  order?: KnowledgeOrder;
+}
+
+export function listedEntries(folder: Folder, canSeeProposed: boolean) {
+  return folder.entries.filter(
+    (entry) => !entry.removed && (!entry.proposed || canSeeProposed),
+  );
+}
+
+export function entriesIn(folder: Folder): Entry[] {
+  const byId = new Map<string, Entry>();
+  for (const entry of [
+    ...folder.entries,
+    ...folder.folders.flatMap(entriesIn),
+  ]) {
+    if (!byId.has(entry.id) || !entry.canonicalPath) byId.set(entry.id, entry);
+  }
+  return [...byId.values()];
+}
+
+export function levelsAt(root: Folder, path: readonly string[]) {
+  const levels = [root];
+  for (const id of path) {
+    const next = levels.at(-1)?.folders.find((child) => child.id === id);
+    if (!next) break;
+    levels.push(next);
+  }
+  return levels;
+}
+
+export function entryAddress(
+  root: Folder,
+  id: string,
+  path: readonly string[] = [],
+): Location | undefined {
+  const entry = root.entries.find((item) => item.id === id);
+  if (entry) return { path: entry.canonicalPath ?? path, entryId: id };
+  for (const folder of root.folders) {
+    const found = entryAddress(folder, id, [...path, folder.id]);
+    if (found) return found;
+  }
+}
+
+export function knowledgeHref(
+  base: string,
+  levels: readonly Folder[],
+  entry?: Entry,
+) {
+  const segments = levels.slice(1).map(({ slug, id }) => slug ?? id);
+  if (entry) segments.push(entry.slug ?? entry.id);
+  return [base.replace(/\/$/, ""), ...segments.map(encodeURIComponent)].join(
+    "/",
+  );
+}
+
+export function knowledgeLinks(
+  root: Folder,
+  base: string,
+  entries: readonly Entry[] = entriesIn(root),
+  destination?: { base: string; navigation: RouteNavigation },
+) {
+  const addresses = entries.flatMap((entry) => {
+    if (entry.removed || entry.proposed) return [];
+    const address = entryAddress(root, entry.id);
+    if (!address) return [];
+    const levels = levelsAt(root, address.path);
+    const authored = knowledgeHref(base, levels, entry);
+    const href = destination
+      ? allowedRouteHref(
+          destination.base,
+          destination.navigation,
+          authored,
+          "knowledge",
+        )
+      : authored;
+    if (!href) return [];
+    const folders = levels.length > 1 ? levels.slice(1) : levels;
+    const title = [...folders.map(({ name }) => name), entry.name].join(" › ");
+    return [{ entry, href, title }];
+  });
+  const markdown = Object.fromEntries(
+    addresses.flatMap(({ entry, href, title }) =>
+      [...new Set([entry.id, entry.slug ?? entry.id])].map((id) => [
+        id,
+        { href: new URL(href, "https://lorebay.example.com").pathname, title },
+      ]),
+    ),
+  );
+  return { addresses, markdown };
+}
+
+export interface KnowledgeFolderOption {
+  path: readonly string[];
+  label: string;
+}
+
+export function knowledgeFolderOptions(root: Folder): KnowledgeFolderOption[] {
+  function options(
+    folder: Folder,
+    path: readonly string[],
+    ancestors: readonly string[],
+  ): KnowledgeFolderOption[] {
+    return folder.folders
+      .filter(({ id }) => path.length > 0 || id !== "rules")
+      .toSorted(compareNames)
+      .flatMap((child) => {
+        const nextPath = [...path, child.id];
+        const names = [...ancestors, child.name];
+        return [
+          { path: nextPath, label: names.join(" / ") },
+          ...options(child, nextPath, names),
+        ];
+      });
+  }
+  return [{ path: [], label: "Knowledge" }, ...options(root, [], [])];
+}
+
+export function entryCount(folder: Folder) {
+  return entriesIn(folder).filter(
+    ({ proposed, removed }) => !proposed && !removed,
+  ).length;
+}
+
+export function totalReads(entry: Entry) {
+  return entry.dailyReads.reduce((total, value) => total + value, 0);
+}
+
+export function entryFlag(
+  entry: Entry,
+  asOf?: string,
+  availableEntries?: ReadonlySet<string>,
+) {
+  if (
+    entry.linksTo?.length &&
+    entry.linksTo.some(
+      ({ entryId }) =>
+        !entryId || (availableEntries && !availableEntries.has(entryId)),
+    )
+  ) {
+    return "broken-links";
+  }
+  if (entry.reviewBy && asOf && elapsedDays(entry.reviewBy, asOf) > 0) {
+    return "review-due";
+  }
+  return entry.flag === "review-due" && entry.reviewBy && asOf
+    ? undefined
+    : entry.flag;
+}
+
+export function countsFor(
+  item: Folder | Entry,
+  canReview: boolean,
+  activity: boolean,
+  asOf?: string,
+  availableEntries?: ReadonlySet<string>,
+) {
+  const counts = { review: 0, fix: 0, new: 0 };
+  for (const entry of "folders" in item ? entriesIn(item) : [item]) {
+    if (entry.removed) continue;
+    if (canReview)
+      counts.review += entry.waitingChanges ?? Number(Boolean(entry.proposed));
+    if (!activity || entry.proposed) continue;
+    if (entryFlag(entry, asOf, availableEntries)) counts.fix += 1;
+    if (entry.fresh) counts.new += 1;
+  }
+  return counts;
+}
+
+export function compareNames(a: { name: string }, b: { name: string }) {
+  return a.name.localeCompare(b.name, "en-US");
+}
+
+export function folderNumbers(folder: Folder) {
+  const entries = entriesIn(folder).filter(
+    ({ proposed, removed }) => !proposed && !removed,
+  );
+  return {
+    entries: entries.length,
+    fresh: entries.filter(({ fresh }) => fresh).length,
+    daily: Array.from({ length: 14 }, (_, day) =>
+      entries.reduce((sum, entry) => sum + (entry.dailyReads[day] ?? 0), 0),
+    ),
+  };
+}
+
+export function approvedLately(entries: readonly Entry[]) {
+  return entries
+    .flatMap((entry) =>
+      entry.approver && !entry.removed && !entry.proposed
+        ? [{ entry, approver: entry.approver }]
+        : [],
+    )
+    .sort((a, b) => {
+      const date = (fact: ProvenanceFact) =>
+        Date.parse(fact.isoDate ?? fact.date);
+      return (
+        date(b.approver) - date(a.approver) || compareNames(a.entry, b.entry)
+      );
+    })
+    .slice(0, 5);
+}
+
+export function mostRead(entries: readonly Entry[]) {
+  return entries
+    .filter(({ removed, proposed }) => !removed && !proposed)
+    .map((entry) => ({ entry, count: totalReads(entry) }))
+    .filter(({ count }) => count > 0)
+    .sort((a, b) => b.count - a.count || compareNames(a.entry, b.entry))
+    .slice(0, 5);
+}
+
+function matchingSnippet(text: string, term: string) {
+  const start = text.toLocaleLowerCase().indexOf(term);
+  if (start < 0) return undefined;
+  const left = Math.max(0, start - 45);
+  const right = Math.min(text.length, start + Math.max(100, term.length));
+  return `${left ? "…" : ""}${text.slice(left, right).trim()}${right < text.length ? "…" : ""}`;
+}
+
+export function searchKnowledge(
+  folder: Folder,
+  levels: readonly Folder[],
+  query: string,
+  canSeeProposed: boolean,
+) {
+  const term = query.trim().toLocaleLowerCase();
+  const path = levels.slice(1).map(({ name }) => name);
+  function search(
+    at: Folder,
+    names: readonly string[],
+  ): { entry: Entry; place: string; snippet: string; rank: number }[] {
+    const place = names.join(" › ");
+    const own = listedEntries(at, canSeeProposed).flatMap((entry) => {
+      if (entry.canonicalPath && folder !== at) return [];
+      const pathMatch = `${place} ${entry.name} ${entry.slug ?? entry.id}`
+        .toLocaleLowerCase()
+        .includes(term);
+      const summary = matchingSnippet(entry.summary, term);
+      const body = matchingSnippet(entry.body, term);
+      if (!pathMatch && !summary && !body) return [];
+      return [
+        {
+          entry,
+          place,
+          snippet: pathMatch ? entry.summary : (summary ?? body ?? ""),
+          rank: pathMatch || summary ? 2 : 1,
+        },
+      ];
+    });
+    return [
+      ...own,
+      ...at.folders.flatMap((child) => search(child, [...names, child.name])),
+    ];
+  }
+  return search(folder, path).sort(
+    (a, b) => b.rank - a.rank || compareNames(a.entry, b.entry),
+  );
+}
+
+export function displayDate(date: string) {
+  return /^\d{4}-\d{2}-\d{2}/.test(date) ? dateLabel(date) : date;
+}
+
+export function provenanceFor(entry: Entry) {
+  const entries = [
+    ["Written by", entry.writtenBy],
+    ["Approved by", entry.approver],
+    ["Marked up to date by", entry.markedUpToDateBy],
+  ] as const;
+  return entries.flatMap(([label, fact]) =>
+    fact
+      ? [{ ...fact, label, date: displayDate(fact.isoDate ?? fact.date) }]
+      : [],
+  );
+}
+
+export interface Waiting {
+  actor: string;
+  harness: string;
+  title: string;
+  age: string;
+  forWhom?: ProvenanceActor;
+}
