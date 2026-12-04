@@ -3,8 +3,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use crate::helpers::{
-    Server, TEST_PASSWORD, assert_problem, authorize_for, create_space, knowledge_key, list_page,
-    list_response, login, request, request_key, space_path, task_key,
+    Server, TEST_PASSWORD, assert_invalid_cursor_times, assert_problem, authorize_for,
+    create_space, knowledge_key, list_page, list_response, login, request, request_key, space_path,
+    task_key,
 };
 use crate::tasks::helpers::{create as create_task, space_member};
 
@@ -283,6 +284,14 @@ async fn list_person_requests_returns_only_matching_status() {
         )
         .await;
     }
+    assert_invalid_cursor_times(
+        &server,
+        &owner,
+        &format!("{}?status=pending", requests_path()),
+        cursor,
+        |time| json!({"created_at":time,"number":1}).to_string(),
+    )
+    .await;
     for (status, key) in [("approved", request_key(1)), ("rejected", request_key(2))] {
         let page = list_page(&server, &owner, &requests_path(), &[("status", status)]).await;
         assert_eq!(page["data"].as_array().unwrap().len(), 1);

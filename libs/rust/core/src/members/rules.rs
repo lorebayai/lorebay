@@ -58,7 +58,7 @@ pub async fn read_role(
         .transpose()
 }
 
-/// Joins `agent_sign_in`, which the Host's sign-in schema creates.
+/// Joins `agent_sign_in`, which auth's OSS migrations create.
 pub async fn list_space_members(
     state: &LibraryState,
     caller: &Caller,

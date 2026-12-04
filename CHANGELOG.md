@@ -37,6 +37,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Task, checkpoint and person-request list cursors with out-of-range times
+  return an invalid-query error instead of reaching a database error.
 - `lorebayd` waits up to 30 seconds for a pool connection and returns 503
   `server.timeout` with `Retry-After: 1` when acquisition times out.
 - `lorebay` allows 35 seconds for a server request so it can receive a pool
@@ -75,9 +77,9 @@ that depends on a crate under `libs/rust/` can observe.
   drains connections and workers and closes the database.
 - **Breaking:** `create_data_directory`, `library_settings` and
   `library_state` are private; assemble through `Server::builder`.
-- `ServerBuilder::serve` takes a bound listener and a shutdown future.
-  `workers` and `WorkerStart` register host loops; `mcp_server_name` sets
-  the name reported to MCP clients.
+- **Breaking:** `ServerBuilder::serve` takes a bound listener and a shutdown
+  future. `workers` and `WorkerStart` register host loops; `mcp_server_name`
+  sets the name reported to MCP clients.
 - **Breaking:** `lorebay-core-migration` and `lorebay-daemon-migration` are
   removed. Core and auth export their own numbered create migrations through
   `migrations()`; apply the complete OSS set with `lorebay_server::OssMigrator`.
@@ -221,15 +223,14 @@ that depends on a crate under `libs/rust/` can observe.
   the root OAuth routes. Both answer a database pool or write timeout with
   503 `server.timeout` and `Retry-After: 1`. `lorebay-auth` also exports
   `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
-  `WEB_API_SURFACE`, `MCP_PATH`, `TENANT_ID`, `sync_people`, `list_options`,
+  `WEB_API_SURFACE`, `TENANT_ID`, `sync_people`, `list_options`,
   `ConsentPages` and `default_consent_pages`, `AgentCaller`, `PersonCaller`,
   `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`, `AuthError`,
   `hash_password`, `no_store_headers`, `CredentialCleanupError`,
   `RemovedCredentials` and `remove_expired_credentials`.
-- `lorebay-server` adds `consent_pages` on its builder, `create_data_directory`,
-  `library_settings` (with the host's MCP server name), `library_state`
-  and `LocalDirectory`, the URL-based file store. The builder's MCP
-  server name defaults to `Lorebay`; the daemon supplies `lorebayd`.
+- `lorebay-server` adds `consent_pages` on its builder and `LocalDirectory`,
+  the URL-based file store. The builder's MCP server name defaults to
+  `Lorebay`; the daemon supplies `lorebayd`.
 - **Breaking:** `lorebay-storage::StorageError` adds `DuplicatePurgeFunction`
   with `scope_kind`, `cause` and `name`; update exhaustive matches. Its create
   migration adds `erasure_entries`, `erasure_tombstones`, `purge_rows` and
@@ -251,12 +252,11 @@ that depends on a crate under `libs/rust/` can observe.
   page. Failed snapshots or deletes yield to later pages; only unreferenced
   old objects leave. `S3BlobStore` lists at most 1,000 objects per page.
   `retention_rules` removes done purge rows at retention's next run.
-- **Breaking:** `lorebay-core-migration`'s create migration also creates
-  `member`; a database where it already ran lacks the table and must be
-  recreated.
+- **Breaking:** Core's tenancy create migration includes `member`; recreate
+  existing databases.
 - `lorebay-core` adds member operations: `create_space_as_owner` creates a
   space and makes the caller its owner. Other operations add, change and
-  remove members, read the roster (using the Host's `agent_sign_in`), read
+  remove members, read the roster (using auth's OSS `agent_sign_in`), read
   roles and memberships, and delete memberships for account removal.
 - **Breaking:** `lorebay_core::members`, `lorebay_server::local_files`
   and `lorebay_types::public_url` are private; import their items from
@@ -361,8 +361,8 @@ that depends on a crate under `libs/rust/` can observe.
   Its builder defaults `children` to an empty slice. `lorebay-database` adds
   `LeaseConnection` and `LEASE_CLASS`.
 - **Breaking:** The library crates are renamed `lorebay-types`,
-  `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
-  `libs/rust/`, and take the workspace version.
+  `lorebay-core` and `lorebay-mcp`, move to `libs/rust/`, and take the
+  workspace version.
 - `lorebay-types` adds `Parts`, a map holding one value per type, and the
   `Unsupported` error. `lorebay-core` adds the `Entitlements` port
   with its `Unlimited` default; the `ChangeConsumer` trait with `Event`;

@@ -31,8 +31,7 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
                     Alias::new("data_type"),
                 ])
                 .from((Alias::new("information_schema"), Alias::new("columns")))
-                .and_where(Expr::col(Alias::new("table_schema")).eq("public"))
-                .and_where(Expr::col(Alias::new("table_name")).ne("lorebay_migration")),
+                .and_where(Expr::col(Alias::new("table_schema")).eq("public")),
         )
         .await
         .unwrap();
@@ -41,6 +40,9 @@ async fn postgres_schema_uses_uuid_and_timestamptz() {
         let table: String = row.try_get("", "table_name").unwrap();
         let column: String = row.try_get("", "column_name").unwrap();
         let data_type: String = row.try_get("", "data_type").unwrap();
+        if table == "lorebay_migration" && column == "applied_at" {
+            continue;
+        }
         let expected = if table == "erasure_journal_mark" && column == "id" {
             Some("boolean")
         } else if column == "id" || column.ends_with("_id") || column.ends_with("_by") {

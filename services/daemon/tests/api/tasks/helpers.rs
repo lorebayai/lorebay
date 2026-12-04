@@ -2,8 +2,8 @@ use reqwest::{Method, Response, StatusCode};
 use serde_json::{Value, json};
 
 use crate::helpers::{
-    Server, assert_problem, authorize_for, create_space, list_page, list_response, request,
-    space_path, task_key, two_people,
+    Server, assert_invalid_cursor_times, assert_problem, authorize_for, create_space, list_page,
+    list_response, request, space_path, task_key, two_people,
 };
 
 pub const SPACE: &str = "SPACE-1";
@@ -131,6 +131,7 @@ pub async fn assert_checkpoint_cursors(
     expected: &[Value],
 ) {
     let path = format!("{}/{}", tasks_path(), task_key(1));
+    let scratchpad = format!("{path}/scratchpad");
     let page = list_page(
         server,
         person,
@@ -141,13 +142,7 @@ pub async fn assert_checkpoint_cursors(
     let cursor = page["data"]["scratchpad"]["meta"]["next_cursor"]
         .as_str()
         .unwrap();
-    let tail = list_page(
-        server,
-        person,
-        &format!("{path}/scratchpad"),
-        &[("cursor", cursor)],
-    )
-    .await;
+    let tail = list_page(server, person, &scratchpad, &[("cursor", cursor)]).await;
     assert_eq!(tail["data"], json!(&expected[2..]));
     assert_problem(
         list_response(
@@ -167,12 +162,13 @@ pub async fn assert_checkpoint_cursors(
         [("cursor", "invalid")],
     ] {
         assert_problem(
-            list_response(&format!("{path}/scratchpad"), server, person, &query).await,
+            list_response(&scratchpad, server, person, &query).await,
             StatusCode::BAD_REQUEST,
             "request.invalid_query",
         )
         .await;
     }
+    assert_invalid_cursor_times(server, person, &scratchpad, cursor, |time| time.to_string()).await;
     let agent = authorize_for(server, person, "Paging agent").await;
     let other = create(server, &agent, SPACE, "Other task").await;
     let other_path = format!(
@@ -222,4 +218,8 @@ pub async fn assert_task_cursors(server: &Server, person: &Value, bob: &Value) {
         )
         .await;
     }
+    assert_invalid_cursor_times(server, person, &tasks_path(), cursor, |time| {
+        format!("{time}:1")
+    })
+    .await;
 }

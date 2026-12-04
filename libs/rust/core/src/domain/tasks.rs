@@ -11,7 +11,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
-use crate::domain::stored::{require_stored_id, stored_time, wire_time};
+use crate::domain::stored::{require_stored_id, stored_time, valid_cursor_time, wire_time};
 use crate::entity::{space, space_checkpoint as checkpoint, space_task as task};
 use crate::operation::OperationAccess;
 use crate::repository::{
@@ -777,7 +777,7 @@ async fn checkpoint_page(
         .map(|cursor| {
             decode_cursor(&version, caller.person_id(), &cursor)
                 .and_then(|value| value.parse::<i64>().ok())
-                .filter(|time| *time >= 0)
+                .filter(|time| valid_cursor_time(*time))
                 .ok_or(TaskError::InvalidCursor)
         })
         .transpose()?;
@@ -822,7 +822,7 @@ fn task_position(
             let number = number
                 .parse::<i64>()
                 .map_err(|_| TaskError::InvalidCursor)?;
-            if time < 0 || number <= 0 {
+            if !valid_cursor_time(time) || number <= 0 {
                 return Err(TaskError::InvalidCursor);
             }
             Ok(TaskAfter::builder()
