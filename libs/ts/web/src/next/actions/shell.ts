@@ -20,6 +20,7 @@ export async function signOutAction(): Promise<never> {
   const changes = await host.auth
     .signOut(session)
     .catch(() => host.session.clear());
+  // Next.js controls uncached POST action responses. Apply only cookies here, with cache headers for route handlers and the refresh proxy.
   for (const change of changes.cookies) store.set(change);
   store.set(tenantCookie, "", {
     maxAge: 0,
