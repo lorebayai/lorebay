@@ -1,0 +1,13 @@
+.picker {
+  display: grid;
+  min-inline-size: 0;
+  gap: 6px;
+}
+
+.option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+  overflow-wrap: anywhere;
+}

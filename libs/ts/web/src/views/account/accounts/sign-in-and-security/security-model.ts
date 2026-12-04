@@ -1,0 +1,95 @@
+import {
+  signInMethodLabel,
+  type SignInMethod,
+} from "@lorebay/ui/provider-mark";
+import type { OnceBackupCodes } from "@lorebay/ui/secret-once-field";
+import type { AccountProvider } from "../sign-up/account-parts";
+
+export type SecurityMethod = {
+  method: SignInMethod;
+  value?: string;
+  change?: "set" | "change" | "link" | "unlink";
+  blockedReason?: string;
+};
+
+export type BrowserSession = {
+  id: string;
+  name: string;
+  lastSignIn: string;
+  current?: boolean;
+  mobile?: boolean;
+};
+
+export type CodeFeedback = {
+  value?: string;
+  status?: "verifying" | "wrong" | "locked";
+  message?: string;
+};
+
+export type AuthenticatorSetup = {
+  key: string;
+  qrPayload: string;
+  codeRule: string;
+  authenticatorHref?: string;
+  qrOpen?: boolean;
+  verification?: CodeFeedback;
+};
+
+export type SecurityChange =
+  | { kind: "setup" }
+  | { kind: "password"; isNew: boolean }
+  | { kind: "provider"; change: "link" | "unlink"; provider: AccountProvider }
+  | { kind: "remove" | "new" | "sign-out" };
+
+export type SecurityDialog =
+  | { kind: "setup"; setup: AuthenticatorSetup }
+  | { kind: "backup"; codes: OnceBackupCodes }
+  | { kind: "remove" | "new"; codeRule: string; verification?: CodeFeedback }
+  | { kind: "sign-out" }
+  | {
+      kind: "password";
+      isNew: boolean;
+      initialPassword?: string;
+      passwordRule?: string;
+      error?: string;
+      busy?: boolean;
+    }
+  | {
+      kind: "provider";
+      change: "link" | "unlink";
+      provider: AccountProvider;
+      address?: string;
+      refused?: boolean;
+    }
+  | {
+      kind: "fresh";
+      change: SecurityChange;
+      summary: string;
+      ended?: boolean;
+      step: "method" | "code";
+      codeRule?: string;
+      methods: readonly { method: SignInMethod; address: string }[];
+      verification?: CodeFeedback;
+      error?: { method: SignInMethod; message: string };
+    };
+
+export type SecuritySubmission =
+  | { kind: "setup" | "remove" | "new" | "fresh-code"; code: string }
+  | { kind: "backup-saved"; id: string }
+  | { kind: "sign-out" }
+  | { kind: "password"; password: string }
+  | { kind: "provider"; change: "link" | "unlink"; provider: string }
+  | { kind: "fresh-password"; password: string }
+  | { kind: "fresh-provider"; provider: string };
+
+export function securityMethodLabel(method: SignInMethod): string {
+  return method.kind === "password"
+    ? "Email and password"
+    : signInMethodLabel(method);
+}
+
+export function securityMethodKey(method: SignInMethod): string {
+  return method.kind === "password"
+    ? "password"
+    : `provider:${method.provider.id}`;
+}

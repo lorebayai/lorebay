@@ -1,0 +1,179 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogBody,
+  DialogFooter,
+  DialogContent,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { ArrowLeft, X } from "lucide-react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import styles from "./agent-pane.module.css";
+
+export interface AgentPaneFocusReturn {
+  trigger: HTMLElement;
+  fallbackId: string;
+}
+
+type PaneProps = {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  actions?: ReactNode;
+  identity?: { face: ReactNode; meta: ReactNode };
+  focusReturn?: AgentPaneFocusReturn;
+  phone?: boolean;
+  variant?: "record" | "request" | "join" | "connect";
+  /** Drives the phone dialog; the desktop pane ignores it. */
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
+};
+
+function returnTarget({ trigger, fallbackId }: AgentPaneFocusReturn) {
+  if (trigger.isConnected) return trigger;
+
+  const fallback = trigger.ownerDocument.getElementById(fallbackId);
+  fallback?.scrollIntoView({ block: "nearest" });
+  return fallback;
+}
+
+export function AgentPane({ phone, ...props }: PaneProps) {
+  if (phone) return <PhonePane {...props} />;
+  return <DesktopPane {...props} />;
+}
+
+function PhonePane({
+  title,
+  children,
+  onClose,
+  actions,
+  identity,
+  variant,
+  focusReturn,
+  open = true,
+  onOpenChangeComplete,
+}: PaneProps) {
+  const presentation =
+    variant === "record" || variant === "request" ? "dialog" : "sheet";
+  const full = presentation === "dialog";
+  return (
+    <Dialog
+      open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
+      presentation={presentation}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        inert={!open}
+        className={styles.phonePane}
+        layout={full ? "full" : "divided"}
+        initialFocus="content"
+        finalFocus={focusReturn && (() => returnTarget(focusReturn))}
+      >
+        {full ? (
+          <>
+            <div className={styles.phoneHead}>
+              <Button
+                variant="ghost"
+                size="touch"
+                leadingIcon={ArrowLeft}
+                onClick={onClose}
+                data-pane-back=""
+              >
+                Back to My agents
+              </Button>
+            </div>
+          </>
+        ) : (
+          <header className={styles.head}>
+            <DialogTitle className={styles.title}>{title}</DialogTitle>
+            <IconButton label="Close" icon={X} onClick={onClose} />
+          </header>
+        )}
+        <DialogBody className={styles.phoneBody}>
+          {identity && (
+            <div className={styles.identity}>
+              {identity.face}
+              <div>
+                <DialogTitle className={styles.title}>{title}</DialogTitle>
+                <div className={styles.meta}>{identity.meta}</div>
+              </div>
+            </div>
+          )}
+          {children}
+        </DialogBody>
+        {actions && (
+          <DialogFooter className={styles.phoneFoot}>{actions}</DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DesktopPane({
+  title,
+  onClose,
+  children,
+  actions,
+  identity,
+  variant,
+  focusReturn,
+}: PaneProps) {
+  const heading = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    const origin = document.activeElement;
+    heading.current?.focus({ preventScroll: true });
+    return () => {
+      const target = focusReturn ? returnTarget(focusReturn) : origin;
+      if (target instanceof HTMLElement && target.isConnected)
+        target.focus({ preventScroll: true });
+    };
+  }, [focusReturn]);
+
+  return (
+    <Card
+      className={styles.desktopPane}
+      data-connection={variant === "connect" || undefined}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <header className={styles.head}>
+        {identity ? (
+          <div className={styles.identity}>
+            {identity.face}
+            <div>
+              <h2 className={styles.title} ref={heading} tabIndex={-1}>
+                {title}
+              </h2>
+              <div className={styles.meta}>{identity.meta}</div>
+            </div>
+          </div>
+        ) : (
+          <h2 className={styles.title} ref={heading} tabIndex={-1}>
+            {title}
+          </h2>
+        )}
+        <IconButton label="Close" icon={X} onClick={onClose} />
+      </header>
+      <div
+        className={styles.desktopBody}
+        data-record={variant === "record" || undefined}
+      >
+        {children}
+      </div>
+      {actions && <footer className={styles.desktopFoot}>{actions}</footer>}
+    </Card>
+  );
+}

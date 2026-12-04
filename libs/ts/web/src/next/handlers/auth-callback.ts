@@ -5,23 +5,12 @@ import { NextResponse } from "next/server";
 import { routePath } from "../../routes";
 import { webAddress } from "../../server/address";
 import { startDevice } from "../../server/device";
-import { safeNext } from "../../server/safe-next";
+import {
+  documentAddress,
+  localAuthDestination,
+  returnAddress,
+} from "../auth/auth-action";
 import { privateHeaders, readFailure } from "./response";
-
-function callbackAddress(address: string): URL {
-  const base = new URL(host.bases.web);
-  const target = new URL(address, base);
-  const prefix = base.pathname.replace(/\/+$/u, "");
-  if (
-    address.startsWith("/") &&
-    !address.startsWith("//") &&
-    target.pathname !== prefix &&
-    !target.pathname.startsWith(prefix + "/")
-  ) {
-    target.pathname = prefix + target.pathname;
-  }
-  return target;
-}
 
 export async function GET(request: Request): Promise<Response> {
   try {
@@ -46,11 +35,15 @@ export async function GET(request: Request): Promise<Response> {
       });
     }
 
-    const next =
-      result.kind === "signed_in"
-        ? safeNext(result.next, host.bases.web)
-        : result.address;
-    const target = callbackAddress(next);
+    const continuation =
+      result.kind === "next_page" &&
+      (result.page === "hosted" || result.page === "oidc");
+    const external = continuation && documentAddress(result.address);
+    const target = external
+      ? new URL(external)
+      : continuation
+        ? returnAddress(undefined)
+        : localAuthDestination(result);
     const response = NextResponse.redirect(target, { status: 303 });
     for (const [name, value] of Object.entries(result.changes?.headers ?? {}))
       response.headers.set(name, value);

@@ -4,10 +4,25 @@ import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { checkHost, type Bases, type Host } from "../host";
+import { matchRoute } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
+import {
+  accountDocumentHeaders,
+  accountDocumentRoute,
+  endedSetupLink,
+  projectAccountDiscovery,
+  projectSetupLink,
+  readSetupCode,
+  routeReleased,
+  signUpOffered,
+  writeAccountDocument,
+  type AccountDocumentRoute,
+} from "./account-document";
 import { addressHeader, namespaceHeader, webAddress } from "./address";
+import { readProxyDiscovery, readProxySetupLink, WebApiError } from "./caller";
 import { getConfig } from "./config";
 import {
+  deviceCookie,
   sessionCookie,
   type CookieChanges,
   type SessionCookies,
@@ -31,6 +46,7 @@ function documentPolicy(
   bases: Bases,
   nonce: string,
   development: boolean,
+  provider?: string,
 ): string {
   const previewBase = bases.previews ? new URL(bases.previews) : undefined;
   const previewSource = previewBase
@@ -41,15 +57,21 @@ function documentPolicy(
     : undefined;
   const previews = previewSource ? ` ${previewSource}` : "";
   const frame = previewSource ?? webAddress(bases, "/previews/").href;
+  const hcaptcha =
+    provider === "hcaptcha"
+      ? " https://hcaptcha.com https://*.hcaptcha.com"
+      : "";
+  const check =
+    provider === "turnstile" ? " https://challenges.cloudflare.com" : hcaptcha;
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}`,
-    "style-src 'self' 'unsafe-inline'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}${check}`,
+    `style-src 'self' 'unsafe-inline'${hcaptcha}`,
     `img-src 'self' data: blob:${previews}`,
     `media-src 'self'${previews}`,
     "font-src 'self'",
-    `connect-src 'self'${development ? " ws:" : ""}`,
-    `frame-src ${frame}`,
+    `connect-src 'self'${development ? " ws:" : ""}${check}`,
+    `frame-src ${frame}${check}`,
     "frame-ancestors 'none'",
     "form-action 'self'",
     "base-uri 'none'",
@@ -97,7 +119,7 @@ function refresh(
 async function refreshChanges(
   host: Host,
   request: NextRequest,
-): Promise<CookieChanges | undefined> {
+): Promise<{ session: SessionState["kind"]; changes?: CookieChanges }> {
   const cookies = Object.fromEntries(
     request.cookies.getAll().map(({ name, value }) => [name, value]),
   );
@@ -106,26 +128,79 @@ async function refreshChanges(
     session.kind !== "signed_in" ||
     session.expiresAt.getTime() - Date.now() >= 90_000
   ) {
-    return undefined;
+    return { session: session.kind };
   }
 
   const key = sessionIdentity(session, cookies);
   const result = await refresh(key, host.session, cookies);
-  return result.kind === "refreshed" ? result.changes : undefined;
+  return {
+    session: result.kind === "unreachable" ? "unreachable" : session.kind,
+    changes: result.kind === "refreshed" ? result.changes : undefined,
+  };
 }
 
 function pathnameAtBase(
   request: NextRequest,
-  bases: Bases,
+  prefix: string,
 ): { path: string; prefix: string } {
   const { pathname, basePath } = request.nextUrl;
   if (basePath) return { path: pathname, prefix: basePath };
 
-  const prefix = new URL(bases.web).pathname.replace(/\/+$/, "");
   if (prefix && pathname === prefix) return { path: "/", prefix };
   return prefix && pathname.startsWith(`${prefix}/`)
     ? { path: pathname.slice(prefix.length), prefix }
     : { path: pathname, prefix: "" };
+}
+
+async function authDocument(
+  route: AccountDocumentRoute,
+  query: URLSearchParams,
+  request: NextRequest,
+  session: SessionState["kind"],
+) {
+  const discovery = projectAccountDiscovery(
+    await readProxyDiscovery(request.headers),
+  );
+  const blocked = { route, discovery, challenge: false };
+  if (!routeReleased(route, discovery) || !discovery.capabilities.bot_check)
+    return blocked;
+  if (route === "sign_in")
+    return {
+      ...blocked,
+      challenge: discovery.capabilities.sign_in_methods.password,
+    };
+  if (route === "forgot_password") return { ...blocked, challenge: true };
+  if (
+    session !== "signed_out" ||
+    !signUpOffered(discovery, route === "setup_link")
+  )
+    return blocked;
+  if (route === "sign_up") return { ...blocked, challenge: true };
+
+  const code = readSetupCode(query);
+  if (!code) return blocked;
+  // A signed-out setup read needs only the already checked release and its code.
+  const setup = await readProxySetupLink(
+    {
+      headers: request.headers,
+      device: request.cookies.get(deviceCookie)?.value,
+    },
+    code,
+  ).then(projectSetupLink, (error: unknown) => {
+    const ended = endedSetupLink(error);
+    if (ended) return ended;
+    throw error;
+  });
+  return { ...blocked, setup, challenge: setup.kind === "namespace" };
+}
+
+function fetchesAccountPage(headers: Headers): boolean {
+  // Next normalizes its Flight headers in the proxy, but keeps Fetch Metadata
+  // and the Accept header, including the one forwarded by fetch actions.
+  return (
+    headers.get("sec-fetch-dest") === "empty" ||
+    headers.get("accept") === "text/x-component"
+  );
 }
 
 /** Applies request context, the document policy and any refresh cookie changes. */
@@ -133,9 +208,13 @@ export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
   checkHost(host);
+  const configuredPrefix = new URL(host.bases.web).pathname.replace(
+    /\/+$/u,
+    "",
+  );
 
   return async (request) => {
-    const { path, prefix } = pathnameAtBase(request, host.bases);
+    const { path, prefix } = pathnameAtBase(request, configuredPrefix);
     const query = new URLSearchParams(
       Array.from(request.nextUrl.searchParams).filter(
         ([name]) => name !== "_rsc",
@@ -145,6 +224,10 @@ export function createProxy(
     const search = query.toString();
 
     const documentPath = path.replace(/\/$/, "");
+    const accountRoute =
+      prefix === configuredPrefix
+        ? accountDocumentRoute(matchRoute(documentPath)?.id)
+        : undefined;
     const isDocument =
       !path.startsWith("/web/") &&
       documentPath !== "/web" &&
@@ -152,13 +235,29 @@ export function createProxy(
       !path.startsWith("/_next/") &&
       !staticPaths.has(documentPath) &&
       !request.headers.has("rsc") &&
-      !request.headers.has("next-action");
+      !request.headers.has("next-action") &&
+      !(accountRoute && fetchesAccountPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
+    const { session, changes } = await refreshChanges(host, request);
+    const document =
+      nonce && accountRoute
+        ? session === "unreachable"
+          ? "unavailable"
+          : await authDocument(accountRoute, query, request, session).catch(
+              (error: unknown) => {
+                if (error instanceof WebApiError) return "unavailable" as const;
+                throw error;
+              },
+            )
+        : undefined;
+    const provider =
+      document !== "unavailable" && document?.challenge
+        ? document.discovery.capabilities.bot_check?.provider
+        : undefined;
     const policy = nonce
-      ? documentPolicy(host.bases, nonce, getConfig().development)
+      ? documentPolicy(host.bases, nonce, getConfig().development, provider)
       : undefined;
-    const changes = await refreshChanges(host, request);
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);
@@ -170,12 +269,14 @@ export function createProxy(
       cspHeader,
       namespaceHeader,
       addressHeader,
+      ...accountDocumentHeaders,
     ]) {
       headers.delete(name);
     }
     headers.set(addressHeader, `${prefix}${path}${search ? `?${search}` : ""}`);
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
+    if (document) writeAccountDocument(headers, document);
     if (nonce && policy) {
       headers.set(nonceHeader, nonce);
       headers.set(cspHeader, policy);

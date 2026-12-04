@@ -1,0 +1,243 @@
+.content,
+.roster {
+  min-inline-size: 0;
+}
+
+.content[data-pane] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(256px, 34%);
+  align-items: start;
+  gap: var(--space-lg);
+}
+
+.roster {
+  padding-block-end: var(--space-2xs);
+}
+
+.list {
+  gap: 0;
+  padding: var(--space-3xs);
+}
+
+.rows,
+.memberAgents ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block-end: var(--space-sm);
+}
+
+.filters > :first-child {
+  flex: 1 1 var(--member-row-search-min-width);
+  min-inline-size: 0;
+}
+
+.row {
+  display: grid;
+  grid-template-columns:
+    var(--space-control-lg) minmax(0, 1fr) minmax(0, 6.75rem)
+    minmax(0, 108px) var(--space-icon-md);
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  min-block-size: 68px;
+  padding: var(--space-sm);
+  color: inherit;
+  text-decoration: none;
+}
+
+.rows > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.row[aria-current] {
+  background: var(--color-primary-subtle);
+}
+
+.row:focus-visible {
+  outline: var(--space-border) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-border));
+}
+
+@media (hover: hover) {
+  a.row:hover {
+    background: var(--color-surface-sunken);
+  }
+}
+
+.rowFace {
+  display: grid;
+  justify-items: start;
+}
+
+.rowWords,
+.roleMark {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.rowWords > span,
+.you,
+.agentOverflow,
+.muted,
+.identity small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.rowChevron {
+  color: var(--color-on-surface-muted);
+}
+
+.agentTiles {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.pagination {
+  margin: var(--space-xs);
+}
+
+.pageSteps {
+  inline-size: 100%;
+  justify-content: space-between;
+}
+
+.pageCount {
+  color: var(--color-on-surface-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pane {
+  display: grid;
+  align-content: start;
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.paneTitle {
+  display: grid;
+  gap: var(--space-xs);
+  padding: var(--space-md);
+}
+
+.paneTitle h2 {
+  min-inline-size: 0;
+  margin: 0;
+  font: var(--type-headline-md);
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: var(--space-2xs);
+}
+
+.paneBody {
+  padding: 0 var(--space-md) var(--space-md);
+}
+
+.identity,
+.effectAgent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.identity > :first-child {
+  flex: none;
+}
+
+.facts {
+  --fact-list-label-width: 4.25rem;
+  --fact-list-detail-height: 0px;
+  --fact-list-divider: transparent;
+
+  gap: var(--space-sm);
+  padding: 0;
+}
+
+.memberAgents,
+.remove {
+  margin-block-start: var(--space-lg);
+}
+
+.memberAgents h3 {
+  margin-block: 0 var(--space-sm);
+  font: var(--type-label-md);
+}
+
+.memberAgents ul {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.registryLink {
+  display: inline-block;
+  margin-block-start: var(--space-sm);
+}
+
+.effectAgent {
+  flex-wrap: wrap;
+}
+
+.effectLines {
+  white-space: pre-line;
+}
+
+.rows[data-phone] .row {
+  grid-template-columns:
+    var(--space-control-md) minmax(0, 1fr) minmax(0, 32%)
+    var(--space-icon-md);
+  column-gap: var(--space-2xs);
+}
+
+.rows[data-phone] .roleMark {
+  text-align: end;
+}
+
+.pane[data-phone] {
+  min-block-size: 100dvh;
+  border: 0;
+  border-radius: 0;
+  padding-block: env(safe-area-inset-top) env(safe-area-inset-bottom);
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+}
+
+@container settings-page (width < 44rem) {
+  .content[data-pane] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .back {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+.choice {
+  flex: none;
+  inline-size: max-content;
+  max-inline-size: min(100%, var(--member-row-menu-width));
+}
+
+.removalRefusal {
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
+}

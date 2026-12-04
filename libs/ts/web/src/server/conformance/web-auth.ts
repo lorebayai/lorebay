@@ -119,7 +119,11 @@ function unsupportedSecondStepCases(
   const code = { code: "000000", backup: false };
   const writes = [
     ["verifySecondStep", () => adapter.verifySecondStep(code)],
-    ["setUpSecondStep", () => adapter.setUpSecondStep({ code: code.code })],
+    ["setUpSecondStep start", () => adapter.setUpSecondStep({ step: "start" })],
+    [
+      "setUpSecondStep first code",
+      () => adapter.setUpSecondStep({ code: code.code }),
+    ],
     ["newBackupCodes", () => adapter.newBackupCodes(code)],
     ["turnOffSecondStep", () => adapter.turnOffSecondStep(code)],
   ] as const;

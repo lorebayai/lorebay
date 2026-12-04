@@ -1,0 +1,502 @@
+"use client";
+
+import { Button, type ButtonProps } from "@lorebay/ui/button";
+import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
+import { Link } from "@lorebay/ui/link";
+import { Textarea } from "@lorebay/ui/textarea";
+import { useContext, useId, useRef, useState } from "react";
+import { isReleased } from "../../../../release";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
+import {
+  needsStepUp,
+  requestHref,
+  type Decide,
+  type Request,
+} from "../request";
+import { requestTargetHref } from "../request-target";
+import { ReasonForm, type DecisionReason } from "./decision-reason";
+import { ResultCard } from "./result-card";
+import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
+import css from "./decision-view.module.css";
+
+export function PaymentEvidence({
+  amount,
+  payee,
+  period,
+  gate,
+  target,
+  focused,
+  navigation,
+}: {
+  amount: string;
+  payee?: string;
+  period?: string;
+  gate?: string;
+  target?: Request["target"];
+  focused?: boolean;
+  navigation?: RouteNavigation;
+}) {
+  const base = useContext(FrameWebBase);
+  const href =
+    navigation && target && requestTargetHref(base, navigation, target);
+  return (
+    <div className={css.approval} data-focused={focused || undefined}>
+      <div className={css.approvalTerms}>
+        <strong>{amount}</strong>
+        <span>{[payee, period].filter(Boolean).join(" · ")}</span>
+      </div>
+      {gate && (
+        <p className={css.evidence}>
+          {focused ? (
+            <>
+              {target?.objectKey && (
+                <>
+                  {href ? (
+                    <Link
+                      href={href}
+                      onClick={(event) => {
+                        followRouteLink(event, href, navigation.onNavigate);
+                      }}
+                    >
+                      {target.objectKey}
+                    </Link>
+                  ) : (
+                    target.objectKey
+                  )}{" "}
+                  ·{" "}
+                </>
+              )}
+              <strong>Ask before:</strong> <q>{gate}</q>
+            </>
+          ) : (
+            gate
+          )}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export function DecisionEvidence({
+  request,
+  navigation,
+}: {
+  request: Request;
+  navigation: RouteNavigation;
+}) {
+  const base = useContext(FrameWebBase);
+  const { amount, result, target, askBefore, goalFact } = request;
+  if (amount)
+    return (
+      <PaymentEvidence
+        amount={amount}
+        payee={request.payee}
+        period={request.approvalPeriod}
+        gate={askBefore}
+      />
+    );
+  if (goalFact)
+    return (
+      <div className={css.approval}>
+        <div className={css.approvalTerms}>
+          <strong>
+            {goalFact.passed === goalFact.total
+              ? `All ${String(goalFact.total)} checks pass`
+              : `${String(goalFact.passed)} of ${String(goalFact.total)} checks pass`}
+          </strong>
+          {!request.achievement && (
+            <CheckPipsTrack
+              states={Array.from({ length: goalFact.total }, (_, index) =>
+                index < goalFact.passed ? "passed" : "unchecked",
+              )}
+            />
+          )}
+          <span>
+            {target.title} · {goalFact.owner} · Due {goalFact.due}
+          </span>
+        </div>
+        {request.achievement && (
+          <>
+            <ul className={css.checks} aria-label="Checks">
+              {request.achievement.checks.map((check) => {
+                const href = allowedRouteHref(
+                  base,
+                  navigation,
+                  check.href,
+                  ["task", "goal", "knowledge", "file", "goal_check_file"],
+                  { spaceId: check.spaceId ?? target.spaceId },
+                );
+                return (
+                  <li key={check.key}>
+                    <CheckPip state="passed" size="md" aria-hidden="true" />
+                    <span className={css.checkWords}>
+                      <span>{check.text}</span>
+                      <span>
+                        {check.by} checked this · {check.when} ·{" "}
+                        {href ? (
+                          <Link
+                            href={href}
+                            onClick={(event) => {
+                              followRouteLink(
+                                event,
+                                href,
+                                navigation.onNavigate,
+                              );
+                            }}
+                          >
+                            {check.proof}
+                          </Link>
+                        ) : (
+                          check.proof
+                        )}
+                      </span>
+                      {check.claim && <span>{check.claim}</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className={css.effects}>
+              <p>{request.achievement.effect}</p>
+              <p>{request.achievement.spend}</p>
+            </div>
+          </>
+        )}
+      </div>
+    );
+  if (result) {
+    const href = requestTargetHref(base, navigation, target);
+    return (
+      <ResultCard
+        {...result}
+        href={
+          href &&
+          (request.submittedVersion === undefined
+            ? href.replace(/#.*$/u, "") + "#result"
+            : requestHref({ ...request, target: { ...target, href } }))
+        }
+        onNavigate={navigation.onNavigate}
+      />
+    );
+  }
+  return null;
+}
+
+function decisionsFor(
+  request: Request,
+  isProposal: boolean,
+):
+  | {
+      yes: string;
+      verb: string;
+      answer: string;
+      others: readonly {
+        label: string;
+        verb: string;
+        form?: DecisionReason;
+        answer?: string;
+      }[];
+    }
+  | undefined {
+  const asker = request.asker;
+  if (request.goalAction === "confirm")
+    return {
+      yes: "Confirm achieved",
+      verb: "Confirmed",
+      answer: "Achieved",
+      others: [
+        {
+          label: "Not yet…",
+          verb: "Not yet",
+          form: {
+            label: "What remains?",
+            variant: "required",
+            options: [],
+            hint: `${asker} gets your words at its next call.`,
+            submit: "Keep goal open",
+          },
+        },
+      ],
+    };
+  if (request.goalAction === "ownership")
+    return {
+      yes: "Accept",
+      verb: "Accepted",
+      answer: "Goal ownership",
+      others: [
+        { label: "Decline", verb: "Declined", answer: "Goal ownership" },
+      ],
+    };
+  if (isProposal)
+    return {
+      yes: "Approve change",
+      verb: "Approved",
+      answer: request.target.title,
+      others: [
+        {
+          label: "Decline change",
+          verb: "Declined",
+          answer: request.target.title,
+        },
+      ],
+    };
+  if (request.kind === "Approval") {
+    const values = [request.amount, request.payee && `to ${request.payee}`]
+      .filter(Boolean)
+      .join(" ");
+    return {
+      yes: values ? `Approve ${values}` : "Approve",
+      verb: "Approved",
+      answer: values || request.target.title,
+      others: [
+        {
+          label: "Decline…",
+          verb: "Declined",
+          form: {
+            label: "Why decline?",
+            variant: "optional",
+            options: [],
+            placeholder: `Goes back to ${asker}`,
+            submit: request.amount ? "Decline payment" : "Decline approval",
+          },
+        },
+      ],
+    };
+  }
+}
+
+function ProvideAnswer({
+  request,
+  decide,
+  stacked,
+  size,
+  density,
+}: {
+  request: Request;
+  decide: (...details: Parameters<Decide>) => void;
+  stacked?: boolean;
+  size: NonNullable<ButtonProps["size"]>;
+  density?: ButtonProps["density"];
+}) {
+  const [text, setText] = useState("");
+  const id = useId();
+  return (
+    <form
+      className={css.editor}
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (text.trim()) decide("Provided", text.trim());
+      }}
+    >
+      <label htmlFor={id}>Text or a link</label>
+      <Textarea
+        id={id}
+        rows={2}
+        required
+        value={text}
+        onChange={(event) => {
+          setText(event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.key !== "Enter" ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing ||
+            event.defaultPrevented
+          )
+            return;
+          event.preventDefault();
+          event.currentTarget.form?.requestSubmit();
+        }}
+      />
+      <div className={css.actions} data-stacked={stacked || undefined}>
+        <Button
+          variant="primary"
+          type="submit"
+          size={size}
+          density={density}
+          disabled={!text.trim()}
+        >
+          Send to {request.asker}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+export function DecisionActions({
+  request,
+  phone,
+  initialForm,
+  stacked,
+  presentation,
+  decide,
+  navigation,
+}: {
+  request: Request;
+  phone: boolean;
+  initialForm?: number;
+  stacked?: boolean;
+  presentation?: "record" | "compact-record" | "proposal";
+  decide: (...details: Parameters<Decide>) => void;
+  navigation: RouteNavigation;
+}) {
+  const base = useContext(FrameWebBase);
+  const [writing, setWriting] = useState(initialForm ?? -1);
+  const buttons = useRef<HTMLDivElement>(null);
+  const opened = useRef(initialForm ?? -1);
+  const size = presentation
+    ? "page-action"
+    : stacked
+      ? phone
+        ? "touch"
+        : "lg"
+      : "md";
+  const stickyFooter = presentation === "compact-record";
+  const density = presentation ? "compact" : undefined;
+
+  if (needsStepUp(request)) {
+    if (!isReleased("step_up", navigation.released)) return null;
+    const href = allowedRouteHref(base, navigation, request.stepUpHref, [
+      "request_link",
+      "goal_link",
+      "step_up_link",
+    ]);
+    if (!href) return null;
+    const action = (
+      <Button
+        render={<a href={href} />}
+        onClick={(event) => {
+          followRouteLink(event, href, navigation.onNavigate);
+        }}
+        variant="primary"
+        size={presentation ? "page-action" : "md"}
+      >
+        Continue to approval
+      </Button>
+    );
+    return presentation ? (
+      <span className={css.recordHandoff}>{action}</span>
+    ) : (
+      action
+    );
+  }
+  if (request.goalAction === "provide")
+    return (
+      <ProvideAnswer
+        request={request}
+        decide={decide}
+        stacked={presentation ? phone : stacked}
+        size={size}
+        density={density}
+      />
+    );
+
+  const decisions = decisionsFor(request, presentation === "proposal");
+  if (!decisions) {
+    const verbs: Record<ResultVerdict, string> = {
+      accepted: "Accepted",
+      changes: "Changes requested",
+      declined: "Declined",
+    };
+    return (
+      <ResultVerdictActions
+        asker={request.asker}
+        currentTaskKey={
+          request.target.section === "tasks"
+            ? request.target.objectKey
+            : undefined
+        }
+        phone={phone}
+        stacked={stacked}
+        actionSize={presentation ? size : undefined}
+        actionDensity={presentation && !phone ? "compact" : undefined}
+        stickyFooter={stickyFooter}
+        initialMode={
+          initialForm === 0
+            ? "changes"
+            : initialForm === 1
+              ? "decline"
+              : undefined
+        }
+        onDecide={(verdict, reason, pointer) => {
+          const verb = verbs[verdict];
+          decide(verb, request.result?.name ?? "", pointer, {
+            reason,
+            message: reason ? `${verb} · ${reason}` : undefined,
+          });
+        }}
+      />
+    );
+  }
+
+  const { yes, verb, answer, others } = decisions;
+  const form = others[writing];
+  if (form?.form)
+    return (
+      <ReasonForm
+        key={form.label}
+        form={form.form}
+        phone={phone}
+        stacked={stacked}
+        actionSize={presentation ? size : undefined}
+        actionDensity={density}
+        stickyFooter={stickyFooter}
+        send={(reason) => {
+          decide(form.verb, answer, false, {
+            reason: reason || undefined,
+            message: reason ? `${form.verb} · ${reason}` : undefined,
+          });
+        }}
+        cancel={() => {
+          setWriting(-1);
+          requestAnimationFrame(() =>
+            buttons.current
+              ?.querySelectorAll<HTMLElement>("button")
+              [opened.current + 1]?.focus(),
+          );
+        }}
+      />
+    );
+
+  return (
+    <div
+      className={css.actions}
+      ref={buttons}
+      data-stacked={stacked || undefined}
+    >
+      <Button
+        variant="primary"
+        size={size}
+        density={density}
+        onClick={(event) => {
+          decide(verb, answer, event.detail > 0);
+        }}
+      >
+        {yes}
+      </Button>
+      {others.map((other, index) => (
+        <Button
+          key={other.label}
+          size={size}
+          density={density}
+          onClick={(event) => {
+            if (!other.form) {
+              decide(other.verb, other.answer ?? "", event.detail > 0);
+              return;
+            }
+            opened.current = index;
+            setWriting(index);
+          }}
+        >
+          {other.label}
+        </Button>
+      ))}
+    </div>
+  );
+}

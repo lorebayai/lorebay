@@ -1,0 +1,44 @@
+.content {
+  display: grid;
+  align-content: start;
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.skeletonGroup {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.skeletonRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-block-size: calc(var(--space-2xl) + var(--space-xs));
+}
+
+.skeletonRow:not(:last-child) {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.skeletonName {
+  inline-size: 42%;
+}
+
+.skeletonRow:nth-child(2) .skeletonName {
+  inline-size: 62%;
+}
+
+.skeletonRow:nth-child(3) .skeletonName {
+  inline-size: 52%;
+}
+
+.skeletonAction {
+  inline-size: 12%;
+}
+
+.skeletonGroup[data-theme-options] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}

@@ -1,0 +1,32 @@
+.code {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.5;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.code strong {
+  color: var(--color-on-surface);
+  font: var(--focused-page-code-typography);
+  letter-spacing: var(--focused-page-code-tracking-size);
+  overflow-wrap: anywhere;
+}
+
+.namespaces {
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+  margin: 0;
+}
+
+.namespaces legend {
+  margin-block-end: var(--space-xs);
+  font: var(--type-label-md);
+}

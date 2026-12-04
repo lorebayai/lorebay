@@ -155,7 +155,8 @@ function ImageCropperEditor({
   const committed = useRef(initialFrame);
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture>(null);
-  const pending = useRef<AbortController>(null);
+  const pending = useRef<symbol | null>(null);
+  const mounted = useRef(false);
   const [imageState, setImageState] = useState<"loading" | "ready" | "error">(
     "loading",
   );
@@ -221,12 +222,12 @@ function ImageCropperEditor({
     };
   }, [imageState, size]);
 
-  useLayoutEffect(
-    () => () => {
-      pending.current?.abort();
-    },
-    [],
-  );
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const trackpadZoom = useEffectEvent((event: WheelEvent) => {
     const viewport = view.current;
@@ -370,7 +371,6 @@ function ImageCropperEditor({
   }
 
   function cancel() {
-    pending.current?.abort();
     pending.current = null;
     setSaving(false);
     setSaveError(false);
@@ -384,22 +384,26 @@ function ImageCropperEditor({
     if (!measured || !element || locked || pending.current) return;
     const snapshot = limitFrame(measured, frame.current);
     const crop = cropOf(measured, snapshot);
-    const request = new AbortController();
+    const request = Symbol();
     pending.current = request;
     setSaving(true);
     setSaveError(false);
+    const file = await cropFile(element, crop, variant, name).catch(
+      () => undefined,
+    );
+    // Only an explicit cancellation invalidates the accepted encode.
+    if (pending.current !== request) return;
+    pending.current = null;
+    if (mounted.current) setSaving(false);
+    if (!file) {
+      if (mounted.current) setSaveError(true);
+      return;
+    }
     try {
-      const file = await cropFile(element, crop, variant, name);
-      if (request.signal.aborted) return;
       onSave(file, crop);
-      committed.current = snapshot;
+      if (mounted.current) committed.current = snapshot;
     } catch {
-      if (!request.signal.aborted) setSaveError(true);
-    } finally {
-      if (!request.signal.aborted) {
-        pending.current = null;
-        setSaving(false);
-      }
+      if (mounted.current) setSaveError(true);
     }
   }
 

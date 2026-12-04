@@ -7,10 +7,9 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 
 import { getAppearance } from "../../api/accounts";
-import { releasedSurfaces } from "../../api/discovery";
 import { isReleased } from "../../release";
 import { call } from "../../server/caller";
-import { readDiscovery } from "../../server/discovery";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import { AppNavigation } from "../../shell/navigation";
 
@@ -37,7 +36,7 @@ export default async function RootLayout({
   const appearance = await getViewer()
     .then(async (viewer) => {
       if (!viewer) return null;
-      const released = releasedSurfaces(await readDiscovery());
+      const released = await readReleasedSurfaces();
       return isReleased("appearance", released)
         ? call(getAppearance, {})
         : null;
