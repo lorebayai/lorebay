@@ -12,12 +12,14 @@ impl MigrationTrait for Migration {
                 Table::create()
                     .table(JobLease::Table)
                     .col(text(JobLease::Job))
+                    .col(integer(JobLease::LockClass))
                     .col(integer(JobLease::LockKey))
                     .col(timestamp_with_time_zone(JobLease::CreatedAt))
                     .primary_key(Index::create().name("job_lease_pkey").col(JobLease::Job))
                     .index(
                         Index::create()
-                            .name("job_lease_lock_key_key")
+                            .name("job_lease_lock_class_lock_key_key")
+                            .col(JobLease::LockClass)
                             .col(JobLease::LockKey)
                             .unique(),
                     )
@@ -67,6 +69,7 @@ enum JobCursor {
 enum JobLease {
     CreatedAt,
     Job,
+    LockClass,
     LockKey,
     Table,
 }

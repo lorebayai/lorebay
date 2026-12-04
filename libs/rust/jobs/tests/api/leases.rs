@@ -1,11 +1,11 @@
 use std::time::Duration;
 
 use anyhow::{Error, Result};
-use lorebay_database::{Backend, LeaseConnection};
+use lorebay_database::{Backend, LEASE_CLASS, LeaseConnection};
 use lorebay_jobs::LeaseKey;
 use tokio::time::{sleep, timeout};
 
-use crate::helpers::{backend, test_database};
+use crate::helpers::{HOST_CLASS, backend, test_database};
 
 #[tokio::test]
 async fn lease_session_releases_only_its_own_keys() -> Result<()> {
@@ -54,6 +54,45 @@ async fn lease_session_releases_only_its_own_keys() -> Result<()> {
 }
 
 #[tokio::test]
+async fn lease_session_frees_each_class_independently() -> Result<()> {
+    let database = test_database().await?;
+    let (left, right) = database.leases_for_two_processes();
+    let mut holder = left.open().await?;
+    let mut other = right.open().await?;
+    let key = LeaseKey::new(902);
+    let host = LeaseKey::in_class(HOST_CLASS, key.key());
+
+    assert_eq!(holder.try_take(&[key]).await?, [key], "the key starts free");
+    assert_eq!(
+        holder.try_take(&[host, host]).await?,
+        [host],
+        "the same key in another class is its own lease"
+    );
+    assert!(
+        other.try_take(&[key, host]).await?.is_empty(),
+        "the holder keeps the key in both classes"
+    );
+    assert!(
+        holder.free(host).await?,
+        "a holder frees its lease in one class"
+    );
+    assert_eq!(
+        other.try_take(&[key, host]).await?,
+        [host],
+        "freeing one class releases only that class"
+    );
+    assert!(holder.free(key).await?, "a holder frees its library lease");
+    assert_eq!(
+        other.try_take(&[key]).await?,
+        [key],
+        "one free releases the remaining library lease"
+    );
+    holder.close().await?;
+    other.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn dropping_lease_session_releases_its_keys() -> Result<()> {
     let database = test_database().await?;
     let (left, right) = database.leases_for_two_processes();
@@ -85,7 +124,7 @@ async fn lease_connection_releases_repeated_key_once() -> Result<()> {
     let idle_timeout = Duration::from_secs(20);
     let mut holder = LeaseConnection::open(&database.url, idle_timeout).await?;
     let mut peer = LeaseConnection::open(&database.url, idle_timeout).await?;
-    let key = 904;
+    let key = (LEASE_CLASS, 904);
 
     let taken = holder.try_take(&[key, key]).await?;
     assert_eq!(
@@ -99,7 +138,7 @@ async fn lease_connection_releases_repeated_key_once() -> Result<()> {
     );
 
     assert!(
-        holder.free(key).await?,
+        holder.free(LEASE_CLASS, 904).await?,
         "the holder owns the requested lock"
     );
 

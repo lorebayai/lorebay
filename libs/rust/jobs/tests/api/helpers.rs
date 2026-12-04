@@ -17,6 +17,8 @@ use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
 
+pub const HOST_CLASS: i32 = 0x686f_7374;
+
 pub struct TestDatabase {
     pub database: Database,
     pub admin: DatabaseConnection,

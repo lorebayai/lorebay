@@ -44,14 +44,17 @@ struct PostgresSession {
 impl LeaseSession for PostgresSession {
     fn try_take<'a>(&'a mut self, keys: &'a [LeaseKey]) -> BoxFuture<'a, Result<Vec<LeaseKey>>> {
         Box::pin(async move {
-            let requested: Vec<_> = keys.iter().map(|key| key.get()).collect();
+            let requested: Vec<_> = keys.iter().map(|key| (key.class(), key.key())).collect();
             let held = self.connection.try_take(&requested).await?;
-            Ok(held.into_iter().map(LeaseKey::new).collect())
+            Ok(held
+                .into_iter()
+                .map(|(class, key)| LeaseKey::in_class(class, key))
+                .collect())
         })
     }
 
     fn free(&mut self, key: LeaseKey) -> BoxFuture<'_, Result<bool>> {
-        Box::pin(async move { Ok(self.connection.free(key.get()).await?) })
+        Box::pin(async move { Ok(self.connection.free(key.class(), key.key()).await?) })
     }
 
     fn heartbeat(&mut self) -> BoxFuture<'_, Result<()>> {

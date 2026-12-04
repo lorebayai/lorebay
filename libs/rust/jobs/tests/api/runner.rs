@@ -5,17 +5,18 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use futures_util::future::BoxFuture;
-use lorebay_database::Backend;
+use lorebay_database::{Backend, LEASE_CLASS};
 use lorebay_jobs::{
     InProcessLeases, Job, JobContext, JobLeases, JobLeasesCapabilities, JobRunner, LeaseKey,
-    LeaseSession, ProcessRole, RunMode, RunnerError, RunningJobs,
+    LeaseSession, ProcessRole, RunMode, RunnerError, RunningJobs, jobs,
 };
+use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, Statement};
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::time::{Instant, sleep, timeout};
 
-use crate::helpers::{CountingJob, TestDatabase, backend, eventually, test_database};
+use crate::helpers::{CountingJob, HOST_CLASS, TestDatabase, backend, eventually, test_database};
 
 #[tokio::test]
 async fn two_runners_run_a_job_once() -> Result<()> {
@@ -82,7 +83,7 @@ async fn runner_batches_every_missing_lease_and_checks_an_empty_round() -> Resul
     );
     let jobs: Vec<_> = keys
         .iter()
-        .map(|&key| CountingJob::new(key.get().to_string(), RunMode::Leased(key)))
+        .map(|&key| CountingJob::new(key.key().to_string(), RunMode::Leased(key)))
         .map(Arc::new)
         .collect();
     let (runner, mut observed) = start_observed_runner(&database, leases, &jobs).await?;
@@ -359,7 +360,7 @@ async fn start_refuses_jobs_sharing_a_lease_key() -> Result<()> {
     .await;
 
     assert!(
-        matches!(result, Err(RunnerError::DuplicateLeaseKey { first, second, key: 901 }) if first == "first" && second == "second"),
+        matches!(result, Err(RunnerError::DuplicateLeaseKey { first, second, class: LEASE_CLASS, key: 901 }) if first == "first" && second == "second"),
         "a key must stay unique across all registered roles"
     );
     Ok(())
@@ -378,9 +379,81 @@ async fn start_refuses_lease_key_bound_to_another_job() -> Result<()> {
     let result = JobRunner::start(database.settings(second), vec![beta]).await;
 
     assert!(
-        matches!(result, Err(RunnerError::LeaseKeyTaken { job, holder, key: 902 }) if job == "beta" && holder == "alpha"),
+        matches!(result, Err(RunnerError::LeaseKeyTaken { job, holder, class: LEASE_CLASS, key: 902 }) if job == "beta" && holder == "alpha"),
         "shutdown frees the lease without releasing its name binding"
     );
+
+    let rebound = Arc::new(CountingJob::new(
+        "alpha",
+        RunMode::Leased(LeaseKey::in_class(HOST_CLASS, 902)),
+    ));
+    let (third, _) = database.leases_for_two_processes();
+    let result = JobRunner::start(database.settings(third), vec![rebound]).await;
+
+    assert!(
+        matches!(result, Err(RunnerError::LeaseKeyTaken { job, holder, class: LEASE_CLASS, key: 902 }) if job == "alpha" && holder == "alpha"),
+        "a job keeps the class it was bound to"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn start_runs_same_key_in_two_classes() -> Result<()> {
+    let database = test_database().await?;
+    let (first, second) = database.leases_for_two_processes();
+    let host_key = RunMode::Leased(LeaseKey::in_class(HOST_CLASS, 906));
+    let library = Arc::new(CountingJob::new(
+        "library",
+        RunMode::Leased(LeaseKey::new(906)),
+    ));
+    let host = Arc::new(CountingJob::new("host", host_key));
+    let host_peer = Arc::new(CountingJob::new("host", host_key));
+    let runner = JobRunner::start(
+        database.settings(first),
+        vec![library.clone(), host.clone()],
+    )
+    .await?;
+    let peer = JobRunner::start(database.settings(second), vec![host_peer.clone()]).await?;
+
+    eventually(Duration::from_secs(1), || {
+        library.active() == 1 && host.active() == 1
+    })
+    .await?;
+    assert_eq!(
+        host_peer.active(),
+        0,
+        "a Host class lease still runs in one process"
+    );
+    runner.stop().await;
+    peer.stop().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn retention_keeps_key_one_in_library_class() -> Result<()> {
+    if backend() != Backend::Postgres {
+        return Ok(());
+    }
+    let database = test_database().await?;
+    let (leases, _) = database.leases_for_two_processes();
+    let runner = JobRunner::start(database.settings(leases), jobs(Vec::new())).await?;
+
+    let answer = database
+        .admin
+        .query_one(
+            Query::select().expr(
+                Func::cust(Alias::new("pg_try_advisory_lock"))
+                    .arg(LEASE_CLASS)
+                    .arg(1),
+            ),
+        )
+        .await?
+        .context("pg_try_advisory_lock returns one row")?;
+    assert!(
+        !answer.try_get_by_index::<bool>(0)?,
+        "retention holds the lock an older process takes for key 1"
+    );
+    runner.stop().await;
     Ok(())
 }
 
