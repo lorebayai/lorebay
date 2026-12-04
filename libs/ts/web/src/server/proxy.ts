@@ -12,6 +12,7 @@ import {
   type CookieChanges,
   type SessionCookies,
   type SessionRefresh,
+  type WebSession,
 } from "./session-cookie";
 
 const cspHeader = "Content-Security-Policy";
@@ -20,15 +21,25 @@ const staticPaths = new Set([
   "/favicon.ico",
   "/email/lorebay-lockup-light.png",
 ]);
-const refreshes = new Map<string, Promise<SessionRefresh>>();
+const refreshes = new WeakMap<
+  WebSession,
+  Map<string, Promise<SessionRefresh>>
+>();
 
 function documentPolicy(
   bases: Bases,
   nonce: string,
   development: boolean,
 ): string {
-  const previews = bases.previews ? ` ${bases.previews}` : "";
-  const frame = bases.previews ?? webAddress(bases, "/previews/").href;
+  const previewBase = bases.previews ? new URL(bases.previews) : undefined;
+  const previewSource = previewBase
+    ? previewBase.origin +
+      (previewBase.pathname === "/"
+        ? ""
+        : `${previewBase.pathname.replace(/\/+$/, "")}/`)
+    : undefined;
+  const previews = previewSource ? ` ${previewSource}` : "";
+  const frame = previewSource ?? webAddress(bases, "/previews/").href;
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}`,
@@ -66,16 +77,21 @@ function sessionIdentity(cookies: SessionCookies): string | undefined {
 
 function refresh(
   key: string,
-  session: Host["session"],
+  adapter: WebSession,
   cookies: SessionCookies,
 ): Promise<SessionRefresh> {
-  const pending = refreshes.get(key);
+  let inFlight = refreshes.get(adapter);
+  if (!inFlight) {
+    inFlight = new Map();
+    refreshes.set(adapter, inFlight);
+  }
+  const pending = inFlight.get(key);
   if (pending) return pending;
 
   const running = Promise.resolve()
-    .then(() => session.refresh(cookies))
-    .finally(() => refreshes.delete(key));
-  refreshes.set(key, running);
+    .then(() => adapter.refresh(cookies))
+    .finally(() => inFlight.delete(key));
+  inFlight.set(key, running);
   return running;
 }
 
@@ -94,10 +110,8 @@ async function refreshChanges(
     return undefined;
   }
 
-  const key = sessionIdentity(cookies);
-  const result = await (key === undefined
-    ? host.session.refresh(cookies)
-    : refresh(key, host.session, cookies));
+  const key = sessionIdentity(cookies) ?? `access_token:${session.accessToken}`;
+  const result = await refresh(key, host.session, cookies);
   return result.kind === "refreshed" ? result.changes : undefined;
 }
 

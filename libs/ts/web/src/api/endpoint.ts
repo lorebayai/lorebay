@@ -12,13 +12,30 @@ export interface Endpoint<In extends z.ZodType, Out extends z.ZodType> {
   readonly caller: "web_session" | "signed_out" | "none";
 }
 
-/** Defines an operation while preserving its method for the caller's options. */
-export function endpoint<
+type WithMethod<
   In extends z.ZodType,
   Out extends z.ZodType,
   Method extends Endpoint<In, Out>["method"],
->(
-  spec: Endpoint<In, Out> & { readonly method: Method },
-): Endpoint<In, Out> & { readonly method: Method } {
+> = Endpoint<In, Out> & { readonly method: Method };
+
+/** Defines an operation while preserving its method for the caller's options. */
+export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
+  spec: WithMethod<In, Out, "GET">,
+): WithMethod<In, Out, "GET">;
+export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
+  spec: WithMethod<In, Out, "POST">,
+): WithMethod<In, Out, "POST">;
+export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
+  spec: WithMethod<In, Out, "PATCH">,
+): WithMethod<In, Out, "PATCH">;
+export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
+  spec: WithMethod<In, Out, "DELETE">,
+): WithMethod<In, Out, "DELETE">;
+export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
+  spec: Endpoint<In, Out>,
+): Endpoint<In, Out>;
+export function endpoint<In extends z.ZodType, Out extends z.ZodType>(
+  spec: Endpoint<In, Out>,
+): Endpoint<In, Out> {
   return spec;
 }

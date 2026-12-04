@@ -195,6 +195,7 @@ async function send(
     );
   }
   if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
     throw new WebApiError(
       response.status,
       "server.invalid_answer",

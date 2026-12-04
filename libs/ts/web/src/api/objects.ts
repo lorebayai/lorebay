@@ -49,10 +49,10 @@ export const getRequest = {
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
   input: scope.extend({ request: z.string() }),
   answer: keyed.extend({
-    target: z.object({ title: z.string() }),
+    kind: z.string(),
+    target: z.object({ kind: z.string(), title: z.string() }),
     space,
-    verb: z.string().optional(),
-    command: z.string().optional(),
+    decisions: z.array(z.record(z.string(), z.unknown())),
   }),
   surface: "web_api",
   caller: "web_session",
