@@ -33,13 +33,14 @@ use tokio::time::{sleep, timeout};
 
 use crate::bootstrap::initialize_tenant;
 use crate::consumers::oss_consumers;
+use crate::data_directory::create_data_directory;
 use crate::jobs::oss_jobs;
+use crate::library::{library_settings, library_state};
 use crate::router::router;
 use crate::{
     AppState, HostRoute, LocalDirectory, OrgDirectory, OssMigrator, ReleaseGates, ServerConfig,
     default_org_directory, default_release_gates, fallback, health,
 };
-use crate::{create_data_directory, library_settings, library_state};
 
 // TODO(#347): replace host worker loops with registered jobs.
 /// Starts one host loop from the opened parts; it returns once `stopped` turns true.

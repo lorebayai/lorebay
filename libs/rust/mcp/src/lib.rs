@@ -3,12 +3,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result};
+use axum::Json;
 use axum::extract::{Request, State};
 use axum::http::{StatusCode, header, request::Parts};
-use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use axum::{Json, Router};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CustomRequest, CustomResult, ErrorCode,
     Implementation, ListResourcesResult, ListToolsResult, PaginatedRequestParams, ProtocolVersion,
@@ -38,25 +36,6 @@ pub use state::*;
 
 // TODO(#351): serve MCP at each namespace's address, then drop this path.
 pub const MCP_PATH: &str = "/mcp";
-
-pub fn router(state: LibraryState) -> Result<Router> {
-    let display_name = state.settings().server_name.clone();
-    router_with_display_name(state, &display_name)
-}
-
-pub fn router_with_display_name(state: LibraryState, display_name: &str) -> Result<Router> {
-    let transport = transport(&state, display_name)?;
-    let path = &state.settings().mcp_path;
-    let metadata = metadata_path(path);
-    Ok(Router::new()
-        .route_service(path, transport)
-        .route_layer(from_fn_with_state(state.clone(), authenticate))
-        .route(
-            &metadata,
-            get(protected_resource).fallback(resource_method_not_allowed),
-        )
-        .with_state(state))
-}
 
 const MCP_ENVELOPE_MAX_BYTES: usize = 4096;
 const MCP_REQUEST_BODY_MAX_BYTES: usize =
@@ -231,10 +210,6 @@ fn transport(
         Arc::new(NeverSessionManager::default()),
         config,
     ))
-}
-
-async fn authenticate(State(state): State<LibraryState>, request: Request, next: Next) -> Response {
-    authenticated(&state, request, async |request| next.run(request).await).await
 }
 
 async fn authenticated(

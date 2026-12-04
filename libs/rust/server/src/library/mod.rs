@@ -9,7 +9,7 @@ use sea_orm::DatabaseConnection;
 use crate::{LocalDirectory, ServerConfig};
 
 /// Uses the public origin and the host's MCP server name for client-visible metadata.
-pub fn library_settings(config: &ServerConfig, server_name: &str) -> LibrarySettings {
+pub(crate) fn library_settings(config: &ServerConfig, server_name: &str) -> LibrarySettings {
     let origin = config.public_url.trim_end_matches('/').to_owned();
     LibrarySettings::builder()
         .public_url(origin.clone())
@@ -27,7 +27,7 @@ pub fn library_settings(config: &ServerConfig, server_name: &str) -> LibrarySett
 }
 
 /// Validates file cleanup ages and builds Core state with the supplied adapters.
-pub fn library_state(
+pub(crate) fn library_state(
     settings: LibrarySettings,
     database: &DatabaseConnection,
     caller: Arc<dyn CallerResolver>,
