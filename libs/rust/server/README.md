@@ -6,7 +6,8 @@ replaces, adds its own routes, MCP tools, jobs, change consumers,
 notification types, migrations and surfaces, then calls `run()` to serve
 on `server.bind` until SIGINT or SIGTERM. `serve(listener, shutdown)` takes
 a bound listener and a shutdown future. Both drain connections and host
-workers for at most ten seconds before closing the database. The crate also holds the org directory and release gates
+workers for at most ten seconds before closing the database.
+The crate also holds the org directory and release gates
 ports, `OrgDirectory` and `ReleaseGates`, with their defaults, and its
 create migration. `build().await?` creates the data directory, opens the
 database, applies migrations, loads the optional users file and signing key,
