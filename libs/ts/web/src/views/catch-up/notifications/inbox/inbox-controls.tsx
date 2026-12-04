@@ -1,7 +1,20 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
-import { FilterBar } from "@lorebay/ui/filter-bar";
+import { FilterBar, type FilterSelections } from "@lorebay/ui/filter-bar";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuContent,
+  MenuItemIndicator,
+  MenuTrigger,
+} from "@lorebay/ui/menu";
+import {
+  PhoneSheet,
+  PhoneSheetAction,
+  PhoneSheetContent,
+  PhoneSheetTrigger,
+} from "@lorebay/ui/phone-sheet";
 import {
   Select,
   SelectContent,
@@ -12,9 +25,117 @@ import {
 } from "@lorebay/ui/select";
 import { ChoiceChip } from "@lorebay/ui/toggle-chips";
 import { VerbCounts } from "@lorebay/ui/verb-counts";
-import { CircleX } from "lucide-react";
-import type { InboxViewProps } from "./inbox-model";
+import { ChevronDown, CircleX } from "lucide-react";
+import { useState } from "react";
+import type { InboxFilterChoices, InboxViewProps } from "./inbox-model";
 import css from "./inbox-view.module.css";
+
+function ServerFilters({
+  fields,
+  value,
+  onChange,
+  phone,
+}: {
+  fields: readonly InboxFilterChoices[];
+  value: FilterSelections;
+  onChange: (value: FilterSelections) => void;
+  phone: boolean;
+}) {
+  const [draft, setDraft] = useState(value);
+  function choose(
+    previous: FilterSelections,
+    field: string,
+    option: string,
+    checked: boolean,
+  ) {
+    return { ...previous, [field]: checked ? [option] : [] };
+  }
+  if (phone)
+    return (
+      <PhoneSheet
+        onOpenChange={(open) => {
+          if (open) setDraft(value);
+        }}
+      >
+        <PhoneSheetTrigger
+          render={<Button className={css.phoneFilter} size="touch" />}
+        >
+          Filters
+        </PhoneSheetTrigger>
+        <PhoneSheetContent
+          variant="question"
+          title="Filters"
+          initialFocus="content"
+          detail={fields.map(({ id, label, options }) => (
+            <fieldset key={id}>
+              <legend>{label}</legend>
+              {options.map((option) => (
+                <ChoiceChip
+                  key={option.value}
+                  pressed={draft[id]?.includes(option.value) ?? false}
+                  onPressedChange={(checked) => {
+                    setDraft((before) =>
+                      choose(before, id, option.value, checked),
+                    );
+                  }}
+                >
+                  {option.label}
+                </ChoiceChip>
+              ))}
+            </fieldset>
+          ))}
+        >
+          <PhoneSheetAction
+            variant="primary"
+            onClick={() => {
+              onChange(draft);
+            }}
+          >
+            Apply filters
+          </PhoneSheetAction>
+          <Button
+            size="touch"
+            variant="ghost"
+            onClick={() => {
+              setDraft({});
+            }}
+          >
+            Clear all
+          </Button>
+        </PhoneSheetContent>
+      </PhoneSheet>
+    );
+  return fields
+    .filter(({ id }) => id !== "unread")
+    .map(({ id, label, options }) => {
+      const current = value[id]?.[0];
+      const currentLabel = options.find(
+        (option) => option.value === current,
+      )?.label;
+      return (
+        <Menu key={id} presentation="popover">
+          <MenuTrigger render={<Button size="sm" trailingIcon={ChevronDown} />}>
+            {currentLabel ? `${label}: ${currentLabel}` : label}
+          </MenuTrigger>
+          <MenuContent aria-label={label}>
+            {options.map(({ value: option, label }) => (
+              <MenuCheckboxItem
+                key={option}
+                value={option}
+                checked={option === current}
+                onCheckedChange={(checked) => {
+                  onChange(choose(value, id, option, checked));
+                }}
+              >
+                {label}
+                <MenuItemIndicator />
+              </MenuCheckboxItem>
+            ))}
+          </MenuContent>
+        </Menu>
+      );
+    });
+}
 
 export function InboxControls({ view }: { view: InboxViewProps }) {
   const {
@@ -23,6 +144,7 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
     filters,
     order,
     filterFields = [],
+    filterChoices,
     filterCount,
     head,
     failedSpaceFilter,
@@ -54,7 +176,17 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
       data-filter-error={failedSpaceFilter || undefined}
     >
       {!phone && retry}
-      {fields.length > 0 &&
+      {filterChoices ? (
+        <ServerFilters
+          fields={filterChoices.filter(
+            ({ id }) => !(failedSpaceFilter && id === "space"),
+          )}
+          value={filters}
+          onChange={onFiltersChange}
+          phone={phone}
+        />
+      ) : (
+        fields.length > 0 &&
         (phone && filterCount ? (
           <FilterBar
             variant="staged"
@@ -72,7 +204,8 @@ export function InboxControls({ view }: { view: InboxViewProps }) {
               onFiltersChange({ ...filters, ...value });
             }}
           />
-        ))}
+        ))
+      )}
       {phone && retry}
       <Select
         value={order}

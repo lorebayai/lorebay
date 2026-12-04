@@ -405,6 +405,36 @@ export function InboxRecord({
         navigation={view.navigation}
         isDecisionAllowed={inlineAllowed}
         changesDecisions={changesDecisions || undefined}
+        knowledgeReview={
+          allowed &&
+          !view.offline &&
+          callbacks &&
+          current.review?.kind === "knowledge"
+            ? {
+                approve: (id) => {
+                  const binding = callbacks.changes?.[id]?.approve;
+                  return (
+                    binding &&
+                    (() => {
+                      decide(current, binding, "");
+                    })
+                  );
+                },
+                decline: (id) => {
+                  const binding = callbacks.changes?.[id]?.decline;
+                  return (
+                    binding &&
+                    ((reason, details) => {
+                      decide(current, binding, "", false, {
+                        ...details,
+                        reason,
+                      });
+                    })
+                  );
+                },
+              }
+            : undefined
+        }
         approveLabel={callbacks?.inline?.Approved?.label}
         approveAccessibleName={callbacks?.inline?.Approved?.accessibleName}
         approveBlocked={callbacks?.approveBlocked}

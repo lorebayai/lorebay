@@ -1,6 +1,12 @@
-import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
+import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import type { DecisionReview } from "../../api/decision-review";
 
-import type { InboxDecision, InboxRequest, NotMe } from "../../api/requests";
+import {
+  requiresInboxHandoff,
+  type InboxDecision,
+  type InboxRequest,
+  type NotMe,
+} from "../../api/requests";
 import { routePath, type RouteId } from "../../routes";
 import { allowedRouteHref } from "../../shell/route-navigation";
 import {
@@ -9,6 +15,7 @@ import {
 } from "../../views/catch-up/notifications/inbox/activity";
 import type {
   InboxDecisionBinding,
+  InboxFilterChoices,
   InboxRequestActions,
 } from "../../views/catch-up/notifications/inbox/inbox-model";
 import {
@@ -76,18 +83,47 @@ function bindingOf(
 }
 
 function canInline(decision: InboxDecision) {
-  return (
-    !decision.requires_step_up &&
-    decision.channel_limit === "ordinary" &&
-    decision.operation !== "confirm_goal" &&
-    decision.operation !== "ok_agent" &&
-    decision.operation !== "accept_task" &&
-    decision.operation !== "return_task" &&
-    decision.operation !== "decline_task" &&
-    decision.operation !== "approve_knowledge" &&
-    decision.operation !== "decline_knowledge" &&
-    decision.operation !== "approve_goal"
-  );
+  return !requiresInboxHandoff(decision);
+}
+
+function hasReview(
+  decision: InboxDecision,
+  review: DecisionReview | undefined,
+  row: InboxRequest,
+) {
+  switch (decision.operation) {
+    case "accept_task":
+    case "return_task":
+    case "decline_task":
+      return (
+        review?.kind === "result" &&
+        review.task.result.version === decision.bound.version
+      );
+    case "approve_knowledge":
+    case "decline_knowledge": {
+      const proposal =
+        review?.kind === "knowledge" &&
+        review.proposals.find(
+          ({ id, change }) =>
+            id === decision.bound.proposal &&
+            change.hash === decision.bound.hash,
+        );
+      return Boolean(
+        proposal &&
+        proposal.state === "open" &&
+        proposal.complete &&
+        (decision.operation === "decline_knowledge" ||
+          (!proposal.rule_change && !proposal.out_of_date)),
+      );
+    }
+    case "decline_goal":
+      if (!("proposals" in row.words)) return true;
+      return review?.kind === "goal" || review?.kind === "goal-terms";
+    case "approve_goal":
+      return review?.kind === "goal" || review?.kind === "goal-terms";
+    default:
+      return true;
+  }
 }
 
 export function exactDecision(
@@ -105,7 +141,10 @@ export function exactDecision(
   });
 }
 
-export function decisionActions(row: InboxRequest): InboxRequestActions {
+export function decisionActions(
+  row: InboxRequest,
+  review?: DecisionReview,
+): InboxRequestActions {
   const inline: Record<string, InboxDecisionBinding> = {};
   const changes: Record<
     string,
@@ -113,7 +152,8 @@ export function decisionActions(row: InboxRequest): InboxRequestActions {
   > = {};
   for (const decision of row.decisions) {
     const verb = operationVerb(decision.operation);
-    if (!verb || !canInline(decision)) continue;
+    if (!verb || !canInline(decision) || !hasReview(decision, review, row))
+      continue;
     const binding = bindingOf(row, decision);
     if (
       decision.operation === "approve_knowledge" ||
@@ -176,13 +216,7 @@ export function requestView(
         ? "knowledge"
         : "tasks";
   const requiresStepUp =
-    focus?.canRead &&
-    row.decisions.some(
-      (decision) =>
-        decision.operation === "ok_agent" ||
-        decision.requires_step_up ||
-        decision.channel_limit !== "ordinary",
-    );
+    focus?.canRead && row.decisions.some(requiresInboxHandoff);
   const askingPerson = row.asker.kind === "person";
   return {
     id: row.id,
@@ -218,14 +252,22 @@ export function requestView(
         : undefined,
     submittedVersion: "headline" in words ? words.version : undefined,
     result: "headline" in words ? { name: words.headline } : undefined,
+    review:
+      focus?.review && "value" in focus.review ? focus.review.value : undefined,
+    reviewError:
+      focus?.review && "detail" in focus.review
+        ? focus.review.detail
+        : undefined,
     goalAction:
-      "ask" in words
-        ? "ownership"
-        : "needs" in words
-          ? "provide"
-          : "checks" in words
-            ? "confirm"
-            : undefined,
+      "proposals" in words && section === "goals"
+        ? "proposal"
+        : "ask" in words
+          ? "ownership"
+          : "needs" in words
+            ? "provide"
+            : "checks" in words
+              ? "confirm"
+              : undefined,
     requiresStepUp,
     stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,
     stepUpHref: requiresStepUp ? focus.handoff : undefined,
@@ -428,50 +470,35 @@ const requestChoices = [
   ["blocked", "Blocked"],
 ];
 
-export function filterFields(
+export function inboxFilterChoices(
   tab: InboxFilters["tab"],
-  spaces: readonly { slug: string; name: string; count: number }[],
-  agents: ReadonlyMap<string, { label: string; count: number }>,
-  kinds: ReadonlyMap<string, number>,
-  unread: number,
-): FilterField[] {
+  spaces: readonly { slug: string; name: string }[],
+  agents: ReadonlyMap<string, string>,
+): InboxFilterChoices[] {
   return [
     {
       id: "space",
       label: "Space",
-      options: spaces.map(({ slug, name, count }) => ({
-        value: slug,
-        label: name,
-        count,
-      })),
+      options: spaces.map(({ slug, name }) => ({ value: slug, label: name })),
     },
     {
       id: "kind",
       label: "Kind",
       options: (tab === "all" ? updateChoices : requestChoices).flatMap(
-        ([value, label]) =>
-          value
-            ? [
-                {
-                  value,
-                  label,
-                  count: kinds.get(tab === "all" ? (label ?? "") : value) ?? 0,
-                },
-              ]
-            : [],
+        ([value, label]) => (value && label ? [{ value, label }] : []),
       ),
     },
     {
       id: "agent",
       label: "Agent",
-      options: [...agents].map(([value, choice]) => ({ value, ...choice })),
+      options: [...agents].map(([value, label]) => ({ value, label })),
     },
     ...(tab === "all"
       ? [
           {
             id: "unread",
-            label: "Unread",
-            options: [{ value: "yes", label: "Unread", count: unread }],
+            label: "Read status",
+            options: [{ value: "yes", label: "Unread only" }],
           },
         ]
       : []),
@@ -482,4 +509,27 @@ export function readFocus(item: InboxItem): InboxFocus {
   return "row" in item
     ? { request: asRequestAddress(item.row) }
     : { update: item.update.id };
+}
+
+export function endOfDay(day: string, timeZone: string) {
+  const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);
+  const format = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  let midnight = next.getTime();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const local = Date.parse(
+      format.format(new Date(midnight)).replace(" ", "T") + "Z",
+    );
+    if (local === next.getTime()) break;
+    midnight += next.getTime() - local;
+  }
+  return new Date(midnight - 1).toISOString();
 }

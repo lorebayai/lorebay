@@ -5,12 +5,18 @@ import { z } from "zod";
 
 import { getProfile } from "../../api/accounts";
 import {
+  goalConfirmation,
+  goalConfirmationPreview,
+  type GoalConfirmation,
+} from "../../api/goal-confirmation";
+import {
   requestWrites,
   targetWrites,
   type InboxWriteResult,
 } from "../../api/inbox-decisions";
 import { getInboxUpdate, markInboxRead } from "../../api/notifications";
-import { notMe, type InboxRequest, type NotMe } from "../../api/requests";
+import { notMe, requiresInboxHandoff, type NotMe } from "../../api/requests";
+import { getKnowledge, getTask } from "../../api/objects";
 import { getNamespace } from "../../api/tenants";
 import { isReleased } from "../../release";
 import { isRouteId, routePath } from "../../routes";
@@ -18,7 +24,7 @@ import {
   requestAddress as currentAddress,
   webAddress,
 } from "../../server/address";
-import { call, WebApiError } from "../../server/caller";
+import { call, WebApiError, type WebApiFieldError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import {
   AccountStoreUnreachable,
@@ -37,6 +43,7 @@ import {
   readFocusedRequest,
   readInbox,
   readInboxTarget,
+  readInboxReview,
   readOlderInbox,
   requestAddress,
   type InboxCursor,
@@ -63,10 +70,19 @@ const fields = z.strictObject({
   reason: z.string().optional(),
   tag: z.enum(["incomplete", "needs_evidence", "has_errors"]).optional(),
   of: z.uuidv7().optional(),
+  ofKey: z
+    .string()
+    .regex(/^T-[1-9][0-9]*$/u)
+    .optional(),
   duplicate_of: z.uuidv7().optional(),
+  duplicateKey: z
+    .string()
+    .regex(/^K-[1-9][0-9]*$/u)
+    .optional(),
   answer: z.string().optional(),
   to: z.uuidv7().optional(),
-  day: z.iso.date().optional(),
+  by: z.iso.datetime({ precision: 3 }).optional(),
+  timeZone: z.string().min(1).optional(),
 });
 const operationSchema = z.enum([
   "answer_request",
@@ -90,7 +106,21 @@ const operationSchema = z.enum([
   "ok_agent",
   "decline_agent",
 ]);
+const goalIntent = z.strictObject({
+  request: requestAddress.extend({
+    space: requestAddress.shape.space.unwrap(),
+  }),
+  goal: z.uuidv7(),
+  revision: z.int().positive(),
+});
+
 const intentSchema = z.discriminatedUnion("kind", [
+  goalIntent.extend({ kind: z.literal("goal-preview") }),
+  goalIntent.extend({
+    kind: z.literal("goal-confirm"),
+    preview: goalConfirmation,
+    retry: z.boolean().optional(),
+  }),
   z.strictObject({
     kind: z.literal("decision"),
     request: requestAddress,
@@ -122,7 +152,9 @@ export type InboxIntent = z.output<typeof intentSchema>;
 export type InboxReceipt =
   | { kind: "write"; value: InboxWriteResult }
   | { kind: "preview"; items: unknown[] }
-  | { kind: "preview-changed"; items?: unknown[] };
+  | { kind: "preview-changed"; items?: unknown[] }
+  | { kind: "goal-preview"; preview: GoalConfirmation }
+  | { kind: "goal-changed" };
 
 function changed(): never {
   throw new WebApiError(
@@ -135,7 +167,7 @@ function changed(): never {
 
 async function actionResult<T>(
   run: () => Promise<T>,
-): Promise<ActionResult<T>> {
+): Promise<ActionResult<T> & { fieldErrors?: WebApiFieldError[] }> {
   try {
     return { ok: true, value: await run() };
   } catch (error) {
@@ -153,7 +185,12 @@ async function actionResult<T>(
         code: "unavailable",
         detail: error.detail ?? "Lorebay couldn't load the Inbox. Try again.",
       };
-    return { ok: false, code: error.code, detail: error.detail };
+    return {
+      ok: false,
+      code: error.code,
+      detail: error.detail,
+      fieldErrors: error.fieldErrors,
+    };
   }
 }
 
@@ -298,12 +335,24 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
     const row = await readFocusedRequest(scope.namespace, input.request);
     const canRead =
       !row.space || access.namespace.permissions.includes("read_content");
-    const [target, navigation] = canRead
+    const [target, navigation, review] = canRead
       ? await Promise.all([
           readInboxTarget(scope.namespace, row),
           targetNavigation(scope, access, row.space),
+          readInboxReview(scope.namespace, row).then(
+            (value) => ({ value }),
+            async (error: unknown) => {
+              if (!(error instanceof WebApiError)) throw error;
+              endSessionOnRefusal(error, await currentAddress());
+              return {
+                detail:
+                  error.detail ??
+                  "Lorebay couldn’t load the decision’s review. Try again.",
+              };
+            },
+          ),
         ])
-      : [undefined, undefined];
+      : [undefined, undefined, undefined];
     const handoff =
       row.link && navigation && isReleased("step_up", navigation.released)
         ? allowedRouteHref(host.bases.web, navigation, row.link, stepUpRoutes, {
@@ -324,6 +373,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       kind: "request" as const,
       row,
       target,
+      review,
       handoff,
       timeZone,
       canRead,
@@ -335,29 +385,6 @@ export type InboxDetail = Extract<
   { ok: true }
 >["value"];
 
-function endOfDay(day: string, timeZone: string) {
-  const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);
-  const format = new Intl.DateTimeFormat("sv-SE", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
-  let midnight = next.getTime();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const local = Date.parse(
-      format.format(new Date(midnight)).replace(" ", "T") + "Z",
-    );
-    if (local === next.getTime()) break;
-    midnight += next.getTime() - local;
-  }
-  return new Date(midnight - 1).toISOString();
-}
-
 function sameBinding(
   left: Record<string, unknown>,
   right: Record<string, unknown>,
@@ -368,8 +395,91 @@ function sameBinding(
   );
 }
 
-function stepUp(decision: InboxRequest["decisions"][number]) {
-  return decision.requires_step_up || decision.channel_limit !== "ordinary";
+async function confirmGoal(
+  scope: InboxScope,
+  intent: Extract<InboxIntent, { kind: "goal-preview" | "goal-confirm" }>,
+  idempotencyKey: string,
+): Promise<InboxReceipt> {
+  const { request, revision, goal } = intent;
+  const row = await readFocusedRequest(scope.namespace, request);
+  if (
+    row.target.id !== goal ||
+    row.target.kind !== "goal" ||
+    !("checks" in row.words)
+  )
+    changed();
+  const decision = row.decisions.find(
+    (entry) =>
+      entry.operation === "confirm_goal" &&
+      entry.bound.goal === goal &&
+      entry.bound.revision === revision,
+  );
+  const retry =
+    intent.kind === "goal-confirm" &&
+    intent.retry &&
+    row.resolution?.decision === "confirm_goal" &&
+    row.resolution.bound.revision === revision &&
+    row.resolution.bound.goal === goal;
+  if ((!decision && !retry) || (decision && requiresInboxHandoff(decision)))
+    return { kind: "goal-changed" };
+  if (decision && decision.required_parts.length > 0) changed();
+  const target = await readInboxTarget(scope.namespace, row);
+  if (target?.kind !== "goal") changed();
+
+  const endpoint = targetWrites.confirm_goal;
+  const argumentsForGoal = {
+    namespace: scope.namespace,
+    space: request.space.slug,
+    request: request.id,
+    goal,
+  };
+  if (
+    intent.kind === "goal-confirm" &&
+    (intent.preview.revision !== revision ||
+      intent.preview.checks.some(({ state }) => state === "claimed_pass"))
+  )
+    changed();
+  try {
+    const result = await call(
+      endpoint,
+      intent.kind === "goal-confirm"
+        ? {
+            ...argumentsForGoal,
+            revision: intent.preview.revision,
+            passes: [],
+            confirm: true,
+          }
+        : argumentsForGoal,
+      { idempotencyKey },
+    );
+    if (intent.kind === "goal-preview" && result.outcome !== "waiting")
+      throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
+    return { kind: "write", value: result };
+  } catch (error) {
+    if (!(error instanceof WebApiError) || error.kind !== "problem")
+      throw error;
+    if (error.status === 409 && error.code === "goal.check_changed")
+      return { kind: "goal-changed" };
+    if (
+      intent.kind !== "goal-preview" ||
+      error.status !== 422 ||
+      error.code !== "validation.failed"
+    )
+      throw error;
+    if (error.fieldErrors?.length && !error.preview) throw error;
+    const parsed = goalConfirmationPreview.safeParse(error.preview);
+    if (!parsed.success)
+      throw new WebApiError(
+        422,
+        "server.invalid_answer",
+        "invalid_answer",
+        error.detail,
+      );
+    const [preview] = parsed.data;
+    return preview.revision === revision
+      ? { kind: "goal-preview", preview }
+      : { kind: "goal-changed" };
+  }
 }
 
 async function decide(
@@ -378,37 +488,83 @@ async function decide(
   idempotencyKey: string,
 ) {
   const { request, targetId, operation, bound, fields, undo, retry } = intent;
-  if (
-    operation === "confirm_goal" ||
-    operation === "accept_task" ||
-    operation === "return_task" ||
-    operation === "decline_task" ||
-    operation === "approve_knowledge" ||
-    operation === "decline_knowledge" ||
-    operation === "approve_goal"
-  )
-    changed();
+  if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespace, request);
   if (row.target.id !== targetId) changed();
   const authorized = row.decisions.find(
     (decision) =>
       decision.operation === operation && sameBinding(decision.bound, bound),
   );
-  if (authorized && stepUp(authorized)) changed();
-  if (
-    !authorized &&
-    (!retry ||
-      row.state !== "resolved" ||
-      row.resolution.decision !== operation ||
-      !sameBinding(row.resolution.bound, bound))
-  )
-    changed();
-  if (row.state === "open" && operation !== "answer_request" && request.space)
-    await readInboxTarget(scope.namespace, row);
+  if (authorized && requiresInboxHandoff(authorized)) changed();
+
+  const taskDecision =
+    operation === "accept_task" ||
+    operation === "return_task" ||
+    operation === "decline_task";
+  const knowledgeDecision =
+    operation === "approve_knowledge" || operation === "decline_knowledge";
+  const goalProposal =
+    operation === "approve_goal" ||
+    (operation === "decline_goal" && "proposals" in row.words);
+  if (taskDecision && bound.task !== row.target.id) changed();
+  if (goalProposal && bound.goal !== row.target.id) changed();
+  const open = row.state === "open";
+  const review =
+    open && (taskDecision || knowledgeDecision || goalProposal)
+      ? await readInboxReview(scope.namespace, row)
+      : undefined;
+  const proposal =
+    review?.kind === "knowledge"
+      ? review.proposals.find(
+          ({ id, change }) =>
+            id === bound.proposal && change.hash === bound.hash,
+        )
+      : undefined;
+  const resolvedRetry =
+    retry &&
+    row.state === "resolved" &&
+    row.resolution.decision === operation &&
+    sameBinding(row.resolution.bound, bound);
+  const proposalRetry =
+    retry &&
+    proposal &&
+    (operation === "approve_knowledge"
+      ? proposal.state === "approved" && !proposal.rule_change
+      : operation === "decline_knowledge" && proposal.state === "declined");
+  if (!authorized && !resolvedRetry && !proposalRetry) changed();
+
+  if (open && !proposalRetry) {
+    if (
+      taskDecision &&
+      (review?.kind !== "result" ||
+        review.task.result.version !== bound.version)
+    )
+      changed();
+    if (
+      goalProposal &&
+      review?.kind !== "goal" &&
+      review?.kind !== "goal-terms"
+    )
+      changed();
+    if (
+      knowledgeDecision &&
+      (!proposal ||
+        !proposal.complete ||
+        proposal.state !== "open" ||
+        (operation === "approve_knowledge" &&
+          (proposal.rule_change || proposal.out_of_date)))
+    )
+      changed();
+    if (!review && operation !== "answer_request" && request.space)
+      await readInboxTarget(scope.namespace, row);
+  }
 
   if (authorized && !undo) {
-    const { day, ...values } = fields;
-    const entered = { ...values, by: day };
+    const entered = {
+      ...fields,
+      of: fields.of ?? fields.ofKey,
+      duplicate_of: fields.duplicate_of ?? fields.duplicateKey,
+    };
     const has = (part: string) =>
       Object.hasOwn(entered, part) &&
       Boolean(entered[part as keyof typeof entered]?.trim());
@@ -428,10 +584,23 @@ async function decide(
     request: request.id,
   };
   const path = request.space ? "space" : "namespace";
-  const { option, text, reason, answer, to, day } = fields;
+  const { option, text, reason, answer, to, by, timeZone } = fields;
   const options = { idempotencyKey };
   const space = request.space?.slug;
   const goal = { ...base, goal: bound.goal };
+  const task = {
+    namespace: scope.namespace,
+    space,
+    task: bound.task,
+    version: bound.version,
+  };
+  const proposalInput = {
+    namespace: scope.namespace,
+    space,
+    proposal: bound.proposal,
+    hash: bound.hash,
+  };
+
   switch (operation) {
     case "answer_request": {
       if (
@@ -475,6 +644,87 @@ async function decide(
         }),
         options,
       );
+    case "accept_task":
+      return call(
+        targetWrites.accept_task,
+        targetWrites.accept_task.input.parse(task),
+        options,
+      );
+    case "return_task":
+      return call(
+        targetWrites.return_task,
+        targetWrites.return_task.input.parse({
+          ...task,
+          reason,
+          tag: fields.tag,
+        }),
+        options,
+      );
+    case "decline_task": {
+      if (!space) changed();
+      let of = fields.of;
+      if (fields.ofKey) {
+        const duplicate = await call(getTask, {
+          namespace: scope.namespace,
+          space,
+          task: fields.ofKey,
+        });
+        if (
+          duplicate.key !== fields.ofKey ||
+          duplicate.space.id !== row.space?.id ||
+          duplicate.id === bound.task
+        )
+          changed();
+        of = duplicate.id;
+      }
+      return call(
+        targetWrites.decline_task,
+        targetWrites.decline_task.input.parse({ ...task, reason, of }),
+        options,
+      );
+    }
+    case "approve_knowledge":
+      return call(
+        targetWrites.approve_knowledge,
+        targetWrites.approve_knowledge.input.parse(proposalInput),
+        options,
+      );
+    case "decline_knowledge": {
+      if (!space) changed();
+      let duplicate_of = fields.duplicate_of;
+      if (fields.duplicateKey) {
+        const duplicate = await call(getKnowledge, {
+          namespace: scope.namespace,
+          space,
+          entry: fields.duplicateKey,
+        });
+        if (
+          duplicate.key !== fields.duplicateKey ||
+          (duplicate.space && duplicate.space.id !== row.space?.id)
+        )
+          changed();
+        duplicate_of = duplicate.id;
+      }
+      return call(
+        targetWrites.decline_knowledge,
+        targetWrites.decline_knowledge.input.parse({
+          ...proposalInput,
+          reason,
+          duplicate_of,
+          text,
+        }),
+        options,
+      );
+    }
+    case "approve_goal":
+      return call(
+        targetWrites.approve_goal,
+        targetWrites.approve_goal.input.parse({
+          ...goal,
+          version: bound.version,
+        }),
+        options,
+      );
     case "not_yet_goal":
       return call(
         targetWrites.not_yet_goal,
@@ -504,9 +754,9 @@ async function decide(
       );
     case "ack_goal":
     case "ack_request": {
-      if (!day) changed();
-      const { time_zone: timeZone } = await call(getProfile, {});
-      const by = endOfDay(day, timeZone);
+      if (!by || !timeZone) changed();
+      if (!retry && (await call(getProfile, {})).time_zone !== timeZone)
+        changed();
       const settings = { ...options, timeZone };
       if (operation === "ack_goal")
         return call(
@@ -687,7 +937,7 @@ export async function submitInbox(
   scope: InboxScope,
   input: InboxIntent,
   key: string,
-): Promise<ActionResult<InboxReceipt>> {
+): Promise<ActionResult<InboxReceipt> & { fieldErrors?: WebApiFieldError[] }> {
   return actionResult(async () => {
     const access = await authorize(scope);
     const intent = intentSchema.safeParse(input);
@@ -695,7 +945,9 @@ export async function submitInbox(
     if (!intent.success || !idempotencyKey.success) changed();
     const write = intent.data;
     const space =
-      write.kind === "decision"
+      write.kind === "decision" ||
+      write.kind === "goal-preview" ||
+      write.kind === "goal-confirm"
         ? write.request.space
         : write.kind === "not-me"
           ? write.space
@@ -704,6 +956,8 @@ export async function submitInbox(
       if (!access.namespace.permissions.includes("read_content")) changed();
       await readAuthorizedSpace(scope.namespace, space);
     }
+    if (write.kind === "goal-preview" || write.kind === "goal-confirm")
+      return confirmGoal(scope, write, idempotencyKey.data);
     try {
       const result =
         write.kind === "mark"

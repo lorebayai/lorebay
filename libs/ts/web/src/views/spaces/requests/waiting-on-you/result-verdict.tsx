@@ -8,6 +8,7 @@ import {
   ReasonForm,
   type FocusedReason,
 } from "./decision-reason";
+import type { DecisionDetails } from "../request";
 import css from "./decision-view.module.css";
 
 export type ResultVerdict = "accepted" | "changes" | "declined";
@@ -38,6 +39,7 @@ interface ResultVerdictProps {
     verdict: ResultVerdict,
     reason?: string,
     pointer?: boolean,
+    details?: DecisionDetails,
   ) => void;
 }
 
@@ -112,8 +114,11 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Write what should change" }
             : undefined
         }
-        send={(reason) => {
-          onDecide("changes", reason);
+        send={(reason, choice) => {
+          onDecide("changes", reason, undefined, {
+            reasonChoice: choice.selectedId,
+            reasonText: choice.text,
+          });
         }}
         cancel={() => {
           cancel("changes");
@@ -149,8 +154,11 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Add a reason to decline", tone: "danger" }
             : undefined
         }
-        send={(reason) => {
-          onDecide("declined", reason);
+        send={(reason, choice) => {
+          onDecide("declined", reason, undefined, {
+            reasonChoice: choice.selectedId,
+            reasonText: choice.text,
+          });
         }}
         cancel={() => {
           cancel("decline");

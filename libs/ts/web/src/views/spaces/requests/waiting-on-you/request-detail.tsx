@@ -40,6 +40,7 @@ import type {
   Request,
   Settled,
 } from "../request";
+import { SelectedReview, type KnowledgeReviewActions } from "./review-evidence";
 import css from "./request-detail.module.css";
 
 const ownAnswer = { id: "own", label: "Write my own answer" };
@@ -57,6 +58,7 @@ export function RequestDetail({
   isDecisionAllowed,
   navigation,
   changesDecisions,
+  knowledgeReview,
   approveLabel,
   approveAccessibleName,
   approveBlocked,
@@ -91,6 +93,7 @@ export function RequestDetail({
   isDecisionAllowed: (verb: string) => boolean;
   navigation: RouteNavigation;
   changesDecisions?: RequestReviewDecisions;
+  knowledgeReview?: KnowledgeReviewActions;
   approveLabel?: string;
   approveAccessibleName?: string;
   approveBlocked?: string;
@@ -353,7 +356,14 @@ export function RequestDetail({
           )}
         </>
       )}
-      {changes ? (
+      {request.review || request.reviewError ? (
+        <SelectedReview
+          request={request}
+          navigation={navigation}
+          phone={phone}
+          knowledge={canAct ? knowledgeReview : undefined}
+        />
+      ) : changes ? (
         <div ref={evidence}>
           <KnowledgeReview
             changes={changes}

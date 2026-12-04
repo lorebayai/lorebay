@@ -19,6 +19,11 @@ import type { AppFrameProps } from "../../../../shell/app-frame";
 import type { Activity, ReadActivityTime } from "./activity";
 
 export type InboxTab = "waiting" | "all";
+export type InboxFilterChoices = {
+  id: string;
+  label: string;
+  options: readonly { value: string; label: string }[];
+};
 export type InboxOrder = "default" | "oldest" | "space" | "kind";
 export type InboxSelection = {
   id: string;
@@ -87,6 +92,7 @@ interface InboxContentProps {
     resolved?: number;
   };
   filterFields?: readonly FilterField[];
+  filterChoices?: readonly InboxFilterChoices[];
   filterCount?: (filters: FilterSelections) => number;
   /** The newest visible update code, in the caller’s authorized order. */
   markThrough?: string;

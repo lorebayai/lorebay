@@ -12,6 +12,13 @@ import { getAccessToken } from "./session";
 
 export { newIdempotencyKey } from "../shell/action-result";
 
+const fieldError = z.object({
+  field: z.string(),
+  code: z.string(),
+  detail: z.string(),
+});
+export type WebApiFieldError = z.output<typeof fieldError>;
+
 type ErrorKind = "problem" | "unreachable" | "invalid_answer";
 
 /** A refusal from the Web API, or a failure to obtain an answer. */
@@ -22,6 +29,7 @@ export class WebApiError extends Error {
   readonly detail?: string;
   readonly suggestion?: string;
   readonly preview?: unknown[];
+  readonly fieldErrors?: WebApiFieldError[];
 
   constructor(
     status: number,
@@ -30,6 +38,7 @@ export class WebApiError extends Error {
     detail?: string,
     suggestion?: string,
     preview?: unknown[],
+    fieldErrors?: WebApiFieldError[],
   ) {
     super("Web API request failed");
     this.name = "WebApiError";
@@ -39,6 +48,7 @@ export class WebApiError extends Error {
     this.detail = detail;
     this.suggestion = suggestion;
     this.preview = preview;
+    this.fieldErrors = fieldErrors;
   }
 }
 
@@ -64,6 +74,7 @@ const problemSchema = z.object({
   detail: z.string().optional(),
   suggestion: z.string().optional(),
   preview: z.array(z.unknown()).optional().catch(undefined),
+  errors: z.array(fieldError).optional().catch(undefined),
 });
 const endpointInput = z.record(z.string(), z.unknown());
 const idempotencyKey = z.uuidv7();
@@ -221,6 +232,7 @@ async function send(
         problem.data.detail,
         problem.data.suggestion,
         problem.data.preview,
+        problem.data.errors,
       );
     }
     throw new WebApiError(

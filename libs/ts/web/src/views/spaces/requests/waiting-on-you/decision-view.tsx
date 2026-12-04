@@ -232,6 +232,24 @@ function decisionsFor(
         { label: "Decline", verb: "Declined", answer: "Goal ownership" },
       ],
     };
+  if (request.goalAction === "proposal")
+    return {
+      yes: "Approve proposal",
+      verb: "Approved",
+      answer: request.target.title,
+      others: [
+        {
+          label: "Decline…",
+          verb: "Declined",
+          form: {
+            label: "Why decline?",
+            variant: "optional",
+            options: [],
+            submit: "Decline proposal",
+          },
+        },
+      ],
+    };
   if (isProposal)
     return {
       yes: "Approve change",
@@ -393,15 +411,18 @@ export function DecisionActions({
       handoff
     );
   if (request.goalAction === "provide")
-    return isDecisionAllowed("Provided") ? (
-      <ProvideAnswer
-        request={request}
-        decide={decide}
-        stacked={presentation ? phone : stacked}
-        size={size}
-        density={density}
-      />
-    ) : null;
+    return (
+      handoff ||
+      (isDecisionAllowed("Provided") ? (
+        <ProvideAnswer
+          request={request}
+          decide={decide}
+          stacked={presentation ? phone : stacked}
+          size={size}
+          density={density}
+        />
+      ) : null)
+    );
 
   const decisions = decisionsFor(request, presentation === "proposal");
   if (!decisions) {
@@ -410,37 +431,63 @@ export function DecisionActions({
       changes: "Changes requested",
       declined: "Declined",
     };
+    const review =
+      request.review?.kind === "result" ? request.review.task : undefined;
+    const hidden = review
+      ? new Set(
+          review.result.deliverables
+            .filter(({ hidden }) => hidden.length)
+            .map(({ id }) => id),
+        ).size
+      : 0;
     return (
-      <ResultVerdictActions
-        canAccept={isDecisionAllowed(verbs.accepted)}
-        canRequestChanges={isDecisionAllowed(verbs.changes)}
-        canDecline={isDecisionAllowed(verbs.declined)}
-        asker={request.asker}
-        currentTaskKey={
-          request.target.section === "tasks"
-            ? request.target.objectKey
-            : undefined
-        }
-        phone={phone}
-        stacked={stacked}
-        actionSize={presentation ? size : undefined}
-        actionDensity={presentation && !phone ? "compact" : undefined}
-        stickyFooter={stickyFooter}
-        initialMode={
-          initialForm === 0
-            ? "changes"
-            : initialForm === 1
-              ? "decline"
+      <>
+        {handoff}
+        {review && (
+          <p className={css.evidence}>Tested · {review.verified_count}</p>
+        )}
+        {hidden > 0 && (
+          <p className={css.evidence}>
+            {hidden} {hidden === 1 ? "file has" : "files have"} hidden text.
+          </p>
+        )}
+        <ResultVerdictActions
+          canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
+          acceptLabel={
+            request.review?.kind === "result"
+              ? `Accept version ${String(request.review.task.result.version)}`
               : undefined
-        }
-        onDecide={(verdict, reason, pointer) => {
-          const verb = verbs[verdict];
-          decide(verb, request.result?.name ?? "", pointer, {
-            reason,
-            message: reason ? `${verb} · ${reason}` : undefined,
-          });
-        }}
-      />
+          }
+          canRequestChanges={isDecisionAllowed(verbs.changes)}
+          canDecline={isDecisionAllowed(verbs.declined)}
+          asker={request.asker}
+          currentTaskKey={
+            request.target.section === "tasks"
+              ? request.target.objectKey
+              : undefined
+          }
+          phone={phone}
+          stacked={stacked}
+          actionSize={presentation ? size : undefined}
+          actionDensity={presentation && !phone ? "compact" : undefined}
+          stickyFooter={stickyFooter}
+          initialMode={
+            initialForm === 0
+              ? "changes"
+              : initialForm === 1
+                ? "decline"
+                : undefined
+          }
+          onDecide={(verdict, reason, pointer, details) => {
+            const verb = verbs[verdict];
+            decide(verb, request.result?.name ?? "", pointer, {
+              ...details,
+              reason,
+              message: reason ? `${verb} · ${reason}` : undefined,
+            });
+          }}
+        />
+      </>
     );
   }
 

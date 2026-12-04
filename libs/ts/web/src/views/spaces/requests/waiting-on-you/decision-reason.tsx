@@ -207,7 +207,7 @@ export function ReasonForm({
   form: DecisionReason;
   size?: "compact";
   phone: boolean;
-  send: (reason: string) => void;
+  send: (reason: string, value: ReasonFieldValue) => void;
   cancel: () => void;
   stacked?: boolean;
   actionSize?: ButtonProps["size"];
@@ -306,6 +306,10 @@ export function ReasonForm({
             : duplicate
               ? words
               : [label, text].filter(Boolean).join(" · ") || resolved,
+          {
+            selectedId: value.selectedId,
+            text: duplicate ? duplicateText : text,
+          },
         );
       }}
       onKeyDown={(event) => {

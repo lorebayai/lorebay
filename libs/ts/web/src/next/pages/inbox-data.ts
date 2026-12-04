@@ -1,11 +1,24 @@
 import { z } from "zod";
 
 import {
+  listKnowledgeProposalBatch,
+  type DecisionReview,
+  type KnowledgeReview,
+} from "../../api/decision-review";
+
+import {
   getInboxCounts,
   getInboxUpdate,
   listInbox,
 } from "../../api/notifications";
-import { getGoal, getKnowledge, getSpace, getTask } from "../../api/objects";
+import {
+  getGoal,
+  getKnowledge,
+  getKnowledgeVersion,
+  getSpace,
+  getTask,
+  getTaskReview,
+} from "../../api/objects";
 import {
   getInboxNamespaceRequest,
   getInboxRequest,
@@ -283,6 +296,7 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
     return { kind: "goal" as const, key: record.key, title: record.title };
   }
   if (target.kind === "knowledge") {
+    if ("proposals" in row.words) return;
     const record = await call(getKnowledge, { ...scope, entry: target.id });
     if (
       record.id !== target.id ||
@@ -295,4 +309,134 @@ export async function readInboxTarget(namespace: string, row: InboxRequest) {
       title: record.name,
     };
   }
+}
+
+export async function readInboxReview(
+  namespace: string,
+  row: InboxRequest,
+): Promise<DecisionReview | undefined> {
+  const { space, target, words } = row;
+  if (!space || row.state !== "open") return;
+  const scope = { namespace, space: space.slug };
+  if (
+    "headline" in words &&
+    (target.kind === "task" || target.kind === "result")
+  ) {
+    const task = await call(getTaskReview, { ...scope, task: target.id });
+    if (
+      task.id !== target.id ||
+      task.space.id !== space.id ||
+      task.result.version !== words.version
+    )
+      throw new WebApiError(
+        409,
+        "task.result_changed",
+        "problem",
+        "This task result changed. Open the request again.",
+      );
+    return { kind: "result", task };
+  }
+
+  if (!("proposals" in words)) return;
+  if (target.kind === "goal") {
+    const approval = row.decisions.find(
+      (decision) => decision.operation === "approve_goal",
+    );
+    if (approval && approval.bound.goal !== target.id) invalidProjection();
+    const version = approval?.bound.version ?? target.version;
+    if (typeof version !== "number") invalidProjection();
+    const exact = words.proposals.length === 1 ? words.proposals[0] : undefined;
+    const change = exact && "fields" in exact ? exact : undefined;
+    const goal = await call(getGoal, {
+      ...scope,
+      goal: target.id,
+      v: change ? undefined : version,
+    });
+    if (goal.id !== target.id || goal.space.id !== space.id)
+      invalidProjection();
+    if (
+      goal.state === "proposed" &&
+      goal.terms &&
+      goal.owner &&
+      goal.terms.version === version
+    )
+      return { kind: "goal-terms", terms: goal.terms, owner: goal.owner };
+    if (
+      goal.state === "active" &&
+      change &&
+      goal.terms?.version === change.version
+    )
+      return { kind: "goal", change };
+    invalidProjection();
+  }
+
+  if (target.kind !== "knowledge" || !row.key) return;
+  const request = row.key;
+  const selected = words.proposals.flatMap((proposal) =>
+    "change" in proposal ? [proposal] : [],
+  );
+  if (!selected.length || selected.length !== words.proposals.length)
+    invalidProjection();
+  const byId = new Map<string, KnowledgeReview>();
+  let cursor: string | undefined;
+  const cursors = new Set<string>();
+  for (let reads = 0; reads <= selected.length; reads++) {
+    const page = await call(listKnowledgeProposalBatch, {
+      ...scope,
+      batch: request,
+      limit: 50,
+      cursor,
+    });
+    for (const group of page.items) {
+      for (const proposal of group.proposals) {
+        if (proposal.request.id !== row.id || proposal.request.key !== request)
+          invalidProjection();
+        if (byId.has(proposal.id)) invalidProjection();
+        if (selected.some(({ id }) => id === proposal.id))
+          byId.set(proposal.id, proposal);
+      }
+    }
+    if (!page.next_cursor || byId.size === selected.length) break;
+    if (cursors.has(page.next_cursor)) invalidProjection();
+    cursors.add(page.next_cursor);
+    cursor = page.next_cursor;
+  }
+
+  const proposals = await Promise.all(
+    selected.map(async (proposal) => {
+      const area = byId.get(proposal.id);
+      if (!area || area.change.hash !== proposal.change.hash)
+        invalidProjection();
+      const reviewed = {
+        ...area,
+        title: proposal.title,
+        placement: proposal.placement,
+        effects: proposal.effects,
+        change: { ...proposal.change, folder: area.change.folder },
+      };
+      const content = reviewed.change.entry;
+      const contentReadable =
+        content === null || typeof content.body === "string";
+      if (Array.isArray(reviewed.change.difference))
+        return { ...reviewed, complete: contentReadable };
+      if (reviewed.written_for === null || !contentReadable)
+        return { ...reviewed, complete: false };
+      const before = await call(getKnowledgeVersion, {
+        ...scope,
+        entry: reviewed.entry.id,
+        r: reviewed.written_for,
+      });
+      if (
+        before.id !== reviewed.entry.id ||
+        (before.space && before.space.id !== space.id)
+      )
+        invalidProjection();
+      return {
+        ...reviewed,
+        complete: typeof before.body === "string",
+        previousBody: typeof before.body === "string" ? before.body : undefined,
+      };
+    }),
+  );
+  return { kind: "knowledge", proposals };
 }

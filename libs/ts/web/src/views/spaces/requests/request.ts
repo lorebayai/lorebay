@@ -2,6 +2,7 @@ import { requestAddress } from "@lorebay/ui/widget-content";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
 import type { RequestKind } from "@lorebay/ui/request-chip";
+import type { DecisionReview } from "../../../api/decision-review";
 import type { OwnAgentApproval } from "./own-agent-approval/model";
 
 export type Section = "goals" | "tasks" | "knowledge";
@@ -33,6 +34,8 @@ export type Settled = Readonly<
 export interface DecisionDetails {
   pickedOptionId?: string;
   reason?: string;
+  reasonChoice?: string | null;
+  reasonText?: string;
   version?: number;
   knowledge?: Settled;
   message?: string;
@@ -85,7 +88,9 @@ export type Request = {
   note?: string;
   fold?: readonly Request[];
   askBefore?: string;
-  goalAction?: "confirm" | "ownership" | "provide";
+  goalAction?: "confirm" | "ownership" | "provide" | "proposal";
+  review?: DecisionReview;
+  reviewError?: string;
   achievement?: {
     checks: readonly {
       key: string;

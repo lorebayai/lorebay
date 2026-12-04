@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { requestKnowledgeReview, selectedGoalChange } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 
 const id = z.uuidv7();
@@ -177,6 +178,14 @@ const decision = descriptor
   });
 export type InboxDecision = z.output<typeof decision>;
 
+export function requiresInboxHandoff(decision: InboxDecision) {
+  return (
+    decision.requires_step_up ||
+    decision.channel_limit === "step_up_page" ||
+    decision.operation === "ok_agent"
+  );
+}
+
 const resolution = z.object({
   by: named.nullable(),
   resolved_at: time,
@@ -264,7 +273,6 @@ const resolved = row.extend({
   decisions: z.tuple([]),
 });
 const requestRow = z.discriminatedUnion("state", [open, resolved]);
-export type InboxRequest = z.output<typeof requestRow>;
 
 const input = z.object({
   namespace: z.string().min(1),
@@ -356,12 +364,25 @@ export const listInboxRequests = {
   surface: "inbox",
 } as const;
 
+const detailWords = z.intersection(
+  z.union([
+    z.object({
+      proposals: z.array(z.union([requestKnowledgeReview, selectedGoalChange])),
+    }),
+    words,
+  ]),
+  z.object({ meanwhile: z.string().optional() }),
+);
+const detailRow = z.discriminatedUnion("state", [
+  open.extend({ words: detailWords }),
+  resolved.extend({ words: detailWords }),
+]);
 const details = z.object({ deciders: z.array(named).optional() });
 export const getInboxRequest = {
   ...listRequests,
   path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
   input: z.object({ namespace: z.string(), space: z.string(), request: id }),
-  answer: z.intersection(requestRow, details),
+  answer: z.intersection(detailRow, details),
   surface: "inbox",
 } as const;
 
@@ -372,3 +393,5 @@ export const getInboxNamespaceRequest = {
 } as const;
 
 export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
+
+export type InboxRequest = InboxRequestDetail;
