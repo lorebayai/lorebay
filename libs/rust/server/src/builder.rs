@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Error, Result};
 use axum::Router;
 use axum::extract::FromRef;
 use futures_util::future::BoxFuture;
@@ -15,7 +15,7 @@ use lorebay_auth::{
     default_token_verifier, sync_people,
 };
 use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
-use lorebay_database::{HostMigrations, migrate};
+use lorebay_database::{DATABASE_FILE, HostMigrations, migrate};
 use lorebay_http::{RateLimitStore, default_rate_limit_store, serve};
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
 use lorebay_live::{LiveBus, default_live_bus};
@@ -38,8 +38,8 @@ use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
 use crate::router::router;
 use crate::{
-    AppState, HostRoute, LocalDirectory, OrgDirectory, OssMigrator, ReleaseGates, ServerConfig,
-    default_org_directory, default_release_gates, fallback, health,
+    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator, ReleaseGates,
+    ServerConfig, default_org_directory, default_release_gates, fallback, health,
 };
 
 // TODO(#347): replace host worker loops with registered jobs.
@@ -117,7 +117,8 @@ impl ServerBuilder {
         self
     }
 
-    /// Creates the data directory and opens the database and local stores before constructing the router.
+    /// Creates the data directory, opens stores and builds routes;
+    /// starts no workers and leaves the database open.
     pub async fn build(mut self) -> Result<Router> {
         let (router, _, _) = self.assemble().await?;
         Ok(router)
@@ -240,7 +241,8 @@ impl ServerBuilder {
         .await
     }
 
-    /// Builds, starts workers and serves until shutdown, then drains for at most ten seconds.
+    /// Builds, starts workers and serves until shutdown, then drains for at most
+    /// ten seconds before closing the database.
     pub async fn serve(
         mut self,
         listener: TcpListener,
@@ -292,7 +294,8 @@ impl ServerBuilder {
     }
 
     // TODO(#347): replace host worker loops with registered jobs.
-    /// Registers the host loops started by serve and stopped during shutdown.
+    /// Registers host loops started by `serve` and `run` and stopped during
+    /// shutdown.
     pub fn workers(mut self, workers: Vec<WorkerStart>) -> Self {
         self.workers = workers;
         self
@@ -330,7 +333,9 @@ impl ServerBuilder {
         .await?;
         self.parts.insert(database.clone());
         let result = async {
-            migrate(&database, OssMigrator, take(&mut self.migrations)).await?;
+            migrate(&database, OssMigrator, take(&mut self.migrations))
+                .await
+                .map_err(|error| migration_failure(&self.config, error))?;
             self.open_library(&database).await?;
             let state = AppState::new(&self.parts)?;
             if self.config.users_file.is_some() {
@@ -488,6 +493,20 @@ async fn finish_workers(workers: &mut JoinSet<()>) {
             tracing::error!(%error, "background job task failed");
         }
     }
+}
+
+fn migration_failure(config: &ServerConfig, error: Error) -> Error {
+    if error.downcast_ref::<MigrationRefusal>().is_some() {
+        return error;
+    }
+    error.context(if config.database_url.is_some() {
+        "could not migrate database selected by database_url".to_owned()
+    } else {
+        format!(
+            "could not migrate database {}",
+            config.data_directory.join(DATABASE_FILE).display()
+        )
+    })
 }
 
 /// Readiness remains observable for one second before connections stop being accepted.

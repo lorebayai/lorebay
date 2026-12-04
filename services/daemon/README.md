@@ -21,12 +21,12 @@ lorebayd readiness --config /path/to/lorebayd.json \
   --dotenv /path/to/lorebayd.env
 ```
 
-The second command regenerates auth's entities. Startup uses the server
-builder to apply the ordered OSS migrations under one lock, recorded in
-`lorebay_migration`; this Host registers no additional migrations. Until the
-first fixed deployment, schema changes may require recreating the data
-directory; the affected artifact's CHANGELOG says when this is needed. The
-users file recreates the library person records.
+The second command regenerates auth's entities. Startup applies the ordered
+OSS migrations under one lock, recorded in `lorebay_migration`; this Host
+registers no additional migrations. Until the first fixed deployment, schema
+changes may require recreating the data directory; the affected artifact's
+CHANGELOG says when this is needed. The users file recreates the library
+person records.
 
 `readiness` uses both flags and probes HTTP `/readyz` on the configured port
 (loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts

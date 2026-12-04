@@ -4,7 +4,6 @@ use std::future::Future;
 use std::sync::Arc;
 
 use anyhow::{Error, Result};
-use lorebay_database::DATABASE_FILE;
 use lorebay_server::{MigrationRefusal, Server};
 use tokio::net::TcpListener;
 use url::Url;
@@ -33,15 +32,7 @@ pub async fn run(
 fn migration_failure(config: &Config, error: Error) -> Error {
     match error.downcast_ref::<MigrationRefusal>() {
         Some(MigrationRefusal::EarlierSchema) => Error::msg(earlier_schema_message(config)),
-        Some(MigrationRefusal::NewerBuild { .. }) => error,
-        None => error.context(if config.database_url.is_some() {
-            "could not migrate database selected by database_url".to_owned()
-        } else {
-            format!(
-                "could not migrate database {}",
-                config.data_directory.join(DATABASE_FILE).display()
-            )
-        }),
+        _ => error,
     }
 }
 

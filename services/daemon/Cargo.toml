@@ -22,7 +22,6 @@ futures-util.workspace = true
 lorebay-auth.workspace = true
 lorebay-config.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite", "postgres"] }
-lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
 lorebay-server = { workspace = true, features = ["sqlite", "postgres"] }
@@ -40,6 +39,7 @@ url.workspace = true
 
 [dev-dependencies]
 argon2.workspace = true
+lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true

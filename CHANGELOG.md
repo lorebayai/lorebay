@@ -13,6 +13,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- `lorebayd` startup and shutdown log messages are now `listening`, `ready`
+  and `stopped`, under the `lorebay_server` target.
 - Data directories and Postgres databases written by earlier releases are
   refused at startup. Start with an empty one; the users file recreates the
   accounts. This refusal takes precedence over users-file errors.
@@ -59,7 +61,7 @@ that depends on a crate under `libs/rust/` can observe.
   drains connections and workers and closes the database.
 - **Breaking:** `create_data_directory`, `library_settings` and
   `library_state` are private; assemble through `Server::builder`.
-- `ServerBuilder::serve` takes a bound listener and shutdown future.
+- `ServerBuilder::serve` takes a bound listener and a shutdown future.
   `workers` and `WorkerStart` register host loops; `mcp_server_name` sets
   the name reported to MCP clients.
 - **Breaking:** `lorebay-core-migration` and `lorebay-daemon-migration` are
