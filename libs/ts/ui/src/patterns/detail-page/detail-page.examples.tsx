@@ -40,7 +40,29 @@ const ancestors = [
   { label: "Knowledge", href: "#knowledge" },
 ];
 
-function RecipeFacts({ worst }: { worst: boolean }) {
+type DetailExampleRecord = {
+  title: string;
+  ancestors: readonly { label: string; href: string }[];
+  policiesHref: string;
+  shortLink: string;
+  summary: string;
+  readingNote: string;
+  author: string;
+  sponsor: string;
+  approver: string;
+  revised: string;
+  taskKey: string;
+  taskAge: string;
+  neighbors: readonly { title: string; href: string }[];
+};
+
+function RecipeFacts({
+  worst,
+  record,
+}: {
+  worst: boolean;
+  record?: DetailExampleRecord;
+}) {
   return (
     <DetailPageFacts
       facts={[
@@ -51,7 +73,13 @@ function RecipeFacts({ worst }: { worst: boolean }) {
         { label: "Links to", value: "3 · 1 broken" },
         {
           label: "In Policies",
-          value: (
+          value: record ? (
+            record.neighbors.map(({ title, href }) => (
+              <a key={href} className={styles.factLink} href={href}>
+                {title}
+              </a>
+            ))
+          ) : (
             <>
               <a className={styles.factLink} href="#escalations">
                 ‹ Escalations
@@ -68,7 +96,7 @@ function RecipeFacts({ worst }: { worst: boolean }) {
           value: (
             <CopyField
               variant="fact"
-              value={shortLink}
+              value={record?.shortLink ?? shortLink}
               copyLabel="Copy short link"
               className={styles.shortLink}
               mono
@@ -86,12 +114,14 @@ export function DetailPageExample({
   status = <StateChip tone="info">To review</StateChip>,
   harness,
   phone = false,
+  record,
 }: {
   variant?: DetailPageProps["variant"];
   state?: "demo" | "worst" | "loading";
   status?: ReactNode;
   harness?: ReactNode;
   phone?: boolean;
+  record?: DetailExampleRecord;
 }) {
   const [notice, setNotice] = useState("");
   const [copyStatus, setCopyStatus] = useState<"copied" | "failed">();
@@ -124,7 +154,8 @@ export function DetailPageExample({
     }
   }
 
-  const copyLink = () => void copy(window.location.href, true);
+  const copyLink = () =>
+    void copy(record?.shortLink ?? window.location.href, true);
   const copyLabel =
     copyStatus === "copied"
       ? "Copied"
@@ -135,9 +166,11 @@ export function DetailPageExample({
     setNotice(label + ": done in the demo");
   };
   const worst = state === "worst";
-  const title = worst
-    ? "Refunds for partner orders paid by invoice across two payment periods"
-    : "Refund policy";
+  const title =
+    record?.title ??
+    (worst
+      ? "Refunds for partner orders paid by invoice across two payment periods"
+      : "Refund policy");
 
   return (
     <main
@@ -153,14 +186,17 @@ export function DetailPageExample({
           breadcrumb={
             phone ? (
               <nav aria-label="Breadcrumb">
-                <a className={styles.back} href="#policies">
+                <a
+                  className={styles.back}
+                  href={record?.policiesHref ?? "#policies"}
+                >
                   <Icon icon={ChevronLeft} />
                   Policies
                 </a>
               </nav>
             ) : (
               <Breadcrumb
-                ancestors={ancestors}
+                ancestors={record?.ancestors ?? ancestors}
                 current="Policies"
                 className={styles.trail}
               />
@@ -169,11 +205,18 @@ export function DetailPageExample({
           title={title}
           tag={<Tag>Rule</Tag>}
           status={status}
-          summary="When we refund in full, in part, or not at all."
-          readingNote="Agents read this in full at the start of every session in Ops."
+          summary={
+            record?.summary ?? "When we refund in full, in part, or not at all."
+          }
+          readingNote={
+            record?.readingNote ??
+            "Agents read this in full at the start of every session in Ops."
+          }
           byline={
             <>
-              Written by Harbor {harness} for Miles · approved by Elena, Nov 20
+              Written by {record?.author ?? "Harbor"} {harness} for{" "}
+              {record?.sponsor ?? "Miles"} · approved by{" "}
+              {record?.approver ?? "Elena"}, {record?.revised ?? "Nov 20"}
             </>
           }
           banner={
@@ -194,7 +237,8 @@ export function DetailPageExample({
                 </Button>
               }
             >
-              · from T-41 · Harbor for Miles · 2 h
+              · from {record?.taskKey ?? "T-41"} · {record?.author ?? "Harbor"}{" "}
+              for {record?.sponsor ?? "Miles"} · {record?.taskAge ?? "2 h"}
             </Banner>
           }
           actions={
@@ -282,7 +326,7 @@ export function DetailPageExample({
           }
           facts={
             variant === "side-facts" ? (
-              <RecipeFacts worst={worst} />
+              <RecipeFacts worst={worst} record={record} />
             ) : (
               <>
                 <Tag>

@@ -41,19 +41,23 @@ export function ReasonStory({
   initialValue = emptyReason,
   status,
   historyLabel,
+  record,
+  renderHistory,
   renderErasedVersion = (reason) => `v2 · erased by Elena · Nov 21 · ${reason}`,
 }: {
   args: ConfirmDialogProps;
   initialValue?: ReasonFieldValue;
   status?: ReactNode;
   historyLabel?: string;
+  record?: { title: string; summary: string };
+  renderHistory?: (savedReason: string) => ReactNode;
   renderErasedVersion?: (reason: string) => ReactNode;
 }) {
   const [reason, setReason] = useState(initialValue);
   const [savedReason, setSavedReason] = useState("");
   const resolved = resolveReasonField(reason, reasonOptions);
 
-  const history = (
+  const history = renderHistory?.(savedReason) ?? (
     <div className={styles.history} role="status">
       <p>
         <b>v3</b> · Nov 12 · written by Miles
@@ -78,6 +82,9 @@ export function ReasonStory({
       <ConfirmDialog
         {...eraseVersion}
         presentation={args.presentation}
+        title={record ? args.title : eraseVersion.title}
+        confirmLabel={record ? args.confirmLabel : eraseVersion.confirmLabel}
+        cancelLabel={record ? args.cancelLabel : eraseVersion.cancelLabel}
         consequences={
           <Notice tone="danger">This happens now and cannot be undone.</Notice>
         }
@@ -103,9 +110,11 @@ export function ReasonStory({
         }}
       />
       <div className={styles.historyHeading}>
-        <h3>Refund policy</h3>
+        <h3>{record?.title ?? "Refund policy"}</h3>
         {status && <div>{status}</div>}
-        <p>When we refund in full, in part, or not at all.</p>
+        <p>
+          {record?.summary ?? "When we refund in full, in part, or not at all."}
+        </p>
       </div>
       {historyLabel ? (
         <div className={styles.historyPreview}>

@@ -1,0 +1,81 @@
+.stage {
+  max-inline-size: var(--widget-frame-story-wide-width);
+  container: frame-story / inline-size;
+}
+
+.sizes,
+.neighbors,
+.states {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-md) 14px;
+}
+
+.sizes > :nth-child(2),
+.neighbors > :first-child {
+  grid-column: span 2;
+}
+
+.sizes > :last-child {
+  grid-column: 1 / -1;
+}
+
+.neighbors {
+  column-gap: var(--space-md);
+}
+
+.states {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-inline-size: calc(2 * var(--widget-frame-story-state-width) + 14px);
+}
+
+.specimen {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+}
+
+.caption {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.phone {
+  --app-shell-phone-height: var(--this-week-story-shell-height);
+
+  max-inline-size: calc(
+    var(--widget-frame-story-phone-width) + var(--space-xl)
+  );
+}
+
+.phoneWidget {
+  /* The specimen uses the approved 16px gutters inside the published shell. */
+  margin-inline: -5px;
+}
+
+.single {
+  max-inline-size: var(--widget-frame-story-width);
+}
+
+@media (width < 640px) {
+  .stage {
+    max-inline-size: var(--widget-frame-story-narrow-width);
+  }
+}
+
+@container frame-story (width < 720px) {
+  .sizes,
+  .neighbors,
+  .states {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .sizes > :nth-child(2),
+  .neighbors > :first-child {
+    grid-column: auto;
+  }
+}

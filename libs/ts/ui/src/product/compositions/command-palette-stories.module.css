@@ -1,0 +1,14 @@
+.shell {
+  padding: var(--space-icon-md);
+  background: var(--color-surface-tray);
+}
+
+.greeting h1 {
+  margin: 0;
+  font: var(--type-headline-lg);
+}
+
+.greeting p {
+  margin: var(--space-xs) 0 0;
+  font: var(--type-lead);
+}

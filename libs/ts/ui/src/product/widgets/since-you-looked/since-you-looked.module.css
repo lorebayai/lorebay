@@ -1,0 +1,197 @@
+.frame {
+  min-inline-size: 0;
+}
+
+.frame[data-state="stale"] .chart {
+  --figure-mark-color: var(--color-on-surface-subtle);
+}
+
+.changes {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+.lead {
+  color: var(--color-on-surface);
+  font: var(--type-lead);
+  overflow-wrap: anywhere;
+}
+
+.lead > span,
+.update {
+  color: var(--color-on-surface-muted);
+}
+
+.compact {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.legendClip {
+  overflow: clip;
+}
+
+.kindLegend {
+  display: flex;
+  flex-wrap: wrap;
+  margin-inline-start: calc(0px - var(--stacked-bar-legend-size));
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.kindLegend > span {
+  min-inline-size: 0;
+  padding-inline-start: var(--stacked-bar-legend-size);
+}
+
+.kindLegend > span::before {
+  display: inline-block;
+  inline-size: var(--stacked-bar-legend-size);
+  margin-inline-start: calc(0px - var(--stacked-bar-legend-size));
+  text-align: center;
+  content: "·" / "";
+}
+
+.kindLegend b {
+  color: var(--color-on-surface);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.update {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-2xs);
+  font: var(--type-body-sm);
+}
+
+.updateMark {
+  flex: none;
+}
+
+.update small {
+  flex: none;
+  font: var(--type-body-xs);
+}
+
+.quote {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.goals {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goals > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px var(--space-sm);
+  padding-block: 10px;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.goals > li:first-child {
+  border-block-start: 0;
+}
+
+.goal {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-body-md);
+}
+
+.goalName {
+  font-weight: 500;
+}
+
+.goalMeta {
+  display: flex;
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) 6px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+
+.goalAgent {
+  gap: var(--space-2xs);
+}
+
+.goalAgent::before {
+  content: "·" / "";
+}
+
+.goalStates {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.goals + .checkLegend {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+@container widget (width < 480px) {
+  .goalStates {
+    flex-direction: column;
+    align-items: flex-end;
+  }
+}
+
+.pending {
+  min-block-size: var(--since-you-looked-state-height);
+}
+
+@container widget (width >= 672px) {
+  /* The bare name text sits in an anonymous grid item, which takes the row's line height. */
+  .withUpdates [data-slot="bar-list-split-row"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--since-you-looked-update-gap-width);
+    font: var(--type-label-md);
+  }
+
+  .withUpdates [data-slot="bar-list-split-row"] > * {
+    grid-column: 1;
+  }
+
+  .withUpdates [data-slot="bar-list-name"]:has([data-slot="bar-list-detail"]) {
+    display: contents;
+  }
+
+  .withUpdates [data-slot="bar-list-detail"] {
+    display: grid;
+    grid-row: 1 / span 3;
+    grid-column: 2;
+    align-self: center;
+    min-inline-size: 0;
+  }
+
+  .update {
+    margin: 0;
+  }
+
+  .quote {
+    display: -webkit-box;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}

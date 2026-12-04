@@ -1,0 +1,618 @@
+.goalList {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  container-type: inline-size;
+}
+
+.agentList,
+.changeList {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goalList li,
+.agentList li,
+.changeList li {
+  min-inline-size: 0;
+}
+
+.goalList li + li,
+.agentList li + li,
+.changeList li + li {
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+
+.changeRow {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: var(--space-sm) 0;
+  border: 0;
+  color: var(--color-on-surface);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+}
+
+:is(.goalRow, .agentRow) {
+  display: grid;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: var(--space-sm) 0;
+  border: 0;
+  color: var(--color-on-surface);
+  background: transparent;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+button.goalRow,
+button.agentRow,
+button.changeRow {
+  cursor: pointer;
+}
+
+button.goalRow:hover .goalText > strong,
+button.agentRow:hover .agentHeading strong,
+button.changeRow:hover .changedSpace strong {
+  text-decoration: underline;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 0.2em;
+}
+
+.goalText,
+.agentHeading > span:last-child {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.goalText > strong,
+.agentHeading strong {
+  font: var(--type-headline-sm);
+  font-weight: 650;
+  overflow-wrap: normal;
+}
+
+.goalFacts {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--space-sm);
+  row-gap: var(--space-3xs);
+  font: var(--type-body-sm);
+}
+
+.agentTask {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.goalFacts > span:not(.dotWord) {
+  color: var(--color-on-surface-muted);
+}
+
+.dotWord {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  font: var(--type-body-sm);
+}
+
+.dotWord i {
+  flex: 0 0 auto;
+  align-self: center;
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+  border-radius: var(--radius-full);
+  background: var(--color-outline-strong);
+}
+
+.dotWord:is([data-state="on"], [data-state="achieved"]) i {
+  background: var(--color-dot-success);
+}
+
+.dotWord:is([data-state="off"], [data-state="blocked"]) i {
+  background: var(--color-dot-danger);
+}
+
+.dotWord[data-state="risk"] i {
+  background: var(--color-dot-warning);
+}
+
+.checkFigure {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  min-block-size: 24px;
+  font: var(--type-label-button);
+  font-variant-numeric: tabular-nums;
+}
+
+.goalFigures {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+@container (width >= 375px) {
+  .goalRow {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    align-items: center;
+    min-block-size: 72px;
+  }
+}
+
+.goalList[data-phone] .goalRow {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: var(--space-3xs) var(--space-xs);
+  min-block-size: 48px;
+}
+
+.goalList[data-phone] .goalText {
+  display: contents;
+}
+
+.goalList[data-phone] .goalText > strong {
+  grid-column: 1 / -1;
+}
+
+.goalList[data-phone] .goalFacts,
+.goalList[data-phone] .checkFigure {
+  gap: var(--space-2xs);
+}
+
+.goalList[data-phone] .goalFacts .dotWord {
+  gap: var(--space-2xs);
+}
+
+.goalList[data-phone] .checkFigure > :first-child {
+  flex: none;
+  white-space: nowrap;
+}
+
+.goalList[data-variant="check-progress"] .goalRow {
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  min-block-size: 3.25rem;
+  padding-block: var(--space-3xs);
+}
+
+.goalList[data-variant="check-progress"] {
+  container-type: inline-size;
+  margin-block: calc(-1 * var(--space-xs));
+}
+
+.goalList[data-variant="check-progress"] .goalText {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.goalList[data-variant="check-progress"] .goalText > strong {
+  font: var(--type-label-md);
+  font-weight: 650;
+  overflow-wrap: normal;
+}
+
+.goalList .goalRow {
+  overflow-x: auto;
+  overflow-wrap: normal;
+  scrollbar-width: thin;
+}
+
+.goalList[data-variant="check-progress"] .goalFacts {
+  font: var(--type-body-xs);
+}
+
+.goalList[data-variant="check-progress"] .dotWord {
+  gap: var(--space-2xs);
+  font: var(--type-body-xs);
+}
+
+.goalList[data-variant="check-progress"] .dotWord i {
+  inline-size: 6px;
+  block-size: 6px;
+}
+
+.goalList[data-variant="check-progress"] .checkFigure {
+  --check-pips-short-width: 13px;
+  --check-pips-short-height: 5px;
+
+  flex-direction: row-reverse;
+  gap: var(--space-3xs);
+  min-block-size: 0;
+  font: var(--type-body-sm);
+}
+
+.goalList[data-variant="check-progress"][data-phone] .goalRow {
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+}
+
+@container (inline-size >= 28rem) {
+  .goalList[data-variant="check-progress"] .goalFigures {
+    display: grid;
+    grid-template-columns: minmax(4.6875rem, auto) minmax(0, 8.25rem);
+    align-items: center;
+    justify-items: start;
+    gap: var(--space-xs);
+  }
+
+  .goalList[data-variant="check-progress"] .checkFigure {
+    justify-self: end;
+  }
+}
+
+@container (inline-size < 15em) {
+  .goalList[data-variant="check-progress"][data-phone] .goalRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .goalList[data-variant="check-progress"][data-phone] .goalFigures {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2xs) var(--space-xs);
+  }
+}
+
+.agentRow {
+  container: home-agent-row / inline-size;
+}
+
+.agentRow[data-variant="work-summary"] {
+  padding-block: var(--space-3xs);
+}
+
+.agentHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+@container home-agent-row (inline-size < 13em) {
+  .agentHeading {
+    flex-direction: column;
+    align-items: start;
+  }
+}
+
+.contributorHarness {
+  position: absolute;
+  inset-block-end: -3px;
+  inset-inline-end: -4px;
+  display: grid;
+  place-items: center;
+  inline-size: 19px;
+  block-size: 19px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-raised);
+  box-shadow: 0 0 0 1px var(--color-outline-subtle);
+  inset-block-end: -3px;
+  inset-inline-end: 0;
+  inline-size: 12px;
+  block-size: 12px;
+}
+
+.agentWork {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.agentQuote {
+  color: var(--color-on-surface);
+  font: var(--type-headline-md);
+  letter-spacing: -0.02em;
+}
+
+.taskProgress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.taskTrack {
+  display: flex;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.taskTrack i {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  block-size: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--color-outline);
+}
+
+.taskTrack i[data-done] {
+  background: var(--color-primary);
+  box-shadow: none;
+}
+
+.changeScale {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.stepCount {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.changeList li:first-child .changeRow {
+  padding-block-start: var(--space-2xs);
+}
+
+.changeList li:last-child .changeRow {
+  padding-block-end: var(--space-2xs);
+}
+
+.changeHeading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.changedSpace {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  flex: 1 1 9rem;
+}
+
+.changedSpace strong {
+  min-inline-size: 0;
+  font: var(--type-label-md);
+}
+
+.spaceTile.spaceTile {
+  --tile-edge: 28px;
+}
+
+.contributors {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.contributor {
+  position: relative;
+  display: inline-grid;
+  flex: none;
+  inline-size: 32px;
+  block-size: 32px;
+}
+
+.contributorTile.contributorTile {
+  --tile-edge: 32px;
+}
+
+.contributorHarness svg {
+  inline-size: var(--space-xs);
+  block-size: var(--space-xs);
+}
+
+.changeScale::after {
+  visibility: hidden;
+  line-height: 0;
+  white-space: nowrap;
+  content: attr(data-count-reserve) / "";
+}
+
+.changeFill {
+  position: relative;
+  display: block;
+  block-size: 12px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+}
+
+.changeFill[data-empty] {
+  background: transparent;
+}
+
+.changeCount {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-start: 100%;
+  margin-inline-start: var(--space-xs);
+  transform: translateY(-50%);
+  font-weight: inherit;
+  white-space: nowrap;
+}
+
+.empty {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  margin: 0;
+}
+
+.changeKinds {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.goalHistory {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: 4px;
+}
+
+.historyMark {
+  inline-size: 10px;
+  block-size: 10px;
+  border-radius: var(--radius-2xs);
+  background: var(--color-outline-subtle);
+}
+
+.historyMark[data-health="on"] {
+  background: var(--color-dot-success);
+}
+.historyMark[data-health="risk"] {
+  background: var(--color-dot-warning);
+}
+.historyMark[data-health="off"] {
+  background: var(--color-dot-danger);
+}
+
+.historyWords {
+  display: grid;
+  gap: var(--space-3xs);
+}
+
+.goalRequest {
+  min-block-size: 44px;
+  margin-inline-start: var(--space-sm);
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.emptyAgent {
+  font: var(--type-body-sm);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.agentTally {
+  font: var(--type-body-sm);
+}
+
+.workContent {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  min-block-size: 3rem;
+}
+
+.workIdentity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.workIdentity > :first-child {
+  flex: none;
+}
+
+.workCaption {
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: break-word;
+}
+
+.workStatus {
+  justify-self: end;
+}
+
+@media (width < 640px) {
+  .workContent {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "identity status"
+      "caption caption";
+    gap: var(--space-2xs) var(--space-xs);
+  }
+
+  .workCaption {
+    grid-area: caption;
+  }
+
+  .workStatus {
+    grid-area: status;
+  }
+}
+
+@container home-agent-row (inline-size < 14em) {
+  .workContent {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "identity" "caption" "status";
+  }
+
+  .workStatus {
+    justify-self: start;
+  }
+}
+
+.requestCounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  font: var(--type-body-sm);
+  container: request-counts / inline-size;
+}
+
+.requestCount {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.requestCountBar {
+  display: inline-block;
+  max-inline-size: min(4em, 27vw);
+  block-size: 10px;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+}
+
+@container request-counts (inline-size < 13em) {
+  .requestCount {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.manualCopy {
+  white-space: pre-wrap;
+}

@@ -1,0 +1,64 @@
+.board {
+  max-inline-size: var(--widget-grid-story-width);
+}
+
+.templates {
+  display: grid;
+  max-inline-size: calc(var(--widget-grid-story-phone-width) - var(--space-xs));
+  gap: var(--space-icon-md);
+}
+
+.templates h3 {
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-label);
+  letter-spacing: var(--type-mono-label-tracking);
+  text-transform: uppercase;
+}
+
+.phone {
+  max-inline-size: calc(var(--widget-grid-story-phone-width) + var(--space-xl));
+  margin-inline: auto;
+}
+
+.phoneHome {
+  display: grid;
+  gap: calc(var(--space-sm) + var(--space-3xs));
+  /* The specimen uses 16px gutters inside the published shell. */
+  margin-inline: -5px;
+}
+
+.phoneHome :global([data-grid-item="knowledge-to-review"]) {
+  animation: enter var(--widget-grid-enter-size) var(--easing-out);
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: scale(var(--scale-button-press));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phoneHome :global([data-grid-item="knowledge-to-review"]) {
+    animation: none;
+  }
+}
+
+:global(:root[data-motion="reduce"])
+  .phoneHome
+  :global([data-grid-item="knowledge-to-review"]) {
+  animation: none;
+}
+
+@media (width < 640px) {
+  .board,
+  .templates {
+    max-inline-size: var(--widget-grid-story-narrow-width);
+  }
+
+  .phone {
+    max-inline-size: calc(
+      var(--widget-grid-story-narrow-width) + var(--space-md) + var(--space-sm)
+    );
+  }
+}

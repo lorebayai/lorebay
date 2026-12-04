@@ -1,0 +1,113 @@
+.main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.lead {
+  color: var(--color-on-surface);
+  font: var(--type-lead);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.continuation,
+.consequence,
+.legend {
+  color: var(--color-on-surface-muted);
+}
+
+.consequence {
+  font: var(--type-body-xs);
+  text-wrap: pretty;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) 10px;
+}
+
+.legend {
+  font: var(--type-body-xs);
+}
+
+.legend,
+.legend > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.legend > span {
+  gap: 6px;
+}
+
+.legend i {
+  inline-size: var(--space-md);
+  border-block-start: var(--space-3xs) solid var(--figure-mark-color);
+}
+
+.legend .projected i {
+  border-block-start-style: dashed;
+}
+
+.withProjection {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px var(--storage-projection-gap-width);
+}
+
+.withProjection .main {
+  gap: var(--space-sm);
+}
+
+.frame[data-state="stale"] .main:not(.withProjection .main) {
+  gap: 0;
+}
+
+.frame[data-state="stale"] .chart {
+  --figure-mark-color: var(--color-on-surface-subtle);
+  --figure-mark-subtle: color-mix(
+    in oklab,
+    var(--figure-mark-color) 22%,
+    var(--color-surface-raised)
+  );
+}
+
+@container widget (width < 672px) {
+  .withProjection {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.pending {
+  min-block-size: var(--storage-state-height);
+}
+
+@media (pointer: coarse) {
+  .actions {
+    row-gap: var(--space-md);
+  }
+
+  .frame[data-state="stale"] .main:not(.withProjection .main) {
+    gap: var(--space-sm);
+  }
+}
+
+.storageMeter {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.storageTrack {
+  position: relative;
+  min-block-size: 10px;
+}
+
+.storageNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}

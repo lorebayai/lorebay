@@ -1,0 +1,73 @@
+.roster {
+  container: avatar-roster / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-icon-md);
+  width: min(100%, 1164px, calc(100vw - 90px));
+}
+
+.sizesCard {
+  flex: 0 1 auto;
+  max-width: 100%;
+  padding: 18px 22px var(--space-md);
+}
+
+.peopleCard {
+  flex: 1 1 340px;
+  gap: var(--space-sm);
+  padding-block: var(--space-xs) 14px;
+}
+
+.peopleCard > ul,
+.phoneCard > ul {
+  width: 100%;
+}
+
+.agent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block-start: var(--space-sm);
+}
+
+.agent small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.tray {
+  width: min(100%, 350px, calc(100vw - 90px));
+}
+
+.desktop {
+  min-block-size: 548px;
+}
+
+.tray .spaceRow {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.phoneCard {
+  gap: 0;
+  padding-block: var(--space-2xs);
+}
+
+.phoneCard > ul {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.phoneCard > ul > li {
+  min-block-size: 56px;
+}
+
+@container avatar-roster (width <= 420px) {
+  .sizesCard {
+    padding-inline: 14px;
+  }
+}

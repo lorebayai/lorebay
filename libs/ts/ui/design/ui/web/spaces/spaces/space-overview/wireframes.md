@@ -38,10 +38,11 @@ Empty on a phone.
 - Live now · Tasks panel on a phone
 
 The same Overview on a phone: the counts, then the same widgets in
-the same order, each in its compact form, with no Edit layout. Goals shows
-the three worst rows. The question waiting on Elena keeps its action; the
-Answer dock appears only while its card is out of view. Opening the
-question shows the chat hint under the choices in the sheet.
+the same order, each in its compact form, with no Edit layout. Goals leads
+with health counts for the whole space and shows the one goal with the
+worst health. The question waiting on Elena keeps its action; the Answer
+dock appears only while its card is out of view. Opening the question
+shows the chat hint under the choices in the sheet.
 
 ## A new space's Overview
 

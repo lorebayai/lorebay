@@ -57,6 +57,23 @@ const tasks = [
     age: "3 h",
   },
 ] as const;
+type PhoneTask = {
+  key: string;
+  title: string;
+  state: (typeof tasks)[number]["state"];
+  now: string;
+  age: string;
+  agent?: string;
+  waitingOn?: string;
+  spaceLabel?: string;
+  organization?: string;
+  url?: string;
+};
+type QuestionSample = {
+  question: string;
+  details: readonly string[];
+  options: readonly string[];
+};
 const sections = ["Overview", "Goals", "Tasks", "Knowledge", "Files", "Feed"];
 const tabs = [
   { label: "Home", icon: House },
@@ -77,9 +94,11 @@ const detail = [
 
 function PhoneFrame({
   anchored,
+  identity,
   children,
 }: {
   anchored: boolean;
+  identity?: { spaceLabel?: string; organization?: string };
   children: ReactNode;
 }) {
   const active = anchored ? "Spaces" : "Inbox";
@@ -92,10 +111,14 @@ function PhoneFrame({
           </span>
           <div>
             <div className={styles.organization}>
-              {anchored ? "Customer research" : "Rowanfield"}
+              {anchored
+                ? (identity?.spaceLabel ?? "Customer research")
+                : "Rowanfield"}
               <Icon icon={ChevronDown} />
             </div>
-            {anchored ? <small>Rowanfield</small> : null}
+            {anchored ? (
+              <small>{identity?.organization ?? "Rowanfield"}</small>
+            ) : null}
           </div>
         </div>
         <Icon icon={Search} size="md" />
@@ -127,9 +150,9 @@ function PhoneFrame({
 }
 
 type ExampleParts = {
-  rowStatus?: (state: (typeof tasks)[number]["state"]) => ReactNode;
-  rowAgent?: ReactNode;
-  taskContext?: (state: (typeof tasks)[number]["state"]) => ReactNode;
+  rowStatus?: (state: PhoneTask["state"], task: PhoneTask) => ReactNode;
+  rowAgent?: ReactNode | ((task: PhoneTask) => ReactNode);
+  taskContext?: (state: PhoneTask["state"], task: PhoneTask) => ReactNode;
   questionContext?: ReactNode;
   request?: (answerControl: ReactNode, answered: boolean) => ReactNode;
 };
@@ -137,21 +160,23 @@ type ExampleParts = {
 function AnchoredExample({
   defaultOpen,
   parts,
+  source,
 }: {
   defaultOpen: boolean;
   parts: ExampleParts;
+  source: readonly [PhoneTask, ...PhoneTask[]];
 }) {
-  const [task, setTask] = useState<(typeof tasks)[number]>(tasks[0]);
+  const [task, setTask] = useState<PhoneTask>(source[0]);
   const [notice, setNotice] = useState("");
   return (
     <PhoneSheet defaultOpen={defaultOpen}>
-      <PhoneFrame anchored>
+      <PhoneFrame anchored identity={source[0]}>
         <div className={styles.rows}>
-          {tasks.map((item) => (
+          {source.map((item) => (
             <div key={item.key} className={styles.row}>
               {parts.rowStatus ? (
                 <span className={styles.publishedStatus}>
-                  {parts.rowStatus(item.state)}
+                  {parts.rowStatus(item.state, item)}
                 </span>
               ) : (
                 <span className={styles.status} data-state={item.state}>
@@ -163,7 +188,9 @@ function AnchoredExample({
                   <span className={styles.key}>{item.key}</span> {item.title}
                 </div>
                 <div className={styles.now}>
-                  {parts.rowAgent ?? (
+                  {(typeof parts.rowAgent === "function"
+                    ? parts.rowAgent(item)
+                    : parts.rowAgent) ?? (
                     <>
                       <span className={styles.mark}>H</span> <b>Harbor</b>
                     </>
@@ -195,13 +222,25 @@ function AnchoredExample({
         reference={task.key}
         title={task.title}
         context={
-          parts.taskContext?.(task.state) ?? `Harbor for Miles · ${task.state}`
+          parts.taskContext?.(task.state, task) ??
+          `Harbor for Miles · ${task.state}`
         }
       >
         <PhoneSheetAction
           icon={Link}
           onClick={() => {
-            setNotice("Copy link: done");
+            if (task.url) {
+              void navigator.clipboard.writeText(task.url).then(
+                () => {
+                  setNotice("Copy link: done");
+                },
+                () => {
+                  setNotice("Couldn't copy the link.");
+                },
+              );
+            } else {
+              setNotice("Copy link: done");
+            }
           }}
         >
           Copy link
@@ -241,10 +280,12 @@ function QuestionExample({
   tall,
   defaultOpen,
   parts,
+  request,
 }: {
   tall: boolean;
   parts: ExampleParts;
   defaultOpen: boolean;
+  request: QuestionSample;
 }) {
   const [answer, setAnswer] = useState("");
   const undo = useRef<HTMLButtonElement>(null);
@@ -288,7 +329,7 @@ function QuestionExample({
               <div className={styles.requestContext}>
                 <strong>Harbor</strong> asks you · Customer research
               </div>
-              <div>{question}</div>
+              <div>{request.question}</div>
             </div>
             <span className={styles.amount}>$640</span>
           </div>
@@ -299,35 +340,32 @@ function QuestionExample({
         className={styles.sheet}
         variant="question"
         size={tall ? "tall" : "resting"}
-        title={question}
+        title={request.question}
         context={
           parts.questionContext ?? "Harbor · Customer research · $640 · 1 d"
         }
         detail={
           tall
-            ? [...detail, ...detail].map((paragraph, index) => (
-                <p key={`${String(index)}-${paragraph}`}>{paragraph}</p>
-              ))
+            ? [...request.details, ...request.details].map(
+                (paragraph, index) => (
+                  <p key={`${String(index)}-${paragraph}`}>{paragraph}</p>
+                ),
+              )
             : undefined
         }
         finalFocus={() => undo.current ?? opener.current}
       >
-        <PhoneSheetAction
-          variant="primary"
-          onClick={() => {
-            setAnswer("Refund $640");
-          }}
-        >
-          Refund $640
-        </PhoneSheetAction>
-        <PhoneSheetAction
-          variant="secondary"
-          onClick={() => {
-            setAnswer("Refund $320");
-          }}
-        >
-          Refund $320
-        </PhoneSheetAction>
+        {request.options.map((option, index) => (
+          <PhoneSheetAction
+            key={option}
+            variant={index === 0 ? "primary" : "secondary"}
+            onClick={() => {
+              setAnswer(option);
+            }}
+          >
+            {option}
+          </PhoneSheetAction>
+        ))}
         <PhoneSheetAction variant="secondary">
           Write my own answer
         </PhoneSheetAction>
@@ -346,15 +384,28 @@ export function PhoneSheetExample({
   defaultOpen = true,
   tall = false,
   parts = {},
+  source = tasks,
+  request = {
+    question,
+    details: detail,
+    options: ["Refund $640", "Refund $320"],
+  },
 }: {
   variant?: "anchored" | "question";
   defaultOpen?: boolean;
   tall?: boolean;
   parts?: ExampleParts;
+  source?: readonly [PhoneTask, ...PhoneTask[]];
+  request?: QuestionSample;
 }) {
   return variant === "anchored" ? (
-    <AnchoredExample defaultOpen={defaultOpen} parts={parts} />
+    <AnchoredExample defaultOpen={defaultOpen} parts={parts} source={source} />
   ) : (
-    <QuestionExample defaultOpen={defaultOpen} tall={tall} parts={parts} />
+    <QuestionExample
+      defaultOpen={defaultOpen}
+      tall={tall}
+      parts={parts}
+      request={request}
+    />
   );
 }

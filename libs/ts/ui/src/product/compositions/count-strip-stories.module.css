@@ -1,0 +1,75 @@
+.stage {
+  inline-size: 100%;
+  max-inline-size: 280px;
+}
+
+.stage[data-form="tiles"] {
+  display: grid;
+  gap: var(--space-sm);
+  max-inline-size: 390px;
+  padding: var(--space-icon-md);
+  border-radius: var(--radius-xl);
+  background: var(--color-surface-tray);
+}
+
+.stage[data-form="words"] {
+  max-inline-size: 358px;
+}
+
+.phone {
+  --app-shell-phone-height: var(--count-strip-story-phone-height);
+
+  max-inline-size: var(--count-strip-story-phone-width);
+  margin-inline: auto;
+}
+
+.phone .stage[data-form="words"] {
+  /* The published shell has 21px side insets and the fitted tray uses 16px. */
+  inline-size: auto;
+  margin-inline: -5px;
+}
+
+.stage[data-form="thin"] .trayCard {
+  gap: var(--space-xs);
+}
+
+.stage .listCard {
+  padding-block: var(--space-2xs);
+}
+
+.rows {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stage:not([data-form="words"]) .rows > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.all {
+  display: inline-flex;
+  align-items: center;
+  align-self: start;
+  font: var(--type-body-sm);
+}
+
+@media (width < 640px) {
+  .stage {
+    max-inline-size: 310px;
+  }
+
+  .stage[data-form="tiles"] {
+    max-inline-size: 338px;
+    padding: 14px;
+  }
+
+  .stage[data-form="words"] {
+    max-inline-size: 306px;
+  }
+
+  .phone {
+    max-inline-size: var(--count-strip-story-phone-narrow-width);
+  }
+}

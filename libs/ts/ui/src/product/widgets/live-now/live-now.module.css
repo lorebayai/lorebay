@@ -1,0 +1,250 @@
+.lead {
+  font: var(--type-lead);
+}
+
+.lead > span,
+.age,
+.byline,
+.faces,
+.chapters,
+.checks,
+.report,
+.tasks,
+.empty {
+  color: var(--color-on-surface-muted);
+}
+
+.rows,
+.chapters,
+.tasks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.compact {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-inline-size: 0;
+  padding-block: 9px;
+}
+
+.compactOpen {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+.compactOpen:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: calc(-1 * var(--space-focus-ring));
+}
+
+.compactText {
+  display: grid;
+  /* A rem basis moves the age below once large text leaves no room for the update. */
+  flex: 1 1 6rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+  overflow-wrap: break-word;
+}
+
+.compactTitle,
+.age,
+.faces,
+.chapters,
+.checks,
+.tasks {
+  font: var(--type-body-xs);
+}
+
+.compactTitle {
+  font-weight: 600;
+}
+
+.compactUpdate {
+  font: var(--type-body-md);
+  font-weight: 500;
+}
+
+.age {
+  flex: none;
+  white-space: nowrap;
+}
+
+.compact > .age {
+  margin-inline-start: auto;
+}
+
+.run {
+  display: grid;
+  gap: 6px;
+  padding-block: var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.byline,
+.chapters,
+.chapters > li,
+.faces,
+.checks,
+.request,
+.empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.byline {
+  gap: var(--space-2xs) var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.title {
+  color: var(--color-on-surface);
+  font: var(--type-body-md);
+  font-weight: 500;
+}
+
+.here {
+  margin-inline-start: auto;
+}
+
+.faces {
+  gap: var(--space-2xs);
+}
+
+.chapters {
+  gap: var(--space-3xs) 14px;
+}
+
+.chapters > li {
+  gap: 6px;
+}
+
+.span {
+  inline-size: 100%;
+  max-inline-size: var(--live-now-span-width);
+}
+
+.checks {
+  gap: 3px;
+}
+
+.checks > span {
+  margin-inline-start: 6px;
+}
+
+.request {
+  gap: 6px 10px;
+  font: var(--type-body-sm);
+}
+
+.open {
+  margin-inline-start: auto;
+}
+
+.report,
+.quiet {
+  font: var(--type-body-sm);
+}
+
+.report {
+  overflow: hidden;
+}
+
+.reportLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-inline-start: calc(-1 * var(--live-now-dot-width));
+}
+
+.reportLine > span {
+  max-inline-size: 100%;
+  padding-inline-start: var(--live-now-dot-width);
+}
+
+.report .quote {
+  color: var(--color-on-surface);
+}
+
+.reportAge .dot {
+  margin-inline-start: calc(-1 * var(--live-now-dot-width));
+}
+
+.dot {
+  display: inline-block;
+  inline-size: var(--live-now-dot-width);
+  color: var(--color-on-surface-muted);
+  text-align: center;
+}
+
+.age,
+.reportAge,
+.tasks time {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tasks {
+  display: grid;
+  gap: var(--space-2xs);
+  margin-inline-start: 6px;
+  padding-inline-start: 14px;
+  border-inline-start: var(--space-border) solid var(--color-outline-strong);
+}
+
+.empty {
+  gap: 14px;
+  font: var(--type-body-sm);
+}
+
+.empty > span {
+  inline-size: var(--live-now-empty-span-width);
+  max-inline-size: 100%;
+  block-size: var(--live-now-empty-span-height);
+  border: var(--space-border) dashed var(--color-outline-strong);
+  border-radius: var(--radius-sm);
+}
+
+.story {
+  max-inline-size: var(--live-now-story-medium-width);
+}
+
+.story[data-size="S"] {
+  max-inline-size: var(--widget-frame-story-width);
+}
+
+.story[data-size="L"] {
+  max-inline-size: var(--widget-frame-story-wide-width);
+}
+
+.story[data-size="phone"] {
+  max-inline-size: var(--live-now-story-phone-width);
+}
+
+.story[data-specimen="viewer"] {
+  max-inline-size: var(--live-now-story-viewer-width);
+}
+
+@media (pointer: coarse) {
+  .open[data-size] {
+    min-block-size: var(--space-target-touch);
+  }
+}

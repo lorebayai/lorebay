@@ -1,0 +1,35 @@
+.story {
+  max-inline-size: var(--my-agents-story-medium-width);
+}
+
+.story[data-size="S"] {
+  max-inline-size: var(--widget-frame-story-width);
+}
+
+.story[data-size="L"] {
+  max-inline-size: var(--widget-frame-story-wide-width);
+}
+
+.story[data-size="phone"] {
+  max-inline-size: var(--my-agents-story-phone-width);
+}
+
+.phone {
+  --app-shell-phone-height: var(--my-agents-story-shell-height);
+
+  max-inline-size: var(--my-agents-story-shell-width);
+}
+
+@media (width < 640px) {
+  .story[data-size] {
+    max-inline-size: var(--widget-frame-story-narrow-width);
+  }
+
+  .story[data-size="phone"] {
+    max-inline-size: var(--my-agents-story-phone-narrow-width);
+  }
+
+  .phone {
+    max-inline-size: var(--my-agents-story-shell-narrow-width);
+  }
+}

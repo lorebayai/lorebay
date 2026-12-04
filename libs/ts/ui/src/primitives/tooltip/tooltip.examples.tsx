@@ -182,6 +182,7 @@ export function TooltipExample({
   space = "Ops & support",
   goal = "Vendor payments",
   member = { name: "Dana Brooks", role: "Finance lead" },
+  longMember = { name: longName, role: "Ops & support" },
   tooltipProps,
 }: {
   defaultTip?: "search" | "inbox";
@@ -189,6 +190,7 @@ export function TooltipExample({
   space?: string;
   goal?: string;
   member?: { name: string; role: string };
+  longMember?: { name: string; role: string };
   tooltipProps?: TooltipProps;
 }) {
   return (
@@ -219,8 +221,7 @@ export function TooltipExample({
             </div>
             <Member {...member} tooltipProps={tooltipProps} />
             <Member
-              name={longName}
-              role="Ops & support"
+              {...longMember}
               defaultOpen={showLongName}
               tooltipProps={tooltipProps}
             />

@@ -1,0 +1,35 @@
+.story[data-size="S"] {
+  max-inline-size: var(--widget-frame-story-width);
+}
+
+.story[data-size="M"] {
+  max-inline-size: var(--since-you-looked-story-medium-width);
+}
+
+.story[data-size="L"] {
+  max-inline-size: var(--widget-frame-story-wide-width);
+}
+
+.story[data-size="phone"] {
+  max-inline-size: var(--since-you-looked-story-phone-width);
+}
+
+.story[data-wide] {
+  max-inline-size: var(--since-you-looked-story-case-width);
+}
+
+.phone {
+  --app-shell-phone-height: var(--since-you-looked-story-shell-height);
+
+  max-inline-size: var(--since-you-looked-story-shell-width);
+}
+
+@media (width < 640px) {
+  .story[data-size] {
+    max-inline-size: var(--widget-frame-story-narrow-width);
+  }
+
+  .story[data-size="phone"] {
+    max-inline-size: var(--since-you-looked-story-phone-narrow-width);
+  }
+}

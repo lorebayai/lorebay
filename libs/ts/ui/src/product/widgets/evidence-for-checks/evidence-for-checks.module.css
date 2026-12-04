@@ -1,0 +1,202 @@
+.frame {
+  container: evidence-frame / inline-size;
+}
+
+.frame:is([data-state="loading"], [data-state="failed"]) > .card {
+  min-block-size: var(--evidence-for-checks-state-height);
+}
+
+@container evidence-frame (width < 340px) {
+  .frame:is([data-state="loading"], [data-state="failed"]) > .card {
+    min-block-size: var(--evidence-for-checks-state-narrow-height);
+  }
+}
+
+.body {
+  display: grid;
+  gap: 14px;
+  min-inline-size: 0;
+}
+
+.rows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rowSlot {
+  container: evidence-row / inline-size;
+}
+
+.row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-inline-size: 0;
+  padding-block: 10px;
+}
+
+.rowSlot + .rowSlot {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+@container evidence-frame (width >= 720px) {
+  .rows[data-size="L"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-control-sm);
+  }
+
+  .rows[data-size="L"] > .rowSlot:nth-child(2) {
+    border-block-start: 0;
+  }
+}
+
+.pip {
+  flex: none;
+  margin-block-start: var(--space-3xs);
+}
+
+.rowBody {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-inline-size: 0;
+}
+
+.check {
+  display: -webkit-box;
+  overflow: hidden;
+  font: var(--type-body-md);
+  font-weight: 500;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.check > span {
+  margin-inline-end: var(--space-3xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-mono-sm);
+}
+
+.evidence {
+  max-block-size: 2.8em;
+  overflow: hidden;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.evidence[data-gap] {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.sourceIcon[data-size] {
+  display: inline;
+  inline-size: var(--evidence-for-checks-source-size);
+  block-size: var(--evidence-for-checks-source-size);
+  margin-inline-end: var(--space-2xs);
+  color: var(--color-on-surface-subtle);
+  vertical-align: calc(-1 * var(--space-3xs));
+}
+
+.parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-inline-start: calc(-1 * var(--evidence-for-checks-separator-width));
+  clip-path: inset(0 0 0 var(--evidence-for-checks-separator-width));
+}
+
+.parts:dir(rtl) {
+  clip-path: inset(0 var(--evidence-for-checks-separator-width) 0 0);
+}
+
+.parts > span {
+  min-inline-size: 0;
+  padding-inline-start: var(--evidence-for-checks-separator-width);
+}
+
+.parts > span::before {
+  display: inline-block;
+  inline-size: var(--evidence-for-checks-separator-width);
+  margin-inline-start: calc(-1 * var(--evidence-for-checks-separator-width));
+  color: var(--color-on-surface-muted);
+  text-align: center;
+  content: "·" / "";
+}
+
+.goal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  overflow-wrap: anywhere;
+}
+
+.goalPips,
+.emptyPips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-3xs);
+}
+
+.details {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-inline-size: 38%;
+  padding-block-start: var(--space-border);
+}
+
+.details > .actor {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+
+.empty {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.emptyPips {
+  flex: none;
+  gap: 3px;
+}
+
+@container evidence-row (width < 440px) {
+  .rows:not([data-size="phone"], [data-size="S"]) .row {
+    flex-wrap: wrap;
+  }
+
+  .rows:not([data-size="phone"], [data-size="S"]) .rowBody {
+    flex-basis: calc(100% - var(--space-xl));
+  }
+
+  .details {
+    flex-flow: row wrap;
+    align-items: center;
+    max-inline-size: calc(100% - var(--space-icon-sm) - 10px);
+    margin-inline-start: calc(var(--space-icon-sm) + 10px);
+  }
+}
+
+@media (pointer: coarse) {
+  .row {
+    min-block-size: var(--space-target-touch);
+  }
+}

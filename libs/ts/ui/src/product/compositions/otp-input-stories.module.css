@@ -1,0 +1,28 @@
+.phone {
+  --app-shell-phone-height: var(--otp-input-story-phone-height);
+
+  display: grid;
+  inline-size: min(100%, var(--otp-input-story-phone-width));
+  margin-inline: auto;
+}
+
+.phone > * {
+  grid-area: 1 / 1;
+  min-inline-size: 0;
+}
+
+.phone nav[aria-label="Sections"] {
+  visibility: hidden;
+}
+
+.prompt {
+  padding-block-start: var(--space-sm);
+}
+
+.keyboard {
+  z-index: 2;
+  align-self: end;
+  border-end-start-radius: var(--app-shell-phone-rounded);
+  border-end-end-radius: var(--app-shell-phone-rounded);
+  overflow: clip;
+}

@@ -1,0 +1,44 @@
+.lead {
+  font: var(--type-lead);
+}
+
+.lead span,
+.phoneCount {
+  color: var(--color-on-surface-muted);
+}
+
+.phoneCount {
+  font: var(--type-body-xs);
+}
+
+:where([data-state="stale"]) .card .figure {
+  --figure-mark-color: var(--color-on-surface-subtle);
+}
+
+:where(
+    [data-size="S"][data-state="loading"],
+    [data-size="S"][data-state="failed"]
+  )
+  .card {
+  min-block-size: var(--deadlines-small-state-height);
+}
+
+.story[data-size="S"] {
+  max-inline-size: var(--widget-frame-story-width);
+}
+
+.story[data-size="M"] {
+  max-inline-size: var(--deadlines-story-medium-width);
+}
+
+.story[data-size="L"] {
+  max-inline-size: var(--widget-frame-story-wide-width);
+}
+
+.story[data-size="phone"] {
+  max-inline-size: var(--deadlines-story-phone-width);
+}
+
+.story[data-specimen="case"] {
+  max-inline-size: var(--deadlines-story-case-width);
+}

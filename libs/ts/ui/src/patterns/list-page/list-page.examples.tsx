@@ -36,6 +36,7 @@ type Task = {
   now: string;
   age: string;
   goal?: string;
+  sponsor?: string;
 };
 
 const tasks: Task[] = [
@@ -154,7 +155,11 @@ const filtersBy = [
     ],
     value: (task: Task) => task.agent,
   },
-  { label: "For", options: ["Elena"], value: () => "Elena" },
+  {
+    label: "For",
+    options: ["Elena"],
+    value: (task: Task) => task.sponsor ?? "Elena",
+  },
   {
     label: "Goal",
     options: ["Crew launch", "Q4 customer stories", "Customer interview round"],
@@ -173,7 +178,8 @@ const filtersBy = [
 ];
 
 function filteredTasks(
-  source: Task[],
+  source: readonly Task[],
+  definitions: typeof filtersBy,
   filters: FilterSelections,
   query: string,
 ) {
@@ -181,7 +187,7 @@ function filteredTasks(
   return source.filter(
     (task) =>
       `${task.key} ${task.title}`.toLowerCase().includes(needle) &&
-      filtersBy.every(({ label, value }) => {
+      definitions.every(({ label, value }) => {
         const selected = filters[label];
         return !selected?.length || selected.includes(value(task) ?? "");
       }),
@@ -422,10 +428,14 @@ function TaskPlaceholders({ sample = false }: { sample?: boolean }) {
 export function GroupedExample({
   mode = "ready",
   worst = false,
+  source: suppliedTasks,
+  scope,
   parts,
   sample,
   promptAction,
 }: {
+  source?: readonly Task[];
+  scope?: { name: string; path: string; address: string };
   mode?: "ready" | "empty" | "loading" | "filtered";
   worst?: boolean;
   parts?: TaskParts;
@@ -446,11 +456,19 @@ export function GroupedExample({
   const [order, setOrder] = useState<string>(defaultOrder.value);
   const [page, setPage] = useState(1);
   const [copied, setCopied] = useState(false);
-  const source = worst ? worstTasks : tasks;
+  const source = suppliedTasks ?? (worst ? worstTasks : tasks);
+  const definitions = filtersBy.map((field) => {
+    if (!suppliedTasks || !["Agent", "Goal", "For"].includes(field.label))
+      return field;
+    const values = source.flatMap((task) => field.value(task) ?? []);
+    return { ...field, options: [...new Set(values)] };
+  });
   const currentOrder =
     orders.find(({ value }) => value === order) ?? defaultOrder;
-  const rows = filteredTasks(source, filters, query).sort(currentOrder.compare);
-  const filterFields = filtersBy.map(({ label, options, value }) => ({
+  const rows = filteredTasks(source, definitions, filters, query).sort(
+    currentOrder.compare,
+  );
+  const filterFields = definitions.map(({ label, options, value }) => ({
     id: label,
     label,
     triggerLabel: label === "State" ? "More filters" : undefined,
@@ -477,7 +495,7 @@ export function GroupedExample({
     noMatches: "No tasks match",
   };
   const getResultCount = (next: FilterSelections) =>
-    filteredTasks(source, next, query).length;
+    filteredTasks(source, definitions, next, query).length;
   const state =
     mode === "empty" || mode === "loading"
       ? mode
@@ -485,11 +503,16 @@ export function GroupedExample({
         ? "ready"
         : "filtered";
   const total =
+    !suppliedTasks &&
     worst &&
     !query.trim() &&
     !Object.values(filters).some((selected) => selected.length)
       ? 1284
       : rows.length;
+  const pageSize = 50;
+  const visibleRows = suppliedTasks
+    ? rows.slice((page - 1) * pageSize, page * pageSize)
+    : rows;
   function update(next: FilterSelections) {
     setFilters(next);
     setPage(1);
@@ -526,7 +549,10 @@ export function GroupedExample({
     breadcrumb: (
       <Breadcrumb
         ancestors={[
-          { label: "Customer research", href: "/rowanfield/research" },
+          {
+            label: scope?.name ?? "Customer research",
+            href: scope?.path ?? "/rowanfield/research",
+          },
         ]}
         current="Tasks"
       />
@@ -583,7 +609,7 @@ export function GroupedExample({
   return (
     <main className={styles.example}>
       <p className={styles.address} aria-label="Task list address">
-        lorebay.example.com/rowanfield/research/tasks
+        {scope?.address ?? "lorebay.example.com/rowanfield/research/tasks"}
         {params.size > 0 ? `?${params.toString()}` : ""}
       </p>
       <div className={styles.frame}>
@@ -612,7 +638,7 @@ export function GroupedExample({
                 empty: "No tasks",
               },
               page,
-              pageSize: 50,
+              pageSize,
               total,
               onPageChange: setPage,
             }}
@@ -634,7 +660,7 @@ export function GroupedExample({
               </div>
             ) : null}
             <div hidden={state === "filtered"}>
-              <TaskGroups rows={rows} parts={parts} />
+              <TaskGroups rows={visibleRows} parts={parts} />
             </div>
           </ListPage>
         )}
