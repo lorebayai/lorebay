@@ -297,6 +297,7 @@ function inboxFacts(
     recentOutcomes,
     unread,
     remoteOutcome,
+    readyRequests,
   };
 }
 
@@ -367,7 +368,12 @@ function InboxContent(projection: InboxViewProps) {
   }
   const allTab = projection.allTab ?? true;
   const tab = allTab ? projection.tab : "waiting";
-  const facts = inboxFacts(projection, canonical, localDecisions, localRead);
+  const { readyRequests, ...facts } = inboxFacts(
+    projection,
+    canonical,
+    localDecisions,
+    localRead,
+  );
   const { outcomes, heldPicks, unread, recentOutcomes } = facts;
   const view: InboxViewProps = {
     ...projection,
@@ -689,7 +695,11 @@ function InboxContent(projection: InboxViewProps) {
     const binding = local?.undo ?? view.decisions?.[id]?.undo;
     const held = heldPicks[id];
     if (!binding || !held) return;
-    if (!local?.undo && held.until !== projection.heldPicks[id]?.until) {
+    const carried = !local && readyRequests.has(key);
+    if (
+      !local?.undo &&
+      (carried || held.until !== projection.heldPicks[id]?.until)
+    ) {
       if (
         held.until !== canonical.heldPicks[id]?.until ||
         !matchesBinding(canonical.decisions?.[id]?.undo, binding)
