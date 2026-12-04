@@ -1,13 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use lorebay_database::Database;
 use lorebay_types::Clock;
 use sea_orm::prelude::{DateTimeUtc, DateTimeWithTimeZone};
 use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DbBackend, EntityTrait,
-    IsolationLevel, QueryFilter, QuerySelect, Set, SqliteTransactionMode, TransactionOptions,
-    TransactionTrait,
+    ColumnTrait, Condition, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect, Set,
 };
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -61,7 +60,7 @@ pub struct Scope {
 /// Persistent scope keys with a root-cache sweep; construction requires a Tokio runtime.
 #[derive(Clone)]
 pub struct ScopeKeys {
-    database: DatabaseConnection,
+    database: Database,
     provider: Arc<dyn KeyProvider>,
     cache: RootCache,
     clock: Arc<dyn Clock>,
@@ -176,11 +175,7 @@ impl ScopeKey {
 
 impl ScopeKeys {
     /// Starts the root-cache sweep on the current Tokio runtime.
-    pub fn new(
-        database: DatabaseConnection,
-        provider: Arc<dyn KeyProvider>,
-        clock: Arc<dyn Clock>,
-    ) -> Self {
+    pub fn new(database: Database, provider: Arc<dyn KeyProvider>, clock: Arc<dyn Clock>) -> Self {
         Self {
             database,
             cache: RootCache::new(provider.clone(), clock.clone()),
@@ -191,8 +186,9 @@ impl ScopeKeys {
 
     /// Creates missing keys in short transactions, refusing any erased key in the chain.
     /// A disagreement with stored parents returns `InvalidScope` before any row is created.
+    /// A write past the bound returns `Other`; retry.
     pub async fn for_write(&self, chain: &ScopeChain) -> Result<ScopeKey, StorageError> {
-        refuse_tombstones(&self.database, &chain.0).await?;
+        refuse_tombstones(self.database.connection(), &chain.0).await?;
         self.checked_rows(chain).await?;
         let mut parent = None;
         // Each key depends on the preceding key and commits under its parent's shared row lock.
@@ -232,7 +228,7 @@ impl ScopeKeys {
         let rows: KeyRows = Entity::find()
             .filter(condition)
             .filter(Expr::exists(key_tombstones()).not())
-            .all(&self.database)
+            .all(self.database.connection())
             .await
             .map_err(database_error)?
             .into_iter()
@@ -286,7 +282,7 @@ impl ScopeKeys {
         let scope = chain.0[index];
         let parent_scope = index.checked_sub(1).map(|previous| chain.0[previous]);
         if let Some(row) = Entity::find_by_id((scope.kind.as_str().to_owned(), scope.id))
-            .one(&self.database)
+            .one(self.database.connection())
             .await
             .map_err(database_error)?
         {
@@ -352,48 +348,44 @@ impl ScopeKeys {
         parent: Option<Scope>,
         model: scope_keys::ActiveModel,
     ) -> Result<scope_keys::Model, StorageError> {
-        let transaction = self
+        let row = self
             .database
-            .begin_with_options(TransactionOptions {
-                isolation_level: Some(IsolationLevel::ReadCommitted),
-                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-                ..Default::default()
+            .write(async |transaction| {
+                refuse_tombstones(transaction, scopes).await?;
+                let scope = scopes.last().copied().ok_or(StorageError::Corrupt)?;
+                if let Some(parent) = parent {
+                    let mut query =
+                        Entity::find_by_id((parent.kind.as_str().to_owned(), parent.id));
+                    if transaction.get_database_backend() == DbBackend::Postgres {
+                        query = query.lock_shared();
+                    }
+                    if query
+                        .one(transaction)
+                        .await
+                        .map_err(database_error)?
+                        .is_none_or(|row| row.wrapped_key.is_none())
+                    {
+                        return Err(StorageError::ScopeErased(parent));
+                    }
+                }
+                Entity::insert(model)
+                    .on_conflict(
+                        OnConflict::columns([Column::ScopeKind, Column::ScopeId])
+                            .do_nothing()
+                            .to_owned(),
+                    )
+                    .try_insert()
+                    .exec(transaction)
+                    .await
+                    .map_err(database_error)?;
+                Entity::find_by_id((scope.kind.as_str().to_owned(), scope.id))
+                    .one(transaction)
+                    .await
+                    .map_err(database_error)?
+                    .ok_or(StorageError::ScopeErased(scope))
             })
             .await
-            .map_err(database_error)?;
-        refuse_tombstones(&transaction, scopes).await?;
-        let scope = scopes.last().copied().ok_or(StorageError::Corrupt)?;
-        if let Some(parent) = parent {
-            let mut query = Entity::find_by_id((parent.kind.as_str().to_owned(), parent.id));
-            if transaction.get_database_backend() == DbBackend::Postgres {
-                query = query.lock_shared();
-            }
-            if query
-                .one(&transaction)
-                .await
-                .map_err(database_error)?
-                .is_none_or(|row| row.wrapped_key.is_none())
-            {
-                transaction.rollback().await.map_err(database_error)?;
-                return Err(StorageError::ScopeErased(parent));
-            }
-        }
-        Entity::insert(model)
-            .on_conflict(
-                OnConflict::columns([Column::ScopeKind, Column::ScopeId])
-                    .do_nothing()
-                    .to_owned(),
-            )
-            .try_insert()
-            .exec(&transaction)
-            .await
-            .map_err(database_error)?;
-        let row = Entity::find_by_id((scope.kind.as_str().to_owned(), scope.id))
-            .one(&transaction)
-            .await
-            .map_err(database_error)?
-            .ok_or(StorageError::ScopeErased(scope))?;
-        transaction.commit().await.map_err(database_error)?;
+            .map_err(StorageError::from)?;
         validate_parent(&row, parent.as_ref())?;
         Ok(row)
     }

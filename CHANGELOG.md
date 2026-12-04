@@ -42,6 +42,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-storage::ScopeKeys::new` takes
+  `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
+  New scope keys use bounded writes on the runtime pool. `StorageError`
+  converts from `WriteError<StorageError>`.
 - `lorebay-types` computes SHA-256 with `aws-lc-rs` instead of `sha2`; Hosts
   building it, or any crate that depends on it, compile AWS-LC and need a C
   compiler.

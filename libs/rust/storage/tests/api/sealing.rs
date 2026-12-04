@@ -13,7 +13,7 @@ use super::helpers::{KeyDatabase, TestClock, bytes_of, chain, chunks, read_all, 
 async fn sealed_bytes_do_not_open_without_the_key() {
     let fixture = KeyDatabase::new().await;
     let keys = ScopeKeys::new(
-        fixture.database.clone(),
+        fixture.runtime.clone(),
         fixture.provider(),
         Arc::new(TestClock::new()),
     );

@@ -1,11 +1,10 @@
 use std::collections::HashSet;
-use std::io::{self, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use futures_util::{FutureExt, future::BoxFuture};
-use lorebay_database::{WriteError, is_database_timeout};
+use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{Job, JobContext, ProcessRole, RetentionJob, RunMode};
 use lorebay_storage::{
     BlobStore, Config, Erasure, ErasureCause, ErasureParts, ErasureRegistry, Location,
@@ -30,7 +29,9 @@ use tracing::instrument::WithSubscriber;
 use tracing::subscriber::NoSubscriber;
 use uuid::Uuid;
 
-use crate::helpers::{TIMEOUT, TestClock, chain, chunks, read_all, store, version_scopes};
+use crate::helpers::{
+    LogWriter, TIMEOUT, TestClock, chain, chunks, read_all, store, version_scopes,
+};
 use support::{
     Fixture, Gate, ObservedStore, Owned, bytes, count, drain, pending, postgres, scope, until,
     write_tx,
@@ -46,7 +47,7 @@ async fn erased_scope_bytes_are_unreadable_then_purged() {
     let store = store(&service).await;
     let scopes = version_scopes();
     let keys = ScopeKeys::new(
-        fixture.db.database.clone(),
+        fixture.db.runtime.clone(),
         fixture.db.provider(),
         fixture.clock.clone(),
     );
@@ -495,7 +496,8 @@ async fn storage_errors_preserve_database_timeouts_and_allow_retry() {
         class: PurgeClass::Hour,
     }];
     let parts = ErasureParts::new();
-    let held = write_tx(&fixture.db.database).await;
+    let holder = Database::connect(&fixture.db.options).await.unwrap();
+    let held = write_tx(holder.connection()).await;
     erase(&held, &fixture.registry, &erasures, &parts)
         .await
         .unwrap();
@@ -524,13 +526,13 @@ async fn storage_errors_preserve_database_timeouts_and_allow_retry() {
         count(&fixture.db.database, "erasure_entries", None).await,
         1
     );
+    holder.connection().clone().close().await.unwrap();
     fixture.db.close().await;
 }
 
 struct SnapshotOwner {
     owner: Arc<support::Records>,
 }
-struct LogWriter(Arc<Mutex<Vec<u8>>>);
 
 fn provider_meter() -> Meter {
     SdkMeterProvider::default().meter("storage-tests")
@@ -710,16 +712,6 @@ impl LocationOwner for SnapshotOwner {
     }
 }
 
-impl Write for LogWriter {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
 async fn held_erasure(fixture: &Fixture, scopes: &[Scope]) -> DatabaseTransaction {
     let erasing = write_tx(&fixture.db.database).await;
     let registry = ErasureRegistry::new(purge_functions(), Vec::new()).unwrap();
@@ -885,7 +877,7 @@ async fn assert_child_times(fixture: &Fixture, children: &[QueryResult]) {
 }
 
 fn assert_storage_timeout(error: WriteError<StorageError>) {
-    let error = StorageError::Other(error.into());
+    let error = StorageError::from(error);
     assert!(is_database_timeout(&error));
     let context = anyhow::Error::new(error).context("the storage write timed out");
     assert!(is_database_timeout(context.as_ref()));
