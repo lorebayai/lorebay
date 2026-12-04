@@ -46,6 +46,10 @@ Standalone account and consent pages use `strict-origin` to keep codes out of re
 
 ## Configuration
 
+Hosts serving the account pages must set `logging.serverFunctions` to `false`
+in their Next.js configuration because development Server Function logs can
+include private form state such as the signup receipt.
+
 | Variable | Meaning |
 | --- | --- |
 | `WEB__BASES__WEB` | Public base address for web pages. |
