@@ -141,7 +141,7 @@ export interface HostHandlerRoute {
   readonly handler: true;
 }
 
-/** Limits the reader's navigation and maps other pages to redirect addresses. */
+/** Limits the reader's navigation and maps route IDs to supplied redirect addresses. */
 export type NavMode = (ctx: HostContext) => {
   entries: readonly string[];
   redirects: Readonly<Record<string, string>>;

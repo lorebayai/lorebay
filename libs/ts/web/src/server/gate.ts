@@ -1,27 +1,29 @@
 import "server-only";
 
-import { notFound } from "next/navigation";
+import { host } from "@host";
+import { notFound, redirect } from "next/navigation";
 
 import { releasedSurfaces } from "../api/discovery";
 import { isReleased } from "../release";
 import { routes, type RouteId } from "../routes";
 import { requestAddress } from "./address";
 import { readDiscovery } from "./discovery";
-import { pageNamespace } from "./namespace";
+import { pageNamespace, type PageNamespace } from "./namespace";
 import { getViewer, requireViewer, type Viewer } from "./session";
 
 export type GateAnswer =
   | { kind: "open"; viewer: Viewer | null }
   | { kind: "notice"; address: string; viewer: Viewer };
 
-/** Applies the page's release and audience rules before it reads its data. */
+/** Applies release, audience and navigation rules before the page reads its data. */
 export async function gate(id: RouteId): Promise<GateAnswer> {
   const { surface, audience } = routes[id];
   const [address, discovery] = await Promise.all([
     requestAddress(),
     readDiscovery(),
   ]);
-  if (!isReleased(surface, releasedSurfaces(discovery))) {
+  const released = releasedSurfaces(discovery);
+  if (!isReleased(surface, released)) {
     return { kind: "notice", address, viewer: await requireViewer(address) };
   }
 
@@ -32,11 +34,22 @@ export async function gate(id: RouteId): Promise<GateAnswer> {
   }
 
   const viewer = await requireViewer(address);
+  let namespace: PageNamespace | undefined;
   if (audience !== "signed_in") {
-    const { permissions } = await pageNamespace();
+    namespace = await pageNamespace();
     const permission =
       audience === "space_lead" ? "read_content" : audience.permission;
-    if (!permissions.has(permission)) notFound();
+    if (!namespace.permissions.has(permission)) notFound();
+  }
+  if (host.restrictedTo) {
+    const mode = host.restrictedTo({
+      surfaces: released,
+      capabilities: discovery.capabilities,
+      namespace: namespace ?? (await pageNamespace()),
+      space: null,
+    });
+    const destination = mode?.redirects[id];
+    if (destination !== undefined) redirect(destination);
   }
   return { kind: "open", viewer };
 }
