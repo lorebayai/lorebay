@@ -1,0 +1,313 @@
+import type { WidgetKind } from "./catalog";
+import type { HomePageViewProps } from "./home-page-view";
+import { changeKinds, healthWords } from "./model";
+
+export type Option = { value: string; label: string };
+export type Filter = { key: string; label: string; options: readonly Option[] };
+export type Preferences = {
+  order: string;
+  /** Undefined uses the layout’s saved scope, while an empty string selects all spaces. */
+  space?: string;
+  filters: Readonly<Record<string, string>>;
+};
+export const defaultPreferences: Preferences = {
+  order: "default",
+  filters: {},
+};
+
+const orderOptions: Partial<Record<WidgetKind, readonly Option[]>> = {
+  waiting: [
+    { value: "default", label: "Blocking first" },
+    { value: "oldest", label: "Oldest waiting" },
+    { value: "space", label: "By space" },
+    { value: "kind", label: "By kind" },
+  ],
+  asked: [
+    { value: "default", label: "Oldest first" },
+    { value: "person", label: "By person" },
+    { value: "space", label: "By space" },
+  ],
+  week: [
+    { value: "default", label: "Soonest" },
+    { value: "space", label: "By space" },
+  ],
+  goals: [
+    { value: "default", label: "Worst health first" },
+    { value: "deadline", label: "Nearest deadline" },
+  ],
+  done: [
+    { value: "default", label: "Newest" },
+    { value: "space", label: "By space" },
+  ],
+  results: [
+    { value: "default", label: "Newest delivered" },
+    { value: "review", label: "For me first" },
+    { value: "space", label: "By space" },
+  ],
+  agents: [
+    { value: "default", label: "Waiting first" },
+    { value: "spend", label: "Spend today" },
+    { value: "activity", label: "Recent activity" },
+  ],
+  live: [
+    { value: "default", label: "Requests first" },
+    { value: "oldest", label: "Started earliest" },
+  ],
+  spend: [
+    { value: "default", label: "Latest report" },
+    { value: "largest", label: "Largest figure" },
+  ],
+  changes: [
+    { value: "default", label: "Most change" },
+    { value: "kind", label: "By kind of change" },
+  ],
+  feed: [
+    { value: "default", label: "Newest activity first" },
+    { value: "unseen", label: "Unseen first" },
+  ],
+  knowledge: [
+    { value: "default", label: "Waiting on you first" },
+    { value: "space", label: "By space" },
+    { value: "most", label: "Most proposals" },
+  ],
+  pinned: [
+    { value: "default", label: "Pin order" },
+    { value: "name", label: "A–Z" },
+  ],
+  tools: [
+    { value: "default", label: "Needs sign-in first" },
+    { value: "agent", label: "By agent" },
+    { value: "tool", label: "By tool" },
+  ],
+  "cant-open": [
+    { value: "default", label: "Backing a check first" },
+    { value: "source", label: "By source" },
+    { value: "goal", label: "By goal" },
+  ],
+  storage: [
+    { value: "default", label: "Storage parts" },
+    { value: "goal", label: "Split by goal" },
+  ],
+};
+
+const named = (options: readonly string[]) =>
+  options.map((label) => ({ value: label, label }));
+const key = (options: readonly (readonly [value: string, label: string])[]) =>
+  options.map(([value, label]) => ({ value, label }));
+const values = (options: readonly (string | undefined)[]) =>
+  named([...new Set(options.filter((item): item is string => !!item))].sort());
+
+export function widgetOptions(
+  kind: WidgetKind,
+  data: Pick<
+    HomePageViewProps,
+    "goals" | "agents" | "widgets" | "queue" | "spaces"
+  >,
+  fullList = false,
+) {
+  const { queue } = data;
+  const allowed = (spaceId: string) =>
+    data.spaces.some(({ id }) => id === spaceId);
+  const goals = data.goals.filter(({ space }) => allowed(space));
+  const agents = data.agents.filter(({ space }) => allowed(space));
+  const widgets = {
+    ...data.widgets,
+    askedByYou: data.widgets.askedByYou.filter(({ request }) =>
+      allowed(request.target.spaceId),
+    ),
+    live: data.widgets.live.filter(({ spaceId }) => allowed(spaceId)),
+    spend: data.widgets.spend.filter(
+      ({ space, visible }) => visible && allowed(space),
+    ),
+    feed: data.widgets.feed.filter(({ space }) => !!space && allowed(space)),
+    knowledge: {
+      ...data.widgets.knowledge,
+      batches: data.widgets.knowledge.batches.filter(
+        ({ space, canReview }) => canReview && allowed(space.id),
+      ),
+    },
+    tools: data.widgets.tools.filter(({ spaceIds }) => spaceIds.some(allowed)),
+  };
+  const domains: Partial<Record<WidgetKind, readonly Filter[]>> = {
+    waiting: [
+      {
+        key: "kind",
+        label: "Kind",
+        options: values(
+          queue.requests
+            .filter(({ target }) => allowed(target.spaceId))
+            .map((item) => item.kind),
+        ),
+      },
+    ],
+    asked: [
+      {
+        key: "agent",
+        label: "Agent",
+        options: values(widgets.askedByYou.map(({ request }) => request.asker)),
+      },
+    ],
+    week: [
+      {
+        key: "kind",
+        label: "Kind",
+        options: key([
+          ["goal", "Goals"],
+          ["request", "Requests"],
+        ]),
+      },
+    ],
+    goals: [
+      {
+        key: "health",
+        label: "Health",
+        options: key(
+          Object.entries(healthWords).filter(([state]) =>
+            goals.some((goal) => goal.state === state),
+          ),
+        ),
+      },
+      {
+        key: "state",
+        label: "State",
+        options: key([
+          ["active", "Active"],
+          ["unclaimed", "Unclaimed"],
+          ["achieved", "Achieved"],
+        ]),
+      },
+    ],
+    done: [
+      {
+        key: "kind",
+        label: "Kind",
+        options: key([
+          ["goal", "Goals"],
+          ["result", "Results"],
+        ]),
+      },
+    ],
+    agents: [
+      {
+        key: "state",
+        label: "Status",
+        options: values(agents.map((item) => item.state)),
+      },
+      {
+        key: "vendor",
+        label: "Vendor",
+        options: values(agents.map((item) => item.vendor)),
+      },
+      {
+        key: "connection",
+        label: "Connection",
+        options: values(agents.map((item) => item.connection)),
+      },
+    ],
+    live: [
+      {
+        key: "agent",
+        label: "Agent",
+        options: values(widgets.live.map((item) => item.agent)),
+      },
+      {
+        key: "goal",
+        label: "Goal",
+        options: values(widgets.live.map((item) => item.title)),
+      },
+    ],
+    spend: [
+      {
+        key: "goal",
+        label: "Goal",
+        options: values(widgets.spend.flatMap((item) => item.goalNames ?? [])),
+      },
+      {
+        key: "vendor",
+        label: "Vendor",
+        options: values(widgets.spend.map((item) => item.vendor)),
+      },
+    ],
+    changes: [
+      {
+        key: "kind",
+        label: "Kind",
+        options: changeKinds.map((kind, index) => ({
+          value: String(index),
+          label: kind.charAt(0).toUpperCase() + kind.slice(1),
+        })),
+      },
+    ],
+    feed: [
+      {
+        key: "goal",
+        label: "Goal",
+        options: values(
+          widgets.feed.map((item) =>
+            item.request?.target.section === "goals"
+              ? item.request.target.title
+              : undefined,
+          ),
+        ),
+      },
+      {
+        key: "agent",
+        label: "Agent",
+        options: values(widgets.feed.map((item) => item.by)),
+      },
+      {
+        key: "kind",
+        label: "Kind",
+        options: values(widgets.feed.map((item) => item.group)),
+      },
+    ],
+    knowledge: [
+      {
+        key: "reviewer",
+        label: "Review",
+        options: key([
+          ["yours", "Waiting on you"],
+          ["also", "You can also decide"],
+        ]),
+      },
+      {
+        key: "flag",
+        label: "Flag",
+        options: values(widgets.knowledge.batches.map((item) => item.flag)),
+      },
+    ],
+    pinned: [
+      {
+        key: "kind",
+        label: "Kind",
+        options: key([
+          ["goal", "Goals"],
+          ["entry", "Knowledge entries"],
+          ["live-view", "Live views"],
+        ]),
+      },
+    ],
+    tools: [
+      {
+        key: "agent",
+        label: "Agent",
+        options: values(widgets.tools.map((item) => item.agent.name)),
+      },
+      {
+        key: "state",
+        label: "State",
+        options: key([
+          ["needs-sign-in", "Needs sign-in"],
+          ["waiting-ok", "Waiting for an OK"],
+          ["unused", "Unused"],
+          ["disconnected", "Disconnected"],
+          ["live", "Connected"],
+        ]),
+      },
+    ],
+  };
+  return {
+    orders: kind === "changes" && !fullList ? [] : (orderOptions[kind] ?? []),
+    filters: (domains[kind] ?? []).filter(({ options }) => options.length),
+  };
+}

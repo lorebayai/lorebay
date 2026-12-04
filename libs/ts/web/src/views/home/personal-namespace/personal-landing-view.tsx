@@ -1,0 +1,150 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
+import { Notice } from "@lorebay/ui/notice";
+import { Seal } from "@lorebay/ui/seal";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useContext } from "react";
+import { isReleased } from "../../../release";
+import { AppFrame, FrameWebBase } from "../../../shell/app-frame";
+import { AddressStateView } from "../../../shell/not-found/address-state-view";
+import {
+  allowedRouteHref,
+  routeIsVisible,
+} from "../../../shell/route-navigation";
+import { OfflineNotice } from "../../../shell/state-view";
+import type {
+  PersonalLandingProps,
+  PersonalUpdate,
+} from "./personal-namespace-model";
+import css from "./personal-landing.module.css";
+
+function InboxUpdates({ updates }: { updates: readonly PersonalUpdate[] }) {
+  return (
+    <section
+      className={css.inboxUpdates}
+      aria-labelledby="personal-inbox-updates"
+    >
+      <h2 id="personal-inbox-updates">Inbox updates</h2>
+      {updates.map(({ id, title, detail }) => (
+        <Notice key={id} tone="info" title={title}>
+          {detail}
+        </Notice>
+      ))}
+      {!updates.length && <p>No Inbox updates yet.</p>}
+    </section>
+  );
+}
+
+function PersonalLoading() {
+  return (
+    <div className={css.landing} aria-busy="true">
+      <VisuallyHidden render={<h1 />}>Loading your namespace</VisuallyHidden>
+      <Skeleton className={css.loadingHeading} />
+      <Card className={css.loadingCard} aria-hidden="true">
+        <Skeleton style={{ inlineSize: "54%" }} />
+        <Skeleton style={{ inlineSize: "72%" }} />
+        <Skeleton style={{ inlineSize: "61%" }} />
+      </Card>
+    </div>
+  );
+}
+
+function PersonalContent(props: PersonalLandingProps) {
+  const { phone, navigation } = props;
+  if (props.state === "loading") return <PersonalLoading />;
+  if (props.state === "offline")
+    return (
+      <AddressStateView
+        state="offline"
+        phone={phone}
+        onRetry={props.onRetry}
+        detail="Reconnect to load this page."
+      />
+    );
+  if (props.state === "unknown" || props.state === "no-access")
+    return (
+      <AddressStateView
+        state={props.state}
+        phone={phone}
+        backHref={allowedRouteHref(
+          props.webBase ?? "",
+          navigation,
+          props.backHref,
+        )}
+        onNavigate={navigation.onNavigate}
+      />
+    );
+
+  const offline = props.state === "offline-cached";
+  const personalSpaces = isReleased("personal_spaces", navigation.released);
+  return (
+    <section className={css.landing} data-phone={phone || undefined}>
+      <h1 className={css.homeHeading}>You’re in no spaces yet</h1>
+      {offline && <OfflineNotice onRetry={props.onRetry} />}
+      {personalSpaces ? (
+        <Card className={css.startSpace}>
+          <div className={css.setupSummary}>
+            <Seal pose="welcome" className={css.setupScene} />
+            <p>Create a space to bring in an agent or set a goal.</p>
+          </div>
+          {props.onCreateSpace && (
+            <div className={css.setupActions}>
+              <Button
+                size={phone ? "touch" : "lg"}
+                variant="primary"
+                disabled={offline}
+                onClick={props.onCreateSpace}
+              >
+                Create a space
+              </Button>
+            </div>
+          )}
+        </Card>
+      ) : (
+        <InboxUpdates updates={props.updates ?? []} />
+      )}
+    </section>
+  );
+}
+
+/** Draws an empty personal namespace in Home or the Spaces workspace. */
+export function PersonalLandingView(props: PersonalLandingProps) {
+  const inheritedBase = useContext(FrameWebBase);
+  const base = props.webBase ?? inheritedBase;
+  const { frame, location = "home", navigation } = props;
+  if (!routeIsVisible(navigation, location === "home" ? "home" : "namespace"))
+    return null;
+  if (!frame) return <PersonalContent {...props} webBase={base} />;
+  return (
+    <FrameWebBase.Provider value={base}>
+      <AppFrame
+        {...frame}
+        area={location}
+        title={location === "home" ? "Home" : "Spaces"}
+        spaceId={undefined}
+        section={undefined}
+        breadcrumb={undefined}
+        released={navigation.released}
+        restrictedTo={navigation.restrictedTo}
+        onNavigate={navigation.onNavigate ?? frame.onNavigate}
+        onCreateSpace={undefined}
+        phoneWorkspaceFooter={undefined}
+        scrollPhoneWorkspace
+        scrollDesktopNavigation
+      >
+        {({ compact }) => (
+          <div className={css.workspace}>
+            <PersonalContent
+              {...props}
+              webBase={base}
+              phone={compact || props.phone}
+            />
+          </div>
+        )}
+      </AppFrame>
+    </FrameWebBase.Provider>
+  );
+}

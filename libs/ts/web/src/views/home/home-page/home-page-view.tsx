@@ -1,0 +1,2261 @@
+"use client";
+
+import { OverlayPresence } from "../../../shell/overlay-presence";
+import { WidgetFrame } from "@lorebay/ui/widget-frame";
+
+import type { ComponentType } from "react";
+
+import { PersonalLandingView } from "../personal-namespace/personal-landing-view";
+import type { DecisionDetails, Request } from "../../spaces/requests/request";
+import { RequestReview } from "../../spaces/requests/waiting-on-you/request-review";
+import {
+  AppFrame,
+  FrameWebBase,
+  type AppFrameProps,
+} from "../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  followRouteLink,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
+import { isReleased } from "../../../release";
+import { type RouteId } from "../../../routes";
+import type { PersonalLandingState } from "../personal-namespace/personal-namespace-model";
+import { AddressStateView } from "../../../shell/not-found/address-state-view";
+import { PinUndoScope } from "../../../shell/pin-undo";
+import { OfflineNotice, PageListState } from "../../../shell/state-view";
+import { HomeAtWork as AgentList } from "@lorebay/ui/at-work-now";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
+import { Button } from "@lorebay/ui/button";
+import { Dock } from "@lorebay/ui/dock";
+import {
+  Drawer,
+  DrawerBackdrop,
+  DrawerContent,
+  DrawerTitle,
+} from "@lorebay/ui/drawer";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { HomeGoals as GoalList } from "@lorebay/ui/goals";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { Pagination } from "@lorebay/ui/pagination";
+import { HomeSinceYouLooked } from "@lorebay/ui/since-you-looked";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { Tile } from "@lorebay/ui/tile";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { widgetTint } from "@lorebay/ui/widget-content";
+import { WidgetGallerySuggestion } from "@lorebay/ui/widget-gallery";
+import { ArrowUpRight, ChevronRight, SlidersHorizontal, X } from "lucide-react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
+import { widgetLanes } from "./layout";
+import { homeSentence } from "./sentence";
+
+import {
+  catalog,
+  gallery,
+  templates,
+  widget,
+  widgetKind,
+  type WidgetKind,
+} from "./catalog";
+import { EditableWidgets, EditBar, EditPanels, type LayoutItem } from "./edit";
+import css from "./home-page-view.module.css";
+import { KnowledgeFocus, type HomeKnowledgeReview } from "./knowledge-focus";
+import {
+  homeWidgetLimit,
+  linkedRequests,
+  type HomeAction,
+  type HomeActionScope,
+  type HomeState,
+  requestHref,
+  type HomeAgent,
+  type HomeChange,
+  type HomeContributor,
+  type HomeEdit,
+  type HomeGoal,
+  type HomeGoalChange,
+  homeSpaceHref,
+  type HomeLayout,
+  type HomeMode,
+  type HomePanel,
+  type HomeQueue,
+  type HomeSpace,
+  type HomeWidgetStatus,
+  type OpenRecord,
+  type HomeFocus as View,
+} from "./model";
+import {
+  SecondaryContent,
+  secondaryHidden,
+  type HomeSecondaryData,
+} from "./secondary";
+import {
+  defaultPreferences,
+  widgetOptions,
+  type Preferences,
+} from "./widget-options";
+import {
+  compareGoals,
+  compareAgents,
+  filterChanges,
+  matchesAgent,
+  matchesGoal,
+  orderRequests,
+} from "./widget-order";
+import {
+  DecisionReceiptView,
+  HomeAnswer,
+  QuestionContext,
+  QuestionSheet,
+  RequestLine,
+  WaitingContents,
+  WidgetCard,
+  WidgetOptions,
+} from "./widgets";
+
+type HomeFrame = Omit<AppFrameProps, "children" | "area">;
+
+export type HomeSpaceWidget = {
+  title: string;
+  icon: import("lucide-react").LucideIcon;
+  body: ReactNode;
+  onOpen: () => void;
+};
+
+export interface HomePageViewProps {
+  spaceWidgets?: Readonly<Partial<Record<string, HomeSpaceWidget>>>;
+  frame?: HomeFrame;
+  navigation: RouteNavigation;
+  namespaceId: string;
+  webBase?: string;
+  namespaceName?: string;
+  singleKeyShortcuts?: boolean;
+  state?: HomeState;
+  preferences?: Readonly<Record<string, Preferences>>;
+  onPreferencesChange?: (id: string, preferences: Preferences) => void;
+  phone?: boolean;
+  mode?: HomeMode;
+  canAnswer?: boolean;
+  canEdit?: boolean;
+  canStart?: boolean;
+  canSeeStorage?: boolean;
+  canBrowseSpaces?: boolean;
+  spaceOwner?: { name: string; href: string; initial: string };
+  personal?: PersonalLandingState;
+  firstName: string;
+  firstVisit?: boolean;
+  attention: "waiting" | "changes";
+  layout: HomeLayout;
+  edit?: HomeEdit;
+  onStartEdit?: (panel: HomePanel) => void;
+  onTemplateChange?: (id: string, scope: HomeActionScope) => void;
+  onLayoutChange?: HomeAction<[layout: HomeLayout, scope: HomeActionScope]>;
+  onOpenAddress?: (href: string) => void;
+  onRefresh?: () => void;
+  onRetryWidget?: (kind: WidgetKind) => void;
+  widgetStates?: Partial<Record<WidgetKind, HomeWidgetStatus>>;
+  leftSpace?: { itemId: string; name: string };
+  notices?: {
+    setup?: boolean;
+    template?: "decide";
+    widget?: "knowledge";
+  };
+  onDismissNotice?: (notice: "setup" | "widget") => void;
+  spaces: readonly HomeSpace[];
+  queue: HomeQueue;
+  focused?: View | null;
+  initialFocus?: View;
+  onFocusedChange?: (view: View | null) => void;
+  focusedReview?: Request | null;
+  initialReview?: Request;
+  onFocusedReviewChange?: (request: Request | null) => void;
+  knowledgeReviews?: Readonly<Record<string, HomeKnowledgeReview>>;
+  resultReview?: "accepted" | "returned" | "declined" | "delivered";
+  ResultReview?: ComponentType<{ request: Request; onClose: () => void }>;
+  onReview?: (
+    request: Request,
+    verb: string,
+    label: string,
+    details: DecisionDetails | undefined,
+    scope: HomeActionScope,
+  ) => void | Promise<void>;
+  goals: readonly HomeGoal[];
+  currentGoals: readonly HomeGoal[];
+  newestSpaceId?: string;
+  agents: readonly HomeAgent[];
+  contributors: Readonly<Record<string, HomeContributor>>;
+  changes: readonly HomeChange[];
+  changesByGoal?: readonly HomeGoalChange[];
+  widgets: HomeSecondaryData;
+}
+const fullListPageSize = 8;
+const memberWidgetKinds: readonly WidgetKind[] = [
+  "spend",
+  "tools",
+  "knowledge",
+];
+const paginationLabels = {
+  previous: "Previous",
+  previousPage: "Previous page",
+  next: "Next",
+  nextPage: "Next page",
+  page: (number: string) => `Page ${number}`,
+  range: (range: ReactNode, total: ReactNode) => (
+    <>
+      {range} of {total}
+    </>
+  ),
+};
+
+function PagedRows<T>({
+  items,
+  render,
+}: {
+  items: readonly T[];
+  render: (page: readonly T[]) => ReactNode;
+}) {
+  const [requested, setPage] = useState(1);
+  const page = Math.min(
+    requested,
+    Math.max(1, Math.ceil(items.length / fullListPageSize)),
+  );
+  const start = (page - 1) * fullListPageSize;
+  return (
+    <>
+      {render(items.slice(start, start + fullListPageSize))}
+      {items.length > fullListPageSize && (
+        <Pagination
+          aria-label="Pages"
+          labels={paginationLabels}
+          page={page}
+          pageSize={fullListPageSize}
+          total={items.length}
+          onPageChange={setPage}
+        />
+      )}
+    </>
+  );
+}
+
+function frontWaiting(items: readonly LayoutItem[]) {
+  if (items[0]?.kind === "waiting") return items;
+  const first =
+    items.find((item) => item.kind === "waiting") ?? widget("waiting", "L");
+  return [first, ...items.filter((item) => item !== first)];
+}
+
+function copyLayout(layout: HomeLayout): HomeLayout {
+  return {
+    ...layout,
+    items: layout.items.map((item) => ({
+      ...item,
+      scope: item.scope && [...item.scope],
+    })),
+  };
+}
+
+function sameLayout(a: HomeLayout, b: HomeLayout) {
+  return (
+    a.id === b.id &&
+    a.trackTemplate === b.trackTemplate &&
+    a.items.length === b.items.length &&
+    a.items.every((item, index) => {
+      const other = b.items[index];
+      const scope = item.scope ?? (item.space ? [item.space] : []);
+      const otherScope = other?.scope ?? (other?.space ? [other.space] : []);
+      return (
+        other?.id === item.id &&
+        other.kind === item.kind &&
+        other.size === item.size &&
+        other.subjectSpaceId === item.subjectSpaceId &&
+        scope.length === otherScope.length &&
+        scope.every((id, i) => id === otherScope[i])
+      );
+    })
+  );
+}
+
+function arrangement(
+  phone: boolean,
+  items: readonly LayoutItem[],
+  render: (item: LayoutItem) => ReactNode,
+  template: string,
+  quiet: boolean,
+  viewer = false,
+) {
+  function slot(item: LayoutItem) {
+    const order = items.indexOf(item) + 1;
+    return (
+      <div
+        key={item.id}
+        className={css.slot}
+        data-layout-kind={item.kind}
+        data-layout-size={item.size}
+        style={{ "--reading-order": order } as CSSProperties}
+      >
+        {render(item)}
+      </div>
+    );
+  }
+  if (phone || items.length < 2)
+    return <div className={css.stack}>{items.map(slot)}</div>;
+  const { columns, tracks } = widgetLanes(items, template, quiet, viewer);
+  return (
+    <div className={css.columns} style={{ gridTemplateColumns: tracks }}>
+      {columns.map((column, index) => (
+        <div key={index} data-column-lane={index}>
+          {column.map(slot)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EmptySpaceContact({
+  owner,
+  href,
+  onNavigate,
+}: {
+  owner: NonNullable<HomePageViewProps["spaceOwner"]>;
+  href?: string;
+  onNavigate?: (href: string) => void;
+}) {
+  const words = <>Ask {owner.name} to add you to a space.</>;
+  return href ? (
+    <Button
+      variant="primary"
+      size="lg"
+      render={<a href={href} />}
+      onClick={(event) => {
+        followRouteLink(event, href, onNavigate);
+      }}
+    >
+      <Avatar size="sm" className={css.personMark} aria-hidden="true">
+        <AvatarFallback>{owner.initial}</AvatarFallback>
+      </Avatar>
+      {words}
+    </Button>
+  ) : (
+    <p>{words}</p>
+  );
+}
+
+function EditLayoutButton({
+  onStartEdit,
+}: {
+  onStartEdit: NonNullable<HomePageViewProps["onStartEdit"]>;
+}) {
+  return (
+    <Button
+      className={css.editLayout}
+      variant="ghost"
+      leadingIcon={SlidersHorizontal}
+      onClick={() => {
+        onStartEdit(null);
+      }}
+    >
+      Edit layout
+    </Button>
+  );
+}
+
+export function HomePageView(props: HomePageViewProps) {
+  const inheritedBase = useContext(FrameWebBase);
+  const base = props.webBase ?? inheritedBase;
+  const {
+    frame,
+    navigation: suppliedNavigation,
+    phone,
+    mode = "ready",
+  } = props;
+  const navigation: RouteNavigation = {
+    ...suppliedNavigation,
+    released: suppliedNavigation.released ?? frame?.released,
+    restrictedTo:
+      suppliedNavigation.restrictedTo === undefined
+        ? frame?.restrictedTo
+        : suppliedNavigation.restrictedTo,
+    spaces: suppliedNavigation.spaces ?? frame?.spaces ?? props.spaces,
+    onNavigate:
+      props.onOpenAddress ?? suppliedNavigation.onNavigate ?? frame?.onNavigate,
+  };
+  if (!routeIsVisible(navigation, "home")) return null;
+  const startEdit =
+    !phone &&
+    mode === "ready" &&
+    (props.state ?? "ready") === "ready" &&
+    props.canEdit &&
+    !props.edit &&
+    props.onStartEdit;
+  function content(compact: boolean) {
+    return (
+      <HomePageContent
+        key={props.namespaceId}
+        {...props}
+        navigation={navigation}
+        webBase={base}
+        phone={phone || compact}
+      />
+    );
+  }
+  return (
+    <PinUndoScope>
+      <FrameWebBase.Provider value={base}>
+        {frame ? (
+          <div className={css.host}>
+            <AppFrame
+              {...frame}
+              area="home"
+              released={navigation.released}
+              restrictedTo={navigation.restrictedTo}
+              breadcrumb={undefined}
+              title={
+                mode === "unknown" || mode === "no-access" ? undefined : (
+                  <div className={css.shellTitle}>
+                    <span>Home</span>
+                    {startEdit && <EditLayoutButton onStartEdit={startEdit} />}
+                  </div>
+                )
+              }
+              onNavigate={navigation.onNavigate ?? frame.onNavigate}
+              phoneWorkspaceFooter={
+                mode === "personal" ? undefined : frame.phoneWorkspaceFooter
+              }
+              scrollPhoneWorkspace
+            >
+              {({ compact }) => content(compact)}
+            </AppFrame>
+          </div>
+        ) : (
+          content(false)
+        )}
+      </FrameWebBase.Provider>
+    </PinUndoScope>
+  );
+}
+
+function HomePageContent({
+  spaceWidgets,
+  frame,
+  navigation,
+  namespaceId,
+  namespaceName = frame?.namespace.name,
+  singleKeyShortcuts = frame?.singleKeyShortcuts ?? false,
+  webBase: base = "",
+  state = "ready",
+  preferences,
+  onPreferencesChange,
+  phone = false,
+  mode = "ready",
+  canAnswer = false,
+  canEdit = false,
+  canStart = false,
+  canSeeStorage = false,
+  canBrowseSpaces = false,
+  spaceOwner,
+  personal,
+  firstName,
+  firstVisit = false,
+  attention,
+  layout: projectedLayout,
+  edit,
+  onStartEdit,
+  onTemplateChange,
+  onLayoutChange,
+  onRefresh,
+  onRetryWidget,
+  widgetStates,
+  leftSpace,
+  notices,
+  onDismissNotice,
+  spaces,
+  queue: projectedQueue,
+  focused,
+  initialFocus,
+  onFocusedChange,
+  focusedReview,
+  initialReview,
+  onFocusedReviewChange,
+  knowledgeReviews,
+  resultReview,
+  ResultReview,
+  onReview,
+  goals: projectedGoals,
+  currentGoals: projectedCurrentGoals,
+  newestSpaceId,
+  agents: projectedRoster,
+  contributors,
+  changes: projectedChanges,
+  changesByGoal = [],
+  widgets,
+}: HomePageViewProps) {
+  const viewer = attention === "changes";
+  const noSpace = mode === "no-space";
+  const offline = mode === "offline";
+  const loading = mode === "loading" || state === "loading";
+  const failed = state === "failed";
+  const unavailable = mode === "unknown" || mode === "no-access";
+  const ready = state === "ready" && mode === "ready";
+  const waitingReady =
+    ready && (widgetStates?.waiting?.state ?? "ready") === "ready";
+  const canDecide = canAnswer && waitingReady;
+  const editing = canEdit && ready ? edit : undefined;
+  const activeEdit = !!editing && !phone;
+  const [lastReadyQueue, setLastReadyQueue] = useState(projectedQueue);
+  if (waitingReady && lastReadyQueue !== projectedQueue)
+    setLastReadyQueue(projectedQueue);
+  const queue = waitingReady ? projectedQueue : lastReadyQueue;
+  const allowedSpace = (id: string) => spaces.some((space) => space.id === id);
+  const goals = projectedGoals.filter(({ space }) => allowedSpace(space));
+  const currentGoals = projectedCurrentGoals.filter(({ space }) =>
+    allowedSpace(space),
+  );
+  const roster = projectedRoster.filter(({ space }) => allowedSpace(space));
+  const seen = isReleased("seen_state", navigation.released);
+  const recentChanges = seen
+    ? projectedChanges.filter(({ space }) => allowedSpace(space))
+    : [];
+  const [localPrefs, setLocalPrefs] = useState<Record<string, Preferences>>({});
+  const prefs = preferences ?? localPrefs;
+  const optionData = { goals, widgets, agents: roster, queue, spaces };
+  function changePreferences(id: string, value: Preferences) {
+    if (preferences === undefined)
+      setLocalPrefs((current) => ({ ...current, [id]: value }));
+    onPreferencesChange?.(id, value);
+  }
+  const [localRead, setLocalRead] = useState(initialFocus);
+  const read = (focused === undefined ? localRead : focused) ?? undefined;
+  function setRead(next: View | undefined) {
+    if (focused === undefined) setLocalRead(next);
+    onFocusedChange?.(next ?? null);
+  }
+  const [localReview, setLocalReview] = useState(initialReview);
+  const selectedReview =
+    focusedReview === undefined ? localReview : focusedReview;
+  function setReview(next: Request | undefined) {
+    if (focusedReview === undefined) setLocalReview(next);
+    onFocusedReviewChange?.(next ?? null);
+  }
+  const review =
+    canDecide && selectedReview && allowedSpace(selectedReview.target.spaceId)
+      ? selectedReview
+      : undefined;
+  const [sheetRequest, setSheetRequest] = useState<Request>();
+  const [actionError, setActionError] = useState<string>();
+  const [localLayout, setLocalLayout] = useState<HomeLayout>();
+  const [undoing, setUndoing] = useState<
+    Readonly<Record<string, { text: string; done: boolean }>>
+  >({});
+  const [canonicalLayout, setCanonicalLayout] = useState(projectedLayout);
+  if (ready && canonicalLayout !== projectedLayout)
+    setCanonicalLayout(projectedLayout);
+  const layout = localLayout ?? (ready ? projectedLayout : canonicalLayout);
+  if (
+    localLayout &&
+    ready &&
+    (sameLayout(localLayout, projectedLayout) ||
+      (projectedLayout.revision !== undefined &&
+        localLayout.revision !== undefined &&
+        projectedLayout.revision > localLayout.revision))
+  )
+    setLocalLayout(undefined);
+
+  const accepted = useRef(new Map<string, () => Promise<void>>());
+  const layoutNumber = useRef(0);
+  const latestLayout = useRef(layout);
+  const latestDraft = useRef(editing?.layout);
+  const pending = useRef(new Set<string>());
+  const mounted = useRef(false);
+
+  const flush = useCallback(function flushAccepted() {
+    const actions = [...accepted.current.values()];
+    accepted.current.clear();
+    for (const action of actions) void action().finally(flushAccepted);
+  }, []);
+
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      flush();
+    };
+  }, [flush]);
+
+  useLayoutEffect(() => {
+    if (!ready || !waitingReady) flush();
+  }, [ready, waitingReady, flush]);
+
+  useLayoutEffect(() => {
+    latestLayout.current = layout;
+    latestDraft.current = editing?.layout;
+  }, [editing?.layout, layout]);
+
+  function accept(
+    key: string,
+    run: () => unknown,
+    settle?: (saved: boolean) => void,
+  ) {
+    if (pending.current.has(key)) return false;
+    pending.current.add(key);
+    accepted.current.set(key, async () => {
+      let saved = false;
+      try {
+        saved = (await run()) !== false;
+      } catch {
+        if (mounted.current)
+          setActionError("Couldn’t save this change. Try again.");
+      } finally {
+        pending.current.delete(key);
+        if (mounted.current) settle?.(saved);
+      }
+    });
+    setActionError(undefined);
+    queueMicrotask(flush);
+    return true;
+  }
+
+  function actionScope(): HomeActionScope {
+    return { namespaceId, namespace: navigation.namespace };
+  }
+
+  function writeLayout(
+    update: (layout: HomeLayout) => HomeLayout,
+    callback = onLayoutChange,
+    key?: string,
+  ) {
+    if (!ready || !callback) return false;
+    const scope = actionScope();
+    const snapshot = copyLayout(update(latestLayout.current));
+    const action = key ?? `layout:${String(++layoutNumber.current)}`;
+    if (
+      !accept(
+        action,
+        () => callback(snapshot, scope),
+        (saved) => {
+          if (!saved)
+            setLocalLayout((current) =>
+              current === snapshot ? undefined : current,
+            );
+        },
+      )
+    )
+      return false;
+    latestLayout.current = snapshot;
+    setLocalLayout(snapshot);
+    return true;
+  }
+
+  function changeDraft(items: LayoutItem[]) {
+    if (!editing) return;
+    latestDraft.current = { ...editing.layout, items };
+    editing.onItemsChange(items);
+  }
+
+  const receiptFocus = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  const [waitingAboveView, setWaitingAboveView] = useState(false);
+  const open = queue.requests
+    .filter(({ target }) => allowedSpace(target.spaceId))
+    .sort(
+      (a, b) =>
+        Number(!!b.blocking) - Number(!!a.blocking) ||
+        (a.due ?? Number.MAX_VALUE) - (b.due ?? Number.MAX_VALUE) ||
+        b.minutes - a.minutes,
+    );
+  const stillWaiting = ({ id }: Request) => queue.pending?.has(id) ?? true;
+  const widgetRequests = linkedRequests(open);
+  const first = open[0];
+  const firstId = first?.id;
+  const [visitHadWaiting, setVisitHadWaiting] = useState(() => open.length > 0);
+  const hadWaiting = visitHadWaiting || open.length > 0;
+  if (hadWaiting && !visitHadWaiting) setVisitHadWaiting(true);
+  const reading = <T,>(kind: WidgetKind, value: T) => {
+    const availability = loading
+      ? "loading"
+      : offline || state === "stale"
+        ? "stale"
+        : failed
+          ? "failed"
+          : (widgetStates?.[kind]?.state ?? "ready");
+    return availability === "ready"
+      ? ({ state: availability, value } as const)
+      : ({ state: availability } as const);
+  };
+  function navigate(href: string) {
+    if (navigation.onNavigate) navigation.onNavigate(href);
+    else window.location.assign(href);
+  }
+  function permitted(
+    href?: string,
+    route?: RouteId | readonly RouteId[],
+    spaceId?: string,
+  ) {
+    return allowedRouteHref(base, navigation, href, route, { spaceId });
+  }
+  function onOpenAddress(address?: string) {
+    const href = permitted(address);
+    if (href) navigate(href);
+  }
+  function homeRoute(
+    route: "home" | "inbox" | "feed" | "my_agents",
+    hash = "",
+  ) {
+    const override =
+      frame?.accountLinks?.personal[route === "my_agents" ? "agents" : route];
+    const authored = basedRouteHref(base, route);
+    const href = override ?? authored;
+    return allowedRouteHref(base, navigation, href && href + hash, route, {
+      selectNamespace: true,
+    });
+  }
+  const homeHref = homeRoute("home");
+  const inboxHref = homeRoute("inbox");
+  const feedHref = homeRoute("feed");
+  const agentsHref = homeRoute("my_agents");
+  const namespace = navigation.namespace;
+  const namespaceHref = permitted(
+    frame?.namespace.href ??
+      (namespace
+        ? basedRouteHref(base, "namespace", { namespace })
+        : undefined),
+    "namespace",
+  );
+  const spaceFor = (id?: string) => spaces.find((space) => space.id === id);
+  function spaceRoute(
+    id: string | undefined,
+    route: RouteId,
+    extras?: Record<string, string>,
+    search = "",
+  ) {
+    const space = spaceFor(id);
+    return (
+      space && homeSpaceHref(base, navigation, space, route, extras, search)
+    );
+  }
+  const activityHref = (id?: string) => spaceRoute(id, "space_feed");
+  const spaceName = (id?: string) => spaceFor(id)?.name ?? id ?? "your space";
+  const visibleSpaceIds = spaces.map(({ id }) => id);
+  const sentence = homeSentence({
+    name: firstName,
+    loading,
+    noSpace,
+    attention:
+      attention === "changes"
+        ? {
+            kind: "changes",
+            count: reading(
+              "changes",
+              recentChanges.reduce(
+                (total, space) =>
+                  total + space.parts.reduce((sum, part) => sum + part, 0),
+                0,
+              ),
+            ),
+          }
+        : {
+            kind: "waiting",
+            count:
+              firstVisit && !open.length
+                ? { state: "loading" }
+                : reading("waiting", open.filter(stillWaiting).length),
+          },
+    goals: reading(
+      "goals",
+      goals.map((goal) => ({
+        ...goal,
+        href: spaceRoute(goal.space, "goal", { key: goal.key }),
+      })),
+    ),
+    links: {
+      waiting: inboxHref,
+      changes: feedHref,
+      goals: homeRoute("home", "#my-goals"),
+    },
+  });
+  const [initialSentence] = useState(sentence);
+  function answer(
+    request: Request,
+    label: string,
+    held: boolean,
+    optionId?: string,
+  ) {
+    const callback = queue.onAnswer;
+    if (!canDecide || !callback || !stillWaiting(request)) return;
+    const target = { ...request, target: { ...request.target } };
+    const scope = actionScope();
+    if (
+      !accept(`answer:${request.id}`, () =>
+        callback(target, label, held, optionId, scope),
+      )
+    )
+      return;
+    clearUndo(request.id);
+    setSheetRequest(undefined);
+    setRead(undefined);
+    requestAnimationFrame(() => {
+      const region = receiptFocus.current;
+      const receipt =
+        region?.querySelector<HTMLElement>(
+          "[data-decision-receipt] + button",
+        ) ??
+        region?.querySelector<HTMLElement>(
+          "[data-home-status] [data-decision-receipt]",
+        ) ??
+        region?.querySelector<HTMLElement>("[data-decision-receipt]") ??
+        region?.querySelector<HTMLElement>("[data-home-question]");
+      const dock = document.querySelector<HTMLElement>(
+        "[data-decision-dock-button]",
+      );
+      (receipt ?? dock)?.focus({ preventScroll: true });
+    });
+  }
+
+  const receiptText = queue.latestReceipt?.text;
+  useLayoutEffect(() => {
+    if (!receiptText || document.activeElement !== document.body) return;
+    receiptFocus.current
+      ?.querySelector<HTMLElement>("[data-home-status] [data-decision-receipt]")
+      ?.focus({ preventScroll: true });
+  }, [receiptText]);
+
+  function rememberFocus() {
+    restoreFocus.current =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement
+        : null;
+  }
+
+  function closeReview() {
+    setReview(undefined);
+    requestAnimationFrame(() => {
+      const target = restoreFocus.current;
+      if (target?.isConnected) target.focus({ preventScroll: true });
+      else
+        receiptFocus.current
+          ?.querySelector<HTMLElement>("[data-home-question]")
+          ?.focus({ preventScroll: true });
+    });
+  }
+
+  function decideReview(
+    request: Request,
+    verb: string,
+    label: string,
+    details?: DecisionDetails,
+  ) {
+    if (!canDecide || !onReview) return;
+    const target = { ...request, target: { ...request.target } };
+    const scope = actionScope();
+    if (
+      accept(`review:${request.id}`, () =>
+        onReview(target, verb, label, details, scope),
+      )
+    )
+      closeReview();
+  }
+
+  function openRequest(request: Request) {
+    if (!canDecide || !allowedSpace(request.target.spaceId)) return;
+    rememberFocus();
+    if (request.options) {
+      if (phone) {
+        setRead(undefined);
+        setSheetRequest(request);
+      } else {
+        setRead({ request });
+      }
+    } else {
+      if (queue.openReview) {
+        queue.openReview(request);
+        return;
+      }
+      if (request.changes && !knowledgeReviews?.[request.id]) {
+        onOpenAddress(requestHref(request));
+        return;
+      }
+      setSheetRequest(undefined);
+      setRead(undefined);
+      setReview(request);
+    }
+  }
+
+  const onOpen: OpenRecord = (title, detail, href) => {
+    const destination = permitted(href);
+    const request =
+      destination &&
+      open.find(
+        (item) =>
+          permitted(requestHref(item), undefined, item.target.spaceId) ===
+          destination,
+      );
+    if (request && canDecide) openRequest(request);
+    else if (destination) navigate(destination);
+    else if (!href) setRead({ title, detail });
+  };
+
+  function receiptFor(request?: Request) {
+    const receipt = request ? queue.receipts?.[request.id] : undefined;
+    if (!receipt || !request) return;
+    return acceptedReceipt(request.id, receipt);
+  }
+
+  function clearUndo(id: string) {
+    setUndoing((current) =>
+      Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)),
+    );
+  }
+
+  function acceptedReceipt(
+    id: string,
+    receipt: NonNullable<HomeQueue["latestReceipt"]>,
+  ) {
+    const undo = undoing[id];
+    if (undo?.text === receipt.text)
+      return undo.done ? undefined : { text: receipt.text };
+    const callback = receipt.onUndo;
+    if (!callback || !waitingReady) return { text: receipt.text };
+    const scope = actionScope();
+    return {
+      text: receipt.text,
+      onUndo: () => {
+        if (
+          !accept(
+            `undo:${id}`,
+            () => callback(scope),
+            (saved) => {
+              if (saved)
+                setUndoing((current) => ({
+                  ...current,
+                  [id]: { text: receipt.text, done: true },
+                }));
+              else clearUndo(id);
+            },
+          )
+        )
+          return;
+        setUndoing((current) => ({
+          ...current,
+          [id]: { text: receipt.text, done: false },
+        }));
+        requestAnimationFrame(() => {
+          receiptFocus.current
+            ?.querySelector<HTMLElement>("[data-answer-option]")
+            ?.focus({ preventScroll: true });
+        });
+      },
+    };
+  }
+  const statusReceipt =
+    queue.latestReceipt && acceptedReceipt("latest", queue.latestReceipt);
+  const items = activeEdit
+    ? editing.layout.items
+    : hadWaiting && canAnswer
+      ? frontWaiting(layout.items)
+      : layout.items;
+  const storageSpaces = canSeeStorage
+    ? (navigation.spaces ?? []).filter(({ lead }) => lead)
+    : [];
+  function storageSubject(item: LayoutItem) {
+    return (
+      item.subjectSpaceId ??
+      (item.scope?.length === 1 ? item.scope[0] : item.space)
+    );
+  }
+  function widgetAllowed(kind: WidgetKind, item?: LayoutItem) {
+    if (kind === "waiting") return canAnswer;
+    if (kind === "start") return canStart;
+    if (kind === "changes") return seen;
+    if (kind === "feed") return routeIsVisible(navigation, "feed");
+    if (kind === "agents") return routeIsVisible(navigation, "my_agents");
+    if (kind === "goals") return isReleased("space_pages", navigation.released);
+    if (kind === "live") return isReleased("live_view", navigation.released);
+    if (kind === "spend" && !isReleased("figures", navigation.released))
+      return false;
+    if (kind === "cant-open")
+      return item ? Boolean(spaceFor(item.subjectSpaceId)) : spaces.length > 0;
+    if (kind === "pinned") return isReleased("pins", navigation.released);
+    if (kind === "storage") {
+      const subject = item ? storageSubject(item) : undefined;
+      return subject
+        ? storageSpaces.some(({ id }) => id === subject)
+        : !item && storageSpaces.length > 0;
+    }
+    return !viewer || !memberWidgetKinds.includes(kind);
+  }
+  const widgetActionsUnavailable = (kind: WidgetKind) =>
+    (!ready || reading(kind, null).state !== "ready") &&
+    memberWidgetKinds.includes(kind);
+  const renderItems = activeEdit
+    ? items
+    : items.filter(
+        (item) =>
+          (!widgetKind(item.kind) || widgetAllowed(item.kind, item)) &&
+          !(
+            item.kind === "done" &&
+            !loading &&
+            secondaryHidden(
+              widgets,
+              item.scope ?? (item.space ? [item.space] : undefined),
+              layout.id === "follow",
+              resultReview,
+            )
+          ) &&
+          !(item.kind === "waiting" && firstVisit && !loading && !hadWaiting),
+      );
+  const galleryOptions = gallery.filter(
+    ({ kind }) => widgetKind(kind) && widgetAllowed(kind),
+  );
+
+  function updateItem(id: string, update: (item: LayoutItem) => LayoutItem) {
+    const updated = (items: readonly LayoutItem[]) =>
+      items.map((item) => (item.id === id ? update(item) : item));
+    if (activeEdit) changeDraft(updated(editing.layout.items));
+    else
+      writeLayout((current) => ({ ...current, items: updated(current.items) }));
+  }
+
+  useEffect(() => {
+    const card = receiptFocus.current;
+    if (!phone || !firstId || !card) {
+      setWaitingAboveView(false);
+      return;
+    }
+
+    let scrollArea = card.parentElement;
+    while (
+      scrollArea &&
+      !/^(auto|scroll)$/.test(getComputedStyle(scrollArea).overflowY)
+    ) {
+      scrollArea = scrollArea.parentElement;
+    }
+    const scrollTarget = scrollArea ?? window;
+    const updateDock = () => {
+      const top = Math.max(0, scrollArea?.getBoundingClientRect().top ?? 0);
+      setWaitingAboveView(card.getBoundingClientRect().bottom <= top);
+    };
+
+    const resize = new ResizeObserver(updateDock);
+    resize.observe(card);
+    if (scrollArea) resize.observe(scrollArea);
+    scrollTarget.addEventListener("scroll", updateDock, { passive: true });
+    updateDock();
+    return () => {
+      scrollTarget.removeEventListener("scroll", updateDock);
+      resize.disconnect();
+    };
+  }, [phone, firstId, layout, activeEdit]);
+  function rowsFor(kind: WidgetKind, scope: readonly string[] = []) {
+    const showScope = (code: string) => !scope.length || scope.includes(code);
+    if (kind === "goals") return goals.filter((goal) => showScope(goal.space));
+    return currentGoals.filter((goal) => showScope(goal.space));
+  }
+
+  function changeRows(
+    subjectSpaceId: string | undefined,
+    scopes: readonly string[],
+    preference: Preferences,
+    detail = false,
+  ) {
+    if (subjectSpaceId) {
+      const rows = spaceFor(subjectSpaceId)
+        ? changesByGoal.filter(({ space }) => space === subjectSpaceId)
+        : [];
+      return filterChanges(rows, preference, detail);
+    }
+    return filterChanges(
+      recentChanges.filter(
+        ({ space }) => !scopes.length || scopes.includes(space),
+      ),
+      preference,
+      detail,
+    );
+  }
+
+  function currentGoalSpace(
+    subjectSpaceId: string | undefined,
+    scopes: readonly string[],
+  ) {
+    if (!firstVisit) return undefined;
+    const subject =
+      subjectSpaceId ?? (scopes.length === 0 ? newestSpaceId : undefined);
+    return spaceFor(subject)?.id;
+  }
+
+  const firstGoalWidget = renderItems.find(({ kind }) => kind === "goals")?.id;
+  function renderWidget(item: LayoutItem, preview = false) {
+    const spaceWidget = spaceWidgets?.[item.kind];
+    if (spaceWidget)
+      return (
+        <WidgetFrame
+          title={spaceWidget.title}
+          icon={spaceWidget.icon}
+          size={phone && !preview ? "phone" : item.size}
+          headingLevel={2}
+          onTitleOpen={preview ? undefined : spaceWidget.onOpen}
+        >
+          {spaceWidget.body}
+        </WidgetFrame>
+      );
+    const { kind } = item;
+    if (!widgetKind(kind))
+      return preview ? null : (
+        <p className={css.widgetMessage}>This widget can’t be shown.</p>
+      );
+    if (!widgetAllowed(kind, item)) {
+      if (preview) return null;
+      return (
+        <WidgetCard kind={kind} spaces={[]}>
+          <p className={css.widgetMessage}>You can’t view this widget.</p>
+        </WidgetCard>
+      );
+    }
+    const savedScopes = item.scope ?? (item.space ? [item.space] : []);
+    const preference = prefs[item.id] ?? defaultPreferences;
+    const subjectSpaceId =
+      kind === "cant-open"
+        ? item.subjectSpaceId
+        : kind === "storage"
+          ? storageSubject(item)
+          : kind === "changes"
+            ? item.subjectSpaceId
+            : undefined;
+    const scopes =
+      (kind === "storage" || kind === "cant-open") && subjectSpaceId
+        ? [subjectSpaceId]
+        : preference.space === undefined
+          ? savedScopes
+          : preference.space
+            ? [preference.space]
+            : [];
+    const scoped = (space: string) => !scopes.length || scopes.includes(space);
+    const sortedGoals = rowsFor(kind, scopes)
+      .filter((goal) => matchesGoal(goal, preference))
+      .sort((a, b) => compareGoals(a, b, preference.order));
+    const sortedRequests = orderRequests(
+      open.filter((request) => scoped(request.target.spaceId)),
+      preference,
+      spaces,
+    );
+    const waiting = kind === "waiting";
+    const promoted = waiting && hadWaiting && items[0]?.id === item.id;
+    const waitingRequests = promoted ? open : sortedRequests;
+    const waitingLead = preview ? undefined : waitingRequests[0];
+    const sortedAgents = roster
+      .filter((entry) => scoped(entry.space) && matchesAgent(entry, preference))
+      .sort((a, b) => compareAgents(a, b, preference.order));
+    const current =
+      kind === "changes" ? currentGoalSpace(subjectSpaceId, scopes) : undefined;
+    const title = current
+      ? `Current goals in ${spaceName(current)}`
+      : catalog[kind].title;
+    const actionsUnavailable = widgetActionsUnavailable(kind);
+    const left = leftSpace?.itemId === item.id;
+    const availability = preview ? "ready" : reading(kind, null).state;
+    const status = widgetStates?.[kind];
+    const staleAge = !preview && status?.state === "stale" ? status.age : null;
+    const body = left ? (
+      <div className={css.widgetMessage}>
+        <span>You left {leftSpace.name}</span>
+        <Button
+          variant="secondary"
+          disabled={!ready || !onLayoutChange}
+          onClick={() =>
+            writeLayout((current) => ({
+              ...current,
+              items: current.items.filter(({ id }) => id !== item.id),
+            }))
+          }
+        >
+          Remove
+        </Button>
+      </div>
+    ) : availability === "failed" ? (
+      <div className={css.widgetMessage}>
+        <span>This widget couldn’t load</span>
+        <Button variant="secondary" onClick={() => onRetryWidget?.(kind)}>
+          Retry
+        </Button>
+      </div>
+    ) : availability === "loading" ? (
+      <div role="status" className={css.slow}>
+        <span />
+        <span />
+        <span />
+        <small>Still loading…</small>
+      </div>
+    ) : kind === "waiting" ? (
+      <WaitingContents
+        requests={waitingRequests}
+        actor={waitingLead && contributors[waitingLead.asker]}
+        first={waitingLead}
+        receipt={waitingLead && receiptFor(waitingLead)}
+        statusReceipt={
+          !preview && (promoted || !hadWaiting) ? statusReceipt : undefined
+        }
+        onAnswer={queue.onAnswer ? answer : undefined}
+        navigation={navigation}
+        shortcuts={singleKeyShortcuts}
+        onOpenRequest={
+          queue.openReview || onReview || ResultReview || knowledgeReviews
+            ? openRequest
+            : undefined
+        }
+        hideTotal={availability === "ready" && !offline && !preview}
+        quiet={
+          activeEdit ||
+          !!read ||
+          !!review ||
+          offline ||
+          availability !== "ready"
+        }
+        readOnly={
+          !canAnswer ||
+          activeEdit ||
+          !!read ||
+          !!review ||
+          offline ||
+          availability !== "ready"
+        }
+        phone={phone && !preview}
+        preview={preview}
+        inboxHref={inboxHref}
+        onNavigate={navigation.onNavigate}
+      />
+    ) : kind === "goals" || current ? (
+      <GoalList
+        spaces={spaces}
+        day={widgets.today}
+        goals={
+          current
+            ? sortedGoals.filter((item) => item.space === current)
+            : sortedGoals
+        }
+        onOpen={preview ? undefined : onOpen}
+        limit={phone ? 3 : { S: 3, M: 5, L: 8 }[item.size]}
+        detail={item.size === "L" && !current && !phone && !preview}
+        history={item.size === "L" && !current && !phone && !preview}
+        requests={widgetRequests}
+        current={Boolean(current)}
+        phone={phone && !preview}
+      />
+    ) : kind === "agents" ? (
+      <AgentList
+        spaces={spaces}
+        agents={sortedAgents}
+        requests={widgetRequests}
+        phone={phone && !preview}
+        onOpen={preview ? undefined : onOpen}
+        onAsk={!canAnswer || offline ? undefined : openRequest}
+        limit={phone ? 1 : { S: 3, M: 5, L: 8 }[item.size]}
+        compact={item.size === "S"}
+        detail={item.size === "L" && !phone && !preview}
+        shownRequest={preview ? undefined : first?.id}
+        onBring={
+          canStart && !preview && agentsHref
+            ? () => {
+                navigate(agentsHref);
+              }
+            : undefined
+        }
+      />
+    ) : kind === "changes" ? (
+      <>
+        {staleAge && <p className={css.stale}>Last updated {staleAge}</p>}
+        <HomeSinceYouLooked
+          spaces={spaces}
+          activityHref={activityHref}
+          changes={changeRows(subjectSpaceId, scopes, preference)}
+          limit={phone || preview ? 3 : { S: 3, M: 5, L: 8 }[item.size]}
+          phone={phone && !preview}
+          onOpen={preview ? undefined : onOpen}
+        />
+      </>
+    ) : (
+      <SecondaryContent
+        data={widgets}
+        spaces={spaces}
+        contributors={contributors}
+        order={preference.order}
+        filters={preference.filters}
+        kind={kind}
+        size={item.size}
+        phone={phone && !preview}
+        preview={preview}
+        scope={scopes}
+        visibleSpaces={visibleSpaceIds}
+        waiting={open}
+        goals={goals}
+        followAlong={layout.id === "follow"}
+        resultReview={resultReview}
+        readOnly={viewer}
+        offline={
+          !ready ||
+          availability !== "ready" ||
+          (kind === "pinned" && activeEdit)
+        }
+        onOpen={onOpen}
+        routeToSpace={spaceRoute}
+        agentsHref={agentsHref}
+        namespaceHref={namespaceHref}
+        onHide={
+          ready && onLayoutChange
+            ? () => {
+                writeLayout((current) => ({
+                  ...current,
+                  items: current.items.filter((entry) => entry.id !== item.id),
+                }));
+              }
+            : undefined
+        }
+      />
+    );
+
+    function clearScope(scope: string) {
+      if (preference.space !== undefined)
+        changePreferences(item.id, { ...preference, space: "" });
+      else if (onLayoutChange)
+        updateItem(item.id, (entry) => {
+          const current = entry.scope ?? (entry.space ? [entry.space] : []);
+          const next = current.filter((id) => id !== scope);
+          return { ...entry, space: next[0], scope: next };
+        });
+    }
+
+    if (preview) return body;
+
+    const headerHref =
+      kind === "waiting"
+        ? inboxHref
+        : kind === "feed"
+          ? scopes.length === 1
+            ? (activityHref(scopes[0]) ?? feedHref)
+            : feedHref
+          : kind === "cant-open"
+            ? spaceRoute(scopes[0], "files")
+            : current
+              ? spaceRoute(current, "goals", undefined, "?sort=health")
+              : undefined;
+    return (
+      <div
+        className={css.widgetSlot}
+        id={item.id === firstGoalWidget ? "my-goals" : undefined}
+        ref={waiting && (promoted || !hadWaiting) ? receiptFocus : undefined}
+      >
+        <WidgetCard
+          kind={kind}
+          spaces={spaces}
+          title={title}
+          waiting={kind === "waiting" && !!open.length}
+          preview={preview}
+          onOpen={
+            left ||
+            activeEdit ||
+            kind === "start" ||
+            actionsUnavailable ||
+            headerHref ||
+            kind === "waiting" ||
+            kind === "feed" ||
+            kind === "cant-open" ||
+            current
+              ? undefined
+              : () => {
+                  setRead({
+                    kind,
+                    itemId: item.id,
+                    scopes: savedScopes,
+                    subjectSpaceId,
+                  });
+                }
+          }
+          href={left || activeEdit ? undefined : headerHref}
+          onNavigate={navigation.onNavigate}
+          prefs={preference}
+          {...widgetOptions(kind, optionData)}
+          showSpaceFilter={!subjectSpaceId}
+          savedScopes={savedScopes}
+          onPrefs={
+            left ||
+            activeEdit ||
+            kind === "start" ||
+            actionsUnavailable ||
+            (kind === "waiting" && hadWaiting)
+              ? undefined
+              : (newPrefs) => {
+                  changePreferences(item.id, newPrefs);
+                }
+          }
+          scopes={
+            left ||
+            subjectSpaceId ||
+            (kind === "waiting" && hadWaiting) ||
+            activeEdit
+              ? undefined
+              : scopes
+          }
+          onClear={
+            actionsUnavailable ||
+            !ready ||
+            (preference.space === undefined && !onLayoutChange)
+              ? undefined
+              : clearScope
+          }
+        >
+          {staleAge && !offline && kind !== "changes" && (
+            <p className={css.stale}>Last updated {staleAge}</p>
+          )}
+          {body}
+        </WidgetCard>
+      </div>
+    );
+  }
+
+  function detailAccess(view: Extract<View, { kind: WidgetKind }>) {
+    const item =
+      layout.items.find(
+        (item) => item.id === view.itemId && item.kind === view.kind,
+      ) ??
+      (view.subjectSpaceId
+        ? { ...widget(view.kind, "L"), subjectSpaceId: view.subjectSpaceId }
+        : undefined);
+    const subject =
+      view.kind === "storage" && item
+        ? storageSubject(item)
+        : view.subjectSpaceId;
+    return {
+      allowed:
+        widgetAllowed(view.kind, item) &&
+        (view.kind !== "storage" || Boolean(subject)),
+      subject,
+    };
+  }
+
+  function renderView(view: View) {
+    if ("request" in view) {
+      if (!allowedSpace(view.request.target.spaceId))
+        return <p>You can’t open this request.</p>;
+      const receipt = receiptFor(view.request);
+      return (
+        <>
+          <QuestionContext
+            request={view.request}
+            actor={contributors[view.request.asker]}
+            space={spaceFor(view.request.target.spaceId)}
+            href={permitted(
+              requestHref(view.request),
+              undefined,
+              view.request.target.spaceId,
+            )}
+            onNavigate={navigation.onNavigate}
+          />
+          <blockquote className={css.questionQuote}>
+            {view.request.question}
+          </blockquote>
+          {view.trail ??
+            (receipt ? (
+              <DecisionReceiptView receipt={receipt} />
+            ) : canDecide && queue.onAnswer ? (
+              <HomeAnswer
+                request={view.request}
+                actor={contributors[view.request.asker]}
+                phone={phone}
+                navigation={navigation}
+                shortcuts={singleKeyShortcuts}
+                onAnswer={answer}
+              />
+            ) : null)}
+        </>
+      );
+    }
+    if ("title" in view) {
+      const href = permitted(view.href);
+      return (
+        <>
+          {!!view.detail && <p>{view.detail}</p>}
+          {href && (
+            <a
+              className={css.recordLink}
+              href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, navigation.onNavigate);
+              }}
+            >
+              Open {view.title} <ArrowUpRight size={16} />
+            </a>
+          )}
+        </>
+      );
+    }
+    const { allowed, subject } = detailAccess(view);
+    if (!allowed) return <p>You can’t view this widget.</p>;
+    const preference = prefs[view.itemId ?? view.kind] ?? defaultPreferences;
+    const scope =
+      (view.kind === "storage" || view.kind === "cant-open") && subject
+        ? [subject]
+        : preference.space === undefined
+          ? view.scopes
+          : preference.space
+            ? [preference.space]
+            : undefined;
+    const scoped = (space: string) => !scope?.length || scope.includes(space);
+    switch (view.kind) {
+      case "waiting": {
+        const waiting = orderRequests(
+          open.filter((item) => scoped(item.target.spaceId)),
+          preference,
+          spaces,
+        );
+        const pending = waiting.filter(stillWaiting);
+        return (
+          <>
+            {pending.length ? (
+              <p className={css.listFacts}>
+                {pending.length} waiting ·{" "}
+                {pending.filter(({ blocking }) => blocking).length} blocking ·
+                Oldest{" "}
+                {
+                  pending.reduce((oldest, request) =>
+                    request.minutes > oldest.minutes ? request : oldest,
+                  ).age
+                }
+                <span>
+                  {Array.from(new Set(pending.map(({ kind }) => kind)))
+                    .map((kind) => {
+                      const count = pending.filter(
+                        (request) => request.kind === kind,
+                      ).length;
+                      return `${String(count)} ${kind.toLowerCase()}${count === 1 ? "" : "s"}`;
+                    })
+                    .join(" · ")}
+                </span>
+              </p>
+            ) : (
+              <p>
+                Requests from your spaces will appear here when someone needs
+                your decision.
+              </p>
+            )}
+
+            <PagedRows
+              items={waiting}
+              render={(page) => (
+                <ul className={css.rows}>
+                  {page.map((request) => (
+                    <li key={request.id}>
+                      <RequestLine
+                        request={request}
+                        actor={contributors[request.asker]}
+                        lead
+                        receipt={receiptFor(request)}
+                        onOpen={() => {
+                          if (offline) onOpenAddress(requestHref(request));
+                          else openRequest(request);
+                        }}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            />
+          </>
+        );
+      }
+      case "goals":
+        return (
+          <PagedRows
+            items={[
+              ...goals.filter(
+                (goal) => scoped(goal.space) && matchesGoal(goal, preference),
+              ),
+            ].sort((a, b) => compareGoals(a, b, preference.order))}
+            render={(page) => (
+              <GoalList
+                spaces={spaces}
+                day={widgets.today}
+                goals={page}
+                limit={8}
+                onOpen={onOpen}
+                detail
+                history
+                requests={widgetRequests}
+                phone={phone}
+              />
+            )}
+          />
+        );
+      case "agents":
+        return (
+          <>
+            <PagedRows
+              items={roster
+                .filter(
+                  (item) =>
+                    scoped(item.space) && matchesAgent(item, preference),
+                )
+                .sort((a, b) => compareAgents(a, b, preference.order))}
+              render={(page) => (
+                <AgentList
+                  spaces={spaces}
+                  agents={page}
+                  requests={widgetRequests}
+                  limit={8}
+                  detail
+                  onOpen={onOpen}
+                  onAsk={!canAnswer || offline ? undefined : openRequest}
+                />
+              )}
+            />
+          </>
+        );
+      case "changes": {
+        const current = currentGoalSpace(view.subjectSpaceId, scope ?? []);
+        if (current)
+          return (
+            <GoalList
+              spaces={spaces}
+              day={widgets.today}
+              goals={currentGoals
+                .filter((goal) => goal.space === current)
+                .sort((a, b) => compareGoals(a, b, "default"))}
+              onOpen={onOpen}
+              phone={phone}
+            />
+          );
+        const activity = activityHref(view.subjectSpaceId);
+        return (
+          <>
+            <PagedRows
+              items={changeRows(
+                view.subjectSpaceId,
+                scope ?? [],
+                preference,
+                true,
+              )}
+              render={(page) => (
+                <HomeSinceYouLooked
+                  spaces={spaces}
+                  activityHref={activityHref}
+                  changes={page}
+                  limit={page.length}
+                  phone={false}
+                  showKinds
+                  onOpen={onOpen}
+                />
+              )}
+            />
+            {(activity ?? feedHref) && (
+              <a
+                href={activity ?? feedHref}
+                className={css.recordLink}
+                onClick={(event) => {
+                  const href = activity ?? feedHref;
+                  if (href) followRouteLink(event, href, navigation.onNavigate);
+                }}
+              >
+                {activity ? "Space Activity" : "Feed"}{" "}
+                <ArrowUpRight size={16} />
+              </a>
+            )}
+          </>
+        );
+      }
+      default:
+        return (
+          <SecondaryContent
+            data={widgets}
+            spaces={spaces}
+            contributors={contributors}
+            kind={view.kind}
+            size="L"
+            phone={view.kind === "pinned" && phone}
+            scope={scope}
+            order={preference.order}
+            filters={preference.filters}
+            visibleSpaces={visibleSpaceIds}
+            waiting={open}
+            goals={goals}
+            followAlong={layout.id === "follow"}
+            resultReview={resultReview}
+            readOnly={viewer}
+            offline={offline}
+            fullList
+            onOpen={onOpen}
+            routeToSpace={spaceRoute}
+            agentsHref={agentsHref}
+            namespaceHref={namespaceHref}
+          />
+        );
+    }
+  }
+
+  const readGoalSpace =
+    read && "kind" in read && read.kind === "changes"
+      ? currentGoalSpace(read.subjectSpaceId, read.scopes ?? [])
+      : undefined;
+  const readTitle = read
+    ? "request" in read
+      ? read.request.question
+      : "title" in read
+        ? read.title
+        : readGoalSpace
+          ? `Current goals in ${spaceName(readGoalSpace)}`
+          : catalog[read.kind].title
+    : "";
+  const activeQuestion =
+    phone &&
+    canDecide &&
+    sheetRequest &&
+    open.find(
+      (request) => request.id === sheetRequest.id && stillWaiting(request),
+    );
+
+  const modal = Boolean(review || read || activeQuestion);
+  const knowledgeReview = review && knowledgeReviews?.[review.id];
+
+  return (
+    <>
+      {actionError && (
+        <p role="alert" className={css.actionError}>
+          {actionError}
+        </p>
+      )}
+      <div
+        className={unavailable ? undefined : css.page}
+        data-home=""
+        data-phone={phone || undefined}
+        data-edit={activeEdit || undefined}
+        data-loading={loading || undefined}
+      >
+        {unavailable ? (
+          <AddressStateView
+            state={mode}
+            phone={phone}
+            backHref={homeHref}
+            onNavigate={navigation.onNavigate}
+            backLabel="Back to Home"
+          />
+        ) : mode === "personal" ? (
+          <PersonalLandingView
+            {...(personal ?? { state: "ready" })}
+            phone={phone}
+            navigation={navigation}
+            webBase={base}
+          />
+        ) : failed ? (
+          <PageListState
+            title="Home couldn’t load"
+            line="Try loading Home again."
+            pose="error"
+            action={onRefresh && { label: "Retry", onClick: onRefresh }}
+          />
+        ) : (
+          <>
+            {noSpace ? (
+              <PageHeader title="Home" />
+            ) : (
+              <header className={css.pageHead}>
+                <h1 className={css.sentence} data-home-heading>
+                  <span className={css.sentenceMeasure} aria-hidden="true">
+                    <span className={css.sentenceGreeting}>
+                      {initialSentence.greeting}
+                      {initialSentence.clauses.length ? " " : ""}
+                    </span>
+                    {initialSentence.clauses.map((clause, index) => (
+                      <span key={clause.kind} className={css.sentenceClause}>
+                        {clause.kind === "goal" ? (
+                          <>
+                            <bdi>{clause.text}</bdi>{" "}
+                            <span className={css.sentenceStatus}>
+                              is {clause.status}
+                            </span>
+                          </>
+                        ) : (
+                          clause.text
+                        )}
+                        {index + 1 === initialSentence.clauses.length
+                          ? "."
+                          : "; "}
+                      </span>
+                    ))}
+                  </span>
+                  <span aria-live="polite">
+                    <span className={css.sentenceGreeting}>
+                      {sentence.greeting}
+                      {sentence.clauses.length ? " " : ""}
+                    </span>
+                    {sentence.clauses.map((clause, index) => {
+                      const href = clause.href;
+                      return (
+                        <span key={clause.kind} className={css.sentenceClause}>
+                          {href ? (
+                            <a
+                              href={href}
+                              title={
+                                clause.kind === "goal" &&
+                                clause.goal.name !== clause.text
+                                  ? clause.goal.name
+                                  : undefined
+                              }
+                              onClick={(event) => {
+                                followRouteLink(
+                                  event,
+                                  href,
+                                  navigation.onNavigate,
+                                );
+                              }}
+                            >
+                              {clause.kind === "goal" ? (
+                                <>
+                                  <bdi>{clause.text}</bdi>{" "}
+                                  <span className={css.sentenceStatus}>
+                                    is {clause.status}
+                                  </span>
+                                </>
+                              ) : (
+                                clause.text
+                              )}
+                            </a>
+                          ) : clause.kind === "goal" ? (
+                            <>
+                              <bdi>{clause.text}</bdi>{" "}
+                              <span className={css.sentenceStatus}>
+                                is {clause.status}
+                              </span>
+                            </>
+                          ) : (
+                            clause.text
+                          )}
+                          {index + 1 === sentence.clauses.length ? "." : "; "}
+                        </span>
+                      );
+                    })}
+                  </span>
+                </h1>
+                {!frame &&
+                  !phone &&
+                  ready &&
+                  canEdit &&
+                  !activeEdit &&
+                  onStartEdit && <EditLayoutButton onStartEdit={onStartEdit} />}
+              </header>
+            )}
+
+            {offline && <OfflineNotice onRetry={onRefresh} />}
+            {state === "stale" && (
+              <OfflineNotice onRetry={onRefresh}>
+                Home shows your last view.
+              </OfflineNotice>
+            )}
+
+            {(notices?.setup ||
+              (notices?.template &&
+                isReleased("template_suggestions", navigation.released))) && (
+              <div className={css.introNote}>
+                <span>Home is set up for you</span>
+                {!phone && ready && canEdit && (
+                  <Button
+                    variant="ghost"
+                    onClick={() =>
+                      notices.template &&
+                      isReleased("template_suggestions", navigation.released)
+                        ? onTemplateChange?.("decide", actionScope())
+                        : onStartEdit?.("templates")
+                    }
+                  >
+                    {notices.template &&
+                    isReleased("template_suggestions", navigation.released) ? (
+                      <>
+                        <span className={css.withArrow}>
+                          Switch Home to Decide{" "}
+                          <ChevronRight size={16} aria-hidden="true" />
+                        </span>
+                      </>
+                    ) : (
+                      "Change"
+                    )}
+                  </Button>
+                )}
+                <IconButton
+                  className={css.touchIcon}
+                  icon={X}
+                  label="Dismiss setup message"
+                  onClick={() => onDismissNotice?.("setup")}
+                />
+              </div>
+            )}
+
+            {notices?.widget &&
+              ready &&
+              canEdit &&
+              onLayoutChange &&
+              isReleased("suggestions", navigation.released) &&
+              widgetAllowed("knowledge") &&
+              layout.items.length < homeWidgetLimit && (
+                <WidgetGallerySuggestion
+                  variant="line"
+                  phone={phone}
+                  title="Knowledge to review"
+                  labels={{ question: (title) => `Add ${title} to Home?` }}
+                  onAdd={() => {
+                    if (
+                      writeLayout((current) => ({
+                        ...current,
+                        items: [
+                          ...current.items,
+                          widget("knowledge", "S", "suggested-knowledge"),
+                        ],
+                      }))
+                    )
+                      onDismissNotice?.("widget");
+                  }}
+                  onDismiss={() => onDismissNotice?.("widget")}
+                />
+              )}
+            {noSpace ? (
+              <PageListState
+                title={sentence.greeting}
+                line={
+                  canBrowseSpaces && namespaceHref && namespaceName
+                    ? `Find an open space in ${namespaceName}.`
+                    : "An org admin can add you to a space."
+                }
+                actionContent={
+                  canBrowseSpaces && namespaceHref && namespaceName ? (
+                    <Button
+                      variant="primary"
+                      size="lg"
+                      render={<a href={namespaceHref} />}
+                      onClick={(event) => {
+                        followRouteLink(
+                          event,
+                          namespaceHref,
+                          navigation.onNavigate,
+                        );
+                      }}
+                    >
+                      Browse {namespaceName}’s spaces
+                    </Button>
+                  ) : spaceOwner ? (
+                    <EmptySpaceContact
+                      owner={spaceOwner}
+                      href={permitted(spaceOwner.href)}
+                      onNavigate={navigation.onNavigate}
+                    />
+                  ) : undefined
+                }
+              />
+            ) : loading ? (
+              <div
+                role="status"
+                aria-busy="true"
+                className={css.templateSkeleton}
+              >
+                <VisuallyHidden>Loading Home</VisuallyHidden>
+                {arrangement(
+                  phone,
+                  renderItems,
+                  (item) => (
+                    <div
+                      className={css.skeletonCard}
+                      data-size={item.size}
+                      aria-hidden="true"
+                    >
+                      <Skeleton className={css.skeletonHeading} />
+                      <Skeleton className={css.skeletonFigure} />
+                      <Skeleton className={css.skeletonRow} />
+                      {item.size !== "S" && (
+                        <Skeleton className={css.skeletonRow} />
+                      )}
+                    </div>
+                  ),
+                  layout.trackTemplate ?? layout.id,
+                  false,
+                  viewer,
+                )}
+              </div>
+            ) : activeEdit ? (
+              <>
+                <EditBar
+                  onSave={() => {
+                    const draft = latestDraft.current ?? editing.layout;
+                    writeLayout(() => draft, editing.onSave, "save");
+                  }}
+                  onCancel={editing.onCancel}
+                  onReset={editing.onReset}
+                  onTemplates={() => {
+                    editing.onPanelChange("templates");
+                  }}
+                  onGallery={() => {
+                    editing.onPanelChange("gallery");
+                  }}
+                />
+                <EditableWidgets
+                  items={editing.layout.items}
+                  setItems={changeDraft}
+                  spaces={spaces}
+                  title={(kind) =>
+                    spaceWidgets?.[kind]?.title ??
+                    (widgetKind(kind) ? catalog[kind].title : kind)
+                  }
+                  render={renderWidget}
+                  projectColumns={(ordered) =>
+                    widgetLanes(
+                      ordered,
+                      editing.layout.trackTemplate ?? editing.layout.id,
+                      !hadWaiting,
+                      viewer,
+                    ).columns
+                  }
+                  arrange={(render, value) =>
+                    arrangement(
+                      false,
+                      value,
+                      render,
+                      editing.layout.trackTemplate ?? editing.layout.id,
+                      !hadWaiting,
+                      viewer,
+                    )
+                  }
+                />
+                <EditPanels
+                  panel={editing.panel}
+                  onClose={() => {
+                    editing.onPanelChange(null);
+                  }}
+                  templates={templates}
+                  template={editing.layout.id}
+                  onTemplate={(id) => {
+                    onTemplateChange?.(id, actionScope());
+                  }}
+                  gallery={galleryOptions}
+                  itemCount={editing.layout.items.length}
+                  onAdd={editing.onAdd}
+                  spaces={spaces}
+                  preview={(kind, spaceId) => {
+                    if (!widgetKind(kind)) return null;
+                    const scopedId =
+                      kind === "storage"
+                        ? (spaceId ?? storageSpaces[0]?.id)
+                        : kind === "cant-open"
+                          ? (spaceId ?? spaces[0]?.id)
+                          : spaceId;
+                    return renderWidget(
+                      {
+                        ...widget(kind, "S"),
+                        space: scopedId,
+                        subjectSpaceId:
+                          kind === "storage" || kind === "cant-open"
+                            ? scopedId
+                            : undefined,
+                      },
+                      true,
+                    );
+                  }}
+                />
+              </>
+            ) : (
+              arrangement(
+                phone,
+                renderItems,
+                renderWidget,
+                layout.trackTemplate ?? layout.id,
+                !hadWaiting,
+                viewer,
+              )
+            )}
+            {phone &&
+              waitingAboveView &&
+              canAnswer &&
+              !offline &&
+              !modal &&
+              first &&
+              reading("waiting", null).state === "ready" && (
+                <Dock
+                  className={css.homeDock}
+                  variant="compact"
+                  action={{
+                    id: first.id,
+                    actor: (
+                      <Tile
+                        aria-hidden="true"
+                        size="sm"
+                        tone={widgetTint[contributors[first.asker]?.tint ?? 1]}
+                        letter={Array.from(first.who ?? first.asker)[0] ?? ""}
+                      />
+                    ),
+                    title: first.question,
+                    short: first.question,
+                    subtitle:
+                      queue.receipts?.[first.id]?.text ?? "Waiting on you",
+                    openLabel: first.options ? "Answer" : "Review",
+                    openDirect: () => {
+                      openRequest(first);
+                    },
+                    actions: null,
+                  }}
+                />
+              )}
+          </>
+        )}
+      </div>
+      {read && (
+        <Drawer
+          side="end"
+          open
+          onOpenChange={(open) => {
+            if (!open) setRead(undefined);
+          }}
+        >
+          <DrawerBackdrop />
+          <DrawerContent
+            className={css.panel}
+            data-phone={phone || undefined}
+            initialFocus="[data-home-panel-title]"
+          >
+            <header>
+              <DrawerTitle tabIndex={-1} data-home-panel-title="">
+                {readTitle}
+              </DrawerTitle>
+              {"kind" in read &&
+                detailAccess(read).allowed &&
+                !widgetActionsUnavailable(read.kind) && (
+                  <WidgetOptions
+                    title={readTitle}
+                    spaces={
+                      read.kind === "storage" || read.subjectSpaceId
+                        ? []
+                        : spaces
+                    }
+                    prefs={
+                      prefs[read.itemId ?? read.kind] ?? defaultPreferences
+                    }
+                    savedScopes={read.scopes}
+                    onPrefs={(preference) => {
+                      changePreferences(read.itemId ?? read.kind, preference);
+                    }}
+                    {...widgetOptions(read.kind, optionData, true)}
+                  />
+                )}
+              <IconButton
+                className={css.touchIcon}
+                icon={X}
+                label="Close"
+                onClick={() => {
+                  setRead(undefined);
+                }}
+              />
+            </header>
+            <div className={css.panelBody}>{renderView(read)}</div>
+          </DrawerContent>
+        </Drawer>
+      )}
+      <OverlayPresence
+        selection={
+          activeQuestion
+            ? {
+                request: activeQuestion,
+                actor: contributors[activeQuestion.asker],
+                space: spaceFor(activeQuestion.target.spaceId),
+                held: receiptFor(activeQuestion),
+                href: permitted(
+                  requestHref(activeQuestion),
+                  undefined,
+                  activeQuestion.target.spaceId,
+                ),
+              }
+            : undefined
+        }
+      >
+        {(question, lifecycle) => (
+          <QuestionSheet
+            {...question}
+            lifecycle={lifecycle}
+            shortcuts={singleKeyShortcuts}
+            navigation={navigation}
+            onNavigate={navigation.onNavigate}
+            onClose={() => {
+              setSheetRequest(undefined);
+            }}
+            onAnswer={
+              queue.onAnswer
+                ? (...args) => {
+                    if (lifecycle.open) answer(...args);
+                  }
+                : undefined
+            }
+          />
+        )}
+      </OverlayPresence>
+      {review &&
+        (knowledgeReview ? (
+          <KnowledgeFocus
+            review={knowledgeReview}
+            phone={phone}
+            onClose={closeReview}
+            onEntry={(id) => {
+              onOpenAddress(
+                knowledgeReview.context.entryHref?.(id) ?? requestHref(review),
+              );
+            }}
+            onComplete={(label) => {
+              decideReview(review, "Reviewed", label);
+            }}
+          />
+        ) : review.result && ResultReview ? (
+          <ResultReview request={review} onClose={closeReview} />
+        ) : (
+          <RequestReview
+            key={review.id}
+            request={review}
+            phone={phone}
+            navigation={navigation}
+            isDecisionAllowed={() => Boolean(canDecide && onReview)}
+            decide={(verb, label, _held, details) => {
+              decideReview(review, verb, label, details);
+            }}
+            render={({ title, evidence, actions }) => (
+              <Drawer
+                side="end"
+                open
+                onOpenChange={(open) => {
+                  if (!open) closeReview();
+                }}
+              >
+                <DrawerBackdrop />
+                <DrawerContent
+                  className={css.panel}
+                  data-phone={phone || undefined}
+                  initialFocus="[data-home-panel-title]"
+                >
+                  <header>
+                    <DrawerTitle tabIndex={-1} data-home-panel-title="">
+                      {title}
+                    </DrawerTitle>
+                    <IconButton
+                      className={css.touchIcon}
+                      icon={X}
+                      label="Close"
+                      onClick={closeReview}
+                    />
+                  </header>
+                  <div className={css.panelBody}>{evidence}</div>
+                  {actions && (
+                    <footer className={css.panelFoot}>{actions}</footer>
+                  )}
+                </DrawerContent>
+              </Drawer>
+            )}
+          />
+        ))}
+    </>
+  );
+}

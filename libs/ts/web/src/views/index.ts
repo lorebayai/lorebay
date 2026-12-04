@@ -271,3 +271,36 @@ export {
   SpaceNotice,
   type SpaceNoticeData,
 } from "./spaces/spaces/space-notice";
+export {
+  HomePageView,
+  type HomePageViewProps,
+  type HomeSpaceWidget,
+} from "./home/home-page/home-page-view";
+export type {
+  HomeActionScope,
+  HomeAgent,
+  HomeChange,
+  HomeContributor,
+  HomeEdit,
+  HomeFocus,
+  HomeGoal,
+  HomeGoalChange,
+  HomeLayout,
+  HomeMode,
+  HomePanel,
+  HomeQueue,
+  HomeReceipt,
+  HomeSpace,
+  HomeState,
+  HomeWidgetStatus,
+} from "./home/home-page/model";
+export type { LayoutItem } from "./home/home-page/edit";
+export type { Preferences as HomePreferences } from "./home/home-page/widget-options";
+export type { HomeSecondaryData } from "./home/home-page/secondary";
+export type { HomeKnowledgeReview } from "./home/home-page/knowledge-focus";
+export { PersonalLandingView } from "./home/personal-namespace/personal-landing-view";
+export type {
+  PersonalLandingProps,
+  PersonalLandingState,
+  PersonalUpdate,
+} from "./home/personal-namespace/personal-namespace-model";
