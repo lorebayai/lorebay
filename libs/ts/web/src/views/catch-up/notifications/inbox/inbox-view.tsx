@@ -199,10 +199,7 @@ function matchesDecision(
 }
 
 function InboxContent(projection: InboxViewProps) {
-  const { namespaceId, navigation, phone, filters, readTime, recentOutcomes } =
-    projection;
-  const allTab = projection.allTab ?? true;
-  const tab = allTab ? projection.tab : "waiting";
+  const { namespaceId, navigation, phone } = projection;
   const [initialRecordId] = useState(projection.selected?.id);
   const [open, setOpen] = useState(projection.initiallyOpen ?? false);
   const [showEffects, setShowEffects] = useState(
@@ -242,15 +239,10 @@ function InboxContent(projection: InboxViewProps) {
   );
   const [canonical, setCanonical] = useState(projection);
   const latest = useRef(projection);
+  const committedReady = useRef(projection);
 
   const available = isCurrent(projection);
-  if (
-    available &&
-    (canonical.outcomes !== projection.outcomes ||
-      canonical.heldPicks !== projection.heldPicks ||
-      canonical.unread !== projection.unread ||
-      canonical.decisions !== projection.decisions)
-  ) {
+  if (available && canonical !== projection) {
     setCanonical(projection);
     setLocalDecisions(
       Object.fromEntries(
@@ -267,8 +259,13 @@ function InboxContent(projection: InboxViewProps) {
       ),
     );
   }
+  // A stale response may predate an acknowledged write.
+  const snapshot = projection.status === "stale" ? canonical : projection;
+  const { filters, readTime, recentOutcomes } = snapshot;
+  const allTab = snapshot.allTab ?? true;
+  const tab = allTab ? snapshot.tab : "waiting";
   const outcomes = {
-    ...projection.outcomes,
+    ...snapshot.outcomes,
     ...Object.fromEntries(
       Object.entries(localDecisions).map(([id, result]) => [
         id,
@@ -277,23 +274,28 @@ function InboxContent(projection: InboxViewProps) {
     ),
   };
   const heldPicks = {
-    ...projection.heldPicks,
+    ...snapshot.heldPicks,
     ...Object.fromEntries(
       Object.entries(localDecisions).map(([id, result]) => [id, result.held]),
     ),
   };
-  const unread = new Set(projection.unread);
+  const unread = new Set(snapshot.unread);
   for (const [id, read] of Object.entries(localRead)) {
     if (read) unread.delete(id);
     else unread.add(id);
   }
   const view: InboxViewProps = {
-    ...projection,
+    ...snapshot,
+    navigation,
+    phone,
+    status: projection.status,
+    offline: projection.offline,
+    onRetry: projection.onRetry,
     tab,
     outcomes,
     heldPicks,
     unread,
-    errors: { ...errors, ...projection.errors },
+    errors: { ...errors, ...snapshot.errors },
   };
 
   const flush = useCallback(function flushAccepted() {
@@ -331,7 +333,8 @@ function InboxContent(projection: InboxViewProps) {
 
   useLayoutEffect(() => {
     latest.current = projection;
-    if (!available) flush();
+    if (available) committedReady.current = projection;
+    else flush();
   }, [available, projection, flush]);
 
   function accept(action: AcceptedAction) {
@@ -577,8 +580,8 @@ function InboxContent(projection: InboxViewProps) {
         const result = await send(subject, action, answer, details);
         if (!active.current || !result) return;
         if (
-          !isCurrent(latest.current) ||
-          !matchesDecision(latest.current, subject.id, result)
+          !isCurrent(committedReady.current) ||
+          !matchesDecision(committedReady.current, subject.id, result)
         ) {
           setLocalDecisions((previous) => ({
             ...previous,
@@ -599,19 +602,10 @@ function InboxContent(projection: InboxViewProps) {
     });
   }
 
-  function undo(id: string) {
-    const candidates = [
-      ...requests,
-      ...(view.alsoDecide ?? []),
-      ...view.updates.flatMap(({ request }) => (request ? [request] : [])),
-    ];
-    const request =
-      candidates.find((candidate) => candidate.id === id) ??
-      candidates
-        .flatMap(({ fold }) => fold ?? [])
-        .find((candidate) => candidate.id === id);
+  function undo(request: Request) {
+    const { id } = request;
     const binding = localDecisions[id]?.undo ?? view.decisions?.[id]?.undo;
-    if (!request || !binding || !heldPicks[id]) return;
+    if (!binding || !heldPicks[id]) return;
     return () => {
       const subject = requestSubject(namespaceId, request, binding);
       const action = { ...binding };
@@ -667,8 +661,8 @@ function InboxContent(projection: InboxViewProps) {
         await send(subject, read);
         if (
           active.current &&
-          (!isCurrent(latest.current) ||
-            latest.current.unread.has(item.id) === read)
+          (!isCurrent(committedReady.current) ||
+            committedReady.current.unread.has(item.id) === read)
         ) {
           setLocalRead((previous) => ({ ...previous, [item.id]: read }));
         }
@@ -1187,7 +1181,7 @@ function InboxContent(projection: InboxViewProps) {
                               item.id,
                               item.id === view.takenBack
                                 ? takeBack(item, true)
-                                : undo(item.request?.id ?? item.id),
+                                : item.request && undo(item.request),
                             ]),
                           )}
                           end={older}

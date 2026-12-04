@@ -85,7 +85,7 @@ export function InboxRecord({
   focusPane: () => void;
   viewed: Readonly<Record<string, readonly string[]>>;
   onView: (id: string, changes: readonly string[]) => void;
-  undo: (id: string) => (() => void) | undefined;
+  undo: (request: Request) => (() => void) | undefined;
   takeBack: (activity: Activity, undoing?: boolean) => (() => void) | undefined;
   readChange: (activity: Activity, read: boolean) => void;
   busy: ReadonlySet<string>;
@@ -175,6 +175,7 @@ export function InboxRecord({
   };
   const outcome = view.outcomes[id];
   const held = view.heldPicks[id];
+  const undoHold = undo(current);
   const callbacks = view.decisions?.[id];
   const allowed =
     !(view.canDecide && !view.canDecide(current)) &&
@@ -232,12 +233,7 @@ export function InboxRecord({
             words: `${outcome.verb} ${outcome.answer}`,
             detail: "Offline · Held until you’re back online.",
             when: current.age,
-            action: {
-              label: "Undo",
-              run: () => {
-                undo(id);
-              },
-            },
+            action: undoHold && { label: "Undo", run: undoHold },
           }
         : receipt || outcome
           ? undefined
@@ -291,7 +287,7 @@ export function InboxRecord({
                 choose={() => {
                   openFoldChild(child.id);
                 }}
-                onUndo={undo(child.id)}
+                onUndo={undo(child)}
               />
             );
           })}
@@ -407,7 +403,7 @@ export function InboxRecord({
         onView={(changes) => {
           onView(id, changes);
         }}
-        onUndo={undo(id)}
+        onUndo={undoHold}
       />
       {reassigning && form}
     </>

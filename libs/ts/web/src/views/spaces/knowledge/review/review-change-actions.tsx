@@ -113,7 +113,10 @@ export function ReviewChangeActions({
   const viewed = isViewed(id);
   const mustView = revised && !viewed;
   const canEdit =
-    !ownParty && kind !== "remove" && (kind !== "move" || folders.length > 0);
+    !ownParty &&
+    !(rule && change.stepUp) &&
+    kind !== "remove" &&
+    (kind !== "move" || folders.length > 0);
 
   if (form === "decline") {
     return (

@@ -264,12 +264,16 @@ export function FocusedReview({
     !ownParty && !viewer && !reversalBlocked
       ? pending.find(({ id }) => id === confirmation && ruleIds.has(id))
       : undefined;
+  const confirmationDraft =
+    confirmationRule && !confirmationRule.stepUp
+      ? ruleDrafts[confirmationRule.id]
+      : undefined;
   const impact =
     confirmationRule &&
     ruleImpact(
       context,
       confirmationRule,
-      reviewAfter(confirmationRule, ruleDrafts[confirmationRule.id], context),
+      reviewAfter(confirmationRule, confirmationDraft, context),
     );
   const settled = Object.fromEntries(
     reviewable.flatMap(({ id }) => {
@@ -509,6 +513,7 @@ export function FocusedReview({
     },
     onConfirm: (change: Change, edits?: ReviewEdits) => {
       if (edits !== undefined) {
+        if (change.stepUp) return;
         setRuleDrafts((previous) => ({ ...previous, [change.id]: edits }));
       }
       openStepUp(change);
@@ -855,9 +860,8 @@ export function FocusedReview({
   }
 
   if (confirmationRule) {
-    const draft = ruleDrafts[confirmationRule.id];
-    const operation = ruleOperation(confirmationRule, context);
     const stepUp = confirmationRule.stepUp;
+    const operation = ruleOperation(confirmationRule, context);
     const handoff =
       stepUp &&
       isReleased("step_up", navigation.released) &&
@@ -880,7 +884,7 @@ export function FocusedReview({
             return;
           }
           closeStepUp();
-          finish(confirmationRule, { kind: "approved", ...draft });
+          finish(confirmationRule, { kind: "approved", ...confirmationDraft });
         }}
       >
         Approve Rule
@@ -905,7 +909,7 @@ export function FocusedReview({
         </header>
         <RuleConfirmation
           rule={confirmationRule}
-          after={reviewAfter(confirmationRule, draft, context)}
+          after={reviewAfter(confirmationRule, confirmationDraft, context)}
           entries={links}
           impact={impact}
           context={context}

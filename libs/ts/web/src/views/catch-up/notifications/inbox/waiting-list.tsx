@@ -58,7 +58,7 @@ export function WaitingList({
   selected?: string;
   also: readonly Request[];
   end?: ReactNode;
-  undo: (id: string) => (() => void) | undefined;
+  undo: (request: Request) => (() => void) | undefined;
   undoTakeBack: (item: Activity) => (() => void) | undefined;
   zones: readonly string[];
   toggle: (value: string[]) => void;
@@ -92,7 +92,7 @@ export function WaitingList({
           pick(row.id, "queue", keyboard);
         }}
         outcomeCue={view.recentOutcomes.has(row.id) && cues.has(row.id)}
-        onUndo={undo(row.id)}
+        onUndo={undo(row)}
       />
     );
   }

@@ -224,6 +224,7 @@ export function FeedView(props: FeedViewProps) {
         phone={props.phone}
         backLabel={props.backLabel}
         backHref={allowedRouteHref(base, navigation, props.backHref)}
+        onBack={props.backHref === undefined ? props.onBack : undefined}
         onNavigate={props.onBack ?? navigation.onNavigate}
       />
     );
