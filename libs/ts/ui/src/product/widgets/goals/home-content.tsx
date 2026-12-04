@@ -16,6 +16,7 @@ import {
   type OpenRecord,
   type WidgetRequest,
 } from "@lorebay/ui/widget-content";
+import { GoalHealthCounts } from "../my-goals/my-goals";
 const pipWords = {
   passed: "passed",
   says: "claimed pass",
@@ -124,13 +125,27 @@ export function HomeGoals({
             : "You own no goals yet"}
       </p>
     );
-  return (
+  const compactSpace = phone && variant === "check-progress";
+  const counts = { off: 0, risk: 0, on: 0 };
+  if (compactSpace) {
+    for (const { state } of goals) {
+      if (state === "off" || state === "risk" || state === "on")
+        counts[state]++;
+    }
+  }
+  const firstGoal = compactSpace
+    ? (goals.find(({ state }) => state === "off") ??
+      goals.find(({ state }) => state === "risk") ??
+      goals[0])
+    : undefined;
+  const visibleGoals = (firstGoal ? [firstGoal] : goals).slice(0, limit);
+  const list = (
     <ul
       className={css.goalList}
       data-phone={phone || undefined}
       data-variant={variant}
     >
-      {goals.slice(0, limit).map((goal) => {
+      {visibleGoals.map((goal) => {
         const word = healthWords[goal.state] ?? "On track";
         const href = `${spaces.find(({ id }) => id === goal.space)?.href ?? "/spaces"}/goals/${goal.key}`;
         const states = checkStates(goal);
@@ -278,5 +293,13 @@ export function HomeGoals({
         );
       })}
     </ul>
+  );
+  return compactSpace ? (
+    <>
+      <GoalHealthCounts counts={counts} />
+      {list}
+    </>
+  ) : (
+    list
   );
 }

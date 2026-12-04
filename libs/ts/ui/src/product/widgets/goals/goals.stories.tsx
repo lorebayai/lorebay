@@ -94,6 +94,9 @@ export const Phone: Story = {
 
 function OverviewGoals({ phone = false }: { phone?: boolean }) {
   const [opened, setOpened] = useState("");
+  const goals = world.goals.filter(
+    (goal) => goal.space === storyGoalsSpace?.id && goal.state !== "achieved",
+  );
   return (
     <main>
       <h1>Goals</h1>
@@ -107,7 +110,7 @@ function OverviewGoals({ phone = false }: { phone?: boolean }) {
           name,
           href: `/${world.org.slug}/${id}`,
         }))}
-        goals={world.goals.slice(0, 3).map((goal) => ({
+        goals={goals.map((goal) => ({
           key: goal.key,
           name: phone ? "مراجعة ملفات الإطلاق الدولية " + goal.name : goal.name,
           space: goal.space,
@@ -129,6 +132,7 @@ function OverviewGoals({ phone = false }: { phone?: boolean }) {
 export const SpaceOverview: Story = { render: () => <OverviewGoals /> };
 export const SpaceOverviewOnPhone: Story = {
   render: () => <OverviewGoals phone />,
+  globals: { viewport: { value: "phone", isRotated: false } },
 };
 
 function EditableGoals(args: GoalsProps) {
@@ -181,6 +185,11 @@ export const FailedThenRetry: Story = {
 export const WorstCase: Story = {
   args: { size: "M", spaceId: undefined, goals: storyGoalsWorstCase },
   parameters: { width: "case" },
+};
+
+export const WorstCasePhone: Story = {
+  ...Phone,
+  args: { ...WorstCase.args, size: "phone" },
 };
 
 function ScopedGoals(args: GoalsProps) {

@@ -68,7 +68,7 @@ import { AskedByYou } from "../widgets/asked-by-you";
 import { storyAskedByYouInput } from "../widgets/asked-by-you/asked-by-you.fixtures";
 import { Goals } from "../widgets/goals";
 import { storyGoalsInput } from "../widgets/goals/goals.fixtures";
-import { MyGoals } from "../widgets/my-goals";
+import { GoalWidget, MyGoals } from "../widgets/my-goals";
 import { storyViewerId } from "../widgets/my-goals/my-goals.fixtures";
 import { ThisWeek } from "../widgets/this-week";
 import { storyThisWeekHome } from "../widgets/this-week/this-week.fixtures";
@@ -476,9 +476,10 @@ function ShellSpecimen({
       currentSpace &&
       currentSection?.id === "goals"
     ) {
-      const goalCount = storyGoalsInput.filter(
+      const spaceGoals = storyGoalsInput.filter(
         ({ space }) => space?.id === currentSpace.id,
-      ).length;
+      );
+      const goalCount = spaceGoals.length;
       return (
         <>
           <Header title="Goals" section>
@@ -486,10 +487,13 @@ function ShellSpecimen({
             {currentSpace.name}
           </Header>
           <MarkLinkedGoal name={route.goal}>
-            <Goals
-              goals={storyGoalsInput}
-              spaceId={currentSpace.id}
+            <GoalWidget
+              title="Goals"
+              goals={spaceGoals}
               size={compact ? "phone" : "L"}
+              marker="owner"
+              showSpace={false}
+              phoneRows={goalCount}
               headingLevel={2}
             />
           </MarkLinkedGoal>

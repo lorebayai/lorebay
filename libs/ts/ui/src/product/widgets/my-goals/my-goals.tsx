@@ -102,6 +102,26 @@ function scopedGoals(
   return goals.filter(({ space }) => space && ids.has(space.id));
 }
 
+export function GoalHealthCounts({
+  counts,
+}: {
+  counts: Record<GoalWidgetHealth, number>;
+}) {
+  return (
+    <CountStrip
+      name="Goals by health"
+      by="state"
+      items={healthItems.map(({ id, label, tone }) => ({
+        id,
+        label: label.toLowerCase(),
+        tone,
+        count: counts[id],
+        loud: id === "off" && counts.off > 0,
+      }))}
+    />
+  );
+}
+
 function GoalRing({
   on,
   off,
@@ -185,17 +205,7 @@ export function GoalWidget({
   const body = total > 0 && (
     <div className={styles.body}>
       {compact ? (
-        <CountStrip
-          name="Goals by health"
-          by="state"
-          items={healthItems.map(({ id, label, tone }) => ({
-            id,
-            label: label.toLowerCase(),
-            tone,
-            count: counts[id],
-            loud: id === "off" && counts.off > 0,
-          }))}
-        />
+        <GoalHealthCounts counts={counts} />
       ) : (
         <GoalRing {...counts} total={total} />
       )}

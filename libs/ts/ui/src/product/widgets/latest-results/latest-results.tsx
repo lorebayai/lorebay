@@ -45,7 +45,7 @@ const countWords = [
   "Seven",
   "Eight",
 ];
-const sizeLimits = { S: 3, M: 5, L: 8, phone: 5 };
+export const latestResultsSizeLimits = { S: 3, M: 5, L: 8, phone: 5 };
 const number = new Intl.NumberFormat("en-US");
 const byName = new Intl.Collator("en-US");
 const dayLabel = new Intl.DateTimeFormat("en-US", {
@@ -266,6 +266,10 @@ export function LatestResults({
     }
     return newest;
   });
+  const displayed =
+    variant === "cover-shelf" && size !== "phone"
+      ? sorted
+      : sorted.slice(0, latestResultsSizeLimits[size]);
   const empty = {
     kind: "empty",
     message: "No results yet",
@@ -356,7 +360,7 @@ export function LatestResults({
           <FileShelf
             title="Latest results"
             variant="deliveries"
-            items={sorted.map((result) => ({
+            items={displayed.map((result) => ({
               id: result.id,
               title: result.title,
               preview: result.file.preview ?? {
@@ -410,7 +414,7 @@ export function LatestResults({
                 aria-label="Delivered results"
                 className={isLarge ? styles.mosaic : styles.shelf}
               >
-                {sorted.slice(0, sizeLimits[size]).map((result) => (
+                {displayed.map((result) => (
                   <li key={result.id}>
                     <ResultCard result={result} />
                   </li>

@@ -7,13 +7,13 @@ import {
   Empty,
   Pages,
   inScope,
-  sizeLimit,
   type WidgetContentProps,
 } from "@lorebay/ui/widget-content";
 import css from "../widget-content/widget-content.module.css";
 import {
   Arrivals,
   arrivalPoints,
+  latestResultsSizeLimits,
   type LatestResultsHistoricalArrival,
 } from "./latest-results";
 type CoverKind = "page" | "letter" | "slide" | "grid";
@@ -249,13 +249,14 @@ export function HomeLatestResults({
     );
   }
 
+  const limit = preview ? 3 : latestResultsSizeLimits[phone ? "phone" : size];
   return (
     <>
       {records.length > 0 &&
         (fullList ? (
           <Pages records={records}>{shelf}</Pages>
         ) : (
-          shelf(records.slice(0, preview ? 3 : sizeLimit[size]))
+          shelf(records.slice(0, limit))
         ))}
       {arrivals}
     </>

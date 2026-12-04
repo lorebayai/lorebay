@@ -60,7 +60,7 @@ export function Goals({
       scope={scope}
       marker="owner"
       showSpace={false}
-      phoneRows={3}
+      phoneRows={1}
       seeAll={seeAll && { ...seeAll, label: "See all goals" }}
       state={
         emptyState
