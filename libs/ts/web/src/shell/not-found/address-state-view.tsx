@@ -83,6 +83,11 @@ export function AddressStateView(props: AddressStateViewProps) {
       <Button
         size={size}
         variant="primary"
+        className={
+          props.outside === "standalone" && props.retryHref
+            ? styles.standaloneRetry
+            : undefined
+        }
         render={props.retryHref ? <a href={props.retryHref} /> : undefined}
         onClick={props.onRetry}
       >

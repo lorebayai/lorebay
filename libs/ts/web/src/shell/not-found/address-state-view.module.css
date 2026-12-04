@@ -52,3 +52,7 @@
   inline-size: min(100%, 30rem);
   padding-block-start: clamp(var(--space-lg), 5dvh, var(--space-2xl));
 }
+
+.standaloneRetry {
+  box-sizing: border-box;
+}
