@@ -572,8 +572,11 @@ export function MyAgentsView({
     );
 
   const offline = state === "offline-cached";
-  const records = page ? uniqueAgentRows(suppliedRecords) : suppliedRecords;
-  const recent = page ? uniqueAgentRows(history) : history;
+  const seen = page && new Set<string>();
+  const records = seen
+    ? uniqueAgentRows(suppliedRecords, seen)
+    : suppliedRecords;
+  const recent = seen ? uniqueAgentRows(history, seen) : history;
   const navigation: RouteNavigation = {
     ...navigationInput,
     released: frame.released,

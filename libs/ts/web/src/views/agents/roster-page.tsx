@@ -18,8 +18,8 @@ export type AgentRosterPage = {
 
 export function uniqueAgentRows<Row extends { id: string }>(
   rows: readonly Row[],
+  seen = new Set<string>(),
 ) {
-  const seen = new Set<string>();
   return rows.filter(({ id }) => {
     if (seen.has(id)) return false;
     seen.add(id);
