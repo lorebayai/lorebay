@@ -1,0 +1,278 @@
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::Utc;
+use lorebay_database::{Database, WriteError};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ColumnTrait, Condition, DbErr, EntityTrait, QueryFilter, Set};
+use thiserror::Error;
+use tokio::sync::mpsc::unbounded_channel;
+use tokio::task::{JoinHandle, JoinSet};
+use tokio::time::{Instant, sleep};
+use tokio_util::sync::CancellationToken;
+use tracing::{error, warn};
+use typed_builder::TypedBuilder;
+
+use crate::entity::job_lease;
+use crate::supervisor::Supervisor;
+use crate::{Job, JobContext, JobLeases, LeaseKey, ProcessRole, RunMode};
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RunnerSettings {
+    pub database: Database,
+    pub leases: Arc<dyn JobLeases>,
+    pub roles: Vec<ProcessRole>,
+}
+
+#[derive(Debug, Error)]
+pub enum RunnerError {
+    #[error(transparent)]
+    Database(#[from] DbErr),
+    #[error("jobs {first} and {second} share lease key {key}")]
+    DuplicateLeaseKey {
+        first: String,
+        second: String,
+        key: i32,
+    },
+    #[error("lease key {key} belongs to job {holder}, not {job}")]
+    LeaseKeyTaken {
+        job: String,
+        holder: String,
+        key: i32,
+    },
+}
+
+pub struct JobRunner;
+
+impl JobRunner {
+    /// Starts jobs in the configured roles, attempting to take each lease before returning.
+    pub async fn start(
+        settings: RunnerSettings,
+        jobs: Vec<Arc<dyn Job>>,
+    ) -> Result<RunningJobs, RunnerError> {
+        check_lease_keys(&jobs)?;
+        let stop = CancellationToken::new();
+        let mut leased = BTreeMap::new();
+        let mut claims = Vec::new();
+        for job in jobs {
+            if !settings.roles.contains(&job.role()) {
+                continue;
+            }
+            match job.mode() {
+                RunMode::Leased(key) => {
+                    leased.insert(key, job);
+                }
+                RunMode::ClaimsRows => claims.push(job),
+            }
+        }
+
+        let supervisor = if leased.is_empty() {
+            None
+        } else {
+            register_leases(&settings.database, &leased).await?;
+            let supervisor = Supervisor::new(&settings, stop.clone(), leased);
+            Some(supervisor.start().await)
+        };
+        let claims = claims
+            .into_iter()
+            .map(|job| tokio::spawn(run_claims(job, settings.database.clone(), stop.clone())))
+            .collect();
+        Ok(RunningJobs {
+            stop,
+            supervisor,
+            claims,
+        })
+    }
+}
+
+/// A runner's active jobs. Dropping this handle signals them to stop.
+pub struct RunningJobs {
+    stop: CancellationToken,
+    supervisor: Option<JoinHandle<()>>,
+    claims: Vec<JoinHandle<()>>,
+}
+
+impl RunningJobs {
+    /// Lets jobs finish their current steps, frees their leases and closes the lease session.
+    pub async fn stop(mut self) {
+        self.stop.cancel();
+        if let Some(task) = self.supervisor.take() {
+            join_runner(task).await;
+        }
+        for task in self.claims.drain(..) {
+            join_runner(task).await;
+        }
+    }
+}
+
+impl Drop for RunningJobs {
+    fn drop(&mut self) {
+        self.stop.cancel();
+    }
+}
+
+const FIRST_BACKOFF: Duration = Duration::from_secs(1);
+const MAX_BACKOFF: Duration = Duration::from_secs(60);
+const BACKOFF_RESET: Duration = Duration::from_secs(60);
+
+pub(crate) enum RunOutcome {
+    Ended,
+    Stalled,
+}
+
+pub(crate) struct RestartBackoff {
+    delay: Duration,
+}
+
+impl Default for RestartBackoff {
+    fn default() -> Self {
+        Self {
+            delay: FIRST_BACKOFF,
+        }
+    }
+}
+
+impl RestartBackoff {
+    pub(crate) fn next_delay(&mut self, run_time: Duration) -> Duration {
+        self.reset_after(run_time);
+        let delay = self.delay;
+        self.delay = (delay * 2).min(MAX_BACKOFF);
+        delay
+    }
+
+    pub(crate) fn reset_after(&mut self, run_time: Duration) {
+        if run_time >= BACKOFF_RESET {
+            self.delay = FIRST_BACKOFF;
+        }
+    }
+}
+
+pub(crate) async fn run_job_once(
+    job: Arc<dyn Job>,
+    database: Database,
+    stop: CancellationToken,
+) -> RunOutcome {
+    // Each run owns its stall receiver, so a report can only cancel the run that sent it.
+    let (stalls, mut reports) = unbounded_channel();
+    let context = JobContext::new(database, stop, stalls, job.key().to_owned());
+    if context.is_stopping() {
+        return RunOutcome::Ended;
+    }
+    tokio::select! {
+        biased;
+        Some(key) = reports.recv() => {
+            error!(job = %key, "job step stalled");
+            RunOutcome::Stalled
+        }
+        result = job.run(&context) => {
+            match result {
+                Err(error) => error!(job = job.key(), %error, "job failed"),
+                Ok(()) if !context.is_stopping() => warn!(job = job.key(), "job returned before shutdown"),
+                Ok(()) => {}
+            }
+            RunOutcome::Ended
+        }
+    }
+}
+
+fn check_lease_keys(jobs: &[Arc<dyn Job>]) -> Result<(), RunnerError> {
+    let mut keys = HashMap::new();
+    for job in jobs {
+        if let RunMode::Leased(key) = job.mode()
+            && let Some(first) = keys.insert(key, job.key())
+        {
+            return Err(RunnerError::DuplicateLeaseKey {
+                first: first.to_owned(),
+                second: job.key().to_owned(),
+                key: key.get(),
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn register_leases(
+    database: &Database,
+    leased: &BTreeMap<LeaseKey, Arc<dyn Job>>,
+) -> Result<(), RunnerError> {
+    let created_at = Utc::now().fixed_offset();
+    database
+        .write(async |transaction| {
+            let rows: Vec<_> = leased
+                .iter()
+                .map(|(&key, job)| job_lease::ActiveModel {
+                    job: Set(job.key().to_owned()),
+                    lock_key: Set(key.get()),
+                    created_at: Set(created_at),
+                })
+                .collect();
+            job_lease::Entity::insert_many(rows)
+                .on_conflict(OnConflict::new().do_nothing().to_owned())
+                .exec_without_returning(transaction)
+                .await?;
+
+            let registered = job_lease::Entity::find()
+                .filter(
+                    Condition::any()
+                        .add(job_lease::Column::Job.is_in(leased.values().map(|job| job.key())))
+                        .add(job_lease::Column::LockKey.is_in(leased.keys().map(|key| key.get()))),
+                )
+                .all(transaction)
+                .await?;
+            check_lease_bindings(leased, &registered)
+        })
+        .await
+        .map_err(|error| match error {
+            WriteError::Database(error) => error.into(),
+            WriteError::Operation(error) => error,
+            WriteError::Timeout => DbErr::Custom(error.to_string()).into(),
+        })
+}
+
+fn check_lease_bindings(
+    leased: &BTreeMap<LeaseKey, Arc<dyn Job>>,
+    registered: &[job_lease::Model],
+) -> Result<(), RunnerError> {
+    let by_key: HashMap<_, _> = registered.iter().map(|row| (row.lock_key, row)).collect();
+    for (&key, job) in leased {
+        let binding = by_key
+            .get(&key.get())
+            .copied()
+            .or_else(|| registered.iter().find(|row| row.job == job.key()))
+            .ok_or_else(|| DbErr::RecordNotFound("the job has no lease binding".into()))?;
+        if binding.lock_key != key.get() || binding.job != job.key() {
+            return Err(RunnerError::LeaseKeyTaken {
+                job: job.key().to_owned(),
+                holder: binding.job.clone(),
+                key: binding.lock_key,
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn run_claims(job: Arc<dyn Job>, database: Database, stop: CancellationToken) {
+    let mut backoff = RestartBackoff::default();
+    let mut running = JoinSet::new();
+    while !stop.is_cancelled() {
+        let started = Instant::now();
+        running.spawn(run_job_once(job.clone(), database.clone(), stop.clone()));
+        if let Some(Err(error)) = running.join_next().await {
+            error!(job = job.key(), %error, "claims-rows job task failed");
+        }
+        let delay = backoff.next_delay(started.elapsed());
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => break,
+            () = sleep(delay) => {}
+        }
+    }
+}
+
+async fn join_runner(task: JoinHandle<()>) {
+    if let Err(error) = task.await {
+        error!(%error, "job supervision task failed");
+    }
+}

@@ -2965,13 +2965,20 @@ name = "lorebay-jobs"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "chrono",
  "futures-util",
  "lorebay-database",
+ "lorebay-testkit",
  "lorebay-types",
  "sea-orm",
  "sea-orm-migration",
+ "serde",
+ "thiserror",
  "tokio",
+ "tokio-util",
+ "tracing",
  "typed-builder",
+ "uuid",
 ]
 
 [[package]]
