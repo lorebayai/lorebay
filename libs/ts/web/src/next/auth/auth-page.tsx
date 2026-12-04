@@ -38,11 +38,14 @@ export function withAuthPageRetry<Args extends unknown[]>(
       )
         throw error;
       return (
-        <AddressStateView
-          state="error"
-          outside="standalone"
-          retryHref={url.href}
-        />
+        <>
+          {url.searchParams.has("code") && <StripCode />}
+          <AddressStateView
+            state="error"
+            outside="standalone"
+            retryHref={url.href}
+          />
+        </>
       );
     }
   };
