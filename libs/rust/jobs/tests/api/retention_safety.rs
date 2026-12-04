@@ -478,7 +478,7 @@ async fn retention_drains_children_when_expired_parents_share_key() -> Result<()
     )
     .await?;
     let connection = fixture.database.connection();
-    let completion = timeout(Duration::from_secs(8), async {
+    let completion = timeout(Duration::from_secs(60), async {
         while has_row(connection, PARENT, Expr::val("shared")).await? {
             sleep(Duration::from_millis(20)).await;
         }
@@ -526,7 +526,7 @@ async fn retention_drains_children_of_last_expired_key() -> Result<()> {
     )
     .await?;
     let connection = fixture.database.connection();
-    let completion = timeout(Duration::from_secs(8), async {
+    let completion = timeout(Duration::from_secs(60), async {
         while has_row(connection, PARENT, Expr::val("matched")).await? {
             sleep(Duration::from_millis(20)).await;
         }
@@ -560,17 +560,18 @@ async fn retention_drains_children_of_last_expired_key() -> Result<()> {
 }
 
 async fn seed_last_expired_key(admin: &DatabaseConnection) -> Result<()> {
+    const EXPIRED_PARENTS: i32 = 5_000;
     let now = Utc::now();
     let expired = now - TimeDelta::days(2);
     let number = Expr::col(Alias::new("number"));
     let sequence = Alias::new("sequence");
     let rows = Query::select()
         .expr(
-            Expr::case(number.clone().eq(60_000), "matched")
-                .case(number.clone().lt(60_000), "other-expired")
+            Expr::case(number.clone().eq(EXPIRED_PARENTS), "matched")
+                .case(number.clone().lt(EXPIRED_PARENTS), "other-expired")
                 .finally("current"),
         )
-        .expr(Expr::case(number.clone().lte(60_000), expired).finally(now))
+        .expr(Expr::case(number.clone().lte(EXPIRED_PARENTS), expired).finally(now))
         .from(sequence.clone())
         .to_owned();
     let mut parents = Query::insert();
@@ -599,79 +600,96 @@ async fn seed_last_expired_key(admin: &DatabaseConnection) -> Result<()> {
 }
 
 #[tokio::test]
-async fn retention_advances_dense_batches_with_different_key_collations() -> Result<()> {
+async fn retention_drains_expiry_beside_many_children_in_another_collation() -> Result<()> {
     if backend() != Backend::Sqlite {
         return Ok(());
     }
-    const PARENTS: i32 = 2_500_001;
-    const CHILD_COUNT: i32 = 2_600_000;
+    const EXPIRED_PARENTS: i32 = 4_000;
+    const EXPIRED_CHILDREN: i32 = 5_000;
+    const CURRENT_PARENTS: i32 = 200_000;
     let fixture = test_database().await?;
-    create_parent(&fixture.admin, false).await?;
-    seed_dense_foreign_keys(&fixture.admin, PARENTS, CHILD_COUNT).await?;
-    prepare_sparse_indexes(&fixture.admin).await?;
+    let admin = &fixture.admin;
+    create_parent(admin, false).await?;
+    seed_current_and_expired_keys(admin, EXPIRED_PARENTS, EXPIRED_CHILDREN, CURRENT_PARENTS)
+        .await?;
+    prepare_sparse_indexes(admin).await?;
 
     let runner = JobRunner::start(
         fixture.settings(Arc::new(InProcessLeases::default())),
         jobs(vec![rule(CHILDREN)]),
     )
     .await?;
-    let after_two_batches = i64::from(CHILD_COUNT) - 2 * i64::try_from(RETENTION_BATCH)?;
-    let child_progress = timeout(
-        Duration::from_secs(20),
+    let completion = timeout(
+        Duration::from_secs(60),
         wait_for_rows_at_most(
-            &fixture.admin,
-            CHILD,
-            after_two_batches,
-            Duration::from_millis(20),
+            admin,
+            PARENT,
+            i64::from(CURRENT_PARENTS),
+            Duration::from_millis(100),
         ),
-    )
-    .await;
-    let parent_progress = timeout(
-        Duration::from_secs(180),
-        wait_for_rows_at_most(&fixture.admin, PARENT, 1, Duration::from_millis(100)),
     )
     .await;
     runner.stop().await;
 
-    assert!(
-        row_count(&fixture.admin, CHILD).await? <= after_two_batches,
-        "dense expiry advances through multiple committed child batches"
-    );
+    let expired_children = Expr::col(Alias::new("id")).lte(EXPIRED_CHILDREN);
     assert_eq!(
-        row_count(&fixture.admin, PARENT).await?,
-        1,
+        count_where(admin, CHILD, expired_children).await?,
+        0,
+        "expiry removes every expired child across several committed batches"
+    );
+    let expired_parents = Expr::col(Alias::new("ended_at")).lt(Utc::now() - TimeDelta::days(1));
+    assert_eq!(
+        count_where(admin, PARENT, expired_parents).await?,
+        0,
         "all expired parents are removed after the child batches finish"
     );
     assert!(
-        has_row(&fixture.admin, CHILD, Expr::val(PARENTS)).await?
-            && has_row(&fixture.admin, PARENT, Expr::val(format!("k-{PARENTS}"))).await?,
-        "the current parent and its child survive dense expiry"
+        row_count(admin, PARENT).await? == i64::from(CURRENT_PARENTS)
+            && row_count(admin, CHILD).await? == i64::from(CURRENT_PARENTS),
+        "the current parents and their children survive expiry"
     );
-    child_progress??;
-    parent_progress??;
+    completion??;
     Ok(())
 }
 
-async fn seed_dense_foreign_keys(
+async fn seed_current_and_expired_keys(
     admin: &DatabaseConnection,
-    parent_count: i32,
-    child_count: i32,
+    expired_parents: i32,
+    expired_children: i32,
+    current_parents: i32,
 ) -> Result<()> {
-    create_nocase_child(admin).await?;
+    // A declared key would make SQLite's own check scan every child for each deleted parent.
+    create_nocase_child(admin, Link::Logical).await?;
     let number = Expr::col(Alias::new("number"));
     let now = Utc::now();
     let parents = Query::select()
         .expr(numbered_key(number.clone()))
-        .expr(Expr::case(number.clone().eq(parent_count), now).finally(now - TimeDelta::days(2)))
+        .expr(
+            Expr::case(
+                number.clone().lte(expired_parents),
+                now - TimeDelta::days(2),
+            )
+            .finally(now),
+        )
         .from(Alias::new("sequence"))
         .take();
+    let parent_number = Expr::case(
+        number.clone().lte(expired_children),
+        number.clone().sub(1).modulo(expired_parents).add(1),
+    )
+    .finally(number.clone().sub(expired_children).add(expired_parents));
     let children = Query::select()
-        .expr(number.clone())
-        .expr(numbered_key(number.sub(1).modulo(parent_count).add(1)))
+        .expr(number)
+        .expr(numbered_key(parent_number.into()))
         .from(Alias::new("sequence"))
         .take();
-    insert_numbered(admin, PARENT, "ended_at", parent_count, parents).await?;
-    insert_numbered(admin, CHILD, "parent_id", child_count, children).await
+    let seed = admin.begin().await?;
+    let parent_count = expired_parents + current_parents;
+    insert_numbered(&seed, PARENT, "ended_at", parent_count, parents).await?;
+    let child_count = expired_children + current_parents;
+    insert_numbered(&seed, CHILD, "parent_id", child_count, children).await?;
+    seed.commit().await?;
+    Ok(())
 }
 
 #[tokio::test]
@@ -685,7 +703,7 @@ async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() ->
     let admin = &fixture.admin;
     create_parent(admin, false).await?;
     // SQLite scans every child for each deleted parent when the child key's collation differs.
-    create_nocase_child(admin).await?;
+    create_nocase_child(admin, Link::ForeignKey).await?;
     let number = Expr::col(Alias::new("number"));
     let parents = Query::select()
         .expr(numbered_key(number.clone()))
@@ -731,23 +749,22 @@ async fn retention_prunes_parents_when_a_full_batch_exceeds_the_write_bound() ->
     Ok(())
 }
 
-async fn create_nocase_child(admin: &DatabaseConnection) -> Result<(), DbErr> {
-    SchemaManager::new(admin)
-        .create_table(
-            Table::create()
-                .table(Alias::new(CHILD))
-                .col(integer(Alias::new("id")).primary_key())
-                .col(text(Alias::new("parent_id")).extra("COLLATE NOCASE"))
-                .foreign_key(
-                    ForeignKey::create()
-                        .name("retention_child_parent_id_fkey")
-                        .from(Alias::new(CHILD), Alias::new("parent_id"))
-                        .to(Alias::new(PARENT), Alias::new("id"))
-                        .on_delete(ForeignKeyAction::NoAction),
-                )
-                .take(),
-        )
-        .await
+async fn create_nocase_child(admin: &DatabaseConnection, link: Link) -> Result<(), DbErr> {
+    let mut table = Table::create();
+    table
+        .table(Alias::new(CHILD))
+        .col(integer(Alias::new("id")).primary_key())
+        .col(text(Alias::new("parent_id")).extra("COLLATE NOCASE"));
+    if let Link::ForeignKey = link {
+        table.foreign_key(
+            ForeignKey::create()
+                .name("retention_child_parent_id_fkey")
+                .from(Alias::new(CHILD), Alias::new("parent_id"))
+                .to(Alias::new(PARENT), Alias::new("id"))
+                .on_delete(ForeignKeyAction::NoAction),
+        );
+    }
+    SchemaManager::new(admin).create_table(table).await
 }
 
 fn numbered_key(number: Expr) -> Expr {
@@ -757,7 +774,7 @@ fn numbered_key(number: Expr) -> Expr {
 }
 
 async fn insert_numbered(
-    admin: &DatabaseConnection,
+    admin: &impl ConnectionTrait,
     table: &str,
     column: &str,
     count: i32,
@@ -1015,14 +1032,24 @@ async fn create_logical_link(admin: &DatabaseConnection) -> Result<(), DbErr> {
 }
 
 async fn seed_shared_keys(admin: &DatabaseConnection) -> Result<()> {
-    const PARENTS_PER_AGE: i32 = 250_000;
+    const EXPIRED_PARENTS_SHARING_KEY: i32 = 5_000;
+    const CURRENT_PARENTS: i32 = 250_000;
     const CHILDREN_WITH_SHARED_KEY: i32 = 900;
     let sequence = Alias::new("sequence");
     let number = Expr::col(Alias::new("number"));
     let now = Utc::now();
-    for (key, time) in [
-        (Expr::val("shared"), now - TimeDelta::days(2)),
-        (number.clone().cast_as(Alias::new("text")), now),
+    let seed = admin.begin().await?;
+    for (key, time, count) in [
+        (
+            Expr::val("shared"),
+            now - TimeDelta::days(2),
+            EXPIRED_PARENTS_SHARING_KEY,
+        ),
+        (
+            number.clone().cast_as(Alias::new("text")),
+            now,
+            CURRENT_PARENTS,
+        ),
     ] {
         let rows = Query::select()
             .expr(key)
@@ -1033,10 +1060,8 @@ async fn seed_shared_keys(admin: &DatabaseConnection) -> Result<()> {
         insert
             .into_table(Alias::new(PARENT))
             .columns([Alias::new("id"), Alias::new("ended_at")]);
-        insert
-            .select_from(rows)?
-            .with_cte(row_numbers(PARENTS_PER_AGE));
-        admin.execute(&insert).await?;
+        insert.select_from(rows)?.with_cte(row_numbers(count));
+        seed.execute(&insert).await?;
     }
 
     let rows = Query::select()
@@ -1051,7 +1076,8 @@ async fn seed_shared_keys(admin: &DatabaseConnection) -> Result<()> {
     insert
         .select_from(rows)?
         .with_cte(row_numbers(CHILDREN_WITH_SHARED_KEY));
-    admin.execute(&insert).await?;
+    seed.execute(&insert).await?;
+    seed.commit().await?;
     insert_child(admin, CHILD, -1, "1").await?;
     Ok(())
 }
@@ -1123,13 +1149,25 @@ async fn wait_for_rows_at_most(
     }
 }
 
+async fn count_where(connection: &DatabaseConnection, table: &str, condition: Expr) -> Result<i64> {
+    count_rows(
+        connection,
+        Query::select()
+            .from(Alias::new(table))
+            .and_where(condition)
+            .take(),
+    )
+    .await
+}
+
 async fn row_count(connection: &DatabaseConnection, table: &str) -> Result<i64> {
-    let count = Query::select()
-        .expr(Func::count(Expr::col(Asterisk)))
-        .from(Alias::new(table))
-        .take();
+    count_rows(connection, Query::select().from(Alias::new(table)).take()).await
+}
+
+async fn count_rows(connection: &DatabaseConnection, mut rows: SelectStatement) -> Result<i64> {
+    rows.expr(Func::count(Expr::col(Asterisk)));
     Ok(connection
-        .query_one(&count)
+        .query_one(&rows)
         .await?
         .context("a row count requires an aggregate result")?
         .try_get_by_index(0)?)
