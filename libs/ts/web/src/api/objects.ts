@@ -52,7 +52,7 @@ export const getRequest = {
     kind: z.string(),
     target: z.object({ kind: z.string(), title: z.string() }),
     space,
-    decisions: z.array(z.record(z.string(), z.unknown())),
+    decisions: z.array(z.record(z.string(), z.unknown())).default([]),
   }),
   surface: "web_api",
   caller: "web_session",
