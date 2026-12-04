@@ -26,6 +26,10 @@ pub struct ServerConfig {
     /// HTTP(S) origin used for authentication metadata and library and file URLs.
     #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]
     pub public_url: String,
+    // TODO(#347): move the tenant slug into the server sections.
+    /// Slug of the tenant the users file's people join; changing it renames that tenant.
+    #[builder(default = DEFAULT_TENANT_SLUG.to_owned())]
+    pub tenant_slug: String,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
     // TODO(#350): replace signed URLs with BlobStore operations.
@@ -85,3 +89,5 @@ const MAX_UPLOAD_SIZE_BYTES: u64 = 5_000_000_000;
 const DEFAULT_UPLOAD_CONCURRENCY_LIMIT: u32 = 4;
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS: u64 = 30;
 const DEFAULT_FILE_LIFETIME_SECONDS: u64 = 86_400;
+
+const DEFAULT_TENANT_SLUG: &str = "lorebay";

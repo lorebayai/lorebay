@@ -13,6 +13,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- `lorebayd` startup and shutdown log messages are now `listening`, `ready`
+  and `stopped`, under the `lorebay_server` target.
 - Data directories and Postgres databases written by earlier releases are
   refused at startup. Start with an empty one; the users file recreates the
   accounts. This refusal takes precedence over users-file errors.
@@ -44,6 +46,24 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay_mcp::state` returns a `Result`, reporting a missing
+  `LibraryState` or a public URL without a host or port. `McpState` holds
+  Core's state and the built MCP transport and no longer implements `Default`.
+- **Breaking:** `lorebay_mcp::routes()` serves `/mcp` and
+  `/.well-known/oauth-protected-resource/mcp`. The `router` and
+  `router_with_display_name` functions are removed.
+- **Breaking:** `MCP_PATH` moves from `lorebay-auth` to `lorebay-mcp`.
+- **Breaking:** `ServerConfig` gains `tenant_slug`, defaulting to `lorebay`.
+- **Breaking:** `ServerBuilder::build()` adds `/healthz`, `/readyz` and 404
+  and 405 problem fallbacks. With a users file it creates or renames the
+  tenant and syncs its people.
+- **Breaking:** `ServerBuilder::run()` serves until SIGINT or SIGTERM, then
+  drains connections and workers and closes the database.
+- **Breaking:** `create_data_directory`, `library_settings` and
+  `library_state` are private; assemble through `Server::builder`.
+- `ServerBuilder::serve` takes a bound listener and a shutdown future.
+  `workers` and `WorkerStart` register host loops; `mcp_server_name` sets
+  the name reported to MCP clients.
 - **Breaking:** `lorebay-core-migration` and `lorebay-daemon-migration` are
   removed. Core and auth export their own numbered create migrations through
   `migrations()`; apply the complete OSS set with `lorebay_server::OssMigrator`.
