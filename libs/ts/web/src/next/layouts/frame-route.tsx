@@ -60,13 +60,17 @@ const spaceSections: Partial<Record<RouteId, SpaceSection>> = {
   space_settings: "settings",
 };
 
-const shellHints: ReadonlySet<HintKind> = new Set([
-  "inbox",
-  "requests",
+const shellMetadataHints: ReadonlySet<HintKind> = new Set([
   "spaces",
   "members",
   "display",
+]);
+
+const shellHints: ReadonlySet<HintKind> = new Set([
+  "inbox",
+  "requests",
   "feed",
+  ...shellMetadataHints,
 ]);
 
 const countsSchema = z.object({
@@ -309,7 +313,8 @@ export default function FrameRoute({
         !openingFailed &&
         entry?.hints.includes(kind) &&
         hint.scopes.some(({ scope }) => scope !== "switcher");
-      const refreshAfterCounts = accessChanged || pageShowsHint;
+      const refreshAfterCounts =
+        accessChanged || pageShowsHint || shellMetadataHints.has(kind);
       if (!recheckNamespace) {
         if (pageShowsHint) {
           router.refresh();
