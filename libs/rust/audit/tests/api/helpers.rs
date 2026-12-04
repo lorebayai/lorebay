@@ -1,0 +1,142 @@
+use std::collections::HashSet;
+use std::env;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime};
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use futures_util::future::{BoxFuture, ready};
+use lorebay_audit::AuditGate;
+use lorebay_core::{ChangeConsumer, EventWake, LogConsumerJob};
+use lorebay_database::{Backend, Database, DatabaseOptions, migrate_database};
+use lorebay_jobs::{
+    InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
+};
+use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use lorebay_types::{Clock, Secret};
+use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
+use tokio::time::error::Elapsed;
+use tokio::time::{sleep, timeout};
+use uuid::Uuid;
+
+pub const WAIT: Duration = Duration::from_secs(60);
+
+pub struct FixedGate(pub HashSet<Uuid>);
+
+pub struct TestDatabase {
+    pub database: Database,
+    leases: Arc<dyn JobLeases>,
+    _guard: DatabaseGuard,
+}
+
+impl AuditGate for FixedGate {
+    fn records(&self, tenant_id: Uuid, _at: DateTime<Utc>) -> BoxFuture<'_, Result<bool>> {
+        Box::pin(ready(Ok(self.0.contains(&tenant_id))))
+    }
+}
+
+impl TestDatabase {
+    pub async fn run(
+        &self,
+        consumer: Arc<dyn ChangeConsumer>,
+        wake: EventWake,
+        now: DateTime<Utc>,
+    ) -> Result<RunningJobs> {
+        let job = LogConsumerJob::new(consumer, wake, Arc::new(FixedClock(now.into())))?;
+        let settings = RunnerSettings::builder()
+            .database(self.database.clone())
+            .leases(self.leases.clone())
+            .roles(vec![ProcessRole::Work])
+            .build();
+        Ok(JobRunner::start(settings, vec![Arc::new(job)]).await?)
+    }
+}
+
+pub fn backend() -> Backend {
+    static BACKEND: OnceLock<Backend> = OnceLock::new();
+    *BACKEND.get_or_init(|| match env::var("LOREBAY_TEST_DATABASE").as_deref() {
+        Ok("postgres") => Backend::Postgres,
+        _ => Backend::Sqlite,
+    })
+}
+
+pub async fn eventually(
+    limit: Duration,
+    mut condition: impl AsyncFnMut() -> bool,
+) -> Result<(), Elapsed> {
+    timeout(limit, async {
+        while !condition().await {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+}
+
+pub async fn test_database() -> Result<TestDatabase> {
+    let (url, guard) = match backend() {
+        Backend::Postgres => {
+            let database = postgres().await?;
+            (
+                database.url(),
+                DatabaseGuard::Postgres {
+                    _database: database,
+                },
+            )
+        }
+        Backend::Sqlite => {
+            let file = sqlite()?;
+            (
+                format!("sqlite://{}", file.path().display()),
+                DatabaseGuard::Sqlite { _file: file },
+            )
+        }
+    };
+    let url = Secret::from(url);
+    let options = DatabaseOptions::from_url(url.clone())?;
+    let admin = options.connect_for_migrations().await?;
+    migrate_database(&admin, async |transaction| {
+        Migrator::up(transaction, None).await?;
+        Ok(())
+    })
+    .await?;
+    admin.close().await?;
+    let database = Database::connect(&options).await?;
+    let leases: Arc<dyn JobLeases> = match backend() {
+        Backend::Postgres => Arc::new(PostgresLeases::new(url)),
+        Backend::Sqlite => Arc::new(InProcessLeases::default()),
+    };
+    Ok(TestDatabase {
+        database,
+        leases,
+        _guard: guard,
+    })
+}
+
+enum DatabaseGuard {
+    Postgres { _database: PostgresDatabase },
+    Sqlite { _file: SqliteFile },
+}
+
+struct FixedClock(SystemTime);
+
+struct Migrator;
+
+impl Clock for FixedClock {
+    fn now(&self) -> SystemTime {
+        self.0
+    }
+}
+
+#[async_trait::async_trait]
+impl MigratorTrait for Migrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        [
+            lorebay_core::migrations(),
+            lorebay_jobs::migrations(),
+            lorebay_audit::migrations(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
