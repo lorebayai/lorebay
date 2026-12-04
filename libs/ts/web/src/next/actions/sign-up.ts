@@ -68,11 +68,17 @@ export async function signUpAction(
 ): Promise<SignUpResult> {
   const route = setup ? "setup_link" : "sign_up";
   const signUp = opaqueCode.safeParse(previous?.signUp).data;
+  const intent = formText(form, "intent");
+  const alternative =
+    intent === "oidc" ||
+    intent === "email_link" ||
+    intent === "resend_email_link";
+  const saved = alternative ? previous?.draft : undefined;
   const draft: Draft = {
-    name: formText(form, "name"),
-    email: formText(form, "email"),
-    username: formText(form, "username"),
-    timeZone: formText(form, "timeZone"),
+    name: formText(form, "name") ?? saved?.name,
+    email: formText(form, "email") ?? saved?.email,
+    username: formText(form, "username") ?? saved?.username,
+    timeZone: formText(form, "timeZone") ?? saved?.timeZone,
   };
   const retry = { draft, signUp };
   if (!(await authAccess(route)) || (setup && (await getViewer())))
@@ -85,7 +91,6 @@ export async function signUpAction(
     return { ok: false, code: "sign_up.not_allowed", ...retry };
 
   const nextPath = returnPath(next);
-  const intent = formText(form, "intent");
   if (form.has("intent") && !intent)
     return { ok: false, code: "validation.failed", ...retry };
   const receipt = { route, next, setupCode: setup?.code } as const;
@@ -94,6 +99,18 @@ export async function signUpAction(
     if (!previous?.receipt || !signUp)
       return { ok: false, code: "unavailable", ...retry };
     return { ok: true, value: undefined, draft: previous.draft, signUp };
+  }
+
+  if (intent === "use_suggestion") {
+    const suggestion = previous?.ok === false ? previous.suggestion : undefined;
+    if (!suggestion || previous?.receipt)
+      return { ok: false, code: "unavailable", ...retry };
+    return {
+      ok: true,
+      value: undefined,
+      draft: { ...draft, username: suggestion },
+      signUp,
+    };
   }
 
   if (intent === "resend") {
@@ -135,19 +152,20 @@ export async function signUpAction(
       !input.success ||
       !methods.oidc.some(({ id }) => id === input.data.provider)
     )
-      return { ok: false, code: "unavailable" };
-    return localAuthAction(
+      return { ok: false, code: "unavailable", ...retry };
+    const result = await localAuthAction(
       () => host.auth.signIn({ method: "oidc", ...input.data }),
       { device: true },
     );
+    return result.ok ? result : { ...result, ...retry };
   }
   if (intent === "email_link" || intent === "resend_email_link") {
     if (setup || !methods.email_link || !isReleased("sign_in", released))
-      return { ok: false, code: "unavailable", draft };
+      return { ok: false, code: "unavailable", ...retry };
     const input = z
       .object({ email: emailInput })
-      .safeParse({ email: draft.email ?? "" });
-    if (!input.success) return { ...validationFailure(input.error), draft };
+      .safeParse({ email: formText(form, "email") ?? "" });
+    if (!input.success) return { ...validationFailure(input.error), ...retry };
     const result = await localAuthAction(
       () =>
         host.auth.signIn({
@@ -157,6 +175,8 @@ export async function signUpAction(
         }),
       { device: true, receipt: { ...receipt, signInLink: true } },
     );
+    if (!result.ok && (intent === "email_link" || signUp))
+      return { ...result, ...retry };
     return {
       ...result,
       draft,

@@ -32,7 +32,7 @@ export function ForgotPasswordClient({
   ) => Promise<RecoveryResult>;
   entry: AccountEntry;
   hosted: boolean;
-  signInHref: string;
+  signInHref?: string;
   botCheck: BotCheckConfig | null;
   delivery?: ChallengeDelivery;
 }) {
@@ -59,9 +59,13 @@ export function ForgotPasswordClient({
           </form>
           <RecoveryEmailSentView
             signInHref={signInHref}
-            onSignIn={() => {
-              openAuthEntry(signInHref, { ...entry, email });
-            }}
+            onSignIn={
+              signInHref
+                ? () => {
+                    openAuthEntry(signInHref, { ...entry, email });
+                  }
+                : undefined
+            }
             resend={
               email
                 ? {
@@ -86,9 +90,13 @@ export function ForgotPasswordClient({
           busy={pending}
           notice={refusalNotice(result)}
           signInHref={signInHref}
-          onSignIn={(draft) => {
-            openAuthEntry(signInHref, draft);
-          }}
+          onSignIn={
+            signInHref
+              ? (draft) => {
+                  openAuthEntry(signInHref, draft);
+                }
+              : undefined
+          }
           onSubmit={() => {}}
           onHostedStart={hosted ? () => {} : undefined}
           controls={{ action: formAction, onSubmit }}

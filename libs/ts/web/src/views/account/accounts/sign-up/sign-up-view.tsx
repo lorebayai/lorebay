@@ -3,6 +3,7 @@
 import { Button } from "@lorebay/ui/button";
 import type { SignInProviderLogo } from "@lorebay/ui/oauth-buttons";
 import { FocusedPageLead } from "@lorebay/ui/focused-page";
+import { Link } from "@lorebay/ui/link";
 import {
   useSyncExternalStore,
   useId,
@@ -58,7 +59,7 @@ export type SignUpViewProps = {
   challenge?: AuthChallenge;
   notice?: AccountNotice;
   signInHref?: string;
-  onSignIn: (entry: AccountEntry) => void;
+  onSignIn?: (entry: AccountEntry) => void;
   onSubmit: (draft: SignUpDraft, entry: AccountEntry) => void;
   onProvider: (provider: string, entry: AccountEntry) => void;
   onHostedStart?: (entry: AccountEntry) => void;
@@ -313,20 +314,28 @@ export function SignUpView({
         )
       }
       footer={
-        <>
-          Have an account?{" "}
-          <AccountLink
-            href={signInHref}
-            onClick={() => {
-              onSignIn(currentEntry);
-            }}
-            disabled={busy !== undefined}
-          >
-            Sign in
-          </AccountLink>
-        </>
+        (signInHref || onSignIn) && (
+          <>
+            Have an account?{" "}
+            <AccountLink
+              href={signInHref}
+              onClick={
+                onSignIn &&
+                (() => {
+                  onSignIn(currentEntry);
+                })
+              }
+              disabled={busy !== undefined}
+            >
+              Sign in
+            </AccountLink>
+          </>
+        )
       }
     >
+      {controls && passwordForm && usernameChoice?.suggestion && (
+        <button type="submit" hidden disabled={cannotSubmit} />
+      )}
       {passwordForm && (
         <AccountTextField
           label="Name"
@@ -380,16 +389,24 @@ export function SignUpView({
             }}
           />
           {usernameChoice.suggestion && (
-            <AccountLink
-              onClick={() => {
-                if (usernameChoice.suggestion) {
-                  chosenUsername.current = true;
-                  setUsername(usernameChoice.suggestion);
-                }
+            <Link
+              render={
+                <button
+                  type={controls ? "submit" : "button"}
+                  name={controls ? "intent" : undefined}
+                  value={controls ? "use_suggestion" : undefined}
+                  formNoValidate={controls ? true : undefined}
+                  disabled={cannotSubmit}
+                />
+              }
+              onClick={(event) => {
+                event.preventDefault();
+                chosenUsername.current = true;
+                setUsername(usernameChoice.suggestion ?? "");
               }}
             >
               Use {usernameChoice.suggestion}
-            </AccountLink>
+            </Link>
           )}
           <AccountTextField
             label="Time zone"
@@ -403,6 +420,20 @@ export function SignUpView({
           />
         </>
       )}
+      {passwordForm &&
+        providerForm &&
+        providers.length > 0 &&
+        Object.entries({ name, email, username, timeZone }).map(
+          ([field, value]) => (
+            <input
+              key={field}
+              type="hidden"
+              form={providerForm}
+              name={field}
+              value={value}
+            />
+          ),
+        )}
       {challengeField}
       {challenge && (
         <p

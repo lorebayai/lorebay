@@ -10,14 +10,12 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@lorebay/ui/pagination";
-import { Icon } from "@lorebay/ui/icon";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { Monitor } from "lucide-react";
 import { useId } from "react";
+import { ComputerHandoff } from "../../../shell/computer-handoff";
 import { Choice } from "../../../shell/dialog-parts";
 import {
   counted,
-  followPeopleLink,
   formatCount,
   peopleHref,
   peopleText,
@@ -109,31 +107,20 @@ export function AuditLogView({
         { namespace: namespace.slug },
         navigation,
       );
-    const backLabel = `Back to ${peopleText(namespace.name)} settings`;
     return (
-      <div className={styles.handoff} data-slot="settings-handoff">
-        <div className={styles.handoffMessage}>
-          <Icon icon={Monitor} className={styles.handoffMark} />
-          <p>Open the audit log on a computer.</p>
-        </div>
-        {back &&
-          (onBack ? (
-            <Button size="page-action" variant="primary" onClick={onBack}>
-              {backLabel}
-            </Button>
-          ) : (
-            <Button
-              size="page-action"
-              variant="primary"
-              render={<a href={back} />}
-              onClick={(event) => {
-                followPeopleLink(event, back, navigation.onNavigate);
-              }}
-            >
-              {backLabel}
-            </Button>
-          ))}
-      </div>
+      <ComputerHandoff
+        message="Open the audit log on a computer."
+        back={
+          back
+            ? {
+                href: back,
+                label: `Back to ${peopleText(namespace.name)} settings`,
+                onBack,
+                onNavigate: navigation.onNavigate,
+              }
+            : undefined
+        }
+      />
     );
   }
 

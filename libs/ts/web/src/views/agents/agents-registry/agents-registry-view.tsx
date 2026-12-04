@@ -18,7 +18,6 @@ import {
 import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DialogFooter } from "@lorebay/ui/dialog";
-import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { SearchField } from "@lorebay/ui/search-field";
 import {
@@ -29,15 +28,20 @@ import {
   SelectTrigger,
 } from "@lorebay/ui/select";
 import { StatusLabel } from "@lorebay/ui/status-label";
-import { Monitor } from "lucide-react";
 import { useContext, useRef, useState } from "react";
 import { FrameWebBase } from "../../../shell/app-frame";
+import { ComputerHandoff } from "../../../shell/computer-handoff";
 import {
   allowedRouteHref,
   basedRouteHref,
   followRouteLink,
   type RouteNavigation,
 } from "../../../shell/route-navigation";
+import {
+  AgentRosterMore,
+  uniqueAgentRows,
+  type AgentRosterPage,
+} from "../roster-page";
 import {
   agentRegistryStatus,
   matchingRegistryAgents,
@@ -60,20 +64,35 @@ import {
 } from "./model";
 import styles from "./agents-registry-view.module.css";
 
-export interface AgentsRegistryViewProps {
+type RegistryChoices = Record<keyof RegistryFilters, readonly FilterChoice[]>;
+type RegistryPage = AgentRosterPage & {
+  /** Choices span the authorized registry, including choices absent from this slice. */
+  choices: RegistryChoices;
+  summary?: {
+    sponsorCount?: number;
+    liveVendors?: readonly { label: string; count: number }[];
+    liveStatuses?: readonly { label: string; count: number }[];
+  };
+};
+type RegistryQuery = {
+  filters: RegistryFilters;
+  onFiltersChange: (filters: RegistryFilters) => void;
+  query: string;
+  onQueryChange: (query: string) => void;
+};
+type RegistryResult = {
+  /** With a page, the loaded records in server order for the current search and filters. */
+  items: readonly RegistryAgentRecord[];
+};
+
+export type AgentsRegistryViewProps = {
   namespace: { id: string; name: string };
   viewerId: string;
   phone: boolean;
-  /** Full registry result, including its recent disconnections. */
-  result: { items: readonly RegistryAgentRecord[] };
   /** Reference time for relative labels, in epoch milliseconds. */
   asOf: number;
   statusDetails?: Readonly<Record<string, RegistryStatusDetail>>;
   pastRequests?: readonly RegistryPastRequest[];
-  filters?: RegistryFilters;
-  onFiltersChange?: (filters: RegistryFilters) => void;
-  query?: string;
-  onQueryChange?: (query: string) => void;
   offline?: boolean;
   disconnect?: {
     preview: (
@@ -86,9 +105,11 @@ export interface AgentsRegistryViewProps {
   navigation: RouteNavigation;
   backHref?: string;
   onBack?: () => void;
-}
+} & (
+  | ({ result: RegistryResult & { page?: undefined } } & Partial<RegistryQuery>)
+  | ({ result: RegistryResult & { page: RegistryPage } } & RegistryQuery)
+);
 
-type FilterKey = keyof RegistryFilters;
 type FilterChoice = { value: string; label: string };
 type DisconnectIntent = {
   agents: readonly Pick<
@@ -198,9 +219,39 @@ function RegistrySummary({
   );
 }
 
-function choices(
-  agents: readonly RegistryAgentRecord[],
-): Record<FilterKey, readonly FilterChoice[]> {
+function PagedRegistrySummary({ total, summary }: RegistryPage) {
+  const { sponsorCount, liveVendors, liveStatuses } = summary ?? {};
+  return (
+    <div className={styles.summary}>
+      <p>
+        {total} {total === 1 ? "agent" : "agents"}
+        {sponsorCount !== undefined &&
+          ` run by ${String(sponsorCount)} ${sponsorCount === 1 ? "person" : "people"}`}
+      </p>
+      {!!liveVendors?.length && (
+        <p>
+          Live agents by vendor:{" "}
+          {liveVendors
+            .map(({ label, count }) => `${label} ${String(count)}`)
+            .join(" · ")}
+        </p>
+      )}
+      {!!liveStatuses?.length && (
+        <p>
+          Live agents by status:{" "}
+          {liveStatuses
+            .map(
+              ({ label, count }) =>
+                `${String(count)} ${label.toLocaleLowerCase()}`,
+            )
+            .join(" · ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function choices(agents: readonly RegistryAgentRecord[]): RegistryChoices {
   const unique = (entries: readonly (readonly [string, string])[]) =>
     Array.from(new Map(entries), ([value, label]) => ({ value, label })).sort(
       (a, b) => a.label.localeCompare(b.label),
@@ -244,7 +295,7 @@ function RegistryFiltersBar({
   query,
   onQuery,
 }: {
-  options: ReturnType<typeof choices>;
+  options: RegistryChoices;
   filters: RegistryFilters;
   onChange: (filters: RegistryFilters) => void;
   query: string;
@@ -260,7 +311,11 @@ function RegistryFiltersBar({
         onValueChange={onQuery}
       />
       {menus.map(({ id, label, empty }) => {
-        const selected = options[id].find(({ value }) => value === filters[id]);
+        const current = filters[id];
+        const choices = options[id];
+        const selected =
+          choices.find(({ value }) => value === current) ??
+          (current ? { value: current, label: "Current filter" } : undefined);
         const words = `${label}: ${selected?.label ?? empty}`;
         return (
           <Select
@@ -276,7 +331,10 @@ function RegistryFiltersBar({
             <SelectContent sheetTitle={label}>
               <SelectList>
                 <SelectItem value="">{empty}</SelectItem>
-                {options[id].map(({ value, label }) => (
+                {current && !choices.some(({ value }) => value === current) && (
+                  <SelectItem value={current}>Current filter</SelectItem>
+                )}
+                {choices.map(({ value, label }) => (
                   <SelectItem key={value} value={value}>
                     {label}
                   </SelectItem>
@@ -491,8 +549,10 @@ function RegistryScope({
   const inFlight = useRef(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const region = useRef<HTMLElement>(null);
+  const page = result.page;
   const query = suppliedQuery ?? defaultQuery;
-  const agents = result.items.map((agent) => {
+  const items = page ? uniqueAgentRows(result.items) : result.items;
+  const agents = items.map((agent) => {
     const receipt = local.get(agent.id);
     return withRegistryDisconnection(
       agent,
@@ -501,21 +561,36 @@ function RegistryScope({
         : undefined,
     );
   });
-  const options = choices(agents);
+  const options = page?.choices ?? choices(agents);
   const rawFilters = suppliedFilters ?? defaultFilters;
-  const filters = {
-    sponsor: options.sponsor.find(({ value }) => value === rawFilters.sponsor)
-      ?.value,
-    vendor: options.vendor.find(({ value }) => value === rawFilters.vendor)
-      ?.value,
-    space: options.space.find(({ value }) => value === rawFilters.space)?.value,
-    status: options.status.find(({ value }) => value === rawFilters.status)
-      ?.value,
-  };
+  const filters = page
+    ? rawFilters
+    : {
+        sponsor: options.sponsor.find(
+          ({ value }) => value === rawFilters.sponsor,
+        )?.value,
+        vendor: options.vendor.find(({ value }) => value === rawFilters.vendor)
+          ?.value,
+        space: options.space.find(({ value }) => value === rawFilters.space)
+          ?.value,
+        status: options.status.find(({ value }) => value === rawFilters.status)
+          ?.value,
+      };
   const selected = agents.filter(
     (agent) => !agent.disconnected && selection.includes(agent.id),
   );
-  const visible = matchingRegistryAgents(agents, query, filters);
+  const visible = page
+    ? agents
+    : matchingRegistryAgents(agents, query, filters);
+  const noAgents =
+    (page?.total ?? agents.length) === 0 &&
+    (!page || page.continuation.kind === "end");
+  const wholeResult =
+    !page ||
+    (page.continuation.kind === "end" &&
+      !query.trim() &&
+      !Object.values(filters).some(Boolean) &&
+      agents.length === page.total);
   const past = pastRequests?.filter(
     ({ kind, state }) => kind === "approval" && state === "resolved",
   );
@@ -617,28 +692,20 @@ function RegistryScope({
         "namespace_settings",
       );
     return (
-      <div className={styles.handoff} data-slot="settings-handoff">
-        <div className={styles.handoffMessage}>
-          <Icon icon={Monitor} className={styles.handoffMark} />
-          <p>Manage agents on a computer.</p>
-        </div>
-        {backHref && (
-          <Button
-            className={styles.handoffButton}
-            size="page-action"
-            variant="primary"
-            render={onBack ? undefined : <a href={backHref} />}
-            onClick={(event) => {
-              if (onBack) onBack();
-              else followRouteLink(event, backHref, navigation.onNavigate);
-            }}
-          >
-            <span className={styles.handoffLabel}>
-              Back to {namespace.name} settings
-            </span>
-          </Button>
-        )}
-      </div>
+      <ComputerHandoff
+        message="Manage agents on a computer."
+        keepWordsTogether
+        back={
+          backHref
+            ? {
+                href: backHref,
+                label: `Back to ${namespace.name} settings`,
+                onBack,
+                onNavigate: navigation.onNavigate,
+              }
+            : undefined
+        }
+      />
     );
   }
 
@@ -649,13 +716,17 @@ function RegistryScope({
       ref={region}
       tabIndex={-1}
     >
-      {!agents.length ? (
+      {noAgents ? (
         <p className={styles.empty}>
           No agents have joined {namespace.name} yet.
         </p>
       ) : (
         <>
-          <RegistrySummary agents={agents} statusDetails={statusDetails} />
+          {wholeResult ? (
+            <RegistrySummary agents={agents} statusDetails={statusDetails} />
+          ) : (
+            <PagedRegistrySummary {...page} />
+          )}
           <RegistryFiltersBar
             options={options}
             filters={filters}
@@ -712,12 +783,23 @@ function RegistryScope({
               />
             ))}
             {visible.length === 0 && (
-              <p className={styles.noMatches}>No matching agents.</p>
+              <p className={styles.noMatches} role="status">
+                {page && page.continuation.kind !== "end"
+                  ? "No agents on this page."
+                  : "No matching agents."}
+              </p>
             )}
           </RegistryList>
+          {page && (
+            <AgentRosterMore
+              page={page}
+              shown={visible.length}
+              offline={offline}
+            />
+          )}
         </>
       )}
-      {agents.length > 0 && past && past.length > 0 && (
+      {!noAgents && past && past.length > 0 && (
         <section className={styles.history} aria-label="Past requests and OKs">
           <h2>Past requests and OKs</h2>
           <ul>

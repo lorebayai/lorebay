@@ -78,38 +78,3 @@
   inline-size: max-content;
   max-inline-size: min(100%, var(--member-row-menu-width));
 }
-
-.handoff {
-  --button-touch-height: var(--space-2xl);
-
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  inline-size: min(100%, var(--organization-settings-handoff-width));
-  min-block-size: 16rem;
-  margin-inline: auto;
-  text-align: center;
-}
-
-.handoffMessage {
-  display: grid;
-  flex: 1;
-  align-content: center;
-  justify-items: center;
-  gap: var(--space-md);
-  padding-block: var(--space-xl);
-  font: var(--type-body-lg);
-}
-
-.handoffMessage p {
-  max-inline-size: min(100%, 28ch);
-  margin: 0;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
-
-.handoffMark.handoffMark {
-  inline-size: var(--space-control-lg);
-  block-size: var(--space-control-lg);
-  color: var(--color-primary);
-}

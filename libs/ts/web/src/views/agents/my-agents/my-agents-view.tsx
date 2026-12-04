@@ -74,7 +74,9 @@ import {
 import { AgentDetail, statusTones } from "./agent-detail";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import {
+  agentToolFilterValue,
   connectionFor,
+  groupFor,
   groups,
   matchingAgents,
   sortAgents,
@@ -84,7 +86,14 @@ import {
   type AgentRecord,
   type AgentSpace,
 } from "./model";
+import {
+  AgentRosterMore,
+  uniqueAgentRows,
+  type AgentRosterPage,
+} from "../roster-page";
+import { RosterFilters, type AgentRosterFilter } from "./roster-filters";
 import styles from "./my-agents-view.module.css";
+import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 
 type Selection =
   { kind: "agent" | "request"; id: string } | { kind: "join" } | null;
@@ -102,7 +111,12 @@ export interface MyAgentsViewProps {
   namespace: string;
   navigation: Pick<RouteNavigation, "namespace" | "permissions" | "spaces">;
   phone: boolean;
+  /** With a page, the loaded records in server order for the current search and filters. */
   records: readonly AgentRecord[];
+  page?: AgentRosterPage & {
+    /** Authorized choices and known counts across the roster, independent of the loaded rows. */
+    filters: readonly AgentRosterFilter[];
+  };
   sponsoredCount: number;
   personalAgents: number;
   namespaceKind: "personal" | "org";
@@ -322,7 +336,14 @@ function AgentRequest({
       </p>
       <p className={styles.requestTarget}>
         {record.spaces.find(({ id }) => id === request.target.spaceId)?.name} ·{" "}
-        <RequestTarget target={request.target} navigation={navigation} />
+        <RequestTarget
+          target={request.target}
+          navigation={
+            inlineAgentRequest(request)
+              ? navigation
+              : { ...navigation, restrictedTo: [] }
+          }
+        />
       </p>
       <DialogTitle className={styles.question} render={<h2 />}>
         “{request.question}”
@@ -352,8 +373,13 @@ function RosterDecision({
   navigation: RouteNavigation;
 }) {
   const region = useRef<HTMLDivElement>(null);
-  const wasHeld = useRef(Boolean(held?.undo && canAnswer && !offline));
-  const undo = Boolean(held?.undo && canAnswer && !offline);
+  const request = record.request;
+  const onUndo =
+    request?.kind === "Question" && canAnswer && !offline
+      ? held?.undo
+      : undefined;
+  const undo = Boolean(onUndo);
+  const wasHeld = useRef(undo);
   useLayoutEffect(() => {
     if (undo !== wasHeld.current) {
       region.current
@@ -362,13 +388,15 @@ function RosterDecision({
       wasHeld.current = undo;
     }
   }, [undo]);
-  const request = record.request;
   if (!request) return null;
   const outcome = held?.outcome;
-  const onUndo = canAnswer && !offline ? held?.undo : undefined;
+  const inline = inlineAgentRequest(request);
   return (
     <div className={styles.decision} ref={region}>
-      <InlineDecisionEvidence request={request} navigation={navigation} />
+      <InlineDecisionEvidence
+        request={request}
+        navigation={inline ? navigation : { ...navigation, restrictedTo: [] }}
+      />
       {outcome ? (
         <div className={styles.outcome} data-phone={phone || undefined}>
           <Check size={18} aria-hidden="true" />
@@ -378,9 +406,9 @@ function RosterDecision({
             action={onUndo && { label: "Undo", run: onUndo }}
           />
         </div>
-      ) : (
+      ) : inline ? (
         <InlineDecision
-          request={request}
+          request={inline}
           phone={phone}
           shortcuts={false}
           holdKeyboardPicks
@@ -400,6 +428,8 @@ function RosterDecision({
             ) : undefined
           }
         />
+      ) : (
+        <AgentFocusedRequest request={request} navigation={navigation} />
       )}
     </div>
   );
@@ -410,7 +440,8 @@ export function MyAgentsView({
   namespace,
   navigation: navigationInput,
   phone,
-  records,
+  records: suppliedRecords,
+  page,
   sponsoredCount,
   personalAgents,
   namespaceKind,
@@ -541,6 +572,8 @@ export function MyAgentsView({
     );
 
   const offline = state === "offline-cached";
+  const records = page ? uniqueAgentRows(suppliedRecords) : suppliedRecords;
+  const recent = page ? uniqueAgentRows(history) : history;
   const navigation: RouteNavigation = {
     ...navigationInput,
     released: frame.released,
@@ -572,12 +605,19 @@ export function MyAgentsView({
         : []
       : (otherNamespaces?.filter(({ count }) => count > 0) ?? []);
   const showGroups = sponsoredCount >= 6;
-  const showRosterControls = showGroups;
+  const showRosterControls =
+    showGroups ||
+    Boolean(
+      page &&
+      (search.trim() || Object.values(filters).some((values) => values.length)),
+    );
   const rosterOrder = showRosterControls ? order : "name";
-  const visible = sortAgents(
-    showGroups ? matchingAgents(records, filters, search) : records,
-    rosterOrder,
-  );
+  const visible = page
+    ? records
+    : sortAgents(
+        showGroups ? matchingAgents(records, filters, search) : records,
+        rosterOrder,
+      );
   const shown =
     canOpenAgent && selection?.kind === "agent"
       ? records.find(({ id }) => id === selection.id)
@@ -590,11 +630,12 @@ export function MyAgentsView({
     ({ status, request }) =>
       status === "Waiting on you" && request && !decisions?.[request.id],
   );
-  const noAgents = !records.length;
+  const total = page?.total ?? records.length;
+  const noAgents = total === 0 && (!page || page.continuation.kind === "end");
   const size = phone ? "touch" : "lg";
   const grouped = showGroups && rosterOrder === "attention";
   const canJoinFromMore = Boolean(phone && waiting && join);
-  const hasMore = !noAgents && Boolean(onDisconnectAll || canJoinFromMore);
+  const hasMore = total > 0 && Boolean(onDisconnectAll || canJoinFromMore);
   const joinCard = join && {
     ...join,
     namespace,
@@ -614,50 +655,58 @@ export function MyAgentsView({
     setDetailFocus(undefined);
     onSelection(null);
   };
-  const blocks = [
-    {
-      id: "status",
-      label: "Status",
-      options: groups.map(({ key }) => ({ value: key, label: key })),
-    },
-    {
-      id: "space",
-      label: "Space",
-      options: [
-        ...spaces.map(({ id, name }) => ({ value: id, label: name })),
-        ...(records.some(({ spaces }) => !spaces.length)
-          ? [{ value: "unassigned", label: "No space yet" }]
-          : []),
-      ],
-    },
-    {
-      id: "tool",
-      label: "Tool",
-      options: [
-        ...new Map(
-          records.map(({ harness, vendor }) => [harness ?? "", vendor]),
-        ),
-      ].map(([value, label]) => ({ value, label })),
-    },
-    {
-      id: "connection",
-      label: "Connection",
-      options: [
-        { value: "live", label: "Connected" },
-        { value: "expired", label: "Needs sign-in" },
-        ...(records.some((record) => connectionFor(record) === "read-only")
-          ? [{ value: "read-only", label: "Reads only" }]
-          : []),
-      ],
-    },
-  ].map(({ id, label, options }) => ({
-    id,
-    label,
-    options: options.map((option) => ({
-      ...option,
-      count: matchingAgents(records, { [id]: [option.value] }, "").length,
-    })),
-  }));
+  const blocks = page
+    ? []
+    : [
+        {
+          id: "status",
+          label: "Status",
+          options: groups.map(({ key }) => ({ value: key, label: key })),
+        },
+        {
+          id: "space",
+          label: "Space",
+          options: [
+            ...spaces.map(({ id, name }) => ({ value: id, label: name })),
+            ...(records.some(({ spaces }) => !spaces.length)
+              ? [{ value: "unassigned", label: "No space yet" }]
+              : []),
+          ],
+        },
+        {
+          id: "tool",
+          label: "Tool",
+          options: [
+            ...new Map(
+              records.map((record) => [
+                agentToolFilterValue(record),
+                record.vendor,
+              ]),
+            ),
+          ].map(([value, label]) => ({ value, label })),
+        },
+        {
+          id: "connection",
+          label: "Connection",
+          options: [
+            { value: "live", label: "Connected" },
+            { value: "expired", label: "Needs sign-in" },
+            ...(records.some((record) => connectionFor(record) === "read-only")
+              ? [{ value: "read-only", label: "Reads only" }]
+              : []),
+          ],
+        },
+      ].map(({ id, label, options }) => ({
+        id,
+        label,
+        options: options.map((option) => ({
+          ...option,
+          count: matchingAgents(records, { [id]: [option.value] }, "").length,
+        })),
+      }));
+  const statusOptions = (page?.filters ?? blocks).find(
+    ({ id }) => id === "status",
+  )?.options;
 
   function decisionFor(record: AgentRecord) {
     const request = record.request;
@@ -681,9 +730,9 @@ export function MyAgentsView({
       const request = record.request;
       const answered = request && decisions?.[request.id];
       const current = answer?.id === record.id;
+      const undo = request?.kind === "Question" ? answered?.undo : undefined;
       const opensRequest =
-        request &&
-        ((record.status === "Waiting on you" && !answered) || answered?.undo);
+        request && ((record.status === "Waiting on you" && !answered) || undo);
       const openerId = `${rosterId}-${record.id}`;
       const openDetails = (trigger?: HTMLElement) => {
         if (!canOpenAgent) return;
@@ -699,7 +748,7 @@ export function MyAgentsView({
           <RosterRow
             record={record}
             phone={phone}
-            expandedRequest={!phone && (current || Boolean(answered?.undo))}
+            expandedRequest={!phone && (current || Boolean(undo))}
             selected={current || shown?.id === record.id}
             requestOpen={opensRequest ? current : undefined}
             openerId={openerId}
@@ -727,7 +776,7 @@ export function MyAgentsView({
               />
             </div>
           )}
-          {((!phone && current) || (answered?.undo && (!phone || !current))) &&
+          {((!phone && current) || (undo && (!phone || !current))) &&
             request && (
               <div className={styles.answers}>
                 {!phone && (
@@ -746,24 +795,39 @@ export function MyAgentsView({
     });
   }
 
-  const rosterRows = grouped
-    ? groups.flatMap(({ key, statuses }) => {
-        const items = visible.filter(({ status }) =>
-          (statuses as readonly string[]).includes(status),
-        );
-        return items.length
-          ? [
-              <li key={`group:${key}`} className={styles.groupHeading}>
-                <h3>
-                  {key}
-                  <small>{items.length}</small>
-                </h3>
-              </li>,
-              ...renderRows(items),
-            ]
-          : [];
-      })
-    : renderRows(visible);
+  const rosterRows =
+    grouped && page
+      ? visible.flatMap((record, index) => {
+          const group = groupFor(record.status);
+          const previous = visible[index - 1];
+          const rows = renderRows([record]);
+          if (!group || (previous && groupFor(previous.status) === group))
+            return rows;
+          return [
+            <li key={`group:${record.id}`} className={styles.groupHeading}>
+              <h3>{group.key}</h3>
+            </li>,
+            ...rows,
+          ];
+        })
+      : grouped
+        ? groups.flatMap(({ key, statuses }) => {
+            const items = visible.filter(({ status }) =>
+              (statuses as readonly string[]).includes(status),
+            );
+            return items.length
+              ? [
+                  <li key={`group:${key}`} className={styles.groupHeading}>
+                    <h3>
+                      {key}
+                      <small>{items.length}</small>
+                    </h3>
+                  </li>,
+                  ...renderRows(items),
+                ]
+              : [];
+          })
+        : renderRows(visible);
 
   const searchControl = (
     <SearchField
@@ -775,7 +839,14 @@ export function MyAgentsView({
       className={styles.search}
     />
   );
-  const filterControl = (
+  const filterControl = page ? (
+    <RosterFilters
+      fields={page.filters}
+      value={filters}
+      onChange={onFilters}
+      phone={phone}
+    />
+  ) : (
     <FilterBar
       variant="staged"
       className={phone ? styles.phoneFilters : undefined}
@@ -847,7 +918,14 @@ export function MyAgentsView({
     >
       <p className={styles.requestTarget}>
         {answer.name} asks · {answer.request.age} ·{" "}
-        <RequestTarget target={answer.request.target} navigation={navigation} />
+        <RequestTarget
+          target={answer.request.target}
+          navigation={
+            inlineAgentRequest(answer.request)
+              ? navigation
+              : { ...navigation, restrictedTo: [] }
+          }
+        />
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>
@@ -903,9 +981,9 @@ export function MyAgentsView({
       <header className={styles.header}>
         <div className={styles.titleLine}>
           <h1 tabIndex={-1}>My agents</h1>
-          {!noAgents && (
+          {total > 0 && (
             <span>
-              {records.length} {records.length === 1 ? "agent" : "agents"}
+              {total} {total === 1 ? "agent" : "agents"}
             </span>
           )}
         </div>
@@ -1065,13 +1143,12 @@ export function MyAgentsView({
                   )}
                   {sortControl}
                 </div>
-                <div
-                  className={styles.counts}
-                  aria-label="Agent counts by status"
-                >
-                  {blocks
-                    .find(({ id }) => id === "status")
-                    ?.options.map(({ value, label, count }) => {
+                {!!statusOptions?.length && (
+                  <div
+                    className={styles.counts}
+                    aria-label="Agent counts by status"
+                  >
+                    {statusOptions.map(({ value, label, count }) => {
                       const selected = filters.status?.includes(value) ?? false;
                       return (
                         <Button
@@ -1091,12 +1168,15 @@ export function MyAgentsView({
                           }}
                         >
                           <span className={styles.countChip} data-mark={value}>
-                            {count} {label.toLocaleLowerCase()}
+                            {count === undefined
+                              ? label
+                              : `${String(count)} ${label.toLocaleLowerCase()}`}
                           </span>
                         </Button>
                       );
                     })}
-                </div>
+                  </div>
+                )}
               </div>
             )}
             <Tray aria-labelledby={rosterHeading} className={styles.roster}>
@@ -1113,7 +1193,11 @@ export function MyAgentsView({
                 rowSelector="[data-roster-row]"
               >
                 <Card ref={orderList} className={styles.rosterSheet}>
-                  {!visible.length ? (
+                  {!visible.length &&
+                  page &&
+                  page.continuation.kind !== "end" ? (
+                    <p role="status">No agents on this page.</p>
+                  ) : !visible.length ? (
                     <NoListMatches
                       message="No agents match"
                       onClear={() => {
@@ -1131,14 +1215,15 @@ export function MyAgentsView({
             </Tray>
           </>
         )}
-        {history.length > 0 && (
+        {recent.length > 0 && (
           <details className={styles.history} open={historyOpen || undefined}>
             <summary>
-              Disconnected in the last 30 days · {history.length}
+              Disconnected in the last 30 days
+              {!page && ` · ${String(recent.length)}`}
             </summary>
             <Card className={styles.rosterSheet}>
               <ul className={styles.list}>
-                {history.map((record) => (
+                {recent.map((record) => (
                   <li key={record.id}>
                     <AgentRow
                       variant="roster"
@@ -1163,6 +1248,14 @@ export function MyAgentsView({
               </ul>
             </Card>
           </details>
+        )}
+        {page && !noAgents && (
+          <AgentRosterMore
+            page={page}
+            shown={visible.length + recent.length}
+            offline={offline}
+            phone={phone}
+          />
         )}
         {receipt && <p role="status">{receipt}</p>}
       </div>

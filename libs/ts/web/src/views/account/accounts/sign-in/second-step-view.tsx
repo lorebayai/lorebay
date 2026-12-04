@@ -33,7 +33,7 @@ export type SecondStepViewProps = {
     entry?: AccountEntry,
   ) => void | Promise<void>;
   onEdit: () => void;
-  onBack: () => void;
+  onBack?: () => void;
   onRetry: () => void;
   methodHref?: string;
   backHref?: string;
@@ -85,14 +85,16 @@ export function SecondStepView(props: SecondStepViewProps) {
         titleSize="section"
         actionLayout="stack"
         primaryAction={
-          <Button
-            size="page-action"
-            variant="primary"
-            render={props.backHref ? <a href={props.backHref} /> : undefined}
-            onClick={props.backHref ? undefined : onBack}
-          >
-            Back to sign in
-          </Button>
+          (props.backHref || onBack) && (
+            <Button
+              size="page-action"
+              variant="primary"
+              render={props.backHref ? <a href={props.backHref} /> : undefined}
+              onClick={props.backHref ? undefined : onBack}
+            >
+              Back to sign in
+            </Button>
+          )
         }
       >
         <p className={styles.lead}>

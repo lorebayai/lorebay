@@ -40,6 +40,7 @@ import {
   type AgentViewRecord,
 } from "../my-agents/agent-detail";
 import type { AgentRecord } from "../my-agents/model";
+import { inlineAgentRequest } from "../my-agents/agent-request";
 import css from "./agent-view.module.css";
 
 export type { AgentViewRecord } from "../my-agents/agent-detail";
@@ -181,8 +182,9 @@ export function AgentView({
     ? identity?.trackRecord
     : undefined;
   const request = identity?.request;
+  const inline = request && inlineAgentRequest(request);
   const waiting = record?.waiting;
-  const answer = request && waiting?.decide && !waiting.outcome;
+  const answer = inline && waiting?.decide && !waiting.outcome;
   const promptLabel = identity
     ? `Copy a prompt for ${identity.name}`
     : "Copy a prompt";
@@ -228,7 +230,7 @@ export function AgentView({
           waiting.onOpenChange(true);
         }}
       >
-        Answer
+        {inline.kind === "Question" ? "Answer" : "Review"}
       </Button>
     ) : (
       prompt
@@ -386,7 +388,7 @@ export function AgentView({
           {modal.body}
         </ActionDialog>
       )}
-      {waiting?.open && request && waiting.decide && (
+      {waiting?.open && inline && waiting.decide && (
         <ActionDialog
           title="Waiting on you"
           backLabel="Back to agent"
@@ -395,15 +397,15 @@ export function AgentView({
             waiting.onOpenChange(false);
           }}
         >
-          <p>{request.question}</p>
+          <p>{inline.question}</p>
           <InlineDecision
-            request={request}
+            request={inline}
             phone={phone}
             shortcuts={false}
             onDecision={waiting.decide}
             navigation={navigation}
             held={waiting.outcome}
-            onUndo={waiting.onUndo}
+            onUndo={inline.kind === "Question" ? waiting.onUndo : undefined}
           />
         </ActionDialog>
       )}

@@ -403,6 +403,7 @@ function ToolList({
       size={phone ? "touch" : view === "connect" ? "md" : "lg"}
       className={styles.toolChoice}
       data-other={item.kind === "other" || undefined}
+      aria-label={item.label}
       aria-pressed={tool?.id === item.id}
       disabled={offline}
       onClick={() => {

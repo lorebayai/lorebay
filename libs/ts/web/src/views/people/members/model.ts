@@ -137,8 +137,13 @@ export function roleEffectLines(change: RoleChange) {
 }
 
 export function peopleText(value: string) {
+  // Address tokens may contain punctuation, including colons and brackets.
   return value.replace(
-    /[\p{L}\p{N}_.%+\-]+@[\p{L}\p{N}.-]+\.[\p{L}]{2,}/gu,
-    "[address hidden]",
+    /"(?:[^"\\\r\n]|\\[^\r\n])*"@[^\s]+|[^\s@]+@[^\s]+/gu,
+    (address) =>
+      address.replace(
+        /^([(<{“‘]*).+?([)>}”’.,!?;:]*)$/u,
+        "$1[address hidden]$2",
+      ),
   );
 }

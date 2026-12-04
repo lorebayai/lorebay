@@ -26,7 +26,7 @@ type Props = {
   ) => Promise<SecondStepResult>;
   method: "authenticator" | "backup";
   methodHref: string;
-  backHref: string;
+  backHref?: string;
   nextHref: string;
   waiting: boolean;
   backupCodesLeft: number;
@@ -49,7 +49,7 @@ export function SecondStepClient({
   const backup = useRef<HTMLPreElement>(null);
   const value = result?.ok ? result.value : undefined;
   const setup = value?.kind === "set_up" ? value : result?.setup;
-  const back = (
+  const back = backHref && (
     <Button size="page-action" variant="ghost" render={<a href={backHref} />}>
       Back to sign in
     </Button>
@@ -180,9 +180,6 @@ export function SecondStepClient({
         backHref={backHref}
         onVerify={() => {}}
         onEdit={() => {}}
-        onBack={() => {
-          window.location.assign(backHref);
-        }}
         onRetry={() => {
           window.location.reload();
         }}

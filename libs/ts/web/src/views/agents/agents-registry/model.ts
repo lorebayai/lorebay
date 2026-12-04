@@ -22,7 +22,7 @@ export type RegistryDisconnection = {
   at: string;
 };
 
-/** Fields read from each agent in the complete registry result. */
+/** Fields read from each agent in the authorized registry. */
 export type RegistryAgentRecord = {
   id: string;
   name: string;

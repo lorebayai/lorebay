@@ -34,7 +34,7 @@ export function AuthConfirmClient({
 }: {
   action: AuthForm<AuthFlow>;
   kind: ConfirmationKind;
-  newLinkHref: string;
+  newLinkHref?: string;
 }) {
   const { result, formAction, pending, onSubmit } = useAuthSubmission(action, {
     stripCode: true,
@@ -44,7 +44,7 @@ export function AuthConfirmClient({
     result?.ok === false &&
     (result.code === "not_found.generic" || result.code === "sign_in.failed")
   )
-    return <ExpiredEmailLinkView href={newLinkHref} onSendNewLink={() => {}} />;
+    return <ExpiredEmailLinkView href={newLinkHref} />;
   return (
     <>
       <DocumentContinuation

@@ -1,6 +1,7 @@
+import { readReleasedSurfaces } from "../../server/discovery";
 import { gateConfirmation } from "../../server/gate";
 import { confirmAuthAction } from "../actions/auth-confirm";
-import { entryAddress } from "../auth/account-entry";
+import { releasedEntryAddress } from "../auth/account-entry";
 import { confirmationKind, opaqueCode } from "../auth/auth-action";
 import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
 import { AuthConfirmClient, InvalidAuthLink } from "./auth-confirm-client";
@@ -20,8 +21,9 @@ export default async function AuthConfirmPage() {
     <AuthConfirmClient
       action={confirmAuthAction.bind(null, code.data, kind.data)}
       kind={kind.data}
-      newLinkHref={entryAddress(
+      newLinkHref={releasedEntryAddress(
         kind.data === "recovery" ? "forgot_password" : "sign_in",
+        await readReleasedSurfaces(),
       )}
     />
   );

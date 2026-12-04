@@ -53,6 +53,7 @@ export function SignUpClient({
   const email = result?.draft?.email;
   useEntryDraft(email, setEntryEmail);
   const value = result?.ok ? result.value : undefined;
+  const { signInHref } = props;
   const suggestion = result?.ok === false ? result.suggestion : undefined;
   const controls = { action: formAction, onSubmit };
   const resend = {
@@ -136,9 +137,13 @@ export function SignUpClient({
             notice={refusalNotice(result)}
             busy={pending ? "submit" : undefined}
             onHostedStart={hosted ? () => {} : undefined}
-            onSignIn={(draft) => {
-              if (props.signInHref) openAuthEntry(props.signInHref, draft);
-            }}
+            onSignIn={
+              signInHref
+                ? (draft) => {
+                    openAuthEntry(signInHref, draft);
+                  }
+                : undefined
+            }
             onSubmit={() => {}}
             onProvider={() => {}}
             controls={controls}

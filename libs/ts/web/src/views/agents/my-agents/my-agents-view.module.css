@@ -73,6 +73,26 @@
   gap: var(--space-sm);
 }
 
+.filterGroup {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.filterGroup legend {
+  font: var(--type-label-md);
+}
+
+.filterOption {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: var(--space-target-touch);
+  overflow-wrap: anywhere;
+}
+
 .request {
   display: grid;
   align-content: start;

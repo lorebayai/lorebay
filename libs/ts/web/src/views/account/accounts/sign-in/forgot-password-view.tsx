@@ -19,7 +19,7 @@ export type ForgotPasswordViewProps = {
   busy?: boolean;
   onSubmit: (entry: AccountEntry & { email: string }) => void;
   onHostedStart?: (entry: AccountEntry) => void;
-  onSignIn: (entry: AccountEntry) => void;
+  onSignIn?: (entry: AccountEntry) => void;
   signInHref?: string | null;
   controls?: AccountFormControls;
   challengeField?: ReactNode;
@@ -56,12 +56,16 @@ export function ForgotPasswordView({
         else onSubmit(currentEntry);
       }}
       footer={
-        signInHref !== null && (
+        signInHref !== null &&
+        (signInHref || onSignIn) && (
           <AccountLink
             href={signInHref}
-            onClick={() => {
-              onSignIn(currentEntry);
-            }}
+            onClick={
+              onSignIn &&
+              (() => {
+                onSignIn(currentEntry);
+              })
+            }
             disabled={busy}
           >
             Back to sign in
@@ -87,7 +91,7 @@ export function ForgotPasswordView({
 }
 
 export type RecoveryEmailSentViewProps = {
-  onSignIn: () => void;
+  onSignIn?: () => void;
   resend?: ResendEmail;
   signInHref?: string | null;
 };
@@ -102,7 +106,8 @@ export function RecoveryEmailSentView({
       title="If an account uses that address, a link is on its way."
       resend={resend}
       after={
-        signInHref !== null && (
+        signInHref !== null &&
+        (signInHref || onSignIn) && (
           <p>
             <AccountLink href={signInHref} onClick={onSignIn}>
               Back to sign in

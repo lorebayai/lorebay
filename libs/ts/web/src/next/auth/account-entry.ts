@@ -1,9 +1,13 @@
 import { host } from "@host";
 import { headers } from "next/headers";
 
-import { releasedSurfaces, type Capabilities } from "../../api/discovery";
+import {
+  releasedSurfaces,
+  type Capabilities,
+  type Surface,
+} from "../../api/discovery";
 import { isReleased } from "../../release";
-import { routePath, type RouteId } from "../../routes";
+import { routePath, routes, type RouteId } from "../../routes";
 import {
   readAccountDocument,
   type AccountDiscovery,
@@ -33,6 +37,15 @@ export function entryAddress(route: RouteId, next?: string): string {
   const address = webAddress(host.bases, routePath(route));
   if (next !== undefined) address.searchParams.set("next", next);
   return address.href;
+}
+
+export function releasedEntryAddress(
+  route: RouteId,
+  released: ReadonlySet<Surface>,
+  next?: string,
+) {
+  if (isReleased(routes[route].surface, released))
+    return entryAddress(route, next);
 }
 
 export function entryMethods(discovery: AccountDiscovery) {

@@ -30,13 +30,8 @@ function validate(field: ProfileField, value: string, invalidEmail: boolean) {
     (!value || Array.from(letters.segment(value)).length > 100)
   )
     return "Enter a name of 1 to 100 characters.";
-  if (
-    field === "username" &&
-    (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value) ||
-      value.length < 3 ||
-      value.length > 60)
-  )
-    return "Use 3 to 60 lowercase letters, numbers or hyphens.";
+  if (field === "username" && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u.test(value))
+    return "Use 3 to 63 lowercase letters, numbers or hyphens. Start and end with a letter or number.";
   if (field === "email" && (!value || invalidEmail))
     return "Enter a valid email address.";
 }

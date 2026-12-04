@@ -40,6 +40,7 @@ import {
 } from "../../../shell/route-navigation";
 import layout from "../agent-view/agent-view.module.css";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
+import { AgentFocusedRequest, inlineAgentRequest } from "./agent-request";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
 
@@ -251,6 +252,7 @@ function AgentRecordCards({
   const base = useContext(FrameWebBase);
   const { identity, waiting } = record;
   const request = identity.request;
+  const inline = request && inlineAgentRequest(request);
   const prompt = record.retryPrompt ?? record.followUpPrompt;
   const workPromptHref =
     identity.task &&
@@ -288,17 +290,31 @@ function AgentRecordCards({
               {request.meanwhile &&
                 `Meanwhile, ${identity.name} is ${request.meanwhile.charAt(0).toLowerCase() + request.meanwhile.slice(1)}`}
             </p>
-            {(!phone || waiting.onUndo) && waiting.decide && (
+            {inline && (!phone || waiting.onUndo) && waiting.decide && (
               <InlineDecision
-                request={request}
+                request={inline}
                 phone={phone}
                 shortcuts={false}
                 onDecision={waiting.decide}
                 navigation={navigation}
                 held={waiting.outcome}
-                onUndo={waiting.onUndo}
+                onUndo={
+                  request.kind === "Question" ? waiting.onUndo : undefined
+                }
               />
             )}
+            {!inline &&
+              (waiting.outcome ? (
+                <p role="status">
+                  {waiting.outcome.message ??
+                    `${waiting.outcome.verb} ${waiting.outcome.answer}`}
+                </p>
+              ) : (
+                <AgentFocusedRequest
+                  request={request}
+                  navigation={navigation}
+                />
+              ))}
           </Card>
         )}
         <Card className={layout.work}>

@@ -127,6 +127,8 @@ export {
   MyAgentsView,
   type MyAgentsViewProps,
 } from "./agents/my-agents/my-agents-view";
+export type { AgentRosterPage } from "./agents/roster-page";
+export { agentToolFilterValue } from "./agents/my-agents/model";
 export type {
   AgentActions,
   AgentDecision,

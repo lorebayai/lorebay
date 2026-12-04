@@ -10,7 +10,7 @@ import {
 } from "@lorebay/ui/pagination";
 import { SearchField } from "@lorebay/ui/search-field";
 import type { ReactNode } from "react";
-import type { HostRole } from "../../../host";
+import { coreRoles, type HostRole } from "../../../host";
 import { Choice } from "../../../shell/dialog-parts";
 import { NoListMatches, OfflineNotice } from "../../../shell/state-view";
 import { MemberRoster } from "./member-roster";
@@ -77,6 +77,14 @@ export function MembersView({
 }: MembersViewProps) {
   const query = filters.q ?? "";
   const role = filters.role;
+  const currentRole =
+    role && !roles.some(({ id }) => id === role)
+      ? {
+          value: `role:${role}`,
+          label:
+            coreRoles.find(({ id }) => id === role)?.label ?? "Current role",
+        }
+      : undefined;
   const former = filters.former ?? false;
   const hasNext =
     "hasNext" in page ? page.hasNext : page.number * page.size < page.total;
@@ -107,6 +115,7 @@ export function MembersView({
                   value: `role:${id}`,
                   label: peopleText(label),
                 })),
+                ...(currentRole ? [currentRole] : []),
               ]}
               onChange={(value) => {
                 onFiltersChange({

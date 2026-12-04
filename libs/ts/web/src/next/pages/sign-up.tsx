@@ -1,5 +1,4 @@
 import { releasedSurfaces } from "../../api/discovery";
-import { isReleased } from "../../release";
 import { signUpOffered } from "../../server/account-document";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
@@ -8,8 +7,8 @@ import { signUpAction } from "../actions/sign-up";
 import {
   challengeDelivery,
   documentBotCheck,
-  entryAddress,
   entryMethods,
+  releasedEntryAddress,
 } from "../auth/account-entry";
 import { returnPath } from "../auth/auth-action";
 import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
@@ -55,11 +54,7 @@ export async function SignUpPageContent({
       }}
       delivery={botCheck ? await challengeDelivery() : undefined}
       botCheck={botCheck}
-      signInHref={
-        isReleased("sign_in", released)
-          ? entryAddress("sign_in", next)
-          : undefined
-      }
+      signInHref={releasedEntryAddress("sign_in", released, next)}
     />
   );
 }

@@ -106,6 +106,13 @@ export function connectionFor(record: AgentRecord) {
   return record.connection;
 }
 
+export function agentToolFilterValue({
+  harness,
+  vendor,
+}: Pick<AgentRecord, "harness" | "vendor">) {
+  return harness?.trim() || `vendor:${vendor}`;
+}
+
 export function matchingAgents(
   records: readonly AgentRecord[],
   selections: FilterSelections,
@@ -122,7 +129,7 @@ export function matchingAgents(
       (record.spaces.length
         ? record.spaces.some(({ id }) => includes("space", id))
         : includes("space", "unassigned")) &&
-      includes("tool", record.harness ?? "") &&
+      includes("tool", agentToolFilterValue(record)) &&
       includes("connection", connectionFor(record)),
   );
 }

@@ -247,7 +247,7 @@ export function EmailChangeConfirmedView({
 }
 
 export type ExpiredEmailLinkViewProps = {
-  onSendNewLink: () => void;
+  onSendNewLink?: () => void;
   href?: string;
 };
 
@@ -261,14 +261,16 @@ export function ExpiredEmailLinkView({
       titleSize="section"
       actionLayout="stack"
       primaryAction={
-        <Button
-          size="lg"
-          variant="primary"
-          render={href ? <a href={href} /> : undefined}
-          onClick={href ? undefined : onSendNewLink}
-        >
-          Send a new link
-        </Button>
+        (href || onSendNewLink) && (
+          <Button
+            size="lg"
+            variant="primary"
+            render={href ? <a href={href} /> : undefined}
+            onClick={href ? undefined : onSendNewLink}
+          >
+            Send a new link
+          </Button>
+        )
       }
     />
   );

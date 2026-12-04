@@ -1,10 +1,10 @@
 import { notFound, redirect } from "next/navigation";
 
 import { host } from "@host";
-import { readDiscovery } from "../../server/discovery";
+import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { secondStepAction } from "../actions/second-step";
-import { entryAddress } from "../auth/account-entry";
+import { entryAddress, releasedEntryAddress } from "../auth/account-entry";
 import { returnAddress, returnPath, signInAddress } from "../auth/auth-action";
 import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
 import { SecondStepClient } from "./second-step-client";
@@ -32,7 +32,11 @@ export default async function SecondStepPage() {
       action={secondStepAction.bind(null, next)}
       method={method}
       methodHref={methodUrl.href}
-      backHref={entryAddress("sign_in", next)}
+      backHref={releasedEntryAddress(
+        "sign_in",
+        await readReleasedSurfaces(),
+        next,
+      )}
       nextHref={returnAddress(next).href}
       waiting={state.waitingForAuthenticator}
       backupCodesLeft={state.backupCodesLeft}

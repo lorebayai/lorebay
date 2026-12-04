@@ -1,10 +1,11 @@
+import { releasedSurfaces } from "../../api/discovery";
 import { readAccountDiscovery } from "../../server/discovery";
 import { gate } from "../../server/gate";
 import { forgotPasswordAction } from "../actions/forgot-password";
 import {
   challengeDelivery,
   documentBotCheck,
-  entryAddress,
+  releasedEntryAddress,
 } from "../auth/account-entry";
 import { returnPath } from "../auth/auth-action";
 import { AuthLinkNotice, authRequest, singleQuery } from "../auth/auth-page";
@@ -18,14 +19,19 @@ export default async function ForgotPasswordPage() {
   const { url } = await authRequest();
   const supplied = singleQuery(url.searchParams, "next");
   const next = supplied === undefined ? undefined : returnPath(supplied);
-  const { capabilities } = await readAccountDiscovery();
+  const discovery = await readAccountDiscovery();
+  const { capabilities } = discovery;
   const botCheck = await documentBotCheck(capabilities.bot_check);
   return (
     <ForgotPasswordClient
       action={forgotPasswordAction.bind(null, next)}
       entry={{ returnTo: next }}
       hosted={capabilities.flow_modes.recovery === "hosted"}
-      signInHref={entryAddress("sign_in", next)}
+      signInHref={releasedEntryAddress(
+        "sign_in",
+        releasedSurfaces(discovery),
+        next,
+      )}
       botCheck={botCheck}
       delivery={botCheck ? await challengeDelivery() : undefined}
     />
