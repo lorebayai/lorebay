@@ -21,6 +21,23 @@ export type TokenRecord = {
     }
 );
 
+type TokenState = Extract<TokenRecord, { kind: "token" }>["state"];
+
+const tokenStates = {
+  active: { label: "Active", tone: "on" },
+  expiring: { label: "Expiring", tone: "risk" },
+  waiting: { label: "Waiting", tone: "info" },
+  held: { label: "Held", tone: "neutral" },
+  stopped: { label: "Stopped", tone: "neutral" },
+} satisfies Record<
+  TokenState,
+  { label: string; tone: "on" | "risk" | "info" | "neutral" }
+>;
+
+export function tokenState(state: TokenState) {
+  return tokenStates[state];
+}
+
 export type TokenNamespace = {
   id: string;
   name: string;

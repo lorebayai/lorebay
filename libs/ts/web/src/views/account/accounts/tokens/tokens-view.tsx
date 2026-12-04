@@ -1,6 +1,5 @@
 "use client";
 
-import { routePath } from "../../../../routes";
 import { AccessRecordRow } from "@lorebay/ui/access-record-row";
 import { NoListMatches, PageListState } from "../../../../shell/state-view";
 import { Button } from "@lorebay/ui/button";
@@ -18,12 +17,23 @@ import {
 } from "@lorebay/ui/secret-once-field";
 import { SettingsTray } from "@lorebay/ui/tray";
 import { ChevronRight, Plus, X } from "lucide-react";
-import { Activity, useId, useRef, type MouseEvent } from "react";
-import { AccountPage, type AccountPageProps } from "../account-page";
+import {
+  Activity,
+  useId,
+  useRef,
+  type MouseEvent,
+  type RefObject,
+} from "react";
+import {
+  AccountPage,
+  useAccountDestination,
+  type AccountPageProps,
+} from "../account-page";
 import { TokenForm, TokenFreshSignIn, TokenReference } from "./token-dialogs";
 import {
   accessLabel,
   tokenReach,
+  tokenState,
   type TokenDialog,
   type TokenDraft,
   type TokenRecord,
@@ -49,13 +59,14 @@ export type TokensViewProps = AccountPageProps & {
   onDismissSecret: (id: string, result: SecretOnceDismissal) => void;
 };
 
-const tones = {
-  active: "on",
-  expiring: "risk",
-  waiting: "info",
-  held: "neutral",
-  stopped: "neutral",
-} as const;
+function recordStatus(item: TokenRecord) {
+  if (item.kind === "terminal")
+    return { label: item.lastUsed, tone: "on" as const };
+  const state = tokenState(item.state);
+  if (item.state === "active" || item.state === "expiring")
+    return { ...state, label: `${state.label} · Stops ${item.expiry.label}` };
+  return state;
+}
 
 function RecordRow({
   item,
@@ -67,11 +78,7 @@ function RecordRow({
   onOpen: (event: MouseEvent<HTMLElement>) => void;
 }) {
   const isToken = item.kind === "token";
-  const status = !isToken
-    ? item.lastUsed
-    : item.state === "expiring"
-      ? "Stops tomorrow"
-      : `${item.state === "stopped" ? "Expires" : "Stops"} ${item.expiry.label}`;
+  const status = recordStatus(item);
   return (
     <AccessRecordRow
       kind={item.kind}
@@ -81,8 +88,8 @@ function RecordRow({
           ? `${tokenReach(item)}, ${item.scope === "read" ? "read" : "read and write"}${item.reason ? ` · ${item.reason}` : ""}`
           : tokenReach(item)
       }
-      status={status}
-      tone={isToken ? tones[item.state] : "on"}
+      status={status.label}
+      tone={status.tone}
       expanded={opened}
       onClick={onOpen}
     />
@@ -119,31 +126,42 @@ export function TokensView({
   state,
   onRetry,
   onBack,
+  onDismissSecret,
   ...props
 }: TokensViewProps) {
+  const newButtonRef = useRef<HTMLElement | null>(null);
   return (
-    <AccountPage
-      frame={frame}
-      state={state}
-      onRetry={onRetry}
-      onBack={onBack}
-      screen="tokens"
-    >
-      {(_, offline, guardChange) => (
-        <DesktopTokens
-          frame={frame}
-          {...props}
-          offline={offline}
-          onOpen={(kind) => {
-            if (kind === "reference") props.onOpen(kind);
-            else guardChange(props.onOpen)(kind);
-          }}
-          onSubmit={guardChange(props.onSubmit)}
-          onFreshSignIn={guardChange(props.onFreshSignIn)}
-          onEnd={guardChange(props.onEnd)}
-        />
-      )}
-    </AccountPage>
+    <>
+      <AccountPage
+        frame={frame}
+        state={state}
+        onRetry={onRetry}
+        onBack={onBack}
+        screen="tokens"
+      >
+        {(_, offline, guardChange) => (
+          <DesktopTokens
+            frame={frame}
+            {...props}
+            newButtonRef={newButtonRef}
+            offline={offline}
+            onOpen={(kind) => {
+              if (kind === "reference") props.onOpen(kind);
+              else guardChange(props.onOpen)(kind);
+            }}
+            onSubmit={guardChange(props.onSubmit)}
+            onFreshSignIn={guardChange(props.onFreshSignIn)}
+            onEnd={guardChange(props.onEnd)}
+          />
+        )}
+      </AccountPage>
+      <SecretOnceField
+        variant="token"
+        secret={props.dialog?.kind === "receipt" ? props.dialog.secret : null}
+        returnFocus={newButtonRef}
+        onDismiss={onDismissSecret}
+      />
+    </>
   );
 }
 
@@ -164,12 +182,17 @@ function DesktopTokens({
   onSubmit,
   onFreshSignIn,
   onEnd,
-  onDismissSecret,
-}: Omit<TokensViewProps, "state" | "onRetry" | "onBack"> & {
+  newButtonRef,
+}: Omit<TokensViewProps, "state" | "onRetry" | "onBack" | "onDismissSecret"> & {
+  newButtonRef: RefObject<HTMLElement | null>;
   offline: boolean;
 }) {
   const paneTitle = useId();
-  const newButton = useRef<HTMLElement | null>(null);
+  const agentsHref = useAccountDestination(
+    frame,
+    "my_agents",
+    frame.personalLinks.agents,
+  );
   const opener = useRef<HTMLElement | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -210,7 +233,7 @@ function DesktopTokens({
 
   function openNew() {
     if (document.activeElement instanceof HTMLElement)
-      newButton.current = document.activeElement;
+      newButtonRef.current = document.activeElement;
     onOpen("create");
   }
 
@@ -317,25 +340,28 @@ function DesktopTokens({
           </SettingsTray>
           <p className={styles.agents}>
             Agents don&apos;t use personal tokens; each agent signs in as
-            itself.{" "}
-            <Link
-              href={frame.personalLinks.agents ?? routePath("my_agents")}
-              onClick={(event) => {
-                if (
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                )
-                  return;
-                event.preventDefault();
-                frame.onNavigate(
-                  frame.personalLinks.agents ?? routePath("my_agents"),
-                );
-              }}
-            >
-              My agents <Icon icon={ChevronRight} />
-            </Link>
+            itself.
+            {agentsHref && (
+              <>
+                {" "}
+                <Link
+                  href={agentsHref}
+                  onClick={(event) => {
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    frame.onNavigate(agentsHref);
+                  }}
+                >
+                  My agents <Icon icon={ChevronRight} />
+                </Link>
+              </>
+            )}
           </p>
         </div>
         {selected && (
@@ -365,6 +391,7 @@ function DesktopTokens({
                 ...(token
                   ? [
                       { label: "Can", value: accessLabel(token.scope) },
+                      { label: "State", value: tokenState(token.state).label },
                       {
                         label: "Expires",
                         value: (
@@ -449,12 +476,6 @@ function DesktopTokens({
           }}
         />
       )}
-      <SecretOnceField
-        variant="token"
-        secret={visibleDialog?.kind === "receipt" ? visibleDialog.secret : null}
-        returnFocus={newButton}
-        onDismiss={onDismissSecret}
-      />
     </div>
   );
 }

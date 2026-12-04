@@ -1,5 +1,8 @@
 "use client";
 
+import { isReleased } from "../../../release";
+import { routePath, routes, type RouteId } from "../../../routes";
+import { FrameWebBase } from "../../../shell/app-frame";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
 import {
   CachedAccountContext,
@@ -12,7 +15,7 @@ import {
 import { Card } from "@lorebay/ui/card";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { KeyRound } from "lucide-react";
-import { useRef, type ReactNode } from "react";
+import { useContext, useRef, type ReactNode } from "react";
 import styles from "./account-page.module.css";
 
 const titles = {
@@ -33,6 +36,18 @@ export type AccountPageProps = {
   onRetry: () => void;
   onBack: () => void;
 };
+
+export function useAccountDestination(
+  frame: SettingsFrameData,
+  route: RouteId,
+  href?: string,
+): string | undefined {
+  const base = useContext(FrameWebBase);
+  if (!isReleased(routes[route].surface, frame.released)) return undefined;
+  if (frame.restrictedTo != null && !frame.restrictedTo.includes(route))
+    return undefined;
+  return href ?? base + routePath(route);
+}
 
 function AccountSkeleton({
   screen,

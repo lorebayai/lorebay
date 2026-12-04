@@ -115,7 +115,8 @@ export function SignUpView({
         ),
       }
     : (refusalNotice ?? suppliedNotice);
-  const closed = signUp === "closed" && !setupLink;
+  const closed =
+    signUp === "closed" || (signUp === "invite_only" && !setupLink);
   const cannotSubmit = offline || busy !== undefined;
   const passwordForm = methods.password && !onHostedStart;
   const emailOnly = methods.emailLink && !passwordForm && !onHostedStart;

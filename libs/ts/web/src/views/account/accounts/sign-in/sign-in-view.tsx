@@ -172,6 +172,15 @@ export function SignInView({
       }
     : (refusalNotice ?? suppliedNotice);
   const showForm = methods.password || methods.emailLink;
+  const recovery = (recoveryHref || onForgotPassword) && (
+    <AccountLink
+      href={recoveryHref}
+      onClick={() => onForgotPassword?.(currentEntry)}
+      disabled={busy !== undefined}
+    >
+      Forgot your password?
+    </AccountLink>
+  );
   const emailLink = (
     <Button
       size="lg"
@@ -238,6 +247,7 @@ export function SignInView({
       alternative={
         <>
           {methods.password && methods.emailLink && emailLink}
+          {!methods.password && recovery}
           {methods.passkey && (
             <Button
               size="lg"
@@ -283,17 +293,7 @@ export function SignInView({
           onChange={setPassword}
           error={errors?.password}
           readOnly={busy !== undefined}
-          aside={
-            (recoveryHref || onForgotPassword) && (
-              <AccountLink
-                href={recoveryHref}
-                onClick={() => onForgotPassword?.(currentEntry)}
-                disabled={busy !== undefined}
-              >
-                Forgot your password?
-              </AccountLink>
-            )
-          }
+          aside={recovery}
         />
       )}
       {challenge && (

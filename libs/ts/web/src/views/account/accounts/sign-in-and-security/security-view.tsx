@@ -1,7 +1,6 @@
 "use client";
 
 import { isReleased } from "../../../../release";
-import { routePath } from "../../../../routes";
 import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
 
 import { Button } from "@lorebay/ui/button";
@@ -13,7 +12,11 @@ import { SettingsTray } from "@lorebay/ui/tray";
 import { KeyRound, Monitor, ShieldCheck, Smartphone } from "lucide-react";
 import { Activity, useCallback, useEffect, useRef } from "react";
 import { EmailAddress } from "../../../../shell/dialog-parts";
-import { AccountPage, type AccountPageProps } from "../account-page";
+import {
+  AccountPage,
+  useAccountDestination,
+  type AccountPageProps,
+} from "../account-page";
 import { SecurityOverlay } from "./security-dialogs";
 import {
   securityMethodKey,
@@ -47,6 +50,18 @@ export type SecurityViewProps = AccountPageProps & {
   onQrOpenChange: (open: boolean) => void;
   onSubmit: (action: SecuritySubmission) => void;
 };
+
+function changesSecondStep(
+  kind: SecurityChange["kind"] | SecurityDialog["kind"],
+): boolean {
+  return kind === "setup" || kind === "remove" || kind === "new";
+}
+
+function needsSecondStep(dialog: SecurityDialog): boolean {
+  return dialog.kind === "fresh"
+    ? dialog.step === "code" || changesSecondStep(dialog.change.kind)
+    : changesSecondStep(dialog.kind);
+}
 
 function operationKey(dialog: SecurityDialog) {
   const operation = dialog.kind === "fresh" ? dialog.change : dialog;
@@ -138,7 +153,16 @@ export function SecurityView({
 }: SecurityViewProps) {
   const showSecondStep =
     supportsSecondStep && isReleased("second_step", page.frame.released);
-  const agentsHref = page.frame.personalLinks.agents ?? routePath("my_agents");
+  const agentsHref = useAccountDestination(
+    page.frame,
+    "my_agents",
+    page.frame.personalLinks.agents,
+  );
+  const activeDialog =
+    dialog && (showSecondStep || !needsSecondStep(dialog)) ? dialog : undefined;
+  const orderedBrowsers = [...browsers].sort(
+    (a, b) => Number(Boolean(b.current)) - Number(Boolean(a.current)),
+  );
   const status = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     if (feedback) status.current?.focus({ preventScroll: true });
@@ -150,7 +174,9 @@ export function SecurityView({
   return (
     <AccountPage {...page} screen="sign-in-and-security">
       {(phone, offline, guardChange) => {
-        const openChange = guardChange(onOpen);
+        const openChange = guardChange((change: SecurityChange) => {
+          if (showSecondStep || !changesSecondStep(change.kind)) onOpen(change);
+        });
         const required = showSecondStep && !authenticator && requiredBy;
         const scrollBrowsers = phone && browsers.length > 5;
         const ways = (
@@ -169,7 +195,9 @@ export function SecurityView({
         );
         const step = showSecondStep && (
           <div
-            ref={section === "two-step" && !dialog ? focusSection : undefined}
+            ref={
+              section === "two-step" && !activeDialog ? focusSection : undefined
+            }
             tabIndex={-1}
             className={styles.section}
             role="group"
@@ -197,7 +225,7 @@ export function SecurityView({
                       variant={
                         authenticator
                           ? "ghost"
-                          : dialog
+                          : activeDialog
                             ? "secondary"
                             : "primary"
                       }
@@ -235,7 +263,9 @@ export function SecurityView({
         );
         const where = (
           <div
-            ref={section === "sessions" && !dialog ? focusSection : undefined}
+            ref={
+              section === "sessions" && !activeDialog ? focusSection : undefined
+            }
             tabIndex={-1}
             className={styles.section}
             role="group"
@@ -249,7 +279,7 @@ export function SecurityView({
                 role={scrollBrowsers ? "region" : undefined}
                 aria-label={scrollBrowsers ? "Signed-in browsers" : undefined}
               >
-                {browsers.map((browser) => (
+                {orderedBrowsers.map((browser) => (
                   <SettingsRow
                     key={browser.id}
                     label={browser.name}
@@ -288,23 +318,28 @@ export function SecurityView({
                     .
                   </p>
                   <p>
-                    Agents stay connected.{" "}
-                    <Link
-                      href={agentsHref}
-                      onClick={(event) => {
-                        if (
-                          event.metaKey ||
-                          event.ctrlKey ||
-                          event.shiftKey ||
-                          event.altKey
-                        )
-                          return;
-                        event.preventDefault();
-                        page.frame.onNavigate(agentsHref);
-                      }}
-                    >
-                      My agents
-                    </Link>
+                    Agents stay connected.
+                    {agentsHref && (
+                      <>
+                        {" "}
+                        <Link
+                          href={agentsHref}
+                          onClick={(event) => {
+                            if (
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.shiftKey ||
+                              event.altKey
+                            )
+                              return;
+                            event.preventDefault();
+                            page.frame.onNavigate(agentsHref);
+                          }}
+                        >
+                          My agents
+                        </Link>
+                      </>
+                    )}
                   </p>
                 </div>
               )}
@@ -346,9 +381,11 @@ export function SecurityView({
               Security emails are always sent.
             </p>
             <ConfirmDialogPresence
-              selection={dialog ?? undefined}
+              selection={activeDialog}
               waitForExitOnReplacement={(current, next) =>
-                current.kind === "new" && next.kind === "backup"
+                showSecondStep &&
+                current.kind === "new" &&
+                next.kind === "backup"
               }
               presentation={(dialog) =>
                 phone &&
@@ -360,29 +397,40 @@ export function SecurityView({
                   : "dialog"
               }
             >
-              {(dialog, presence) => (
-                <Activity
-                  mode={
-                    offline && dialog.kind !== "backup" ? "hidden" : "visible"
-                  }
-                >
-                  <SecurityOverlay
-                    presence={presence}
-                    key={operationKey(dialog)}
-                    dialog={dialog}
-                    phone={phone}
-                    tokenCount={tokenCount}
-                    organizations={affectedOrganizations}
-                    onClose={onClose}
-                    onQrOpenChange={onQrOpenChange}
-                    onSubmit={
-                      dialog.kind === "backup"
-                        ? onSubmit
-                        : guardChange(onSubmit)
+              {(dialog, presence) => {
+                const allowed = showSecondStep || !needsSecondStep(dialog);
+                return (
+                  <Activity
+                    mode={
+                      offline &&
+                      activeDialog === dialog &&
+                      dialog.kind !== "backup"
+                        ? "hidden"
+                        : "visible"
                     }
-                  />
-                </Activity>
-              )}
+                  >
+                    <SecurityOverlay
+                      presence={presence}
+                      key={operationKey(dialog)}
+                      dialog={dialog}
+                      phone={phone}
+                      tokenCount={tokenCount}
+                      organizations={affectedOrganizations}
+                      onClose={onClose}
+                      onQrOpenChange={(open) => {
+                        if (allowed) onQrOpenChange(open);
+                      }}
+                      onSubmit={
+                        dialog.kind === "backup"
+                          ? onSubmit
+                          : guardChange((action) => {
+                              if (allowed) onSubmit(action);
+                            })
+                      }
+                    />
+                  </Activity>
+                );
+              }}
             </ConfirmDialogPresence>
           </div>
         );
