@@ -119,6 +119,9 @@ impl ServerBuilder {
 
     /// Creates the data directory, opens stores and builds routes;
     /// starts no workers and leaves the database open.
+    /// With a users file configured, also bootstraps or renames the tenant
+    /// and synchronizes people, removing absent people's credentials and
+    /// memberships.
     pub async fn build(mut self) -> Result<Router> {
         let (router, _, _) = self.assemble().await?;
         Ok(router)
