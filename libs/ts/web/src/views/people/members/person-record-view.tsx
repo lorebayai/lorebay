@@ -102,7 +102,7 @@ type Operation =
   | ReadyReview
   | { kind: "loading" | "saving"; intent: Intent }
   | { kind: "done"; intent: Intent; role?: string }
-  | { kind: "failed"; intent: Intent; message: string };
+  | { kind: "failed"; intent: Intent; message: string; accepted?: true };
 
 function coreRole(id: string): id is CoreOrgRole {
   return id === "admin" || id === "member";
@@ -147,19 +147,32 @@ function Record({
   const suppliedRole = memberRole(member, roles);
   const pendingRole =
     operation?.intent.kind === "role" ? operation.intent : undefined;
-  const active =
+  const unacceptedRole =
+    pendingRole &&
     operation &&
-    (!pendingRole ||
-      (roles.some(({ id }) => id === pendingRole.to) &&
-        (pendingRole.from === suppliedRole ||
-          (operation.kind === "done" && operation.role === suppliedRole))))
-      ? operation
+    (operation.kind === "role" ||
+      operation.kind === "loading" ||
+      (operation.kind === "failed" && !operation.accepted))
+      ? pendingRole
       : undefined;
+  const active =
+    unacceptedRole &&
+    (unacceptedRole.from !== suppliedRole ||
+      !roles.some(({ id }) => id === unacceptedRole.to))
+      ? undefined
+      : operation;
   if (operation && !active) setOperation(undefined);
+  if (
+    active?.kind === "done" &&
+    active.role &&
+    pendingRole?.from !== suppliedRole
+  )
+    setOperation({ ...active, role: undefined });
   useLayoutEffect(() => {
     const intent = latest.current;
     if (
       intent?.kind === "role" &&
+      !accepted.current.has(intent) &&
       (intent.from !== suppliedRole ||
         !roles.some(({ id }) => id === intent.to))
     )
@@ -172,7 +185,9 @@ function Record({
     [],
   );
   const currentRole =
-    active?.kind === "done" ? (active.role ?? suppliedRole) : suppliedRole;
+    active?.kind === "done" && pendingRole?.from === suppliedRole
+      ? (active.role ?? suppliedRole)
+      : suppliedRole;
   const self = member.id === viewerId;
   const removed = Boolean(
     member.removed_at ||
@@ -242,7 +257,7 @@ function Record({
           intent,
           review
             ? { ...review, refusal }
-            : { kind: "failed", intent, message: refusal },
+            : { kind: "failed", intent, message: refusal, accepted: true },
         );
         return;
       }
@@ -260,7 +275,7 @@ function Record({
         intent,
         review
           ? { ...review, refusal: message }
-          : { kind: "failed", intent, message },
+          : { kind: "failed", intent, message, accepted: true },
       );
     } finally {
       pendingWrites.current.delete(key);
@@ -511,7 +526,9 @@ function Record({
           !phone &&
           canManage && (
             <Notice tone="success" role="status">
-              {active.role ? "Role changed." : "Member removed."}
+              {active.intent.kind === "role"
+                ? "Role changed."
+                : "Member removed."}
             </Notice>
           )}
         <section className={styles.memberAgents} aria-label="Sponsored agents">

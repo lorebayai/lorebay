@@ -108,6 +108,16 @@
   margin: var(--space-xs);
 }
 
+.pageSteps {
+  inline-size: 100%;
+  justify-content: space-between;
+}
+
+.pageCount {
+  color: var(--color-on-surface-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .pane {
   display: grid;
   align-content: start;
@@ -225,4 +235,9 @@
   flex: none;
   inline-size: max-content;
   max-inline-size: min(100%, var(--member-row-menu-width));
+}
+
+.removalRefusal {
+  color: var(--color-danger);
+  overflow-wrap: anywhere;
 }

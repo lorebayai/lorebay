@@ -10,16 +10,19 @@ import {
   PaginationNext,
   PaginationPrevious,
 } from "@lorebay/ui/pagination";
-import { SettingsHandoff } from "@lorebay/ui/settings-layout";
+import { Icon } from "@lorebay/ui/icon";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { Monitor } from "lucide-react";
 import { useId } from "react";
 import { Choice } from "../../../shell/dialog-parts";
 import {
   counted,
+  followPeopleLink,
   formatCount,
+  peopleHref,
   peopleText,
   type PeopleNamespace,
+  type PeopleNavigation,
 } from "../members/model";
 import {
   auditActor,
@@ -34,7 +37,7 @@ import {
 } from "./model";
 import styles from "./audit-log-view.module.css";
 
-export interface AuditLogViewProps {
+export interface AuditLogViewProps extends PeopleNavigation {
   namespace: PeopleNamespace;
   phone?: boolean;
   /** The authorized page and aggregate after the caller applies filters and then the cursor. */
@@ -42,13 +45,18 @@ export interface AuditLogViewProps {
   hidden?: AuditHidden;
   filters: AuditFilters;
   onFiltersChange: (filters: AuditFilters) => void;
+  /** Authorized choices across pages. Defaults to the choices on the supplied page. */
   who?: readonly AuditFilterChoice[];
+  /** Authorized choices across pages. Defaults to the choices on the supplied page. */
   what?: readonly AuditFilterChoice[];
   today: DateRangeValue["to"];
   page: { number: number } & ({ count: number } | { hasNext: boolean });
   onPageChange: (page: number) => void;
   onExport: (filters: AuditFilters) => void;
-  onBack: () => void;
+  /** Whether the reader may read the org settings index. */
+  canReadSettings: boolean;
+  /** Opens the eligible settings index in the current layout. */
+  onBack?: () => void;
 }
 
 const paginationLabels = {
@@ -87,19 +95,47 @@ export function AuditLogView({
   page,
   onPageChange,
   onExport,
+  canReadSettings,
   onBack,
+  ...navigation
 }: AuditLogViewProps) {
   const heading = useId();
   const dateLabel = useId();
-  if (phone)
+  if (phone) {
+    const back =
+      canReadSettings &&
+      peopleHref(
+        "namespace_settings",
+        { namespace: namespace.slug },
+        navigation,
+      );
+    const backLabel = `Back to ${peopleText(namespace.name)} settings`;
     return (
-      <SettingsHandoff
-        icon={Monitor}
-        message="Open the audit log on a computer."
-        backLabel={`Back to ${peopleText(namespace.name)} settings`}
-        onBack={onBack}
-      />
+      <div className={styles.handoff} data-slot="settings-handoff">
+        <div className={styles.handoffMessage}>
+          <Icon icon={Monitor} className={styles.handoffMark} />
+          <p>Open the audit log on a computer.</p>
+        </div>
+        {back &&
+          (onBack ? (
+            <Button size="page-action" variant="primary" onClick={onBack}>
+              {backLabel}
+            </Button>
+          ) : (
+            <Button
+              size="page-action"
+              variant="primary"
+              render={<a href={back} />}
+              onClick={(event) => {
+                followPeopleLink(event, back, navigation.onNavigate);
+              }}
+            >
+              {backLabel}
+            </Button>
+          ))}
+      </div>
     );
+  }
 
   const count = "count" in page ? page.count : undefined;
   const lastReachable =

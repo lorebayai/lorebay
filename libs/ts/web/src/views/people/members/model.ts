@@ -59,7 +59,6 @@ export interface RemovalImpact {
 }
 
 export const formatCount = new Intl.NumberFormat("en-US");
-const order = new Intl.Collator("en-US");
 const date = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -93,32 +92,6 @@ export function memberRole(member: MemberRecord, roles: readonly HostRole[]) {
   return roles.some(({ id }) => id === member.hostRoleId)
     ? (member.hostRoleId ?? member.role)
     : member.role;
-}
-
-export function matchingMembers(
-  records: readonly MemberRecord[],
-  roles: readonly HostRole[],
-  viewerId: string,
-  filters: MembersFilters,
-) {
-  const query = filters.q?.trim().toLocaleLowerCase();
-  const ranks = new Map(roles.map(({ id }, index) => [id, index]));
-  const rank = (member: MemberRecord) =>
-    ranks.get(memberRole(member, roles)) ?? roles.length;
-  return records
-    .filter(
-      (member) =>
-        Boolean(member.removed_at) === Boolean(filters.former) &&
-        (!filters.role || memberRole(member, roles) === filters.role) &&
-        (!query || member.name.toLocaleLowerCase().includes(query)),
-    )
-    .sort(
-      (a, b) =>
-        Number(b.id === viewerId) - Number(a.id === viewerId) ||
-        rank(a) - rank(b) ||
-        order.compare(a.name, b.name) ||
-        order.compare(a.id, b.id),
-    );
 }
 
 export function peopleHref(

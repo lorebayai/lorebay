@@ -141,7 +141,16 @@ export function MemberEffects({
     <ConfirmDialog
       {...(sections.length > 1
         ? { variant: "counted-effects", sections }
-        : { description: access })}
+        : { variant: "with-consequences" })}
+      description={
+        failure ? (
+          <span className={styles.removalRefusal} role="alert">
+            {failure}
+          </span>
+        ) : sections.length === 1 ? (
+          access
+        ) : undefined
+      }
       open
       presentation="dialog"
       layout="sectioned"
@@ -155,8 +164,6 @@ export function MemberEffects({
         if (!open && details.reason !== "action") onClose();
       }}
       onConfirm={onConfirm}
-    >
-      {failure && <p role="alert">{failure}</p>}
-    </ConfirmDialog>
+    />
   );
 }

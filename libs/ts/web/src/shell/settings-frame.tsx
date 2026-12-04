@@ -107,6 +107,8 @@ const namespaceSections = [
   { id: "agents", route: "agent_registry" },
 ] as const satisfies readonly { id: SettingsNavSection; route: RouteId }[];
 
+const computerOnlySections = new Intl.ListFormat("en-US");
+
 const themes = { light: "Light", dark: "Dark", system: "Match my device" };
 const meLabels: UserMenuMeLabels = {
   navigation: "Your account",
@@ -274,7 +276,22 @@ export function SettingsFrame({
     );
   }
 
-  const canOpenNamespace = !unavailable && visibleNamespace.length > 0;
+  const canOpenNamespace =
+    !unavailable &&
+    allowedRoute("namespace_settings") &&
+    activeNamespace?.permissions.has("read_tenant") &&
+    visibleNamespace.length > 0;
+  const computerOnly = [
+    ...(visibleNamespace.some(({ id }) => id === "members") &&
+    allowedRoute("member") &&
+    activeNamespace?.permissions.has("manage_members")
+      ? ["role changes", "member removal"]
+      : []),
+    ...(visibleNamespace.some(({ id }) => id === "audit-log")
+      ? ["the audit log"]
+      : []),
+    ...(visibleNamespace.some(({ id }) => id === "agents") ? ["Agents"] : []),
+  ];
   const accountLinks = {
     personal: { ...personalLinks, profile: personalHref("profile") },
   };
@@ -341,7 +358,15 @@ export function SettingsFrame({
                   }
                 >
                   {inlineIndex ? (
-                    settingsNav(true)
+                    <>
+                      {settingsNav(true)}
+                      {computerOnly.length > 0 && (
+                        <p className={styles.computerOnly}>
+                          Use a computer for{" "}
+                          {computerOnlySections.format(computerOnly)}.
+                        </p>
+                      )}
+                    </>
                   ) : showHandoff ? (
                     <>
                       {showHandoff.offline &&
