@@ -13,6 +13,14 @@ import {
 } from "../../server/session";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
+import {
+  deliverInboxSubmission,
+  focusInbox,
+  olderInbox,
+  prepareInboxSubmission,
+  refreshInbox,
+  type PrepareInboxSubmission,
+} from "../actions/inbox";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox } from "./inbox-data";
 
@@ -97,10 +105,31 @@ export default async function InboxPage({
         }
       />
     );
+  const { scope } = result;
+
+  // The page registers the nested action that the browser retains before the first write.
+  const prepare: PrepareInboxSubmission = async (input, key) => {
+    "use server";
+
+    const admitted = await prepareInboxSubmission(scope, input, key);
+    if (!admitted.ok) return admitted;
+    if ("kind" in admitted.value) return { ok: true, value: admitted.value };
+    const accepted = admitted.value;
+
+    async function execute() {
+      "use server";
+
+      return deliverInboxSubmission(scope, accepted);
+    }
+
+    return { ok: true, value: { execute } };
+  };
+
   return (
     <InboxClient
-      key={JSON.stringify([result.scope.viewer, result.scope.namespaceId])}
+      key={`${String(result.scope.viewer.length)}:${result.scope.viewer}${result.scope.namespaceId}`}
       {...result}
+      actions={{ focusInbox, olderInbox, refreshInbox, prepare }}
       webBase={host.bases.web}
     />
   );

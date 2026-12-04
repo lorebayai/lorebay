@@ -129,7 +129,7 @@ const batchProposal = requestKnowledgeReview
   .refine(
     ({ written_for, out_of_date, similar }) =>
       (!out_of_date || written_for !== null) &&
-      (written_for === null ? similar !== undefined : similar === undefined),
+      (similar === undefined || written_for === null),
   );
 
 export const listKnowledgeProposalBatch = {

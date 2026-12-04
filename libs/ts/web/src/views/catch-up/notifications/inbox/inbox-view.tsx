@@ -738,7 +738,7 @@ function InboxContent(projection: InboxViewProps) {
     const action = { ...binding };
     return () => {
       accept({
-        key: `take-back:${item.id}`,
+        key: `take-back:${item.receiptKey ?? item.id}`,
         row: item.id,
         run: () => callback(subject, action),
       });

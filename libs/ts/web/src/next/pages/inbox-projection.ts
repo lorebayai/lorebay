@@ -8,7 +8,7 @@ import {
   type NotMe,
 } from "../../api/requests";
 import { routePath, type RouteId } from "../../routes";
-import { allowedRouteHref } from "../../shell/route-navigation";
+import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
 import {
   type Activity,
   requestActivity,
@@ -111,9 +111,10 @@ function hasReview(
       return Boolean(
         proposal &&
         proposal.state === "open" &&
-        proposal.complete &&
         (decision.operation === "decline_knowledge" ||
-          (!proposal.rule_change && !proposal.out_of_date)),
+          (proposal.complete &&
+            !proposal.rule_change &&
+            !proposal.out_of_date)),
       );
     }
     case "decline_goal":
@@ -377,6 +378,7 @@ export function updateActivity(
   const target = show?.not_me;
   const canReverse =
     nav &&
+    routeIsVisible(nav, "inbox") &&
     !show?.account &&
     (show?.space || target?.operation === "not_me_request");
   const receipt = target && {

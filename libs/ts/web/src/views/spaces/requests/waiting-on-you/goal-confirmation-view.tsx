@@ -19,6 +19,7 @@ export function GoalConfirmationView({
   phone,
   base,
   navigation,
+  spaceId,
   pending,
   error,
   retry,
@@ -30,6 +31,7 @@ export function GoalConfirmationView({
   phone: boolean;
   base: string;
   navigation: RouteNavigation;
+  spaceId?: string;
   pending: boolean;
   error?: string;
   retry?: () => void;
@@ -107,6 +109,8 @@ export function GoalConfirmationView({
                       base,
                       navigation,
                       address ?? undefined,
+                      undefined,
+                      { spaceId },
                     );
                     return (
                       <li key={index}>

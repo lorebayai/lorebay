@@ -44,6 +44,7 @@ export type Activity = {
   unread?: boolean;
   request?: Request;
   state?: string;
+  receiptKey?: string;
   receipt?: {
     verb: string;
     text: string;

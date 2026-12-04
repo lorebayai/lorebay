@@ -1,9 +1,11 @@
-"use server";
+import "server-only";
 
 import { host } from "@host";
 import { z } from "zod";
 
 import { getProfile } from "../../api/accounts";
+import type { Endpoint } from "../../api/endpoint";
+import type { NavMode } from "../../host";
 import {
   goalConfirmation,
   goalConfirmationPreview,
@@ -34,6 +36,7 @@ import {
 import type { ActionResult } from "../../shell/action-result";
 import {
   allowedRouteHref,
+  routeIsVisible,
   type RouteNavigation,
 } from "../../shell/route-navigation";
 import {
@@ -119,7 +122,6 @@ const intentSchema = z.discriminatedUnion("kind", [
   goalIntent.extend({
     kind: z.literal("goal-confirm"),
     preview: goalConfirmation,
-    retry: z.boolean().optional(),
   }),
   z.strictObject({
     kind: z.literal("decision"),
@@ -129,7 +131,6 @@ const intentSchema = z.discriminatedUnion("kind", [
     bound: z.record(z.string(), z.unknown()),
     fields,
     undo: z.boolean().optional(),
-    retry: z.boolean().optional(),
   }),
   z.strictObject({
     kind: z.literal("mark"),
@@ -231,10 +232,12 @@ async function authorize(scope: InboxScope) {
       "problem",
       "This Inbox is unavailable.",
     );
-  return { namespace, released };
+  return { namespace, released, mode };
 }
 
 export async function refreshInbox(scope: InboxScope, filters: InboxFilters) {
+  "use server";
+
   return actionResult(async () => {
     await authorize(scope);
     return readInbox(
@@ -250,6 +253,8 @@ export async function olderInbox(
   filters: InboxFilters,
   cursor: InboxCursor,
 ) {
+  "use server";
+
   return actionResult(async () => {
     await authorize(scope);
     return readOlderInbox(
@@ -274,17 +279,26 @@ async function targetNavigation(
     space && permissions.has("read_content")
       ? await readAuthorizedSpace(scope.namespace, space)
       : null;
-  const mode = host.restrictedTo?.({
-    namespace: { ...namespace, permissions },
-    capabilities: (await readDiscovery()).capabilities,
-    surfaces: released,
-    space,
-  });
+  const scopedMode = space
+    ? host.restrictedTo?.({
+        namespace: { ...namespace, permissions },
+        capabilities: (await readDiscovery()).capabilities,
+        surfaces: released,
+        space,
+      })
+    : undefined;
+  const entries = (mode: ReturnType<NavMode> | undefined) =>
+    mode?.entries.filter((id) => !mode.redirects[id]).filter(isRouteId);
+  const namespaceEntries = entries(access.mode);
+  const spaceEntries = entries(scopedMode);
+  const restrictedTo =
+    spaceEntries?.filter((id) => namespaceEntries?.includes(id) ?? true) ??
+    namespaceEntries;
   return {
     released,
     permissions,
     namespace: namespace.slug,
-    restrictedTo: mode?.entries.filter(isRouteId),
+    restrictedTo,
     spaces: readable
       ? [
           {
@@ -301,6 +315,8 @@ async function targetNavigation(
 }
 
 export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
+  "use server";
+
   return actionResult(async () => {
     const access = await authorize(scope);
     const input = focusSchema.parse(focus);
@@ -316,29 +332,25 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
         foreign ||
         (update.space && !access.namespace.permissions.includes("read_content"))
           ? undefined
-          : await targetNavigation(
-              scope,
-              access,
-              update.not_me ||
-                update.short_link ||
-                update.action ||
-                update.records.some((record) => record.short_link)
-                ? update.space
-                : null,
-            ).catch((error: unknown) => {
-              if (error instanceof WebApiError && error.status === 404)
-                return undefined;
-              throw error;
-            });
+          : await targetNavigation(scope, access, update.space).catch(
+              (error: unknown) => {
+                if (error instanceof WebApiError && error.status === 404)
+                  return undefined;
+                throw error;
+              },
+            );
       return { kind: "update" as const, update, navigation };
     }
     const row = await readFocusedRequest(scope.namespace, input.request);
     const canRead =
       !row.space || access.namespace.permissions.includes("read_content");
-    const [target, navigation, review] = canRead
+    const navigation = canRead
+      ? await targetNavigation(scope, access, row.space)
+      : undefined;
+    const canDecide = !!navigation && routeIsVisible(navigation, "inbox");
+    const [target, review] = canDecide
       ? await Promise.all([
           readInboxTarget(scope.namespace, row),
-          targetNavigation(scope, access, row.space),
           readInboxReview(scope.namespace, row).then(
             (value) => ({ value }),
             async (error: unknown) => {
@@ -348,11 +360,12 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
                 detail:
                   error.detail ??
                   "Lorebay couldn’t load the decision’s review. Try again.",
+                retry: error.kind !== "problem" || error.status >= 500,
               };
             },
           ),
         ])
-      : [undefined, undefined, undefined];
+      : [undefined, undefined];
     const handoff =
       row.link && navigation && isReleased("step_up", navigation.released)
         ? allowedRouteHref(host.bases.web, navigation, row.link, stepUpRoutes, {
@@ -360,6 +373,7 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
           })
         : undefined;
     const timeZone =
+      canDecide &&
       row.state === "open" &&
       row.decisions.some(
         (decision) =>
@@ -377,6 +391,8 @@ export async function focusInbox(scope: InboxScope, focus: InboxFocus) {
       handoff,
       timeZone,
       canRead,
+      navigation,
+      canDecide,
     };
   });
 }
@@ -395,11 +411,10 @@ function sameBinding(
   );
 }
 
-async function confirmGoal(
+async function prepareGoal(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "goal-preview" | "goal-confirm" }>,
-  idempotencyKey: string,
-): Promise<InboxReceipt> {
+): Promise<PreparedWrite | { kind: "goal-changed" }> {
   const { request, revision, goal } = intent;
   const row = await readFocusedRequest(scope.namespace, request);
   if (
@@ -414,15 +429,9 @@ async function confirmGoal(
       entry.bound.goal === goal &&
       entry.bound.revision === revision,
   );
-  const retry =
-    intent.kind === "goal-confirm" &&
-    intent.retry &&
-    row.resolution?.decision === "confirm_goal" &&
-    row.resolution.bound.revision === revision &&
-    row.resolution.bound.goal === goal;
-  if ((!decision && !retry) || (decision && requiresInboxHandoff(decision)))
+  if (!decision || requiresInboxHandoff(decision))
     return { kind: "goal-changed" };
-  if (decision && decision.required_parts.length > 0) changed();
+  if (decision.required_parts.length > 0) changed();
   const target = await readInboxTarget(scope.namespace, row);
   if (target?.kind !== "goal") changed();
 
@@ -439,55 +448,24 @@ async function confirmGoal(
       intent.preview.checks.some(({ state }) => state === "claimed_pass"))
   )
     changed();
-  try {
-    const result = await call(
-      endpoint,
-      intent.kind === "goal-confirm"
-        ? {
-            ...argumentsForGoal,
-            revision: intent.preview.revision,
-            passes: [],
-            confirm: true,
-          }
-        : argumentsForGoal,
-      { idempotencyKey },
-    );
-    if (intent.kind === "goal-preview" && result.outcome !== "waiting")
-      throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
-    return { kind: "write", value: result };
-  } catch (error) {
-    if (!(error instanceof WebApiError) || error.kind !== "problem")
-      throw error;
-    if (error.status === 409 && error.code === "goal.check_changed")
-      return { kind: "goal-changed" };
-    if (
-      intent.kind !== "goal-preview" ||
-      error.status !== 422 ||
-      error.code !== "validation.failed"
-    )
-      throw error;
-    if (error.fieldErrors?.length && !error.preview) throw error;
-    const parsed = goalConfirmationPreview.safeParse(error.preview);
-    if (!parsed.success)
-      throw new WebApiError(
-        422,
-        "server.invalid_answer",
-        "invalid_answer",
-        error.detail,
-      );
-    const [preview] = parsed.data;
-    return preview.revision === revision
-      ? { kind: "goal-preview", preview }
-      : { kind: "goal-changed" };
-  }
+  return prepareWrite(
+    endpoint,
+    intent.kind === "goal-confirm"
+      ? {
+          ...argumentsForGoal,
+          revision: intent.preview.revision,
+          passes: [],
+          confirm: true,
+        }
+      : argumentsForGoal,
+  );
 }
 
-async function decide(
+async function prepareDecision(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "decision" }>,
-  idempotencyKey: string,
-) {
-  const { request, targetId, operation, bound, fields, undo, retry } = intent;
+): Promise<PreparedWrite> {
+  const { request, targetId, operation, bound, fields, undo } = intent;
   if (operation === "confirm_goal") changed();
   const row = await readFocusedRequest(scope.namespace, request);
   if (row.target.id !== targetId) changed();
@@ -495,7 +473,14 @@ async function decide(
     (decision) =>
       decision.operation === operation && sameBinding(decision.bound, bound),
   );
-  if (authorized && requiresInboxHandoff(authorized)) changed();
+  if (!authorized || requiresInboxHandoff(authorized)) changed();
+  if (
+    undo &&
+    (operation !== "answer_request" ||
+      row.hold?.kind !== "pick" ||
+      row.hold.state !== "held")
+  )
+    changed();
 
   const taskDecision =
     operation === "accept_task" ||
@@ -520,20 +505,7 @@ async function decide(
             id === bound.proposal && change.hash === bound.hash,
         )
       : undefined;
-  const resolvedRetry =
-    retry &&
-    row.state === "resolved" &&
-    row.resolution.decision === operation &&
-    sameBinding(row.resolution.bound, bound);
-  const proposalRetry =
-    retry &&
-    proposal &&
-    (operation === "approve_knowledge"
-      ? proposal.state === "approved" && !proposal.rule_change
-      : operation === "decline_knowledge" && proposal.state === "declined");
-  if (!authorized && !resolvedRetry && !proposalRetry) changed();
-
-  if (open && !proposalRetry) {
+  if (open) {
     if (
       taskDecision &&
       (review?.kind !== "result" ||
@@ -549,17 +521,16 @@ async function decide(
     if (
       knowledgeDecision &&
       (!proposal ||
-        !proposal.complete ||
         proposal.state !== "open" ||
         (operation === "approve_knowledge" &&
-          (proposal.rule_change || proposal.out_of_date)))
+          (!proposal.complete || proposal.rule_change || proposal.out_of_date)))
     )
       changed();
     if (!review && operation !== "answer_request" && request.space)
       await readInboxTarget(scope.namespace, row);
   }
 
-  if (authorized && !undo) {
+  if (!undo) {
     const entered = {
       ...fields,
       of: fields.of ?? fields.ofKey,
@@ -585,7 +556,6 @@ async function decide(
   };
   const path = request.space ? "space" : "namespace";
   const { option, text, reason, answer, to, by, timeZone } = fields;
-  const options = { idempotencyKey };
   const space = request.space?.slug;
   const goal = { ...base, goal: bound.goal };
   const task = {
@@ -611,7 +581,7 @@ async function decide(
         changed();
 
       const endpoint = requestWrites.answer_request[path];
-      return call(
+      return prepareWrite(
         endpoint,
         endpoint.input.parse({
           ...base,
@@ -622,43 +592,38 @@ async function decide(
               ? { option, hold: true }
               : { text }),
         }),
-        options,
       );
     }
     case "approve_request":
-      return call(
+      return prepareWrite(
         requestWrites.approve_request[path],
         requestWrites.approve_request[path].input.parse({
           ...base,
           version: bound.version,
         }),
-        options,
       );
     case "decline_request":
-      return call(
+      return prepareWrite(
         requestWrites.decline_request[path],
         requestWrites.decline_request[path].input.parse({
           ...base,
           version: bound.version,
           reason: reason || undefined,
         }),
-        options,
       );
     case "accept_task":
-      return call(
+      return prepareWrite(
         targetWrites.accept_task,
         targetWrites.accept_task.input.parse(task),
-        options,
       );
     case "return_task":
-      return call(
+      return prepareWrite(
         targetWrites.return_task,
         targetWrites.return_task.input.parse({
           ...task,
           reason,
           tag: fields.tag,
         }),
-        options,
       );
     case "decline_task": {
       if (!space) changed();
@@ -677,17 +642,15 @@ async function decide(
           changed();
         of = duplicate.id;
       }
-      return call(
+      return prepareWrite(
         targetWrites.decline_task,
         targetWrites.decline_task.input.parse({ ...task, reason, of }),
-        options,
       );
     }
     case "approve_knowledge":
-      return call(
+      return prepareWrite(
         targetWrites.approve_knowledge,
         targetWrites.approve_knowledge.input.parse(proposalInput),
-        options,
       );
     case "decline_knowledge": {
       if (!space) changed();
@@ -705,7 +668,7 @@ async function decide(
           changed();
         duplicate_of = duplicate.id;
       }
-      return call(
+      return prepareWrite(
         targetWrites.decline_knowledge,
         targetWrites.decline_knowledge.input.parse({
           ...proposalInput,
@@ -713,59 +676,56 @@ async function decide(
           duplicate_of,
           text,
         }),
-        options,
       );
     }
     case "approve_goal":
-      return call(
+      return prepareWrite(
         targetWrites.approve_goal,
         targetWrites.approve_goal.input.parse({
           ...goal,
           version: bound.version,
         }),
-        options,
       );
     case "not_yet_goal":
-      return call(
+      return prepareWrite(
         targetWrites.not_yet_goal,
         targetWrites.not_yet_goal.input.parse({ ...goal, reason }),
-        options,
       );
     case "accept_goal":
-      return call(
+      return prepareWrite(
         targetWrites.accept_goal,
         targetWrites.accept_goal.input.parse(goal),
-        options,
       );
     case "decline_goal":
-      return call(
+      return prepareWrite(
         targetWrites.decline_goal,
         targetWrites.decline_goal.input.parse({
           ...goal,
           reason: reason || undefined,
         }),
-        options,
       );
     case "answer_goal":
-      return call(
+      return prepareWrite(
         targetWrites.answer_goal,
         targetWrites.answer_goal.input.parse({ ...goal, answer }),
-        options,
       );
     case "ack_goal":
     case "ack_request": {
       if (!by || !timeZone) changed();
-      if (!retry && (await call(getProfile, {})).time_zone !== timeZone)
-        changed();
-      const settings = { ...options, timeZone };
+      if ((await call(getProfile, {})).time_zone !== timeZone) changed();
+      const settings = { timeZone };
       if (operation === "ack_goal")
-        return call(
+        return prepareWrite(
           targetWrites.ack_goal,
           targetWrites.ack_goal.input.parse({ ...goal, by }),
           settings,
         );
       const endpoint = requestWrites.ack_request[path];
-      return call(endpoint, endpoint.input.parse({ ...base, by }), settings);
+      return prepareWrite(
+        endpoint,
+        endpoint.input.parse({ ...base, by }),
+        settings,
+      );
     }
     case "reassign_request":
     case "hand_off_request": {
@@ -775,10 +735,9 @@ async function decide(
       )
         changed();
       const endpoint = requestWrites[operation][path];
-      return call(
+      return prepareWrite(
         endpoint,
         endpoint.input.parse({ ...base, to, reason }),
-        options,
       );
     }
     case "ok_agent":
@@ -786,14 +745,13 @@ async function decide(
       break;
     case "decline_agent":
       if (bound.space !== request.space?.id) changed();
-      return call(
+      return prepareWrite(
         targetWrites.decline_agent,
         targetWrites.decline_agent.input.parse({
           namespace: scope.namespace,
           agent: bound.agent,
           space: bound.space,
         }),
-        options,
       );
   }
   changed();
@@ -818,11 +776,10 @@ function sameTarget(left: NotMe, right: NotMe) {
   );
 }
 
-async function reverseDecision(
+async function prepareReversal(
   scope: InboxScope,
   intent: Extract<InboxIntent, { kind: "not-me" }>,
-  idempotencyKey: string,
-) {
+): Promise<PreparedWrite> {
   const { source, target, phase, space, preview } = intent;
   let candidates: (NotMe | null | undefined)[];
   if ("update" in source) {
@@ -855,19 +812,14 @@ async function reverseDecision(
   const exact = candidates.find(
     (candidate) => candidate && sameTarget(candidate, target),
   );
-  if (
-    !exact ||
-    (exact.state === "held" && phase !== "hold" && phase !== "undo")
-  )
+  if (!exact || exact.state !== (phase === "undo" ? "held" : "available"))
     changed();
-  if (exact.state === "voided" && phase !== "confirm") changed();
 
   const namespace = scope.namespace;
-  const options = { idempotencyKey };
   if (exact.operation === "not_me_knowledge") {
     if (!space || (phase !== "preview" && phase !== "confirm")) changed();
     const endpoint = targetWrites.not_me_knowledge;
-    return call(
+    return prepareWrite(
       endpoint,
       endpoint.input.parse({
         namespace,
@@ -878,14 +830,13 @@ async function reverseDecision(
           : { version: exact.version }),
         ...(phase === "confirm" ? { confirm: true } : {}),
       }),
-      options,
     );
   }
 
   if ((exact.mode === "hold") !== (phase === "hold" || phase === "undo"))
     changed();
   const endpoint = requestWrites.not_me_request[space ? "space" : "namespace"];
-  return call(
+  return prepareWrite(
     endpoint,
     endpoint.input.parse({
       namespace,
@@ -900,7 +851,6 @@ async function reverseDecision(
             ? { confirm: true, preview }
             : {}),
     }),
-    options,
   );
 }
 
@@ -933,69 +883,182 @@ function checkReceipt(intent: InboxIntent, result: InboxWriteResult) {
     throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
 }
 
-export async function submitInbox(
+type WriteEndpoint = Endpoint<z.ZodType, z.ZodType<InboxWriteResult>> & {
+  readonly method: "POST";
+};
+
+const endpoints: readonly WriteEndpoint[] = [
+  markInboxRead,
+  ...Object.values(requestWrites).flatMap(({ namespace, space }) => [
+    namespace,
+    space,
+  ]),
+  ...Object.values(targetWrites),
+];
+
+type PreparedWrite = { path: string; input: unknown; timeZone?: string };
+export type InboxSubmission = ActionResult<InboxReceipt> & {
+  fieldErrors?: WebApiFieldError[];
+};
+
+function prepareWrite<In extends z.ZodType>(
+  endpoint: Endpoint<In, z.ZodType>,
+  input: z.input<In>,
+  options?: { timeZone?: string },
+): PreparedWrite {
+  return { path: endpoint.path, input, timeZone: options?.timeZone };
+}
+
+function intentSpace(intent: InboxIntent) {
+  switch (intent.kind) {
+    case "mark":
+      return null;
+    case "not-me":
+      return intent.space;
+    default:
+      return intent.request.space;
+  }
+}
+
+async function currentWriteScope(
   scope: InboxScope,
-  input: InboxIntent,
-  key: string,
-): Promise<ActionResult<InboxReceipt> & { fieldErrors?: WebApiFieldError[] }> {
+  space: InboxRequestAddress["space"],
+) {
+  const access = await authorize(scope);
+  if (!space) return;
+  if (!access.namespace.permissions.includes("read_content")) changed();
+  const navigation = await targetNavigation(scope, access, space);
+  if (!routeIsVisible(navigation, "inbox")) changed();
+}
+
+export async function deliverInboxSubmission(
+  scope: InboxScope,
+  { intent, prepared, key }: AdmittedWrite,
+): Promise<InboxSubmission> {
   return actionResult(async () => {
-    const access = await authorize(scope);
-    const intent = intentSchema.safeParse(input);
-    const idempotencyKey = z.uuidv7().safeParse(key);
-    if (!intent.success || !idempotencyKey.success) changed();
-    const write = intent.data;
-    const space =
-      write.kind === "decision" ||
-      write.kind === "goal-preview" ||
-      write.kind === "goal-confirm"
-        ? write.request.space
-        : write.kind === "not-me"
-          ? write.space
-          : null;
-    if (space) {
-      if (!access.namespace.permissions.includes("read_content")) changed();
-      await readAuthorizedSpace(scope.namespace, space);
-    }
-    if (write.kind === "goal-preview" || write.kind === "goal-confirm")
-      return confirmGoal(scope, write, idempotencyKey.data);
+    await currentWriteScope(scope, intentSpace(intent));
+    const endpoint = endpoints.find(({ path }) => path === prepared.path);
+    if (!endpoint) throw new Error("Missing prepared Inbox operation");
     try {
-      const result =
-        write.kind === "mark"
-          ? await call(
-              markInboxRead,
-              { namespace: scope.namespace, ...write.body },
-              { idempotencyKey: idempotencyKey.data },
-            )
-          : write.kind === "decision"
-            ? await decide(scope, write, idempotencyKey.data)
-            : await reverseDecision(scope, write, idempotencyKey.data);
-      checkReceipt(write, result);
-      if (write.kind === "not-me" && write.phase === "preview")
+      const result = await call(endpoint, prepared.input, {
+        idempotencyKey: key,
+        timeZone: prepared.timeZone,
+      });
+      checkReceipt(intent, result);
+      if (
+        (intent.kind === "not-me" && intent.phase === "preview") ||
+        (intent.kind === "goal-preview" && result.outcome !== "waiting")
+      )
         throw new WebApiError(200, "server.invalid_answer", "invalid_answer");
       return { kind: "write", value: result };
     } catch (error) {
-      if (error instanceof z.ZodError) changed();
-      if (
-        write.kind === "not-me" &&
-        error instanceof WebApiError &&
-        error.kind === "problem"
-      ) {
+      if (!(error instanceof WebApiError) || error.kind !== "problem")
+        throw error;
+      if (intent.kind === "not-me") {
         if (
-          write.phase === "preview" &&
+          intent.phase === "preview" &&
           error.status === 422 &&
-          error.code === "validation.failed" &&
-          error.preview
-        )
+          error.code === "validation.failed"
+        ) {
+          if (!error.preview)
+            throw new WebApiError(
+              422,
+              "server.invalid_answer",
+              "invalid_answer",
+              error.detail,
+            );
           return { kind: "preview", items: error.preview };
+        }
         if (
-          write.phase === "confirm" &&
-          write.target.operation === "not_me_request" &&
+          intent.phase === "confirm" &&
+          intent.target.operation === "not_me_request" &&
           error.status === 409 &&
           error.code === "request.preview_changed"
         )
           return { kind: "preview-changed", items: error.preview };
       }
+      if (intent.kind === "goal-preview" || intent.kind === "goal-confirm") {
+        if (error.status === 409 && error.code === "goal.check_changed")
+          return { kind: "goal-changed" };
+        if (
+          intent.kind === "goal-preview" &&
+          error.status === 422 &&
+          error.code === "validation.failed"
+        ) {
+          if (error.fieldErrors?.length && !error.preview) throw error;
+          const parsed = goalConfirmationPreview.safeParse(error.preview);
+          if (!parsed.success)
+            throw new WebApiError(
+              422,
+              "server.invalid_answer",
+              "invalid_answer",
+              error.detail,
+            );
+          const [preview] = parsed.data;
+          return preview.revision === intent.revision
+            ? { kind: "goal-preview", preview }
+            : { kind: "goal-changed" };
+        }
+      }
       throw error;
     }
+  });
+}
+
+type AdmittedWrite = {
+  intent: InboxIntent;
+  prepared: PreparedWrite;
+  key: string;
+};
+type GoalChanged = { kind: "goal-changed" };
+
+export type PrepareInboxSubmission = (
+  input: InboxIntent,
+  key: string,
+) => Promise<
+  ActionResult<{ execute: () => Promise<InboxSubmission> } | GoalChanged> & {
+    fieldErrors?: WebApiFieldError[];
+  }
+>;
+
+export async function prepareInboxSubmission(
+  scope: InboxScope,
+  input: InboxIntent,
+  key: string,
+) {
+  return actionResult<AdmittedWrite | GoalChanged>(async () => {
+    const intent = intentSchema.safeParse(input);
+    const idempotencyKey = z.uuidv7().safeParse(key);
+    if (!intent.success || !idempotencyKey.success) changed();
+    const write = intent.data;
+    const acceptedKey = idempotencyKey.data;
+    await currentWriteScope(scope, intentSpace(write));
+    let prepared: PreparedWrite | { kind: "goal-changed" };
+    try {
+      switch (write.kind) {
+        case "mark":
+          prepared = prepareWrite(markInboxRead, {
+            namespace: scope.namespace,
+            ...write.body,
+          });
+          break;
+        case "decision":
+          prepared = await prepareDecision(scope, write);
+          break;
+        case "not-me":
+          prepared = await prepareReversal(scope, write);
+          break;
+        case "goal-preview":
+        case "goal-confirm":
+          prepared = await prepareGoal(scope, write);
+          break;
+      }
+    } catch (error) {
+      if (error instanceof z.ZodError) changed();
+      throw error;
+    }
+    if ("kind" in prepared) return prepared;
+
+    return { intent: write, prepared, key: acceptedKey };
   });
 }

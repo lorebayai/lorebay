@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@lorebay/ui/button";
+import { Notice } from "@lorebay/ui/notice";
 import { QueueRow } from "@lorebay/ui/queue-row";
 import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
 import { RequestChip } from "@lorebay/ui/request-chip";
@@ -115,6 +116,20 @@ export function InboxRecord({
   );
   const [foldId, setFoldId] = useState<string>();
   const { phone, actors, spaces, readTime } = view;
+  const detailId = request?.id ?? activity?.id;
+  const navigation =
+    view.detailNavigation && view.detailNavigation.id === detailId
+      ? {
+          ...view.detailNavigation.value,
+          onNavigate: view.navigation.onNavigate,
+        }
+      : view.navigation;
+  const retry = view.focusRetry?.id === detailId ? view.focusRetry : undefined;
+  const focusRetry = retry && (
+    <Button size="sm" onClick={retry.run}>
+      Try again
+    </Button>
+  );
   const readAction =
     phone &&
     view.tab === "all" &&
@@ -156,14 +171,24 @@ export function InboxRecord({
           spaces={spaces}
           readTime={readTime}
           readAction={readAction}
-          navigation={view.navigation}
+          navigation={navigation}
           receipt={
-            receipt && (
-              <OutcomeLine
-                words={receipt.words}
-                detail={receipt.detail}
-                action={receipt.action}
-              />
+            (retry || receipt) && (
+              <>
+                {retry?.detail && (
+                  <Notice tone="danger" role="alert">
+                    {retry.detail}
+                  </Notice>
+                )}
+                {focusRetry}
+                {receipt && (
+                  <OutcomeLine
+                    words={receipt.words}
+                    detail={receipt.detail}
+                    action={receipt.action}
+                  />
+                )}
+              </>
             )
           }
         />
@@ -261,7 +286,7 @@ export function InboxRecord({
         <RequestReference
           space={space}
           request={current}
-          navigation={view.navigation}
+          navigation={navigation}
         />
         <h2 tabIndex={-1} data-pane-heading className={css.foldTitle}>
           {current.question}
@@ -378,15 +403,26 @@ export function InboxRecord({
         offline={view.offline}
         afterActions={
           <>
-            {view.history?.[id]?.map((entry) => {
-              const facts = receiptOf(entry, view, takeBack(entry));
+            {focusRetry}
+            {view.history?.[id]?.map((entry, index) => {
+              const facts = entry.receipt;
               if (!facts) return null;
+              const reverse = takeBack(entry);
               return (
                 <OutcomeLine
-                  key={entry.receipt?.takeBack?.version ?? facts.when}
-                  words={facts.words}
-                  detail={facts.detail}
-                  action={facts.action}
+                  key={entry.receiptKey ?? `${entry.id}:${String(index)}`}
+                  words={[entry.actor, facts.verb, facts.text]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  detail={[
+                    facts.channel,
+                    entry.after,
+                    facts.reply && `you said “${facts.reply}”`,
+                    readTime(entry.minutes).label,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  action={reverse && { label: "Not me", run: reverse }}
                 />
               );
             })}
@@ -402,7 +438,7 @@ export function InboxRecord({
           </>
         }
         settled={view.settledChanges[id] ?? {}}
-        navigation={view.navigation}
+        navigation={navigation}
         isDecisionAllowed={inlineAllowed}
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={

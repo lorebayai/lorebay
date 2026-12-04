@@ -123,6 +123,8 @@ interface InboxContentProps {
       { transfer?: RequestTransfer; canAcknowledge?: boolean } | undefined
     >
   >;
+  focusRetry?: { id: string; run: () => void; detail?: string };
+  detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;
   answerDays?: readonly string[];
   initiallyOpen?: boolean;

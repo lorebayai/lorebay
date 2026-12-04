@@ -21,8 +21,15 @@ import css from "./hand-off-view.module.css";
 
 export type ManagementMode = "menu" | "hand-off" | "answer-later";
 
+type PersonChoice = { id: string; name: string };
+type ChoiceOption = string | PersonChoice;
+
+function choiceValue(choice: ChoiceOption) {
+  return typeof choice === "string" ? { id: choice, name: choice } : choice;
+}
+
 export type RequestTransfer = {
-  eligible: readonly string[];
+  eligible: readonly ChoiceOption[];
 } & ({ intent: "hand-off" } | { intent: "reassign"; assignedTo: string });
 
 function Choice({
@@ -34,12 +41,13 @@ function Choice({
   onChange,
 }: {
   label: string;
-  options: readonly string[];
+  options: readonly ChoiceOption[];
   value: string;
   phone: boolean;
   fullWidth?: boolean;
   onChange: (value: string) => void;
 }) {
+  const choices = options.map(choiceValue);
   return (
     <div className={css.field}>
       <Select
@@ -54,12 +62,14 @@ function Choice({
           className={css.select}
           size={fullWidth ? "lg" : undefined}
         >
-          <SelectValue>{value}</SelectValue>
+          <SelectValue>
+            {choices.find(({ id }) => id === value)?.name}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent sheetTitle={label}>
           <SelectList>
-            {options.map((option) => (
-              <SelectItem key={option} value={option} label={option} />
+            {choices.map(({ id, name }) => (
+              <SelectItem key={id} value={id} label={name} />
             ))}
           </SelectList>
         </SelectContent>
@@ -163,7 +173,8 @@ export function RequestManagementForm({
   const form = useRef<HTMLFormElement>(null);
   const pane = useRef<HTMLElement | null>(null);
   const eligible = transfer?.eligible ?? [];
-  const recipient = eligible.includes(person) ? person : (eligible[0] ?? "");
+  const choices = eligible.map(choiceValue);
+  const recipient = choices.find(({ id }) => id === person) ?? choices[0];
   const action =
     mode === "hand-off" && eligible.length > 0 ? transfer : undefined;
   const reassign = action?.intent === "reassign" ? action : undefined;
@@ -205,7 +216,7 @@ export function RequestManagementForm({
         form={id}
         disabled={action ? !reason.trim() : !days.includes(day)}
       >
-        {action ? `${label} ${recipient}` : `Answer by ${day}`}
+        {action ? `${label} ${recipient?.name ?? ""}` : `Answer by ${day}`}
       </Button>
       <Button
         type="button"
@@ -236,7 +247,7 @@ export function RequestManagementForm({
           onLater(day);
           cancel();
         } else if (action && recipient && reason.trim()) {
-          onTransfer(recipient, reason.trim());
+          onTransfer(recipient.id, reason.trim());
           onMode("menu");
         }
       }}
@@ -246,7 +257,7 @@ export function RequestManagementForm({
           <Choice
             label={label}
             options={eligible}
-            value={recipient}
+            value={recipient?.id ?? ""}
             phone={phone}
             fullWidth={Boolean(reassign)}
             onChange={setPerson}
@@ -264,9 +275,10 @@ export function RequestManagementForm({
           </label>
           <p className={css.consequence}>
             {reassign
-              ? `It leaves ${reassign.assignedTo}'s list at once and goes to ${recipient}'s.`
+              ? `It leaves ${reassign.assignedTo}'s list at once and goes to ${recipient?.name ?? ""}'s.`
               : "It leaves your list at once."}{" "}
-            {request.asker} hears that it waits on {recipient} at its next call.
+            {request.asker} hears that it waits on {recipient?.name} at its next
+            call.
           </p>
         </>
       ) : (
