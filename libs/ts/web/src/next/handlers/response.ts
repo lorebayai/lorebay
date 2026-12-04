@@ -1,0 +1,18 @@
+import { AccountStoreUnreachable } from "../../server/session";
+import { WebApiError } from "../../server/caller";
+
+export const privateHeaders = { "Cache-Control": "private, no-store" };
+
+export function emptyResponse(status: number): Response {
+  return new Response(null, { status, headers: privateHeaders });
+}
+
+export function readFailure(error: unknown): Response {
+  if (error instanceof AccountStoreUnreachable) return emptyResponse(503);
+  if (!(error instanceof WebApiError)) return emptyResponse(500);
+
+  if (error.code === "not_found.generic") return emptyResponse(404);
+  if (error.status === 401) return emptyResponse(401);
+  if (error.kind === "unreachable") return emptyResponse(503);
+  return emptyResponse(502);
+}

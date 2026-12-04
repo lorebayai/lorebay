@@ -1,0 +1,311 @@
+import "server-only";
+
+import { headers } from "next/headers";
+import { z } from "zod";
+
+import type { Endpoint } from "../api/endpoint";
+import { getConfig } from "./config";
+import { deviceId } from "./device";
+import { getAccessToken } from "./session";
+
+type ErrorKind = "problem" | "unreachable" | "invalid_answer";
+
+/** A refusal from the Web API, or a failure to obtain an answer. */
+export class WebApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly kind: ErrorKind;
+  readonly detail?: string;
+
+  constructor(status: number, code: string, kind: ErrorKind, detail?: string) {
+    super("Web API request failed");
+    this.name = "WebApiError";
+    this.status = status;
+    this.code = code;
+    this.kind = kind;
+    this.detail = detail;
+  }
+}
+
+interface CallOptions {
+  idempotencyKey?: string;
+  channel?: string;
+  timeZone?: string;
+  token?: string | null;
+}
+
+type ReadEndpoint<In extends z.ZodType, Out extends z.ZodType> = Endpoint<
+  In,
+  Out
+> & { readonly method: "GET" };
+
+type WriteEndpoint<In extends z.ZodType, Out extends z.ZodType> = Endpoint<
+  In,
+  Out
+> & { readonly method: "POST" | "PATCH" | "DELETE" };
+
+const problemSchema = z.object({
+  code: z.string(),
+  detail: z.string().optional(),
+});
+const endpointInput = z.record(z.string(), z.unknown());
+const idempotencyKey = z.uuidv7();
+
+function invalidInput(): never {
+  throw new WebApiError(422, "validation.failed", "problem");
+}
+
+function addressAndBody(
+  origin: string,
+  endpoint: Endpoint<z.ZodType, z.ZodType>,
+  value: unknown,
+): { url: URL; body?: string } {
+  const parsed = endpointInput.safeParse(value === undefined ? {} : value);
+  if (!parsed.success) invalidInput();
+
+  const remaining = new Map(Object.entries(parsed.data));
+  const path = endpoint.path.replace(
+    /\{([^{}+]+)(\+)?\}/gu,
+    (_, name: string, multiple: string | undefined) => {
+      const value = parsed.data[name];
+      if (typeof value !== "string") invalidInput();
+
+      const parts = multiple ? value.split("/") : [value];
+      if (
+        parts.some(
+          (part) =>
+            !part ||
+            part === "." ||
+            part === ".." ||
+            (multiple && /\p{Cc}/u.test(part)),
+        )
+      )
+        invalidInput();
+      remaining.delete(name);
+      return parts.map(encodeURIComponent).join("/");
+    },
+  );
+  const url = URL.parse(path, origin);
+  if (
+    !url ||
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    /[\\{}?#\p{Cc}]/u.test(path) ||
+    url.origin !== origin
+  ) {
+    invalidInput();
+  }
+
+  if (endpoint.method !== "GET")
+    return { url, body: JSON.stringify(Object.fromEntries(remaining)) };
+
+  for (const [name, value] of remaining) {
+    if (value === undefined) continue;
+    for (const item of Array.isArray(value) ? value : [value]) {
+      if (
+        typeof item !== "string" &&
+        typeof item !== "number" &&
+        typeof item !== "boolean"
+      ) {
+        invalidInput();
+      }
+      url.searchParams.append(name, String(item));
+    }
+  }
+  return { url };
+}
+
+function clientAgent(value: string): string {
+  const bytes = Buffer.from(value, "utf8");
+  if (bytes.length <= 512) return value;
+  let end = 512;
+  while (((bytes[end] ?? 0) & 0xc0) === 0x80) end--;
+  return bytes.subarray(0, end).toString("utf8");
+}
+
+async function send(
+  endpoint: Endpoint<z.ZodType, z.ZodType>,
+  input: unknown,
+  options: CallOptions,
+  signal: AbortSignal,
+  accept: string,
+): Promise<Response> {
+  const parsed = endpoint.input.safeParse(input);
+  if (!parsed.success) invalidInput();
+
+  const config = getConfig();
+  const { url, body } = addressAndBody(config.api.url, endpoint, parsed.data);
+  const [incoming, device, token] = await Promise.all([
+    headers(),
+    deviceId(),
+    endpoint.caller === "web_session"
+      ? options.token === undefined
+        ? getAccessToken()
+        : options.token
+      : null,
+  ]);
+
+  const requestHeaders = new Headers({
+    Accept: accept,
+    "Lorebay-Channel": options.channel ?? "web",
+  });
+  if (token) requestHeaders.set("Authorization", `Bearer ${token}`);
+  if (device) requestHeaders.set("Lorebay-Device", device);
+  const agent = incoming.get("user-agent");
+  if (agent) requestHeaders.set("Lorebay-Client-Agent", clientAgent(agent));
+  const hops = config.proxy.trustedHops;
+  if (hops > 0) {
+    const address = incoming
+      .get("x-forwarded-for")
+      ?.split(",")
+      .at(-hops)
+      ?.trim();
+    if (address) requestHeaders.set("Lorebay-Client-Address", address);
+  }
+  if (options.timeZone)
+    requestHeaders.set("Lorebay-Time-Zone", options.timeZone);
+  if (body !== undefined)
+    requestHeaders.set("Content-Type", "application/json");
+  if (endpoint.method !== "GET") {
+    const key = idempotencyKey.safeParse(options.idempotencyKey);
+    if (!key.success) invalidInput();
+    requestHeaders.set("Idempotency-Key", key.data);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: endpoint.method,
+      body,
+      headers: requestHeaders,
+      redirect: "error",
+      cache: "no-store",
+      signal,
+    });
+  } catch {
+    throw new WebApiError(0, "server.unreachable", "unreachable");
+  }
+
+  const mediaType = response.headers
+    .get("content-type")
+    ?.split(";")[0]
+    ?.trim()
+    .toLowerCase();
+  if (mediaType === "application/problem+json") {
+    const problem = problemSchema.safeParse(await readJson(response, signal));
+    if (problem.success) {
+      throw new WebApiError(
+        response.status,
+        problem.data.code,
+        "problem",
+        problem.data.detail,
+      );
+    }
+    throw new WebApiError(
+      response.status,
+      "server.invalid_answer",
+      "invalid_answer",
+    );
+  }
+  if (!response.ok) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new WebApiError(
+      response.status,
+      "server.invalid_answer",
+      "invalid_answer",
+    );
+  }
+
+  return response;
+}
+
+async function readJson(
+  response: Response,
+  signal: AbortSignal,
+): Promise<unknown> {
+  let body: string;
+  try {
+    body = await response.text();
+  } catch {
+    throw new WebApiError(response.status, "server.unreachable", "unreachable");
+  }
+  if (signal.aborted) {
+    throw new WebApiError(response.status, "server.unreachable", "unreachable");
+  }
+  if (body === "") return undefined;
+
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new WebApiError(
+      response.status,
+      "server.invalid_answer",
+      "invalid_answer",
+    );
+  }
+}
+
+/** Sends a fixed Web API operation and validates its JSON answer. */
+export function call<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: ReadEndpoint<In, Out>,
+  input: z.input<In>,
+  options?: CallOptions,
+): Promise<z.output<Out>>;
+export function call<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: WriteEndpoint<In, Out>,
+  input: z.input<In>,
+  options: CallOptions & { idempotencyKey: string },
+): Promise<z.output<Out>>;
+export async function call<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: Endpoint<In, Out>,
+  input: z.input<In>,
+  options: CallOptions = {},
+): Promise<z.output<Out>> {
+  const signal = AbortSignal.timeout(10_000);
+  const response = await send(
+    endpoint,
+    input,
+    options,
+    signal,
+    "application/json",
+  );
+  const parsed = endpoint.answer.safeParse(await readJson(response, signal));
+  if (!parsed.success) {
+    throw new WebApiError(
+      response.status,
+      "server.invalid_answer",
+      "invalid_answer",
+    );
+  }
+  return parsed.data;
+}
+
+/** Passes through a read's upstream response, tied to the browser's connection. */
+export function stream<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: ReadEndpoint<In, Out>,
+  input: z.input<In>,
+  request: Request,
+): Promise<Response> {
+  return send(
+    endpoint,
+    input,
+    {},
+    request.signal,
+    endpoint.surface === "live" ? "text/event-stream" : "*/*",
+  );
+}
+
+/** Makes the UUIDv7 idempotency key for one submission. */
+export function newIdempotencyKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const view = new DataView(bytes.buffer);
+  const timestamp = Date.now();
+  view.setUint16(0, Math.floor(timestamp / 2 ** 32));
+  view.setUint32(2, timestamp % 2 ** 32);
+  view.setUint8(6, (view.getUint8(6) & 0x0f) | 0x70);
+  view.setUint8(8, (view.getUint8(8) & 0x3f) | 0x80);
+  const hex = Array.from(bytes, (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}

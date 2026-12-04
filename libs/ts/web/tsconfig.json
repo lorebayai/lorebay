@@ -1,4 +1,16 @@
 {
   "extends": "../../../tsconfig.base.json",
-  "include": ["src/**/*.ts"]
+  "compilerOptions": {
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "types": ["node"],
+    "jsx": "react-jsx",
+    "paths": { "@host": ["./test/stub-host.ts"] }
+  },
+  "include": [
+    "src/**/*",
+    "test/**/*",
+    ".storybook/**/*",
+    "../ui/src/assets.d.ts"
+  ],
+  "exclude": ["node_modules", "storybook-static"]
 }

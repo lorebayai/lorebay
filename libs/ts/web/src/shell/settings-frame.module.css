@@ -1,0 +1,13 @@
+.back {
+  --icon-button-size: var(--space-target-touch);
+
+  min-block-size: var(--space-target-touch);
+  min-inline-size: var(--space-target-touch);
+}
+
+@media (640px < width < 1024px) and (height <= 500px) {
+  .frame {
+    inline-size: min(100%, 640px);
+    margin-inline: auto;
+  }
+}

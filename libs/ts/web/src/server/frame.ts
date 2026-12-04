@@ -1,0 +1,119 @@
+import "server-only";
+
+import { host } from "@host";
+import { cache } from "react";
+import type { z } from "zod";
+
+import { getAppearance, getProfile } from "../api/accounts";
+import { listSpaces } from "../api/spaces";
+import { isReleased } from "../release";
+import { routePath } from "../routes";
+import type { AppFrameProps } from "../shell/app-frame";
+import { requestAddress, webAddress } from "./address";
+import { call } from "./caller";
+import { readDiscovery } from "./discovery";
+import { frameAvailability, readFrameCounts } from "./frame-counts";
+import { pageNamespace } from "./namespace";
+import { endSessionOnRefusal } from "./session";
+
+export type FrameData = Pick<
+  AppFrameProps,
+  | "namespace"
+  | "viewer"
+  | "counts"
+  | "spaces"
+  | "singleKeyShortcuts"
+  | "released"
+  | "restrictedTo"
+>;
+
+function initials(name: string, limit: number): string {
+  return name
+    .trim()
+    .split(/\s+/u)
+    .slice(0, limit)
+    .map((word) => Array.from(word)[0])
+    .join("")
+    .toUpperCase();
+}
+
+async function readAllSpaces(
+  namespace: string,
+): Promise<z.output<typeof listSpaces.answer>["items"]> {
+  const spaces: z.output<typeof listSpaces.answer>["items"] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await call(listSpaces, { namespace, limit: 100, cursor });
+    spaces.push(...page.items);
+    cursor = page.next_cursor ?? undefined;
+  } while (cursor !== undefined);
+  return spaces;
+}
+
+/** Shares the app frame's account and namespace reads on one request. */
+export const readFrame = cache(async (): Promise<FrameData> => {
+  const address = await requestAddress();
+  function onRefusal(error: unknown): never {
+    endSessionOnRefusal(error, address);
+    throw error;
+  }
+
+  const [discovery, namespace] = await Promise.all([
+    readDiscovery().catch(onRefusal),
+    pageNamespace().catch(onRefusal),
+  ]);
+  const availability = frameAvailability(discovery, namespace);
+  const { released, restrictedTo } = availability;
+  const profileAvailable = isReleased("profile", released);
+  const appearanceAvailable =
+    profileAvailable ||
+    isReleased("appearance", released) ||
+    isReleased("single_key_shortcuts", released);
+  const [profile, singleKeyShortcuts, counts, spaces] = await Promise.all([
+    profileAvailable ? call(getProfile, {}).catch(onRefusal) : undefined,
+    appearanceAvailable
+      ? call(getAppearance, {}).then(
+          (appearance) => appearance.single_key_shortcuts,
+          (error: unknown) => {
+            endSessionOnRefusal(error, address);
+            return false;
+          },
+        )
+      : false,
+    readFrameCounts(namespace.slug, availability).catch(onRefusal),
+    availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
+  ]);
+
+  return {
+    namespace: {
+      name: namespace.name,
+      initial: initials(namespace.name, 1),
+      href: webAddress(
+        host.bases,
+        routePath("namespace", { namespace: namespace.slug }),
+      ).href,
+    },
+    viewer: {
+      name: profile?.name ?? "Account",
+      email: profile?.email ?? "",
+      initial: profile ? initials(profile.name, 2) : "A",
+    },
+    counts,
+    spaces: spaces.map(({ id, slug, name, role }) => ({
+      id,
+      name,
+      icon: "layers",
+      tint: 1,
+      href: webAddress(
+        host.bases,
+        routePath("space", { namespace: namespace.slug, space: slug }),
+      ).href,
+      waiting: counts.spaces[id] ?? 0,
+      changed: false,
+      lead: role === "owner" || role === "admin",
+    })),
+    singleKeyShortcuts,
+    released,
+    restrictedTo,
+  };
+});

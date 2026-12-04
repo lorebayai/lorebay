@@ -1,0 +1,95 @@
+.region {
+  --pin-undo-dock-offset: calc(
+    var(--space-target-touch) + var(--space-sm) +
+      max(var(--space-xs), env(safe-area-inset-bottom))
+  );
+  container-name: pin-undo;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+}
+
+@media (width <= 640px) {
+  :global(body:has(nav[aria-label="Phone navigation"])) .region {
+    --toast-bottom-offset: var(--pin-undo-dock-offset);
+  }
+}
+
+@media (width <= 1024px) and (height <= 480px) {
+  :global(
+      body:has(
+        [data-scroll-phone-workspace] > nav[aria-label="Phone navigation"]
+      )
+    )
+    .region {
+    --toast-bottom-offset: var(--pin-undo-dock-offset);
+  }
+}
+
+.title {
+  -webkit-line-clamp: unset;
+}
+
+.timer {
+  grid-column: 4;
+  grid-row: 1;
+  align-self: center;
+  margin-inline-start: var(--space-sm);
+  width: var(--pin-undo-timer-width);
+  height: var(--pin-undo-timer-height);
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: color-mix(
+    in oklab,
+    var(--color-inverse-on-surface) 25%,
+    transparent
+  );
+}
+
+.timer::after {
+  display: block;
+  height: 100%;
+  background: var(--color-inverse-on-surface);
+  content: "";
+  transform-origin: left center;
+  animation: drain var(--duration-pin-undo) var(--easing-linear) forwards;
+}
+
+.timer:dir(rtl)::after {
+  transform-origin: right center;
+}
+
+.region:is(:hover, :focus-within) .timer::after,
+.toast[data-swiping] .timer::after,
+.timer[data-page-paused]::after {
+  animation-play-state: paused;
+}
+
+/* A leaving toast waits for its subtree's animations before it unmounts. */
+.toast[data-ending-style] .timer::after {
+  animation: none;
+}
+
+@keyframes drain {
+  to {
+    transform: scaleX(0);
+  }
+}
+
+@container pin-undo (inline-size < 12rem) {
+  .title {
+    grid-column: 1 / -1;
+  }
+
+  .toast > .action.action {
+    grid-row: 2;
+    margin-block: 0;
+  }
+
+  .timer {
+    grid-row: 2;
+  }
+}

@@ -1,0 +1,59 @@
+.accountMenu {
+  display: contents;
+}
+
+.namespaceIdentity {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  font: var(--type-label-sm);
+}
+
+.namespaceIdentity[data-compact] {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+  font: var(--type-label-md);
+}
+
+.namespaceName {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spacePage {
+  display: contents;
+}
+
+.spacePage[data-compact] {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  padding-block-start: var(--space-sm);
+}
+
+@media (width <= 640px), (width <= 1024px) and (height <= 480px) {
+  .taskReader {
+    position: relative;
+    block-size: 100dvh;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .taskShell {
+    --app-shell-phone-height: auto;
+
+    display: grid;
+    min-block-size: 100%;
+  }
+}
+
+.spaceHeader {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}

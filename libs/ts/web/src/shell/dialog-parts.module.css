@@ -1,0 +1,12 @@
+.choice {
+  --select-width: 100%;
+}
+
+.choice[data-wide] {
+  min-block-size: var(--space-control-lg);
+}
+
+.choice[data-phone] {
+  min-block-size: var(--confirm-dialog-sheet-action-height);
+  font: var(--type-body-lg);
+}

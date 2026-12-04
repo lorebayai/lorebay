@@ -1,0 +1,125 @@
+import { z } from "zod";
+
+import type { Endpoint } from "./endpoint";
+
+const scope = z.object({ namespace: z.string(), space: z.string() });
+const space = z.object({ id: z.string(), slug: z.string() });
+const namedSpace = space.extend({ name: z.string() });
+const keyed = z.object({ id: z.string(), key: z.string() });
+const version = z.number().int().positive().optional();
+const attachment = z.object({
+  goal: keyed.optional(),
+  check: keyed.optional(),
+  entry: keyed.optional(),
+  proposal: keyed.optional(),
+});
+const file = keyed.extend({ name: z.string() });
+
+export const getSpace = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}",
+  input: scope,
+  answer: namedSpace.extend({
+    role: z.enum(["owner", "admin", "contributor", "viewer"]).nullish(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getGoal = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",
+  input: scope.extend({ goal: z.string(), v: version }),
+  answer: keyed.extend({ title: z.string(), space }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getTask = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/tasks/{task}",
+  input: scope.extend({ task: z.string(), attempt: version }),
+  answer: keyed.extend({ title: z.string(), space: namedSpace }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const request = z.object({
+  id: z.string(),
+  key: z.string().nullable(),
+  link: z.string().optional(),
+  kind: z.string(),
+  // Host request kinds supply their own verb.
+  verb: z.string().optional(),
+  target: z.object({ kind: z.string(), title: z.string() }),
+  space: space.nullable(),
+  decisions: z.array(z.record(z.string(), z.unknown())).default([]),
+});
+
+export const getRequest = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
+  input: scope.extend({ request: z.string() }),
+  answer: request.extend({ key: z.string(), space }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getNamespaceRequest = {
+  ...getRequest,
+  path: "/v1/namespaces/{namespace}/requests/{request}",
+  input: z.object({ namespace: z.string(), request: z.string() }),
+  answer: request,
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getKnowledge = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/knowledge/{entry+}",
+  input: scope.extend({ entry: z.string(), r: version }),
+  answer: keyed.extend({
+    path: z.string(),
+    name: z.string(),
+    space: space.optional(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** Lists file groups, including attachments under their checks. */
+export const listFiles = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files",
+  input: scope.extend({
+    goal: z.string().optional(),
+    group: z.enum(["task", "goal"]).optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+    cursor: z.string().optional(),
+  }),
+  answer: z.object({
+    items: z.array(
+      z.object({
+        goal: keyed.nullish(),
+        check: keyed.nullish(),
+        files: z.array(file),
+      }),
+    ),
+    next_cursor: z.string().nullable(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+/** Reads a file by ID or key, including its attachment identity. */
+export const getFile = {
+  method: "GET",
+  path: "/v1/namespaces/{namespace}/spaces/{space}/files/{file}",
+  input: scope.extend({ file: z.string(), v: version }),
+  answer: file.extend({
+    title: z.string().optional(),
+    space: space.optional(),
+    task: keyed.nullish(),
+    attached_to: attachment.nullish(),
+  }),
+  surface: "web_api",
+  caller: "web_session",
+} as const satisfies Endpoint<z.ZodType, z.ZodType>;

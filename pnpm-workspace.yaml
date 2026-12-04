@@ -29,6 +29,7 @@ catalog:
   qrcode-generator: 2.0.4
   react: 19.3.1
   react-dom: 19.3.1
+  server-only: 0.0.1
   storybook: 11.0.1
   # 18.2.0 is inside pnpm's minimum release age.
   stylelint: 18.1.0
@@ -38,3 +39,4 @@ catalog:
   vite: 8.4.1
   vitest: 5.1.0
   yaml: 2.9.1
+  zod: 4.6.7

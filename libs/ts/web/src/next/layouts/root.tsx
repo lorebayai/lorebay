@@ -1,0 +1,61 @@
+import "@lorebay/ui/styles.css";
+
+import { host } from "@host";
+import { surfaceDark, surfaceLight } from "@lorebay/ui/tokens";
+import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
+import type { ReactNode } from "react";
+
+import { getAppearance } from "../../api/accounts";
+import { releasedSurfaces } from "../../api/discovery";
+import { isReleased } from "../../release";
+import { call } from "../../server/caller";
+import { readDiscovery } from "../../server/discovery";
+import { getViewer } from "../../server/session";
+import { AppNavigation } from "../../shell/navigation";
+
+export function generateMetadata(): Metadata {
+  return { title: host.brand.name };
+}
+
+export function generateViewport(): Viewport {
+  return {
+    viewportFit: "cover",
+    themeColor: [
+      { media: "(prefers-color-scheme: light)", color: surfaceLight },
+      { media: "(prefers-color-scheme: dark)", color: surfaceDark },
+    ],
+  };
+}
+
+export default async function RootLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
+  await connection();
+  const appearance = await getViewer()
+    .then(async (viewer) => {
+      if (!viewer) return null;
+      const released = releasedSurfaces(await readDiscovery());
+      return isReleased("appearance", released)
+        ? call(getAppearance, {})
+        : null;
+    })
+    .catch(() => null);
+  return (
+    <html
+      lang="en"
+      data-theme={
+        appearance?.theme === "device" ? undefined : appearance?.theme
+      }
+      data-motion={appearance?.motion === "less" ? "reduce" : undefined}
+      data-text={appearance?.text === "larger" ? "larger" : undefined}
+      data-underline-links={appearance?.underline_links ? "" : undefined}
+    >
+      <body>
+        <AppNavigation>{children}</AppNavigation>
+      </body>
+    </html>
+  );
+}

@@ -1,0 +1,71 @@
+"use client";
+
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { Kbd } from "@lorebay/ui/kbd";
+import { Notice } from "@lorebay/ui/notice";
+import { SwitchRow } from "@lorebay/ui/switch";
+import css from "./frame-shortcuts.module.css";
+import type { Shortcut } from "./shortcuts";
+
+export function FrameShortcuts({
+  open,
+  shortcuts,
+  singleKeys,
+  refused,
+  onOpenChange,
+  onSingleKeys,
+}: {
+  open: boolean;
+  shortcuts: readonly Shortcut[];
+  singleKeys: boolean;
+  refused?: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSingleKeys?: (enabled: boolean) => void;
+}) {
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogBackdrop />
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Help and shortcuts</DialogTitle>
+          <DialogClose aria-label="Close shortcuts" />
+        </DialogHeader>
+        {onSingleKeys && (
+          <>
+            <SwitchRow
+              label="Single-key shortcuts"
+              switchProps={{
+                checked: singleKeys,
+                onCheckedChange: onSingleKeys,
+              }}
+            />
+            {refused && (
+              <Notice className={css.refused} tone="warning" role="status">
+                Couldn’t save Single-key shortcuts. Try again.
+              </Notice>
+            )}
+          </>
+        )}
+        <dl className={css.bindings}>
+          {shortcuts.map(({ id, keys, label }) => (
+            <div key={id}>
+              <dt>{label}</dt>
+              <dd>
+                {keys.map((key) => (
+                  <Kbd key={key}>{key}</Kbd>
+                ))}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </DialogContent>
+    </Dialog>
+  );
+}

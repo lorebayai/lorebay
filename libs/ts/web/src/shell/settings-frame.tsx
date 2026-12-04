@@ -1,0 +1,437 @@
+"use client";
+
+import { IconButton } from "@lorebay/ui/icon-button";
+import {
+  SettingsHandoff,
+  SettingsLayout,
+  type SettingsHandoffProps,
+} from "@lorebay/ui/settings-layout";
+import {
+  SettingsNav,
+  type SettingsNavAccount,
+  type SettingsNavExternal,
+  type SettingsNavSection,
+} from "@lorebay/ui/settings-nav";
+import { UserMenuMe, type UserMenuMeLabels } from "@lorebay/ui/user-menu";
+import { ArrowLeft } from "lucide-react";
+import {
+  createContext,
+  useContext,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
+import { isReleased } from "../release";
+import { routePath, routes, type RouteId } from "../routes";
+import {
+  AppFrame,
+  type AppFrameProps,
+  type FramePersonalLinks,
+} from "./app-frame";
+import { CachedAccountContext, CachedAccountNotice } from "./cached-account";
+import { SettingsSheet } from "./settings-sheet";
+import { OfflineNotice } from "./state-view";
+import styles from "./settings-frame.module.css";
+
+export type SettingsFrameData = Omit<
+  AppFrameProps,
+  | "area"
+  | "children"
+  | "title"
+  | "hideDesktopHeader"
+  | "scrollPhoneWorkspace"
+  | "scrollDesktopNavigation"
+  | "settingsNavigation"
+  | "accountLinks"
+> & {
+  personalLinks: Partial<FramePersonalLinks>;
+  settingsNamespace?: {
+    slug: string;
+    kind: "org" | "personal";
+    permissions: ReadonlySet<string>;
+  };
+};
+
+/** Combines settings permissions with the namespace already resolved for the page. */
+export function currentSettingsNamespace({
+  namespace,
+  settingsNamespace,
+}: Pick<SettingsFrameData, "namespace" | "settingsNamespace">) {
+  return settingsNamespace && { ...namespace, ...settingsNamespace };
+}
+
+type SettingsIndex = "me" | "namespace";
+type SettingsScreen = SettingsNavSection;
+
+export const settingsCompactViewport =
+  "(width <= 640px), (width < 1024px) and (height <= 500px), (width <= 1024px) and (height <= 480px)";
+
+export type SettingsFrameProps = SettingsFrameData & {
+  screen: SettingsScreen;
+  composition?: "shell" | "organization";
+  title: string;
+  headerAction?: ReactNode | ((viewport: { compact: boolean }) => ReactNode);
+  hideHeading?: boolean;
+  unavailable?: boolean;
+  initialIndex?: SettingsIndex;
+  handoff?: Pick<SettingsHandoffProps, "icon" | "message" | "action"> & {
+    offline?: { onRetry: () => void };
+  };
+  phoneIndex?: SettingsIndex | null;
+  onPhoneIndexChange?: (index: SettingsIndex | null) => void;
+  pluginCommandsHref?: string;
+  children: ReactNode | ((viewport: { compact: boolean }) => ReactNode);
+};
+
+const personalSections = [
+  { id: "profile", route: "settings_profile", link: "profile" },
+  { id: "sign-in-and-security", route: "settings_security", link: "security" },
+  {
+    id: "notifications",
+    route: "settings_notifications",
+    link: "notifications",
+  },
+  { id: "appearance", route: "settings_appearance", link: "appearance" },
+  { id: "tokens", route: "settings_tokens", link: "tokens" },
+  { id: "webhooks", route: "settings_webhooks", link: "webhooks" },
+] as const satisfies readonly {
+  id: SettingsNavSection;
+  route: RouteId;
+  link: keyof FramePersonalLinks;
+}[];
+
+const namespaceSections = [
+  { id: "members", route: "members" },
+  { id: "audit-log", route: "audit_log" },
+  { id: "agents", route: "agent_registry" },
+] as const satisfies readonly { id: SettingsNavSection; route: RouteId }[];
+
+const themes = { light: "Light", dark: "Dark", system: "Match my device" };
+const meLabels: UserMenuMeLabels = {
+  navigation: "Your account",
+  agents: "My agents",
+  notifications: "Notifications",
+  appearance: "Appearance",
+  sessions: "Where you’re signed in",
+  help: "Help",
+  signOut: "Sign out",
+  computerOnly: "Tokens and account deletion are on a computer.",
+  themes,
+  themeChoices: themes,
+};
+
+export const SettingsAddressVisit = createContext(false);
+
+export function SettingsFrame({
+  screen,
+  composition = "shell",
+  title,
+  settingsNamespace,
+  personalLinks,
+  headerAction,
+  hideHeading,
+  unavailable = false,
+  initialIndex,
+  handoff,
+  phoneIndex,
+  onPhoneIndexChange,
+  pluginCommandsHref,
+  children,
+  ...frame
+}: SettingsFrameProps) {
+  const addressVisit = useContext(SettingsAddressVisit);
+  const cachedAccount = useContext(CachedAccountContext);
+  const origin = useRef<HTMLElement | null>(null);
+  const {
+    released,
+    restrictedTo,
+    viewer,
+    namespace,
+    phoneNotificationsSummary,
+    onNavigate,
+    onSignOut,
+  } = frame;
+  const activeNamespace = currentSettingsNamespace({
+    namespace,
+    settingsNamespace,
+  });
+  const inNamespace =
+    composition === "organization" ||
+    namespaceSections.some(({ id }) => id === screen);
+  const namespaceSettingsLabel = `${namespace.name} settings`;
+  const [visit, setVisit] = useState(() => ({
+    index: initialIndex ?? null,
+    scope: namespace.href,
+  }));
+  if (visit.scope !== namespace.href) {
+    setVisit({
+      index: visit.index === "me" ? "me" : null,
+      scope: namespace.href,
+    });
+  }
+  const index = phoneIndex === undefined ? visit.index : phoneIndex;
+  const allowedRoute = (id: RouteId) =>
+    isReleased(routes[id].surface, released) &&
+    (restrictedTo == null || restrictedTo.includes(id));
+  const visiblePersonal = personalSections.filter(({ route }) =>
+    allowedRoute(route),
+  );
+  const visibleNamespace =
+    activeNamespace?.kind === "org"
+      ? namespaceSections.filter(({ route }) => {
+          const { audience } = routes[route];
+          return (
+            allowedRoute(route) &&
+            (typeof audience !== "object" ||
+              activeNamespace.permissions.has(audience.permission))
+          );
+        })
+      : [];
+  const externals: SettingsNavExternal[] = [];
+  if (!inNamespace) {
+    if (allowedRoute("api_reference")) externals.push("api-reference");
+    if (
+      restrictedTo == null &&
+      pluginCommandsHref &&
+      isReleased("profile", released)
+    )
+      externals.push("plugin-commands");
+  }
+  const account: SettingsNavAccount = inNamespace
+    ? {
+        kind: "namespace",
+        name: namespace.name,
+        initial: namespace.initial,
+        caption:
+          activeNamespace?.kind === "personal" ? "Personal namespace" : "Org",
+      }
+    : { kind: "person", name: viewer.name, initial: viewer.initial };
+
+  function setIndex(next: SettingsIndex | null) {
+    if (phoneIndex === undefined)
+      setVisit({ index: next, scope: namespace.href });
+    onPhoneIndexChange?.(next);
+  }
+
+  function openIndex(next: SettingsIndex, invoker: HTMLElement) {
+    origin.current = invoker;
+    setIndex(next);
+  }
+
+  function follow(event: MouseEvent, href: string) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    event.preventDefault();
+    setIndex(null);
+    onNavigate(href);
+  }
+
+  function personalHref(id: SettingsNavSection) {
+    const entry = visiblePersonal.find((entry) => entry.id === id);
+    return entry && (personalLinks[entry.link] ?? routePath(entry.route));
+  }
+
+  function settingsNav(compact: boolean) {
+    return (
+      <SettingsNav
+        account={account}
+        sections={(inNamespace ? visibleNamespace : visiblePersonal).map(
+          ({ id }) => id,
+        )}
+        entries={[]}
+        externals={externals}
+        current={!compact && !unavailable ? screen : undefined}
+        onSelect={(id) => {
+          const entry = visibleNamespace.find((entry) => entry.id === id);
+          const personal = visiblePersonal.find((entry) => entry.id === id);
+          const href = inNamespace
+            ? entry &&
+              activeNamespace &&
+              routePath(entry.route, { namespace: activeNamespace.slug })
+            : personal && personalHref(personal.id);
+          if (href) {
+            setIndex(null);
+            onNavigate(href);
+          }
+        }}
+        onOpenExternal={(destination) => {
+          if (!externals.includes(destination)) return;
+          const href =
+            destination === "api-reference"
+              ? routePath("api_reference")
+              : pluginCommandsHref;
+          if (href) onNavigate(href);
+        }}
+      />
+    );
+  }
+
+  const canOpenNamespace = !unavailable && visibleNamespace.length > 0;
+  const accountLinks = {
+    personal: { ...personalLinks, profile: personalHref("profile") },
+  };
+
+  return (
+    <div className={styles.frame}>
+      <AppFrame
+        {...frame}
+        area="settings"
+        title={
+          unavailable
+            ? undefined
+            : inNamespace
+              ? namespaceSettingsLabel
+              : "Settings"
+        }
+        breadcrumb={unavailable ? undefined : frame.breadcrumb}
+        scrollPhoneWorkspace
+        scrollDesktopNavigation
+        accountLinks={accountLinks}
+        settingsNavigation={{
+          sidebar: unavailable ? undefined : settingsNav(false),
+          current: unavailable ? false : "me",
+          onOpenMe: (invoker) => {
+            openIndex("me", invoker);
+          },
+        }}
+      >
+        {({ compact, openHelp }) => {
+          const inlineIndex =
+            compact && index === "namespace" && canOpenNamespace;
+          const showHandoff = compact && !inlineIndex && handoff;
+          const backIndex =
+            inNamespace && canOpenNamespace ? "namespace" : "me";
+          const page =
+            typeof children === "function" ? children({ compact }) : children;
+          return (
+            <>
+              {unavailable ? (
+                page
+              ) : (
+                <SettingsLayout
+                  composition={inlineIndex ? "shell" : composition}
+                  compact={compact}
+                  title={inlineIndex ? namespaceSettingsLabel : title}
+                  headerAction={
+                    typeof headerAction === "function"
+                      ? headerAction({ compact })
+                      : headerAction
+                  }
+                  hideHeading={!inlineIndex && hideHeading}
+                  back={
+                    !addressVisit && (
+                      <IconButton
+                        className={styles.back}
+                        label="Back"
+                        icon={ArrowLeft}
+                        onClick={(event) => {
+                          if (inlineIndex) setIndex(null);
+                          else openIndex(backIndex, event.currentTarget);
+                        }}
+                      />
+                    )
+                  }
+                >
+                  {inlineIndex ? (
+                    settingsNav(true)
+                  ) : showHandoff ? (
+                    <>
+                      {showHandoff.offline &&
+                        (cachedAccount ? (
+                          <CachedAccountNotice
+                            onRetry={showHandoff.offline.onRetry}
+                          />
+                        ) : (
+                          <OfflineNotice onRetry={showHandoff.offline.onRetry}>
+                            {inNamespace
+                              ? undefined
+                              : "You’re offline. Changes are unavailable until you reconnect."}
+                          </OfflineNotice>
+                        ))}
+                      <SettingsHandoff
+                        icon={showHandoff.icon}
+                        message={showHandoff.message}
+                        action={showHandoff.action}
+                        backLabel={
+                          backIndex === "namespace"
+                            ? `Back to ${namespaceSettingsLabel}`
+                            : "Back to Settings"
+                        }
+                        onBack={() => {
+                          if (document.activeElement instanceof HTMLElement)
+                            origin.current = document.activeElement;
+                          setIndex(backIndex);
+                        }}
+                      />
+                    </>
+                  ) : (
+                    page
+                  )}
+                </SettingsLayout>
+              )}
+              {compact && !inlineIndex && (
+                <SettingsSheet
+                  title="Me"
+                  open={index === "me"}
+                  onOpenChange={(open) => {
+                    if (!open) setIndex(null);
+                  }}
+                  finalFocus={() => origin.current}
+                >
+                  <UserMenuMe
+                    name={viewer.name}
+                    initials={viewer.initial}
+                    email={viewer.email}
+                    labels={meLabels}
+                    settingsIndex={{
+                      profileLabel: "Profile",
+                      profileHref: personalHref("profile") ?? "",
+                      appearanceHref: personalHref("appearance"),
+                      showComputerOnly:
+                        allowedRoute("settings_tokens") &&
+                        allowedRoute("settings_profile") &&
+                        isReleased("account_deletion", released),
+                      onNavigate: follow,
+                    }}
+                    summaries={{ notifications: phoneNotificationsSummary }}
+                    actions={{
+                      agents: allowedRoute("my_agents")
+                        ? {
+                            href:
+                              personalLinks.agents ?? routePath("my_agents"),
+                          }
+                        : undefined,
+                      notifications: { href: personalHref("notifications") },
+                      sessions: allowedRoute("settings_security")
+                        ? {
+                            href:
+                              personalLinks.sessions ??
+                              personalHref("sign-in-and-security"),
+                          }
+                        : undefined,
+                      help: {
+                        onSelect: () => {
+                          setIndex(null);
+                          openHelp();
+                        },
+                      },
+                      signOut: { onSelect: onSignOut },
+                    }}
+                  />
+                </SettingsSheet>
+              )}
+            </>
+          );
+        }}
+      </AppFrame>
+    </div>
+  );
+}
