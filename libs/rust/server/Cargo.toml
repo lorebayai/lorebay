@@ -27,6 +27,7 @@ lorebay-jobs.workspace = true
 lorebay-live.workspace = true
 lorebay-mcp.workspace = true
 lorebay-notifications.workspace = true
+lorebay-problem.workspace = true
 lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
 lorebay-types.workspace = true
@@ -38,7 +39,8 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "signal", "sync", "time"] }
+tracing.workspace = true
 typed-builder.workspace = true
 url.workspace = true
 uuid.workspace = true

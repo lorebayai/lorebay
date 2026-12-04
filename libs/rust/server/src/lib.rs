@@ -16,10 +16,13 @@ pub use org_directory::*;
 pub use release_gates::*;
 
 mod app_state;
+mod bootstrap;
 mod builder;
 mod config;
 mod consumers;
 mod data_directory;
+mod fallback;
+mod health;
 mod host_route;
 mod jobs;
 mod library;
