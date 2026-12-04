@@ -1,6 +1,10 @@
 import "server-only";
 
-import type { SessionCookies, WebSession } from "../session-cookie";
+import {
+  sessionCookie,
+  type SessionCookies,
+  type WebSession,
+} from "../session-cookie";
 import {
   check,
   checkClears,
@@ -12,6 +16,7 @@ import {
 /** Supplies independent browser sessions to the journeys checking a session adapter. */
 export interface WebSessionHarness {
   adapter: WebSession;
+  /** Gives a currently valid session stored in numbered chunks. */
   signedIn(): Promise<SessionCookies>;
   expiring(): Promise<SessionCookies>;
   ended(): Promise<SessionCookies>;
@@ -108,10 +113,17 @@ export function webSessionCases(
       name: "expires all session cookies and keeps the device",
       async run() {
         const signedIn = await h.signedIn();
+        const signedInNames = Object.keys(signedIn);
+        check(
+          !signedInNames.includes(sessionCookie) &&
+            signedInNames.some(isSessionCookie),
+          "The signed-in fixture must exercise numbered session chunks.",
+        );
+
         const ended = await h.ended();
         const expiring = await h.expiring();
         const fixtureNames = [
-          ...Object.keys(signedIn),
+          ...signedInNames,
           ...Object.keys(ended),
           ...Object.keys(expiring),
         ];

@@ -30,17 +30,23 @@ export function isSessionCookie(name: string): boolean {
   );
 }
 
-/** Checks the attributes that protect a cookie whether written or expired. */
-export function checkCookieAttributes(
+/** Recognizes the attributes that protect a cookie whether written or expired. */
+export function hasCookieAttributes(
   cookie: Readonly<
     Record<"httpOnly" | "secure" | "sameSite" | "path", unknown>
   >,
-): void {
-  check(
+): boolean {
+  return (
     cookie.httpOnly === true &&
-      cookie.secure === true &&
-      cookie.sameSite === "lax" &&
-      cookie.path === "/",
+    cookie.secure === true &&
+    cookie.sameSite === "lax" &&
+    cookie.path === "/"
+  );
+}
+
+function checkCookieAttributes(cookie: CookieChange): void {
+  check(
+    hasCookieAttributes(cookie),
     "Cookie attributes keep credentials host-only and out of scripts.",
   );
 }

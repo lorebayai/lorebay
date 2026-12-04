@@ -6,12 +6,14 @@ import {
   deviceCookie,
   sessionCookie,
   tenantCookie,
+  type CookieChange,
+  type SessionCookies,
 } from "../session-cookie";
 import {
   check,
   checkClears,
-  checkCookieAttributes,
   checkSessionWrites,
+  hasCookieAttributes,
   isSessionCookie,
   type ConformanceCase,
 } from "./cases";
@@ -44,25 +46,59 @@ async function passwordSignIn(h: WebAuthHarness, next: string) {
   return answer;
 }
 
+function liveSessionWrites(cookies: readonly CookieChange[]): CookieChange[] {
+  return cookies.filter(
+    ({ name, maxAge }) => isSessionCookie(name) && maxAge > 0,
+  );
+}
+
+function chunkedSession(session: readonly CookieChange[]): SessionCookies {
+  const base = session.find(({ name }) => name === sessionCookie);
+  const parts = base
+    ? [base]
+    : session.toSorted(
+        (left, right) =>
+          Number(left.name.slice(sessionCookie.length + 1)) -
+          Number(right.name.slice(sessionCookie.length + 1)),
+      );
+  const value = parts.map((part) => part.value).join("");
+  check(value.length > 1, "The sign-out fixture needs a session it can split.");
+
+  // Keep the session intact and keep the new chunks within the emitted size.
+  const size = Math.min(
+    Math.ceil(value.length / 2),
+    Math.max(...parts.map((part) => part.value.length)),
+  );
+  const chunks: Record<string, string> = {};
+  for (let start = 0, index = 0; start < value.length; start += size, index++) {
+    chunks[`${sessionCookie}.${index.toString()}`] = value.slice(
+      start,
+      start + size,
+    );
+  }
+  return chunks;
+}
+
 async function signOut(h: WebAuthHarness, refused: boolean): Promise<void> {
   const { changes } = await passwordSignIn(h, "/");
-  const session = changes.cookies.filter(({ name }) => isSessionCookie(name));
+  const session = liveSessionWrites(changes.cookies);
   checkSessionWrites(session);
-  const sessionNames = session.map(({ name }) => name);
+  const chunks = chunkedSession(session);
 
   const cookies = {
-    [deviceCookie]: "a".repeat(64),
+    [deviceCookie]: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
     [tenantCookie]: "00000000-0000-4000-8000-000000000001",
     ...Object.fromEntries(
       changes.cookies
-        .filter(({ maxAge }) => maxAge > 0)
+        .filter(({ name, maxAge }) => maxAge > 0 && !isSessionCookie(name))
         .map(({ name, value }) => [name, value]),
     ),
+    ...chunks,
   };
   let checked = false;
   const clear = async () => {
     const result = await h.adapter.signOut(cookies);
-    checkClears(result.cookies, [...sessionNames, tenantCookie]);
+    checkClears(result.cookies, [...Object.keys(chunks), tenantCookie]);
     checked = true;
   };
 
@@ -137,9 +173,7 @@ export function webAuthCases(h: WebAuthHarness): readonly ConformanceCase[] {
         const next = `${basePath}/inbox?namespace=team#waiting`;
         const answer = await passwordSignIn(h, next);
 
-        checkSessionWrites(
-          answer.changes.cookies.filter(({ name }) => name !== deviceCookie),
-        );
+        checkSessionWrites(liveSessionWrites(answer.changes.cookies));
         check(
           answer.next === next,
           "Sign-in keeps the requested page, query and fragment.",
@@ -190,18 +224,16 @@ export function webAuthCases(h: WebAuthHarness): readonly ConformanceCase[] {
             answer.address.trim().length > 0,
           "The browser needs the configured provider's authorization address.",
         );
-        const verifier = answer.changes?.cookies.find(
-          ({ name }) =>
-            name.startsWith(sessionCookie) && !isSessionCookie(name),
-        );
         check(
-          verifier !== undefined && verifier.value.length > 0,
-          "OIDC needs a separate PKCE verifier cookie.",
-        );
-        checkCookieAttributes(verifier);
-        check(
-          verifier.maxAge === cookieMaxAge,
-          "The verifier uses the shared cookie lifetime.",
+          answer.changes?.cookies.some(
+            (cookie) =>
+              cookie.name.startsWith(sessionCookie) &&
+              !isSessionCookie(cookie.name) &&
+              cookie.value.length > 0 &&
+              cookie.maxAge === cookieMaxAge &&
+              hasCookieAttributes(cookie),
+          ) === true,
+          "OIDC needs a separate PKCE verifier cookie with the shared attributes and lifetime.",
         );
       },
     },
