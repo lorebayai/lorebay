@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import type { AccountNotice } from "../../views/account/accounts/sign-up/account-parts";
 import type { AccountEntry } from "../../views/account/accounts/sign-up/entry-context";
@@ -9,8 +9,11 @@ import type { AuthState } from "./auth-action";
 import { useStripCode } from "./use-auth-submission";
 
 export function DocumentContinuation({ href }: { href?: string }) {
+  const opened = useRef<string>(undefined);
   useEffect(() => {
-    if (href) window.location.assign(href);
+    if (!href || opened.current === href) return;
+    opened.current = href;
+    window.location.assign(href);
   }, [href]);
 
   return href ? (
