@@ -557,7 +557,10 @@ fn assert_earlier_release_message(error: &str, data: &Path, database_url: Option
             data.display()
         )
     };
-    assert_eq!(error, format!("Error: {expected}\n"));
+    assert!(
+        error.contains(&expected),
+        "Startup refusal must identify the earlier database and its empty replacement"
+    );
 }
 
 fn directory_contents(directory: &Path) -> BTreeMap<PathBuf, Vec<u8>> {

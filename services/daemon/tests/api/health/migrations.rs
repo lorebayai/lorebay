@@ -5,6 +5,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection};
 use tempfile::TempDir;
 use tokio::process::Command;
 use tokio::time::timeout;
+use url::Url;
 
 use crate::helpers::{Directory, TEST_TIMEOUT};
 
@@ -94,11 +95,50 @@ async fn startup_refuses_old_history_tables_regardless_of_version() {
         let database = directory.open_database().await;
         write_history(&database, history, version).await;
         database.close().await.unwrap();
+        if history == "space_migration" && version.is_none() {
+            assert_exact_earlier_release_refusal(&directory).await;
+        }
         assert_refused_directory_unchanged(directory.path(), directory.database_url()).await;
         let database = directory.open_database().await;
         assert_eq!(table_names(&database).await, [history]);
         database.close().await.unwrap();
     }
+}
+
+async fn assert_exact_earlier_release_refusal(directory: &Directory) {
+    let data = directory.path().join("data");
+    let database_url = directory.database_url();
+    let config = executable_config(directory.path(), &data, database_url.clone()).await;
+    let before = directory_contents(&data);
+    let output = timeout(
+        TEST_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("--config")
+            .arg(config)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let expected = if let Some(database_url) = database_url {
+        let url = Url::parse(&database_url).unwrap();
+        format!(
+            "Postgres database {} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts.",
+            url.path().trim_start_matches('/')
+        )
+    } else {
+        format!(
+            "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
+            data.display()
+        )
+    };
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(error, format!("Error: {expected}\n"));
+    assert_eq!(directory_contents(&data), before);
 }
 
 async fn write_history(database: &DatabaseConnection, history: &str, version: Option<&str>) {
