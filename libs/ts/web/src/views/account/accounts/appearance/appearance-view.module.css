@@ -1,0 +1,78 @@
+.theme {
+  container: theme-options / inline-size;
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.theme h2 {
+  margin: 0;
+  font: var(--type-label-lg);
+}
+
+.themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-md);
+}
+
+.picture {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  margin-block-start: var(--space-sm);
+  border: var(--space-border) solid var(--color-outline);
+  border-radius: var(--space-xs);
+  aspect-ratio: 2.5;
+}
+
+.picture img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  object-position: left top;
+}
+
+.picture .second {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 0 50%);
+}
+
+.larger {
+  font-size: 125%;
+}
+
+.feedback {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  justify-content: space-between;
+}
+
+@media (width <= 640px) {
+  .themes {
+    gap: var(--space-xs);
+  }
+
+  .picture {
+    aspect-ratio: 1;
+  }
+
+  .feedback {
+    align-items: start;
+    flex-direction: column;
+  }
+}
+
+@container theme-options (width <= 18rem) {
+  .themes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .picture {
+    aspect-ratio: 4;
+  }
+}

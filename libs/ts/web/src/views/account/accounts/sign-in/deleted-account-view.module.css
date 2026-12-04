@@ -1,0 +1,29 @@
+.message {
+  color: var(--color-on-surface);
+}
+
+.create {
+  display: grid;
+  place-items: center;
+  min-block-size: var(--space-2xl);
+  text-align: center;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.titleShape {
+  inline-size: 75%;
+  margin-inline: auto;
+}
+
+.sealShape {
+  inline-size: calc(var(--space-3xl) + var(--space-xl));
+  block-size: var(--space-3xl);
+}
+
+.actionShape {
+  min-block-size: var(--space-2xl);
+}

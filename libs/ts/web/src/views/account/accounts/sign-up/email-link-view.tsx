@@ -1,0 +1,259 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { FocusedPageLead } from "@lorebay/ui/focused-page";
+import { Icon } from "@lorebay/ui/icon";
+import { Seal } from "@lorebay/ui/seal";
+import { Check } from "lucide-react";
+import { useId, type ReactNode } from "react";
+import {
+  AccountAlert,
+  AccountFocused,
+  AccountLink,
+  type AccountFormAction,
+  type AccountNotice,
+} from "./account-parts";
+import { retryMessage } from "./account-validation";
+import styles from "./email-link-view.module.css";
+
+export type ResendEmail = {
+  status?: "sending" | "sent";
+  onResend: () => void;
+  form?: string;
+  failed?: boolean;
+};
+
+export type EmailSentViewProps = {
+  title: string;
+  children?: ReactNode;
+  resend?: ResendEmail;
+  before?: ReactNode;
+  after?: ReactNode;
+};
+
+export function EmailSentView({
+  title,
+  children,
+  resend,
+  before,
+  after,
+}: EmailSentViewProps) {
+  return (
+    <AccountFocused
+      title={title}
+      trust={<Seal pose="email-sent" size="moment" />}
+      description={children}
+      status={
+        resend?.status === "sent"
+          ? "Sent again"
+          : resend?.status === "sending"
+            ? "Sending it again…"
+            : undefined
+      }
+    >
+      {(resend || before || after) && (
+        <div className={styles.lines}>
+          {before}
+          {resend && (
+            <p>
+              Nothing came?{" "}
+              {resend.status === "sent" ? (
+                <span className={styles.sent}>
+                  <Icon icon={Check} />
+                  Sent again
+                </span>
+              ) : (
+                <AccountLink
+                  onClick={resend.onResend}
+                  form={resend.form}
+                  disabled={resend.status === "sending"}
+                >
+                  {resend.status === "sending" ? "Sending…" : "Send it again"}
+                </AccountLink>
+              )}
+            </p>
+          )}
+          {after}
+          {resend?.failed && (
+            <AccountAlert notice={{ message: retryMessage }} />
+          )}
+        </div>
+      )}
+    </AccountFocused>
+  );
+}
+
+function ReceiptAddress({ email }: { email: string }) {
+  return (
+    <FocusedPageLead
+      lines={[
+        <>
+          We sent a link to <strong className={styles.address}>{email}</strong>.
+        </>,
+        "Open it on any device.",
+      ]}
+    />
+  );
+}
+
+export type SignUpEmailSentViewProps = {
+  email: string;
+  onChangeEmail?: () => void;
+  resend?: ResendEmail;
+};
+
+export function SignUpEmailSentView({
+  email,
+  onChangeEmail,
+  resend,
+}: SignUpEmailSentViewProps) {
+  return (
+    <EmailSentView
+      title="Check your email"
+      resend={resend}
+      before={
+        onChangeEmail && (
+          <p>
+            Wrong address?{" "}
+            <AccountLink onClick={onChangeEmail}>Change it</AccountLink>
+          </p>
+        )
+      }
+    >
+      <ReceiptAddress email={email} />
+    </EmailSentView>
+  );
+}
+
+export type SignInConfirmationSentViewProps = {
+  email: string;
+  resend?: ResendEmail;
+};
+
+export function SignInConfirmationSentView({
+  email,
+  resend,
+}: SignInConfirmationSentViewProps) {
+  return (
+    <EmailSentView title="Check your email" resend={resend}>
+      <ReceiptAddress email={email} />
+    </EmailSentView>
+  );
+}
+
+const confirmation = {
+  sign_up: {
+    title: "Confirm your email address",
+    lead: "Press Confirm to finish. The link works once.",
+  },
+  sign_in: {
+    title: "Confirm your sign-in",
+    lead: "Press Confirm to finish signing in. The link works once.",
+  },
+  recovery: {
+    title: "Set a new password",
+    lead: "Press Confirm to go on. The link works once.",
+  },
+  email_change: {
+    title: "Confirm your new email",
+    lead: "Press Confirm to go on. The link works once.",
+  },
+};
+
+export type ConfirmEmailLinkViewProps = {
+  kind: keyof typeof confirmation;
+  busy?: boolean;
+  offline?: boolean;
+  notice?: AccountNotice;
+  onConfirm: () => void;
+  formAction?: AccountFormAction;
+};
+
+export function ConfirmEmailLinkView({
+  kind,
+  busy,
+  offline,
+  notice,
+  onConfirm,
+  formAction,
+}: ConfirmEmailLinkViewProps) {
+  const { title, lead } = confirmation[kind];
+  const formId = useId();
+
+  return (
+    <AccountFocused
+      title={title}
+      titleSize={kind === "recovery" ? "headline" : "section"}
+      description={<FocusedPageLead>{lead}</FocusedPageLead>}
+      actionLayout="stack"
+      primaryAction={
+        <Button
+          size="lg"
+          variant="primary"
+          loading={busy}
+          disabled={offline}
+          loadingLabel="Confirming…"
+          type={formAction ? "submit" : "button"}
+          form={formAction ? formId : undefined}
+          onClick={(event) => {
+            if (formAction) event.preventDefault();
+            onConfirm();
+          }}
+        >
+          Confirm
+        </Button>
+      }
+    >
+      {formAction && <form id={formId} action={formAction} hidden />}
+      <AccountAlert offline={offline} notice={notice} />
+    </AccountFocused>
+  );
+}
+
+export type EmailChangeConfirmedViewProps = { confirmBoth?: boolean };
+
+export function EmailChangeConfirmedView({
+  confirmBoth,
+}: EmailChangeConfirmedViewProps = {}) {
+  return (
+    <AccountFocused
+      title={confirmBoth ? "Confirm your new email" : "Your email is confirmed"}
+      titleSize="section"
+      description={
+        <FocusedPageLead>
+          {confirmBoth
+            ? "Confirmed. Now open the link we sent to your other email address."
+            : "Your new email address is saved."}
+        </FocusedPageLead>
+      }
+    />
+  );
+}
+
+export type ExpiredEmailLinkViewProps = {
+  onSendNewLink: () => void;
+  href?: string;
+};
+
+export function ExpiredEmailLinkView({
+  onSendNewLink,
+  href,
+}: ExpiredEmailLinkViewProps) {
+  return (
+    <AccountFocused
+      title="This link expired, or was used already"
+      titleSize="section"
+      actionLayout="stack"
+      primaryAction={
+        <Button
+          size="lg"
+          variant="primary"
+          render={href ? <a href={href} /> : undefined}
+          onClick={href ? undefined : onSendNewLink}
+        >
+          Send a new link
+        </Button>
+      }
+    />
+  );
+}
