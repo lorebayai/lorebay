@@ -6,3 +6,5 @@ fileGroups:
   typescript:
     - "/libs/ts/web/src/**/*"
     - "/libs/ts/web/package.json"
+    - "/libs/ts/ui/src/**/*"
+    - "/libs/ts/ui/package.json"

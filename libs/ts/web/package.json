@@ -9,9 +9,38 @@
     "./routes": "./src/routes/index.ts",
     "./api": "./src/api/index.ts",
     "./server": "./src/server/index.ts",
-    "./next": "./src/next/index.ts"
+    "./next/pages/*": "./src/next/pages/*.tsx",
+    "./next/layouts/*": "./src/next/layouts/*.tsx",
+    "./next/handlers/*": "./src/next/handlers/*.ts",
+    "./next/actions/*": "./src/next/actions/*.ts",
+    "./next/not-found": "./src/next/not-found.tsx",
+    "./next/shell-not-found": "./src/next/shell-not-found.tsx",
+    "./next/error": "./src/next/error.tsx",
+    "./next/instrumentation": "./src/next/instrumentation.ts"
+  },
+  "dependencies": {
+    "@lorebay/ui": "workspace:*",
+    "lucide-react": "catalog:",
+    "next": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "server-only": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
-    "typescript": "catalog:"
+    "@storybook/addon-a11y": "catalog:",
+    "@storybook/addon-docs": "catalog:",
+    "@storybook/react-vite": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "eslint": "catalog:",
+    "eslint-plugin-react-hooks": "catalog:",
+    "prettier": "catalog:",
+    "storybook": "catalog:",
+    "stylelint": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:",
+    "vite": "catalog:"
   }
 }
