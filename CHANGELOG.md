@@ -15,6 +15,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 - `lorebayd` startup and shutdown log messages are now `listening`, `ready`
   and `stopped`, under the `lorebay_server` target.
+- `lorebayd` uses native ID and time columns for Core and auth data. Start
+  with an empty data directory or Postgres database; existing data is not
+  migrated.
 - Data directories and Postgres databases written by earlier releases are
   refused at startup. Start with an empty one; the users file recreates the
   accounts. This refusal takes precedence over users-file errors.
@@ -46,6 +49,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core and auth create migrations use UUID columns for IDs,
+  references and `*_by` values, and `timestamptz` columns for times on
+  Postgres. Recreate existing databases.
+- **Breaking:** `agent_sign_in.client_id` and `oauth_code.client_id` become
+  `oauth_client_id`, referencing `oauth_client.id`. A null authorization-code
+  client reference identifies the built-in CLI client.
+- **Breaking:** `lorebay_auth::TENANT_ID` is a fixed UUID string.
+- **Breaking:** Core writes require UUID strings for tenant and person IDs,
+  including `Caller.tenant_id`, `Caller.person_id`, and `add_person`'s
+  `tenant` and `id`. A write with another string returns a database error;
+  a lookup by a non-UUID ID answers not found.
 - **Breaking:** `lorebay_mcp::state` returns a `Result`, reporting a missing
   `LibraryState` or a public URL without a host or port. `McpState` holds
   Core's state and the built MCP transport and no longer implements `Default`.
