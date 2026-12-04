@@ -1,7 +1,8 @@
 # lorebay-live
 
-`lorebay-live` holds the live bus port, `LiveBus`, with its default, its
-state, routes, change consumers and create migration.
+`lorebay-live` delivers scoped change hints, presence and log-consumer wakes
+through `lorebay_core::LiveBus`. Hosts use it to deliver committed changes
+to authorized page streams and track viewers of a live view.
 
 ## Usage
 
@@ -9,4 +10,43 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/live:format libs/rust/live:lint libs/rust/live:build
+moon run libs/rust/live:integration
+moon run libs/rust/live:integration-postgres
+moon run libs/rust/live:generate-entities
+moon run libs/rust/live:entities-check
 ```
+
+The Postgres scenarios and entity generation use Docker. For direct use on
+SQLite, enable `sqlite` on `lorebay-core` and `lorebay-database`.
+Use `InProcessLiveBus` for a single process, or call `default_live_bus` to
+obtain it as `Arc<dyn LiveBus>`. For delivery across Postgres processes,
+enable `lorebay-live`'s `postgres` feature and construct `PostgresLiveBus`
+with the database handle and connection URL.
+Its `LISTEN` connection runs outside the application pool and needs a direct
+or session-pooled connection. A transaction-mode pooler cannot preserve the
+subscription. The ordered `OssMigrator` from `lorebay-server` creates
+`live_outbox` along with the Core event and Jobs tables before use.
+
+If the PostgreSQL listener task ends, its subscriptions close. Use a new
+`PostgresLiveBus` to subscribe again. A dropped connection on a running
+listener still reconnects and sends a resync.
+
+Call `publish` inside the write transaction and `drain` with `Duration::ZERO`
+after commit. Each call to `drain` waits for delivery to the bus through its
+original cutoff. Cancelling the call allows a claim already in progress to
+finish and leaves later claims for another drain. Register `LiveOutboxJob`
+on work processes to drain rows at least one second old once per second.
+`announce` and `wake` deliver presence and wake messages directly.
+
+Start one `Hub` per serving process with the bus and local `EventWake`.
+Startup waits for the subscription and returns an error if stopped first.
+Open streams with the page's scopes and a `ScopeCheck`. For a live view,
+supply the object ID and the viewer's person ID. Use `LiveStream::into_sse`
+to serve authorized hints and resync events as server-sent events. A hint
+names one scope and includes the zero-based `at` for a switcher space.
+A resync lists unique authorized scope names, with one `switcher` entry
+for any number of switcher spaces in the resync.
+
+To turn Core events into scoped hints, construct `LiveHintConsumer` with the
+bus and the event kinds and schema versions it reads. Register its position
+before accepting writes and run it with `LogConsumerJob`.

@@ -14,11 +14,11 @@ use lorebay_auth::{
     default_bot_check, default_consent_pages, default_sign_in_methods, default_sign_up_policy,
     default_token_verifier, sync_people,
 };
-use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
+use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, default_entitlements};
 use lorebay_database::{DATABASE_FILE, HostMigrations, migrate};
 use lorebay_http::{RateLimitStore, default_rate_limit_store, serve};
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
-use lorebay_live::{LiveBus, default_live_bus};
+use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
 use lorebay_notifications::{NotificationType, Notifier, default_notifier};
 use lorebay_renderer::{PreviewRenderer, default_preview_renderer};

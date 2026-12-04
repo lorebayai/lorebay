@@ -1,0 +1,224 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use futures_util::future::{BoxFuture, ready};
+use lorebay_core::{
+    Applied, ChangeConsumer, Event, EventScopes, HandlerVersion, Hint, LiveBus, LogHandler,
+    RESYNC_KIND, Scope, Start,
+};
+use lorebay_database::{Database, WriteError};
+use lorebay_jobs::LeaseKey;
+use lorebay_types::Parts;
+use sea_orm::DatabaseTransaction;
+use thiserror::Error;
+use uuid::Uuid;
+
+pub const LIVE_HINTS_CONSUMER: &str = "live_hints";
+pub const LIVE_HINTS_HANDLER_VERSION: i32 = 1;
+pub const LIVE_HINTS_LEASE: LeaseKey = LeaseKey::new(5);
+/// A holder further behind than this skips to the head with a scoped resync.
+pub const LIVE_HINTS_SKIP_AFTER: Duration = Duration::from_secs(1);
+
+// TODO(#355): register on the server's bus with Core's event kinds.
+/// Hints the pages that read Core: each event's space, live view, tenant or account scope, by the object's kind.
+pub struct LiveHintConsumer {
+    bus: Arc<dyn LiveBus>,
+    kinds: BTreeMap<String, Vec<i16>>,
+}
+
+impl fmt::Debug for LiveHintConsumer {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("LiveHintConsumer")
+            .finish_non_exhaustive()
+    }
+}
+
+impl LiveHintConsumer {
+    /// `kinds` maps each event kind to the schema versions it reads during ordinary apply.
+    pub fn new(bus: Arc<dyn LiveBus>, kinds: BTreeMap<String, Vec<i16>>) -> Self {
+        Self { bus, kinds }
+    }
+}
+
+impl ChangeConsumer for LiveHintConsumer {
+    fn name(&self) -> &str {
+        LIVE_HINTS_CONSUMER
+    }
+
+    fn after_commit(&self) -> Option<&dyn LogHandler> {
+        Some(self)
+    }
+}
+
+impl LogHandler for LiveHintConsumer {
+    fn handler_version(&self) -> HandlerVersion {
+        HandlerVersion {
+            library: LIVE_HINTS_HANDLER_VERSION,
+            host: 0,
+        }
+    }
+
+    fn lease_key(&self) -> LeaseKey {
+        LIVE_HINTS_LEASE
+    }
+
+    fn start(&self) -> Start {
+        Start::Head
+    }
+
+    fn versions(&self, kind: &str) -> Option<&[i16]> {
+        self.kinds.get(kind).map(Vec::as_slice)
+    }
+
+    fn read<'a>(
+        &'a self,
+        _database: &'a Database,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<Parts>> {
+        Box::pin(ready(Ok(Parts::default())))
+    }
+
+    fn apply<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        event: &'a Event,
+        _read: &'a Parts,
+        _after: Option<Uuid>,
+    ) -> BoxFuture<'a, Result<Applied>> {
+        Box::pin(async move {
+            let kind = hint_kind(event.object());
+            let hints: Vec<_> = targets(event)
+                .into_iter()
+                .map(|scope| hint(scope, kind))
+                .collect();
+            self.bus.publish(transaction, &hints).await?;
+            Ok(Applied::Done)
+        })
+    }
+
+    fn committed<'a>(
+        &'a self,
+        database: &'a Database,
+        _events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        self.bus.drain(database, Duration::ZERO)
+    }
+
+    fn resync<'a>(
+        &'a self,
+        database: &'a Database,
+        events: &'a [Event],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let scopes: BTreeSet<_> = events.iter().flat_map(targets).collect();
+            let hints: Vec<_> = scopes
+                .into_iter()
+                .map(|scope| hint(scope, RESYNC_KIND))
+                .collect();
+            if hints.is_empty() {
+                return Ok(());
+            }
+            database
+                .write(async |tx| self.bus.publish(tx, &hints).await.map_err(PublishFailure))
+                .await
+                .map_err(|error| match error {
+                    WriteError::Database(error) => error.into(),
+                    WriteError::Operation(PublishFailure(error)) => error,
+                    WriteError::Timeout(error) => error.into(),
+                })?;
+            self.bus.drain(database, Duration::ZERO).await
+        })
+    }
+
+    fn skip_after(&self) -> Option<Duration> {
+        Some(LIVE_HINTS_SKIP_AFTER)
+    }
+
+    fn skipped<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        scopes: &'a EventScopes,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let hints: Vec<_> = match scopes {
+                EventScopes::Named(scopes) => scopes
+                    .iter()
+                    .map(|&(tenant_id, space_id)| {
+                        let scope =
+                            space_id.map_or(Scope::Tenant { tenant_id }, |space_id| Scope::Space {
+                                tenant_id,
+                                space_id,
+                            });
+                        hint(scope, RESYNC_KIND)
+                    })
+                    .collect(),
+                EventScopes::TooMany => vec![hint(Scope::All, RESYNC_KIND)],
+            };
+            if !hints.is_empty() {
+                self.bus.publish(transaction, &hints).await?;
+            }
+            Ok(())
+        })
+    }
+}
+
+// The write boundary would normalize a bus-supplied timeout before we can return the original error.
+#[derive(Debug, Error)]
+#[error("{0}")]
+struct PublishFailure(anyhow::Error);
+
+fn hint(scope: Scope, kind: &str) -> Hint {
+    Hint {
+        scope,
+        kinds: [kind.to_owned()].into(),
+    }
+}
+
+fn hint_kind(object: &str) -> &str {
+    match object {
+        "agent" => "agents",
+        "comment" => "comments",
+        "figure" => "figures",
+        "file" => "files",
+        "goal" => "goals",
+        "member" => "members",
+        "pin" => "pins",
+        "request" => "requests",
+        "space" => "spaces",
+        "task" => "tasks",
+        _ => object,
+    }
+}
+
+fn targets(event: &Event) -> Vec<Scope> {
+    let Some(tenant_id) = event.tenant_id else {
+        return event
+            .account_id
+            .map(|account_id| Scope::Account { account_id })
+            .into_iter()
+            .collect();
+    };
+    let mut scopes = Vec::new();
+    if let Some(space_id) = event.refs.space_id {
+        scopes.push(Scope::Space {
+            tenant_id,
+            space_id,
+        });
+    }
+    let outermost = event.refs.outermost.as_ref().or(event.refs.record.as_ref());
+    if let Some(record) = outermost.filter(|record| matches!(record.kind.as_str(), "goal" | "task"))
+    {
+        scopes.push(Scope::LiveView {
+            tenant_id,
+            object_id: record.id,
+        });
+    }
+    if scopes.is_empty() {
+        scopes.push(Scope::Tenant { tenant_id });
+    }
+    scopes
+}

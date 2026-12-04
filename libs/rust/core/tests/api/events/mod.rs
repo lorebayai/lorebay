@@ -29,6 +29,7 @@ mod harness;
 mod recipients;
 mod registration;
 mod retention_publication;
+mod wake;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn append_rejects_ambiguous_scopes_and_rolls_back_the_write() {

@@ -2776,6 +2776,7 @@ dependencies = [
  "sea-orm",
  "sea-orm-migration",
  "serde_json",
+ "thiserror",
  "tokio",
  "typed-builder",
  "uuid",
@@ -2995,11 +2996,24 @@ version = "0.1.4"
 dependencies = [
  "anyhow",
  "axum",
+ "chrono",
  "futures-util",
  "lorebay-core",
+ "lorebay-database",
+ "lorebay-jobs",
+ "lorebay-testkit",
  "lorebay-types",
+ "sea-orm",
  "sea-orm-migration",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
  "typed-builder",
+ "uuid",
 ]
 
 [[package]]
