@@ -8,6 +8,7 @@ import { Link } from "@lorebay/ui/link";
 import { RequestChip } from "@lorebay/ui/request-chip";
 import { WaitingHint } from "@lorebay/ui/waiting-card";
 import { useRef, useState, type ReactNode } from "react";
+import type { RouteNavigation } from "../../../../shell/route-navigation";
 import type { Decide, Outcome, Request } from "../request";
 import { DecisionActions, DecisionEvidence } from "./decision-view";
 
@@ -27,6 +28,7 @@ interface InlineDecisionProps {
   askerTint?: 1 | 2 | 3;
   answerLayout?: AnswerOptionsProps["layout"];
   chatHint?: string;
+  navigation: RouteNavigation;
 }
 
 export function InlineDecision(props: InlineDecisionProps) {
@@ -47,6 +49,7 @@ function RequestDecision({
   answerLayout,
   chatHint,
   holdKeyboardPicks = false,
+  navigation,
 }: InlineDecisionProps) {
   const [refusal, setRefusal] = useState(false);
   const pending = useRef(false);
@@ -107,6 +110,7 @@ function RequestDecision({
       phone={phone}
       stacked
       initialForm={initialForm}
+      navigation={navigation}
       decide={decide}
     />
   );
@@ -119,11 +123,19 @@ function RequestDecision({
   );
 }
 
-export function InlineDecisionEvidence({ request }: { request: Request }) {
+export function InlineDecisionEvidence({
+  request,
+  navigation,
+}: {
+  request: Request;
+  navigation: RouteNavigation;
+}) {
   return (
     <>
       {request.blocking && <RequestChip kind={request.kind} blocking />}
-      {!request.amount && <DecisionEvidence request={request} />}
+      {!request.amount && (
+        <DecisionEvidence request={request} navigation={navigation} />
+      )}
       {request.amount && (
         <span>
           {[request.payee, request.approvalPeriod].filter(Boolean).join(" · ")}

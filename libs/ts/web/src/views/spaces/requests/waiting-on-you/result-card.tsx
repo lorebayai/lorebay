@@ -4,6 +4,7 @@ import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import { Icon } from "@lorebay/ui/icon";
 import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import type { ResultEvidence } from "../request";
 import css from "./decision-view.module.css";
 
@@ -13,12 +14,14 @@ export function ResultCard({
   preview,
   fact,
   href,
+  onNavigate,
   after,
   excerpt,
   presentation,
 }: ResultEvidence & {
   name: string;
   href?: string;
+  onNavigate?: (href: string) => void;
   after?: ReactNode;
   excerpt?: string;
   presentation?: "pips";
@@ -79,7 +82,14 @@ export function ResultCard({
         )}
       </span>
       {href && (
-        <Button className={css.resultLink} render={<a href={href} />} size="sm">
+        <Button
+          className={css.resultLink}
+          render={<a href={href} />}
+          size="sm"
+          onClick={(event) => {
+            followRouteLink(event, href, onNavigate);
+          }}
+        >
           See the result
         </Button>
       )}

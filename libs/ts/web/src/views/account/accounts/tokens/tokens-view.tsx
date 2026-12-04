@@ -34,6 +34,7 @@ import {
   type TokenNamespace,
 } from "./token-model";
 import styles from "./tokens-view.module.css";
+import { isPlainLinkClick } from "../../../../shell/route-navigation";
 
 export type TokensViewProps = AccountPageProps & {
   tokens: readonly Extract<TokenRecord, { kind: "token" }>[];
@@ -43,7 +44,7 @@ export type TokensViewProps = AccountPageProps & {
   dialog?: TokenDialog;
   search?: { query: string; onChange: (query: string) => void };
   feedback?: string;
-  reference: { href: string; actorExample: string };
+  reference: { href?: string; actorExample: string };
   onSelect: (id?: string) => void;
   onOpen: (dialog: "create" | "reference" | "end") => void;
   onClose: () => void;
@@ -176,6 +177,11 @@ function DesktopTokens({
     "my_agents",
     frame.personalLinks.agents,
   );
+  const referenceHref = useAccountDestination(
+    frame,
+    "api_reference",
+    reference.href,
+  );
   const opener = useRef<HTMLElement | null>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -235,16 +241,14 @@ function DesktopTokens({
     >
       <div className={styles.toolbar}>
         <Link
-          href={reference.href}
+          className={styles.reference}
+          href={referenceHref}
+          render={referenceHref ? undefined : <button type="button" />}
           onClick={(event) => {
-            if (
-              event.metaKey ||
-              event.ctrlKey ||
-              event.shiftKey ||
-              event.altKey
-            )
-              return;
-            event.preventDefault();
+            if (referenceHref) {
+              if (!isPlainLinkClick(event)) return;
+              event.preventDefault();
+            }
             onOpen("reference");
           }}
         >

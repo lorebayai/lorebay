@@ -30,10 +30,25 @@ import {
   Plug,
   SquareTerminal,
 } from "lucide-react";
-import { useId, useRef, useState, type ReactNode, type Ref } from "react";
+import {
+  useContext,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 import type { Surface } from "../../../api/discovery";
 import { isReleased } from "../../../release";
+import { FrameWebBase } from "../../../shell/app-frame";
 import { copyText } from "../../../shell/copy-text";
+import {
+  allowedRouteHref,
+  externalWebHref,
+  followRouteLink,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
 import { AgentPane } from "../my-agents/agent-pane";
 import styles from "./join-view.module.css";
 
@@ -69,6 +84,7 @@ export interface JoinCardProps {
 export interface JoinFlowProps extends JoinCardProps {
   view: "prompt" | "connect";
   released?: ReadonlySet<Surface>;
+  navigation?: RouteNavigation;
   tools: readonly Tool[];
   tool?: Tool;
   connection: ToolConnection;
@@ -436,11 +452,44 @@ function ToolList({
   );
 }
 
+function JoinSkillLink({
+  href,
+  navigation,
+  children,
+}: {
+  href: string;
+  navigation: RouteNavigation;
+  children: ReactNode;
+}) {
+  const base = useContext(FrameWebBase);
+  const shared = allowedRouteHref(base, navigation, href);
+  const destination = shared ?? externalWebHref(base, href);
+  return (
+    destination && (
+      <Link
+        href={destination}
+        onClick={
+          shared
+            ? (event) => {
+                followRouteLink(event, shared, navigation.onNavigate);
+              }
+            : undefined
+        }
+      >
+        {children}
+      </Link>
+    )
+  );
+}
+
 function JoinToolInstructions({
   tool,
   phone,
   offline,
   released,
+  navigation,
+  adminAddress,
+  adminHref,
   connectView,
   onConnectStart,
   onAdmin,
@@ -450,6 +499,9 @@ function JoinToolInstructions({
   phone: boolean;
   offline: boolean;
   released?: ReadonlySet<Surface>;
+  navigation: RouteNavigation;
+  adminAddress?: string;
+  adminHref?: string;
   connectView: boolean;
   onConnectStart: () => void;
   onAdmin: () => void;
@@ -533,16 +585,23 @@ function JoinToolInstructions({
               this link.
             </p>
             <ConnectionCopy
-              key={tool.adminHref}
-              value={tool.adminHref}
+              key={adminAddress ?? tool.adminHref}
+              value={adminAddress ?? tool.adminHref}
               label="Copy admin link"
               size={size}
               offline={offline}
               onCopied={onAdmin}
               primary={false}
             />
-            {isReleased("connector", released) && (
-              <Link href={tool.adminHref}>Open the admin instructions</Link>
+            {adminHref && (
+              <Link
+                href={adminHref}
+                onClick={(event) => {
+                  followRouteLink(event, adminHref, navigation.onNavigate);
+                }}
+              >
+                Open the admin instructions
+              </Link>
             )}
           </>
         )}
@@ -557,7 +616,9 @@ function JoinToolInstructions({
         </p>
         <code className={styles.prompt}>{tool.address}</code>
         {copyConnection(tool.address, "Copy the address")}
-        <Link href={tool.skillHref}>Lorebay’s skill</Link>
+        <JoinSkillLink href={tool.skillHref} navigation={navigation}>
+          Lorebay’s skill
+        </JoinSkillLink>
       </section>
     );
   const instruction =
@@ -606,11 +667,13 @@ function SkillStep({
   phone,
   onDone,
   offline,
+  navigation,
 }: {
   tool: Extract<Tool, { kind: "chat" }>;
   offline: boolean;
   phone: boolean;
   onDone: () => void;
+  navigation: RouteNavigation;
 }) {
   const [open, setOpen] = useState(false);
   const size = phone ? "touch" : "lg";
@@ -636,7 +699,9 @@ function SkillStep({
           ) : (
             <p>Settings › Skills › Upload skill</p>
           )}
-          <Link href={tool.skillHref}>Get Lorebay’s skill</Link>
+          <JoinSkillLink href={tool.skillHref} navigation={navigation}>
+            Get Lorebay’s skill
+          </JoinSkillLink>
           <Button size={size} disabled={offline} onClick={onDone}>
             Done
           </Button>
@@ -652,6 +717,8 @@ export function JoinToolConnection({
   phone,
   offline,
   released,
+  navigation: navigationInput,
+  server,
   connectView = false,
   summary,
   onConnectStart,
@@ -664,6 +731,8 @@ export function JoinToolConnection({
   phone: boolean;
   offline: boolean;
   released?: ReadonlySet<Surface>;
+  navigation?: RouteNavigation;
+  server?: string;
   connectView?: boolean;
   summary?: boolean;
   onConnectStart: () => void;
@@ -671,6 +740,34 @@ export function JoinToolConnection({
   onCheck: () => void;
   onContinue?: () => void;
 }) {
+  const base = useContext(FrameWebBase);
+  const navigation = {
+    ...navigationInput,
+    released: released ?? navigationInput?.released,
+  };
+  let adminAddress: string | undefined;
+  if (tool?.kind === "chat") {
+    const options = { params: { tool: tool.id } };
+    const scope = { namespace: navigation.namespace };
+    adminAddress = allowedRouteHref(
+      base,
+      scope,
+      tool.adminHref,
+      "connector",
+      options,
+    );
+    if (!adminAddress && server && URL.parse(server))
+      adminAddress = allowedRouteHref(
+        server,
+        scope,
+        tool.adminHref,
+        "connector",
+        options,
+      );
+  }
+  const adminHref = routeIsVisible(navigation, "connector")
+    ? adminAddress
+    : undefined;
   const [completedSkills, setCompletedSkills] = useState(
     () => new Set<string>(),
   );
@@ -684,6 +781,9 @@ export function JoinToolConnection({
           phone={phone}
           offline={offline}
           released={released}
+          navigation={navigation}
+          adminAddress={adminAddress}
+          adminHref={adminHref}
           connectView={connectView}
           onConnectStart={onConnectStart}
           onAdmin={onAdmin}
@@ -708,7 +808,7 @@ export function JoinToolConnection({
               </div>
             )}
             <AgentPromptCopy
-              text={tool.adminHref}
+              text={adminAddress ?? tool.adminHref}
               label="Copy link again"
               size={size}
               disabled={offline}
@@ -723,7 +823,9 @@ export function JoinToolConnection({
               : `Connection expired for ${tool.label}.`}
           </p>
           {tool.kind === "other" && (
-            <Link href={tool.skillHref}>Lorebay’s skill</Link>
+            <JoinSkillLink href={tool.skillHref} navigation={navigation}>
+              Lorebay’s skill
+            </JoinSkillLink>
           )}
           <Button size={size} disabled={offline} onClick={onCheck}>
             {connection === "waiting" ? "Check connection" : "Try again"}
@@ -742,6 +844,7 @@ export function JoinToolConnection({
               tool={tool}
               phone={phone}
               offline={offline}
+              navigation={navigation}
               onDone={() => {
                 setCompletedSkills((current) => new Set(current).add(tool.id));
               }}
@@ -817,6 +920,8 @@ export function JoinFlow(props: JoinFlowProps) {
           phone={phone}
           offline={offline}
           released={released}
+          navigation={props.navigation}
+          server={props.server}
           connectView={connectView}
           onConnectStart={onConnectStart}
           onAdmin={props.onAdmin}

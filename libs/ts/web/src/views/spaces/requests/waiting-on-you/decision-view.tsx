@@ -4,8 +4,15 @@ import { Button, type ButtonProps } from "@lorebay/ui/button";
 import { CheckPip, CheckPipsTrack } from "@lorebay/ui/check-pips";
 import { Link } from "@lorebay/ui/link";
 import { Textarea } from "@lorebay/ui/textarea";
-import { useId, useRef, useState } from "react";
+import { useContext, useId, useRef, useState } from "react";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
 import { requestHref, type Decide, type Request } from "../request";
+import { requestTargetHref } from "../request-target";
 import { ReasonForm, type DecisionReason } from "./decision-reason";
 import { ResultCard } from "./result-card";
 import { ResultVerdictActions, type ResultVerdict } from "./result-verdict";
@@ -18,14 +25,19 @@ export function PaymentEvidence({
   gate,
   target,
   focused,
+  navigation,
 }: {
   amount: string;
   payee?: string;
   period?: string;
   gate?: string;
-  target?: Pick<Request["target"], "objectKey" | "href">;
+  target?: Request["target"];
   focused?: boolean;
+  navigation?: RouteNavigation;
 }) {
+  const base = useContext(FrameWebBase);
+  const href =
+    navigation && target && requestTargetHref(base, navigation, target);
   return (
     <div className={css.approval} data-focused={focused || undefined}>
       <div className={css.approvalTerms}>
@@ -38,7 +50,19 @@ export function PaymentEvidence({
             <>
               {target?.objectKey && (
                 <>
-                  <Link href={target.href}>{target.objectKey}</Link> ·{" "}
+                  {href ? (
+                    <Link
+                      href={href}
+                      onClick={(event) => {
+                        followRouteLink(event, href, navigation.onNavigate);
+                      }}
+                    >
+                      {target.objectKey}
+                    </Link>
+                  ) : (
+                    target.objectKey
+                  )}{" "}
+                  ·{" "}
                 </>
               )}
               <strong>Ask before:</strong> <q>{gate}</q>
@@ -52,7 +76,14 @@ export function PaymentEvidence({
   );
 }
 
-export function DecisionEvidence({ request }: { request: Request }) {
+export function DecisionEvidence({
+  request,
+  navigation,
+}: {
+  request: Request;
+  navigation: RouteNavigation;
+}) {
+  const base = useContext(FrameWebBase);
   const { amount, result, target, askBefore, goalFact } = request;
   if (amount)
     return (
@@ -86,19 +117,43 @@ export function DecisionEvidence({ request }: { request: Request }) {
         {request.achievement && (
           <>
             <ul className={css.checks} aria-label="Checks">
-              {request.achievement.checks.map((check) => (
-                <li key={check.key}>
-                  <CheckPip state="passed" size="md" aria-hidden="true" />
-                  <span className={css.checkWords}>
-                    <span>{check.text}</span>
-                    <span>
-                      {check.by} checked this · {check.when} ·{" "}
-                      <Link href={check.href}>{check.proof}</Link>
+              {request.achievement.checks.map((check) => {
+                const href = allowedRouteHref(
+                  base,
+                  navigation,
+                  check.href,
+                  ["task", "goal", "knowledge", "file", "goal_check_file"],
+                  { spaceId: check.spaceId ?? target.spaceId },
+                );
+                return (
+                  <li key={check.key}>
+                    <CheckPip state="passed" size="md" aria-hidden="true" />
+                    <span className={css.checkWords}>
+                      <span>{check.text}</span>
+                      <span>
+                        {check.by} checked this · {check.when} ·{" "}
+                        {href ? (
+                          <Link
+                            href={href}
+                            onClick={(event) => {
+                              followRouteLink(
+                                event,
+                                href,
+                                navigation.onNavigate,
+                              );
+                            }}
+                          >
+                            {check.proof}
+                          </Link>
+                        ) : (
+                          check.proof
+                        )}
+                      </span>
+                      {check.claim && <span>{check.claim}</span>}
                     </span>
-                    {check.claim && <span>{check.claim}</span>}
-                  </span>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
             <div className={css.effects}>
               <p>{request.achievement.effect}</p>
@@ -108,17 +163,21 @@ export function DecisionEvidence({ request }: { request: Request }) {
         )}
       </div>
     );
-  if (result)
+  if (result) {
+    const href = requestTargetHref(base, navigation, target);
     return (
       <ResultCard
         {...result}
         href={
-          request.submittedVersion === undefined
-            ? `${target.href}#result`
-            : requestHref(request)
+          href &&
+          (request.submittedVersion === undefined
+            ? href.replace(/#.*$/u, "") + "#result"
+            : requestHref({ ...request, target: { ...target, href } }))
         }
+        onNavigate={navigation.onNavigate}
       />
     );
+  }
   return null;
 }
 
@@ -271,6 +330,7 @@ export function DecisionActions({
   stacked,
   presentation,
   decide,
+  navigation,
 }: {
   request: Request;
   phone: boolean;
@@ -278,7 +338,9 @@ export function DecisionActions({
   stacked?: boolean;
   presentation?: "record" | "compact-record" | "proposal";
   decide: (...details: Parameters<Decide>) => void;
+  navigation: RouteNavigation;
 }) {
+  const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
   const buttons = useRef<HTMLDivElement>(null);
   const opened = useRef(initialForm ?? -1);
@@ -293,9 +355,19 @@ export function DecisionActions({
   const density = presentation ? "compact" : undefined;
 
   if (request.stepUpHref) {
+    const href = allowedRouteHref(
+      base,
+      navigation,
+      request.stepUpHref,
+      "step_up_link",
+    );
+    if (!href) return null;
     const action = (
       <Button
-        render={<a href={request.stepUpHref} />}
+        render={<a href={href} />}
+        onClick={(event) => {
+          followRouteLink(event, href, navigation.onNavigate);
+        }}
         variant="primary"
         size={presentation ? "page-action" : "md"}
       >

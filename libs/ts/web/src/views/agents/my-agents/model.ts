@@ -22,13 +22,13 @@ export type AgentStatus = (typeof groups)[number]["statuses"][number];
 export type AgentSpace = {
   id: string;
   name: string;
-  href: string;
+  href?: string;
   role: string;
 };
 export type AgentTask = {
   title: string;
   key: string;
-  href: string;
+  href?: string;
   spaceId: string;
 };
 

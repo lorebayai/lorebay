@@ -18,6 +18,7 @@ import {
 import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { DialogFooter } from "@lorebay/ui/dialog";
+import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
 import { SearchField } from "@lorebay/ui/search-field";
 import {
@@ -27,10 +28,16 @@ import {
   SelectList,
   SelectTrigger,
 } from "@lorebay/ui/select";
-import { SettingsHandoff } from "@lorebay/ui/settings-layout";
 import { StatusLabel } from "@lorebay/ui/status-label";
 import { Monitor } from "lucide-react";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
+import { FrameWebBase } from "../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
 import {
   agentRegistryStatus,
   matchingRegistryAgents,
@@ -76,7 +83,9 @@ export interface AgentsRegistryViewProps {
       agents: readonly RegistryTarget[],
     ) => Promise<readonly RegistryDisconnectResult[]>;
   };
-  onBack: () => void;
+  navigation: RouteNavigation;
+  backHref?: string;
+  onBack?: () => void;
 }
 
 type FilterKey = keyof RegistryFilters;
@@ -465,8 +474,11 @@ function RegistryScope({
   onQueryChange,
   offline,
   disconnect,
+  navigation,
+  backHref: suppliedBackHref,
   onBack,
 }: AgentsRegistryViewProps) {
+  const base = useContext(FrameWebBase);
   const [defaultFilters, setFilters] = useState<RegistryFilters>({});
   const [defaultQuery, setQuery] = useState("");
   const [selection, setSelection] = useState<readonly string[]>([]);
@@ -592,15 +604,43 @@ function RegistryScope({
     }
   }
 
-  if (phone)
+  if (phone) {
+    const backHref =
+      navigation.namespace &&
+      allowedRouteHref(
+        base,
+        navigation,
+        suppliedBackHref ??
+          basedRouteHref(base, "namespace_settings", {
+            namespace: navigation.namespace,
+          }),
+        "namespace_settings",
+      );
     return (
-      <SettingsHandoff
-        icon={Monitor}
-        message="Manage agents on a computer."
-        backLabel={`Back to ${namespace.name} settings`}
-        onBack={onBack}
-      />
+      <div className={styles.handoff} data-slot="settings-handoff">
+        <div className={styles.handoffMessage}>
+          <Icon icon={Monitor} className={styles.handoffMark} />
+          <p>Manage agents on a computer.</p>
+        </div>
+        {backHref && (
+          <Button
+            className={styles.handoffButton}
+            size="page-action"
+            variant="primary"
+            render={onBack ? undefined : <a href={backHref} />}
+            onClick={(event) => {
+              if (onBack) onBack();
+              else followRouteLink(event, backHref, navigation.onNavigate);
+            }}
+          >
+            <span className={styles.handoffLabel}>
+              Back to {namespace.name} settings
+            </span>
+          </Button>
+        )}
+      </div>
     );
+  }
 
   return (
     <section
@@ -681,12 +721,42 @@ function RegistryScope({
         <section className={styles.history} aria-label="Past requests and OKs">
           <h2>Past requests and OKs</h2>
           <ul>
-            {past.map(({ id, title, decision, href }) => (
-              <li key={id}>
-                {href ? <Link href={href}>{title}</Link> : title}{" "}
-                <span> · {decision}</span>
-              </li>
-            ))}
+            {past.map(({ id, title, decision, href, spaceId }) => {
+              const destination = allowedRouteHref(
+                base,
+                navigation,
+                href,
+                [
+                  "inbox",
+                  "request",
+                  "request_link",
+                  "space_settings",
+                  "step_up_link",
+                ],
+                { spaceId },
+              );
+              return (
+                <li key={id}>
+                  {destination ? (
+                    <Link
+                      href={destination}
+                      onClick={(event) => {
+                        followRouteLink(
+                          event,
+                          destination,
+                          navigation.onNavigate,
+                        );
+                      }}
+                    >
+                      {title}
+                    </Link>
+                  ) : (
+                    title
+                  )}{" "}
+                  <span> · {decision}</span>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

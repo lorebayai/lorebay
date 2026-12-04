@@ -59,6 +59,7 @@ export type RegistryPastRequest = {
   state: string;
   title: string;
   decision: string;
+  spaceId?: string;
   href?: string;
 };
 

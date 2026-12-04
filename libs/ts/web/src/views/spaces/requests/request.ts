@@ -9,7 +9,7 @@ export type Target = {
   spaceId: string;
   section: Section;
   title: string;
-  href: string;
+  href?: string;
   objectKey?: string;
 };
 
@@ -84,7 +84,8 @@ export type Request = {
       by: string;
       when: string;
       proof: string;
-      href: string;
+      spaceId?: string;
+      href?: string;
       claim?: string;
     }[];
     effect: string;
@@ -100,9 +101,11 @@ export type Request = {
 export function requestHref(
   request: Pick<Request, "id" | "target" | "targetRequestId">,
 ) {
+  const { href } = request.target;
+  if (!href) return;
   return requestAddress({
     id: request.targetRequestId ?? request.id,
-    target: request.target,
+    target: { ...request.target, href },
   });
 }
 

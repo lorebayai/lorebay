@@ -2,7 +2,15 @@
 
 import type { Surface } from "../../../api/discovery";
 import { isReleased } from "../../../release";
+import { FrameWebBase } from "../../../shell/app-frame";
 import { ActionDialog } from "../../../shell/dialog-parts";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  followRouteLink,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
 import { InlineDecision } from "../../spaces/requests/waiting-on-you/inline-decision";
 import { OfflineNotice } from "../../../shell/state-view";
 import { AddressStateView } from "../../../shell/not-found/address-state-view";
@@ -20,7 +28,7 @@ import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
 import { ArrowLeft, ChevronDown, Ellipsis } from "lucide-react";
-import type { ReactNode } from "react";
+import { useContext, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   DisconnectDialog,
@@ -46,8 +54,10 @@ export type AgentViewProps = {
     query: string;
     onQueryChange: (value: string) => void;
     onSelect: (id: string) => void;
+    onClose: () => void;
   };
-  onBack: () => void;
+  navigation: RouteNavigation;
+  backHref?: string;
   offline?: () => void;
   readOnlyNote?: string;
   disconnect?: DisconnectSelection;
@@ -109,18 +119,37 @@ export function AgentView({
   modal,
   disconnect,
   state,
-  onBack,
+  navigation: navigationInput,
+  backHref: suppliedBackHref,
   offline,
   readOnlyNote,
   receipt,
   phoneFooter,
 }: AgentViewProps) {
+  const webBase = useContext(FrameWebBase);
+  const navigation = {
+    ...navigationInput,
+    released: released ?? navigationInput.released,
+  };
+  const { namespace, onNavigate } = navigation;
+  const rosterHref = basedRouteHref(webBase, "my_agents");
+  const backHref =
+    namespace && rosterHref
+      ? allowedRouteHref(
+          webBase,
+          navigation,
+          suppliedBackHref ??
+            `${rosterHref}?${new URLSearchParams({ namespace })}`,
+          "my_agents",
+        )
+      : undefined;
   if (state === "unknown" || state === "no-access")
     return (
       <AddressStateView
         state={state}
         backLabel="Back to My agents"
-        onBack={onBack}
+        backHref={backHref}
+        onNavigate={onNavigate}
         phone={phone}
       />
     );
@@ -150,7 +179,7 @@ export function AgentView({
       </div>
     );
   const identity = record?.identity;
-  const trackRecord = isReleased("track_record", released)
+  const trackRecord = isReleased("track_record", navigation.released)
     ? identity?.trackRecord
     : undefined;
   const request = identity?.request;
@@ -179,12 +208,15 @@ export function AgentView({
   const optionButton = options.length ? (
     <MenuButton actions={options} label="Agent actions" />
   ) : undefined;
-  const back = (
+  const back = backHref && (
     <Button
       size="page-action"
       variant="ghost"
       leadingIcon={ArrowLeft}
-      onClick={onBack}
+      render={<a href={backHref} />}
+      onClick={(event) => {
+        followRouteLink(event, backHref, onNavigate);
+      }}
     >
       My agents
     </Button>
@@ -217,7 +249,7 @@ export function AgentView({
       record={record}
       phone={phone}
       inPane={!!roster}
-      released={released}
+      navigation={navigation}
     />
   );
   const dock = phone && action && (
@@ -253,9 +285,13 @@ export function AgentView({
                     tone: statusTones[entry.status],
                   }}
                   selected={identity?.id === entry.id}
-                  onOpen={() => {
-                    roster.onSelect(entry.id);
-                  }}
+                  onOpen={
+                    routeIsVisible(navigation, "agent")
+                      ? () => {
+                          roster.onSelect(entry.id);
+                        }
+                      : undefined
+                  }
                 />
               </li>
             ))}
@@ -267,7 +303,7 @@ export function AgentView({
     open: !!record,
     label: identity?.name ?? "My agents",
     onOpenChange: (open: boolean) => {
-      if (!open) onBack();
+      if (!open) roster?.onClose();
     },
     footer: phone ? (
       action
@@ -309,7 +345,7 @@ export function AgentView({
         </SidePanel>
       ) : (
         <>
-          {phone && <div className={css.back}>{back}</div>}
+          {phone && back && <div className={css.back}>{back}</div>}
           {record && (
             <PageHeader
               className={css.pageHeader}
@@ -367,6 +403,7 @@ export function AgentView({
             phone={phone}
             shortcuts={false}
             onDecision={waiting.decide}
+            navigation={navigation}
             held={waiting.outcome}
             onUndo={waiting.onUndo}
           />

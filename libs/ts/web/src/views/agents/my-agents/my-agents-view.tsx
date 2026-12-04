@@ -41,7 +41,13 @@ import {
   type ReactNode,
 } from "react";
 import { isReleased } from "../../../release";
-import { routePath, routes, type RouteId } from "../../../routes";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  followRouteLink,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
 import {
   AppFrame,
   FrameWebBase,
@@ -54,6 +60,7 @@ import {
   InlineDecisionEvidence,
 } from "../../spaces/requests/waiting-on-you/inline-decision";
 import type { Decide, Request } from "../../spaces/requests/request";
+import { RequestTarget } from "../../spaces/requests/request-target";
 import {
   DisconnectDialog,
   type DisconnectSelection,
@@ -93,6 +100,7 @@ export interface MyAgentsViewProps {
     "children" | "area" | "hideDesktopHeader" | "phoneWorkspaceFooter"
   >;
   namespace: string;
+  navigation: Pick<RouteNavigation, "namespace" | "permissions" | "spaces">;
   phone: boolean;
   records: readonly AgentRecord[];
   sponsoredCount: number;
@@ -123,7 +131,7 @@ export interface MyAgentsViewProps {
   join?: Omit<JoinCardProps, "namespace" | "phone" | "offline">;
   joinFlow?: Omit<
     JoinFlowProps,
-    keyof JoinCardProps | "released" | "onClose" | "lifecycle"
+    keyof JoinCardProps | "released" | "navigation" | "onClose" | "lifecycle"
   >;
   empty?: Empty;
   history?: readonly (AgentRecord & { historyLine: string })[];
@@ -200,6 +208,7 @@ function AgentSetup({
   offline,
   hasSpaces,
   onJoin,
+  onNavigate,
 }: {
   namespace: string;
   phone: boolean;
@@ -208,6 +217,7 @@ function AgentSetup({
   offline: boolean;
   hasSpaces: boolean;
   onJoin: () => void;
+  onNavigate: RouteNavigation["onNavigate"];
 }) {
   const sampleHeading = useRef<HTMLHeadingElement>(null);
   if (!join && hasSpaces)
@@ -256,7 +266,13 @@ function AgentSetup({
               </Button>
             )}
             {empty?.createSpaceHref && !offline && (
-              <Link href={empty.createSpaceHref}>
+              <Link
+                href={empty.createSpaceHref}
+                onClick={(event) => {
+                  if (empty.createSpaceHref)
+                    followRouteLink(event, empty.createSpaceHref, onNavigate);
+                }}
+              >
                 {join ? "or create it here" : "Create a space"}
               </Link>
             )}
@@ -286,10 +302,12 @@ function AgentRequest({
   request,
   record,
   phone,
+  navigation,
 }: {
   request: Request;
   record: AgentRecord;
   phone: boolean;
+  navigation: RouteNavigation;
 }) {
   if (!phone)
     return <p className={styles.inlineQuestion}>{request.question}</p>;
@@ -304,10 +322,7 @@ function AgentRequest({
       </p>
       <p className={styles.requestTarget}>
         {record.spaces.find(({ id }) => id === request.target.spaceId)?.name} ·{" "}
-        <Link href={request.target.href}>
-          {request.target.title}
-          {request.target.objectKey && ` · ${request.target.objectKey}`}
-        </Link>
+        <RequestTarget target={request.target} navigation={navigation} />
       </p>
       <DialogTitle className={styles.question} render={<h2 />}>
         “{request.question}”
@@ -326,6 +341,7 @@ function RosterDecision({
   offline,
   canAnswer,
   onDecision,
+  navigation,
 }: {
   record: AgentRecord;
   phone: boolean;
@@ -333,6 +349,7 @@ function RosterDecision({
   offline: boolean;
   canAnswer?: boolean;
   onDecision?: MyAgentsViewProps["onDecision"];
+  navigation: RouteNavigation;
 }) {
   const region = useRef<HTMLDivElement>(null);
   const wasHeld = useRef(Boolean(held?.undo && canAnswer && !offline));
@@ -351,7 +368,7 @@ function RosterDecision({
   const onUndo = canAnswer && !offline ? held?.undo : undefined;
   return (
     <div className={styles.decision} ref={region}>
-      <InlineDecisionEvidence request={request} />
+      <InlineDecisionEvidence request={request} navigation={navigation} />
       {outcome ? (
         <div className={styles.outcome} data-phone={phone || undefined}>
           <Check size={18} aria-hidden="true" />
@@ -372,6 +389,7 @@ function RosterDecision({
             if (!offline && canAnswer)
               return onDecision?.(request.id, ...details);
           }}
+          navigation={navigation}
           override={
             offline || !canAnswer || !onDecision ? (
               <p>
@@ -390,6 +408,7 @@ function RosterDecision({
 export function MyAgentsView({
   frame,
   namespace,
+  navigation: navigationInput,
   phone,
   records,
   sponsoredCount,
@@ -522,17 +541,24 @@ export function MyAgentsView({
     );
 
   const offline = state === "offline-cached";
-  const allowedRoute = (id: RouteId) =>
-    isReleased(routes[id].surface, frame.released) &&
-    (frame.restrictedTo == null || frame.restrictedTo.includes(id));
-  const canOpenAgent = allowedRoute("agent");
+  const navigation: RouteNavigation = {
+    ...navigationInput,
+    released: frame.released,
+    restrictedTo: frame.restrictedTo,
+    onNavigate: frame.onNavigate,
+  };
+  const canOpenAgent = routeIsVisible(navigation, "agent");
+  const myAgentsHref = basedRouteHref(webBase, "my_agents");
   const returnedWidget = isReleased("returned_failed", frame.released)
     ? returnedAndFailed
     : undefined;
-  const inboxHref = allowedRoute("inbox")
-    ? (frame.accountLinks?.personal.inbox ?? webBase + routePath("inbox"))
-    : undefined;
-  const namespaceLinks = !allowedRoute("my_agents")
+  const inboxHref = allowedRouteHref(
+    webBase,
+    navigation,
+    frame.accountLinks?.personal.inbox ?? basedRouteHref(webBase, "inbox"),
+    "inbox",
+  );
+  const namespaceLinks = !routeIsVisible(navigation, "my_agents")
     ? []
     : namespaceKind === "org"
       ? username && personalAgents > 0
@@ -644,6 +670,7 @@ export function MyAgentsView({
         held={decisions?.[request.id]}
         canAnswer={canAnswer?.(request.id)}
         onDecision={onDecision}
+        navigation={navigation}
         offline={offline}
       />
     );
@@ -708,6 +735,7 @@ export function MyAgentsView({
                     request={request}
                     record={record}
                     phone={false}
+                    navigation={navigation}
                   />
                 )}
                 {decisionFor(record)}
@@ -781,13 +809,19 @@ export function MyAgentsView({
 
   const joinFlowProps =
     selection?.kind === "join" && joinCard && joinFlow
-      ? { ...joinCard, ...joinFlow, released: frame.released, onClose: close }
+      ? {
+          ...joinCard,
+          ...joinFlow,
+          released: frame.released,
+          navigation,
+          onClose: close,
+        }
       : undefined;
   const pane = shown ? (
     <AgentDetail
       key={shown.id}
       record={shown}
-      released={frame.released}
+      navigation={navigation}
       actions={actionsFor?.(shown.id)}
 
       phone={phone}
@@ -813,11 +847,7 @@ export function MyAgentsView({
     >
       <p className={styles.requestTarget}>
         {answer.name} asks · {answer.request.age} ·{" "}
-        <Link href={answer.request.target.href}>
-          {answer.request.target.title}
-          {answer.request.target.objectKey &&
-            ` · ${answer.request.target.objectKey}`}
-        </Link>
+        <RequestTarget target={answer.request.target} navigation={navigation} />
       </p>
       {answer.request.meanwhile && (
         <p className={styles.meanwhile}>
@@ -958,22 +988,14 @@ export function MyAgentsView({
           <p className={styles.note}>{viewerNote}</p>
         )}
         {namespaceLinks.map(({ slug, name, count }) => {
-          const href = `${webBase}${routePath("my_agents")}?${new URLSearchParams({ namespace: slug }).toString()}`;
+          if (!myAgentsHref) return null;
+          const href = `${myAgentsHref}?${new URLSearchParams({ namespace: slug })}`;
           return (
             <p key={slug}>
               <Link
                 href={href}
                 onClick={(event) => {
-                  if (
-                    event.button !== 0 ||
-                    event.altKey ||
-                    event.ctrlKey ||
-                    event.metaKey ||
-                    event.shiftKey
-                  )
-                    return;
-                  event.preventDefault();
-                  frame.onNavigate(href);
+                  followRouteLink(event, href, frame.onNavigate);
                 }}
               >
                 {count} more {count === 1 ? "agent" : "agents"} in {name}
@@ -986,18 +1008,48 @@ export function MyAgentsView({
         {noAgents && frame.counts.waiting > 0 && inboxHref && (
           <p>
             {frame.counts.waiting} waiting on you ·{" "}
-            <Link href={inboxHref}>Open</Link>
+            <Link
+              href={inboxHref}
+              onClick={(event) => {
+                followRouteLink(event, inboxHref, frame.onNavigate);
+              }}
+            >
+              Open
+            </Link>
           </p>
         )}
         {noAgents ? (
           <AgentSetup
             namespace={namespace}
             phone={phone}
-            empty={empty}
+            empty={
+              empty && {
+                sample: empty.sample,
+                createSpaceHref: allowedRouteHref(
+                  webBase,
+                  navigation,
+                  empty.createSpaceHref,
+                  "namespace",
+                ),
+                connectHref: allowedRouteHref(
+                  webBase,
+                  navigation,
+                  empty.connectHref,
+                  "connector",
+                ),
+                goalHref: allowedRouteHref(
+                  webBase,
+                  navigation,
+                  empty.goalHref,
+                  ["goals", "goal"],
+                ),
+              }
+            }
             join={join}
             offline={offline}
             hasSpaces={spaces.length > 0}
             onJoin={openJoin}
+            onNavigate={frame.onNavigate}
           />
         ) : (
           <>
@@ -1136,7 +1188,12 @@ export function MyAgentsView({
           onClose={close}
           actions={decisionFor(answer)}
         >
-          <AgentRequest request={answer.request} record={answer} phone />
+          <AgentRequest
+            request={answer.request}
+            record={answer}
+            phone
+            navigation={navigation}
+          />
         </AgentPane>
       )}
       {phone && pane}

@@ -6,6 +6,7 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { Seal } from "@lorebay/ui/seal";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { followRouteLink } from "../route-navigation";
 import styles from "./address-state-view.module.css";
 
 const unavailableAddressTitle = "This doesn’t exist or you don’t have access";
@@ -16,7 +17,9 @@ export type AddressStateViewProps =
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
       backLabel?: string;
-      onBack: () => void;
+      onBack?: () => void;
+      backHref?: string;
+      onNavigate?: (href: string) => void;
     }
   | {
       state: "error" | "offline";
@@ -54,26 +57,36 @@ function AddressLoading() {
 
 export function AddressStateView(props: AddressStateViewProps) {
   if (props.state === "loading") return <AddressLoading />;
+  const unavailable = !("onRetry" in props);
+  const back = (size: "lg" | "page-action") => {
+    if ("onRetry" in props || !(props.backHref || props.onBack)) return;
+    const { backHref, onBack, onNavigate } = props;
+    return (
+      <Button
+        variant="primary"
+        size={size}
+        render={backHref ? <a href={backHref} /> : undefined}
+        onClick={(event) => {
+          if (backHref) followRouteLink(event, backHref, onNavigate);
+          else onBack?.();
+        }}
+      >
+        {props.backLabel ?? "Go back"}
+      </Button>
+    );
+  };
   if (props.outside === "standalone") {
     return (
       <main className={styles.standalone}>
         <div className={styles.standaloneViewport}>
           <Logo />
           <div className={styles.standaloneMoment}>
-            {"onBack" in props ? (
+            {unavailable ? (
               <ErrorState
                 variant="generic"
                 title={unavailableAddressTitle}
                 detail={[]}
-                home={
-                  <Button
-                    variant="primary"
-                    size="page-action"
-                    onClick={props.onBack}
-                  >
-                    {props.backLabel ?? "Go back"}
-                  </Button>
-                }
+                home={back("page-action")}
               />
             ) : (
               <ErrorState
@@ -97,7 +110,7 @@ export function AddressStateView(props: AddressStateViewProps) {
     );
   }
 
-  if ("onBack" in props) {
+  if (unavailable) {
     if (props.outside) {
       return (
         <FocusedPage
@@ -108,11 +121,7 @@ export function AddressStateView(props: AddressStateViewProps) {
             <Logo size={props.outside === "decision" ? "lg" : undefined} />
           }
           trust={<Seal pose="not-found" size="moment" />}
-          primaryAction={
-            <Button size="lg" variant="primary" onClick={props.onBack}>
-              {props.backLabel ?? "Go back"}
-            </Button>
-          }
+          primaryAction={back("lg")}
           actionLayout="stack"
         />
       );
@@ -123,11 +132,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           variant="generic"
           title={unavailableAddressTitle}
           detail={[]}
-          home={
-            <Button variant="primary" size="lg" onClick={props.onBack}>
-              {props.backLabel ?? "Go back"}
-            </Button>
-          }
+          home={back("lg")}
         />
       </div>
     );

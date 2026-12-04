@@ -30,11 +30,15 @@ import { Card, CardTitle } from "@lorebay/ui/card";
 import { SettingsRow } from "@lorebay/ui/settings-row";
 import { TrackRecord } from "@lorebay/ui/track-record";
 import { TrayHeader } from "@lorebay/ui/tray";
-import type { ReactNode } from "react";
-import type { Surface } from "../../../api/discovery";
+import { useContext, useState, type ReactNode } from "react";
 import { isReleased } from "../../../release";
+import { FrameWebBase } from "../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../shell/route-navigation";
 import layout from "../agent-view/agent-view.module.css";
-import { useState } from "react";
 import { AgentPane, type AgentPaneFocusReturn } from "./agent-pane";
 import type { AgentActions, AgentRecord, AgentStatus as Status } from "./model";
 import styles from "./agent-detail.module.css";
@@ -48,17 +52,32 @@ export const statusTones: Partial<Record<Status, AgentStatusTone>> = {
 export function AgentWorkLink({
   task,
   line,
+  navigation,
   includeKey = false,
 }: {
   task: AgentRecord["task"];
   line: string;
+  navigation: RouteNavigation;
   includeKey?: boolean;
 }) {
+  const base = useContext(FrameWebBase);
   if (!task) return line;
-  return (
-    <Link href={task.href}>
-      {includeKey ? `${task.title} · ${task.key}` : task.title}
+  const href = allowedRouteHref(base, navigation, task.href, "task", {
+    spaceId: task.spaceId,
+    params: { key: task.key },
+  });
+  const label = includeKey ? `${task.title} · ${task.key}` : task.title;
+  return href ? (
+    <Link
+      href={href}
+      onClick={(event) => {
+        followRouteLink(event, href, navigation.onNavigate);
+      }}
+    >
+      {label}
     </Link>
+  ) : (
+    label
   );
 }
 
@@ -101,7 +120,7 @@ export type AgentViewRecord = {
     name: string;
     role: string;
     mark?: ReactNode;
-    onOpen: () => void;
+    href?: string;
   }[];
   spaceCount: string;
   signIns: readonly {
@@ -146,18 +165,33 @@ function AgentMembership({
   mark,
   action,
   href,
+  fact,
+  onNavigate,
 }: {
   name: string;
   role: string;
   mark?: ReactNode;
   action?: ReactNode;
   href?: string;
+  fact?: boolean;
+  onNavigate?: RouteNavigation["onNavigate"];
 }) {
-  if (href)
+  if (fact)
     return (
       <span className={styles.factRow}>
         <span>
-          <Link href={href}>{name}</Link>
+          {href ? (
+            <Link
+              href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, onNavigate);
+              }}
+            >
+              {name}
+            </Link>
+          ) : (
+            name
+          )}
           <small> · {role}</small>
         </span>
         {action}
@@ -207,16 +241,23 @@ function AgentRecordCards({
   record,
   phone,
   inPane,
-  released,
+  navigation,
 }: {
   record: AgentViewRecord;
   phone: boolean;
   inPane?: boolean;
-  released?: ReadonlySet<Surface>;
+  navigation: RouteNavigation;
 }) {
+  const base = useContext(FrameWebBase);
   const { identity, waiting } = record;
   const request = identity.request;
   const prompt = record.retryPrompt ?? record.followUpPrompt;
+  const workPromptHref =
+    identity.task &&
+    allowedRouteHref(base, navigation, record.workPromptLink?.href, "task", {
+      spaceId: identity.task.spaceId,
+      params: { key: identity.task.key },
+    });
   return (
     <div className={layout.columns} data-in-pane={inPane || undefined}>
       <div className={layout.column}>
@@ -253,6 +294,7 @@ function AgentRecordCards({
                 phone={phone}
                 shortcuts={false}
                 onDecision={waiting.decide}
+                navigation={navigation}
                 held={waiting.outcome}
                 onUndo={waiting.onUndo}
               />
@@ -262,7 +304,11 @@ function AgentRecordCards({
         <Card className={layout.work}>
           <CardTitle>Work</CardTitle>
           <div className={layout.spread}>
-            <AgentWorkLink task={identity.task} line={identity.line} />
+            <AgentWorkLink
+              task={identity.task}
+              line={identity.line}
+              navigation={navigation}
+            />
             <span className={layout.line}>
               <AgentStatus
                 label={record.workWord}
@@ -283,11 +329,18 @@ function AgentRecordCards({
                     : "Copy a follow-up prompt"
                 }
               />
-              {record.workPromptLink && (
+              {record.workPromptLink && workPromptHref && (
                 <Button
                   variant="ghost"
                   trailingIcon={ChevronRight}
-                  render={<a href={record.workPromptLink.href} />}
+                  render={<a href={workPromptHref} />}
+                  onClick={(event) => {
+                    followRouteLink(
+                      event,
+                      workPromptHref,
+                      navigation.onNavigate,
+                    );
+                  }}
                 >
                   {record.workPromptLink.label}
                 </Button>
@@ -345,21 +398,35 @@ function AgentRecordCards({
           Spaces <small>{record.spaceCount}</small>
         </CardTitle>
         {record.spaces.length ? (
-          record.spaces.map((space) => (
-            <AgentMembership
-              key={space.id}
-              name={space.name}
-              mark={space.mark}
-              role={space.role}
-              action={
-                <IconButton
-                  label={`Open ${space.name}`}
-                  icon={ChevronRight}
-                  onClick={space.onOpen}
-                />
-              }
-            />
-          ))
+          record.spaces.map((space) => {
+            const href = allowedRouteHref(
+              base,
+              navigation,
+              space.href,
+              "space",
+              { spaceId: space.id },
+            );
+            return (
+              <AgentMembership
+                key={space.id}
+                name={space.name}
+                mark={space.mark}
+                role={space.role}
+                action={
+                  href && (
+                    <IconButton
+                      label={`Open ${space.name}`}
+                      icon={ChevronRight}
+                      render={<a href={href} />}
+                      onClick={(event) => {
+                        followRouteLink(event, href, navigation.onNavigate);
+                      }}
+                    />
+                  )
+                }
+              />
+            );
+          })
         ) : (
           <p>No spaces connected</p>
         )}
@@ -449,12 +516,13 @@ function AgentRecordCards({
             </Button>
           )}
         </Card>
-        {identity.trackRecord && isReleased("track_record", released) && (
-          <Card className={layout.card}>
-            <CardTitle>Track record</CardTitle>
-            <TrackRecord {...identity.trackRecord} />
-          </Card>
-        )}
+        {identity.trackRecord &&
+          isReleased("track_record", navigation.released) && (
+            <Card className={layout.card}>
+              <CardTitle>Track record</CardTitle>
+              <TrackRecord {...identity.trackRecord} />
+            </Card>
+          )}
       </div>
     </div>
   );
@@ -465,6 +533,7 @@ type AgentRecordFactsProps = {
   actions: AgentActions;
   phone: boolean;
   offline: boolean;
+  navigation: RouteNavigation;
 };
 
 export function AgentRecordContent(
@@ -484,7 +553,9 @@ function AgentRecordFacts({
   actions,
   phone,
   offline,
+  navigation,
 }: AgentRecordFactsProps) {
+  const base = useContext(FrameWebBase);
   const {
     name,
     status,
@@ -518,7 +589,14 @@ function AgentRecordFacts({
   if (task || !readOnly) {
     facts.push({
       label: "Working on",
-      value: <AgentWorkLink task={task} line={record.line} includeKey />,
+      value: (
+        <AgentWorkLink
+          task={task}
+          line={record.line}
+          includeKey
+          navigation={navigation}
+        />
+      ),
     });
   }
   if (readOnly)
@@ -584,7 +662,11 @@ function AgentRecordFacts({
             <AgentMembership
               name={space.name}
               role={space.role}
-              href={space.href}
+              fact
+              href={allowedRouteHref(base, navigation, space.href, "space", {
+                spaceId: space.id,
+              })}
+              onNavigate={navigation.onNavigate}
               action={
                 actions.spaceRemovals?.[space.id] && (
                   <Menu presentation={phone ? "sheet" : "popover"}>
@@ -744,7 +826,7 @@ function AgentRecordFacts({
 export function AgentDetail({
   record,
   actions = {},
-  released,
+  navigation,
   phone,
   viewerNote,
   offline,
@@ -753,7 +835,7 @@ export function AgentDetail({
 }: {
   record: AgentRecord;
   actions?: AgentActions;
-  released?: ReadonlySet<Surface>;
+  navigation: RouteNavigation;
   phone: boolean;
   viewerNote?: string;
   offline: boolean;
@@ -764,7 +846,7 @@ export function AgentDetail({
   const { name, status } = record;
   const readOnly = record.connection === "read-only";
   const size = phone ? "touch" : "lg";
-  const trackRecord = isReleased("track_record", released)
+  const trackRecord = isReleased("track_record", navigation.released)
     ? record.trackRecord
     : undefined;
   const hasPrompts = Boolean(
@@ -830,6 +912,7 @@ export function AgentDetail({
         actions={actions}
         phone={phone}
         offline={offline}
+        navigation={navigation}
       />
       {trackRecord && (
         <section className={styles.trackRecord} aria-label="Track record">
