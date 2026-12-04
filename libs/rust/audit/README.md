@@ -1,7 +1,10 @@
 # lorebay-audit
 
-`lorebay-audit` holds the audit log's change consumers and its create
-migration.
+`lorebay-audit` lets a Host record tenant changes with `AuditConsumer`.
+The Host's `AuditGate` decides whether audit was enabled when an event
+occurred. The consumer keeps one entry per eligible event in `audit_event`,
+and `list_audit_entries` reads a tenant's entries newest first up to a limit.
+The crate provides a 400-day retention rule based on when events occurred.
 
 ## Usage
 
@@ -9,4 +12,26 @@ Run from the repository root:
 
 ```bash
 moon run libs/rust/audit:format libs/rust/audit:lint libs/rust/audit:build
+moon run libs/rust/audit:integration
+moon run libs/rust/audit:integration-postgres
 ```
+
+The Postgres scenarios use Docker. A Host that uses the crate directly
+enables its database backend (`sqlite` or `postgres`) on `lorebay-core` and
+`lorebay-database`. Apply the Core event, Jobs, and Audit migrations before
+registering the consumer.
+
+Construct `AuditConsumer::new` with the Host's historical `AuditGate` and the
+map of event kinds and schema versions to record. Register it with Core's
+`register_positions` before accepting writes and run it with `LogConsumerJob`.
+A first registration starts at the current log head. Include the rules returned
+by `lorebay_audit::retention_rules` when calling `lorebay_jobs::jobs`.
+
+## Invariants
+
+- An `AuditGate` answers for the supplied event time and returns false for a
+  Personal namespace.
+- Host event producers never put text or secrets in any event field,
+  including `metadata`. String metadata values must be codes defined
+  by the event kind. The consumer copies each string-valued metadata entry
+  into the audit entry's `codes`.

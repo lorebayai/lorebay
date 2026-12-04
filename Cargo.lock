@@ -2765,9 +2765,20 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 name = "lorebay-audit"
 version = "0.1.4"
 dependencies = [
+ "anyhow",
+ "chrono",
+ "futures-util",
  "lorebay-core",
  "lorebay-database",
+ "lorebay-jobs",
+ "lorebay-testkit",
+ "lorebay-types",
+ "sea-orm",
  "sea-orm-migration",
+ "serde_json",
+ "tokio",
+ "typed-builder",
+ "uuid",
 ]
 
 [[package]]

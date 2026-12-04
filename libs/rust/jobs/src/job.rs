@@ -46,6 +46,7 @@ pub enum RunMode {
 /// | --- | --- | --- | --- |
 /// | 1 | `retention` | `RETENTION_LEASE` | `lorebay-jobs` |
 /// | 2 | `storage.orphan_scan` | `ORPHAN_SCAN_LEASE` | `lorebay-storage` |
+/// | 4 | `events.audit` | `AUDIT_LEASE` | `lorebay-audit` |
 /// | 8 | `event_retention` | `EVENT_RETENTION_LEASE` | `lorebay-core` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct LeaseKey {
