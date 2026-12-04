@@ -79,7 +79,8 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay-storage::BlobStore` gains `append_journal` and
   `list_journal`, with `JournalEntry`, `JournalPage` and
   `JOURNAL_ENTRY_MAX_BYTES`; implement both, answering `Unsupported`
-  without `erasure_journal`.
+  without `erasure_journal`. Listings read each name's oldest version,
+  including across delete markers, replacement writes and page boundaries.
 - **Breaking:** `lorebay-storage::StorageError` adds `JournalMarkTooOld`
   with `mark`; update exhaustive matches.
 - **Breaking:** the storage create migration adds `erasure_journal_mark`,
@@ -87,8 +88,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `S3BlobStore::connect` reads the journal bucket's Object
   Lock configuration when `storage.s3.bucket` is set. It offers
   `erasure_journal` only under compliance mode with at least 42 days of
-  default retention, and logs an error otherwise, including when no
-  journal bucket is set. The journal bucket needs
+  default retention. A failed check request returns an error; an unset
+  journal bucket, absent lock configuration (404), wrong mode or short
+  retention logs an error and disables the journal. The journal bucket needs
   `s3:GetBucketObjectLockConfiguration`, `s3:PutObject`,
   `s3:ListBucketVersions` and `s3:GetObjectVersion`.
 - **Breaking:** `PurgeJob` writes the journal entry of each unjournaled

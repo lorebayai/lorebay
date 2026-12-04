@@ -120,8 +120,8 @@ pub async fn journal_entry(
 
 // TODO(#350): call at server start, before any role runs.
 /// Re-applies missing entries in bounded writes, then moves the mark; returns the applied count.
-/// `JournalMarkTooOld` past 41 days, `InvalidScope` for unregistered parts, `Corrupt` for bad
-/// entries. Without `erasure_journal` it does nothing and returns 0.
+/// `JournalMarkTooOld` past 41 days; `InvalidScope` for unregistered parts or pairs;
+/// `Corrupt` for bad entries. Without `erasure_journal` it does nothing and returns 0.
 pub async fn reapply_journal(
     database: &Database,
     store: &dyn BlobStore,
@@ -408,6 +408,7 @@ async fn apply_entry(
     form: &EntryForm,
     created_at: DateTimeWithTimeZone,
 ) -> Result<bool, StorageError> {
+    let erasures = replay_erasures(registry, form)?;
     let now = database_time(tx).await?;
     let inserted = entries::Entity::insert(entries::ActiveModel {
         id: Set(form.id),
@@ -438,16 +439,31 @@ async fn apply_entry(
             .replay(tx, part)
             .await?;
     }
-    let mut erasures = form
-        .tombstones
-        .iter()
-        .map(|tombstone| Ok((tombstone.id, tombstone.erasure()?)))
-        .collect::<Result<Vec<_>, StorageError>>()?;
-    erasures.sort_by_key(|(_, erasure)| (lock_order(erasure.scope.kind), erasure.scope.id));
     // Each tombstone locks its key root to leaf before recording the dependent purge row.
     for (id, erasure) in erasures {
-        erase_key(tx, &erasure, created_at).await?;
+        erase_key(tx, &erasure, now).await?;
         record_tombstone(tx, &erasure, form.id, TombstoneStamp { id, created_at }).await?;
     }
     Ok(true)
+}
+
+fn replay_erasures(
+    registry: &ErasureRegistry,
+    form: &EntryForm,
+) -> Result<Vec<(Uuid, Erasure)>, StorageError> {
+    let mut erasures = form
+        .tombstones
+        .iter()
+        .map(|tombstone| {
+            let erasure = tombstone.erasure()?;
+            if registry.functions(&erasure.scope, erasure.cause).is_none() {
+                return Err(StorageError::InvalidScope(
+                    "unregistered erasure pair".to_owned(),
+                ));
+            }
+            Ok((tombstone.id, erasure))
+        })
+        .collect::<Result<Vec<_>, StorageError>>()?;
+    erasures.sort_by_key(|(_, erasure)| (lock_order(erasure.scope.kind), erasure.scope.id));
+    Ok(erasures)
 }

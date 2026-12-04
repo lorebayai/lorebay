@@ -41,6 +41,7 @@ pub struct S3BlobStore {
 impl S3BlobStore {
     /// Builds the client; a bucket name with a dot, or any endpoint, forces path-style
     /// addressing. Checks the journal bucket's compliance retention (at least 42 days).
+    /// A failed lock-check request returns an error; a definitive lock refusal disables the journal.
     /// With no bucket it logs an error and every call answers `NotConfigured`.
     pub async fn connect(config: &S3Config) -> Result<Self, StorageError> {
         let client = client::connect(config).await?;
@@ -48,7 +49,7 @@ impl S3BlobStore {
             tracing::error!("`{BUCKET_KEY}` is not set; every blob store call will fail");
         }
         let journal_bucket = if config.bucket.is_some() {
-            journal::check_lock(&client, config.journal_bucket.as_deref()).await
+            journal::check_lock(&client, config.journal_bucket.as_deref()).await?
         } else {
             None
         };

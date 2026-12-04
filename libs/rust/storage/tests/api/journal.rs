@@ -7,8 +7,8 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use lorebay_storage::{
     BlobStore, Erasure, ErasureCause, ErasureParts, ErasureRecord, ErasureRegistry,
-    JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, Scope, ScopeKeys, ScopeKind, StorageError,
-    covering_tombstones, journal_entry, purge_functions, reapply_journal,
+    JOURNAL_ENTRY_MAX_BYTES, JournalEntry, PurgeClass, S3BlobStore, S3Config, Scope, ScopeKeys,
+    ScopeKind, StorageError, covering_tombstones, journal_entry, purge_functions, reapply_journal,
 };
 use lorebay_testkit::object_store::{LockMode, TestObjectStore, object_store};
 use sea_orm::prelude::DateTimeWithTimeZone;
@@ -18,9 +18,11 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use crate::erasure::support::{
-    Fixture, ObservedStore, count, database_now, lose_entry, mark, scope, set_mark, until,
+    Fixture, ObservedStore, Records, count, database_now, lose_entry, mark, scope, set_mark, until,
 };
 use crate::helpers::{LogCapture, chain, journal_store, version_scopes};
 
@@ -130,7 +132,7 @@ async fn journal_reapply_restores_a_lost_erasure() {
     let deleter = journal_store(&service, None, Some(&bucket)).await;
     deleter.delete(&entry.name).await.unwrap();
     assert_eq!(store.list_journal("", None).await.unwrap().entries.len(), 1);
-    assert_unregistered_part_is_refused(&fixture, &*store, old).await;
+    assert_unregistered_replay_is_refused(&fixture, &*store, old).await;
     assert_eq!(
         reapply_journal(&fixture.db.runtime, &*store, &fixture.registry)
             .await
@@ -144,7 +146,7 @@ async fn journal_reapply_restores_a_lost_erasure() {
     assert_eq!(erased, version);
     assert_replayed(&fixture, &record, &erasures, original_time, &parts).await;
     assert_mark_advanced(&fixture.db.database, old).await;
-    assert_replay_is_idempotent(&fixture, &*store).await;
+    assert_replay_is_idempotent(&fixture, &*store, old).await;
     fixture.db.close().await;
 }
 
@@ -234,6 +236,51 @@ async fn journal_bucket_without_compliance_lock_offers_no_journal() {
     );
     assert_eq!(mark(&fixture.db.database).await, ancient);
     fixture.db.close().await;
+}
+
+#[tokio::test]
+async fn journal_connect_refuses_failed_lock_check() {
+    let server = MockServer::start().await;
+    let config = S3Config::builder()
+        .bucket("objects")
+        .journal_bucket("journal")
+        .endpoint(server.uri())
+        .region("us-east-1")
+        .access_key_id("fake-access-key".to_owned())
+        .secret_access_key("fake-secret-key".to_owned())
+        .build();
+    for (status, code) in [
+        (503, "ServiceUnavailable"),
+        (404, "ObjectLockConfigurationNotFoundError"),
+    ] {
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/journal/"))
+            .respond_with(ResponseTemplate::new(status).set_body_raw(
+                format!("<Error><Code>{code}</Code><Message>lock check refused</Message></Error>"),
+                "application/xml",
+            ))
+            .mount(&server)
+            .await;
+        let capture = LogCapture::new();
+        let result = S3BlobStore::connect(&config)
+            .with_subscriber(capture.dispatch.clone())
+            .await;
+        if status == 503 {
+            assert!(
+                matches!(result, Err(StorageError::Other(_))),
+                "result={:?}; logs={}",
+                result.as_ref().map(|store| store.capabilities()),
+                capture.text()
+            );
+        } else {
+            assert!(!result.unwrap().capabilities().erasure_journal);
+        }
+        let logs = capture.text();
+        assert!(logs.contains("ERROR"), "{logs}");
+        assert!(logs.contains("journal"), "{logs}");
+        assert!(logs.contains(code), "{logs}");
+    }
 }
 
 fn erasure(scope: Scope) -> Erasure {
@@ -340,8 +387,9 @@ async fn assert_mark_advanced(db: &DatabaseConnection, old: SystemTime) {
     assert!(current <= database_now(db).await - MARK_LAG);
 }
 
-async fn assert_replay_is_idempotent(fixture: &Fixture, store: &dyn BlobStore) {
+async fn assert_replay_is_idempotent(fixture: &Fixture, store: &dyn BlobStore, old: SystemTime) {
     let before = mark(&fixture.db.database).await;
+    set_mark(&fixture.db.database, old).await;
     assert_eq!(
         reapply_journal(&fixture.db.runtime, store, &fixture.registry)
             .await
@@ -378,29 +426,41 @@ async fn erase_and_lose(
 }
 
 #[expect(clippy::panic, reason = "unexpected replay errors fail the scenario")]
-async fn assert_unregistered_part_is_refused(
+async fn assert_unregistered_replay_is_refused(
     fixture: &Fixture,
     store: &dyn BlobStore,
     old: SystemTime,
 ) {
-    let registry = ErasureRegistry::new(purge_functions(), vec![]).unwrap();
-    let error = reapply_journal(&fixture.db.runtime, store, &registry)
-        .await
-        .unwrap_err();
-    let StorageError::InvalidScope(reason) = error else {
-        panic!("{error:?}")
-    };
-    assert_eq!(reason, "unregistered erasure part: fixture.records");
-    assert_eq!(
-        count(&fixture.db.database, "erasure_entries", None).await,
-        0
-    );
-    assert_eq!(
-        count(&fixture.db.database, "erasure_tombstones", None).await,
-        0
-    );
-    assert_eq!(count(&fixture.db.database, "purge_rows", None).await, 0);
-    assert_eq!(mark(&fixture.db.database).await, old);
+    for (functions, expected) in [
+        (
+            purge_functions(),
+            "unregistered erasure part: fixture.records",
+        ),
+        (
+            vec![Records::new(ScopeKind::Tenant, None)],
+            "unregistered erasure pair",
+        ),
+    ] {
+        let registry = ErasureRegistry::new(functions, vec![]).unwrap();
+        let error = reapply_journal(&fixture.db.runtime, store, &registry)
+            .await
+            .unwrap_err();
+        let StorageError::InvalidScope(reason) = error else {
+            panic!("{error:?}")
+        };
+        assert_eq!(reason, expected);
+        assert_eq!(
+            count(&fixture.db.database, "erasure_entries", None).await,
+            0
+        );
+        assert_eq!(
+            count(&fixture.db.database, "erasure_tombstones", None).await,
+            0
+        );
+        assert_eq!(count(&fixture.db.database, "purge_rows", None).await, 0);
+        assert_eq!(mark(&fixture.db.database).await, old);
+        assert!(fixture.records.replayed.lock().unwrap().is_empty());
+    }
 }
 
 #[expect(clippy::panic, reason = "unexpected size errors fail the scenario")]
@@ -524,8 +584,18 @@ async fn assert_paging_past_delete_marker(service: &TestObjectStore) {
     }
     let deleter = journal_store(service, None, Some(&bucket)).await;
     deleter.delete(&names[31]).await.unwrap();
+    store
+        .append_journal(&names[31], Bytes::from_static(b"replacement"))
+        .await
+        .unwrap();
     let first = store.list_journal("", None).await.unwrap();
     assert_eq!(first.entries.len(), 31);
+    assert!(
+        first
+            .entries
+            .iter()
+            .all(|entry| entry.bytes == b"entry"[..])
+    );
     let mut cursor = first.cursor;
     assert!(cursor.is_some());
     let mut found: Vec<_> = first.entries.into_iter().map(|entry| entry.name).collect();
