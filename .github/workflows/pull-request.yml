@@ -74,13 +74,13 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
+        run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
         run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v3
+          shared-key: ci-linux-tests-lib-v4
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
@@ -118,11 +118,11 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
+        run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v3
+          shared-key: ci-linux-tests-lib-v4
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
@@ -151,11 +151,11 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
+        run: bash ci/rust-toolchain.sh
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v3
+          shared-key: ci-linux-tests-lib-v4
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
@@ -191,13 +191,13 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
+        run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
         run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v3
+          shared-key: ci-linux-tests-lib-v4
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
@@ -235,13 +235,13 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
+        run: bash ci/rust-toolchain.sh
       - name: Configure Test Postgres
         run: docker exec ${{ job.services.postgres.id }} psql -U lorebay_test -d postgres -v ON_ERROR_STOP=1 -c 'ALTER SYSTEM SET fsync = off' -c 'ALTER SYSTEM SET synchronous_commit = off' -c 'ALTER SYSTEM SET full_page_writes = off' -c 'SELECT pg_reload_conf()'
       - name: Restore Cargo Cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v3
+          shared-key: ci-linux-tests-lib-v4
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build

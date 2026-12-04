@@ -25,16 +25,19 @@ jobs:
         with:
           moon-version: 2.6.5
       - name: Install Rust Toolchain
-        run: rustup toolchain install --no-self-update
+        run: bash ci/rust-toolchain.sh
       - name: Cache Cargo Dependencies
         id: cargo-cache
         uses: Swatinem/rust-cache@v2.9.3
         with:
-          shared-key: ci-linux-tests-lib-v3
+          shared-key: ci-linux-tests-lib-v4
           cache-directories: |
             ~/.cache/lorebay/entity-tools-postgres
             ~/.cache/lorebay/entity-tools-postgres-build
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Clean Cargo Targets
+        if: steps.cargo-cache.outputs.cache-hit != 'true'
+        run: rm -rf target/
       - name: Cache Entity Generator
         env:
           CI: ""
