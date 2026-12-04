@@ -53,6 +53,29 @@ that depends on a crate under `libs/rust/` can observe.
   migration adds `job_lease.lock_class`, unique with `lock_key`; a database
   where it already ran must be recreated. Keys 1 (`RETENTION_LEASE`) and 2
   (`ORPHAN_SCAN_LEASE`) are unchanged, and `LeaseKey`'s docs list them.
+- **Breaking:** `ChangeConsumer` names itself with `name`, runs inside the
+  transaction through `in_write`, and returns an optional `LogHandler`
+  from `after_commit`. `Event` carries its ID, kind, schema version,
+  operation, position, occurrence time, tenant, account, actor, refs,
+  states, recipients, and metadata.
+- **Breaking:** Core's existing `create_events` migration changes in place
+  to create `event`, `consumer_position`, and `parked_event`. Recreate
+  databases that already applied it.
+- `lorebay-core` adds transactional event append, committed-prefix
+  positions, log consumers with lease epochs and handler versions, parking
+  with resumable replay, resync for pending publication during the current
+  lease and on takeover, and event retention. Log consumers use the class
+  and key supplied by their handlers. `EventRetentionJob` uses key 8 in the
+  library lease class. Each append requires exactly one tenant or account
+  per event and delivers the stored timestamp and ascending unique recipient
+  IDs to in-write consumers. Handler data errors retry and park. Database
+  outages leave the event pending for a later run.
+  Parking uses `apply_failed` when the handler's code cannot be stored.
+  On takeover, the new holder recovers inherited log and parked
+  publication before applying more events. The bounded `event_scopes`
+  read names up to 1,000 scopes in a range. A backlog skip
+  uses it to request an all-stream resync if the candidate budget or scope
+  limit prevents naming every scope.
 - **Breaking:** `lorebay-storage::ScopeKeys::new` takes
   `lorebay_database::Database` instead of `sea_orm::DatabaseConnection`.
   New scope keys use bounded writes on the runtime pool. `StorageError`
@@ -67,6 +90,10 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay-database::WriteError::Timeout` carries a
   `DatabaseTimeout` source; update constructors and tuple-variant patterns.
   `is_database_timeout` recognizes this source through wrapper errors.
+- **Breaking:** `lorebay-database::WriteError<E>` exposes operation and
+  database errors through `Error::source`. Erasing a manually constructed
+  `WriteError<E>` as an error requires `E: Error + 'static`. The bound
+  already applies to operations passed to `Database::write`.
 - **Breaking:** `lorebay-mcp` answers a tool call's database timeout (pool
   acquisition or a write past its bound) with HTTP 503 `server.timeout` and
   `Retry-After: 1` instead of a tool error result. A timeout while resolving

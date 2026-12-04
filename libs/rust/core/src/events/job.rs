@@ -1,0 +1,654 @@
+use std::error::Error as StdError;
+use std::iter::once;
+use std::slice::from_ref;
+use std::sync::Arc;
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use futures_util::future::BoxFuture;
+use lorebay_database::{DatabaseError, WriteError, is_database_timeout};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RunMode};
+use lorebay_types::{Clock, Parts};
+#[cfg(feature = "postgres")]
+use sea_orm::SqlxPostgresError;
+#[cfg(feature = "sqlite")]
+use sea_orm::SqlxSqliteError;
+use sea_orm::{DatabaseTransaction, DbErr};
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use sea_orm::{RuntimeErr, SqlxError};
+use thiserror::Error;
+use tokio::time::{Instant, sleep};
+use tracing::{error, warn};
+use uuid::Uuid;
+
+use super::log::{MAX_EVENT_SCOPES, events_by_id};
+use super::parked::{ParkedPass, Parking, park, process_parked, record_parking};
+use super::positions::{Progress, Taken, advance, publish_position, take};
+use super::{
+    APPLY_FAILED, Applied, BATCH_SIZE, ChangeConsumer, Event, EventError, EventWake,
+    HandlerFailure, LogHandler, POLL_INTERVAL, TRIES, TRY_INTERVAL, UNSUPPORTED_VERSION,
+    event_scopes, head_position, read_events,
+};
+
+// TODO(#354): register a LogConsumerJob for each consumer with a log handler.
+/// Takes a log consumer under its lease, recovers publication and parked events, then advances the log.
+pub struct LogConsumerJob {
+    consumer: Arc<dyn ChangeConsumer>,
+    wake: EventWake,
+    clock: Arc<dyn Clock>,
+    key: String,
+    lease_key: LeaseKey,
+}
+
+impl LogConsumerJob {
+    /// Refuses a consumer with no log handler.
+    pub fn new(
+        consumer: Arc<dyn ChangeConsumer>,
+        wake: EventWake,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, EventError> {
+        let lease_key = log_handler(&*consumer)?.lease_key();
+        Ok(Self {
+            key: format!("events.{}", consumer.name()),
+            consumer,
+            wake,
+            clock,
+            lease_key,
+        })
+    }
+}
+
+impl Job for LogConsumerJob {
+    fn key(&self) -> &str {
+        &self.key
+    }
+
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(self.lease_key)
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let handler = log_handler(&*self.consumer)?;
+            let name = self.consumer.name();
+            let runtime = ConsumerRun {
+                context,
+                handler,
+                clock: &*self.clock,
+            };
+            let taken = context
+                .step(take(context.database(), name, handler, runtime.now()))
+                .await;
+            let mut taken = match taken {
+                Ok(Some(taken)) => taken,
+                Ok(None) => {
+                    warn!(
+                        consumer = name,
+                        "a newer handler version holds this consumer"
+                    );
+                    return Ok(());
+                }
+                Err(error @ EventError::Unregistered { .. }) => {
+                    error!(consumer = name, "consumer has no registered position");
+                    return Err(error.into());
+                }
+                Err(error) => return Err(error.into()),
+            };
+
+            runtime.recover_inherited(&mut taken).await?;
+            let mut parked_pending = process_parked(&runtime, &taken, ParkedPass::Replay).await?;
+            let mut recover_after = Instant::now() + POLL_INTERVAL;
+            while !context.is_stopping() {
+                if (parked_pending || taken.published != taken.applied)
+                    && Instant::now() >= recover_after
+                {
+                    runtime.recover_live(&mut taken).await?;
+                    // A partial fan-out can carry its publication gap into a new park.
+                    parked_pending = process_parked(&runtime, &taken, ParkedPass::Recover).await?;
+                    recover_after = Instant::now() + POLL_INTERVAL;
+                }
+                if runtime.run_batch(&mut taken).await? == 0 {
+                    tokio::select! {
+                        biased;
+                        () = context.stopped() => break,
+                        () = self.wake.woken() => {},
+                        () = sleep(POLL_INTERVAL) => {},
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
+}
+
+pub(super) struct ConsumerRun<'a> {
+    pub context: &'a JobContext,
+    pub handler: &'a dyn LogHandler,
+    clock: &'a dyn Clock,
+}
+
+impl ConsumerRun<'_> {
+    pub fn now(&self) -> DateTime<Utc> {
+        self.clock.now().into()
+    }
+
+    pub async fn read(&self, events: &[Event]) -> Result<Parts, StepError> {
+        self.context
+            .step(self.handler.read(self.context.database(), events))
+            .await
+            .map_err(StepError::from_handler)
+    }
+
+    async fn recover_inherited(&self, taken: &mut Taken) -> Result<()> {
+        while !self.context.is_stopping() {
+            self.recover_live(taken).await?;
+            if taken.published == taken.applied
+                && !process_parked(self, taken, ParkedPass::Recover).await?
+            {
+                return Ok(());
+            }
+            tokio::select! {
+                biased;
+                () = self.context.stopped() => break,
+                () = sleep(POLL_INTERVAL) => {}
+            }
+        }
+        Ok(())
+    }
+
+    async fn recover_live(&self, taken: &mut Taken) -> Result<()> {
+        if taken.published == taken.applied {
+            return Ok(());
+        }
+        let database = self.context.database();
+        let mut after = taken.published.position;
+        while after < taken.applied.position && !self.context.is_stopping() {
+            let mut page = self
+                .context
+                .step(read_events(database.connection(), after, BATCH_SIZE))
+                .await?;
+            page.retain(|event| event.position <= taken.applied.position);
+            after = page
+                .last()
+                .ok_or_else(|| {
+                    DbErr::RecordNotFound("the unpublished log range is missing".into())
+                })?
+                .position;
+            // A skipped range covers scopes even for kinds the handler passes by.
+            if !self.resync(&taken.consumer, &page).await {
+                return Ok(());
+            }
+        }
+        if let Some((id, _)) = taken.applied.fan_out
+            && !self.context.is_stopping()
+        {
+            let events = self
+                .context
+                .step(events_by_id(database.connection(), [id]))
+                .await?;
+            if events.is_empty() {
+                return Err(missing_fan_out(id).into());
+            }
+            if !self.resync(&taken.consumer, &events).await {
+                return Ok(());
+            }
+        }
+        self.acknowledge(taken).await
+    }
+
+    pub async fn resync(&self, consumer: &str, events: &[Event]) -> bool {
+        if self.context.is_stopping() {
+            return false;
+        }
+        let database = self.context.database();
+        if let Err(error) = self
+            .context
+            .step(self.handler.resync(database, events))
+            .await
+        {
+            error!(consumer, %error, "event publication recovery failed");
+            return false;
+        }
+        true
+    }
+
+    async fn acknowledge(&self, taken: &mut Taken) -> Result<()> {
+        if !self.context.is_stopping() {
+            self.context
+                .step(publish_position(self.context.database(), taken))
+                .await?;
+            taken.published = taken.applied;
+        }
+        Ok(())
+    }
+
+    async fn run_batch(&self, taken: &mut Taken) -> Result<usize> {
+        if self.context.is_stopping() {
+            return Ok(0);
+        }
+        let connection = self.context.database().connection();
+        let limit = if taken.applied.fan_out.is_some() {
+            1
+        } else {
+            BATCH_SIZE
+        };
+        let events = self
+            .context
+            .step(read_events(connection, taken.applied.position, limit))
+            .await?;
+        let Some(first) = events.first() else {
+            if let Some((id, _)) = taken.applied.fan_out {
+                return Err(missing_fan_out(id).into());
+            }
+            return Ok(0);
+        };
+        if self.context.is_stopping() {
+            return Ok(0);
+        }
+
+        let batch = match taken.applied.fan_out {
+            Some((id, _)) => {
+                if first.id != id {
+                    return Err(missing_fan_out(id).into());
+                }
+                from_ref(first)
+            }
+            None if self.should_skip(first) => {
+                self.skip(taken).await?;
+                return Ok(events.len());
+            }
+            None => events.as_slice(),
+        };
+        match self.attempt(taken, batch).await {
+            Ok(Some(commit)) => self.after_commit(taken, commit).await?,
+            Ok(None) => return Ok(0),
+            Err(StepError::Handler(_)) => self.apply_individually(taken, batch).await?,
+            Err(StepError::Runtime(error)) => return Err(error),
+        }
+        Ok(batch.len())
+    }
+
+    async fn attempt(
+        &self,
+        taken: &Taken,
+        events: &[Event],
+    ) -> Result<Option<BatchCommit>, StepError> {
+        let applicable: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(handling(self.handler, event), Handling::Apply))
+            .cloned()
+            .collect();
+        let read = if applicable.is_empty() {
+            Parts::default()
+        } else {
+            self.read(&applicable).await?
+        };
+        if self.context.is_stopping() {
+            return Ok(None);
+        }
+
+        let commit = self
+            .context
+            .step(self.context.database().write(async |tx| {
+                let commit = self.apply_batch(tx, taken, events, &read).await?;
+                Ok(commit)
+            }))
+            .await
+            .map_err(StepError::from_write)?;
+        Ok(Some(commit))
+    }
+
+    async fn apply_batch(
+        &self,
+        transaction: &DatabaseTransaction,
+        taken: &Taken,
+        events: &[Event],
+        read: &Parts,
+    ) -> Result<BatchCommit, StepError> {
+        let now = self.now();
+        let mut commit = BatchCommit {
+            progress: taken.applied,
+            applied: Vec::new(),
+            parked: Vec::new(),
+        };
+        for event in events {
+            let applied = match handling(self.handler, event) {
+                Handling::Apply => {
+                    let after = commit.progress.fan_out.map(|(_, recipient)| recipient);
+                    commit.applied.push(event.clone());
+                    apply_part(self.handler, transaction, event, read, after).await?
+                }
+                Handling::Ignore if commit.progress.fan_out.is_none() => Applied::Done,
+                // A build that stops handling a partially applied kind must keep its saved cursor.
+                Handling::Ignore | Handling::Park => {
+                    commit.parked.push(Parking::for_event(
+                        event,
+                        UNSUPPORTED_VERSION.into(),
+                        0,
+                        now,
+                    ));
+                    Applied::Done
+                }
+            };
+            if let Applied::Part { last_recipient } = applied {
+                commit.progress.fan_out = Some((event.id, last_recipient));
+                break;
+            }
+            commit.progress = Progress {
+                position: event.position,
+                fan_out: None,
+            };
+        }
+        record_parking(transaction, taken, &commit.parked).await?;
+        advance(transaction, taken, commit.progress, now).await?;
+        Ok(commit)
+    }
+
+    async fn apply_individually(&self, taken: &mut Taken, events: &[Event]) -> Result<()> {
+        for event in events {
+            while !self.context.is_stopping() {
+                if self.apply_one(taken, event).await? {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    async fn apply_one(&self, taken: &mut Taken, event: &Event) -> Result<bool> {
+        for attempt in 1..=TRIES {
+            match self.attempt(taken, from_ref(event)).await {
+                Ok(Some(commit)) => {
+                    let done = commit.progress.fan_out.is_none();
+                    self.after_commit(taken, commit).await?;
+                    return Ok(done);
+                }
+                Ok(None) => return Ok(true),
+                Err(StepError::Handler(error)) if attempt == TRIES => {
+                    if !self.context.is_stopping() {
+                        self.park_failure(taken, event, &error).await?;
+                    }
+                }
+                Err(StepError::Handler(_)) => {
+                    tokio::select! {
+                        biased;
+                        () = self.context.stopped() => return Ok(true),
+                        () = sleep(TRY_INTERVAL * 2_u32.pow(attempt - 1)) => {}
+                    }
+                }
+                Err(StepError::Runtime(error)) => return Err(error),
+            }
+        }
+        Ok(true)
+    }
+
+    async fn park_failure(
+        &self,
+        taken: &mut Taken,
+        event: &Event,
+        error: &anyhow::Error,
+    ) -> Result<()> {
+        let parking = Parking::for_event(event, failure_code(error), TRIES as i32, self.now());
+        let database = self.context.database();
+        let progress = self
+            .context
+            .step(database.write(async |tx| park(tx, taken, &parking).await))
+            .await
+            .map_err(super::positions::event_write_error)?;
+        self.after_commit(
+            taken,
+            BatchCommit {
+                progress,
+                applied: Vec::new(),
+                parked: vec![parking],
+            },
+        )
+        .await
+    }
+
+    async fn after_commit(&self, taken: &mut Taken, commit: BatchCommit) -> Result<()> {
+        let caught_up = taken.published == taken.applied;
+        taken.applied = commit.progress;
+        for parked in commit.parked {
+            error!(consumer = taken.consumer, event_id = %parked.event_id, code = parked.code, "event parked");
+        }
+        self.publish(taken, &commit.applied, caught_up).await
+    }
+
+    async fn publish(&self, taken: &mut Taken, events: &[Event], caught_up: bool) -> Result<()> {
+        let database = self.context.database();
+        if let Err(error) = self
+            .context
+            .step(self.handler.committed(database, events))
+            .await
+        {
+            error!(consumer = taken.consumer, %error, "event publication failed");
+            return Ok(());
+        }
+
+        // A later drain cannot prove that hints from the outstanding range reached their listeners.
+        if caught_up {
+            self.acknowledge(taken).await?;
+        }
+        Ok(())
+    }
+
+    fn should_skip(&self, first: &Event) -> bool {
+        self.handler.skip_after().is_some_and(|limit| {
+            self.now()
+                .signed_duration_since(first.occurred_at)
+                .to_std()
+                .is_ok_and(|age| age > limit)
+        })
+    }
+
+    async fn skip(&self, taken: &mut Taken) -> Result<()> {
+        let database = self.context.database();
+        let head = self
+            .context
+            .step(head_position(database.connection()))
+            .await?;
+        if self.context.is_stopping() {
+            return Ok(());
+        }
+
+        let now = self.now();
+        let caught_up = taken.published == taken.applied;
+        let progress = Progress {
+            position: head,
+            fan_out: None,
+        };
+        self.context
+            .step(database.write(async |transaction| {
+                let scopes =
+                    event_scopes(transaction, taken.applied.position, head, MAX_EVENT_SCOPES)
+                        .await?;
+                self.handler
+                    .skipped(transaction, &scopes)
+                    .await
+                    .map_err(StepError::from_handler)?;
+                advance(transaction, taken, progress, now).await?;
+                Ok(())
+            }))
+            .await
+            .map_err(StepError::from_write)?;
+        taken.applied = progress;
+        self.publish(taken, &[], caught_up).await
+    }
+}
+
+#[derive(Debug, Error)]
+pub(super) enum StepError {
+    #[error("event handler failed")]
+    Handler(#[source] anyhow::Error),
+    #[error(transparent)]
+    Runtime(anyhow::Error),
+}
+
+impl StepError {
+    pub fn from_handler(error: anyhow::Error) -> Self {
+        if is_database_timeout(error.as_ref()) || error.chain().any(is_runtime_cause) {
+            Self::Runtime(error)
+        } else {
+            Self::Handler(error)
+        }
+    }
+
+    pub fn from_write(error: WriteError<Self>) -> Self {
+        match error {
+            WriteError::Database(error) => Self::Runtime(EventError::from(error).into()),
+            WriteError::Operation(error) => error,
+            WriteError::Timeout(error) => Self::Runtime(error.into()),
+        }
+    }
+}
+
+impl From<EventError> for StepError {
+    fn from(error: EventError) -> Self {
+        Self::Runtime(error.into())
+    }
+}
+
+pub(super) async fn apply_part(
+    handler: &dyn LogHandler,
+    transaction: &DatabaseTransaction,
+    event: &Event,
+    read: &Parts,
+    after: Option<Uuid>,
+) -> Result<Applied, StepError> {
+    let applied = handler
+        .apply(transaction, event, read, after)
+        .await
+        .map_err(StepError::from_handler)?;
+    if let Applied::Part { last_recipient } = applied
+        && Some(last_recipient) <= after
+    {
+        return Err(StepError::Handler(
+            HandlerFailure {
+                code: "fan_out_stalled",
+                step: None,
+            }
+            .into(),
+        ));
+    }
+    Ok(applied)
+}
+
+pub(super) fn failure_code(error: &anyhow::Error) -> String {
+    const MAX_PARK_CODE_CHARS: usize = 128;
+    let Some(failure) = error.downcast_ref::<HandlerFailure>() else {
+        return APPLY_FAILED.into();
+    };
+    let characters = failure.code.chars().chain(
+        failure
+            .step
+            .into_iter()
+            .flat_map(|step| once(':').chain(step.chars())),
+    );
+    if failure.code.is_empty()
+        || characters
+            .enumerate()
+            .any(|(index, ch)| index == MAX_PARK_CODE_CHARS || ch == '\0')
+    {
+        return APPLY_FAILED.into();
+    }
+    failure.to_string()
+}
+
+struct BatchCommit {
+    progress: Progress,
+    applied: Vec<Event>,
+    parked: Vec<Parking>,
+}
+
+enum Handling {
+    Apply,
+    Ignore,
+    Park,
+}
+
+fn handling(handler: &dyn LogHandler, event: &Event) -> Handling {
+    match handler.versions(&event.kind) {
+        Some(versions) if versions.contains(&event.schema_version) => Handling::Apply,
+        Some(_) => Handling::Park,
+        None => Handling::Ignore,
+    }
+}
+
+fn is_runtime_cause(cause: &(dyn StdError + 'static)) -> bool {
+    #[cfg(any(feature = "postgres", feature = "sqlite"))]
+    if let Some(error) = cause.downcast_ref::<SqlxError>().or_else(|| {
+        // SeaORM's RuntimeErr does not expose the driver error as a source.
+        let RuntimeErr::SqlxError(error) = cause.downcast_ref::<RuntimeErr>()? else {
+            return None;
+        };
+        Some(error.as_ref())
+    }) {
+        return is_runtime_driver_failure(error);
+    }
+    cause.is::<DatabaseError>()
+        || cause.is::<EventError>()
+        || matches!(
+            cause.downcast_ref::<DbErr>(),
+            Some(
+                DbErr::BackendNotSupported { .. }
+                    | DbErr::Conn(_)
+                    | DbErr::ConnectionAcquire(_)
+                    | DbErr::Migration(_)
+                    | DbErr::MutexPoisonError
+            )
+        )
+}
+
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+fn is_runtime_driver_failure(error: &SqlxError) -> bool {
+    if let Some(error) = error.as_database_error() {
+        #[cfg(feature = "postgres")]
+        if let Some(error) = error.try_downcast_ref::<SqlxPostgresError>() {
+            let code = error.code();
+            // An aborted transaction can follow bad event data. Class 25 alone does not identify an outage.
+            return matches!(
+                code.get(..2),
+                Some("08" | "28" | "40" | "53" | "57" | "58" | "F0" | "XX")
+            ) || matches!(code, "25P03" | "55P03");
+        }
+        #[cfg(feature = "sqlite")]
+        if let Some(error) = error.try_downcast_ref::<SqlxSqliteError>() {
+            use sea_orm::sqlx::error::DatabaseError as _;
+            // Extended result codes retain the primary storage or connection error in the low byte.
+            return error.code().is_some_and(|code| {
+                code.parse::<i32>().is_ok_and(
+                    |code| matches!(code & 0xff, 2..=11 | 13..=15 | 17 | 21 | 23 | 24 | 26),
+                )
+            });
+        }
+        return false;
+    }
+    !matches!(
+        error,
+        SqlxError::ColumnDecode { .. }
+            | SqlxError::ColumnIndexOutOfBounds { .. }
+            | SqlxError::ColumnNotFound(_)
+            | SqlxError::Decode(_)
+            | SqlxError::Encode(_)
+            | SqlxError::InvalidArgument(_)
+            | SqlxError::RowNotFound
+            | SqlxError::TypeNotFound { .. }
+    )
+}
+
+fn log_handler(consumer: &dyn ChangeConsumer) -> Result<&dyn LogHandler, EventError> {
+    consumer
+        .after_commit()
+        .ok_or_else(|| EventError::NotALogConsumer {
+            consumer: consumer.name().to_owned(),
+        })
+}
+
+fn missing_fan_out(id: Uuid) -> EventError {
+    DbErr::RecordNotFound(format!("pending fan-out event {id} is missing")).into()
+}

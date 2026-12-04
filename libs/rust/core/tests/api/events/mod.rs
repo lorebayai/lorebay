@@ -1,0 +1,1036 @@
+use std::slice::from_ref;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+use chrono::{DateTime, TimeDelta, Utc};
+use lorebay_core::{
+    APPLY_FAILED, Actor, ActorChannel, ActorKind, Event, EventError, EventLog, EventRetentionJob,
+    EventScopes, EventWake, HandlerFailure, HandlerVersion, Position, RecordRef, Refs, States,
+    event_scopes, head_position, parked_events, read_events,
+};
+use lorebay_database::{Backend, WriteError};
+use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
+use lorebay_types::SystemClock;
+use serde_json::Value;
+use tokio::sync::mpsc::unbounded_channel;
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use self::harness::{
+    CommitPause, CommitResult, Effect, EventsDatabase, KIND, Recorder, WAIT, append,
+    await_committed_events, event, eventually, on_both_backends, register, run, run_job, start,
+    start_at, start_observed, start_observed_with, wait_effects,
+};
+
+mod committed_prefix;
+mod handler_database;
+mod harness;
+mod recipients;
+mod registration;
+mod retention_publication;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn append_rejects_ambiguous_scopes_and_rolls_back_the_write() {
+    on_both_backends(async |db| {
+        let consumer = Arc::new(Recorder::new("scope_validation", 913));
+        let log = EventLog::new(vec![consumer], EventWake::default());
+        let [account, tenant] = accepted_events();
+        let mut no_scope = tenant.clone();
+        no_scope.id = Uuid::now_v7();
+        no_scope.tenant_id = None;
+        let mut two_scopes = no_scope.clone();
+        two_scopes.id = Uuid::now_v7();
+        two_scopes.tenant_id = tenant.tenant_id;
+        two_scopes.account_id = account.account_id;
+
+        for invalid in [no_scope, two_scopes] {
+            let batch = [invalid, tenant.clone()];
+            let result = db.database.write(async |tx| {
+                log.append(tx, from_ref(&account)).await?;
+                log.append(tx, &batch).await
+            }).await;
+            assert!(
+                matches!(result, Err(WriteError::Operation(EventError::Database(error)))
+                    if error.to_string().contains("event_tenant_id_account_id_check")),
+                "each event needs exactly one owner even when its batch also contains a valid event"
+            );
+            let stored = read_events(db.database.connection(), Position::START, 10)
+                .await
+                .unwrap();
+            assert!(
+                stored.is_empty() && applied(db, "in_write").await.is_empty(),
+                "the invalid batch rolls back an earlier append and consumer effects in the same write"
+            );
+        }
+
+        let valid = [account, tenant];
+        append(&db.database, &log, &valid).await.unwrap();
+        await_committed_events(db, &ids(&valid)).await;
+        assert!(
+            applied(db, "in_write").await == ids(&valid),
+            "account and tenant events can share a batch and both reach the in-write consumer"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deliveries_carry_assigned_log_positions() {
+    on_both_backends(async |db| {
+        let consumer = Arc::new(Recorder::new("positioned", 901));
+        register(db, consumer.clone()).await;
+        let log = EventLog::new(vec![consumer.clone()], EventWake::default());
+        let occurred_at = DateTime::from_timestamp(Utc::now().timestamp(), 123_456_789).unwrap();
+        let events = [event(KIND, occurred_at), event(KIND, occurred_at)];
+        append(&db.database, &log, &events).await.unwrap();
+
+        let in_write = db.effects("in_write").await.unwrap();
+        assert!(
+            in_write.len() == 2
+                && in_write[0].position > Position::START
+                && in_write[0].position < in_write[1].position,
+            "in-write delivery carries distinct assigned positions in append order"
+        );
+        assert!(
+            in_write
+                .iter()
+                .map(|effect| effect.event_id)
+                .eq(ids(&events)),
+            "in-write positions are attached to the original event identities"
+        );
+        let xid = in_write[0].position.xid;
+        assert!(
+            match db.database.backend() {
+                Backend::Postgres => xid > 0 && xid == in_write[1].position.xid,
+                Backend::Sqlite => xid == 0 && in_write[1].position.xid == 0,
+            },
+            "both deliveries from one append share the backend's transaction coordinate"
+        );
+        let connection = db.database.connection();
+        assert!(
+            eventually(WAIT, async || {
+                read_events(connection, Position::START, 10)
+                    .await
+                    .is_ok_and(|stored| {
+                        in_write
+                            .iter()
+                            .map(|effect| (effect.event_id, effect.position))
+                            .eq(stored.iter().map(|event| (event.id, event.position)))
+                    })
+            })
+            .await,
+            "in-write positions identify the same events in the committed log"
+        );
+        let running = start(db, consumer.clone()).await;
+        assert!(
+            wait_effects(db, consumer.observer, 2).await,
+            "the log handler sees both appended events"
+        );
+        running.stop().await;
+        assert!(
+            db.effects(consumer.observer).await.unwrap() == in_write,
+            "log and in-write delivery agree on identity, position and stored time for submicrosecond inputs"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn event_retention_keeps_every_event_a_consumer_has_not_applied() {
+    on_both_backends(async |db| {
+        let log = empty_log();
+        let old = Utc::now() - TimeDelta::days(100);
+        let background: Vec<_> = (0..150).map(|_| event(KIND, old)).collect();
+        append(&db.database, &log, &background).await.unwrap();
+        await_committed_events(db, &ids(&background)).await;
+        let consumer = Arc::new(Recorder::new("retention_floor", 902));
+        register(db, consumer).await;
+
+        let mut pending: Vec<_> = (0..50).map(|_| event(KIND, old)).collect();
+        pending.push(event(KIND, Utc::now()));
+        append(&db.database, &log, &pending).await.unwrap();
+        let expected = [background.last().unwrap().id].into_iter().chain(ids(&pending)).collect::<Vec<_>>();
+        let running = run_job(db, Arc::new(EventRetentionJob::new(Arc::new(SystemClock)))).await;
+        assert!(
+            eventually(WAIT, async || {
+                read_events(db.database.connection(), Position::START, 1_000)
+                    .await
+                    .is_ok_and(|stored| ids(&stored) == expected)
+            }).await,
+            "retention removes old history and keeps the floor event, the backlog and the recent event"
+        );
+        running.stop().await;
+    }).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failing_event_is_parked_and_the_consumer_moves_on() {
+    on_both_backends(async |db| {
+        let events = [
+            event(KIND, Utc::now()),
+            event(KIND, Utc::now()),
+            event(KIND, Utc::now()),
+        ];
+        let failing_id = events[1].id;
+        let consumer = Arc::new(Recorder {
+            check_apply: Arc::new(move |event| {
+                anyhow::ensure!(event.id != failing_id, "apply failure");
+                Ok(())
+            }),
+            ..Recorder::new("parks_failures", 903)
+        });
+        register(db, consumer.clone()).await;
+        append(&db.database, &empty_log(), &events).await.unwrap();
+        let running = start(db, consumer.clone()).await;
+        assert!(
+            wait_effects(db, consumer.observer, 2).await,
+            "parking one event lets a later event through"
+        );
+        running.stop().await;
+        assert!(
+            applied(db, consumer.observer).await == [events[0].id, events[2].id],
+            "rolled-back batch effects leave no duplicate and the failing event commits no effect"
+        );
+        let parked = parked_events(db.database.connection(), consumer.name)
+            .await
+            .unwrap();
+        assert!(
+            parked.len() == 1
+                && parked[0].event_id == failing_id
+                && parked[0].error == "apply_failed"
+                && parked[0].attempts == 3
+                && parked[0].applied_at.is_none(),
+            "a failing event stays parked with its public error code and exhausted attempts"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_handler_codes_are_parked_and_later_events_apply() {
+    const WIDE_STEP: &str = concat!(
+        "éééééééééééééééééééééééééééééééé",
+        "éééééééééééééééééééééééééééééééé",
+        "éééééééééééééééééééééééééééééééé",
+        "ééééééééééééééééééééééééééééééé",
+    );
+    let allowed_step = WIDE_STEP.strip_suffix('é').unwrap();
+    let codes = [
+        ("invalid_input", Some("notify")),
+        ("e", Some(allowed_step)),
+        ("", None),
+        ("", Some("notify")),
+        ("before\0after", None),
+        ("invalid_input", Some("before\0after")),
+        ("e", Some(WIDE_STEP)),
+    ];
+    on_both_backends(async |db| {
+        let mut events: Vec<_> = (0..codes.len() + 2).map(|_| event(KIND, Utc::now())).collect();
+        let failures: Vec<_> = events[1..=codes.len()]
+            .iter()
+            .zip(codes)
+            .map(|(event, (code, step))| (event.id, HandlerFailure { code, step }))
+            .collect();
+        let started = Arc::new(Recorder {
+            check_apply: Arc::new(move |event| {
+                if let Some((_, failure)) = failures.iter().find(|(id, _)| *id == event.id) {
+                    return Err(anyhow::Error::new(*failure).context("private diagnostic"));
+                }
+                Ok(())
+            }),
+            ..Recorder::new("typed_failure_codes", 914)
+        });
+        register(db, started.clone()).await;
+        append(&db.database, &empty_log(), &events).await.unwrap();
+        let (running, finished) = start_observed(db, started.clone()).await;
+        let continued = tokio::select! {
+            () = finished.notified() => false,
+            applied = wait_effects(db, started.observer, 2) => applied,
+        };
+        running.stop().await;
+        let fresh = events.pop().unwrap();
+        assert!(
+            continued && applied(db, started.observer).await == [events[0].id, fresh.id],
+            "an unrepresentable diagnostic still lets later work apply without committing effects for the failed event"
+        );
+        let parked = parked_events(db.database.connection(), started.name).await.unwrap();
+        let valid_wide_code = format!("e:{allowed_step}");
+        let expected = [
+            "invalid_input:notify", &valid_wide_code, APPLY_FAILED, APPLY_FAILED, APPLY_FAILED,
+            APPLY_FAILED, APPLY_FAILED,
+        ];
+        assert!(
+            parked.iter().map(|row| (row.event_id, row.error.as_str(), row.attempts, row.applied_at))
+                .eq(events[1..].iter().zip(expected).map(|(event, code)| (event.id, code, 3, None))),
+            "parked events preserve a valid typed code and store the fallback for every invalid diagnostic"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn failing_in_write_consumer_fails_the_write() {
+    on_both_backends(async |db| {
+        let consumer = Arc::new(Recorder::new("rejects_write", 904));
+        consumer.fail_in_write.store(true, Ordering::SeqCst);
+        let log = EventLog::new(vec![consumer.clone()], EventWake::default());
+        let first = event(KIND, Utc::now());
+        assert!(
+            matches!(
+                append(&db.database, &log, from_ref(&first)).await,
+                Err(WriteError::Operation(EventError::InWrite { consumer: name, .. }))
+                    if name == consumer.name
+            ),
+            "a rejecting in-write consumer aborts the enclosing write"
+        );
+        let stored = read_events(db.database.connection(), Position::START, 10)
+            .await
+            .unwrap();
+        assert!(
+            stored.is_empty() && applied(db, "in_write").await.is_empty(),
+            "the rejected event and the consumer effect roll back together"
+        );
+
+        consumer.fail_in_write.store(false, Ordering::SeqCst);
+        let mut accepted = accepted_events();
+        append(&db.database, &log, &accepted).await.unwrap();
+        await_committed_events(db, &ids(&accepted)).await;
+        let effects = db.effects("in_write").await.unwrap();
+        assert!(
+            effects
+                .iter()
+                .map(|effect| effect.event_id)
+                .eq(ids(&accepted)),
+            "each accepted event commits its effect in append order"
+        );
+        for (event, effect) in accepted.iter_mut().zip(effects) {
+            event.position = effect.position;
+            event.occurred_at = DateTime::parse_from_rfc3339(&effect.occurred_at)
+                .unwrap()
+                .with_timezone(&Utc);
+        }
+        let connection = db.database.connection();
+        let stored = read_events(connection, Position::START, u64::MAX)
+            .await
+            .unwrap();
+        assert!(
+            stored == accepted,
+            "accepted events retain their full payloads and match the positions and timestamps delivered in the write"
+        );
+        let [_, scoped] = &accepted;
+        let scopes = event_scopes(connection, Position::START, scoped.position, u64::MAX)
+            .await
+            .unwrap();
+        assert!(
+            matches!(scopes, EventScopes::Named(scopes)
+                if scopes == [(scoped.tenant_id.unwrap(), scoped.refs.space_id)]),
+            "scope reads include the tenant space at the upper bound and exclude account events"
+        );
+    })
+    .await;
+}
+
+fn accepted_events() -> [Event; 2] {
+    let occurred_at = DateTime::from_timestamp(Utc::now().timestamp(), 987_654_321).unwrap();
+    let person = Uuid::now_v7();
+    let mut scoped = event(KIND, occurred_at);
+    scoped.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Agent)
+            .person_id(person)
+            .agent_id(Uuid::now_v7())
+            .sign_in_id(Uuid::now_v7())
+            .channel(ActorChannel::Mcp)
+            .build(),
+    );
+    scoped.refs = Refs::builder()
+        .space_id(Uuid::now_v7())
+        .record(
+            RecordRef::builder()
+                .kind("task")
+                .id(Uuid::now_v7())
+                .key(Some("T1".into()))
+                .token(Some("a1b2c3".into()))
+                .build(),
+        )
+        .version(2_i64)
+        .build();
+    scoped.states = Some(States {
+        before: Some("working".into()),
+        after: Some("done".into()),
+    });
+    scoped.recipients = vec![person];
+    scoped.metadata.insert("owner".into(), Value::Bool(true));
+
+    let account = Event::builder()
+        .id(Uuid::now_v7())
+        .kind("account.deleted")
+        .schema_version(1_i16)
+        .operation("DeleteAccount")
+        .occurred_at(occurred_at)
+        .account_id(Uuid::now_v7())
+        .build();
+    [account, scoped]
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn log_consumer_resumes_from_its_position() {
+    on_both_backends(async |db| {
+        let consumer = Arc::new(Recorder::new("resumes", 905));
+        let events: Vec<_> = (0..5).map(|_| event(KIND, Utc::now())).collect();
+        let log = empty_log();
+        register(db, consumer.clone()).await;
+        append(&db.database, &log, &events[..3]).await.unwrap();
+        let first = run(db, consumer.clone()).await;
+        assert!(
+            wait_effects(db, consumer.observer, 3).await,
+            "the first runner applies the backlog after registration"
+        );
+        first.stop().await;
+
+        append(&db.database, &log, &events[3..]).await.unwrap();
+        let second = run(db, consumer.clone()).await;
+        assert!(
+            wait_effects(db, consumer.observer, 5).await,
+            "the restarted runner applies the remaining backlog"
+        );
+        second.stop().await;
+        assert!(
+            applied(db, consumer.observer).await == ids(&events),
+            "restarting from saved progress applies every event once and in order"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn older_handler_version_applies_nothing_after_a_newer_one() {
+    on_both_backends(async |db| {
+        let newer = Arc::new(Recorder {
+            version: HandlerVersion::builder().library(2).build(),
+            observer: "version_two",
+            ..Recorder::new("versioned_consumer", 906)
+        });
+        let older = Arc::new(Recorder {
+            observer: "version_one",
+            ..Recorder::new("versioned_consumer", 906)
+        });
+        let log = empty_log();
+        let events = [event(KIND, Utc::now()), event(KIND, Utc::now())];
+        let first = run(db, newer.clone()).await;
+        append(&db.database, &log, &events[..1]).await.unwrap();
+        assert!(
+            wait_effects(db, newer.observer, 1).await,
+            "the newer handler takes and applies log work"
+        );
+        first.stop().await;
+
+        append(&db.database, &log, &events[1..]).await.unwrap();
+        let (stale, finished) = start_observed(db, older.clone()).await;
+        assert!(
+            timeout(WAIT, finished.notified()).await.is_ok(),
+            "the older handler returns control to its runner after seeing a newer version"
+        );
+        let second = start(db, newer.clone()).await;
+        assert!(
+            wait_effects(db, newer.observer, 2).await,
+            "the newer handler can resume under the shared lease"
+        );
+        stale.stop().await;
+        second.stop().await;
+        assert!(
+            applied(db, older.observer).await.is_empty()
+                && applied(db, newer.observer).await == ids(&events),
+            "the saved newer version fences writes by the older handler"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parked_replay_resumes_after_the_saved_recipient() {
+    on_both_backends(async |db| {
+        let (mut parked, recipients) = recipient_event();
+        parked.schema_version = 2;
+        park_unsupported(db, &parked).await;
+
+        let pause = Arc::new(CommitPause::new(CommitResult::Succeed));
+        let first = start(
+            db,
+            Arc::new(Recorder {
+                pause: Some(pause.clone()),
+                ..replay_recorder()
+            }),
+        )
+        .await;
+        let reached = pause.reached().await;
+        let first_visible = reached
+            && db.effects("parked_replay").await.is_ok_and(|effects| {
+                matches!(effects.as_slice(), [effect] if effect.event_id == parked.id
+                    && effect.recipient_id == Some(recipients[0]))
+            });
+        pause.stop(first).await;
+        assert!(
+            reached,
+            "replay publishes after committing its first recipient"
+        );
+        assert!(
+            first_visible,
+            "the first recipient effect is durable before replay continues"
+        );
+
+        finish_parked_replay(db, &parked, recipients[0]).await;
+        assert!(
+            recorded_recipients(db, "parked_replay").await == recipients.map(Some),
+            "each recipient effect commits exactly once across restart"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn parked_replay_rolls_back_a_part_when_its_epoch_is_deposed() {
+    on_both_backends(async |db| {
+        let (mut parked, recipients) = recipient_event();
+        parked.schema_version = 2;
+        park_unsupported(db, &parked).await;
+
+        let stale_read = Arc::new(CommitPause::new(CommitResult::Succeed));
+        let stale_commit = Arc::new(CommitPause::new(CommitResult::Succeed));
+        let (cursor, mut cursors) = unbounded_channel();
+        let (stale, finished) = start_observed(
+            db,
+            Arc::new(Recorder {
+                observer: "deposed",
+                read_pause: Some(stale_read.clone()),
+                pause: Some(stale_commit.clone()),
+                cursors: Some(cursor),
+                ..replay_recorder()
+            }),
+        )
+        .await;
+        assert!(
+            stale_read.reached().await,
+            "the old holder reads the replay"
+        );
+
+        let new_read = Arc::new(CommitPause::new(CommitResult::Succeed));
+        // Independent lease sessions simulate the old holder executing after loss of its lease.
+        let (successor, _) = start_observed_with(
+            db,
+            Arc::new(Recorder {
+                read_pause: Some(new_read.clone()),
+                ..replay_recorder()
+            }),
+            Arc::new(InProcessLeases::default()),
+        )
+        .await;
+        assert!(
+            new_read.reached().await,
+            "the successor takes before either replay writes"
+        );
+        stale_read.release();
+        let ended = tokio::select! {
+            result = timeout(WAIT, finished.notified()) => result.is_ok(),
+            _ = stale_commit.reached() => false,
+        };
+        stale_commit.stop(stale).await;
+        let attempted = cursors.try_recv().is_ok_and(|cursor| cursor.is_none());
+        let stale_effects = db.effects("deposed").await.unwrap();
+        if !attempted || !ended || !stale_effects.is_empty() {
+            new_read.stop(successor).await;
+            panic!("a stale replay attempts its part but its effects roll back at the newer epoch");
+        }
+        new_read.release();
+        let completed = wait_effects(db, "parked_replay", recipients.len()).await;
+        successor.stop().await;
+        assert!(
+            completed && recorded_recipients(db, "parked_replay").await == recipients.map(Some),
+            "the successor applies each recipient once"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn takeover_resyncs_scopes_after_another_drainer_empties_the_outbox() {
+    on_both_backends(async |db| {
+        let complete = event(KIND, Utc::now());
+        resync_after_drain(db, complete, Recorder::new("resync_complete", 908)).await;
+
+        let (partial, _) = recipient_event();
+        resync_after_drain(db, partial, Recorder::new("resync_partial", 909)).await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backlog_skip_finishes_a_saved_fan_out_before_advancing() {
+    on_both_backends(async |db| {
+        let (input, recipients) = recipient_event();
+        let first = Arc::new(CommitPause::new(CommitResult::Succeed));
+        let handler = Arc::new(skip_recorder("aged_fanout", 911, first.clone()));
+        register(db, handler.clone()).await;
+        let original = start_at(db, handler, input.occurred_at).await;
+        append(&db.database, &empty_log(), from_ref(&input))
+            .await
+            .unwrap();
+        let reached = first.reached().await;
+        first.stop(original).await;
+        assert!(
+            reached && recorded_recipients(db, "aged_fanout").await == [Some(recipients[0])],
+            "the initial lease leaves one committed recipient and durable fan-out progress"
+        );
+
+        let aged = input.occurred_at + TimeDelta::seconds(2);
+        let second = Arc::new(CommitPause::new(CommitResult::Succeed));
+        let successor = start_at(
+            db,
+            Arc::new(skip_recorder("aged_fanout", 911, second.clone())),
+            aged,
+        )
+        .await;
+        let reached = second.reached().await;
+        second.stop(successor).await;
+        assert!(
+            reached && recorded_recipients(db, "aged_fanout").await == recipients.map(Some),
+            "the saved fan-out completes without duplicates after the event ages past the skip limit"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn event_scopes_caps_named_results_at_caller_and_consumer_limits() {
+    on_both_backends(async |db| {
+        let now = Utc::now();
+        let input: Vec<_> = (1..=1_001)
+            .map(|space| {
+                let mut event = event(KIND, now);
+                event.refs.space_id = Some(Uuid::from_u128(space));
+                event
+            })
+            .collect();
+        let log = empty_log();
+        for batch in input.chunks(100) {
+            append(&db.database, &log, batch).await.unwrap();
+        }
+        await_committed_events(db, &ids(&input)).await;
+        let connection = db.database.connection();
+        let events = read_events(connection, Position::START, 1_001).await.unwrap();
+        assert!(
+            matches!(event_scopes(connection, Position::START, events[1].position, 1).await.unwrap(),
+                EventScopes::TooMany),
+            "a caller asking for one scope receives the fallback when the range has two"
+        );
+        assert!(
+            matches!(event_scopes(connection, Position::START, events[999].position, u64::MAX).await.unwrap(),
+                EventScopes::Named(scopes) if scopes.len() == 1_000),
+            "a range with exactly one thousand distinct scopes fits the consumer limit"
+        );
+        assert!(
+            matches!(event_scopes(connection, Position::START, events[1_000].position, u64::MAX).await.unwrap(),
+                EventScopes::TooMany),
+            "a larger caller limit cannot raise the number of scopes named for a consumer"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backlog_skip_resyncs_all_when_one_scope_exceeds_candidate_budget() {
+    on_both_backends(async |db| {
+        let now = Utc::now();
+        let pause = Arc::new(CommitPause::new(CommitResult::Succeed));
+        let handler = Arc::new(Recorder {
+            outbox: true,
+            ..skip_recorder("skip_candidate_budget", 915, pause.clone())
+        });
+        register(db, handler.clone()).await;
+        let log = empty_log();
+        let old = now - TimeDelta::seconds(2);
+        let backlog: Vec<_> = (0..4_097).map(|_| event(KIND, old)).collect();
+        for batch in backlog.chunks(100) {
+            append(&db.database, &log, batch).await.unwrap();
+        }
+        await_committed_events(db, &ids(&backlog)).await;
+        let connection = db.database.connection();
+        let head = head_position(connection).await.unwrap();
+        assert!(
+            matches!(
+                event_scopes(connection, Position::START, head, 1)
+                    .await
+                    .unwrap(),
+                EventScopes::TooMany
+            ),
+            "a repeated scope still consumes the range read's candidate budget"
+        );
+
+        let running = start_at(db, handler.clone(), now).await;
+        let resyncs_all = pause.reached().await && db.has_outbox_key(Uuid::nil()).await.unwrap();
+        pause.release();
+        let fresh = event(KIND, now);
+        append(&db.database, &log, from_ref(&fresh)).await.unwrap();
+        let continued = wait_effects(db, handler.observer, 1).await;
+        running.stop().await;
+        assert!(
+            resyncs_all,
+            "a skip resyncs every stream when the candidate budget cannot enumerate every scope"
+        );
+        assert!(
+            continued && applied(db, handler.observer).await == [fresh.id],
+            "a bounded skip advances past the backlog and leaves fresh work for application"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn backlog_skip_resyncs_scopes_from_unhandled_kinds_after_takeover() {
+    on_both_backends(async |db| {
+        let now = Utc::now();
+        let mut ignored = event("task.unhandled", now - TimeDelta::seconds(2));
+        ignored.refs.space_id = Some(Uuid::now_v7());
+        let scope = (ignored.tenant_id.unwrap(), ignored.refs.space_id);
+        let pause = Arc::new(CommitPause::new(CommitResult::Fail));
+        let handler = Arc::new(Recorder {
+            outbox: true,
+            ..skip_recorder("skip_recovery", 912, pause.clone())
+        });
+        register(db, handler.clone()).await;
+        let before = start_at(db, handler, now).await;
+        append(&db.database, &empty_log(), from_ref(&ignored))
+            .await
+            .unwrap();
+        let reached = pause.reached().await;
+        let drained = reached && db.drain_outbox().await.is_ok_and(|count| count == 1);
+        pause.stop(before).await;
+        assert!(
+            drained && db.outbox_is_empty().await.unwrap(),
+            "the skip commits a scope hint for the unhandled kind before publication fails"
+        );
+
+        let (resyncs, mut scopes) = unbounded_channel();
+        let successor = start_at(
+            db,
+            Arc::new(Recorder {
+                skip_after: Some(Duration::from_secs(1)),
+                resyncs: Some(resyncs),
+                ..Recorder::new("skip_recovery", 912)
+            }),
+            now,
+        )
+        .await;
+        let fresh = event(KIND, now);
+        append(&db.database, &empty_log(), from_ref(&fresh))
+            .await
+            .unwrap();
+        let continued = wait_effects(db, "skip_recovery", 1).await;
+        successor.stop().await;
+        assert!(
+            continued && applied(db, "skip_recovery").await == [fresh.id],
+            "the successor applies fresh work after recovering the skipped range"
+        );
+        assert!(
+            scopes.try_recv().is_ok_and(|scopes| scopes == [scope]),
+            "takeover reconstructs the skipped scope after its hint is drained"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unregistered_consumer_takes_no_lease_work() {
+    on_both_backends(async |db| {
+        let log = empty_log();
+        let consumer = Arc::new(Recorder::new("unregistered", 910));
+        let old = event(KIND, Utc::now() - TimeDelta::days(100));
+        append(&db.database, &log, from_ref(&old)).await.unwrap();
+        await_committed_events(db, &[old.id]).await;
+        let (unregistered, finished) = start_observed(db, consumer.clone()).await;
+        assert!(
+            timeout(WAIT, finished.notified()).await.is_ok(),
+            "an unregistered job returns without starting log work"
+        );
+        unregistered.stop().await;
+        assert!(
+            applied(db, consumer.observer).await.is_empty(),
+            "the unregistered handler applies no event"
+        );
+        let history = read_events(db.database.connection(), Position::START, 10).await;
+        assert!(
+            history.is_ok_and(|stored| ids(&stored) == [old.id]),
+            "the old event remains before retention"
+        );
+
+        let retention = lorebay_core::jobs()
+            .into_iter()
+            .find(|job| job.key() == "event_retention")
+            .expect("core registers event retention with the server's jobs");
+        assert!(
+            retention.role() == ProcessRole::Work
+                && retention.mode() == RunMode::Leased(LeaseKey::new(8)),
+            "event retention uses the work role and its stable library lease"
+        );
+        let retention = run_job(db, retention).await;
+        assert!(
+            eventually(WAIT, async || {
+                read_events(db.database.connection(), Position::START, 10)
+                    .await
+                    .is_ok_and(|stored| stored.is_empty())
+            })
+            .await,
+            "an unregistered consumer creates no retention floor"
+        );
+        retention.stop().await;
+
+        let history = event(KIND, Utc::now());
+        append(&db.database, &log, from_ref(&history))
+            .await
+            .unwrap();
+        await_committed_events(db, &[history.id]).await;
+        let registered = run(db, consumer.clone()).await;
+        let fresh = event(KIND, Utc::now());
+        append(&db.database, &log, from_ref(&fresh)).await.unwrap();
+        assert!(
+            wait_effects(db, consumer.observer, 1).await,
+            "the registered handler takes new log work"
+        );
+        registered.stop().await;
+        assert!(
+            applied(db, consumer.observer).await == [fresh.id],
+            "first registration starts at the head and applies only later appends"
+        );
+    })
+    .await;
+}
+
+async fn applied(db: &EventsDatabase, observer: &str) -> Vec<Uuid> {
+    db.effects(observer)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|effect| effect.event_id)
+        .collect()
+}
+
+fn empty_log() -> EventLog {
+    EventLog::new(Vec::new(), EventWake::default())
+}
+
+async fn finish_parked_replay(db: &EventsDatabase, parked: &Event, last_recipient: Uuid) {
+    let pause = Arc::new(CommitPause::new(CommitResult::Fail));
+    let (cursor, mut cursors) = unbounded_channel();
+    let second = start(
+        db,
+        Arc::new(Recorder {
+            pause: Some(pause.clone()),
+            cursors: Some(cursor),
+            outbox: true,
+            ..replay_recorder()
+        }),
+    )
+    .await;
+    let resumed = timeout(WAIT, cursors.recv())
+        .await
+        .is_ok_and(|value| value == Some(Some(last_recipient)));
+    let reached = resumed && pause.reached().await;
+    let completed = reached
+        && parked_events(db.database.connection(), "parked_replay")
+            .await
+            .is_ok_and(|rows| rows.len() == 1 && rows[0].applied_at.is_some());
+    let drained = completed && db.drain_outbox().await.is_ok_and(|count| count == 1);
+    pause.stop(second).await;
+    assert!(
+        resumed,
+        "the first replay call after restart receives the durable recipient cursor"
+    );
+    assert!(
+        completed && drained,
+        "the final replay effect and its intent commit before publication"
+    );
+
+    let (resyncs, mut scopes) = unbounded_channel();
+    let successor = start(
+        db,
+        Arc::new(Recorder {
+            observer: "replay_successor",
+            resyncs: Some(resyncs),
+            ..replay_recorder()
+        }),
+    )
+    .await;
+    let fresh = event(KIND, Utc::now());
+    append(&db.database, &empty_log(), from_ref(&fresh))
+        .await
+        .unwrap();
+    let continued = wait_effects(db, "replay_successor", 1).await;
+    successor.stop().await;
+    let expected = vec![(parked.tenant_id.unwrap(), parked.refs.space_id)];
+    let recovered = scopes.try_recv().is_ok_and(|value| value == expected);
+    assert!(
+        continued && applied(db, "replay_successor").await == vec![fresh.id],
+        "the successor applies only the new event after the completed replay"
+    );
+    assert!(
+        recovered,
+        "takeover recovers the completed replay's scope after its intent is drained"
+    );
+}
+
+fn ids(events: &[Event]) -> Vec<Uuid> {
+    events.iter().map(|event| event.id).collect()
+}
+
+async fn park_unsupported(db: &EventsDatabase, parked: &Event) {
+    let first = run(db, Arc::new(Recorder::new("parked_replay", 907))).await;
+    append(&db.database, &empty_log(), from_ref(parked))
+        .await
+        .unwrap();
+    assert!(
+        eventually(WAIT, async || {
+            parked_events(db.database.connection(), "parked_replay")
+                .await
+                .is_ok_and(|rows| {
+                    rows.len() == 1
+                        && rows[0].event_id == parked.id
+                        && rows[0].error == "unsupported_version"
+                        && rows[0].applied_at.is_none()
+                })
+        })
+        .await,
+        "an unsupported event is durably parked before upgrading the handler"
+    );
+    first.stop().await;
+}
+
+fn recipient_event() -> (Event, [Uuid; 2]) {
+    let recipients = [Uuid::from_u128(10), Uuid::from_u128(20)];
+    let mut event = event(KIND, Utc::now());
+    event.recipients = recipients.to_vec();
+    (event, recipients)
+}
+
+async fn recorded_recipients(db: &EventsDatabase, observer: &str) -> Vec<Option<Uuid>> {
+    db.effects(observer)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|effect| effect.recipient_id)
+        .collect()
+}
+
+fn replay_recorder() -> Recorder {
+    let mut recorder = Recorder::new("parked_replay", 907);
+    recorder.version = HandlerVersion::builder().library(2).build();
+    recorder.kinds.insert(KIND.to_owned(), vec![1, 2]);
+    recorder
+}
+
+fn skip_recorder(name: &'static str, key: i32, pause: Arc<CommitPause>) -> Recorder {
+    Recorder {
+        skip_after: Some(Duration::from_secs(1)),
+        pause: Some(pause),
+        ..Recorder::new(name, key)
+    }
+}
+
+async fn resync_after_drain(db: &EventsDatabase, mut input: Event, consumer: Recorder) {
+    input.refs.space_id = Some(Uuid::now_v7());
+    let scope = (input.tenant_id.unwrap(), input.refs.space_id);
+    let name = consumer.name;
+    let lease_key = consumer.lease_key;
+    let mut expected = if input.recipients.is_empty() {
+        vec![(input.id, None)]
+    } else {
+        input
+            .recipients
+            .iter()
+            .map(|&id| (input.id, Some(id)))
+            .collect()
+    };
+    interrupt_publication(db, &input, consumer).await;
+
+    let (resync, mut resyncs) = unbounded_channel();
+    let next = start(
+        db,
+        Arc::new(Recorder {
+            lease_key,
+            outbox: true,
+            resyncs: Some(resync),
+            ..Recorder::new(name, lease_key.key())
+        }),
+    )
+    .await;
+    assert!(
+        timeout(WAIT, resyncs.recv())
+            .await
+            .is_ok_and(|value| value == Some(vec![scope])),
+        "takeover reconstructs the affected scope from durable progress after the outbox is drained"
+    );
+    let fresh = event(KIND, Utc::now());
+    expected.push((fresh.id, None));
+    append(&db.database, &empty_log(), from_ref(&fresh))
+        .await
+        .unwrap();
+    assert!(
+        wait_effects(db, name, expected.len()).await,
+        "takeover finishes the remaining effects"
+    );
+    next.stop().await;
+    let committed = db.effects(name).await.unwrap();
+    assert!(
+        committed
+            .iter()
+            .map(
+                |Effect {
+                     event_id,
+                     recipient_id,
+                     ..
+                 }| (*event_id, *recipient_id)
+            )
+            .eq(expected),
+        "recovery does not duplicate an effect already committed before takeover"
+    );
+}
+
+async fn interrupt_publication(db: &EventsDatabase, event: &Event, consumer: Recorder) {
+    let name = consumer.name;
+    let pause = Arc::new(CommitPause::new(CommitResult::Fail));
+    let first = run(
+        db,
+        Arc::new(Recorder {
+            outbox: true,
+            pause: Some(pause.clone()),
+            ..consumer
+        }),
+    )
+    .await;
+    append(&db.database, &empty_log(), from_ref(event))
+        .await
+        .unwrap();
+    let reached = pause.reached().await;
+    let drained = reached
+        && db
+            .effects(name)
+            .await
+            .is_ok_and(|effects| effects.len() == 1)
+        && db.drain_outbox().await.is_ok_and(|removed| removed == 1);
+    pause.stop(first).await;
+    assert!(reached, "publication starts after the first effect commits");
+    assert!(
+        drained,
+        "another drainer removes the outbox row while publication is pending"
+    );
+    let first_recipient = event.recipients.first().copied();
+    assert!(
+        matches!(db.effects(name).await.unwrap().as_slice(),
+            [effect] if effect.event_id == event.id && effect.recipient_id == first_recipient),
+        "only the first event effect is committed when the successor takes over"
+    );
+    assert!(
+        db.outbox_is_empty().await.unwrap(),
+        "the drained outbox is still empty when the successor takes over"
+    );
+}

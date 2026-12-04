@@ -1,3 +1,4 @@
+use std::error::Error as StdError;
 use std::time::Duration;
 
 use lorebay_database::{Database, DatabaseOptions, WRITE_BOUND, WriteError, is_database_timeout};
@@ -305,6 +306,46 @@ async fn write_refuses_row_naming_missing_parent() {
         .await
         .expect("reads remain available after the failed write");
     assert!(child.is_none(), "a child needs an existing parent");
+}
+
+#[tokio::test]
+async fn write_exposes_operation_and_database_error_sources() {
+    let test = test_database().await;
+    let operation = test
+        .database
+        .write(async |transaction| {
+            child::Entity::insert(child::ActiveModel {
+                id: Set(Uuid::now_v7()),
+                parent_id: Set(Uuid::now_v7()),
+            })
+            .exec(transaction)
+            .await?;
+            Ok::<_, QueryError>(())
+        })
+        .await
+        .unwrap_err();
+    test.database.connection().clone().close().await.unwrap();
+    let database = test
+        .database
+        .write(async |_| Ok::<_, QueryError>(()))
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(operation, WriteError::Operation(_))
+            && matches!(database, WriteError::Database(_)),
+        "an operation violation and a failure before beginning retain their distinct variants"
+    );
+    assert_eq!(
+        (
+            operation
+                .source()
+                .is_some_and(|cause| cause.is::<QueryError>()),
+            database.source().is_some_and(|cause| cause.is::<DbErr>()),
+        ),
+        (true, true),
+        "the error chain retains both operation and database causes"
+    );
 }
 
 #[tokio::test]

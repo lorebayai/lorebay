@@ -2846,6 +2846,7 @@ name = "lorebay-core"
 version = "0.1.4"
 dependencies = [
  "anyhow",
+ "chrono",
  "futures-util",
  "getrandom 0.4.3",
  "http",

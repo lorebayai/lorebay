@@ -20,6 +20,11 @@ use helpers::{
 
 mod cleanups;
 #[expect(
+    clippy::unwrap_used,
+    reason = "this integration target uses fixture assertions that must fail the scenario"
+)]
+mod events;
+#[expect(
     clippy::expect_used,
     clippy::panic,
     clippy::print_stderr,
