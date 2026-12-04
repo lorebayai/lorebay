@@ -102,6 +102,9 @@ fn check_headers(request: &mut Request) -> Result<(), ProblemResponse> {
         "Idempotency-Item",
         "Send the item's index as the Idempotency-Item.",
         |value| {
+            if value.is_empty() || !value.bytes().all(|byte| byte.is_ascii_digit()) {
+                return None;
+            }
             value
                 .parse::<u32>()
                 .ok()

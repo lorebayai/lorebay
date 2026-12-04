@@ -93,12 +93,14 @@ pub struct RecordedOutcome {
 }
 
 /// Permission to run the write or the committed answer to replay.
+#[derive(Debug)]
 pub enum Claim {
     Fresh(FreshRun),
     Recorded(RecordedOutcome),
 }
 
 /// A claim whose outcome belongs in the same transaction as the write.
+#[derive(Debug)]
 pub struct FreshRun {
     run_id: Uuid,
 }

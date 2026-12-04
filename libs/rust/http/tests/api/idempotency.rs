@@ -39,6 +39,7 @@ async fn key_not_uuid_v7_answers_validation_failed() {
         &["169c717c-afcc-43d9-ba29-6231e12bc7ff"][..],
         &["019afab0-c42b-7000-0000-000000000000"],
         &["not-a-uuid"],
+        &["+019afab0-c42b-7000-8000-000000000000"],
         &[KEY, "not-a-uuid"],
         &[KEY, "019afab0-c42b-7000-8000-000000000001"],
         &[KEY, KEY],
@@ -83,6 +84,7 @@ async fn item_outside_index_format_answers_validation_failed() {
     let router = notes_router(fixture.state.clone());
     for items in [
         &["-1"][..],
+        &["+0"],
         &["2147483648"],
         &["2.5"],
         &[""],
@@ -90,13 +92,12 @@ async fn item_outside_index_format_answers_validation_failed() {
         &["0", "1"],
         &["0", "0"],
     ] {
-        let mut request = Request::post("/v1/notes");
+        let mut request = note_request(NOTES, ACCOUNT, ONE);
         for &item in items {
-            request = request.header("Idempotency-Item", item);
+            request
+                .headers_mut()
+                .append("Idempotency-Item", HeaderValue::from_static(item));
         }
-        let request = request
-            .body(Body::empty())
-            .expect("a request can carry an invalid idempotency item");
         let (status, headers, body) = call(router.clone(), request).await;
 
         assert_eq!(

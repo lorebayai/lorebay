@@ -1,3 +1,4 @@
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,9 +16,16 @@ use crate::entity::rate_limit::{ActiveModel, Column, Entity, Model};
 use crate::{AttemptLimit, Decision, RateLimitCapabilities, RateLimitStore};
 
 /// Every process connected to the database sees the same counts and waits.
+#[derive(Clone)]
 pub struct DatabaseRateLimitStore {
     database: Database,
     clock: Arc<dyn Clock>,
+}
+
+impl Debug for DatabaseRateLimitStore {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> FmtResult {
+        formatter.write_str("DatabaseRateLimitStore")
+    }
 }
 
 impl DatabaseRateLimitStore {

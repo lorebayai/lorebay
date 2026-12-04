@@ -57,6 +57,7 @@ pub enum ItemState {
 }
 
 /// Permission to run the item, its committed outcome, or a refusal of its claim.
+#[derive(Debug)]
 pub enum ItemClaim {
     Fresh(FreshItem),
     Recorded(RecordedOutcome),
@@ -77,6 +78,7 @@ pub struct ItemCall {
 }
 
 /// An item whose outcome belongs in the same transaction as the write.
+#[derive(Debug)]
 pub struct FreshItem {
     run_id: Uuid,
     item: u32,
