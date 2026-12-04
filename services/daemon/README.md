@@ -12,7 +12,7 @@ Run moon and Cargo from the repo root. Cargo needs the web files that
 ```bash
 moon run services/daemon:format services/daemon:lint services/daemon:build services/daemon:test \
   services/daemon:integration services/daemon:integration-postgres
-moon run libs/rust/daemon-migration:generate-entities
+moon run libs/rust/auth:generate-entities
 cargo run -p lorebay-daemon -- hash-password < /path/to/password.txt
 cargo run -p lorebay-daemon -- --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd hash-password < /path/to/password.txt
@@ -21,10 +21,12 @@ lorebayd readiness --config /path/to/lorebayd.json \
   --dotenv /path/to/lorebayd.env
 ```
 
-The second command regenerates Lorebay's entities. Startup applies the library's
-migrations, then Lorebay's. Until the first fixed deployment, schema changes may
-require recreating the data directory; the affected artifact's CHANGELOG says
-when this is needed. The users file recreates the library person records.
+The second command regenerates auth's entities. Startup applies the ordered
+OSS migrations under one lock, recorded in `lorebay_migration`; this Host
+registers no additional migrations. Until the first fixed deployment, schema
+changes may require recreating the data directory; the affected artifact's
+CHANGELOG says when this is needed. The users file recreates the library
+person records.
 
 `readiness` uses both flags and probes HTTP `/readyz` on the configured port
 (loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts

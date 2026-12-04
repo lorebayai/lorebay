@@ -1,3 +1,7 @@
+#![cfg(test)]
+
+mod migrations;
+
 use std::time::Duration;
 
 use axum::Router;

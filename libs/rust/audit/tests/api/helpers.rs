@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use futures_util::future::{BoxFuture, ready};
 use lorebay_audit::AuditGate;
 use lorebay_core::{ChangeConsumer, Event, EventLog, EventWake, LogConsumerJob};
-use lorebay_database::{Backend, Database, DatabaseOptions, migrate_database};
+use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
 };
@@ -129,11 +129,7 @@ pub async fn test_database() -> Result<TestDatabase> {
     let url = Secret::from(url);
     let options = DatabaseOptions::from_url(url.clone())?;
     let admin = options.connect_for_migrations().await?;
-    migrate_database(&admin, async |transaction| {
-        Migrator::up(transaction, None).await?;
-        Ok(())
-    })
-    .await?;
+    migrate(&admin, Migrator, HostMigrations::default()).await?;
     admin.close().await?;
     let database = Database::connect(&options).await?;
     let leases: Arc<dyn JobLeases> = match backend() {

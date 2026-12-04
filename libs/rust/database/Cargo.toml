@@ -10,8 +10,8 @@ publish.workspace = true
 
 [features]
 default = []
-postgres = ["sea-orm/sqlx-postgres", "sqlx/postgres", "sqlx/tls-rustls-aws-lc-rs"]
-sqlite = ["sea-orm/sqlx-sqlite", "sqlx/sqlite", "dep:fluent-uri"]
+postgres = ["sea-orm/sqlx-postgres", "sea-orm-migration/sqlx-postgres", "sqlx/postgres", "sqlx/tls-rustls-aws-lc-rs"]
+sqlite = ["sea-orm/sqlx-sqlite", "sea-orm-migration/sqlx-sqlite", "sqlx/sqlite", "dep:fluent-uri"]
 
 [dependencies]
 anyhow.workspace = true
@@ -20,6 +20,7 @@ fluent-uri = { workspace = true, optional = true }
 lorebay-types.workspace = true
 opentelemetry.workspace = true
 sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
+sea-orm-migration.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "time"] }

@@ -10,7 +10,6 @@ fileGroups:
 tasks:
   integration:
     inputs:
-      - "/libs/rust/core-migration/**/*"
       - "/libs/rust/testkit/src/**/*"
     options:
       cache: false
@@ -23,9 +22,38 @@ tasks:
       - "/.moon/check-layers.sh"
       - "/.moon/layers.toml"
       - "/**/Cargo.toml"
-      - "/libs/rust/core-migration/src/**/*"
       - "/libs/rust/testkit/src/**/*"
   test:
     inputs:
-      - "/libs/rust/core-migration/src/**/*"
       - "/libs/rust/testkit/src/**/*"
+  generate-entities:
+    command: "bash ci/generate-entities.sh core"
+    inputs:
+      - "/ci/generate-entities.sh"
+      - "entity-tables.txt"
+      - "/libs/rust/server/scripts/entity-generation.sh"
+      - "/libs/rust/*/src/migration/**/*"
+      - "/libs/rust/server/src/**/*"
+      - "/libs/rust/database/src/**/*"
+      - "/**/Cargo.toml"
+      - "/Cargo.lock"
+      - "src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+      runFromWorkspaceRoot: true
+  entities-check:
+    command: "bash ci/generate-entities.sh core --check"
+    inputs:
+      - "/ci/generate-entities.sh"
+      - "entity-tables.txt"
+      - "/libs/rust/server/scripts/entity-generation.sh"
+      - "/libs/rust/*/src/migration/**/*"
+      - "/libs/rust/server/src/**/*"
+      - "/libs/rust/database/src/**/*"
+      - "/**/Cargo.toml"
+      - "/Cargo.lock"
+      - "src/entity/**/*"
+    options:
+      cache: false
+      runFromWorkspaceRoot: true

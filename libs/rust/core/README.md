@@ -2,7 +2,7 @@
 
 Core operations, authorization rules, and interfaces for tenants, their
 people, spaces and their content. With `lorebay-types`,
-`lorebay-core-migration` and `lorebay-mcp` it forms the library: the features
+`lorebay-database` and `lorebay-mcp` it forms the library: the features
 every Host shares, namely tenants, spaces, tasks, checkpoints, files,
 Knowledge, requests and the MCP tools. `lorebayd` is the first Host built on
 it, and a Host in another repository depends on the crates it needs.
@@ -13,18 +13,20 @@ it, and a Host in another repository depends on the crates it needs.
 | --- | --- | --- |
 | `lorebay-types` | The secret type, SHA-256 hashing, the cursor codec and time conversion; no database, MCP or async dependency | You need only these, as a command-line client that keeps a token secret does |
 | `lorebay-core` | The operations, their rules, the interfaces a Host implements and the data layer | You build a Host that serves spaces and their content |
-| `lorebay-core-migration` | The library's schema migrations and its `Migrator` | You depend on core: the Host applies the library's schema |
-| `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP; a Host without MCP depends on core and migration only |
+| `lorebay-database` | Database connections and the locked migration runner | Your Host applies Core and Host migrations |
+| `lorebay-mcp` | The MCP tools and the router a Host mounts | Your Host also serves agents over MCP |
+| `lorebay-server` | The complete OSS migrator and server builder | Your Host applies the OSS set or builds on the server |
 
 Core brings in types. Pin every library crate you use to the same full
 commit SHA with `rev`, and enable the database feature you need on the
-crates that select a driver. For Postgres, with all four:
+crates that select a driver. For Postgres, with all five:
 
 ```toml
 [dependencies]
 lorebay-core = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
-lorebay-core-migration = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
+lorebay-database = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
 lorebay-mcp = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
+lorebay-server = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>", features = ["postgres"] }
 lorebay-types = { git = "https://github.com/lorebayai/lorebay", rev = "<commit>" }
 ```
 
@@ -34,16 +36,17 @@ repository pins. Use the releases of the public dependencies that the root
 
 Implement the four interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these
-records. Apply the
-library's `Migrator::up_in_transaction` inside the Host's locked startup
-transaction before any Host migration and before running any operation.
-Host transactions own commit and rollback.
+records. Core's `migrations()` returns its create migrations in order. Hosts
+get the complete `OssMigrator` from `lorebay-server` and register their own
+migrator through `HostMigrations::of::<M>()` on `ServerBuilder::migrations`.
+A Host assembling its own server calls `lorebay_database::migrate` with that
+OSS migrator and its host descriptor before operations. The runner owns
+locking, commit and rollback.
 The root [CHANGELOG.md](../../../CHANGELOG.md) lists what changed.
 
-For the event log, apply `lorebay_core::migrations()` and
-`lorebay_jobs::migrations()` alongside the domain `Migrator` before using
-the runtime. Call `register_positions` at startup to save each log
-consumer's first position before accepting writes or starting process roles.
+The OSS migrator creates the event log's and jobs' tables. Call
+`register_positions` at startup to save each log consumer's first position
+before accepting writes or starting process roles.
 `EventLog::append` records events with exactly one tenant or account and
 calls in-write consumers with assigned positions, stored timestamps, and
 ascending unique recipient IDs.
@@ -69,5 +72,5 @@ Run the Postgres and SQLite scenarios with
 `moon run libs/rust/core:integration`. The Postgres scenarios need Docker.
 The test kit starts a Postgres 18.7 container on demand and keeps it running
 while any scenario in the test process holds a database.
-Run `moon run libs/rust/core-migration:generate-entities` to regenerate the
+Run `moon run libs/rust/core:generate-entities` to regenerate the
 core entities from a disposable database.

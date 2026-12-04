@@ -21,8 +21,6 @@ clap.workspace = true
 lorebay-auth.workspace = true
 lorebay-config.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite", "postgres"] }
-lorebay-core-migration = { workspace = true, features = ["sqlite", "postgres"] }
-lorebay-daemon-migration.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true

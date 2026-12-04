@@ -389,21 +389,47 @@ async fn write_conflicting_table(database: &DatabaseConnection, table: &str) {
 
 async fn assert_migration_histories(path: &Path) {
     let database = connect_without_foreign_keys(path).await;
-    for (table, version) in [
-        ("space_migration", "m20261125_000001_create_space_tables"),
-        ("seaql_migrations", "m20261125_000001_create_product_tables"),
-    ] {
-        let rows = database
-            .query_all(
-                Query::select()
-                    .column(Alias::new("version"))
-                    .from(Alias::new(table)),
-            )
-            .await
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].try_get::<String>("", "version").unwrap(), version);
-    }
+    let rows = database
+        .query_all(
+            Query::select()
+                .column(Alias::new("version"))
+                .from(Alias::new("lorebay_migration"))
+                .order_by(Alias::new("version"), Order::Asc),
+        )
+        .await
+        .unwrap();
+    let actual: Vec<String> = rows
+        .into_iter()
+        .map(|row| row.try_get("", "version").unwrap())
+        .collect();
+    let expected = [
+        "01_create_tenancy",
+        "02_create_accounts",
+        "03_create_agents",
+        "04_create_spaces",
+        "05_create_tasks",
+        "06_create_knowledge",
+        "07_create_requests",
+        "08_create_files",
+        "09_create_events",
+        "10_create_storage",
+        "11_create_http",
+        "12_create_jobs",
+        "13_create_live",
+        "14_create_notifications",
+        "15_create_audit",
+        "16_create_sign_up",
+        "17_create_profile",
+        "18_create_server",
+    ]
+    .map(|suffix| format!("m20261201_{suffix}"));
+    assert_eq!(actual, expected);
+    let tables = table_names(&database).await;
+    assert!(
+        !tables
+            .iter()
+            .any(|name| name == "space_migration" || name == "seaql_migrations")
+    );
     for table in ["space", "space_person"] {
         let rows = database
             .query_all(
@@ -727,3 +753,5 @@ async fn startup_refuses_reserved_tenant_slug() {
     }
     assert!(!data.exists());
 }
+
+mod migrations;

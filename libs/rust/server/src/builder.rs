@@ -10,6 +10,7 @@ use lorebay_auth::{
     default_token_verifier,
 };
 use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
+use lorebay_database::{HostMigrations, migrate};
 use lorebay_http::{RateLimitStore, default_rate_limit_store};
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
 use lorebay_live::{LiveBus, default_live_bus};
@@ -19,7 +20,6 @@ use lorebay_renderer::{PreviewRenderer, default_preview_renderer};
 use lorebay_storage::{BlobStore, KeyProvider, default_blob_store, default_key_provider};
 use lorebay_types::{Clock, Parts, PublicUrl, Surface, SystemClock};
 use sea_orm::DatabaseConnection;
-use sea_orm_migration::MigrationTrait;
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
@@ -27,7 +27,7 @@ use crate::consumers::oss_consumers;
 use crate::jobs::oss_jobs;
 use crate::router::router;
 use crate::{
-    AppState, HostRoute, LocalDirectory, OrgDirectory, ReleaseGates, ServerConfig,
+    AppState, HostRoute, LocalDirectory, OrgDirectory, OssMigrator, ReleaseGates, ServerConfig,
     default_org_directory, default_release_gates,
 };
 use crate::{create_data_directory, library_settings, library_state};
@@ -42,8 +42,7 @@ pub struct ServerBuilder {
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     jobs: Vec<Arc<dyn Job>>,
     mcp_tools: Vec<McpTool>,
-    // TODO(#341): run the OSS migrations, then these, under one lock.
-    migrations: Vec<Box<dyn MigrationTrait>>,
+    migrations: HostMigrations,
     notification_types: Vec<NotificationType>,
     routes: Vec<HostRoute>,
     surfaces: &'static [Surface],
@@ -75,7 +74,7 @@ impl Server {
             consumers: Vec::new(),
             jobs: Vec::new(),
             mcp_tools: Vec::new(),
-            migrations: Vec::new(),
+            migrations: HostMigrations::default(),
             notification_types: Vec::new(),
             routes: Vec::new(),
             surfaces: &[],
@@ -153,7 +152,7 @@ impl ServerBuilder {
     }
 
     /// Sets the host's own migrations, which run after every OSS migration.
-    pub fn migrations(mut self, migrations: Vec<Box<dyn MigrationTrait>>) -> Self {
+    pub fn migrations(mut self, migrations: HostMigrations) -> Self {
         self.migrations = migrations;
         self
     }
@@ -249,6 +248,7 @@ impl ServerBuilder {
         .await?;
         self.parts.insert(database.clone());
         let result = async {
+            migrate(&database, OssMigrator, take(&mut self.migrations)).await?;
             self.open_library(&database).await?;
             AppState::new(&self.parts)
         }

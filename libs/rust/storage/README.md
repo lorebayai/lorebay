@@ -24,6 +24,8 @@ Run from the repository root:
 ```bash
 moon run libs/rust/storage:format libs/rust/storage:lint libs/rust/storage:build
 moon run libs/rust/storage:integration libs/rust/storage:integration-postgres
+moon run libs/rust/storage:generate-entities
+moon run libs/rust/storage:entities-check
 ```
 
 The scenarios start an S3-compatible test service in Docker. Postgres

@@ -41,7 +41,7 @@ jobs:
       - name: Cache Entity Generator
         env:
           CI: ""
-        run: moon run libs/rust/core-migration:entity-generator
+        run: moon run libs/rust/server:entity-generator
       - name: Run Cargo Warmup
         if: steps.cargo-cache.outputs.cache-hit != 'true'
         run: moon run :lint :build --query "taskToolchain=rust"

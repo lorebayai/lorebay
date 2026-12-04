@@ -1,11 +1,10 @@
 use std::fmt;
 use std::future::Future;
-use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Error, Result};
 use axum::Router;
 use axum::extract::{FromRef, State};
 use axum::response::{IntoResponse, Response};
@@ -15,16 +14,16 @@ use lorebay_auth::{
     caller_resolver, sync_people,
 };
 use lorebay_core::{CallerResolver, LibraryState};
-use lorebay_core_migration::Migrator as LibraryMigrator;
-use lorebay_daemon_migration::Migrator as ProductMigrator;
-use lorebay_database::DATABASE_FILE;
+use lorebay_database::{DATABASE_FILE, HostMigrations, migrate};
 use lorebay_http::{Envelope, MemoryRateLimitStore, RateLimitStore, serve};
-use lorebay_server::{LocalDirectory, create_data_directory, library_settings, library_state};
+use lorebay_server::{
+    LocalDirectory, MigrationRefusal, OssMigrator, create_data_directory, library_settings,
+    library_state,
+};
 use lorebay_types::{Clock, Parts, PublicUrl, SystemClock};
 use lorebay_web_api::{LocalFiles, WebApiState, file_routes};
-use sea_orm::sea_query::{Alias, DynIden, Expr, ExprTrait, Func, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend};
-use sea_orm_migration::{MigratorTrait, SchemaManager, seaql_migrations};
+use sea_orm::sea_query::{Alias, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -121,13 +120,6 @@ const MCP_SERVER_NAME: &str = "lorebayd";
 const HEALTH_PATH: &str = "/healthz";
 const READINESS_PATH: &str = "/readyz";
 const API_PREFIX: &str = "/api/v1";
-const EARLIER_LIBRARY_MIGRATIONS: &[&str] = &["m20261118_000001_create_space_tables"];
-const EARLIER_PRODUCT_MIGRATIONS: &[&str] = &[
-    "m20261116_000001_create_tables",
-    "m20261118_000001_create_product_tables",
-];
-const EARLIER_FILE_TABLE: &str = "space_artifact";
-const TENANT_TABLE: &str = "space_tenant";
 
 impl fmt::Debug for ServerState {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -168,7 +160,8 @@ async fn open_database(config: &Config) -> Result<DatabaseConnection> {
     let database =
         lorebay_database::open_database(config.database_url.as_deref(), &config.data_directory)
             .await?;
-    if let Err(error) = migrate_database(&database, &config.data_directory).await {
+    if let Err(error) = migrate(&database, OssMigrator, HostMigrations::default()).await {
+        let error = migration_failure(&database, config, error).await;
         database.close().await.with_context(|| {
             format!("could not close database after startup failure: {error:#}")
         })?;
@@ -177,89 +170,38 @@ async fn open_database(config: &Config) -> Result<DatabaseConnection> {
     Ok(database)
 }
 
-async fn migrate_database(database: &DatabaseConnection, directory: &Path) -> Result<()> {
-    lorebay_database::migrate_database(database, async |transaction| {
-        reject_earlier_data_directory(transaction, directory).await?;
-        ProductMigrator::up_in_transaction(transaction)
+async fn migration_failure(database: &DatabaseConnection, config: &Config, error: Error) -> Error {
+    match error.downcast_ref::<MigrationRefusal>() {
+        Some(MigrationRefusal::EarlierSchema) => earlier_schema_message(database, config)
             .await
-            .with_context(|| {
-                if database.get_database_backend() == DbBackend::Postgres {
-                    "could not migrate database selected by database_url".to_owned()
-                } else {
-                    format!(
-                        "could not migrate database {}",
-                        directory.join(DATABASE_FILE).display()
-                    )
-                }
-            })
-    })
-    .await
+            .map_or_else(|error| error, Error::msg),
+        Some(MigrationRefusal::NewerBuild { .. }) => error,
+        None => error.context(if database.get_database_backend() == DbBackend::Postgres {
+            "could not migrate database selected by database_url".to_owned()
+        } else {
+            format!(
+                "could not migrate database {}",
+                config.data_directory.join(DATABASE_FILE).display()
+            )
+        }),
+    }
 }
 
-async fn reject_earlier_data_directory(
-    transaction: &DatabaseTransaction,
-    directory: &Path,
-) -> Result<()> {
-    let manager = SchemaManager::new(transaction);
-    if has_earlier_schema_migration(
-        transaction,
-        LibraryMigrator::migration_table_name(),
-        EARLIER_LIBRARY_MIGRATIONS,
-    )
-    .await?
-        || has_earlier_schema_migration(
-            transaction,
-            ProductMigrator::migration_table_name(),
-            EARLIER_PRODUCT_MIGRATIONS,
-        )
-        .await?
-        || manager.has_table(EARLIER_FILE_TABLE).await?
-        || (manager
-            .has_table(LibraryMigrator::migration_table_name().to_string())
+async fn earlier_schema_message(database: &DatabaseConnection, config: &Config) -> Result<String> {
+    if database.get_database_backend() == DbBackend::Postgres {
+        let name: String = database
+            .query_one(Query::select().expr(Func::cust(Alias::new("current_database"))))
             .await?
-            && !manager.has_table(TENANT_TABLE).await?)
-    {
-        if transaction.get_database_backend() == DbBackend::Postgres {
-            let database: String = transaction
-                .query_one(Query::select().expr(Func::cust(Alias::new("current_database"))))
-                .await?
-                .context("Postgres did not return its current database")?
-                .try_get_by_index(0)?;
-            anyhow::bail!(
-                "Postgres database {database} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."
-            );
-        }
-        anyhow::bail!(
-            "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
-            directory.display()
-        );
+            .context("Postgres did not return its current database")?
+            .try_get_by_index(0)?;
+        return Ok(format!(
+            "Postgres database {name} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."
+        ));
     }
-    Ok(())
-}
-
-async fn has_earlier_schema_migration(
-    transaction: &DatabaseTransaction,
-    history: DynIden,
-    migrations: &[&str],
-) -> Result<bool> {
-    if !SchemaManager::new(transaction)
-        .has_table(history.to_string())
-        .await?
-    {
-        return Ok(false);
-    }
-    Ok(transaction
-        .query_one(
-            Query::select()
-                .column(seaql_migrations::Column::Version)
-                .from(history)
-                .and_where(
-                    Expr::col(seaql_migrations::Column::Version).is_in(migrations.iter().copied()),
-                )
-                .limit(1),
-        )
-        .await?
-        .is_some())
+    Ok(format!(
+        "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
+        config.data_directory.display()
+    ))
 }
 
 async fn serve_until_shutdown(
