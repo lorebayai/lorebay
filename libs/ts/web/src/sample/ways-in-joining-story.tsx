@@ -1,0 +1,220 @@
+"use client";
+
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  ConsentView,
+  type ConsentPostDestination,
+  type ConsentRequest,
+  type ConsentViewProps,
+} from "../views/agents/joining/consent-view";
+import { ConnectorView } from "../views/agents/joining/connector-view";
+import {
+  connectorFixture,
+  connectorStates,
+  consentFixture,
+  consentStates,
+  consentTools,
+} from "./ways-in";
+import styles from "./ways-in-joining-story.module.css";
+
+export type ConsentStoryState = keyof typeof consentStates;
+export type ConnectorStoryState = keyof typeof connectorStates;
+type ConsentScreen = ConsentViewProps["state"];
+
+export type ConsentStoryProps = {
+  state: ConsentStoryState;
+  outcome?: "connected" | "lapsed" | "offline";
+};
+
+function consentData(state: ConsentStoryState) {
+  const viewer = state === "viewer";
+  const request: ConsentRequest =
+    state === "add-tool" || state === "added-tool" || state === "add-canceled"
+      ? consentFixture.addTool
+      : state === "add-agent" || state === "added-agent"
+        ? consentFixture.addAgent
+        : viewer
+          ? { kind: "connect", person: consentFixture.viewer }
+          : consentFixture.connect;
+  const choices =
+    state === "choose-posting" ||
+    state === "posts-privately" ||
+    state === "posts-shared" ||
+    state === "declared-shared";
+
+  if (state === "short" || state === "worst-case") {
+    const data =
+      state === "short" ? consentFixture.short : consentFixture.worst;
+    return {
+      tool: { ...consentTools.cursor, name: data.tool, terms: undefined },
+      org: { ...consentFixture.org, name: data.org, initial: data.initial },
+      request: { kind: "connect", person: data.person } as const,
+      choices,
+    };
+  }
+
+  const tool =
+    request.kind !== "connect" ||
+    state === "this-computer" ||
+    state === "connected-local"
+      ? consentTools.claudeCode
+      : state === "unverified" || state === "connected-unverified"
+        ? consentTools.cursor
+        : state === "unknown-terms"
+          ? { ...consentTools.cursor, terms: undefined }
+          : choices
+            ? consentTools.ledger
+            : consentTools.codex;
+  return { tool, request, choices, org: consentFixture.org };
+}
+
+function initialScreen(state: ConsentStoryState): ConsentScreen {
+  switch (state) {
+    case "connected":
+    case "connected-local":
+    case "connected-unverified":
+    case "added-tool":
+    case "added-agent":
+      return "connected";
+    case "canceled":
+    case "add-canceled":
+      return "canceled";
+    case "lapsed":
+    case "loading":
+      return state;
+    default:
+      return "prompt";
+  }
+}
+
+function ConsentFlow({ state, outcome }: ConsentStoryProps) {
+  const { tool, org, request, choices } = consentData(state);
+  const [screen, setScreen] = useState<ConsentScreen>(() =>
+    initialScreen(state),
+  );
+  const [posting, setPosting] = useState<ConsentPostDestination | null>(
+    state === "posts-privately"
+      ? "private"
+      : state === "posts-shared" || state === "declared-shared"
+        ? "shared"
+        : null,
+  );
+  const [busy, setBusy] = useState(state === "slow");
+  const [offline, setOffline] = useState(state === "offline");
+  const pending = useRef<number>(undefined);
+  const region = useRef<HTMLDivElement>(null);
+  const previous = useRef(screen);
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(pending.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (screen !== previous.current) {
+      region.current?.querySelector("h1")?.focus();
+      previous.current = screen;
+    }
+  }, [screen]);
+
+  function confirm(destination: ConsentPostDestination) {
+    if (pending.current !== undefined) return;
+    setPosting(destination);
+    setBusy(true);
+    setOffline(false);
+    pending.current = window.setTimeout(() => {
+      pending.current = undefined;
+      setBusy(false);
+      const next =
+        outcome ?? (state === "expires-on-connect" ? "lapsed" : "connected");
+      if (next === "offline") {
+        setOffline(true);
+      } else {
+        setScreen(next);
+      }
+    }, 500);
+  }
+
+  function cancel() {
+    window.clearTimeout(pending.current);
+    pending.current = undefined;
+    setScreen("canceled");
+  }
+
+  const prompt = {
+    state: "prompt",
+    tool,
+    org,
+    request,
+    readOnly: state === "viewer",
+    defaultDetailsOpen: state === "expanded" || state === "worst-case",
+    busy,
+    offline,
+    onConfirm: confirm,
+    onCancel: cancel,
+  } as const;
+
+  let view: ConsentViewProps;
+  switch (screen) {
+    case "prompt":
+      view = choices
+        ? {
+            ...prompt,
+
+            posting:
+              state === "declared-shared"
+                ? { kind: "declared", value: "shared" }
+                : { kind: "choose", value: posting, onChange: setPosting },
+          }
+        : { ...prompt };
+      break;
+    case "connected":
+    case "canceled":
+      view = { state: screen, tool: tool.name, request };
+      break;
+    case "lapsed":
+    case "loading":
+      view = { state: screen };
+      break;
+  }
+
+  return (
+    <div ref={region}>
+      <ConsentView {...view} />
+    </div>
+  );
+}
+
+export function ConsentStory(props: ConsentStoryProps) {
+  return <ConsentFlow key={props.state} {...props} />;
+}
+
+export function ConnectorStory({ state }: { state: ConnectorStoryState }) {
+  if (state === "loading") return <ConnectorView state="loading" />;
+  const { title, name, address, shortAddress, longAddress, diagrams } =
+    connectorFixture;
+  return (
+    <div className={state === "narrow" ? styles.narrow : undefined}>
+      <ConnectorView
+        key={state}
+        state="ready"
+
+        title={title}
+        name={name}
+        address={
+          state === "no-address"
+            ? undefined
+            : state === "short"
+              ? shortAddress
+              : state === "worst-case"
+                ? longAddress
+                : address
+        }
+        diagrams={diagrams}
+        addressCopied={state === "copied"}
+      />
+    </div>
+  );
+}

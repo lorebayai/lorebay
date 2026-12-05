@@ -1,0 +1,1120 @@
+import { useSampleCopy } from "./frame-search";
+import { sampleCounts } from "./frame";
+import { routePath } from "../routes";
+import { sampleBases } from "./ways-in";
+import { sampleActor } from "./story-account";
+import { withStoryPins } from "./story-pin-controls";
+import {
+  SpaceSettingsView,
+  type SpaceSetting,
+  type SpaceSettingsConfirmation,
+  type SpaceAdvancedSettings,
+} from "../views/spaces/spaces/space-settings/space-settings-view";
+import { SampleAppFrame } from "./frame-search";
+import { entryCount } from "../views/spaces/knowledge/library/model";
+import { AgentMark } from "@lorebay/ui/agent-mark";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
+import { Button } from "@lorebay/ui/button";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { Tile } from "@lorebay/ui/tile";
+import { world } from "@lorebay/ui/story-data";
+import {
+  Archive,
+  ArrowUpRight,
+  Bot,
+  Copy,
+  Lock,
+  Settings2,
+} from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  activeCrewAgents,
+  historicalSpaceSlugs,
+  currentSpaceFrame,
+  projectSpaceTask,
+  roomTaskRecords,
+  spaceWaitingRequests,
+  SpaceStoryDestination,
+  SpaceStoryLinks,
+  spaceGlyphs as glyphs,
+  spaceColors as colors,
+  settingsSpaceContext,
+  useSpaceStoryNavigation,
+  useSpaceStoryReader,
+  useSpaceStorySession,
+} from "./space-story-route";
+import { sharedFrame } from "./frame";
+import { knowledgeSample } from "./knowledge";
+import { crewAgentMembers } from "./people";
+import { goalAfterMemberChange, initialMemberState } from "./space-access";
+import { files } from "./space-files-data";
+import { listGoalFixtures } from "./space-goals";
+import { endSpaceWork } from "./space-story-effects";
+import { listTaskFixtures, pendingTaskRequests } from "./space-tasks";
+import {
+  addressState,
+  sampleSpaceNotice,
+  spaceStoryViewer,
+  spaceActor,
+} from "./spaces-shared";
+import css from "../views/spaces/spaces/space-content.module.css";
+import {
+  personalSpace,
+  personalSpaceAbout,
+  personalSpaceHolder,
+  personalSpaceJoinCode,
+  personalSpaceJoinPrompt,
+  personalSpaceNamespace,
+} from "./personal-space";
+import {
+  currentPersonalSpace,
+  PersonalSpaceDestination,
+  personalSpaceAddress,
+} from "./personal-space-route";
+import { restoredSpace } from "./story-session";
+
+const tools = [
+  "Claude Code",
+  "Claude app",
+  "ChatGPT",
+  "Codex",
+  "Cursor",
+  "Other compatible tool",
+];
+const advancedStates = new Set([
+  "advanced",
+  "personal-advanced",
+  "new-agent",
+  "new-code",
+]);
+const denied = new Set(["viewer", "contributor", "read-only-viewer"]);
+const spaceTasks = listTaskFixtures("default");
+const spaceGoals = listGoalFixtures("default", true);
+const crewKnowledge = knowledgeSample("default").root;
+const spaceFiles = files.filter(({ kind }) => kind !== "link");
+const spaceLinks = files.filter(({ kind }) => kind === "link");
+const choices = (values: readonly string[]) =>
+  values.map((value) => ({ value }));
+
+function Actor({ name }: { name: string }) {
+  const actor = spaceActor(name);
+  return actor.kind === "agent" ? (
+    <AgentMark {...actor.agent} nested />
+  ) : (
+    <AgentMark name={name} harness="chatgpt" nested />
+  );
+}
+
+function Faces({ names }: { names: readonly string[] }) {
+  return (
+    <span className={css.actor} role="img" aria-label={names.join(", ")}>
+      {names.map((name) => (
+        <Avatar key={name} size="sm" aria-hidden="true">
+          <AvatarFallback>{name.slice(0, 1)}</AvatarFallback>
+        </Avatar>
+      ))}
+    </span>
+  );
+}
+
+type Confirmation =
+  | "archive"
+  | "delete"
+  | "code"
+  | { kind: "visibility" | "connect"; value: string };
+export type SpaceData = {
+  name: string;
+  slug: string;
+  formerSlugs: readonly string[];
+  about: string;
+  icon: keyof typeof glyphs;
+  color: keyof typeof colors;
+  visibility: "Open" | "Private";
+  personRole: string;
+  invites: string;
+  agentRole: "Contributor" | "Viewer";
+  approval: "Waits for a lead’s OK" | "Joins at once";
+  tool: string;
+  code: number;
+  archived: boolean;
+  archive?: { by: string; date: string };
+  deleted: boolean;
+  connected: readonly string[];
+};
+
+function seed(
+  state: string,
+  population: readonly { name: string }[] = crewAgentMembers,
+  holder = personalSpaceHolder,
+) {
+  const personal = state.startsWith("personal");
+  const archived = ["archived", "delete"].includes(state);
+  const roster = initialMemberState(
+    "default",
+    undefined,
+    personal ? personalSpace.id : undefined,
+  );
+  const base = personal ? { ...roster, rows: [holder] } : roster;
+  const effects = archived
+    ? endSpaceWork(
+        base,
+        spaceTasks,
+        spaceGoals,
+        "Crew launch was archived.",
+        Date.UTC(2026, 10, 25),
+        "archive",
+      )
+    : base;
+  const record: SpaceData = {
+    formerSlugs: [],
+    archive: archived ? { by: "Elena Ortiz", date: "Nov 25" } : undefined,
+    name: personal
+      ? personalSpace.name
+      : state === "worst-case"
+        ? "إطلاق خدمة الجدولة الميدانية · Подготовка к запуску выездной службы"
+        : "Crew launch",
+    slug: personal ? personalSpace.id : "crew",
+    about: personal
+      ? personalSpaceAbout
+      : "Launch the Crew plan with clear limits and support.",
+    icon: "tag",
+    color: "Teal",
+    visibility: state === "private" ? "Private" : "Open",
+    personRole: "Contributor",
+    invites: "Owners and admins",
+    agentRole: "Contributor",
+    approval: state === "new-agent" ? "Waits for a lead’s OK" : "Joins at once",
+    tool: state === "agents" ? "" : "Claude Code",
+    code: 0,
+    archived,
+    deleted: state === "deleted",
+    connected: personal
+      ? personalSpaceHolder.agents.map(({ name }) => name)
+      : archived
+        ? []
+        : population.map(({ name }) => name),
+  };
+  return { record, effects };
+}
+
+const editorSeeds: Readonly<Record<string, string>> = {
+  "editing-name": "name",
+  "address-taken": "slug",
+  access: "visibility",
+  agents: "tool",
+};
+
+function SpaceSettingsScenario({
+  state = "default",
+  phone = false,
+}: {
+  state?: string;
+  phone?: boolean;
+}) {
+  const personal = state.startsWith("personal");
+  const clipboard = useSampleCopy(phone);
+  const linkSession = useSpaceStorySession();
+  const [opening] = useState(() =>
+    seed(state, activeCrewAgents(linkSession), linkSession.personalHolder),
+  );
+  const personalScope = currentPersonalSpace(linkSession);
+  const seedSpace = opening.record;
+  const space =
+    (personal ? linkSession.personalSettings : linkSession.settings) ??
+    seedSpace;
+  const spaceMembers = personal
+    ? linkSession.personalMembers
+    : linkSession.members;
+  const effects = spaceMembers.state ?? opening.effects;
+  const connected = personal
+    ? (
+        effects.rows.find(({ id }) => id === personalSpaceHolder.id) ??
+        linkSession.personalHolder
+      ).agents
+        .filter(({ name }) => space.connected.includes(name))
+        .map(({ id, name }) => ({
+          id,
+          name,
+          sponsor: personalSpaceHolder.name,
+          vendor: "Anthropic",
+        }))
+    : activeCrewAgents(linkSession, space.connected);
+  const setSettings = personal
+    ? linkSession.setPersonalSettings
+    : linkSession.setSettings;
+  const updateMembers = spaceMembers.update;
+  useEffect(() => {
+    if (!personal) setSettings((current) => current ?? seedSpace);
+    if (seedSpace.archived)
+      updateMembers((current) => current ?? opening.effects);
+  }, [opening, personal, seedSpace, setSettings, updateMembers]);
+  function setSpace(update: (current: SpaceData) => SpaceData) {
+    setSettings((current) => {
+      const before = current ?? seedSpace;
+      const next = update(before);
+      return before.slug === next.slug
+        ? next
+        : { ...next, formerSlugs: [...before.formerSlugs, before.slug] };
+    });
+  }
+  const [advanced, setAdvanced] = useState(advancedStates.has(state));
+  const [edit, setEdit] = useState<string | undefined>(editorSeeds[state]);
+  const [saved, setSaved] = useState<string>();
+  const [confirmation, setConfirmation] = useState<Confirmation | undefined>(
+    state === "archive" || state === "delete"
+      ? state
+      : state === "new-code"
+        ? "code"
+        : undefined,
+  );
+  const [receipt, setReceipt] = useState("");
+  const [copied, setCopied] = useState(false);
+  const [recovered, setRecovered] = useState(false);
+  const [shortcuts, setShortcuts] = useState(true);
+  const inheritedReader = useSpaceStoryReader();
+  const [destination, setDestination] = useSpaceStoryNavigation();
+  const unavailable = denied.has(state) || space.deleted;
+  const availability = unavailable ? "no-access" : addressState(state);
+  const owner =
+    (inheritedReader
+      ? inheritedReader.access.role === "Owner"
+      : state !== "admin") && !unavailable;
+  const namespaceHeld = state.startsWith("read-only");
+  const offline = state === "offline" && !recovered;
+  const writable =
+    !unavailable &&
+    !space.archived &&
+    !offline &&
+    !namespaceHeld &&
+    (inheritedReader?.writable ?? true);
+  const mayArchive = owner && !space.archived && !offline;
+  const namespace = personal ? personalSpaceNamespace : sharedFrame.namespace;
+  const code = personal
+    ? personalSpaceJoinCode(space)
+    : space.code === 0
+      ? "crew-48q"
+      : `crew-${String(62 + space.code)}h`;
+  const href = `${namespace.href}/${space.slug}`;
+  const fixtureViewer = spaceStoryViewer(state);
+  const reader = inheritedReader?.viewer.name ?? fixtureViewer.name;
+  const fixtureActor = sampleActor(fixtureViewer);
+  const authority = {
+    name: reader,
+    role: inheritedReader?.access.role ?? "Owner",
+    writable,
+  };
+  const currentTasks = personal
+    ? []
+    : roomTaskRecords(linkSession, "crew", authority).map((task) =>
+        projectSpaceTask(linkSession, task, authority, effects),
+      );
+  const currentGoals = personal
+    ? []
+    : spaceGoals.map((goal) =>
+        goalAfterMemberChange(
+          linkSession.goals.read(goal) ?? goal,
+          effects,
+          reader,
+        ),
+      );
+  const extraRequests = personal
+    ? []
+    : spaceWaitingRequests(linkSession).filter(
+        ({ target, id, kind }) =>
+          target.spaceId === "crew" &&
+          !currentTasks.some(
+            (task) =>
+              task.key === target.objectKey &&
+              pendingTaskRequests(task).some(
+                (request) => request.id === id || kind === "Review",
+              ),
+          ) &&
+          !currentGoals.some((goal) => goal.request?.id === id),
+      );
+  const activeTaskCount = currentTasks.filter(
+    ({ status, group }) =>
+      status === "working" || status === "quiet" || group === "waiting",
+  ).length;
+  const activeGoalCount = currentGoals.filter(
+    ({ finished }) => !finished,
+  ).length;
+  const requestCount =
+    currentTasks.flatMap(pendingTaskRequests).length +
+    currentGoals.filter(
+      ({ key, request }) =>
+        request && !effects.withdrawnGoalRequests[`${key}:${request.id}`],
+    ).length +
+    extraRequests.length;
+  const joinText = personal
+    ? personalSpaceJoinPrompt({ name: space.name }, code)
+    : `Join ${space.name} in Rowanfield. Use ${sampleBases.mcp}/${world.org.slug} with join code ${code}. Keep Rowanfield’s material out of other organizations.`;
+  const archivedBy = space.archive;
+  const archiveBy = archivedBy && (
+    <span className={css.actor}>
+      Archived by <Faces names={[archivedBy.by]} /> {archivedBy.by} ·{" "}
+      {archivedBy.date}
+    </span>
+  );
+
+  function update(patch: Partial<SpaceData>) {
+    setSpace((current) => ({ ...current, ...patch }));
+  }
+  function begin(id?: string) {
+    setEdit(id);
+    setSaved(undefined);
+  }
+  function finish(id: string) {
+    setEdit(undefined);
+    setSaved(id);
+  }
+  function save<K extends keyof SpaceData>(key: K, value: SpaceData[K]) {
+    update({ [key]: value });
+    finish(key);
+  }
+
+  function restore() {
+    setSpace(restoredSpace);
+    setCopied(false);
+    setReceipt(
+      "Space restored. Goals resume, and withdrawn requests stay withdrawn. Copy the new join prompt to bring agents back.",
+    );
+  }
+
+  function text(
+    key: "name" | "slug" | "about",
+    label: string,
+    input: string,
+    hint?: string,
+  ): SpaceSetting {
+    return {
+      id: key,
+      label,
+      value: key === "slug" ? "lorebay.example.com" + href : space[key],
+      hint: key === "slug" ? hint : undefined,
+      saved: saved === key,
+      edit: writable
+        ? {
+            label: `Edit ${label}`,
+            field: {
+              kind: "text",
+              label: input,
+              initial:
+                key === "slug" &&
+                state === "address-taken" &&
+                space.slug === "crew"
+                  ? "ops"
+                  : space[key],
+              hint,
+              maxLength: key === "about" ? 120 : undefined,
+              optional: key === "about",
+            },
+            error:
+              key === "slug" &&
+              state === "address-taken" &&
+              space.slug === "crew"
+                ? "Another space in Rowanfield uses this address."
+                : undefined,
+            onSave: (draft) => {
+              const value = draft;
+              if (key === "slug" && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(value))
+                return "Use lowercase letters, numbers and hyphens.";
+              if (
+                key === "slug" &&
+                value !== space.slug &&
+                [
+                  "settings",
+                  "spaces",
+                  ...(personal
+                    ? []
+                    : Object.keys(historicalSpaceSlugs).filter(
+                        (slug) => historicalSpaceSlugs[slug] !== "crew",
+                      )),
+                  ...(personal
+                    ? []
+                    : world.spaces
+                        .filter(({ id }) => id !== "crew")
+                        .map(({ id }) => id)),
+                ].includes(value)
+              )
+                return personal
+                  ? "Choose another address."
+                  : "Another space in Rowanfield uses this address.";
+              save(key, value);
+              return undefined;
+            },
+          }
+        : undefined,
+    };
+  }
+
+  function choice(
+    key: "personRole" | "invites" | "agentRole" | "approval",
+    label: string,
+    values: readonly string[],
+    hint?: string,
+  ): SpaceSetting {
+    return {
+      id: key,
+      label,
+      value: space[key],
+      hint,
+      saved: saved === key,
+      edit: writable
+        ? {
+            label: "Edit " + label,
+            field: {
+              kind: "radio",
+              label,
+              initial: space[key],
+              choices: choices(values),
+            },
+            onSave: (value) => {
+              save(key, value);
+              return undefined;
+            },
+          }
+        : undefined,
+    };
+  }
+
+  function link(label: string, target: string, icon = ArrowUpRight) {
+    return (
+      <Button
+        variant="ghost"
+        size="page-action"
+        trailingIcon={icon}
+        render={<a href={target} />}
+      >
+        {label}
+      </Button>
+    );
+  }
+  const sections: readonly {
+    title: string;
+    icon: typeof Settings2;
+    rows: readonly SpaceSetting[];
+  }[] = [
+    {
+      title: "General",
+      icon: Settings2,
+      rows: [
+        text("name", "Name", "Space name"),
+        text(
+          "slug",
+          "Address",
+          "Address",
+          "Old links work until another space takes the name.",
+        ),
+        text("about", "About", "About", "One line, up to 120 characters."),
+        {
+          id: "color",
+          label: "Icon and color",
+          value: (
+            <span className={css.actor}>
+              <Tile
+                size="sm"
+                icon={glyphs[space.icon]}
+                tone={colors[space.color]}
+              />
+              {space.color}
+            </span>
+          ),
+          saved: saved === "color",
+          edit: writable
+            ? {
+                label: "Edit icon and color",
+                field: {
+                  kind: "select",
+                  label: "Icon and color",
+                  initial: `${space.icon} · ${space.color}`,
+                  choices: choices(
+                    Object.keys(glyphs).flatMap((icon) =>
+                      Object.keys(colors).map((color) => `${icon} · ${color}`),
+                    ),
+                  ),
+                },
+                onSave: (value) => {
+                  const [icon, color] = value.split(" · ") as [
+                    keyof typeof glyphs,
+                    keyof typeof colors,
+                  ];
+                  update({ icon, color });
+                  finish("color");
+                  return undefined;
+                },
+              }
+            : undefined,
+        },
+      ],
+    },
+    {
+      title: "Access",
+      icon: Lock,
+      rows: [
+        choice(
+          "personRole",
+          "People who join",
+          ["Contributor", "Viewer"],
+          "Space roles set what people can do here.",
+        ),
+        choice("invites", "Who adds people", [
+          "Owners and admins",
+          "Contributors too",
+        ]),
+      ],
+    },
+    {
+      title: "Agents",
+      icon: Bot,
+      rows: [
+        {
+          id: "join",
+          label: "Join prompt",
+          value: writable ? (
+            <Disclosure>
+              <DisclosureTrigger>Show join prompt</DisclosureTrigger>
+              <DisclosurePanel>{joinText}</DisclosurePanel>
+            </Disclosure>
+          ) : (
+            "Paste it into your agent’s chat."
+          ),
+          action: writable ? (
+            <Button
+              variant="ghost"
+              leadingIcon={Copy}
+              onClick={() =>
+                void clipboard.copy(joinText).then((copied) => {
+                  if (copied) setCopied(true);
+                })
+              }
+            >
+              {copied ? "Copied" : "Copy"}
+            </Button>
+          ) : undefined,
+        },
+        {
+          id: "tool",
+          label: "Connected tool",
+          value: space.tool
+            ? `${space.tool} is connected`
+            : "Choose the tool you use with your agent.",
+          saved: saved === "tool",
+          edit: writable
+            ? {
+                label: "Edit connected tool",
+                field: {
+                  kind: "select",
+                  label: "Tool",
+                  initial: space.tool,
+                  choices: choices(tools),
+                  hint: "Finish connecting in the tool. Your join prompt stays the same.",
+                },
+                verb: "Connect tool",
+                onSave: (value) => {
+                  setConfirmation({ kind: "connect", value: value });
+                  return undefined;
+                },
+              }
+            : undefined,
+        },
+        {
+          id: "guidance",
+          label: "Guidance",
+          value: "Guidance for agents lives in Knowledge, marked Rule.",
+          action: link(
+            "Knowledge",
+            routePath("knowledge", {
+              namespace: world.org.slug,
+              space: space.slug,
+            }) + "?view=rules",
+          ),
+        },
+        ...(state === "new-agent"
+          ? [
+              {
+                id: "echo",
+                label: <Actor name="Echo" />,
+                value: "Waiting for a lead’s OK",
+                action: link(
+                  "Members",
+                  routePath("space_members", {
+                    namespace: world.org.slug,
+                    space: space.slug,
+                  }),
+                ),
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      title: "Danger zone",
+      icon: Archive,
+      rows: [
+        {
+          id: "archive",
+          label: "Archive",
+          value: "Keeps everything here read-only.",
+          action: mayArchive ? (
+            <Button
+              onClick={() => {
+                setConfirmation("archive");
+              }}
+            >
+              Archive…
+            </Button>
+          ) : undefined,
+        },
+        {
+          id: "delete",
+          label: "Delete",
+          value: space.archived
+            ? "Permanently deletes the space and everything it holds."
+            : "Only an archived space can be deleted.",
+          action:
+            owner && space.archived && !offline ? (
+              <Button
+                onClick={() => {
+                  setConfirmation("delete");
+                }}
+              >
+                Delete…
+              </Button>
+            ) : undefined,
+        },
+      ],
+    },
+  ];
+  const advancedSettings: SpaceAdvancedSettings = {
+    agentRole: {
+      value: space.agentRole,
+      defaultValue: "Contributor",
+      onSave: writable
+        ? (value) => {
+            if (value === "Contributor" || value === "Viewer")
+              save("agentRole", value);
+            return undefined;
+          }
+        : undefined,
+      onReset: writable
+        ? () => {
+            save("agentRole", "Contributor");
+          }
+        : undefined,
+    },
+    agentApproval: personal
+      ? undefined
+      : {
+          value: space.approval,
+          defaultValue: "Joins at once",
+          onSave: writable
+            ? (value) => {
+                if (
+                  value === "Joins at once" ||
+                  value === "Waits for a lead’s OK"
+                )
+                  save("approval", value);
+                return undefined;
+              }
+            : undefined,
+          onReset: writable
+            ? () => {
+                save("approval", "Joins at once");
+              }
+            : undefined,
+        },
+    joinCode: {
+      value: code,
+      defaultValue: "Issued when the space is created",
+      onReissue: writable
+        ? () => {
+            setConfirmation("code");
+          }
+        : undefined,
+    },
+  };
+  function closeConfirmation() {
+    setConfirmation(undefined);
+  }
+  function dialog(): SpaceSettingsConfirmation | undefined {
+    if (confirmation === "archive" && mayArchive)
+      return {
+        kind: "danger",
+        dialog: {
+          tone: "danger",
+          title: `Archive ${space.name}?`,
+          description: personal
+            ? "The space becomes read-only and leaves your space switcher."
+            : "The space becomes read-only and leaves everyone’s space switcher and Rowanfield’s default spaces.",
+          confirmLabel: "Archive the space",
+          cancelLabel: "Keep the space",
+          consequences: (
+            <>
+              <ul>
+                <li>
+                  {connected.length} agents disconnect and {activeTaskCount}{" "}
+                  working tasks are canceled.
+                </li>
+                <li>
+                  {requestCount} open requests are withdrawn. The asking agents
+                  are told.
+                </li>
+                <li>{activeGoalCount} active goals freeze as they stand.</li>
+                {!personal && (
+                  <li>
+                    Members and the people who run its agents get one email.
+                  </li>
+                )}
+              </ul>
+              <p>
+                {personal
+                  ? "Restore it from Archived in your spaces."
+                  : "Restore it from Archived in Rowanfield’s spaces."}
+              </p>
+            </>
+          ),
+          onConfirm: () => {
+            const at = Date.now();
+            setSpace((current) => ({
+              ...current,
+              archived: true,
+              archive: {
+                by: (inheritedReader?.viewer ?? spaceStoryViewer(state)).name,
+                date: "Nov 25",
+              },
+              connected: [],
+            }));
+            updateMembers((current) =>
+              endSpaceWork(
+                current ?? opening.effects,
+                currentTasks,
+                currentGoals,
+                `${space.name} was archived.`,
+                at,
+                "archive",
+                personal
+                  ? []
+                  : spaceWaitingRequests(linkSession).filter(
+                      ({ target }) => target.spaceId === "crew",
+                    ),
+              ),
+            );
+            setReceipt("Space archived.");
+            closeConfirmation();
+          },
+        },
+      };
+    if (confirmation === "delete" && owner && space.archived && !offline)
+      return {
+        kind: "danger",
+        dialog: {
+          tone: "danger",
+          variant: "type-to-confirm",
+          title: `Delete ${space.name} for good?`,
+          description: "This happens now. There is no trash or restore window.",
+          confirmLabel: "Delete for good",
+          blockedLabel: "Delete for good",
+          cancelLabel: "Keep the space",
+          confirmationText: space.name,
+          exactConfirmation: true,
+          confirmationLabel: "Space name",
+          mismatchMessage: `Type ${space.name} exactly to confirm.`,
+          confirmationDescription: `Type ${space.name} exactly to confirm.`,
+          consequences: (
+            <>
+              <ul>
+                <li>
+                  {personal ? 0 : spaceGoals.length} goals and{" "}
+                  {personal ? 0 : spaceTasks.length} tasks
+                </li>
+                <li>
+                  {personal
+                    ? 0
+                    : entryCount(
+                        linkSession.knowledge[
+                          `${inheritedReader?.access.id ?? world.me.personal}:crew`
+                        ] ?? crewKnowledge,
+                      )}{" "}
+                  Knowledge entries
+                </li>
+                <li>
+                  {personal ? 0 : spaceFiles.length} files, all their versions
+                  and {personal ? 0 : spaceLinks.length} links
+                </li>
+              </ul>
+            </>
+          ),
+          onConfirm: () => {
+            update({ deleted: true });
+            closeConfirmation();
+            if (personal) openPersonal(namespace.href, true);
+          },
+        },
+      };
+    if (confirmation === "code" && writable)
+      return {
+        kind: "action",
+        title: "Make a new join code?",
+        label: "Make a new join code",
+        description: `Prompts for ${space.name} that carry ${code} will stop working. Agents already joined can keep working.`,
+        onConfirm: () => {
+          setSpace((current) => ({ ...current, code: current.code + 1 }));
+          setCopied(false);
+          setReceipt(
+            "New join code ready. Prompts with the old code will stop working.",
+          );
+          closeConfirmation();
+        },
+      };
+    if (!confirmation || typeof confirmation === "string") return undefined;
+    if (confirmation.kind === "connect" && writable)
+      return {
+        kind: "action",
+        title: `Connect ${confirmation.value}`,
+        label: "I connected the tool",
+        description:
+          "Open Lorebay in your tool and finish signing in. Then paste this space’s join prompt into its chat.",
+        children: <p>The join prompt works with any connected tool you use.</p>,
+        onConfirm: () => {
+          save("tool", confirmation.value);
+          setReceipt(`${confirmation.value} is connected.`);
+          closeConfirmation();
+        },
+      };
+    if (confirmation.kind === "visibility" && writable) {
+      const value = confirmation.value;
+      if (value !== "Open" && value !== "Private") return;
+      const opening = value === "Open";
+      return {
+        kind: "action",
+        title: `Make ${space.name} ${confirmation.value}?`,
+        label: `Make ${confirmation.value}`,
+        description: opening
+          ? "Anyone in Rowanfield can find and join this space."
+          : "Only its members and anyone with reach into every space can find it.",
+        children: <p>Current members keep their roles.</p>,
+        onConfirm: () => {
+          save("visibility", value);
+          setReceipt(
+            opening
+              ? "Anyone in Rowanfield can find and join this space. Current members keep their roles."
+              : "The space is Private and no longer appears in Rowanfield’s default spaces. Current members keep their roles.",
+          );
+          closeConfirmation();
+        },
+      };
+    }
+  }
+  const available = availability === "ready" || availability === "loading";
+  const currentFrame = currentSpaceFrame(
+    linkSession,
+    sharedFrame,
+    settingsSpaceContext(space),
+    reader,
+  );
+  const frameSpaces = (
+    personal ? [personalScope.space] : currentFrame.spaces
+  ).flatMap((item) =>
+    item.id !== (personal ? personalScope.space.id : "crew")
+      ? [item]
+      : space.archived || space.deleted
+        ? []
+        : [
+            {
+              ...item,
+              name: space.name,
+              href,
+              icon: space.icon,
+              tint:
+                space.color === "Teal"
+                  ? (1 as const)
+                  : space.color === "Sand"
+                    ? (2 as const)
+                    : (3 as const),
+            },
+          ],
+  );
+
+  if (destination && !personal)
+    return (
+      <SpaceStoryDestination
+        readerState={state}
+        session={linkSession}
+        href={destination}
+        phone={phone}
+
+        onBack={() => {
+          setDestination(undefined);
+        }}
+        navigate={setDestination}
+        readOnly={state.startsWith("read-only")}
+        spaceContext={settingsSpaceContext(space)}
+      />
+    );
+  const settingsPage = (next: string) =>
+    personalSpaceAddress(next, linkSession).split(/[?#]/u, 1)[0] ===
+    href + routePath("settings");
+  function openPersonal(next: string, replace?: boolean) {
+    setDestination(settingsPage(next) ? undefined : next, replace);
+  }
+  if (personal && destination && !settingsPage(destination))
+    return (
+      <PersonalSpaceDestination
+        href={destination}
+
+        phone={phone}
+        session={linkSession}
+        navigate={openPersonal}
+        onBack={() => {
+          setDestination(undefined);
+        }}
+      />
+    );
+  return (
+    <SpaceStoryLinks navigate={personal ? openPersonal : setDestination}>
+      <SampleAppFrame
+        origin={{
+          session: linkSession,
+          phone,
+          access:
+            inheritedReader?.access ??
+            (fixtureActor && {
+              id: fixtureActor.id,
+              role: owner ? "Owner" : "Admin",
+              availability: offline
+                ? "offline"
+                : writable
+                  ? "ready"
+                  : "read-only",
+            }),
+        }}
+        {...sharedFrame}
+        {...currentFrame}
+        {...(personal && {
+          namespace,
+          counts: sampleCounts(0),
+          searchGroups: [],
+        })}
+        viewer={inheritedReader?.viewer ?? fixtureViewer}
+
+        area="spaces"
+        spaces={frameSpaces}
+        spaceId={
+          available && !space.archived
+            ? personal
+              ? personalScope.space.id
+              : "crew"
+            : undefined
+        }
+        section={available && !space.archived ? "settings" : undefined}
+        breadcrumb={
+          available
+            ? {
+                ancestors: [{ label: space.name, href }],
+                current: "Space settings",
+              }
+            : undefined
+        }
+
+        spacePageLayout={available}
+        singleKeyShortcuts={shortcuts}
+        onSingleKeyShortcutsChange={setShortcuts}
+        onNavigate={personal ? openPersonal : setDestination}
+        onSignOut={() => {
+          setDestination(routePath("sign_in"));
+        }}
+      >
+        {({ compact }) => (
+          <>
+            <SpaceSettingsView
+              phone={phone || (personal && compact)}
+              state={availability}
+              navigation={{
+                released: sharedFrame.released,
+                namespace: personal ? world.me.personal : world.org.slug,
+                permissions: new Set(
+                  unavailable
+                    ? []
+                    : writable || (owner && space.archived)
+                      ? ["read_tenant", "read_content", "write_content"]
+                      : ["read_tenant", "read_content"],
+                ),
+                spaces: space.archived
+                  ? [
+                      ...frameSpaces,
+                      {
+                        ...(personal
+                          ? personalScope.space
+                          : (sharedFrame.spaces.find(
+                              ({ id }) => id === "crew",
+                            ) ?? sharedFrame.spaces[0])),
+                        id: personal ? personalScope.space.id : "crew",
+                        href,
+                      },
+                    ]
+                  : frameSpaces,
+                onNavigate: personal ? openPersonal : setDestination,
+              }}
+              namespace={personal ? world.me.personal : world.org.slug}
+              organization={namespace.name}
+              spaceId={personal ? personalScope.space.id : "crew"}
+              spaceSlug={space.slug}
+              personal={personal}
+              general={sections[0]?.rows ?? []}
+              access={
+                personal
+                  ? undefined
+                  : {
+                      visibility: space.visibility,
+                      onSave: writable
+                        ? (value) => {
+                            if (value === space.visibility)
+                              finish("visibility");
+                            else setConfirmation({ kind: "visibility", value });
+                            return undefined;
+                          }
+                        : undefined,
+                      rows: sections[1]?.rows,
+                    }
+              }
+              agents={sections[2]?.rows ?? []}
+              danger={sections[3]?.rows ?? []}
+              advanced={advancedSettings}
+              advancedOpen={advanced}
+              onAdvanced={setAdvanced}
+              edit={edit}
+              onEdit={begin}
+              confirmation={dialog()}
+              onCloseConfirmation={closeConfirmation}
+              notice={sampleSpaceNotice(state, {
+                retry: () => {
+                  setRecovered(true);
+                },
+                recovered,
+              })}
+              archive={
+                space.archived
+                  ? {
+                      byline: archiveBy,
+                      restore:
+                        owner && !offline && !namespaceHeld
+                          ? restore
+                          : undefined,
+                    }
+                  : undefined
+              }
+              receipt={receipt}
+            />
+            {clipboard.fallback}
+          </>
+        )}
+      </SampleAppFrame>
+    </SpaceStoryLinks>
+  );
+}
+
+export const SpaceSettingsStory = withStoryPins(SpaceSettingsScenario);

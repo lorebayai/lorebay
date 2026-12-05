@@ -6,14 +6,13 @@ import {
   MeterLabel,
   MeterTrack,
 } from "../../../primitives/meter";
-import type { StoragePart } from "../../files/storage-bar";
 import { Empty, Rows, type WidgetContentProps } from "../widget-content";
 import type { StorageUsage } from "./storage";
 import css from "./storage.module.css";
 
 type Props = Pick<WidgetContentProps, "size" | "phone" | "preview"> & {
   usage?: StorageUsage;
-  parts?: readonly StoragePart[];
+  parts?: readonly { id: string; label: string; gb: number }[];
 };
 
 export function HomeStorage({ usage, parts, size, phone, preview }: Props) {

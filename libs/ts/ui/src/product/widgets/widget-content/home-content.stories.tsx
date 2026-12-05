@@ -478,6 +478,32 @@ export const Storage: Story = {
     </Surface>
   ),
 };
+const goalStorage = new Map([
+  ["G-1", 26],
+  ["G-5", 16],
+]);
+const goalStorageParts = [
+  ...world.goals.flatMap(({ key, name, space }) => {
+    const gb = goalStorage.get(key);
+    return space === "crew" && gb !== undefined
+      ? [{ id: key, label: name, gb }]
+      : [];
+  }),
+  { id: "unassigned", label: "Files outside a goal", gb: 11 },
+];
+
+export const StorageByGoal: Story = {
+  render: () => (
+    <Surface title="Storage">
+      <HomeStorage
+        usage={storyStorageInOps.usage}
+        parts={goalStorageParts}
+        size="L"
+        phone={false}
+      />
+    </Surface>
+  ),
+};
 export const StoragePhone: Story = {
   globals: phoneViewport,
   render: () => (

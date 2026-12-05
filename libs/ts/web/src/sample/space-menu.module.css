@@ -1,0 +1,14 @@
+.join:not([data-phone]) {
+  position: fixed;
+  inset-block-start: var(--space-3xl);
+  inset-inline-end: var(--space-lg);
+  z-index: 1;
+  inline-size: min(500px, calc(100vw - 2 * var(--space-lg)));
+  max-block-size: calc(100dvh - var(--space-3xl) - var(--space-lg));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.join[data-phone] {
+  display: contents;
+}

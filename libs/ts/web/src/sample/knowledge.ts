@@ -1,0 +1,1675 @@
+import { sampleBases } from "./ways-in";
+import { routePath } from "../routes";
+import { agent, person, world } from "@lorebay/ui/story-data";
+import {
+  entryAddress,
+  entriesIn,
+  levelsAt,
+  type Entry,
+  type Folder,
+  type Location,
+} from "../views/spaces/knowledge/library/model";
+import {
+  changeRevision,
+  decisionFor,
+  type Decision,
+  type Decisions,
+  type ReviewChange,
+  type ReviewProposal,
+} from "../views/spaces/knowledge/review/review-model";
+import type { CommentScenario } from "./comments";
+import { sampleFileAddress } from "./file-address";
+
+export type LinkedKnowledgeLibrary = {
+  root?: Folder;
+  space?: { id: string; name: string; href: string };
+  location?: Location;
+  onChange: (root: Folder) => void;
+};
+
+export function spaceKnowledgeRoot(space: string): Folder {
+  if (space === "crew") return knowledgeSample("default").root;
+  const root: Folder = {
+    id: "knowledge",
+    name: "Knowledge",
+    hue: "rules",
+    folders: [],
+    entries: [],
+  };
+  function add(folder: Folder, path: string[], entry: Entry): Folder {
+    const [slug, ...tail] = path;
+    if (!slug) return { ...folder, entries: [...folder.entries, entry] };
+    const child = folder.folders.find(({ id }) => id === slug);
+    const next = add(
+      child ?? {
+        ...root,
+        id: slug,
+        name: slug.charAt(0).toUpperCase() + slug.slice(1),
+      },
+      tail,
+      entry,
+    );
+    return {
+      ...folder,
+      folders: [...folder.folders.filter(({ id }) => id !== slug), next],
+    };
+  }
+  return world.knowledge
+    .filter((entry) => entry.space === space)
+    .reduce((tree, { id, path, title, by, updated }) => {
+      const attachment = world.files.find(
+        (file) =>
+          file.space === space && file.directory === `knowledge/${path}/files`,
+      );
+      return add(tree, path.split("/").slice(0, -1), {
+        id,
+        name: title,
+        summary: "",
+        body: "",
+        dailyReads: [],
+        writtenBy: { name: by, date: updated },
+        attachment: attachment && {
+          href: sampleFileAddress(attachment),
+          name: attachment.name,
+          by: attachment.by,
+          date: attachment.age,
+        },
+      });
+    }, root);
+}
+
+export function spaceKnowledgeLocation(
+  root: Folder,
+  path: readonly string[],
+  legacyEntryId?: string,
+): Location | undefined {
+  if (legacyEntryId) {
+    const legacy = entryAddress(root, legacyEntryId);
+    if (legacy) return legacy;
+  }
+  let folder = root;
+  const ids: string[] = [];
+  for (const [index, segment] of path.entries()) {
+    const child = folder.folders.find(
+      ({ id, slug }) => encodeURIComponent(slug ?? id) === segment,
+    );
+    if (!child) {
+      if (index !== path.length - 1) return;
+      const entry = folder.entries.find(
+        ({ id, slug }) => encodeURIComponent(slug ?? id) === segment,
+      );
+      return entry && { path: ids, entryId: entry.id };
+    }
+    ids.push(child.id);
+    folder = child;
+  }
+  return { path: ids };
+}
+
+export function readableSpaceKnowledgeEntry(root: Folder, path: string) {
+  const location = spaceKnowledgeLocation(root, path.split("/"));
+  if (!location?.entryId) return;
+  return levelsAt(root, location.path)
+    .at(-1)
+    ?.entries.find(
+      (entry) =>
+        entry.id === location.entryId && !entry.removed && !entry.proposed,
+    );
+}
+
+export function hasSpaceKnowledgeFile(
+  root: Folder,
+  file: (typeof world.files)[number],
+) {
+  const owner = /^knowledge\/(.+)\/files$/u.exec(file.directory)?.[1];
+  return Boolean(
+    owner &&
+    readableSpaceKnowledgeEntry(root, owner)?.attachment?.href ===
+      sampleFileAddress(file),
+  );
+}
+
+type CatalogEntry = Pick<
+  Entry,
+  "id" | "name" | "summary" | "body" | "flag" | "rule" | "waitingChanges"
+> & {
+  folder: string;
+  approver: "elena" | "miles" | "dana";
+  date: string;
+  reads: number;
+};
+
+type Hue = Folder["hue"];
+interface CatalogFolder {
+  id: string;
+  name: string;
+  hue: Hue;
+  folders: readonly CatalogFolder[];
+  entries: readonly CatalogEntry[];
+  hidden?: number;
+}
+
+function approvalPerson(name: string) {
+  const record = person(name);
+  if (!record) throw new Error(`Missing Knowledge story person ${name}.`);
+  return { name: record.name, initials: record.initial };
+}
+
+const quill = agent("Quill");
+if (!quill) throw new Error("Missing Knowledge story agent Quill.");
+const quillName = quill.name;
+
+function isoDate(date: string) {
+  return `2026-11-${date.slice(4).padStart(2, "0")}`;
+}
+
+export const knowledgeDate = "2026-11-25";
+export const knowledgeSpaceLink =
+  sampleBases.web + routePath("space_link", { token: "5pg7cm3w" });
+
+const crewLines = [
+  "Crew includes up to 20 users.",
+  "Phone support is included with Crew and Fleet.",
+  "The Squad plan is billed monthly.",
+] as const;
+
+const crewSections = [
+  "Users per crew",
+  "Phone support",
+  "Tier name in the FAQ",
+] as const;
+const crewBody = [
+  "Use this entry when updating the plan comparison, the launch FAQ and replies to customers.",
+  ...crewSections.map(
+    (section, index) => `## ${section}\n\n${crewLines[index] ?? ""}`,
+  ),
+  "For related policies, see [Annual billing](entry:annual-billing), [Phone support hours](entry:phone-support-hours) and [Tier names](entry:tier-names).",
+].join("\n\n");
+
+const ruleText = "Crew: up to 25 users; phone support is Fleet-only";
+const demoProposals = [
+  {
+    id: "R-34",
+    title: "Crew plan limits",
+    folder: "pricing",
+    age: "3 h",
+    hours: 3,
+    agent: "Quill",
+    harness: "Codex",
+    sponsor: "Priya Nair",
+    group: "you",
+    rationale:
+      "The FAQ still uses the old user limit, lists phone support on Crew, and calls Crew the Squad plan.",
+    changes: [
+      {
+        id: "r34-users",
+        title: crewSections[0],
+        summary: "20 → 25 users",
+        entryId: "crew-plan-limits",
+        kind: "edit",
+        before: crewLines[0],
+        after: "Crew includes up to 25 users.",
+        context: crewBody.split("\n\n")[0],
+        placement: "Pricing › Crew plan limits › Users per crew",
+        effects: ["The pricing FAQ will show 25 users."],
+      },
+      {
+        id: "r34-phone",
+        title: crewSections[1],
+        summary: "Crew and Fleet → Fleet",
+        entryId: "crew-plan-limits",
+        kind: "edit",
+        before: crewLines[1],
+        after: "Phone support is included with Fleet.",
+        placement: "Pricing › Crew plan limits › Phone support",
+        effects: [],
+      },
+      {
+        id: "r34-name",
+        title: crewSections[2],
+        summary: "Team → Crew",
+        entryId: "crew-plan-limits",
+        kind: "edit",
+        before: crewLines[2],
+        after: "The Crew plan is billed monthly.",
+        placement: "Pricing › Crew plan limits › Tier name in the FAQ",
+        effects: [],
+      },
+    ],
+  },
+  {
+    id: "R-15",
+    title: "Crew plan claims",
+    folder: "pricing",
+    age: "20 h",
+    hours: 20,
+    agent: "Quill",
+    harness: "Codex",
+    sponsor: "Priya Nair",
+    group: "you",
+    rationale:
+      "Agents writing about Crew need the approved seat and support limits before they draft customer copy.",
+    changes: [
+      {
+        id: "r15-rule",
+        title: "Add the Crew plan Rule",
+        entryId: "crew-plan-claims",
+        revision: "1",
+        kind: "rule",
+        before: "",
+        after: ruleText,
+        placement: "Joins Pricing between Annual billing and Crew plan limits",
+        effects: ["Every agent reads this at session start."],
+        similar: ["Crew plan limits", "Discounts"],
+      },
+    ],
+  },
+  {
+    id: "R-38",
+    title: "Handoff to support",
+    folder: "support",
+    age: "1 d",
+    hours: 24,
+    agent: "Harbor",
+    harness: "Claude",
+    sponsor: "Miles Carter",
+    group: "agents",
+    rationale:
+      "Support asked for the approved Crew FAQ to be linked from the handoff.",
+    changes: [
+      {
+        id: "r38-handoff",
+        title: "Link to the approved FAQ",
+        entryId: "handoff-to-support",
+        kind: "edit",
+        before:
+          "Share the pricing FAQ, updated replies and the owner of each open question.",
+        after:
+          "Share the [Crew plan limits](../pricing/crew-plan-limits) FAQ, updated replies and the owner of each open question.",
+        placement: "Support › Handoff to support",
+        effects: ["Support can open the approved FAQ from the handoff."],
+      },
+    ],
+  },
+] as const satisfies readonly ReviewProposal[];
+
+const slug = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+type Extra = Partial<
+  Pick<
+    CatalogEntry,
+    "flag" | "rule" | "waitingChanges" | "body" | "approver" | "date"
+  >
+>;
+type Line = readonly [
+  name: string,
+  summary: string,
+  reads: number,
+  extra?: Extra,
+];
+
+function entry(
+  folder: string,
+  [name, summary, reads, extra]: Line,
+): CatalogEntry {
+  return {
+    id: slug(name),
+    folder,
+    name,
+    summary,
+    reads,
+    body: `## What to do\n\nUse this page when the question comes up. Keep the wording as it is here, and ask the person who approved it when the case is new.\n\n## Where it comes from\n\nThe Crew launch team wrote it from the shipped plan sheet and the customer calls in October.`,
+    approver: "elena",
+    date: "Nov 20",
+    flag: undefined,
+    waitingChanges: undefined,
+    rule: undefined,
+    ...extra,
+  };
+}
+
+function folder(
+  hue: Hue,
+  name: string,
+  lines: readonly Line[],
+  folders: readonly CatalogFolder[] = [],
+  hidden = 0,
+): CatalogFolder {
+  const id = slug(name);
+  return {
+    id,
+    name,
+    hue,
+    hidden,
+    folders: [...folders].sort((a, b) => a.name.localeCompare(b.name)),
+    entries: lines
+      .map((line) => entry(id, line))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+  };
+}
+
+const rules = folder("rules", "Rules", [
+  [
+    "How we write",
+    "Write plainly and use the same plan names customers see.",
+    58,
+    { rule: true },
+  ],
+  [
+    "Never promise a date",
+    "Share a launch date after the team approves it.",
+    47,
+    { rule: true },
+  ],
+]);
+
+const crewLimits = `Crew includes up to 20 users. Phone support is on Crew and Fleet.
+
+## Users
+
+Crew has up to 20 users. Fleet starts at 21.
+
+## Phone support
+
+Phone support is included with Crew and Fleet, in [Phone support hours](entry:phone-support-hours).
+
+## In the FAQ
+
+Write plan names as in [Tier names](entry:tier-names).`;
+
+const small: readonly CatalogFolder[] = [
+  folder("brand", "Brand", [
+    ["Color in print", "Which teal to use on paper, and the one exception.", 5],
+    [
+      "Logo clear space",
+      "How much room the mark needs on a truck or a tee.",
+      7,
+    ],
+    ["Photography", "Crews at work, in daylight, never posed.", 3],
+    [
+      "Voice examples",
+      "Five sentences that sound like us, and five that don’t.",
+      26,
+    ],
+  ]),
+  folder(
+    "customers",
+    "Customers",
+    [
+      ["Buyer questions", "What owners ask before they pick a plan.", 31],
+      ["Case stories", "Three crews who moved from Starter, with numbers.", 12],
+      ["Crew size bands", "How we group customers by the crews they run.", 18],
+    ],
+    [
+      folder("customers", "Interviews", [
+        [
+          "Dispatch leads",
+          "What nine dispatch leads said about the morning rush.",
+          9,
+        ],
+        ["Owner operators", "What six owners want to see on one page.", 14],
+      ]),
+    ],
+  ),
+  folder(
+    "launch",
+    "Launch",
+    [
+      [
+        "Announcement checklist",
+        "What to verify before the Crew announcement goes out.",
+        33,
+      ],
+      [
+        "Launch email schedule",
+        "The order of the launch emails and who signs off on each.",
+        24,
+      ],
+      [
+        "Press contacts",
+        "Who handles launch questions from reporters and partners.",
+        10,
+        { flag: "broken-links" },
+      ],
+    ],
+    [
+      folder(
+        "launch",
+        "Email",
+        [
+          [
+            "Crew announcement",
+            "The email every Starter customer gets on launch day.",
+            28,
+          ],
+          ["Unsubscribe wording", "The line at the foot of every email.", 5],
+          ["Upgrade nudge", "When a Starter crew is close to its users.", 13],
+          ["Welcome series", "Four emails in the first two weeks.", 19],
+        ],
+        [
+          folder("launch", "Subject lines", [
+            [
+              "Short and plain",
+              "Under 45 characters, with the plan name first.",
+              12,
+            ],
+            ["Words we avoid", "Free, guaranteed, act now.", 16],
+          ]),
+        ],
+      ),
+      folder("launch", "Events", [
+        ["Booth kit", "What ships to a trade show, and by when.", 4],
+        [
+          "Webinar run sheet",
+          "Who speaks when, and who watches the questions.",
+          8,
+        ],
+      ]),
+    ],
+  ),
+  folder(
+    "pricing",
+    "Pricing",
+    [
+      [
+        "Discounts",
+        "Use approved offers and get a lead’s sign-off on any exception.",
+        52,
+        { rule: true },
+      ],
+      [
+        "Annual billing",
+        "Invoice timing, renewals and where customers see their next charge.",
+        29,
+      ],
+      [
+        "Crew plan limits",
+        "User limits, phone support and the wording for the Crew FAQ.",
+        64,
+        { waitingChanges: 3, body: crewLimits, date: "Nov 22" },
+      ],
+      [
+        "Tier names",
+        "The names Starter, Crew and Fleet, and when to use each.",
+        41,
+      ],
+    ],
+    [
+      folder("pricing", "Offers", [
+        ["Nonprofit offer", "Who gets 20% off, and the proof we ask for.", 10],
+        ["Partner margin", "What resellers keep on each plan.", 7],
+        [
+          "Switch offer",
+          "Three free months for crews leaving a competitor.",
+          15,
+        ],
+      ]),
+      folder(
+        "pricing",
+        "Regions",
+        [
+          ["Currency rounding", "How a price rounds in each currency.", 14],
+          ["Price list rules", "When a region gets its own price list.", 11],
+        ],
+        [
+          folder("pricing", "Asia Pacific", [
+            [
+              "GST wording",
+              "How tax shows on Australian and Indian invoices.",
+              6,
+            ],
+            ["Yen price points", "Prices that end in 00, and why.", 4],
+          ]),
+          folder(
+            "pricing",
+            "Europe",
+            [
+              [
+                "Euro price points",
+                "The euro price of each plan, set once a year.",
+                17,
+              ],
+              [
+                "VAT on invoices",
+                "When VAT is on the invoice and when the buyer pays it.",
+                22,
+              ],
+            ],
+            [
+              folder("pricing", "Germany", [
+                [
+                  "Invoice fields",
+                  "The nine fields a German invoice must carry.",
+                  9,
+                ],
+                ["Small print", "The renewal line German law asks for.", 5],
+              ]),
+              folder("pricing", "Nordics", [
+                ["Krona and krone", "Three currencies, one price list.", 6],
+              ]),
+            ],
+          ),
+        ],
+      ),
+    ],
+  ),
+  folder(
+    "support",
+    "Support",
+    [
+      [
+        "Handoff to support",
+        "Give the support team the approved FAQ and open questions.",
+        34,
+      ],
+      [
+        "Phone support hours",
+        "Where Fleet customers find their hours and contact number.",
+        20,
+        { flag: "review-due" },
+      ],
+    ],
+    [
+      folder("support", "Escalations", [
+        [
+          "Severity words",
+          "What urgent, high and normal mean to a customer.",
+          17,
+        ],
+        ["Who is on call", "The person to wake, by hour and by region.", 13],
+      ]),
+      folder("support", "Replies", [
+        ["Invoice copy", "How to resend an invoice.", 9],
+        ["Outage reply", "What to say in the first ten minutes.", 6],
+        [
+          "Refund reply",
+          "When a refund is automatic, and the words for it.",
+          25,
+        ],
+        ["User limit reply", "What to say when a crew hits its users.", 30],
+      ]),
+    ],
+  ),
+];
+
+const more: readonly CatalogFolder[] = [
+  folder(
+    "contracts",
+    "Contracts",
+    [
+      ["Data processing", "The annex we attach, and who may edit it.", 21],
+      ["Renewal terms", "Who signs off when a term changes at renewal.", 36],
+      ["Reseller terms", "Margins and the territories they cover.", 11],
+    ],
+    [
+      folder(
+        "contracts",
+        "Annexes",
+        [["Security annex", "What we promise about data.", 12]],
+        [],
+        14,
+      ),
+      folder(
+        "contracts",
+        "Templates",
+        [["Order form", "The two-page form.", 19]],
+        [],
+        21,
+      ),
+    ],
+    18,
+  ),
+  folder(
+    "dispatch",
+    "Dispatch",
+    [
+      ["Job photos", "What a crew photographs before leaving a site.", 23],
+      ["Route windows", "The hours a crew can be promised to a customer.", 44],
+      ["Storm days", "What we tell customers when a region closes.", 15],
+    ],
+    [
+      folder(
+        "dispatch",
+        "Regions served",
+        [["Gulf coast", "Roads that close first.", 8]],
+        [],
+        26,
+      ),
+      folder(
+        "dispatch",
+        "Safety",
+        [["Ladder rules", "When two people hold.", 13]],
+        [],
+        19,
+      ),
+    ],
+    18,
+  ),
+  folder(
+    "sales",
+    "Sales",
+    [
+      ["Call openers", "Three first lines that get a second sentence.", 18],
+      ["Objections", "What buyers push back on, and what we say.", 39],
+      ["Who to call", "The order of a week of calls.", 9],
+    ],
+    [
+      folder(
+        "sales",
+        "Competitors",
+        [["Where we lose", "Five reasons, from 40 lost deals.", 27]],
+        [],
+        12,
+      ),
+    ],
+    22,
+  ),
+];
+
+const root = (
+  folders: readonly CatalogFolder[],
+  hidden = 0,
+): CatalogFolder => ({
+  id: "",
+  name: "Knowledge",
+  hue: "rules",
+  folders: [...folders].sort((a, b) => a.name.localeCompare(b.name)),
+  entries: [],
+  hidden,
+});
+
+const smallTree = root(small);
+const largeTree = root([
+  ...more,
+  ...small.map((item, index) => ({
+    ...item,
+    hidden: [38, 21, 24, 13, 6][index],
+  })),
+]);
+
+const approvers = {
+  elena: approvalPerson("Elena Ortiz"),
+  miles: approvalPerson("Miles Carter"),
+  dana: approvalPerson("Dana Brooks"),
+};
+const fresh = new Set([
+  "words-we-avoid",
+  "euro-price-points",
+  "refund-reply",
+  "voice-examples",
+]);
+function linksIn(
+  body: string,
+  available: ReadonlySet<string>,
+): Entry["linksTo"] {
+  const links = new Map<string, NonNullable<Entry["linksTo"]>[number]>();
+  for (const match of body.matchAll(
+    /\[([^\]]+)\]\((?:entry:|\.\.?\/)([\w/-]+)\)/g,
+  )) {
+    const name = match[1];
+    const id = match[2]?.split("/").at(-1);
+    if (!name || !id) continue;
+    const entryId = available.has(id) ? id : undefined;
+    const key = entryId
+      ? `entry:${entryId}`
+      : `broken:${name.toLocaleLowerCase()}`;
+    links.set(key, { name, entryId });
+  }
+  return [...links.values()];
+}
+
+export function incomingEntryLinks(entries: readonly Entry[], id: string) {
+  const target = new Set([id]);
+  const sources = new Map<string, Entry>();
+  for (const entry of entries) {
+    if (
+      entry.id !== id &&
+      !entry.removed &&
+      !entry.proposed &&
+      linksIn(entry.body, target)?.some(({ entryId }) => entryId === id)
+    ) {
+      sources.set(entry.id, entry);
+    }
+  }
+  return [...sources.values()];
+}
+
+function days(id: string, reads: number) {
+  let seed = Array.from(id).reduce(
+    (sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0,
+    7,
+  );
+  const weights = Array.from({ length: 14 }, (_, day) => {
+    seed = (seed * 1103515245 + 12345) >>> 0;
+    return (
+      (day % 7 === 2 || day % 7 === 3 ? 0.15 : 0.5) + ((seed >>> 8) % 100) / 100
+    );
+  });
+  const total = weights.reduce((sum, weight) => sum + weight, 0);
+  const result = weights.map((weight) => Math.floor((weight / total) * reads));
+  let rest = reads - result.reduce((sum, each) => sum + each, 0);
+  for (let day = 13; rest > 0; day = (day + 11) % 14, rest -= 1)
+    result[day] = (result[day] ?? 0) + 1;
+  return result;
+}
+
+function convert(entry: CatalogEntry): Entry {
+  return {
+    ...entry,
+    ...(entry.id === "crew-plan-limits" && {
+      body: crewBody.replace(/\]\(\.\/([\w-]+)\)/g, "](entry:$1)"),
+    }),
+    ...(entry.id === "handoff-to-support" && {
+      body: `## What to do\n\n${demoProposals[2].changes[0].before}\n\n## Where it comes from\n\nThe Crew launch team wrote it from the approved FAQ.`,
+    }),
+    ...(entry.id === "phone-support-hours" && {
+      body: `${entry.body}\n\n[Who is on call](entry:who-is-on-call) gives the escalation contact.`,
+    }),
+    ...(entry.id === "invoice-fields" && {
+      body: `${entry.body}\n\nSee [Small print](entry:small-print) for the renewal line.`,
+    }),
+    ...(entry.id === "press-contacts" && {
+      body: "Ask the launch lead before sharing contact details.\n\n## Press materials\n\nUse [Case stories](entry:case-stories) for approved customer examples. The [Old press kit](entry:old-press-kit) and [Fall event page](entry:fall-event-page) hold the background.",
+    }),
+    approver: {
+      ...approvers[entry.approver],
+      date: entry.date,
+      isoDate: isoDate(entry.date),
+    },
+    writtenBy: {
+      name: quillName,
+      harness: "Codex",
+      date: "2026-11-19",
+      forWhom: approvalPerson("Priya Nair"),
+    },
+    readsInTasks: Math.ceil(entry.reads / 4),
+    ...(entry.flag === "review-due" && { reviewBy: "2026-11-01" }),
+    ...(entry.id === "annual-billing" && {
+      markedUpToDateBy: { ...approvers.miles, date: "2026-11-24" },
+    }),
+    dailyReads: days(entry.id, entry.reads),
+    fresh: fresh.has(entry.id),
+  };
+}
+
+const proposed: Entry = {
+  id: "crew-plan-claims",
+  name: "Crew plan claims",
+  summary: demoProposals[1].changes[0].after,
+  body: demoProposals[1].changes[0].after,
+  rule: true,
+  proposed: true,
+  waitingChanges: 1,
+  dailyReads: days("crew-plan-claims", 0),
+  writtenBy: {
+    name: quillName,
+    harness: "Codex",
+    date: "2026-11-24",
+    forWhom: approvalPerson("Priya Nair"),
+  },
+};
+
+function generated(folder: string, count: number, rule = false): Entry[] {
+  const names = [
+    "Access",
+    "Billing",
+    "Customer",
+    "Dispatch",
+    "Escalation",
+    "Fleet",
+    "Guarantee",
+    "Handoff",
+    "Invoice",
+    "Job",
+    "Kit",
+    "Launch",
+    "Member",
+    "Notice",
+    "Order",
+    "Pricing",
+    "Queue",
+    "Renewal",
+    "Schedule",
+    "Transfer",
+    "Upgrade",
+    "Vehicle",
+    "Warranty",
+  ];
+  return Array.from({ length: count }, (_, index) => {
+    const number = String(index + 1).padStart(3, "0");
+    const id = `${folder}-${number}`;
+    const topic = names[index % names.length] ?? "Access";
+    return {
+      id,
+      rule,
+      name: `${topic} ${rule ? "rule" : "reference"} ${number}`,
+      summary: `When to use the ${topic.toLowerCase()} guidance for the Crew plan.`,
+      body: `## ${topic}\n\nUse the figures in the approved plan sheet. Ask the space lead before making an exception.`,
+      approver: { ...approvers.miles, date: "Nov 20", isoDate: "2026-11-20" },
+      dailyReads: days(id, index % 3),
+    };
+  });
+}
+
+function convertFolder(source: CatalogFolder, prefix = ""): Folder {
+  const scope = prefix ? `${prefix}-${source.id}` : source.id;
+  return {
+    id: source.id,
+    hue: source.hue,
+    name: source.name,
+    entries: [
+      ...source.entries.map(convert),
+      ...generated(scope, source.hidden ?? 0),
+    ],
+    folders: source.folders.map((folder) => convertFolder(folder, scope)),
+  };
+}
+
+const guide: Entry = {
+  id: "working-in-this-space",
+  approver: { ...approvers.elena, date: "Nov 20", isoDate: "2026-11-20" },
+  dailyReads: days("working-in-this-space", 5),
+  readsInTasks: 2,
+  name: "Working in this space",
+  summary: "Where to find the Crew plan and who to ask about it.",
+  body: "Use the approved Crew plan sheet. Ask Elena Ortiz when a customer’s case is new.",
+};
+const general: Folder = {
+  id: "general",
+  name: "General",
+  hue: "support",
+  entries: [guide],
+  folders: [],
+};
+const emptyFolder: Folder = {
+  id: "archives",
+  name: "Archives",
+  hue: "dispatch",
+  entries: [],
+  folders: [],
+};
+const longName = "Internationalisierungskonfigurationsdokumentationsrichtlinie";
+const multilingualSummary =
+  "Οδηγίες χρήσης. Einführung in internationale Richtlinien und die مراجعة المستندات. ";
+const words = [
+  "ελληνικά",
+  "العربية",
+  "Überprüfung",
+  "Verantwortung",
+  "vereinbarte",
+  "Supportzeiten",
+  "für",
+  "Verträge",
+];
+const longBody = Array.from(
+  { length: 20 },
+  (_, index) =>
+    `## Abschnitt ${String(index + 1)}\n\n${Array.from({ length: 198 }, (_, i) => words[i % words.length]).join(" ")}`,
+).join("\n\n");
+const stressEntry: Entry = {
+  ...guide,
+  id: "long-entry",
+  name: longName,
+  summary: Array.from(multilingualSummary.repeat(2))
+    .slice(0, 120)
+    .join("")
+    .trimEnd(),
+  body: longBody,
+  approver: {
+    name: "Aleksandrs Konstantīns von Überlingen-Fernández",
+    initials: "AK",
+    date: "Nov 25",
+    isoDate: "2026-11-25",
+  },
+};
+const stressNames = [
+  "Ländervereinbarungen",
+  "Veröffentlichungsbedingungen",
+  "Συμβάσεις υποστήριξης",
+  "Internationalisierung",
+  "RechtlicheGrundlagen",
+  "Fuhrparkbedingungen",
+  "مراجعة المستندات",
+  "Handelsbestimmungen",
+  "Eskalationsvereinbarungen",
+  "Inbetriebnahmehinweise",
+  "ZusätzlicheVertragsvereinbarungen",
+  longName,
+];
+const stressPath = stressNames.map((_, index) => `level-${String(index + 1)}`);
+const deepStress = stressNames.reduceRight<Folder[]>(
+  (folders, name, index) => [
+    {
+      id: `level-${String(index + 1)}`,
+      name,
+      hue: "contracts",
+      folders,
+      entries: index === 11 ? [stressEntry] : [],
+    },
+  ],
+  [],
+);
+
+const locations: Record<string, Location> = {
+  topic: { path: ["pricing"] },
+  deep: {
+    path: ["pricing", "regions", "europe", "germany"],
+    entryId: "invoice-fields",
+  },
+  "empty-folder": { path: ["archives"] },
+  paging: { path: ["brand"] },
+  rules: { path: ["rules"] },
+  "rules-limit": { path: ["rules"] },
+  "rules-over-limit": { path: ["rules"] },
+  general: { path: ["general"] },
+  reference: { path: ["pricing"], entryId: "annual-billing" },
+  entry: { path: ["pricing"], entryId: "crew-plan-limits" },
+  rule: { path: [], trail: ["rules"], entryId: "how-we-write" },
+  proposed: {
+    path: ["pricing"],
+    trail: ["rules"],
+    entryId: "crew-plan-claims",
+  },
+  broken: { path: ["launch"], entryId: "press-contacts" },
+  overdue: { path: ["support"], entryId: "phone-support-hours" },
+  "viewer-entry": { path: ["pricing"], entryId: "crew-plan-limits" },
+  removed: { path: ["pricing"], entryId: "tier-names" },
+  worst: { path: stressPath, entryId: stressEntry.id },
+};
+
+export function knowledgeSample(state: string) {
+  const viewer = [
+    "viewer",
+    "viewer-entry",
+    "proposal-comments-viewer",
+    "proposal-comments-decided-viewer",
+  ].includes(state);
+  const contributor = state === "contributor";
+  const readOnly = state === "readonly" || state === "offline";
+  const empty = ["empty", "empty-connect"].includes(state);
+  const waiting =
+    !empty &&
+    ![
+      "quiet",
+      "others",
+      "empty",
+      "viewer",
+      "readonly",
+      "offline",
+      "health-empty",
+      "review-empty",
+    ].includes(state);
+  const isWorst = state === "worst";
+  const canReview = !viewer && !readOnly;
+  const rulesFolder = convertFolder(rules);
+  const materialize = (folder: Folder): Folder => ({
+    ...folder,
+    folders: folder.folders.map(materialize),
+    entries: folder.entries.map((entry) => ({
+      ...entry,
+      waitingChanges: waiting && !viewer ? entry.waitingChanges : undefined,
+      changeWaiting: Boolean(entry.waitingChanges && (waiting || viewer)),
+      ...(state === "health-empty" && {
+        flag: undefined,
+        reviewBy: undefined,
+        ...(entry.id === "press-contacts" && {
+          body: "Ask the launch lead before sharing contact details. Use [Case stories](entry:case-stories) for approved customer examples.",
+        }),
+      }),
+      ...(state === "removed" &&
+        entry.id === "tier-names" && {
+          removed: { name: approvers.dana.name, date: "Nov 25" },
+        }),
+    })),
+  });
+  const tree = materialize(
+    convertFolder(isWorst || state === "large" ? largeTree : smallTree),
+  );
+  const extraRules = ["rules-limit", "rules-over-limit"].includes(state)
+    ? generated("rule", 21, true)
+    : [];
+  const proposedRule = waiting && canReview && !contributor ? [proposed] : [];
+  const pricing = tree.folders.find(({ id }) => id === "pricing");
+  const rootRules = [...rulesFolder.entries, ...extraRules];
+  const projectedRules = [
+    ...rootRules.map((entry) => ({ ...entry, canonicalPath: [] })),
+    ...[
+      ...(pricing?.entries.filter(({ rule }) => rule) ?? []),
+      ...proposedRule,
+    ].map((entry) => ({ ...entry, canonicalPath: ["pricing"] })),
+  ];
+  const folders = [
+    { ...rulesFolder, entries: projectedRules },
+    ...tree.folders.map((folder) =>
+      state === "paging" && folder.id === "brand"
+        ? { ...folder, entries: [...folder.entries, ...generated("brand", 75)] }
+        : folder.id === "pricing" && proposedRule.length
+          ? { ...folder, entries: [...folder.entries, ...proposedRule] }
+          : folder,
+    ),
+    ...(state === "general" ? [general] : []),
+    ...(state === "empty-folder" ? [emptyFolder] : []),
+    ...(isWorst ? deepStress : []),
+  ];
+  return {
+    root: {
+      ...tree,
+      entries: empty ? [] : [...tree.entries, ...rootRules],
+      folders: empty ? [] : folders,
+    },
+    initial: locations[state] ?? {
+      path: [],
+    },
+    initialQuery:
+      state === "search"
+        ? "invoice"
+        : state === "search-empty"
+          ? "payroll"
+          : "",
+    canReview,
+    canEdit: !viewer && !readOnly,
+    canFix: !viewer && !readOnly,
+    isEmpty: empty,
+    canCopyPrompt: !viewer && !readOnly,
+    ruleUse:
+      state === "rules-limit" ? 82 : state === "rules-over-limit" ? 100 : 41,
+  };
+}
+
+const crew = demoProposals[0];
+const rule: ReviewProposal = {
+  ...demoProposals[1],
+  folder: "rules",
+};
+const handoff: ReviewProposal = {
+  ...demoProposals[2],
+  agent: "Lark",
+  harness: "ChatGPT",
+  sponsor: "Elena Ortiz",
+};
+const proposals: readonly ReviewProposal[] = [crew, rule, handoff];
+const otherChanges = [
+  { entryId: "launch-email-schedule", hours: 28 },
+  { entryId: "refund-reply", hours: 60 },
+] as const;
+
+const move: ReviewProposal = {
+  ...demoProposals[2],
+  id: "R-47",
+  title: "Press contacts",
+  folder: "launch",
+  rationale:
+    "Support uses these contacts when a crew asks about launch coverage.",
+  group: "you",
+  changes: [
+    {
+      id: "r47-move",
+      kind: "move",
+      destinationFolder: "Support",
+      destinationPath: ["support"],
+      title: "Move to Support",
+      entryId: "press-contacts",
+      before: "Launch / Press contacts",
+      after: "Support / Press contacts",
+      placement: "Moves from Launch to Support, after Phone support hours.",
+      effects: ["Links to the old location redirect."],
+    },
+  ],
+};
+
+const newEntry: ReviewProposal = {
+  ...demoProposals[2],
+  id: "R-48",
+  title: "Partner pricing",
+  folder: "pricing",
+  rationale: "Partners asked twice this week how Crew discounts are approved.",
+  group: "you",
+  changes: [
+    {
+      id: "r48-new",
+      kind: "new",
+      title: "Add Partner pricing",
+      entryId: "partner-pricing",
+      name: "Partner pricing",
+      summary: "Who approves Crew discounts for partners.",
+      before: "",
+      after:
+        "Send discounts for Crew partners to the pricing lead before quoting a rate.",
+      placement: "Joins Pricing after Discounts.",
+      similar: ["Discounts", "Annual billing"],
+      effects: [],
+    },
+  ],
+};
+
+const removal: ReviewProposal = {
+  ...demoProposals[2],
+  id: "R-49",
+  title: "Tier names",
+  folder: "pricing",
+  rationale: "The shipped plan sheet now carries these names.",
+  group: "you",
+  changes: [
+    {
+      id: "r49-remove",
+      kind: "remove",
+      title: "Remove the old tier names",
+      entryId: "tier-names",
+      before:
+        "Use **Starter**, **Crew** and **Fleet** in plan names. Match the casing on the pricing page and in the product.",
+      after: "",
+      placement: "Leaves Pricing.",
+      effects: ["History stays available at the entry’s address."],
+    },
+  ],
+};
+
+const rename: ReviewProposal = {
+  ...move,
+  id: "R-50",
+  title: "Discounts",
+  folder: "pricing",
+  rationale: "Partners look for this Rule alongside the pricing guidance.",
+  changes: [
+    {
+      id: "r50-rename",
+      kind: "rename",
+      title: "Rename Discounts",
+      entryId: "discounts",
+      before: "Discounts",
+      after: "Crew discounts",
+      placement: "Stays in Pricing.",
+      effects: ["Links to the old location redirect."],
+    },
+  ],
+};
+
+const linkedProposal: ReviewProposal = {
+  ...crew,
+  id: "R-51",
+  changes: [
+    {
+      ...crew.changes[0],
+      id: "r51-users",
+      after:
+        "Crew includes up to 25 users. See [Partner pricing](entry:partner-pricing) and [Tier names](entry:tier-names).",
+    },
+    ...newEntry.changes,
+    ...removal.changes,
+    ...rule.changes.map((change) => ({
+      ...change,
+      id: "r51-rule",
+      after: `${change.after}. See [Partner pricing](entry:partner-pricing) and [Tier names](entry:tier-names).`,
+    })),
+  ],
+};
+
+const stale: ReviewProposal = {
+  ...demoProposals[2],
+  changes: handoff.changes.map((change) => ({
+    ...change,
+    stale: true,
+    staleRevision: "4",
+  })),
+};
+
+const revised: ReviewProposal = {
+  ...crew,
+  condition: "revised",
+  changes: crew.changes.map((change, index) => ({
+    ...change,
+    ...(index === 0 && {
+      after: "Crew includes up to 25 named users.",
+      effects: ["The pricing FAQ will show 25 named users."],
+    }),
+  })),
+};
+
+const ownParty: ReviewProposal = {
+  ...crew,
+  condition: "own-party",
+  sponsor: "Elena Ortiz",
+  group: "agents",
+};
+
+const decided: ReviewProposal = {
+  ...demoProposals[2],
+  condition: "decided",
+  settlement: {
+    ...approvers.dana,
+    date: "Nov 25, 10:42 AM",
+    isoDate: "2026-11-25T10:42:00Z",
+  },
+};
+
+const seatsChange = { ...crew.changes[0], id: "r55-users" };
+const users: ReviewProposal = {
+  ...crew,
+  id: "R-55",
+  rationale: "The FAQ still uses the old user limit.",
+  changes: [seatsChange],
+};
+
+const proposalStates: Readonly<Record<string, ReviewProposal>> = {
+  "proposal-comments": users,
+  "proposal-comments-empty": users,
+  "proposal-comments-long": users,
+  "proposal-comments-owner": users,
+  "proposal-comments-failed": users,
+  "proposal-comments-viewer": { ...users, condition: "viewer" },
+  "proposal-comments-decided-viewer": { ...users, condition: "viewer" },
+  "proposal-comments-batch": crew,
+  "proposal-comments-rule": rule,
+  "proposal-erased": {
+    ...users,
+    age: "3 d",
+    hours: 72,
+    rationale: "",
+    changes: users.changes.map(({ id, entryId, kind }) => ({
+      id,
+      entryId,
+      kind,
+      title: "",
+      before: "",
+      after: "",
+      placement: "",
+      effects: [],
+    })),
+    erasure: { name: "Jordan Ellis", date: "Nov 25", isoDate: "2026-11-25" },
+  },
+};
+
+export function proposalCommentScenario(state: string) {
+  const scenarios: Readonly<Record<string, CommentScenario>> = {
+    "proposal-comments": "populated",
+    "proposal-comments-empty": "empty",
+    "proposal-comments-long": "long",
+    "proposal-comments-owner": "owner-menu",
+    "proposal-comments-failed": "failed",
+    "proposal-comments-viewer": "viewer",
+    "proposal-comments-decided-viewer": "viewer",
+    "proposal-comments-batch": "populated",
+    "proposal-comments-rule": "populated",
+  };
+  return scenarios[state];
+}
+
+export function proposalCommentRecord(state: string) {
+  const proposal = proposalStates[state];
+  return (
+    proposal && {
+      id: proposal.id,
+      label: proposal.title,
+      named: `the Knowledge proposal ${proposal.title} (${proposal.id})`,
+    }
+  );
+}
+
+const mixed: ReviewProposal = {
+  ...crew,
+  changes: crew.changes.map((change, index) =>
+    index === 1 ? { ...change, stale: true, staleRevision: "4" } : change,
+  ),
+};
+
+export const reviewOptions = {
+  review: "Review · by batch",
+  "review-folder": "Review · by folder",
+  focused: "R-34 · 1 of 3 viewed",
+  "review-unread": "R-34 · 0 of 3 viewed",
+  "review-ready": "R-34 · 3 of 3 viewed",
+  "review-preview": "R-34 · preview as approved",
+  "review-edit": "R-34 · edit",
+  "review-decline": "R-34 · decline",
+  "review-rule": "R-15 · Rule change",
+  "rule-approval": "Rule change · confirmation",
+  "review-move": "Review · move",
+  "review-rename": "Review · rename",
+  "review-links": "Review · linked entries in a batch",
+  "review-new": "Review · new entry",
+  "review-remove": "Review · removal",
+  "review-stale": "Review · out of date",
+  "review-revised": "Review · changed since opened",
+  "review-own": "Review · own party",
+  "review-contributor": "Review · Contributor",
+  "review-decided": "Review · decided elsewhere",
+  "review-mixed": "Review · partly stale, one declined",
+  "review-empty": "Review · nothing waiting",
+  "review-end": "R-34 · end of batch",
+  "can-also-decide": "Review · can also decide",
+  "proposal-comments": "R-55 · Comments",
+  "proposal-comments-empty": "R-55 · no comments yet",
+  "proposal-comments-long": "R-55 · long thread",
+  "proposal-comments-owner": "R-55 · Owner",
+  "proposal-comments-failed": "R-55 · send fails once",
+  "proposal-comments-viewer": "R-55 · Viewer",
+  "proposal-comments-decided-viewer": "R-55 · approved · Viewer",
+  "proposal-comments-batch": "R-34 · Comments on a batch",
+  "proposal-comments-rule": "R-15 · Comments on a Rule change",
+  "proposal-erased": "R-55 · erased",
+};
+const reviewExamples: Readonly<Record<string, ReviewProposal>> = {
+  "review-rule": rule,
+  "rule-approval": rule,
+  "review-move": move,
+  "review-rename": rename,
+  "review-links": linkedProposal,
+  "review-new": newEntry,
+  "review-remove": removal,
+  "review-stale": stale,
+  "review-revised": revised,
+  "review-own": ownParty,
+  "review-decided": decided,
+  "review-mixed": mixed,
+};
+
+const elenaReviewer = { kind: "person" as const, ...approvers.elena };
+
+export function initialDecisions(state: string): Record<string, Decision> {
+  if (state === "review-mixed")
+    return { "r34-name": { kind: "declined", reason: "Not needed" } };
+  if (state === "proposal-comments-decided-viewer")
+    return {
+      "r55-users": {
+        kind: "approved",
+        recordedBy: { reviewer: elenaReviewer, at: "2026-11-25T09:40:00Z" },
+      },
+    };
+  if (state === "proposal-erased")
+    return {
+      "r55-users": {
+        kind: "declined",
+        reason: "Not needed",
+        recordedBy: { reviewer: elenaReviewer, at: "2026-11-22T15:10:00Z" },
+        revision: changeRevision(seatsChange),
+      },
+    };
+  return {};
+}
+
+export function reviewFixture(state: string) {
+  const alone = proposalStates[state];
+  if (alone)
+    return {
+      queue: state === "proposal-comments-batch" ? [alone, rule] : [alone],
+      initial: alone.id,
+      others:
+        state === "proposal-comments-viewer"
+          ? [...otherChanges, { entryId: "crew-plan-limits", hours: 3 }]
+          : otherChanges,
+      hiddenRules: 0,
+      opening: { viewed: [] },
+    };
+  const example = reviewExamples[state];
+  const contributor = [
+    "contributor",
+    "review-own",
+    "review-contributor",
+  ].includes(state);
+  const empty = ["review-empty", "quiet", "empty", "empty-connect"].includes(
+    state,
+  );
+  const onlyOthers = state === "others";
+  const also = state === "can-also-decide";
+  const available = proposals
+    .filter(
+      ({ id }) =>
+        (!contributor || id !== "R-15") && (!onlyOthers || id === "R-38"),
+    )
+    .map((proposal) => {
+      if (contributor && proposal.group === "agents") {
+        return { ...proposal, condition: "own-party" as const };
+      }
+      return also && proposal.id === "R-34"
+        ? { ...proposal, group: "also" as const }
+        : proposal;
+    });
+  const queue = empty
+    ? []
+    : example
+      ? [example, ...available.filter(({ id }) => id !== example.id)]
+      : available;
+  const initial =
+    example?.id ??
+    (state === "review-end" ||
+    state === "focused" ||
+    (state.startsWith("review-") &&
+      !["review-folder", "review-empty"].includes(state))
+      ? "R-34"
+      : undefined);
+  const seen =
+    state === "review-ready"
+      ? 3
+      : state === "review-end"
+        ? 2
+        : [
+              "focused",
+              "review-preview",
+              "review-edit",
+              "review-decline",
+              "review-contributor",
+              "review-mixed",
+            ].includes(state)
+          ? 1
+          : 0;
+  return {
+    queue,
+    initial,
+    others: empty ? [] : otherChanges,
+    hiddenRules: contributor ? 1 : 0,
+    opening: {
+      viewed: crew.changes.slice(0, seen).map(({ id }) => id),
+      end: ["review-end", "review-ready"].includes(state),
+      collapsed: state === "review-unread",
+      confirmation: state === "rule-approval",
+      preview: state === "review-preview",
+      form:
+        state === "review-edit"
+          ? ("edit" as const)
+          : state === "review-decline"
+            ? ("decline" as const)
+            : undefined,
+    },
+  };
+}
+
+export function projectLibrary(
+  root: Folder,
+  proposals: readonly ReviewProposal[],
+  decisions: Decisions,
+  savedDraftBody?: (
+    body: string,
+    change: ReviewChange,
+    decision: Decision,
+  ) => string | undefined,
+) {
+  const changes = proposals.flatMap((proposal) =>
+    proposal.changes.map((change) => ({ proposal, change })),
+  );
+  const original = entriesIn(root);
+  const approver = {
+    ...approvers.elena,
+    date: "Nov 25",
+    isoDate: "2026-11-25",
+  };
+  const approvedBy = (decision?: Decision) => {
+    const recorded = decision?.recordedBy;
+    if (!recorded) return approver;
+    return {
+      ...approver,
+      name: recorded.reviewer.name,
+      initials: recorded.reviewer.initials,
+      date: new Intl.DateTimeFormat("en-US", {
+        month: "short",
+        day: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(recorded.at)),
+      isoDate: recorded.at.slice(0, 10),
+    };
+  };
+  const approved = changes.flatMap(({ proposal, change }) => {
+    const decision = decisionFor(change, decisions);
+    return !change.stale && decision?.kind === "approved"
+      ? [{ proposal, change, decision }]
+      : [];
+  });
+  const removed = new Set([
+    ...original.filter((entry) => entry.removed).map(({ id }) => id),
+    ...approved
+      .filter(({ change }) => change.kind === "remove")
+      .map(({ change }) => change.entryId),
+  ]);
+  const moved = new Map(
+    approved.flatMap(({ change, decision }) => {
+      const path = decision.destinationPath ?? change.destinationPath;
+      return change.kind === "move" &&
+        path &&
+        levelsAt(root, path).length === path.length + 1
+        ? [[change.entryId, path] as const]
+        : [];
+    }),
+  );
+  const updatedEntry = (entry: Entry): Entry | undefined => {
+    const matching = changes.filter(
+      ({ change }) => change.entryId === entry.id,
+    );
+    if (matching.length === 0) return entry;
+    const accepted = approved.filter(
+      ({ change }) => change.entryId === entry.id,
+    );
+    const removal = accepted.find(({ change }) => change.kind === "remove");
+    if (removal) {
+      const { name, date } = approvedBy(removal.decision);
+      return {
+        ...entry,
+        waitingChanges: undefined,
+        changeWaiting: false,
+        approver: approvedBy(removal.decision),
+        changedAt: removal.decision.recordedBy?.at ?? approver.isoDate,
+        removed: { name, date },
+      };
+    }
+    if (
+      entry.proposed &&
+      matching.every(
+        ({ change }) => decisionFor(change, decisions)?.kind === "declined",
+      )
+    )
+      return undefined;
+    const originalWaiting = entry.waitingChanges ?? 0;
+    const resolved = matching.filter(
+      ({ change }) => decisionFor(change, decisions) || change.stale,
+    ).length;
+    const waitingChanges = Math.max(0, originalWaiting - resolved);
+    const body = accepted.reduce((body, { change, decision }) => {
+      const draftBody = savedDraftBody?.(body, change, decision);
+      if (draftBody !== undefined) return draftBody;
+      const after = decision.after ?? change.after;
+      return change.kind === "rule" || change.kind === "new"
+        ? after
+        : change.kind === "edit"
+          ? body.replace(change.before, after)
+          : body;
+    }, entry.body);
+    const rename = accepted.findLast(({ change }) => change.kind === "rename");
+    const name = rename
+      ? (rename.decision.name ?? rename.change.after)
+      : entry.name;
+    const renamedSlug = rename && slug(name).replace(/^-|-$/gu, "");
+    const latestApproval = accepted.reduce<Decision | undefined>(
+      (latest, { decision }) =>
+        !latest ||
+        (decision.recordedBy?.at ?? "") >= (latest.recordedBy?.at ?? "")
+          ? decision
+          : latest,
+      undefined,
+    );
+    const destination = moved.get(entry.id);
+    return {
+      ...entry,
+      name,
+      ...(renamedSlug && { slug: renamedSlug }),
+      ...(entry.canonicalPath && destination && { canonicalPath: destination }),
+      body,
+      waitingChanges,
+      changeWaiting: entry.waitingChanges
+        ? waitingChanges > 0
+        : entry.changeWaiting,
+      ...(accepted.some(({ change }) => change.kind === "rule") && {
+        proposed: false,
+      }),
+      ...(accepted.some(({ change }) => change.kind === "new") && {
+        proposed: false,
+      }),
+      ...(latestApproval && {
+        approver: approvedBy(latestApproval),
+        changedAt: latestApproval.recordedBy?.at ?? approver.isoDate,
+        markedUpToDateBy: undefined,
+        fresh: true,
+      }),
+    };
+  };
+  const visit = (folder: Folder, path: readonly string[] = []): Folder => {
+    const entries = folder.entries
+      .filter(({ id, canonicalPath }) => !moved.has(id) || canonicalPath)
+      .flatMap((item) => updatedEntry(item) ?? []);
+    for (const [id, destination] of moved) {
+      if (
+        destination.length !== path.length ||
+        !destination.every((segment, index) => segment === path[index])
+      )
+        continue;
+      const source = original.find((entry) => entry.id === id);
+      const entry = source && updatedEntry(source);
+      if (entry) entries.push({ ...entry, canonicalPath: undefined });
+    }
+    for (const { change, proposal, decision } of approved) {
+      if (
+        change.kind === "new" &&
+        folder.id === proposal.folder &&
+        !original.some(({ id }) => id === change.entryId)
+      ) {
+        entries.push({
+          id: change.entryId,
+          name: change.name ?? proposal.title,
+          summary: (change.summary ?? change.after).slice(0, 120),
+          body: decision.after ?? change.after,
+          approver: approvedBy(decision),
+          changedAt: decision.recordedBy?.at ?? approver.isoDate,
+          fresh: true,
+          dailyReads: days(change.entryId, 0),
+        });
+      }
+    }
+    return {
+      ...folder,
+      entries,
+      folders: folder.folders.map((child) => visit(child, [...path, child.id])),
+    };
+  };
+  const projected = visit(root);
+  const available = new Set(
+    entriesIn(projected)
+      .filter(({ id, proposed }) => !proposed && !removed.has(id))
+      .map(({ id }) => id),
+  );
+  function projectLinks(folder: Folder): Folder {
+    return {
+      ...folder,
+      entries: folder.entries.map((entry) => {
+        const linksTo = linksIn(entry.body, available);
+        return {
+          ...entry,
+          linksTo,
+          flag: linksTo?.some(({ entryId }) => !entryId)
+            ? "broken-links"
+            : entry.flag === "broken-links"
+              ? undefined
+              : entry.flag,
+        };
+      }),
+      folders: folder.folders.map(projectLinks),
+    };
+  }
+  return projectLinks(projected);
+}

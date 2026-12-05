@@ -1,0 +1,4325 @@
+import { decisionActions, decisionVerb } from "./inbox";
+import type { Surface } from "../api/discovery";
+import { matchRoute, routePath } from "../routes";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { SettingsAddressVisit } from "../shell/settings-frame";
+import {
+  currentStoryReader,
+  leftStoryOrganization,
+  partnerSpace,
+  storyAppearance,
+  sampleReader,
+  storySpaceMembership,
+} from "./story-account";
+export { signedInCanCreateSpace } from "./story-account";
+import {
+  StoryAppearanceOwner,
+  storyFrameAppearance,
+  useStoryAppearanceEffects,
+} from "./story-appearance";
+import {
+  SampleRoute,
+  SampleRouteRoot,
+  sourceStoryAddress,
+  followSampleLink,
+  useStoryVisits,
+  subscribeStoryHistory,
+  changeStoryVisit,
+  inDestinationNamespace,
+  hasStoryVisits,
+  publishStoryHistory,
+  RetainSampleRecord,
+  type DestinationFrame,
+  type DestinationOrigin,
+} from "./sample-destination";
+import { storyLinkHref } from "./story-pin-records";
+import {
+  RoutedReader,
+  useSpaceStoryReader,
+  type StoryReader,
+} from "./story-reader";
+export { useSpaceStoryReader } from "./story-reader";
+import { StoryPinRegion } from "./story-pin-controls";
+import {
+  partnerAgent,
+  SpaceStorySession,
+  stressCrewPopulation,
+  useSpaceStorySession,
+  type StorySession,
+  type EvidenceOrigin,
+} from "./story-session";
+export {
+  partnerAgent,
+  useProvidedStorySession,
+  useSpaceStorySession,
+  type StorySession,
+} from "./story-session";
+import {
+  currentStoryGoal,
+  currentStoryKnowledgeFile,
+  currentStoryPinEntry,
+  currentStoryOutlinePin,
+  storyFilePinReadable,
+} from "./story-pin-projection";
+import { AddressStateView } from "../shell/not-found/address-state-view";
+import type { AppFrameProps } from "../shell/app-frame";
+import { hasAchievementBasis } from "../views/spaces/goals/goals-list/goals-list-model";
+import type {
+  DecisionDetails,
+  Outcome,
+  Request,
+} from "../views/spaces/requests/request";
+import { requestActivity } from "../views/catch-up/notifications/inbox/activity";
+import type { RequestTransfer } from "../views/spaces/requests/hand-off/hand-off-view";
+import type { SponsorQuestion } from "../views/spaces/tasks/task-page/use-task";
+import { statusWord } from "../views/spaces/tasks/tasks-list/task-appearance";
+import type { Folder } from "../views/spaces/knowledge/library/model";
+import type { TaskLiveScene } from "../views/spaces/outlines/task-live-view/model";
+import type { WidgetKind } from "../views/home/home-page/catalog";
+import type { HomeSpaceWidget } from "../views/home/home-page/home-page-view";
+import { requestHref } from "../views/spaces/requests/request";
+import { Rows } from "@lorebay/ui/widget-content";
+import type { PageWidget } from "@lorebay/ui/widget-grid";
+import { Button } from "@lorebay/ui/button";
+import { world } from "@lorebay/ui/story-data";
+import {
+  ArrowLeft,
+  Check,
+  CircleAlert,
+  ClipboardCheck,
+  Flag,
+  Tag,
+  Wrench,
+} from "lucide-react";
+import {
+  Activity,
+  useId,
+  lazy,
+  Suspense,
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  type MouseEvent,
+  type ReactNode,
+  type SetStateAction,
+  useState,
+} from "react";
+import { sampleCounts, sharedFrame } from "./frame";
+import {
+  agentSearchItem,
+  frameSearchGroups,
+  isFrameSearchItem,
+  SampleAppFrame,
+  SignedInFrameScope,
+} from "./frame-search";
+import {
+  personalSettingsLinks,
+  RoutedSettingsStory,
+  rowanfieldSettingsLinks,
+  SettingsStoryDestination,
+} from "./settings";
+import { GoalTermsOwner } from "./goal-findings";
+import css from "./space-story-route.module.css";
+import { partnerTask, requestInventory } from "./space-waiting";
+import { taskAddress } from "./task-address";
+import {
+  sampleRequestChatHint,
+  type RequestChatConnection,
+} from "./request-chat";
+import {
+  isTaskOutlineRequest,
+  taskLiveFromRecord,
+  taskLiveSample,
+  type TaskLiveState,
+} from "./task-live";
+import { addressedGoalLive } from "./goal-live";
+import { rosterSample, agentTask, crewAgentMembers } from "./people";
+import { startLayout } from "./home";
+import type { LinkedHome } from "./home-story";
+import { currentHomeRecords } from "./space-home";
+import {
+  changeMemberAnswer,
+  contentWritable,
+  currentSpaceAccess,
+  framePerson,
+  goalAfterMemberChange,
+  goalOwnershipCandidates,
+  goalOwnershipOffer,
+  initialMemberState,
+  offerGoalOwnership,
+  recordGoalMembershipEffects,
+  taskAfterAnswers,
+  taskAnswerControls,
+  taskAfterMemberChange,
+  taskWithCurrentWork,
+  type MemberAnswer,
+  type MemberState,
+  type SpaceAccess,
+} from "./space-access";
+import {
+  assignmentWords,
+  crewLaunchQuestionId,
+  eligibleRequestRecipients,
+} from "./request-assignment";
+import {
+  crewRequestRows,
+  goalWithCrewPayment,
+  recordCrewPayment,
+} from "./crew-request-session";
+import { files as fileRecords, filesResultTask } from "./space-files-data";
+import {
+  tombstoneWords,
+  type FileViewRecord,
+} from "../views/spaces/files/file-view/file-record";
+import type { FileRecord as TaskFile } from "../views/spaces/tasks/task-page/files-model";
+import type { Task as SpaceTask } from "../views/spaces/tasks/tasks-list/tasks-list-model";
+import type { LibraryFile } from "./space-files-data";
+import { addressedSampleFile, fileFixtures } from "./space-files";
+import { sampleFileAddress } from "./file-address";
+import {
+  hasSpaceKnowledgeFile,
+  readableSpaceKnowledgeEntry,
+  spaceKnowledgeLocation,
+  spaceKnowledgeRoot,
+} from "./knowledge";
+import {
+  catalogPinSeed,
+  fileCatalog,
+  type Catalog,
+} from "./space-file-catalog";
+import type { AgentStoryRecord } from "./agent-view-story";
+import type { SpaceData } from "./space-settings-story";
+import { rosterFixtures } from "./space-members";
+import { addressedGoal } from "./space-goals";
+import {
+  cards,
+  hasUnseenChanges,
+  spaceStoryViewer,
+  visibleCard,
+} from "./spaces-shared";
+import { projectSpaceStream } from "./space-stream";
+import {
+  addressedTask,
+  crewRuleSupportTask,
+  crewTaskResultHistory,
+  fixtureState,
+  listTaskFixtures,
+  mayGiveTaskVerdict,
+  pendingTaskRequests,
+  recordAnswer,
+  sponsorQuestionId,
+  taskReviewRequestId,
+  reviewPermissions,
+  taskWithRecordedVerdict,
+  taskVerdictHistory,
+  webTaskVerdict,
+  withTaskResult,
+  withTaskVerdict,
+  type TaskAuthority,
+  type TaskResultHistory,
+} from "./space-tasks";
+
+const Agent = lazy(() =>
+  import("./agent-view-story").then(({ AgentViewStory }) => ({
+    default: AgentViewStory,
+  })),
+);
+const AgentRoster = lazy(() =>
+  import("./people-agents-story").then(({ PeopleAgentsStory }) => ({
+    default: PeopleAgentsStory,
+  })),
+);
+const Directory = lazy(() =>
+  import("./directory-story").then(({ DirectoryStory }) => ({
+    default: DirectoryStory,
+  })),
+);
+const Feed = lazy(() =>
+  import("./feed-story").then(({ FeedStory }) => ({ default: FeedStory })),
+);
+const SampleFileRows = lazy(() =>
+  import("./file-view-story").then(({ SampleFileRows }) => ({
+    default: SampleFileRows,
+  })),
+);
+const FileDetail = lazy(() =>
+  import("./file-view-story").then(({ FileViewStory }) => ({
+    default: FileViewStory,
+  })),
+);
+const Files = lazy(() =>
+  import("./space-files-story").then(({ PinnedSpaceFilesStory }) => ({
+    default: PinnedSpaceFilesStory,
+  })),
+);
+const File = lazy(() =>
+  import("./file-view-story").then(({ FileViewStory }) => ({
+    default: FileViewStory,
+  })),
+);
+const Goals = lazy(() =>
+  import("./goals-list-story").then(({ GoalsListStory }) => ({
+    default: GoalsListStory,
+  })),
+);
+const Goal = lazy(() =>
+  import("./goal-story").then(({ GoalStory }) => ({ default: GoalStory })),
+);
+const GoalLive = lazy(() =>
+  import("./goal-live-story").then(({ GoalLiveStory }) => ({
+    default: GoalLiveStory,
+  })),
+);
+const History = lazy(() =>
+  import("./goal-history-story").then(({ GoalHistoryStory }) => ({
+    default: GoalHistoryStory,
+  })),
+);
+const Home = lazy(() =>
+  import("./home-story").then(({ HomeStory }) => ({ default: HomeStory })),
+);
+const Inbox = lazy(() =>
+  import("./inbox-story").then(({ InboxStory }) => ({ default: InboxStory })),
+);
+const Knowledge = lazy(() =>
+  import("./knowledge-story").then(({ KnowledgeStory }) => ({
+    default: KnowledgeStory,
+  })),
+);
+const KnowledgeEntry = lazy(() =>
+  import("./knowledge-entry-story").then(({ KnowledgeEntryStory }) => ({
+    default: KnowledgeEntryStory,
+  })),
+);
+const Members = lazy(() =>
+  import("./members-story").then(({ MembersStory }) => ({
+    default: MembersStory,
+  })),
+);
+const Overview = lazy(() =>
+  import("./space-overview-story").then(({ SpaceOverviewStory }) => ({
+    default: SpaceOverviewStory,
+  })),
+);
+const Settings = lazy(() =>
+  import("./space-settings-story").then(({ SpaceSettingsStory }) => ({
+    default: SpaceSettingsStory,
+  })),
+);
+const Task = lazy(() =>
+  import("./task-story").then(({ TaskRecordStory }) => ({
+    default: TaskRecordStory,
+  })),
+);
+const TaskLive = lazy(() =>
+  import("./task-live-story").then(({ TaskLiveStory }) => ({
+    default: TaskLiveStory,
+  })),
+);
+const Tasks = lazy(() =>
+  import("./tasks-list-story").then(({ TasksListStory }) => ({
+    default: TasksListStory,
+  })),
+);
+const Profile = lazy(() =>
+  import("./me-page").then(({ ProfileStory }) => ({ default: ProfileStory })),
+);
+const Notifications = lazy(() =>
+  import("./me-page").then(({ NotificationSettingsStory }) => ({
+    default: NotificationSettingsStory,
+  })),
+);
+const PersonalNamespace = lazy(() =>
+  import("./personal-first-space-story").then(({ PersonalNamespaceStory }) => ({
+    default: PersonalNamespaceStory,
+  })),
+);
+const OrganizationMembers = lazy(() =>
+  import("./members-story").then(({ OrgMembersStory }) => ({
+    default: OrgMembersStory,
+  })),
+);
+
+const Appearance = lazy(() =>
+  import("./account-story").then(({ AppearanceStory }) => ({
+    default: AppearanceStory,
+  })),
+);
+const Security = lazy(() =>
+  import("./account-story").then(({ SecurityStory }) => ({
+    default: SecurityStory,
+  })),
+);
+const Tokens = lazy(() =>
+  import("./account-story").then(({ TokensStory }) => ({
+    default: TokensStory,
+  })),
+);
+const accountSections: Readonly<
+  Record<string, typeof Appearance | typeof Security | typeof Tokens>
+> = {
+  [personalSettingsLinks.appearance]: Appearance,
+  [personalSettingsLinks.security]: Security,
+  [personalSettingsLinks.tokens]: Tokens,
+};
+
+export function SpaceStoryLinks({
+  children,
+  navigate,
+  onLink,
+}: {
+  children: ReactNode;
+  navigate: (href: string) => void;
+  onLink?: (href: string, anchor: HTMLAnchorElement) => boolean;
+}) {
+  function follow(event: MouseEvent<HTMLDivElement>) {
+    followSampleLink(event, (href, anchor) => {
+      if (!onLink?.(href, anchor)) navigate(href);
+      return true;
+    });
+  }
+  return (
+    <div style={{ display: "contents" }} onClick={follow}>
+      {children}
+    </div>
+  );
+}
+
+export function RoutedSpaceStory({
+  session,
+  navigate,
+  children,
+}: {
+  session: StorySession;
+  navigate: (href: string, replace?: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <SpaceStorySession.Provider value={session}>
+      <SampleRoute.Provider value={navigate}>
+        <RetainSampleRecord.Provider
+          value={(href) => {
+            navigate(href);
+          }}
+        >
+          <SpaceStoryLinks navigate={navigate}>{children}</SpaceStoryLinks>
+        </RetainSampleRecord.Provider>
+      </SampleRoute.Provider>
+    </SpaceStorySession.Provider>
+  );
+}
+
+export function backInStory(fallback: () => void) {
+  if (storyHistory()?.backToStoryEntry) history.back();
+  else fallback();
+}
+
+type StoryHistory = {
+  sampleDestination?: string;
+  lastSpace?: string;
+  backToStoryEntry?: boolean;
+  sampleSearch?: undefined;
+};
+
+function storyHistory(): StoryHistory | null {
+  return history.state as StoryHistory | null;
+}
+
+export function submittedTaskHref(task: SpaceTask) {
+  if (!task.href || task.version === undefined) return task.href;
+  const target = new URL(task.href, location.origin);
+  if (!target.searchParams.has("view"))
+    target.searchParams.set("view", "review");
+  if (!target.searchParams.has("v"))
+    target.searchParams.set("v", String(task.version));
+  return target.pathname + target.search + target.hash;
+}
+
+export type TaskEvidence = { href: string; files: readonly TaskFile[] };
+
+export function useSpaceStoryNavigation(initialSpace?: string) {
+  const outer = useContext(SampleRoute);
+  const [destination, setDestination] = useState(() =>
+    outer ? undefined : sourceStoryAddress(),
+  );
+  useEffect(() => {
+    if (outer) return;
+    function update() {
+      setDestination(sourceStoryAddress());
+    }
+    return subscribeStoryHistory(update);
+  }, [outer]);
+  function navigate(href?: string, replace = false) {
+    if (
+      href &&
+      (!href.startsWith("/") ||
+        href.startsWith("//") ||
+        !matchRoute(new URL(href, window.location.origin).pathname))
+    ) {
+      setDestination(href);
+      return;
+    }
+    if (outer && href) {
+      outer(href, replace);
+      return;
+    }
+    if (href === destination && !hasStoryVisits()) return;
+    const entry = storyHistory();
+    const previous = destination ?? initialSpace;
+    const previousSpace = previous?.split("/")[2]?.split(/[?#]/u, 1)[0];
+    const next: StoryHistory = {
+      ...entry,
+      sampleDestination: href,
+      sampleSearch: undefined,
+      backToStoryEntry: replace ? entry?.backToStoryEntry : true,
+      lastSpace:
+        previous?.startsWith(
+          routePath("namespace", { namespace: "rowanfield" }) + "/",
+        ) &&
+        previousSpace &&
+        previousSpace !== "settings" &&
+        previousSpace !== "spaces"
+          ? previous
+          : entry?.lastSpace,
+    };
+    if (replace) history.replaceState(next, "");
+    else history.pushState(next, "");
+    setDestination(href);
+    publishStoryHistory();
+  }
+  return [destination, navigate] as const;
+}
+function storyTaskLiveSource(
+  session: StorySession,
+  outlineSpace: { id: string; href: string },
+  key: string | undefined,
+  version: string | null,
+  task: SpaceTask | undefined,
+  reader: TaskAuthority,
+  isOutline: boolean,
+) {
+  const space = outlineSpace.id;
+  const memberEffects = membersOf(session, space).state;
+  const taskLiveState: TaskLiveState | undefined =
+    space === "crew" && key === "T-19"
+      ? version === "1"
+        ? "kept-version"
+        : version === null || version === "2"
+          ? "default"
+          : undefined
+      : space === "crew" && key === "T-43" && !version
+        ? "working"
+        : undefined;
+  const emailTask =
+    task && space === "crew" && key === "T-22" && !version
+      ? taskAfterMemberChange(task, memberEffects)
+      : undefined;
+  const emailLive =
+    emailTask &&
+    taskLiveFromRecord(
+      emailTask,
+      reader,
+      outlineSpace,
+      taskAfterAnswers(emailTask, memberEffects).status,
+    );
+  const specificLive =
+    emailLive ?? (taskLiveState && taskLiveSample(taskLiveState));
+  const activeTask =
+    task && !version && isOutline
+      ? projectSpaceTask(session, task, reader, memberEffects)
+      : undefined;
+  const genericLive =
+    activeTask &&
+    (activeTask.status === "working" || activeTask.status === "waiting")
+      ? taskLiveFromRecord(activeTask, reader, outlineSpace)
+      : undefined;
+  const liveBase = specificLive ?? genericLive;
+  return { liveBase, taskLiveState };
+}
+
+export function currentStoryTaskLive(
+  session: StorySession,
+  outlineSpace: { id: string; href: string },
+  key: string | undefined,
+  version: string | null,
+  task: SpaceTask | undefined,
+  reader: TaskAuthority,
+  isOutline: boolean,
+
+  addressedRequest?: string,
+) {
+  const space = outlineSpace.id;
+  const memberEffects = membersOf(session, space).state;
+  const { liveBase, taskLiveState } = storyTaskLiveSource(
+    session,
+    outlineSpace,
+    key,
+    version,
+    task,
+    reader,
+    isOutline,
+  );
+  const taskQuestions =
+    liveBase && isOutline
+      ? taskOutlineQuestions(session, liveBase, {
+          space,
+          reader,
+          reason: task?.reason,
+          addressedRequest,
+        })
+      : undefined;
+  const liveResult =
+    task && liveBase && liveBase.version !== undefined
+      ? {
+          task: projectSpaceTask(session, task, reader),
+          version: liveBase.version,
+        }
+      : undefined;
+  const liveDecision = liveResult?.task.href
+    ? memberEffects?.results[liveResult.task.href]?.[liveResult.version]
+        ?.decision
+    : undefined;
+  const livePermissions =
+    liveBase?.canReview &&
+    liveResult &&
+    liveResult.version === liveResult.task.version
+      ? reviewPermissions(liveResult.task, reader)
+      : undefined;
+  const taskLive: TaskLiveScene | undefined = liveBase && {
+    ...liveBase,
+    viewer: reader.name,
+    requests: taskQuestions?.requests ?? liveBase.requests,
+    canReview: livePermissions?.mayAccept ?? false,
+    canReturnOrDecline: livePermissions?.mayReview ?? false,
+    ...(liveResult &&
+      liveDecision && {
+        verdict:
+          liveDecision.verdict === "changes"
+            ? ("returned" as const)
+            : liveDecision.verdict,
+        verdictReason: liveDecision.reason,
+        verdictBy: liveDecision.actor,
+        verdictWhen: taskVerdictHistory(liveDecision, liveResult.version, "")
+          .when,
+        status:
+          liveDecision.verdict === "accepted"
+            ? "Done"
+            : liveDecision.verdict === "declined"
+              ? "Declined"
+              : "Working",
+        terminal:
+          liveDecision.verdict === "accepted" ? "done" : liveBase.terminal,
+      }),
+  };
+  return { taskLive, taskQuestions, taskLiveState };
+}
+
+export function currentFileRecords(session: StorySession) {
+  return (
+    session.catalog &&
+    Object.values(session.catalog.versions).map(({ record }) => record)
+  );
+}
+
+export function spaceTaskAt(
+  href: string,
+  reader: TaskAuthority,
+  catalog?: readonly LibraryFile[],
+  retained?: readonly SpaceTask[],
+) {
+  const [, space, key] =
+    new URL(href, "https://lorebay.example.com").pathname.match(
+      /^\/rowanfield\/([^/]+)\/tasks\/([^/]+)/u,
+    ) ?? [];
+  if (!space || !key) return undefined;
+  const landed = addressedTask(
+    routePath("task", { namespace: "rowanfield", space, key }),
+    reader,
+    retained,
+  );
+  const submitted =
+    space === "crew" ? filesResultTask(key, catalog) : undefined;
+  if (!submitted) return landed;
+  return {
+    space,
+    task: {
+      ...landed?.task,
+      ...submitted,
+      reason: landed?.task.reason ?? submitted.reason,
+    },
+  };
+}
+
+export function projectSpaceTask(
+  session: StorySession,
+  task: SpaceTask,
+  reader: TaskAuthority,
+  effects = session.members.state,
+) {
+  const history = task.href?.startsWith(
+    routePath("tasks", { namespace: "rowanfield", space: "crew" }) + "/",
+  )
+    ? crewTaskResultHistory(effects?.results)
+    : effects?.results;
+  const current = taskAfterAnswers(
+    taskWithRecordedVerdict(
+      taskAfterMemberChange(task, effects),
+      history,
+      reader,
+    ),
+    effects,
+  );
+  return pendingTaskRequests(current).reduce(
+    (record, request) =>
+      task.href && session.outcomes[task.href + "#request-" + request.id]
+        ? recordAnswer(record, request.id)
+        : record,
+    current,
+  );
+}
+
+export function spaceWidgetLayout(
+  session: StorySession,
+  spaceId: string,
+  kind: "overview" | "files",
+  initial: readonly PageWidget[],
+) {
+  const key = `${spaceId}:${kind}` as const;
+  return [
+    session.layouts[key] ?? initial,
+    (next: SetStateAction<readonly PageWidget[]>) => {
+      session.setLayouts((current) => ({
+        ...current,
+        [key]:
+          typeof next === "function" ? next(current[key] ?? initial) : next,
+      }));
+    },
+  ] as const;
+}
+
+function answeringTask(session: StorySession, request: Request, name: string) {
+  if (request.target.section !== "tasks") return;
+  const agentRecord = (session.agents ?? rosterSample("default")).find(
+    ({ request: ask }) => ask?.id === (request.targetRequestId ?? request.id),
+  );
+  const fromAgent = agentRecord && agentTask(agentRecord);
+  const { objectKey, spaceId, href } = request.target;
+  const address = objectKey
+    ? taskAddress({ space: spaceId, key: objectKey })
+    : href;
+  if (!address) return;
+  const reader = { name, role: "Viewer", writable: false } as const;
+  return (
+    spaceTaskAt(address, reader, currentFileRecords(session))?.task ??
+    (fromAgent?.href === address ? fromAgent : undefined) ??
+    roomTaskRecords(session, spaceId, reader).find(
+      ({ href }) => href === address,
+    )
+  );
+}
+
+function crewRequest(request: Request, effects?: MemberState) {
+  if (request.target.spaceId !== "crew") return;
+  const id = request.targetRequestId ?? request.id;
+  return crewRequestRows(effects?.crewRequests).find(
+    (record) => record.id === id && record.target.href === request.target.href,
+  );
+}
+
+function spaceAssignment(
+  session: StorySession,
+  request: Request,
+  name: string,
+  effects = membersOf(session, request.target.spaceId).state,
+) {
+  const source = answeringTask(session, request, name);
+  const task =
+    source &&
+    taskAfterMemberChange(taskWithCurrentWork(source, effects), effects);
+  const localId =
+    task && request.kind === "Review"
+      ? taskReviewRequestId(task)
+      : (request.targetRequestId ?? request.id);
+  const assignmentKey =
+    (request.target.objectKey ??
+      request.target.href ??
+      request.target.spaceId) +
+    ":" +
+    localId;
+  const crew = crewRequest(request, effects);
+  const transfer =
+    crew?.transfer ??
+    effects?.passedRequests[assignmentKey] ??
+    effects?.goalRequestTransfers[assignmentKey];
+  const assigned =
+    transfer?.name ??
+    task?.requests?.find(({ id }) => id === localId)?.answerer ??
+    (request.kind === "Review" ? task?.waiter : undefined) ??
+    request.assignedTo ??
+    request.who ??
+    world.me.name;
+  return {
+    task,
+    assigned,
+    assignmentKey,
+    localId,
+    crew,
+    prior: transfer?.assignment,
+  };
+}
+
+export function spaceRequestAuthority(
+  session: StorySession,
+  request: Request,
+  state: string,
+  inherited: ReturnType<typeof useSpaceStoryReader>,
+) {
+  const viewer = inherited?.viewer ?? spaceStoryViewer(state);
+  const space = request.target.spaceId;
+  const effects = membersOf(session, space).state;
+  const { access, writable } = requestReaderAccess(
+    session,
+    space,
+    inherited,
+    storyAccess(state, true),
+    effects,
+  );
+  const reader = {
+    name: viewer.name,
+    role: access.role,
+    writable,
+  };
+  const assignment = spaceAssignment(session, request, reader.name, effects);
+  const { task, assigned } = assignment;
+  const own =
+    request.kind === "Review" && task
+      ? reviewPermissions(task, reader).mayReview
+      : assigned === viewer.name;
+  return {
+    access,
+    reader,
+    assigned,
+    own,
+    canAct: own && writable && currentRequestPending(request, assignment),
+  };
+}
+
+function requestReaderAccess(
+  session: StorySession,
+  space: string,
+  reader: StoryReader | undefined,
+  fallback: SpaceAccess,
+  effects: MemberState | undefined,
+) {
+  const base = reader?.access ?? fallback;
+  const rows = effects?.rows ?? rosterFixtures("default", space);
+  const actor = rows.find(({ id, left }) => id === base.id && !left);
+  const access = {
+    ...base,
+    role:
+      (reader?.signedIn && !reader.signedIn.organizationRole) ||
+      (reader?.spaceId === space && base.role === "Viewer") ||
+      (!reader && base.role === "Viewer")
+        ? ("Viewer" as const)
+        : (actor?.role ?? ("Viewer" as const)),
+  };
+  return {
+    access,
+    actor,
+    rows,
+    writable:
+      !!actor &&
+      (reader?.writable ?? true) &&
+      !reader?.namespaceHeld &&
+      contentWritable(access) &&
+      !(
+        space === "crew" &&
+        (session.settings?.archived || session.settings?.deleted)
+      ),
+  };
+}
+
+function currentRequestPending(
+  request: Request,
+  { task, localId, assigned }: ReturnType<typeof spaceAssignment>,
+) {
+  return (
+    request.target.section !== "tasks" ||
+    Boolean(
+      task &&
+      (request.submittedVersion === undefined ||
+        request.submittedVersion === task.version) &&
+      pendingTaskRequests(task).some(
+        ({ id, answerer }) => id === localId && answerer === assigned,
+      ),
+    )
+  );
+}
+
+function sampleHoldUntil() {
+  return Date.now() + 10_000;
+}
+
+type SpaceAnswerDetails = Pick<DecisionDetails, "pickedOptionId" | "reason">;
+
+export function writeSpaceAnswer(
+  session: StorySession,
+  request: Request,
+  state: string,
+  inherited: ReturnType<typeof useSpaceStoryReader>,
+  next?: Outcome,
+  { pickedOptionId, reason }: SpaceAnswerDetails = {},
+) {
+  const { access, reader, canAct } = spaceRequestAuthority(
+    session,
+    request,
+    state,
+    inherited,
+  );
+  if (!canAct || savedSpaceRequest(session, request)) return;
+  const held = heldSpaceRequest(session, request, reader.name);
+  if (next ? !!held : !held) return;
+  if (request.kind === "Question") {
+    const task = answeringTask(session, request, reader.name);
+    if (
+      pickedOptionId !== undefined &&
+      !request.options?.some(
+        (option) =>
+          option.id === pickedOptionId && option.label === next?.answer,
+      )
+    )
+      return;
+    const taskId = task?.id ?? request.target.objectKey;
+    if (!taskId) return;
+    changeMemberAnswer(
+      membersOf(session, request.target.spaceId),
+      task ?? request,
+      request.targetRequestId ?? request.id,
+      access,
+      next
+        ? {
+            id: request.targetRequestId ?? request.id,
+            taskId,
+            spaceId: request.target.spaceId,
+            requestVersion: request.submittedVersion ?? 1,
+            optionId: pickedOptionId,
+            words: next.answer,
+            channel: "on the web",
+            date: "Nov 25",
+            due: pickedOptionId === undefined ? undefined : Date.now() + 10_000,
+          }
+        : null,
+    );
+    return;
+  }
+  if (request.kind === "Approval" && crewRequest(request)) {
+    if (next)
+      recordCrewPayment(
+        membersOf(session, request.target.spaceId),
+        access,
+        next.verb,
+        next.verb === "Declined" ? reason || undefined : undefined,
+      );
+    return;
+  }
+  if (next) {
+    const key =
+      (request.target.href ?? request.target.spaceId) +
+      "#request-" +
+      (request.targetRequestId ?? request.id);
+    session.setOutcomes((current) =>
+      current[key] ? current : { ...current, [key]: next },
+    );
+  }
+}
+
+function answerReceipt(answer: MemberAnswer): Outcome {
+  return {
+    verb: "Answered",
+    answer: answer.words,
+    actor: answer.actorName,
+    channel: answer.channel,
+    ...(answer.replacedPick &&
+      answer.pickedAt !== undefined && {
+        message: `Already answered by ${answer.actorName} ${answer.channel} at ${new Date(answer.pickedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}: ${answer.words}`,
+      }),
+  };
+}
+
+export function heldSpaceRequest(
+  session: StorySession,
+  request: Request,
+  reader: string,
+) {
+  const answer = membersOf(session, request.target.spaceId).state?.answers[
+    request.targetRequestId ?? request.id
+  ];
+  return answer &&
+    answer.targetKey === (request.target.objectKey ?? request.target.href) &&
+    answer.actorName === reader &&
+    answer.due !== undefined &&
+    answer.due > Date.now()
+    ? {
+        outcome: answerReceipt(answer),
+        until: answer.due,
+        at: answer.pickedAt,
+        optionId: answer.optionId,
+      }
+    : undefined;
+}
+
+export function savedSpaceRequest(
+  session: StorySession,
+  request: Request,
+  effects = membersOf(session, request.target.spaceId).state,
+) {
+  const key = request.target.objectKey;
+  const crew = crewRequest(request, effects);
+  if (crew && !crew.open) {
+    if (crew.withdrawal) return { verb: "Withdrawn", answer: crew.withdrawal };
+    const payment = effects?.crewRequests.payment;
+    if (!crew.leadOnly && payment)
+      return {
+        verb: payment.verb,
+        answer: request.target.title,
+        actor: payment.actor,
+        message: payment.reason,
+      };
+    return {
+      verb: "Reviewed",
+      answer: request.target.title,
+      actor: effects?.crewRequests.reviewSettlement?.actor,
+    };
+  }
+  const address = request.target.href?.split(/[?#]/u, 1)[0];
+  const decisions = address ? effects?.results[address] : undefined;
+  const submittedVersion =
+    request.submittedVersion ??
+    (address && request.kind === "Review" && decisions
+      ? spaceTaskAt(
+          address,
+          { name: request.asker, role: "Viewer", writable: false },
+          session.catalog &&
+            Object.values(session.catalog.versions).map(({ record }) => record),
+        )?.task.version
+      : undefined);
+  const settled =
+    submittedVersion === undefined
+      ? undefined
+      : decisions?.[submittedVersion]?.decision;
+  if (settled) {
+    const verb = {
+      accepted: "Accepted",
+      changes: "Changes requested",
+      declined: "Declined",
+    }[settled.verdict];
+    return {
+      verb,
+      answer: request.target.title,
+      actor: settled.actor,
+      message: settled.reason,
+    };
+  }
+  const recorded = effects?.answers[request.targetRequestId ?? request.id];
+  if (
+    recorded &&
+    recorded.targetKey === (key ?? request.target.href) &&
+    recorded.due === undefined
+  )
+    return answerReceipt(recorded);
+  const outcome =
+    session.outcomes[
+      (request.target.href ?? request.target.spaceId) +
+        "#request-" +
+        (request.targetRequestId ?? request.id)
+    ];
+  if (outcome) return outcome;
+  const effectKey = `${key ?? request.target.href ?? request.target.spaceId}:${request.targetRequestId ?? request.id}`;
+  const withdrawn =
+    effects?.withdrawnTaskRequests[effectKey] ??
+    effects?.withdrawnGoalRequests[effectKey];
+  const agentRemoved =
+    request.target.spaceId === "crew" &&
+    crewAgentMembers.some(({ name }) => name === request.asker) &&
+    !activeCrewAgents(session).some(({ name }) => name === request.asker);
+  if (
+    withdrawn ||
+    (request.target.spaceId === "crew" && session.settings?.archived) ||
+    agentRemoved
+  )
+    return {
+      verb: "Withdrawn",
+      answer:
+        withdrawn ?? "The asking agent is no longer connected to this space.",
+    };
+}
+
+export function projectAgentRequest(
+  session: StorySession,
+  record: AgentStoryRecord,
+  state: string,
+  inherited: StoryReader | undefined,
+): AgentStoryRecord {
+  if (!record.request) return record;
+  const outcome = savedSpaceRequest(session, record.request);
+  if (outcome)
+    return {
+      ...record,
+      status: outcome.verb === "Withdrawn" ? "Idle" : "Working",
+      line:
+        outcome.verb === "Withdrawn"
+          ? outcome.answer
+          : (record.task?.title ?? record.line),
+    };
+  const { assigned, reader } = spaceRequestAuthority(
+    session,
+    record.request,
+    state,
+    inherited,
+  );
+  return assigned === reader.name
+    ? record
+    : {
+        ...record,
+        status: "Waiting on another person",
+        statusLabel: `Waiting on ${assigned}`,
+      };
+}
+
+export function membersOf(session: StorySession, space: string) {
+  if (space === partnerSpace.id) return session.partnerMembers;
+  if (space === "ops") return session.opsMembers;
+  if (space === "research") return session.researchMembers;
+  return session.members;
+}
+
+export function mayReadSpace(
+  session: StorySession,
+  space: string,
+  actorId: string,
+) {
+  if (space === "crew" && session.settings?.deleted) return false;
+  const members = membersOf(session, space);
+  const prior = members.state?.rows.find((row) => row.id === actorId);
+  if (prior) return !prior.left;
+  if (
+    space === "research" ||
+    (space === "crew" && session.settings?.visibility === "Private")
+  ) {
+    return rosterFixtures("default", space).some((row) => row.id === actorId);
+  }
+  return true;
+}
+
+export function mayReadSignedInSpace(
+  session: StorySession,
+  space: string,
+  reader: SignedInStoryReader,
+) {
+  return Boolean(storySpaceMembership(session, reader, space));
+}
+
+function signedInSpaceAccess(
+  session: StorySession,
+  spaceId: string,
+  reader: SignedInStoryReader,
+) {
+  return storySpaceMembership(session, reader, spaceId);
+}
+
+function signedInAgentSponsor(reader: SignedInStoryReader) {
+  return reader.organizationRole
+    ? [...world.people].find(({ id }) => id === reader.access.id)?.name
+    : undefined;
+}
+
+function signedInAgentAccess(reader: SignedInStoryReader, personal = false) {
+  const sponsor = signedInAgentSponsor(reader);
+  return ({ sponsor: owner }: AgentStoryRecord) =>
+    !personal && sponsor === (owner ?? world.me.name);
+}
+
+function signedInOwnAgents(
+  session: StorySession | undefined,
+
+  reader: SignedInStoryReader,
+): readonly AgentStoryRecord[] {
+  return (session?.agents ?? rosterSample("default")).filter(
+    signedInAgentAccess(reader),
+  );
+}
+
+export function useSignedInOwnAgents(reader?: SignedInStoryReader) {
+  const session = useContext(SpaceStorySession);
+  return reader
+    ? signedInOwnAgents(session, reader).map((agent) =>
+        session && agent.request && savedSpaceRequest(session, agent.request)
+          ? { ...agent, request: undefined }
+          : agent,
+      )
+    : [];
+}
+
+function currentKnowledgeSearchGroups(
+  session: StorySession,
+  readerId: string,
+  groups: NonNullable<AppFrameProps["searchGroups"]>,
+): NonNullable<AppFrameProps["searchGroups"]> {
+  return groups.map((group) => {
+    if (group.id !== "knowledge" && group.id !== "files") return group;
+    return {
+      ...group,
+      items: group.items.filter((item) => {
+        if (!isFrameSearchItem(item) || !item.space) return true;
+        const root = session.knowledge[`${readerId}:${item.space}`];
+        if (!root) return true;
+        if (group.id === "knowledge") {
+          const known = world.knowledge.find(
+            ({ space, path }) =>
+              item.href ===
+              routePath("knowledge", {
+                namespace: world.org.slug,
+                space: space,
+                path: path,
+              }),
+          );
+          return (
+            !known ||
+            readableSpaceKnowledgeEntry(root, known.path)?.id === known.id
+          );
+        }
+        const entryFile = world.files.find(
+          (file) =>
+            file.directory.startsWith("knowledge/") &&
+            sampleFileAddress(file) === item.href,
+        );
+        return !entryFile || hasSpaceKnowledgeFile(root, entryFile);
+      }),
+    };
+  });
+}
+
+export function signedInSearchGroups(
+  session: StorySession,
+
+  spaces: AppFrameProps["spaces"],
+  reader: SignedInStoryReader,
+): AppFrameProps["searchGroups"] {
+  const catalog = currentFileRecords(session);
+  const targets = new Map(
+    spaces.flatMap(({ id, href, name }) => {
+      const access = signedInSpaceAccess(session, id, reader);
+      if (!access) return [];
+      const authority: TaskAuthority = {
+        name: reader.viewer.name,
+        role: access.role,
+        writable: contentWritable(access),
+      };
+      return [
+        [
+          id,
+          {
+            href,
+            name,
+            authority,
+            tasks: roomTaskRecords(session, id, authority),
+          },
+        ] as const,
+      ];
+    }),
+  );
+  const groups = frameSearchGroups(undefined, {
+    viewer: reader.viewer.name,
+    namespaceId:
+      reader.organizationRole || reader.fixtureSpace
+        ? world.org.slug
+        : reader.personal,
+    allowedSpaces: targets.keys(),
+  });
+  return currentKnowledgeSearchGroups(
+    session,
+    reader.access.id,
+    groups,
+  ).flatMap((group) => {
+    if (group.id === "agents") {
+      const items = signedInOwnAgents(session, reader).map((agent) => {
+        const space = agent.spaces.find(({ id }) => targets.has(id));
+        const target = space && targets.get(space.id);
+        return agentSearchItem(
+          agent,
+          space && target ? { id: space.id, name: target.name } : undefined,
+        );
+      });
+      return items.length ? [{ ...group, items, ownAgents: false }] : [];
+    }
+    const items = group.items.flatMap((item) => {
+      if (
+        !reader.organizationRole &&
+        (item.id.startsWith("namespace-setting:") ||
+          item.id === "page:spaces" ||
+          item.id === "join-prompt")
+      )
+        return [];
+      if (!isFrameSearchItem(item) || !item.space) return [item];
+      const target = targets.get(item.space);
+      if (!target) return [];
+      const spaceHref = routePath("space", {
+        namespace: world.org.slug,
+        space: item.space,
+      });
+      const href =
+        item.href === spaceHref || item.href.startsWith(`${spaceHref}/`)
+          ? target.href + item.href.slice(spaceHref.length)
+          : item.href;
+      if (
+        item.section === "goals" &&
+        !addressedGoal(
+          item.href,
+
+          target.authority.writable,
+          reader.viewer.name,
+        )
+      )
+        return [];
+      if (
+        item.section === "tasks" &&
+        !spaceTaskAt(item.href, target.authority, catalog, target.tasks)
+      )
+        return [];
+      const id =
+        group.id === "spaces" ||
+        item.section === "goals" ||
+        item.section === "tasks"
+          ? href
+          : item.id;
+      return [{ ...item, id, href }];
+    });
+    if (!items.length) return [];
+    return group.id === "settings" && !reader.organizationRole
+      ? [{ ...group, items, namespaceSettings: false }]
+      : [{ ...group, items }];
+  });
+}
+
+export function activeCrewAgents(
+  session: StorySession,
+  connected = session.settings?.connected,
+) {
+  const population =
+    session.populationScene === "worst-case"
+      ? stressCrewPopulation
+      : crewAgentMembers;
+  return population.filter(({ id, name, sponsor }) => {
+    const current = session.agents?.find((agent) => agent.id === id);
+    const membership = session.members.state?.rows.find(
+      ({ name }) => name === sponsor,
+    );
+    return (
+      !membership?.left &&
+      (membership?.agents.some((agent) => agent.id === id) ?? true) &&
+      (connected?.includes(name) ?? true) &&
+      (current?.spaces.some(({ id }) => id === "crew") ?? true)
+    );
+  });
+}
+
+const registryAgents = new Set(rosterSample("default").map(({ id }) => id));
+
+export function spaceRequestConnections(
+  session: StorySession | undefined,
+  space: string,
+  effects = session && membersOf(session, space).state,
+): readonly RequestChatConnection[] {
+  const settings = space === "crew" ? session?.settings : undefined;
+  if (settings?.archived || settings?.deleted) return [];
+  const rows = effects?.rows ?? rosterFixtures("default", space);
+  const population = space === partnerSpace.id ? [partnerAgent] : world.agents;
+  return population.flatMap((agent) => {
+    const current = session?.agents?.find(({ id }) => id === agent.id);
+    const membership = current?.spaces.find(({ id }) => id === space);
+    if (
+      (current
+        ? !membership ||
+          membership.role === "Viewer" ||
+          current.connection !== "live"
+        : session?.agents && registryAgents.has(agent.id)) ||
+      (settings && !settings.connected.includes(agent.name))
+    )
+      return [];
+    const member = rows.find(
+      ({ name, left, agents }) =>
+        !left &&
+        (!current?.sponsor || name === current.sponsor) &&
+        agents.some(({ id }) => id === agent.id),
+    );
+    const connected = member?.agents.find(({ id }) => id === agent.id);
+    return member &&
+      member.role !== "Viewer" &&
+      connected &&
+      connected.role !== "Viewer" &&
+      !connected.join
+      ? [{ ...agent, ...current, sponsor: member.name }]
+      : [];
+  });
+}
+
+export type SpaceHomeWidgetKind =
+  WidgetKind | "returned" | "review-files" | "evidence";
+
+function scopedReturnedHomeKind(space: string) {
+  return `${space}:returned`;
+}
+
+export function addSpaceWidgetToHome(
+  session: StorySession,
+  kind: SpaceHomeWidgetKind,
+  space: string,
+) {
+  session.setHomeLayout((previous) => {
+    const layout = previous ?? startLayout("balanced");
+    const id = `${space}-${kind}`;
+    if (layout.items.some((item) => item.id === id)) return layout;
+    const homeKind =
+      kind === "returned" && (space === "ops" || space === "research")
+        ? scopedReturnedHomeKind(space)
+        : kind;
+    return {
+      ...layout,
+      items: [
+        ...layout.items,
+        {
+          id,
+          kind: homeKind,
+          size: "M",
+          scope: [space],
+          subjectSpaceId: space,
+        },
+      ],
+    };
+  });
+}
+
+function spaceHomeWidgets(
+  session: StorySession,
+  reader: TaskAuthority,
+  readerId: string,
+  open: (href: string) => void,
+  href: string,
+): Readonly<Record<string, HomeSpaceWidget>> {
+  const catalog = session.catalog;
+  const files = catalog
+    ? Object.values(catalog.versions).map(({ record }) => record)
+    : fileRecords;
+  const taskKeys = [...new Set(files.map(({ task }) => task).filter(Boolean))];
+  const results = taskKeys.flatMap((key) => {
+    const task = filesResultTask(key, files);
+    return task ? [projectSpaceTask(session, task, reader)] : [];
+  });
+  const scopedReturned = Object.fromEntries(
+    world.spaces
+      .filter(({ id }) => id === "ops" || id === "research")
+      .map(({ id, name }) => {
+        const readable = mayReadSpace(session, id, readerId);
+        const tasks = readable
+          ? worldSpaceTasks(session, id, reader).filter(
+              ({ status }) => status === "returned" || status === "failed",
+            )
+          : [];
+        const widget: HomeSpaceWidget = {
+          title: `Returned and failed · ${name}`,
+          icon: CircleAlert,
+          onOpen: () => {
+            open(routePath("tasks", { namespace: world.org.slug, space: id }));
+          },
+          body: !readable ? (
+            <p>You can’t view this widget.</p>
+          ) : tasks.length ? (
+            <Rows
+              rows={tasks.map((task) => ({
+                id: task.key,
+                title: task.title,
+                note: statusWord(task),
+                open: () => {
+                  open(
+                    routePath("task", {
+                      namespace: "rowanfield",
+                      space: id,
+                      key: task.key,
+                    }),
+                  );
+                },
+              }))}
+            />
+          ) : (
+            <p>Nothing returned or failed</p>
+          ),
+        };
+        return [scopedReturnedHomeKind(id), widget];
+      }),
+  );
+  return {
+    ...scopedReturned,
+    "review-files": {
+      title: "To review",
+      icon: ClipboardCheck,
+      onOpen: () => {
+        open(routePath("files", { namespace: world.org.slug, space: "crew" }));
+      },
+      body: (
+        <Rows
+          rows={results
+            .filter(({ status }) => status === "to review")
+            .map((task) => ({
+              id: task.key,
+              title: task.title,
+              note: `Version ${String(task.version)} · ${task.agent}`,
+              open: () => {
+                open(href + "/tasks/" + task.key + "?view=review");
+              },
+            }))}
+        />
+      ),
+    },
+    evidence: {
+      title: "Evidence for checks",
+      icon: Check,
+      onOpen: () => {
+        open(href + "/files");
+      },
+      body: (
+        <Rows
+          rows={files
+            .filter(({ evidence }) => evidence)
+            .map((file) => ({
+              id: file.id,
+              title: file.evidence,
+              note: file.title,
+              open: () => {
+                open(
+                  routePath("file", {
+                    namespace: world.org.slug,
+                    space: "crew",
+                    path: `${file.task}/${file.filename}`,
+                  }) +
+                    "?v=" +
+                    String(file.pinned ?? file.version),
+                );
+              },
+            }))}
+        />
+      ),
+    },
+    returned: {
+      title: "Returned and failed",
+      icon: CircleAlert,
+      onOpen: () => {
+        open(routePath("tasks", { namespace: world.org.slug, space: "crew" }));
+      },
+      body: (
+        <Rows
+          rows={results
+            .filter(
+              ({ status }) => status === "returned" || status === "failed",
+            )
+            .map((task) => ({
+              id: task.key,
+              title: task.title,
+              note: task.reason,
+              open: () => {
+                open(href + "/tasks/" + task.key);
+              },
+            }))}
+        />
+      ),
+    },
+  };
+}
+
+export function recordSpaceVerdict(
+  session: StorySession,
+  task: NonNullable<ReturnType<typeof filesResultTask>>,
+  reader: TaskAuthority,
+  verb: Parameters<typeof mayGiveTaskVerdict>[2],
+  version: number,
+  reason?: string,
+) {
+  const space = task.href?.split("/")[2] ?? "crew";
+  const members = membersOf(session, space);
+  const history = (saved: TaskResultHistory | undefined) =>
+    space === "crew" ? crewTaskResultHistory(saved) : saved;
+  const current = taskWithRecordedVerdict(
+    task,
+    history(members.state?.results),
+    reader,
+  );
+  if (!mayGiveTaskVerdict(current, reader, verb, version, reason)) return false;
+  const decision = webTaskVerdict(verb, reader.name, task.sponsor, reason);
+  members.update((previous) => {
+    const state = previous ?? initialMemberState("default", undefined, space);
+    const latest = taskWithRecordedVerdict(
+      task,
+      history(state.results),
+      reader,
+    );
+    return mayGiveTaskVerdict(latest, reader, verb, version, reason)
+      ? { ...state, results: withTaskVerdict(state.results, latest, decision) }
+      : previous;
+  });
+  return true;
+}
+
+export type SpaceStoryContext = {
+  name: string;
+  slug: string;
+  about: string;
+  archived: boolean;
+  archive?: { by: string; date: string };
+  deleted: boolean;
+  connectedAgents: readonly string[];
+  icon?: keyof typeof spaceGlyphs;
+  color?: keyof typeof spaceColors;
+  formerSlugs?: readonly string[];
+};
+export const spaceGlyphs = { tag: Tag, flag: Flag, wrench: Wrench };
+export const spaceColors = {
+  Teal: "tint-1",
+  Sand: "tint-2",
+  Clay: "tint-3",
+} as const;
+
+export function currentSpaceFrame(
+  session: StorySession,
+  frame: typeof sharedFrame,
+  space = session.settings && settingsSpaceContext(session.settings),
+  name: string = world.me.name,
+  pending = personalRequestQueue(session, name).pending,
+) {
+  const spaces = frame.spaces.flatMap((item) => {
+    const waiting = pending.filter(
+      ({ target }) => target.spaceId === item.id,
+    ).length;
+    const changed = cards.some((card) => {
+      if (card.space !== item.id || card.pending) return false;
+      const visible = visibleCard(
+        projectSpaceStream(card, session, name),
+        session.mute,
+      );
+      return visible && hasUnseenChanges(visible, session.seen);
+    });
+    if (item.id !== "crew") return [{ ...item, waiting, changed }];
+    if (space?.archived || space?.deleted) return [];
+    return [
+      {
+        ...item,
+        changed,
+        name: space?.name ?? item.name,
+        href: space
+          ? routePath("space", { namespace: "rowanfield", space: space.slug })
+          : item.href,
+        icon: space?.icon ?? item.icon,
+        tint:
+          space?.color === "Sand"
+            ? (2 as const)
+            : space?.color === "Clay"
+              ? (3 as const)
+              : item.tint,
+        waiting,
+      },
+    ];
+  });
+  const partner = session.partnerMembers.state;
+  const crew = frame.spaces.find((item) => item.id === "crew");
+  if (partner && crew)
+    spaces.push({
+      ...crew,
+      ...partnerSpace,
+      href: routePath("space", {
+        namespace: "rowanfield",
+        space: partnerSpace.id,
+      }),
+      lead: true,
+      waiting: pending.filter(
+        ({ target }) => target.spaceId === partnerSpace.id,
+      ).length,
+    });
+  return {
+    spaces,
+    counts: sampleCounts(pending.length, spaces),
+    searchGroups: currentKnowledgeSearchGroups(
+      session,
+      [...world.people].find((person) => person.name === name)?.id ??
+        world.me.personal,
+      frame.searchGroups,
+    ),
+  };
+}
+
+export function signedInStoryFrame(
+  session: StorySession,
+  base: typeof sharedFrame,
+  reader: SignedInStoryReader,
+  space?: SpaceStoryContext,
+  readOnly = false,
+  pending = personalRequestQueue(
+    session,
+
+    reader.viewer.name,
+    reader,
+  ).pending,
+) {
+  const frame = currentSpaceFrame(
+    session,
+    base,
+    space,
+    reader.viewer.name,
+    pending,
+  );
+  return {
+    ...frame,
+    viewer: reader.viewer,
+    spaces: frame.spaces.flatMap((item) => {
+      const access = signedInSpaceAccess(session, item.id, reader);
+      return access
+        ? [
+            {
+              ...item,
+              lead:
+                !readOnly &&
+                (access.role === "Owner" || access.role === "Admin"),
+            },
+          ]
+        : [];
+    }),
+  };
+}
+
+export function roomTaskRecords(
+  session: StorySession,
+  space: string,
+
+  reader?: TaskAuthority,
+): SpaceTask[] {
+  const base = listTaskFixtures("default", reader, space);
+
+  const tasks = new Map(base.map((task) => [task.key, task]));
+  const scoped = (session.agents ?? rosterSample("default")).map(agentTask);
+  if (space === "crew") {
+    scoped.push(crewRuleSupportTask);
+    for (const task of crewOverviewReviews) tasks.set(task.key, task);
+    const files = currentFileRecords(session) ?? fileRecords;
+    for (const key of new Set(files.map((file) => file.task))) {
+      const submitted = filesResultTask(key, files);
+      if (!submitted) continue;
+      const existing = tasks.get(key);
+      tasks.set(key, {
+        ...existing,
+        ...submitted,
+        reason: existing?.reason ?? submitted.reason,
+      });
+    }
+  }
+  if (
+    space === partnerSpace.id &&
+    (session.populationScene === "setup-with-request" ||
+      session.populationScene === "setup-personal-line")
+  )
+    scoped.push(partnerTask);
+  for (const task of scoped) {
+    if (
+      task?.href?.startsWith(
+        routePath("tasks", { namespace: "rowanfield", space }) + "/",
+      ) &&
+      !tasks.has(task.key)
+    )
+      tasks.set(task.key, task);
+  }
+  for (const entry of Object.values(
+    membersOf(session, space).state?.departedTasks ?? {},
+  ))
+    if (!tasks.has(entry.task.key)) tasks.set(entry.task.key, entry.task);
+  return [...tasks.values()].map((task) =>
+    taskWithCurrentWork(task, membersOf(session, space).state),
+  );
+}
+
+const crewOverviewReviews = [
+  {
+    id: "T-36",
+    spaceId: "crew",
+    key: "T-36",
+    href: routePath("task", {
+      namespace: "rowanfield",
+      space: "crew",
+      key: "T-36",
+    }),
+    title: "Partner call script",
+    reason: "The script follows the Crew plan sheet.",
+    agent: "Harbor",
+    sponsor: "Miles Carter",
+    group: "review",
+    status: "to review",
+    goal: "G-1",
+    goalLabel: "Crew launch",
+    waiter: "Miles Carter",
+    result: "partner-call-script.md",
+    version: 1,
+    age: "5 d",
+    minutes: 5 * 1440,
+  },
+  {
+    id: "T-39",
+    spaceId: "crew",
+    key: "T-39",
+    href: routePath("task", {
+      namespace: "rowanfield",
+      space: "crew",
+      key: "T-39",
+    }),
+    title: "Coupon export",
+    reason: "The export lists the coupons to retire.",
+    agent: "Quill",
+    sponsor: "Priya Nair",
+    group: "review",
+    status: "to review",
+    goal: "G-4",
+    goalLabel: "Crew pricing page",
+    waiter: "Priya Nair",
+    result: "coupon-export.csv",
+    version: 1,
+    age: "1 d",
+    minutes: 1440,
+  },
+] satisfies readonly SpaceTask[];
+
+export function worldSpaceTasks(
+  session: StorySession,
+  space: string,
+
+  reader: TaskAuthority,
+) {
+  const keys = new Set(
+    world.tasks.filter((task) => task.space === space).map(({ key }) => key),
+  );
+  const effects = membersOf(session, space).state;
+  return roomTaskRecords(session, space, reader)
+    .filter(({ key }) => keys.has(key))
+    .map((task) => projectSpaceTask(session, task, reader, effects));
+}
+
+function currentRequest(
+  session: StorySession,
+
+  request: Request,
+): Request | undefined {
+  const { target } = request;
+  if (
+    target.spaceId !== "research" ||
+    target.section !== "goals" ||
+    savedSpaceRequest(session, request)
+  )
+    return request;
+  const source =
+    target.href && addressedGoal(target.href, false, world.me.name);
+  const goal = session.goals.read(
+    source
+      ? goalAfterMemberChange(source, membersOf(session, target.spaceId).state)
+      : undefined,
+  );
+  if (!goal || goal.finished) return;
+  if (
+    request.goalAction === "confirm" &&
+    (goal.request?.kind !== "confirm" ||
+      goal.request.id !== (request.targetRequestId ?? request.id) ||
+      !hasAchievementBasis(goal))
+  )
+    return;
+  if (
+    request.kind === "Question" &&
+    !request.person &&
+    goal.agent?.name !== request.asker
+  )
+    return;
+  return {
+    ...request,
+    target: { ...target, title: goal.title },
+    assignedTo: goal.owner,
+  };
+}
+
+function sessionRequestInventory(session: StorySession) {
+  const rooms = world.spaces.map(({ id }) => id);
+  if (session.partnerMembers.state) rooms.push(partnerSpace.id);
+  const tasks = rooms.flatMap((space) => roomTaskRecords(session, space));
+  return requestInventory(tasks, session.populationScene).flatMap(
+    ({ request, queueId }) => {
+      const record = currentRequest(session, request);
+      return record ? [{ request: record, queueId }] : [];
+    },
+  );
+}
+
+export function spaceWaitingRequests(
+  session: StorySession,
+
+  space = "crew",
+  question?: Request,
+) {
+  return sessionRequestInventory(session)
+    .map(({ request }) => request)
+    .filter((request) => request.target.spaceId === space)
+    .map((request) => (question?.id === request.id ? question : request))
+    .filter((request) => !savedSpaceRequest(session, request))
+    .sort((a, b) => b.minutes - a.minutes);
+}
+
+function taskOutlineQuestions(
+  session: StorySession,
+
+  scene: TaskLiveScene,
+  {
+    space,
+    reader,
+    reason,
+    addressedRequest,
+  }: {
+    space: string;
+    reader: TaskAuthority;
+    reason?: string;
+    addressedRequest?: string;
+  },
+) {
+  const effects = membersOf(session, space).state;
+  const connections = spaceRequestConnections(session, space, effects);
+  function hasRecordedAnswer(id: string) {
+    const answer = effects?.answers[id];
+    return answer?.targetKey === scene.key && answer.due === undefined;
+  }
+  const sceneQuestions = new Map(
+    scene.requests.map((question) => [question.id, question]),
+  );
+  const questions = new Map(
+    [...sceneQuestions].filter(([id]) => hasRecordedAnswer(id)),
+  );
+  let selected: string | undefined;
+  for (const { request } of sessionRequestInventory(session)) {
+    if (!isTaskOutlineRequest(request, space, scene.key)) continue;
+    const id = request.targetRequestId ?? request.id;
+    const saved = savedSpaceRequest(session, request, effects);
+    if (saved && (saved.verb !== "Answered" || !hasRecordedAnswer(id)))
+      continue;
+    const existing = sceneQuestions.get(id);
+    const assignment = spaceAssignment(session, request, reader.name, effects);
+    if (!saved && !currentRequestPending(request, assignment)) continue;
+    const answerer = assignment.assigned;
+    const chatHint = saved
+      ? undefined
+      : sampleRequestChatHint({
+          request,
+          recipient: answerer,
+          reader: answerer,
+          connections,
+        });
+    questions.set(id, {
+      id,
+      taskId: scene.id,
+      spaceId: scene.spaceId,
+      version: request.submittedVersion ?? existing?.version ?? 1,
+      title: request.question,
+      short:
+        existing?.title === request.question
+          ? existing.short
+          : request.question,
+      asker: request.asker,
+      answerer,
+      age: request.age,
+      why: existing?.why ?? reason ?? request.question,
+      meanwhile: request.meanwhile ?? existing?.meanwhile ?? "",
+      fallback: existing?.fallback,
+      chat: Boolean(chatHint),
+      chatHint:
+        reader.writable && answerer === reader.name ? chatHint : undefined,
+      options: request.options ?? [],
+    });
+    if (!saved && id === addressedRequest) selected = id;
+  }
+  return { requests: [...questions.values()], selected };
+}
+
+export function personalRequestQueue(
+  session: StorySession,
+
+  name: string,
+  signedIn?: SignedInStoryReader,
+) {
+  const actor = [world.me, ...world.people].find(
+    (actor) => actor.name === name,
+  );
+  const actorId =
+    signedIn?.access.id ??
+    (actor && "id" in actor
+      ? actor.id
+      : name === world.me.name
+        ? "elena"
+        : undefined);
+  const inventory = sessionRequestInventory(session);
+  const requests = inventory.flatMap((record) => {
+    const { request } = record;
+    const space = request.target.spaceId;
+    if (
+      signedIn &&
+      !signedIn.fixture &&
+      ![...world.people].some(({ id }) => id === signedIn.access.id) &&
+      !request.assignedTo &&
+      !request.who
+    )
+      return [];
+    if (
+      !(signedIn
+        ? mayReadSignedInSpace(session, space, signedIn)
+        : actorId && mayReadSpace(session, space, actorId)) ||
+      spaceAssignment(session, request, name).assigned !== name
+    )
+      return [];
+    return [queuedRequest(record, name)];
+  });
+  const outcomes = Object.fromEntries(
+    requests.map((request) => [
+      request.id,
+      savedSpaceRequest(session, request),
+    ]),
+  );
+  return {
+    inventory,
+    requests,
+    outcomes,
+    pending: requests.filter(({ id }) => !outcomes[id]),
+  };
+}
+
+type SessionRequest = ReturnType<typeof sessionRequestInventory>[number];
+
+function queuedRequest(
+  { request, queueId }: SessionRequest,
+  assignedTo: string,
+): Request {
+  return {
+    ...request,
+    ...(queueId !== request.id && { targetRequestId: request.id, id: queueId }),
+    assignedTo,
+  };
+}
+
+function linkedRequestAssignments(
+  session: StorySession,
+  inventory: readonly SessionRequest[],
+  reader: StoryReader,
+  openedId: string | undefined,
+  scope: string | null,
+) {
+  const visible = inventory.filter(
+    ({ request: { target } }) =>
+      (scope === null || scope === target.spaceId) &&
+      (reader.signedIn
+        ? mayReadSignedInSpace(session, target.spaceId, reader.signedIn)
+        : mayReadSpace(session, target.spaceId, reader.access.id)),
+  );
+  const addressed = visible.find(({ queueId }) => queueId === openedId);
+  const history: ReturnType<typeof requestActivity>[] = [];
+
+  function authority(record: SessionRequest, state?: MemberState) {
+    const request = record.request;
+    const space = request.target.spaceId;
+    const current = spaceAssignment(
+      session,
+      request,
+      reader.viewer.name,
+      state,
+    );
+    const { access, actor, rows, writable } = requestReaderAccess(
+      session,
+      space,
+      reader,
+      reader.access,
+      state,
+    );
+    const own = current.assigned === reader.viewer.name;
+    const lead = access.role === "Owner" || access.role === "Admin";
+    const outcome = savedSpaceRequest(session, request, state);
+    const goal =
+      request.target.href &&
+      request.target.section === "goals" &&
+      request.kind === "Approval"
+        ? addressedGoal(request.target.href, false, reader.viewer.name)
+        : undefined;
+    const namedGate = goal && goal.request?.id === current.localId && goal.gate;
+    const answered = state?.answers[current.localId];
+    const open =
+      !outcome &&
+      !(
+        answered &&
+        answered.targetKey === (request.target.objectKey ?? request.target.href)
+      ) &&
+      currentRequestPending(request, current);
+    const eligible =
+      writable && open && (own || lead) && !namedGate
+        ? eligibleRequestRecipients(
+            request,
+            rows,
+            current.assigned,
+            request.askerSponsor ?? current.task?.sponsor,
+          )
+        : [];
+    const transfer: RequestTransfer | undefined = eligible.length
+      ? own
+        ? { intent: "hand-off", eligible: eligible.map(({ name }) => name) }
+        : {
+            intent: "reassign",
+            assignedTo: current.assigned,
+            eligible: eligible.map(({ name }) => name),
+          }
+      : undefined;
+    return {
+      ...current,
+      actor,
+      own,
+      writable,
+      lead,
+      outcome,
+      canAcknowledge: own && open && writable,
+      eligible,
+      transfer,
+    };
+  }
+
+  const assignments = Object.fromEntries(
+    visible.flatMap((record) => {
+      const state = membersOf(session, record.request.target.spaceId).state;
+      const {
+        assigned,
+        assignmentKey,
+        own,
+        outcome,
+        prior,
+        transfer,
+        canAcknowledge,
+      } = authority(record, state);
+      const former =
+        !own &&
+        state?.previousRequestRecipients?.[assignmentKey]?.includes(
+          reader.viewer.name,
+        );
+      if (former) {
+        const activity = requestActivity(
+          queuedRequest(record, assigned),
+          outcome,
+        );
+        history.push(
+          outcome ? activity : { ...activity, state: `Waiting on ${assigned}` },
+        );
+      }
+      if (!own && record !== addressed && !former) return [];
+      return [
+        [
+          record.queueId,
+          { transfer, canAcknowledge, note: prior && assignmentWords(prior) },
+        ],
+      ];
+    }),
+  );
+
+  let addressedActivity: ReturnType<typeof requestActivity> | undefined;
+  if (addressed) {
+    const state = membersOf(session, addressed.request.target.spaceId).state;
+    const { assigned, own, writable, lead, outcome } = authority(
+      addressed,
+      state,
+    );
+    if (!own && writable && lead && !outcome) {
+      addressedActivity = {
+        ...requestActivity(queuedRequest(addressed, assigned)),
+        state: `Waiting on ${assigned}`,
+      };
+    }
+  }
+
+  return {
+    addressed: addressedActivity,
+    history,
+    assignments,
+    assign: (id: string, name: string, reason: string) => {
+      const record = visible.find(({ queueId }) => queueId === id);
+      const displayed = assignments[id]?.transfer;
+      const words = reason.trim();
+      if (!record || !displayed?.eligible.includes(name) || !words) return;
+      const space = record.request.target.spaceId;
+      const members = membersOf(session, space);
+      const assignedAtOpen = spaceAssignment(
+        session,
+        record.request,
+        reader.viewer.name,
+      ).assigned;
+      members.update((previous) => {
+        const state =
+          previous ?? initialMemberState("menu-members", undefined, space);
+        const {
+          actor,
+          assigned,
+          assignmentKey,
+          task,
+          crew,
+          eligible,
+          transfer,
+        } = authority(record, state);
+        const recipient = eligible.find((row) => row.name === name);
+        if (
+          !actor ||
+          !recipient ||
+          assigned !== assignedAtOpen ||
+          transfer?.intent !== displayed.intent
+        )
+          return previous;
+        const assignment = {
+          intent: transfer.intent,
+          from: assigned,
+          to: recipient.name,
+          actor: actor.name,
+          reason: words,
+        };
+        const write = {
+          id: recipient.id,
+          name: recipient.name,
+          reason: words,
+          assignment,
+        };
+        return {
+          ...state,
+          previousRequestRecipients: {
+            ...state.previousRequestRecipients,
+            [assignmentKey]: [
+              ...new Set([
+                ...(state.previousRequestRecipients?.[assignmentKey] ?? []),
+                assigned,
+              ]),
+            ],
+          },
+          ...(crew
+            ? {
+                crewRequests: {
+                  ...state.crewRequests,
+                  transfers: {
+                    ...state.crewRequests.transfers,
+                    [crew.id]: { ...write, from: assigned },
+                  },
+                },
+              }
+            : task
+              ? {
+                  passedRequests: {
+                    ...state.passedRequests,
+                    [assignmentKey]: { ...write, taskKey: task.key },
+                  },
+                }
+              : {
+                  goalRequestTransfers: {
+                    ...state.goalRequestTransfers,
+                    [assignmentKey]: write,
+                  },
+                }),
+        };
+      });
+    },
+  };
+}
+
+export function settingsSpaceContext(space: SpaceData): SpaceStoryContext {
+  return {
+    name: space.name,
+    slug: space.slug,
+    about: space.about,
+    archived: space.archived,
+    archive: space.archive,
+    deleted: space.deleted,
+    connectedAgents: space.connected,
+    icon: space.icon,
+    color: space.color,
+    formerSlugs: space.formerSlugs,
+  };
+}
+
+export type SignedInStoryReader = {
+  viewer: ReturnType<typeof spaceStoryViewer>;
+  access: SpaceAccess;
+  organizationRole?: (typeof world.members)[number]["role"];
+  personal: string;
+  authMethod?: "password" | "google" | "github";
+  fixture?: boolean;
+  fixtureSpace?: string;
+};
+const RoutedFrame = createContext<
+  | (ReturnType<typeof currentSpaceFrame> &
+      Pick<AppFrameProps, "accountLinks" | "section" | "spaceId" | "viewer"> &
+      Partial<Pick<AppFrameProps, "namespace" | "searchGroups" | "appearance">>)
+  | undefined
+>(undefined);
+
+export function useRoutedSpaceFrame() {
+  return useContext(RoutedFrame);
+}
+
+export function ReassignRequestStory({
+  phone,
+  readerId,
+}: {
+  phone: boolean;
+  readerId: string;
+}) {
+  const session = useSpaceStorySession([]);
+  const [href, navigate] = useSpaceStoryNavigation();
+  const actor = rosterFixtures("lead", "crew").find(
+    ({ id }) => id === readerId,
+  );
+  const viewer = framePerson(readerId);
+  if (!actor || !viewer) return null;
+  const initial = routePath("inbox") + `?request=${crewLaunchQuestionId}`;
+  return (
+    <RoutedReader.Provider
+      value={{
+        viewer,
+        access: { id: actor.id, role: actor.role, availability: "ready" },
+        writable: actor.role !== "Viewer",
+        namespaceHeld: false,
+        spaceId: "crew",
+      }}
+    >
+      <SpaceStoryDestination
+        href={href ?? initial}
+        phone={phone}
+
+        session={session}
+        navigate={navigate}
+        onBack={() => {
+          navigate(initial);
+        }}
+      />
+    </RoutedReader.Provider>
+  );
+}
+
+let defaultCatalog: Catalog | undefined;
+
+function taskCatalog(session: StorySession, space: string) {
+  if (space === "crew")
+    return (
+      session.catalog ??
+      (defaultCatalog ??= fileCatalog("default", world.me.name))
+    );
+}
+
+function taskResultFiles(
+  catalog: Catalog | undefined,
+  spaceSlug: string,
+  key: string,
+  version?: number,
+): readonly TaskFile[] | undefined {
+  if (
+    !catalog ||
+    version === undefined ||
+    !Object.values(catalog.versions).some(({ record }) => record.task === key)
+  )
+    return;
+  const documentById = new Map(
+    fileFixtures("default").map((file) => [file.id, file]),
+  );
+  return Object.values(catalog.versions).flatMap(
+    ({ record, versions, details }): TaskFile[] => {
+      if ((record.parent ?? record.task) !== key) return [];
+      const supporting =
+        record.parent !== undefined || record.role === "supporting";
+      const picked = versions.find((copy) =>
+        supporting
+          ? copy.number === (record.submittedVersion ?? record.version)
+          : copy.result === version && copy.restoredFrom === undefined,
+      );
+      if (!picked) return [];
+      const newer =
+        !supporting &&
+        record.kind !== "link" &&
+        !details?.removed &&
+        versions.find(
+          ({ number, deleted }) =>
+            number === record.version && number > picked.number && !deleted,
+        );
+      const fixture: FileViewRecord | undefined = documentById.get(record.id);
+      const kept =
+        fixture?.filename === record.filename &&
+        fixture.task?.key === record.task
+          ? fixture
+          : undefined;
+      const tombstone = picked.deleted && tombstoneWords(picked.deleted);
+      return [
+        {
+          id: record.id,
+          spaceId: "crew",
+          taskId: record.task,
+          title: record.title,
+          filename: record.filename,
+          kind: record.kind,
+          group: supporting
+            ? "support"
+            : record.kind === "link"
+              ? "links"
+              : "review",
+          version: picked.number,
+          newerCopy: newer
+            ? {
+                number: newer.number,
+                href:
+                  routePath("file", {
+                    namespace: world.org.slug,
+                    space: spaceSlug,
+                    path: `${record.task}/${record.filename}`,
+                  }) +
+                  "?v=" +
+                  String(newer.number),
+              }
+            : undefined,
+          summary:
+            tombstone ?? picked.source ?? record.description ?? record.title,
+          document: tombstone ? undefined : kept?.document,
+          download:
+            picked.source && !tombstone ? { text: picked.source } : undefined,
+          preview: tombstone ? "none" : record.preview,
+          tombstone,
+          ...(record.host &&
+            !tombstone && {
+              host: record.host,
+              url: `https://${record.host}/${record.id}`,
+            }),
+        },
+      ];
+    },
+  );
+}
+
+function storyAccess(state: string, writable: boolean): SpaceAccess {
+  const profile = spaceStoryViewer(state);
+  const member = [world.me, ...world.people].find(
+    ({ name }) => name === profile.name,
+  );
+  return {
+    id:
+      (member && "id" in member ? member.id : undefined) ??
+      (state.endsWith("viewer") ? "noor" : "elena"),
+    role: state.endsWith("viewer")
+      ? "Viewer"
+      : state === "contributor"
+        ? "Contributor"
+        : state === "admin" || state === "near-limit-admin"
+          ? "Admin"
+          : "Owner",
+    availability: writable ? "ready" : "read-only",
+  };
+}
+
+export const historicalSpaceSlugs: Readonly<Record<string, string>> = {
+  "crew-launch": "crew",
+  "customer-research": "research",
+  "ops-support": "ops",
+};
+
+export function storySpaceAttachments(
+  session: StorySession,
+  space: string,
+  reader: string,
+) {
+  return Object.values(session.addressedFileSession(reader).records).filter(
+    (file): file is FileViewRecord =>
+      Boolean(
+        file?.attached &&
+        !file.removed &&
+        file.versions.some(({ deleted }) => !deleted) &&
+        currentStoryKnowledgeFile(session, space, reader, file.href),
+      ),
+  );
+}
+
+export function storySpaceFiles(
+  session: StorySession,
+  space: { id: string; href: string },
+  reader: string,
+) {
+  const files = world.files.flatMap((file) =>
+    file.space === space.id &&
+    (file.directory.startsWith("files/") ||
+      (file.directory.startsWith("knowledge/") &&
+        currentStoryKnowledgeFile(
+          session,
+          space.id,
+          reader,
+          sampleFileAddress(file),
+        )))
+      ? [
+          addressedSampleFile(
+            file,
+
+            space.href +
+              sampleFileAddress(file).slice(
+                routePath("space", {
+                  namespace: world.org.slug,
+                  space: space.id,
+                }).length,
+              ),
+          ),
+        ]
+      : [],
+  );
+  const inventory = new Map(files.map((file) => [file.href, file]));
+  const registered = session.addressedFileSession(reader).records;
+  for (const [href] of inventory) {
+    const current = registered[href];
+    if (
+      current &&
+      (current.removed || current.versions.every(({ deleted }) => deleted))
+    ) {
+      inventory.delete(href);
+    }
+  }
+  for (const file of storySpaceAttachments(session, space.id, reader)) {
+    inventory.set(file.href, file);
+  }
+  return [...inventory.values()];
+}
+
+type SpaceStoryDestinationProps = {
+  href: string;
+  phone: boolean;
+  released?: ReadonlySet<Surface>;
+  onBack: () => void;
+  navigate: (href: string, replace?: boolean) => void;
+  readOnly?: boolean;
+  session: StorySession;
+  spaceContext?: SpaceStoryContext;
+  readerState?: string;
+  signedIn?: SignedInStoryReader;
+};
+
+type VisitOpening = Pick<SpaceStoryDestinationProps, "phone"> & {
+  reader?: Omit<SignedInStoryReader, "organizationRole">;
+};
+
+export function SpaceStoryDestination({
+  retainedOwner,
+  retainedNamespace,
+  href: nativeHref,
+  ...props
+}: Omit<SpaceStoryDestinationProps, "href"> &
+  (
+    | { href: string; retainedOwner?: never; retainedNamespace?: never }
+    | { retainedOwner: string; retainedNamespace?: string; href?: string }
+  )) {
+  const localOwner = useId();
+  const owner = retainedOwner ?? localOwner;
+  const visits = useStoryVisits(owner);
+  const [openings, setOpenings] = useState<
+    Readonly<Record<string, VisitOpening>>
+  >({});
+  const rootNavigate = useContext(SampleRouteRoot) ?? props.navigate;
+  const latestVisit = visits.at(-1)?.id;
+
+  function retain(target: string, opening: VisitOpening) {
+    changeStoryVisit(owner, target, { retain: true }, (id) => {
+      setOpenings((current) => ({ ...current, [id]: opening }));
+    });
+  }
+
+  function navigateVisit(href: string, replace?: boolean) {
+    changeStoryVisit(owner, href, { retain: false, replace });
+  }
+
+  return (
+    <StoryPinRegion pins={props.session.pins}>
+      <SpaceStorySession.Provider value={props.session}>
+        <SampleRouteRoot.Provider value={rootNavigate}>
+          {nativeHref !== undefined && (
+            <Activity mode={latestVisit ? "hidden" : "visible"}>
+              <SpaceStoryRouteBody
+                {...props}
+                href={nativeHref}
+                retain={retain}
+              />
+            </Activity>
+          )}
+          {visits.map(({ id, href }) => {
+            const opening = openings[id];
+            return (
+              <Activity
+                key={id}
+                mode={id === latestVisit ? "visible" : "hidden"}
+              >
+                <SpaceStoryRouteBody
+                  {...props}
+                  href={inDestinationNamespace(
+                    href,
+                    opening ? undefined : retainedNamespace,
+                  )}
+                  phone={opening?.phone ?? props.phone}
+
+                  signedIn={props.signedIn ?? opening?.reader}
+                  navigate={navigateVisit}
+                  onBack={() => {
+                    history.back();
+                  }}
+                  retain={retain}
+                  searchVisit
+                />
+              </Activity>
+            );
+          })}
+        </SampleRouteRoot.Provider>
+      </SpaceStorySession.Provider>
+    </StoryPinRegion>
+  );
+}
+
+function SpaceStoryRouteBody({
+  href,
+  phone,
+  released,
+
+  onBack,
+  navigate: navigateStory,
+  readOnly = false,
+  session,
+  spaceContext: suppliedSpace,
+  readerState = "default",
+  signedIn: suppliedSignedIn,
+  searchVisit = false,
+  retain,
+}: SpaceStoryDestinationProps & {
+  searchVisit?: boolean;
+  retain: (href: string, opening: VisitOpening) => void;
+}) {
+  const url = new URL(href, location.origin);
+  const [, org, slug = "", section, id, subview, ...tail] = url.pathname
+    .replace(/\/$/u, "")
+    .split("/");
+  const legacySlug = historicalSpaceSlugs[slug];
+  const canonicalSlug = legacySlug ?? slug;
+  const edited =
+    suppliedSpace ??
+    (session.settings && settingsSpaceContext(session.settings));
+  const spaceContext =
+    edited &&
+    (canonicalSlug === "crew" ||
+      slug === edited.slug ||
+      edited.formerSlugs?.includes(slug))
+      ? edited
+      : undefined;
+  const space = spaceContext ? "crew" : canonicalSlug;
+  const canonicalAddress =
+    org === "rowanfield" && slug !== space && space
+      ? href.replace(
+          routePath("space", { namespace: world.org.slug, space: slug }),
+          routePath("space", { namespace: world.org.slug, space }),
+        )
+      : href;
+  const canonicalPath = new URL(canonicalAddress, location.origin).pathname;
+  const linked =
+    space === partnerSpace.id ? session.partnerMembers.findings : session.goals;
+  const inheritedReader = useSpaceStoryReader();
+  const suppliedReader = suppliedSignedIn ?? inheritedReader?.signedIn;
+  const signedIn =
+    suppliedReader && currentStoryReader(session, suppliedReader);
+  const ownsAppearance = Boolean(signedIn);
+  useStoryAppearanceEffects(
+    ownsAppearance && signedIn ? storyAppearance(session, signedIn) : undefined,
+  );
+  const mayWrite =
+    !readOnly &&
+    !spaceContext?.archived &&
+    !readerState.endsWith("viewer") &&
+    (!signedIn?.fixture || signedIn.access.availability === "ready") &&
+    (!inheritedReader || !inheritedReader.namespaceHeld);
+  const namespaceHeld =
+    inheritedReader?.namespaceHeld || readerState.startsWith("read-only");
+  const noticeState =
+    readerState === "offline"
+      ? "offline"
+      : namespaceHeld
+        ? "read-only"
+        : "default";
+  const viewer =
+    signedIn?.viewer ??
+    inheritedReader?.viewer ??
+    spaceStoryViewer(readerState);
+  const organizationRole = signedIn?.organizationRole;
+  const changedReader = signedIn && signedIn.access.id !== world.me.personal;
+  const {
+    inventory: inboxInventory,
+    requests: inbox,
+    outcomes: inboxOutcomes,
+    pending,
+  } = personalRequestQueue(session, viewer.name, signedIn);
+  const scopeMembers = membersOf(session, space);
+  const memberEffects = scopeMembers.state;
+  const memberResults =
+    space === "crew"
+      ? crewTaskResultHistory(memberEffects?.results)
+      : memberEffects?.results;
+  const inheritedAccess =
+    signedIn?.access ??
+    inheritedReader?.access ??
+    storyAccess(readerState, mayWrite);
+  function accessInSpace(id: string) {
+    if (signedIn) return signedInSpaceAccess(session, id, signedIn);
+    const members = membersOf(session, id);
+    const role =
+      members === session.members
+        ? inheritedAccess.role
+        : (rosterFixtures("default", id).find(
+            (row) => row.id === inheritedAccess.id,
+          )?.role ?? "Viewer");
+    return currentSpaceAccess({ ...inheritedAccess, role }, members);
+  }
+  const access = accessInSpace(space) ?? inheritedAccess;
+  const writable = mayWrite && contentWritable(access);
+  const reader: TaskAuthority = {
+    name: viewer.name,
+    role: access.role,
+    writable,
+  };
+  const last = storyHistory()?.lastSpace;
+  const [, , lastSlug, lastSection] =
+    last?.split(/[?#]/u, 1)[0]?.split("/") ?? [];
+  const baseFrame = sharedFrame;
+  const frame = {
+    ...(signedIn
+      ? signedInStoryFrame(
+          session,
+          baseFrame,
+          signedIn,
+          edited,
+          !mayWrite || namespaceHeld,
+          pending,
+        )
+      : currentSpaceFrame(session, baseFrame, edited, viewer.name)),
+    viewer,
+  };
+  const searchGroups =
+    signedIn && signedInSearchGroups(session, frame.spaces, signedIn);
+  function canOpenSpace(id: string) {
+    return signedIn
+      ? mayReadSignedInSpace(session, id, signedIn)
+      : mayReadSpace(session, id, access.id);
+  }
+  function pinAuthority(id: string): TaskAuthority | undefined {
+    if (pinNamespace !== world.org.slug || !canOpenSpace(id)) return;
+    const target = accessInSpace(id);
+    if (!target) return;
+    return {
+      name: viewer.name,
+      role: target.role,
+      writable:
+        id === space
+          ? writable
+          : !namespaceHeld &&
+            !(id === "crew" && edited?.archived) &&
+            contentWritable(target),
+    };
+  }
+  function joinRoutedSpace(spaceId: string, role: SpaceAccess["role"]) {
+    if (!signedIn) return;
+    membersOf(session, spaceId).update((prior) => {
+      const state = prior ?? initialMemberState("default", undefined, spaceId);
+      const existing = state.rows.find(({ id }) => id === signedIn.access.id);
+      return {
+        ...state,
+        changedRoles: new Set(state.changedRoles).add(signedIn.access.id),
+        rows: existing
+          ? state.rows.map((row) =>
+              row === existing ? { ...row, role, left: undefined } : row,
+            )
+          : [
+              ...state.rows,
+              {
+                id: signedIn.access.id,
+                name: viewer.name,
+                joined: "Today",
+                role,
+                tasks: [],
+                agents: [],
+              },
+            ],
+      };
+    });
+  }
+  const restoredSpace = frame.spaces.find(
+    ({ id, href }) =>
+      (lastSlug === id || href.split("/").at(-1) === lastSlug) &&
+      canOpenSpace(id),
+  );
+  const namespace = url.searchParams.get("namespace");
+  const personalId = signedIn?.personal ?? world.me.personal;
+  const hasPersonalAccount = Boolean(signedIn || viewer.name === world.me.name);
+  const personalHref = routePath("namespace", { namespace: personalId });
+  const hasPersonalLanding =
+    hasPersonalAccount && url.pathname === personalHref;
+  const personal = hasPersonalLanding || namespace === personalId;
+  const namespaceScope = personal ? personalId : undefined;
+  const pinNamespace = namespaceScope ?? world.org.slug;
+  function navigate(target: string, replace?: boolean) {
+    if (namespaceScope && target.startsWith("/") && !target.startsWith("//")) {
+      const next = new URL(target, url);
+      const [, area = ""] = next.pathname.split("/");
+      if (
+        ["", "home", "inbox", "feed", "agents", "settings"].includes(area) &&
+        !next.searchParams.has("namespace")
+      ) {
+        next.searchParams.set("namespace", namespaceScope);
+        target = next.pathname + next.search + next.hash;
+      }
+    }
+    navigateStory(target, replace);
+  }
+  const namespaceAccount = personal
+    ? { name: personalId, initial: viewer.initial, href: personalHref }
+    : sharedFrame.namespace;
+  const namespaceQuery = namespaceScope
+    ? "?namespace=" + encodeURIComponent(namespaceScope)
+    : "";
+  const personalLinks = {
+    ...personalSettingsLinks,
+    settings: personalSettingsLinks.settings + namespaceQuery,
+    profile: personalSettingsLinks.profile + namespaceQuery,
+    notifications: personalSettingsLinks.notifications + namespaceQuery,
+    home: personalSettingsLinks.home + namespaceQuery,
+    inbox: personalSettingsLinks.inbox + namespaceQuery,
+    feed: personalSettingsLinks.feed + namespaceQuery,
+    agents: personalSettingsLinks.agents + namespaceQuery,
+  };
+  const orgSettings = url.pathname === rowanfieldSettingsLinks.settings;
+  const orgMembers = url.pathname === rowanfieldSettingsLinks.members;
+  const preferredSection = lastSection === "activity" ? "feed" : lastSection;
+  const sectionName = (
+    [
+      "overview",
+      "goals",
+      "tasks",
+      "knowledge",
+      "files",
+      "feed",
+      "members",
+      "settings",
+    ] as const
+  ).find((candidate) => candidate === preferredSection);
+
+  const personalFrame = {
+    ...frame,
+    released: released ?? sharedFrame.released,
+    viewer,
+    appearance: signedIn && storyFrameAppearance(session, signedIn),
+    namespace: namespaceAccount,
+    spaces: personal ? [] : frame.spaces,
+    searchGroups: personal ? [] : (searchGroups ?? frame.searchGroups),
+    counts: personal ? sampleCounts(0) : frame.counts,
+    spaceId: personal ? undefined : restoredSpace?.id,
+    section: personal ? undefined : sectionName,
+    accountLinks: { personal: personalLinks },
+  };
+  const meIndex = url.pathname === personalSettingsLinks.settings;
+  const profile = url.pathname === personalSettingsLinks.profile;
+  const notifications = url.pathname === personalSettingsLinks.notifications;
+  const accountVisitKey = `${signedIn?.access.id ?? ""}:${href}`;
+  const AccountSection = accountSections[url.pathname];
+  const settingsDestination =
+    meIndex ||
+    profile ||
+    notifications ||
+    AccountSection ||
+    orgSettings ||
+    orgMembers;
+  const signIn = url.pathname === routePath("sign_in");
+  const partner = space === partnerSpace.id && !!session.partnerMembers.state;
+  const worldOverview = space === "ops" || space === "research";
+  const knownSpace = partner || world.spaces.some((item) => item.id === space);
+  const routeSpace =
+    frame.spaces.find(({ id }) => id === space) ??
+    baseFrame.spaces.find(({ id }) => id === space);
+  const knowledgeKey = `${access.id}:${space}`;
+  const addressedFiles = session.addressedFileSession(access.id);
+  const registeredAttachment =
+    org === world.org.slug && routeSpace && section === "files" && id
+      ? (addressedFiles.records[url.pathname] ??
+        addressedFiles.records[canonicalPath] ??
+        addressedFiles.records[
+          routeSpace.href + canonicalPath.slice(`/${org}/${space}`.length)
+        ])
+      : undefined;
+  const knowledgeRoot =
+    org === world.org.slug && routeSpace && section === "knowledge"
+      ? (session.knowledge[knowledgeKey] ?? spaceKnowledgeRoot(space))
+      : undefined;
+  const worldFile =
+    org === world.org.slug && routeSpace
+      ? world.files.find(
+          (file) =>
+            file.space === space &&
+            sampleFileAddress(file) === canonicalPath &&
+            (section !== "knowledge" ||
+              (knowledgeRoot && hasSpaceKnowledgeFile(knowledgeRoot, file))),
+        )
+      : undefined;
+  const goalSource =
+    (slug &&
+      scopeMembers.findings
+        .collection(
+          routePath("space", { namespace: "rowanfield", space: slug }),
+        )
+        ?.goals.find(({ key }) => key === id)) ||
+    addressedGoal(canonicalAddress, writable, reader.name);
+  const projectedGoal =
+    goalSource && goalAfterMemberChange(goalSource, memberEffects, reader.name);
+  const goal = linked.read(
+    projectedGoal && space === "crew"
+      ? goalWithCrewPayment(projectedGoal, access, memberEffects?.crewRequests)
+      : projectedGoal,
+  );
+  const catalog = currentFileRecords(session);
+  const roomTasks = knownSpace ? roomTaskRecords(session, space, reader) : [];
+  const task = spaceTaskAt(canonicalAddress, reader, catalog, roomTasks);
+  const resultCatalog =
+    section === "tasks" && mayReadSpace(session, space, access.id)
+      ? taskCatalog(session, space)
+      : undefined;
+  const visit = session.evidenceOrigin;
+  const origin = visit?.from === href ? visit.selection : undefined;
+  const back =
+    !searchVisit && (visit?.to === href || storyHistory()?.backToStoryEntry)
+      ? () => {
+          history.back();
+        }
+      : onBack;
+  function openTaskFrom(to: string, selection: EvidenceOrigin["selection"]) {
+    session.setEvidenceOrigin({ from: href, to, selection });
+    navigate(to);
+  }
+  function evidenceFor(record: SpaceTask): TaskEvidence | undefined {
+    const href = submittedTaskHref(record);
+    if (!href) return;
+    const files = taskResultFiles(
+      resultCatalog,
+      spaceContext?.slug ?? space,
+      record.key,
+      record.version,
+    );
+    if (files?.some((file) => file.group !== "support")) return { href, files };
+  }
+  function sentQuestions(record: SpaceTask): SponsorQuestion[] {
+    const sent = record.href
+      ? memberEffects?.taskWork?.[record.href]?.questions
+      : undefined;
+    if (!sent?.length) return [];
+    const requests = sessionRequestInventory(session)
+      .map(({ request }) => request)
+      .filter((request) => request.target.href === record.href);
+    return sent.flatMap((question, index) => {
+      if (question.by !== reader.name) return [];
+      const id = sponsorQuestionId(record, index);
+      const request = requests.find((item) => item.id === id);
+      if (!request) return [];
+      const outcome = savedSpaceRequest(session, request);
+      const status = outcome
+        ? `${outcome.verb}${outcome.actor ? " by " + outcome.actor : ""} · ${outcome.answer}`
+        : "Waiting on " +
+          spaceAssignment(session, request, reader.name).assigned;
+      return [{ topic: question.topic, words: question.words, status }];
+    });
+  }
+  const chapter = url.searchParams.get("at") ?? url.hash.slice(1);
+  const addressedRequest = url.searchParams.get("request") ?? undefined;
+  const outlineSpace = {
+    id: space,
+    href: slug
+      ? routePath("space", { namespace: "rowanfield", space: slug })
+      : routePath("namespace", { namespace: world.org.slug }),
+  };
+  const version = url.searchParams.get("v");
+  const requestedVersion = version === null ? undefined : Number(version);
+  const hasResultVersion =
+    requestedVersion === undefined ||
+    (Number.isInteger(requestedVersion) &&
+      requestedVersion > 0 &&
+      task &&
+      (requestedVersion === task.task.version ||
+        (space === "crew" &&
+          task.task.key === "T-19" &&
+          requestedVersion === 1) ||
+        Object.values(resultCatalog?.versions ?? {}).some(
+          ({ record, versions }) =>
+            record.task === id &&
+            !record.parent &&
+            versions.some((copy) => copy.result === requestedVersion),
+        ) ||
+        Boolean(
+          task.task.href &&
+          memberEffects?.results[task.task.href]?.[requestedVersion],
+        )));
+  const { taskLive, taskQuestions, taskLiveState } = currentStoryTaskLive(
+    session,
+    outlineSpace,
+    id,
+    version,
+    task?.task,
+    reader,
+    subview === "live",
+
+    addressedRequest,
+  );
+  const anchor = url.hash.slice(1);
+  const goalLive =
+    goal && !version ? addressedGoalLive(goal, anchor) : undefined;
+  const at = url.searchParams.get("at");
+  const chapterRef = at ?? anchor;
+  const liveChapter = goalLive?.chapters.find(
+    (item, index) =>
+      item.id === chapterRef ||
+      item.id === chapterRef.replace("chapter-", "ch") ||
+      (at !== null && at === String(index + 1)),
+  );
+  const thing =
+    anchor &&
+    liveChapter?.things.find(
+      (item) => item.id === anchor || item.aliases?.includes(anchor),
+    );
+  const validGoalLive =
+    goalLive &&
+    (!chapterRef || liveChapter) &&
+    (!at || !anchor || thing || anchor === liveChapter?.id);
+  function inboxCanDecide(request: Request) {
+    if (!writable || inboxOutcomes[request.id] || heldPicks[request.id])
+      return false;
+    const current = currentRequest(session, request);
+    return (
+      !!current &&
+      !savedSpaceRequest(session, current) &&
+      spaceRequestAuthority(session, current, readerState, routedReader).canAct
+    );
+  }
+  const routedReader = {
+    viewer,
+    access,
+    writable,
+    namespaceHeld,
+    spaceId: space,
+    signedIn,
+  };
+  useLayoutEffect(() => {
+    if (pinNamespace === world.org.slug && space === "crew") {
+      session.pins.rememberSpaceSeed(
+        "crew",
+        () => {
+          const catalog = taskCatalog(session, "crew");
+          if (!catalog) return;
+          return {
+            pins: catalogPinSeed(catalog, "crew"),
+            adopt: () => {
+              session.setCatalog((current) => current ?? catalog);
+            },
+          };
+        },
+        true,
+      );
+    }
+    return session.pins.useRouteAccess(
+      (target, pinReader, record) => {
+        if (pinReader.id !== access.id || pinReader.namespace !== pinNamespace)
+          return { readable: false, writable: false, lead: false };
+        const targetSpace = personalFrame.spaces.find(
+          ({ id }) => id === target,
+        );
+        const authority = targetSpace && pinAuthority(target);
+        if (!targetSpace || !authority)
+          return { readable: false, writable: false, lead: false };
+        return {
+          readable: Boolean(
+            storyFilePinReadable(session, pinReader.id, record) &&
+            (record.kind !== "entry" ||
+              currentStoryPinEntry(
+                session,
+                targetSpace,
+                pinReader.id,
+                authority,
+                record.id,
+              )) &&
+            (record.kind !== "goal" ||
+              currentStoryGoal(session, targetSpace, authority, record.id)) &&
+            (record.kind !== "live-view" ||
+              currentStoryOutlinePin(session, targetSpace, authority, record)),
+          ),
+          writable: authority.writable,
+          lead: authority.role === "Owner" || authority.role === "Admin",
+        };
+      },
+      { id: access.id, name: viewer.name, namespace: pinNamespace },
+    );
+  });
+  const inboxRequest = url.searchParams.get("request") ?? undefined;
+  const inboxSpace = url.searchParams.get("space");
+  const requestAssignments =
+    url.pathname === routePath("inbox") && !personal
+      ? linkedRequestAssignments(
+          session,
+          inboxInventory,
+          routedReader,
+          inboxRequest,
+          inboxSpace,
+        )
+      : undefined;
+  const heldPicks = Object.fromEntries(
+    inbox.flatMap((request) => {
+      const held =
+        writable &&
+        !inboxOutcomes[request.id] &&
+        heldSpaceRequest(session, request, reader.name);
+      return held ? [[request.id, held] as const] : [];
+    }),
+  );
+  function updateRequest(
+    request: Request,
+    next?: Outcome,
+    details?: SpaceAnswerDetails,
+  ) {
+    if (
+      next
+        ? !inboxCanDecide(request)
+        : !writable || !heldSpaceRequest(session, request, reader.name)
+    )
+      return;
+    writeSpaceAnswer(
+      session,
+      request,
+      readerState,
+      routedReader,
+      next,
+      details,
+    );
+  }
+  function decideRequest(
+    request: Request,
+    verb: string,
+    answer: string,
+    details?: DecisionDetails,
+  ) {
+    if (!inboxCanDecide(request)) return;
+    if (request.target.section !== "tasks" || request.kind !== "Review") {
+      updateRequest(request, { verb, answer }, details);
+      return;
+    }
+    const verdict =
+      verb === "Accepted"
+        ? "accepted"
+        : verb === "Declined"
+          ? "declined"
+          : verb === "Changes requested"
+            ? "changes"
+            : undefined;
+    const task = request.target.href
+      ? spaceTaskAt(request.target.href, reader, catalog)?.task
+      : undefined;
+    if (task && verdict && task.version !== undefined)
+      recordSpaceVerdict(
+        session,
+        taskAfterMemberChange(task, memberEffects),
+        reader,
+        verdict,
+        details?.version ?? request.submittedVersion ?? task.version,
+        details?.reason,
+      );
+  }
+  let view: ReactNode;
+  if (
+    signedIn &&
+    org === world.org.slug &&
+    !organizationRole &&
+    (leftStoryOrganization(session, signedIn) ||
+      signedIn.fixtureSpace !== space)
+  ) {
+    view = undefined;
+  } else if (settingsDestination) {
+    function followSettings(target: string) {
+      const next = new URL(target, location.origin);
+      if (next.origin !== location.origin || next.pathname.startsWith("/docs/"))
+        return false;
+      navigate(next.pathname + next.search + next.hash);
+      return true;
+    }
+    view = (
+      <RoutedSettingsStory.Provider
+        value={{
+          readerId: access.id,
+          signedIn,
+          session,
+          frame: {
+            ...personalFrame,
+            ...(searchGroups && {
+              onSearchSelect: ({ id }: { id: string }) => {
+                followSettings(id);
+              },
+            }),
+            personalLinks,
+          },
+          follow: followSettings,
+        }}
+      >
+        {meIndex || profile ? (
+          <Profile
+            key={accountVisitKey}
+
+            initial={meIndex ? "me-index" : "default"}
+          />
+        ) : notifications ? (
+          <Notifications
+            key={accountVisitKey}
+
+            scenario="default"
+          />
+        ) : AccountSection ? (
+          <AccountSection
+            key={accountVisitKey}
+            state={
+              AccountSection === Security && url.hash === "#sessions"
+                ? "sessions"
+                : "default"
+            }
+          />
+        ) : (
+          <OrganizationMembers
+            key={href}
+
+            state="default"
+            phone={phone}
+          />
+        )}
+      </RoutedSettingsStory.Provider>
+    );
+  } else if (signIn) {
+    view = <SettingsStoryDestination href={href} onBack={back} />;
+  } else if (hasPersonalLanding) {
+    view = (
+      <PersonalNamespace phone={phone} session={session} navigate={navigate} />
+    );
+  } else if (url.pathname === routePath("home") || url.pathname === "/") {
+    const queue: LinkedHome["queue"] = {
+      requests: namespaceScope ? [] : pending,
+      pending: new Set(namespaceScope ? [] : pending.map(({ id }) => id)),
+      receipts: Object.fromEntries(
+        inbox.flatMap((request) => {
+          const held = heldPicks[request.id];
+          return held
+            ? [
+                [
+                  request.id,
+                  {
+                    id: `${request.id}:${String(held.until)}`,
+                    text: "Answered " + held.outcome.answer,
+                    onUndo: ({ namespaceId }) => {
+                      if (namespaceId !== world.org.slug) return false;
+                      updateRequest(request);
+                      return true;
+                    },
+                  },
+                ],
+              ]
+            : [];
+        }),
+      ),
+      onAnswer: (request, answer, _hold, optionId, scope) => {
+        if (scope.namespaceId !== world.org.slug) return false;
+        updateRequest(
+          request,
+          { verb: "Answered", answer },
+          {
+            pickedOptionId: optionId,
+          },
+        );
+        return true;
+      },
+      openReview: (request) => {
+        if (!inboxCanDecide(request) || !request.target.href) return;
+        if (request.kind === "Review" && request.target.section === "tasks") {
+          const task = spaceTaskAt(request.target.href, reader, catalog)?.task;
+          if (task?.version === undefined) return;
+          navigate(
+            (request.target.href ?? request.target.spaceId) +
+              "?view=review&v=" +
+              String(task.version),
+          );
+        } else {
+          const target = requestHref(request);
+          if (target) navigate(target);
+        }
+      },
+    };
+    const home = currentHomeRecords(
+      session,
+      reader,
+      access.id,
+      personalFrame,
+      queue,
+      pinNamespace,
+      pinAuthority,
+    );
+    view = (
+      <Home
+        state={personal ? "personal-empty" : "default"}
+        phone={phone}
+        linked={{
+          frame: {
+            ...personalFrame,
+            spaces: home.spaces,
+            settingsNavigation: {
+              sidebar: null,
+              current: false,
+              onOpenMe: () => {
+                navigate(personalLinks.settings);
+              },
+            },
+          },
+          writable: writable,
+          viewer: access.role === "Viewer",
+          queue,
+          changes: home.changes,
+          widgets: home.widgets,
+          layout: session.homeLayout,
+          spaceWidgets:
+            pinNamespace !== world.org.slug
+              ? {}
+              : spaceHomeWidgets(
+                  session,
+                  reader,
+                  access.id,
+                  navigate,
+                  routePath("space", {
+                    namespace: "rowanfield",
+                    space: edited?.slug ?? "crew",
+                  }),
+                ),
+          onLayoutChange: session.setHomeLayout,
+          onNavigate: navigate,
+        }}
+      />
+    );
+  } else if (url.pathname === routePath("inbox"))
+    view = (
+      <Inbox
+        key={href}
+        state={changedReader ? "first-run" : "default"}
+
+        phone={phone}
+        linkedFrame={personalFrame}
+        onRoutedNavigate={(target, returnToRequest) => {
+          if (returnToRequest) {
+            const source = new URL(href, location.origin);
+            source.searchParams.set("request", returnToRequest);
+            navigate(source.pathname + source.search + source.hash, true);
+          }
+          navigate(target);
+        }}
+        initialRequest={inboxRequest}
+        linkedQueue={{
+          requests: namespaceScope
+            ? []
+            : url.searchParams.has("space")
+              ? inbox.filter(
+                  ({ target }) =>
+                    target.spaceId === url.searchParams.get("space"),
+                )
+              : inbox,
+          outcomes: {
+            ...inboxOutcomes,
+            ...Object.fromEntries(
+              Object.entries(heldPicks).map(([id, held]) => [id, held.outcome]),
+            ),
+          },
+          heldPicks,
+          addressedActivity: requestAssignments?.addressed,
+          assignmentHistory: requestAssignments?.history ?? [],
+          assignments: requestAssignments?.assignments ?? {},
+          chatHint: (request) => {
+            if (!inboxCanDecide(request)) return;
+            const current = spaceAssignment(session, request, reader.name);
+            return sampleRequestChatHint({
+              request,
+              recipient: current.assigned,
+              reader: reader.name,
+              connections: spaceRequestConnections(
+                session,
+                request.target.spaceId,
+              ),
+              authoringAgents: current.task ? [current.task.agent] : [],
+            });
+          },
+          spaceId: inboxSpace ?? undefined,
+          onTransfer: (subject, person, reason) => {
+            if (
+              subject.namespaceId === world.org.slug &&
+              subject.targetId === subject.id &&
+              inbox.some(
+                ({ id, target }) =>
+                  id === subject.id && target.spaceId === subject.spaceId,
+              )
+            )
+              requestAssignments?.assign(subject.id, person, reason);
+          },
+          canDecide: (request) =>
+            inbox.some(({ id }) => id === request.id) &&
+            inboxCanDecide(request),
+          onDecision: (subject, binding, answer, details) => {
+            const request = inbox.find((item) => item.id === subject.id);
+            const verb = request && decisionVerb(request, subject, binding);
+            if (!request || !verb || !inboxCanDecide(request)) return;
+            decideRequest(request, verb, answer, details);
+            return {
+              outcome: { verb, answer },
+              held: details?.pickedOptionId
+                ? {
+                    until: sampleHoldUntil(),
+                    pickedOptionId: details.pickedOptionId,
+                  }
+                : undefined,
+              undo: decisionActions(request).undo,
+            };
+          },
+          onUndo: (subject, binding) => {
+            const request = inbox.find((item) => item.id === subject.id);
+            if (
+              request &&
+              subject.namespaceId === world.org.slug &&
+              request.target.spaceId === subject.spaceId &&
+              subject.id === subject.targetId &&
+              binding.version === (request.submittedVersion ?? 1)
+            )
+              updateRequest(request);
+          },
+          singleKeyShortcuts: session.shortcuts,
+          onSingleKeyShortcutsChange: session.setShortcuts,
+        }}
+      />
+    );
+  else if (url.pathname === routePath("feed"))
+    view = (
+      <Feed
+        key="feed"
+        phone={phone}
+
+        state={namespaceScope ? "empty" : noticeState}
+      />
+    );
+  else if (org === "agents") {
+    const seed = rosterSample("default");
+    const permitted = signedIn
+      ? signedInAgentAccess(signedIn, personal)
+      : () => true;
+    const inventory = (session.agents ?? seed).filter(permitted);
+    const agentId = slug || undefined;
+    const panel = url.searchParams.get("view") === "agents";
+    const agentWritable = writable && !namespaceHeld && !namespaceScope;
+    function updateAgents(
+      update: (
+        records: readonly AgentStoryRecord[],
+      ) => readonly AgentStoryRecord[],
+    ) {
+      if (!agentWritable) return;
+      session.setAgents((current) => {
+        const prior = current ?? seed;
+        const next = new Map(
+          update(prior.filter(permitted)).map((record) => [record.id, record]),
+        );
+        return prior.flatMap((record) => {
+          if (!permitted(record)) return [record];
+          const changed = next.get(record.id);
+          return changed ? [changed] : [];
+        });
+      });
+    }
+    const records = inventory.map((record) =>
+      projectAgentRequest(session, record, readerState, routedReader),
+    );
+    const accessible =
+      !agentId || !signedIn || inventory.some(({ id }) => id === agentId);
+    const showPanel = signedIn ? agentId || panel : space || panel;
+    if (section || !accessible) view = undefined;
+    else if (showPanel)
+      view = (
+        <Agent
+          phone={phone}
+
+          addressedAgent={slug || undefined}
+          state={space ? "default" : "list"}
+          linked={
+            signedIn && {
+              ids: new Set(inventory.map(({ id }) => id)),
+              updateRecords: updateAgents,
+              writable: agentWritable,
+            }
+          }
+        />
+      );
+    else
+      view = (
+        <AgentRoster
+          key={
+            signedIn && agentId
+              ? `${namespaceAccount.href}:${agentId}`
+              : namespaceAccount.href
+          }
+          mode={
+            namespaceScope || (changedReader && !frame.spaces.length)
+              ? "empty-account"
+              : signedIn && access.role === "Viewer"
+                ? "viewer"
+                : changedReader && records.length === 0
+                  ? "no-agents"
+                  : "default"
+          }
+          phone={phone}
+
+          linked={{
+            records: namespaceScope ? [] : records,
+            ...(signedIn && {
+              addressedAgent: agentId,
+              writable: agentWritable,
+              updateRecords: updateAgents,
+            }),
+            onNavigate: navigate,
+            onOpenAgent: (id) => {
+              navigate(routePath("agent", { name: id }) + url.search);
+            },
+          }}
+        />
+      );
+  } else if (org === world.org.slug) {
+    if (tail.length && !worldFile && section !== "knowledge") view = undefined;
+    else if ((space === "spaces" || !space) && !section)
+      view = (
+        <Directory
+          key="directory"
+          state="default"
+
+          phone={phone}
+          access={access}
+          memberSession={session.members}
+          routedPopulation={Object.fromEntries(
+            [
+              ...world.spaces,
+              ...(session.partnerMembers.state ? [partnerSpace] : []),
+            ].map(({ id }) => {
+              const open =
+                id !== "research" &&
+                (id !== "crew" ||
+                  (session.settings?.visibility ?? "Open") === "Open");
+              if (
+                signedIn
+                  ? !canOpenSpace(id) && !open && organizationRole !== "Admin"
+                  : !mayReadSpace(session, id, access.id)
+              )
+                return [id, null];
+              const rows = (
+                membersOf(session, id).state?.rows ??
+                rosterFixtures("default", id)
+              ).filter((row) => !row.left);
+              return [
+                id,
+                {
+                  people: rows.length,
+                  agents:
+                    id === "crew"
+                      ? activeCrewAgents(session).length
+                      : rows.reduce(
+                          (count, row) => count + row.agents.length,
+                          0,
+                        ),
+                  faces: rows.map((row) => row.name),
+                },
+              ];
+            }),
+          )}
+          routedSpace={edited}
+          onRoutedNavigate={navigate}
+          onRoutedJoin={
+            signedIn && organizationRole ? joinRoutedSpace : undefined
+          }
+        />
+      );
+    else if (
+      (!knownSpace && space !== spaceContext?.slug) ||
+      spaceContext?.deleted ||
+      !canOpenSpace(space)
+    )
+      view = undefined;
+    else if (worldFile && routeSpace) {
+      const taskKey = /^files\/(T-\d+)$/u.exec(worldFile.directory)?.[1];
+      const taskHref = taskKey && `${routeSpace.href}/tasks/${taskKey}`;
+      const taskRecord =
+        taskKey &&
+        spaceTaskAt(
+          routePath("task", {
+            namespace: world.org.slug,
+            space: space,
+            key: taskKey,
+          }),
+          reader,
+          catalog,
+          roomTasks,
+        )?.task;
+      const fileHref =
+        routeSpace.href +
+        sampleFileAddress(worldFile).slice(
+          routePath("space", { namespace: world.org.slug, space: space })
+            .length,
+        );
+      const file = addressedSampleFile(
+        worldFile,
+
+        fileHref,
+        taskRecord && taskKey && taskHref
+          ? {
+              key: taskKey,
+              title: taskRecord.title,
+              href: taskHref,
+              sponsor: taskRecord.sponsor,
+            }
+          : undefined,
+      );
+      const owner = worldFile.directory.replace(/\/files$/u, "");
+      const [, goalKey, checkKey] =
+        /^goals\/(G-\d+)\/checks\/(C-\d+)$/u.exec(owner) ?? [];
+      const returnTo =
+        goalKey && checkKey
+          ? routePath("goal", {
+              namespace: world.org.slug,
+              space,
+              key: goalKey,
+            })
+          : taskHref || `${routeSpace.href}/${owner}`;
+      const recordHref = fileHref + url.search;
+      view = (
+        <File
+          key={`${access.id}:${recordHref}`}
+          state="default"
+          phone={phone}
+
+          recordHref={recordHref}
+          records={[file]}
+          fileSession={addressedFiles}
+          goalSession={scopeMembers.findings}
+          memberSession={scopeMembers}
+          context={{
+            authority: reader,
+            readOnly: !writable && access.role !== "Viewer",
+            entryAttachment: section === "knowledge",
+            knowledgeAttachmentHref:
+              section === "knowledge"
+                ? sampleFileAddress(worldFile)
+                : undefined,
+            onRetry: () => {},
+          }}
+          origin={{
+            label: checkKey
+              ? "Back to check"
+              : taskKey
+                ? "Back to task"
+                : "Back to entry",
+            onBack: () => {
+              navigate(returnTo);
+            },
+          }}
+          routed={{ space: routeSpace, access, tasks: roomTasks, navigate }}
+        />
+      );
+    } else if (registeredAttachment?.attached && routeSpace) {
+      const recordHref = registeredAttachment.href + url.search;
+      view = currentStoryKnowledgeFile(
+        session,
+        space,
+        access.id,
+        registeredAttachment.href,
+      ) ? (
+        <FileDetail
+          key={`${access.id}:${recordHref}`}
+          state={noticeState}
+          phone={phone}
+
+          recordHref={recordHref}
+          records={[registeredAttachment]}
+          attachmentFile={addressedFiles.attachments[registeredAttachment.href]}
+          fileSession={addressedFiles}
+          goalSession={scopeMembers.findings}
+          memberSession={scopeMembers}
+          origin={
+            searchVisit ? undefined : { label: "Back to previous page", onBack }
+          }
+          context={{
+            authority: reader,
+            entryAttachment: true,
+            knowledgeAttachmentHref: registeredAttachment.href,
+            readOnly: !writable && access.role !== "Viewer",
+            onRetry: () => undefined,
+          }}
+          routed={{ space: routeSpace, access, tasks: roomTasks, navigate }}
+        />
+      ) : undefined;
+    } else if (space !== "crew" && section === "files" && !id && routeSpace) {
+      const files = storySpaceFiles(session, routeSpace, access.id);
+      view = (
+        <SampleAppFrame
+          {...baseFrame}
+          {...personalFrame}
+          area="spaces"
+          spaceId={space}
+          section="files"
+          breadcrumb={{
+            ancestors: [{ label: routeSpace.name, href: routeSpace.href }],
+            current: "Files",
+          }}
+          onNavigate={navigate}
+          onSignOut={() => {
+            navigate(routePath("sign_in"));
+          }}
+          singleKeyShortcuts={session.shortcuts}
+          onSingleKeyShortcutsChange={session.setShortcuts}
+          scrollPhoneWorkspace
+        >
+          <PageHeader title="Files" description={routeSpace.name} />
+          <SampleFileRows
+            records={files}
+            onOpen={({ href }) => {
+              navigate(href);
+            }}
+          />
+        </SampleAppFrame>
+      );
+    } else if (section === "goals" && subview === "history" && goal)
+      view = (
+        <History
+          key={href}
+          phone={phone}
+
+          state={
+            space === "research" && id === "G-3" ? "finished" : readerState
+          }
+          addressedGoal={goal}
+          addressedChapter={url.hash.slice(1)}
+        />
+      );
+    else if (
+      section === "goals" &&
+      subview === "live" &&
+      goalLive &&
+      validGoalLive
+    )
+      view = (
+        <GoalLive
+          key={href}
+          state="default"
+          addressedScene={goalLive}
+          addressedChapter={liveChapter?.id}
+          addressedRecord={thing ? thing.id : undefined}
+          addressedRequest={
+            goalLive.asks.find(({ request }) => request.id === addressedRequest)
+              ?.id
+          }
+          readOnly={!writable}
+          linked={{
+            reader: viewer.name,
+            pursuingAgent: goal?.agent?.name,
+            connectionsFor: (request) =>
+              inboxCanDecide(request)
+                ? spaceRequestConnections(session, request.target.spaceId)
+                : [],
+            role:
+              access.role === "Viewer"
+                ? "viewer"
+                : access.role === "Owner"
+                  ? "owner"
+                  : "member",
+            canDecide: (request) =>
+              inboxCanDecide(request) || Boolean(heldPicks[request.id]),
+            recipientFor: (request) =>
+              spaceAssignment(session, request, viewer.name).assigned,
+            read: (request) => {
+              const outcome = savedSpaceRequest(session, request);
+              if (!outcome)
+                return heldSpaceRequest(session, request, reader.name);
+              const answer = memberEffects?.answers[request.id];
+              return {
+                outcome,
+                at:
+                  answer?.targetKey === request.target.objectKey
+                    ? answer?.pickedAt
+                    : undefined,
+              };
+            },
+            decide: (request, decision) => {
+              if (decision)
+                decideRequest(request, decision.verb, decision.answer, {
+                  reason: decision.reason,
+                  pickedOptionId: decision.optionId,
+                });
+              else updateRequest(request);
+            },
+            navigate,
+          }}
+          phone={phone}
+        />
+      );
+    else if (section === "goals" && goal && !subview) {
+      view = (
+        <GoalTermsOwner.Provider
+          value={linked.owner(
+            goal,
+            reader.name,
+            writable,
+            (recipient) => {
+              offerGoalOwnership(scopeMembers, access, goal, recipient);
+            },
+            (before, after) => {
+              recordGoalMembershipEffects(
+                scopeMembers,
+                access,
+                before,
+                after,
+                roomTasks,
+              );
+            },
+            goalOwnershipCandidates(scopeMembers, access),
+          )}
+        >
+          <Goal
+            key={href}
+            state="active"
+            record={goal}
+            ownership={goalOwnershipOffer(scopeMembers, access, goal)}
+            phone={phone}
+
+            recordFrame={frame}
+            recordViewer={viewer}
+            paymentHistory={
+              space === "crew" && goal.key === "G-1"
+                ? memberEffects?.crewRequests.payment
+                : undefined
+            }
+            paymentTransfer={
+              space === "crew" && goal.key === "G-1"
+                ? memberEffects?.crewRequests.transfers["R-33"]
+                : undefined
+            }
+            onPaymentRecorded={(verb, reason) => {
+              if (
+                writable &&
+                space === "crew" &&
+                goal.request?.id === "R-33" &&
+                goal.request.mayDecide
+              )
+                recordCrewPayment(scopeMembers, access, verb, reason);
+            }}
+            onExit={searchVisit ? undefined : onBack}
+            onCheckRecorded={(check) => {
+              linked.save(goal.href, check);
+            }}
+            onRecordLink={(next) => {
+              navigate(next);
+              return true;
+            }}
+          />
+        </GoalTermsOwner.Provider>
+      );
+    } else if (!id && section === "goals")
+      view = (
+        <Goals
+          key={href}
+          phone={phone}
+
+          state="default"
+          nearestDeadline={url.searchParams.get("sort") === "deadline"}
+          spaceFixture={
+            frame.spaces.find(({ id: key }) => key === space) ??
+            sharedFrame.spaces.find(({ id: key }) => key === space)
+          }
+          shell={{
+            counts: frame.counts,
+            viewer,
+            spaces: frame.spaces,
+            access,
+            memberSession: scopeMembers,
+            tasks: roomTasks,
+          }}
+          onExit={onBack}
+        />
+      );
+    else if (space === "crew" && section === "files") {
+      const addressed =
+        id &&
+        subview &&
+        (session.catalog
+          ? Object.values(session.catalog.versions).map(({ record }) => record)
+          : fileRecords
+        ).find(
+          (file) =>
+            file.task === id && encodeURIComponent(file.filename) === subview,
+        );
+      const attached = session.fileSession.records[canonicalPath];
+      const match = matchRoute(canonicalPath);
+      const addressedPath =
+        match?.id === "file" ? match.params.path : undefined;
+      const linkId = addressedPath ?? "";
+      const fileSelection = {
+        record: (addressed || undefined)?.id,
+        version: url.searchParams.get("v") ?? undefined,
+        compare: url.searchParams.get("compare") ?? undefined,
+        query: url.searchParams.get("q") ?? undefined,
+      };
+      const registeredLink =
+        session.fileSession.links[
+          storyLinkHref(
+            routePath("space", { namespace: "rowanfield", space: "crew" }),
+            linkId,
+          )
+        ];
+      view =
+        registeredLink || (attached && !addressed) ? (
+          <FileDetail
+            key={href}
+            state={noticeState}
+            recordHref={registeredLink ? undefined : canonicalAddress}
+            records={attached ? [attached] : undefined}
+            recordLink={registeredLink}
+            linkId={linkId || undefined}
+            fileSession={session.fileSession}
+            memberSession={scopeMembers}
+            phone={phone}
+            origin={
+              searchVisit
+                ? undefined
+                : { label: "Back to previous page", onBack }
+            }
+            context={{
+              authority: reader,
+              entryAttachment: attached?.attached,
+              readOnly: !writable,
+              onRetry: () => undefined,
+            }}
+          />
+        ) : (
+          <Files
+            key={href}
+            phone={phone}
+            selection={fileSelection}
+            state={noticeState}
+            spaceContext={spaceContext}
+          />
+        );
+    } else if (
+      section === "tasks" &&
+      subview === "live" &&
+      taskLive &&
+      (!chapter || taskLive.chapters.some(({ id }) => id === chapter))
+    )
+      view = (
+        <TaskLive
+          key={href}
+          state={taskLiveState ?? "working"}
+          scene={taskLive}
+          linkedAnswers={{
+            records: Object.fromEntries(
+              Object.entries(memberEffects?.answers ?? {}).filter(
+                ([, answer]) =>
+                  answer?.targetKey === taskLive.key &&
+                  (answer.due === undefined ||
+                    answer.actorName === reader.name),
+              ),
+            ),
+            onPick: (id, text, optionId) => {
+              const request = inbox.find(
+                (request) =>
+                  (request.targetRequestId ?? request.id) === id &&
+                  isTaskOutlineRequest(request, space, taskLive.key),
+              );
+              if (request)
+                updateRequest(
+                  request,
+                  text === undefined
+                    ? undefined
+                    : { verb: "Answered", answer: text },
+                  { pickedOptionId: optionId },
+                );
+            },
+          }}
+          recordFrame={frame}
+          onLinkedVerdict={(version, outcome, reason) =>
+            !!task &&
+            recordSpaceVerdict(
+              session,
+              taskAfterMemberChange(task.task, memberEffects),
+              reader,
+              outcome === "returned" ? "changes" : outcome,
+              version,
+              reason,
+            )
+          }
+          onLinkedNavigate={navigate}
+          onLinkedBack={onBack}
+          phone={phone}
+
+          addressedChapter={chapter || undefined}
+          addressedRequest={taskQuestions?.selected}
+          readOnly={!writable}
+        />
+      );
+    else if (section === "tasks" && task && !subview && hasResultVersion) {
+      const taskAddress = task.task.href ?? url.pathname;
+      const record = projectSpaceTask(
+        session,
+        task.task,
+        reader,
+        memberEffects,
+      );
+      const permissions = reviewPermissions(record, reader);
+      const caseFiles = taskResultFiles(
+        resultCatalog,
+        spaceContext?.slug ?? space,
+        record.key,
+        requestedVersion ?? record.version,
+      );
+      view = (
+        <Task
+          key={href}
+          state={fixtureState(record, "default")}
+          phone={phone}
+
+          task={record}
+          selectedVersion={requestedVersion}
+          reader={reader.name}
+          resultVersions={memberResults?.[taskAddress]}
+          fileRecords={
+            space === "crew" ? session.fileSession.records : undefined
+          }
+          sentQuestions={sentQuestions(record)}
+          workSession={scopeMembers}
+          workAccess={access}
+          taskFiles={caseFiles}
+          readerFrame={{
+            ...frame,
+            viewer,
+            ...(searchGroups && { searchGroups }),
+          }}
+          onTestedChange={(version, tested) => {
+            if (!writable || version !== record.version) return;
+            scopeMembers.update((previous) => {
+              const state =
+                previous ?? initialMemberState("default", access, space);
+              return {
+                ...state,
+                results: withTaskResult(state.results, taskAddress, version, {
+                  tested,
+                }),
+              };
+            });
+          }}
+          space={task.space}
+          canAct={writable}
+          canReview={permissions.mayReview}
+          answer={taskAnswerControls(
+            scopeMembers,
+            task.task,
+            record,
+            access,
+            url.searchParams.get("request"),
+          )}
+          canAccept={permissions.mayAccept}
+          fullPage
+          reviewOpen={
+            url.searchParams.get("view") === "review" ||
+            url.searchParams.has("request")
+          }
+          navigate={navigate}
+          onClose={back}
+          onVerdict={(verb, version, reason) => {
+            return recordSpaceVerdict(
+              session,
+              taskAfterMemberChange(task.task, memberEffects),
+              reader,
+              verb,
+              version,
+              reason,
+            );
+          }}
+        />
+      );
+    } else if (section === "tasks" && !id)
+      view = (
+        <Tasks
+          key={href}
+          state={
+            url.searchParams.get("view") === "board"
+              ? "board-default"
+              : "default"
+          }
+          addressedSpace={space}
+          evidenceFor={evidenceFor}
+          onOpenEvidence={(to, tasks) => {
+            openTaskFrom(to, { tasks });
+          }}
+          restoredAddress={
+            origin && "tasks" in origin ? origin.tasks : undefined
+          }
+          roomTasks={roomTasks}
+          sentQuestions={sentQuestions}
+          routedFiles={space === "crew" ? session.fileSession : undefined}
+          phone={phone}
+
+          access={access}
+          memberSession={scopeMembers}
+          onBack={onBack}
+        />
+      );
+    else if (!id && (section === "activity" || section === "feed"))
+      view = (
+        <Feed
+          key={space}
+          activity
+          phone={phone}
+
+          addressedSpace={space}
+          state={noticeState}
+        />
+      );
+    else if (knowledgeRoot && routeSpace) {
+      const location = spaceKnowledgeLocation(
+        knowledgeRoot,
+        id === undefined
+          ? []
+          : [id, ...(subview === undefined ? [] : [subview, ...tail])],
+        space === "crew" && subview === undefined
+          ? id === "crew-limits"
+            ? "crew-plan-limits"
+            : id
+          : undefined,
+      );
+      const entry = location?.entryId;
+      const library = {
+        root: knowledgeRoot,
+        space: routeSpace,
+        location,
+        onChange: (root: Folder) => {
+          session.setKnowledge((prior) => ({ ...prior, [knowledgeKey]: root }));
+        },
+      };
+      view = !location ? undefined : entry ? (
+        <KnowledgeEntry
+          key={`${knowledgeKey}:${href}`}
+          state={id === "crew-limits" ? "contents" : "default"}
+          entryId={entry}
+
+          phone={phone}
+          linkedLibrary={library}
+          routedFiles={addressedFiles}
+          handoff={{
+            access: {
+              ...access,
+              availability: writable ? access.availability : "read-only",
+            },
+            session: scopeMembers,
+            frame,
+            onBack,
+          }}
+        />
+      ) : (
+        <Knowledge
+          key={`${knowledgeKey}:${href}`}
+          state={
+            access.role === "Viewer"
+              ? "viewer"
+              : !writable
+                ? "readonly"
+                : access.role === "Contributor"
+                  ? "contributor"
+                  : "default"
+          }
+
+          phone={phone}
+          linkedLibrary={library}
+        />
+      );
+    } else if (section === "members" && !id)
+      view = (
+        <Members
+          key={space}
+          state="default"
+
+          phone={phone}
+          access={access}
+          spaceId={space}
+          onOpenTask={(to, members) => {
+            openTaskFrom(to, { members });
+          }}
+          restoredAddress={
+            origin && "members" in origin ? origin.members : undefined
+          }
+          spaceName={partner ? partnerSpace.name : undefined}
+          roomTasks={roomTasks}
+          connectedAgentIds={
+            space === "crew"
+              ? activeCrewAgents(session).map(({ id }) => id)
+              : undefined
+          }
+          session={scopeMembers}
+          onReturn={onBack}
+        />
+      );
+    else if (
+      space === "crew" &&
+      section === "settings" &&
+      !id &&
+      (access.role === "Owner" || access.role === "Admin")
+    )
+      view = <Settings phone={phone} state={noticeState} />;
+    else if (
+      (space === "crew" ||
+        partner ||
+        worldOverview ||
+        space === spaceContext?.slug) &&
+      !id &&
+      (!section || section === "overview")
+    )
+      view = (
+        <Overview
+          key={space}
+
+          phone={phone}
+          state={
+            partner ||
+            (space === "crew" && session.populationScene === "worst-case")
+              ? (session.populationScene ?? noticeState)
+              : noticeState
+          }
+          spaceContext={spaceContext}
+          linkedSession={session}
+        />
+      );
+  }
+  function retainRecord(
+    target: string,
+    frame?: DestinationFrame,
+    origin?: DestinationOrigin,
+  ) {
+    const selected =
+      origin?.signedIn ??
+      suppliedReader ??
+      sampleReader(
+        frame?.viewer ?? viewer,
+        origin?.access ?? access,
+        frame?.spaceId ?? routedReader.spaceId,
+      );
+    retain(
+      inDestinationNamespace(
+        target,
+        frame?.namespace.href.split("/")[1] ?? namespaceScope,
+      ),
+      {
+        phone: origin?.phone ?? phone,
+        reader: selected && {
+          viewer: selected.viewer,
+          access: selected.access,
+          authMethod: selected.authMethod,
+          personal: selected.personal,
+          fixture: selected.fixture,
+          fixtureSpace: selected.fixtureSpace,
+        },
+      },
+    );
+  }
+
+  return (
+    <RoutedReader.Provider value={routedReader}>
+      <RoutedFrame.Provider value={personalFrame}>
+        <StoryAppearanceOwner.Provider value={ownsAppearance}>
+          <RetainSampleRecord.Provider value={retainRecord}>
+            <SampleRoute.Provider value={navigate}>
+              <SpaceStoryLinks navigate={navigate}>
+                <SignedInFrameScope.Provider
+                  value={signedIn ? personalFrame : undefined}
+                >
+                  <Suspense fallback={<AddressStateView state="loading" />}>
+                    <SettingsAddressVisit.Provider value={searchVisit}>
+                      {(searchVisit ||
+                        (view && !settingsDestination && !signIn)) && (
+                        <div className={css.previewBack}>
+                          <Button
+                            variant="ghost"
+                            size="page-action"
+                            leadingIcon={ArrowLeft}
+                            onClick={back}
+                          >
+                            Back to previous page
+                          </Button>
+                        </div>
+                      )}
+                      {view ||
+                        (signedIn ? (
+                          <SampleAppFrame
+                            {...baseFrame}
+                            {...personalFrame}
+                            area={
+                              phone && !frame.spaces.length
+                                ? "settings"
+                                : "spaces"
+                            }
+                            spaceId={undefined}
+                            section={undefined}
+                            breadcrumb={undefined}
+                            hideDesktopHeader
+
+                            scrollPhoneWorkspace
+                            searchGroups={personalFrame.searchGroups}
+                            onSearchSelect={({ id }) => {
+                              navigate(id);
+                            }}
+                            singleKeyShortcuts={session.shortcuts}
+                            onSingleKeyShortcutsChange={session.setShortcuts}
+                            onNavigate={navigate}
+                            onSignOut={() => {
+                              navigate(routePath("sign_in"));
+                            }}
+                          >
+                            <AddressStateView
+                              state="no-access"
+                              phone={phone}
+                              backLabel="Go to the Inbox"
+                              onBack={() => {
+                                navigate(routePath("inbox"));
+                              }}
+                            />
+                          </SampleAppFrame>
+                        ) : (
+                          <main>
+                            <AddressStateView
+                              state="unknown"
+                              phone={phone}
+                              backLabel="Back to previous page"
+                              onBack={back}
+                            />
+                          </main>
+                        ))}
+                    </SettingsAddressVisit.Provider>
+                  </Suspense>
+                </SignedInFrameScope.Provider>
+              </SpaceStoryLinks>
+            </SampleRoute.Provider>
+          </RetainSampleRecord.Provider>
+        </StoryAppearanceOwner.Provider>
+      </RoutedFrame.Provider>
+    </RoutedReader.Provider>
+  );
+}

@@ -1,0 +1,1865 @@
+"use client";
+
+import { sampleCounts } from "./frame";
+import { matchRoute, routePath } from "../routes";
+
+import {
+  useProvidedStorySession,
+  useSpaceStoryReader,
+} from "./space-story-route";
+import { withStoryPins } from "./story-pin-controls";
+import { tasksWithFileReviews } from "./space-files-data";
+
+import { crewJoinPrompt } from "./crew-join-prompt";
+import { requiredFixture } from "./required-fixture";
+
+import {
+  MembersAddDock,
+  MembersView,
+  type MembersAddress,
+  type MembersViewProps,
+} from "../views/spaces/spaces/members/members-view";
+import {
+  roles,
+  type MemberChange,
+  type MemberDialog,
+  type RosterAgent,
+  type RosterPerson,
+  type SpaceRole,
+} from "../views/spaces/spaces/members/members-model";
+import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
+import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
+import type { AnswerRecord } from "../views/spaces/tasks/task-page/use-task";
+import type { Request } from "../views/spaces/requests/request";
+import { coreRoles } from "../host";
+import { SettingsFrame } from "../shell/settings-frame";
+import { MembersView as OrgRosterView } from "../views/people/members/members-view";
+import { PersonRecordView } from "../views/people/members/person-record-view";
+import type {
+  MemberRecord,
+  MembersFilters,
+  MemberTarget,
+} from "../views/people/members/model";
+import { useSettingsStoryNavigation } from "./settings";
+import { Button } from "@lorebay/ui/button";
+import { SpaceLedger, type DirectorySpace } from "@lorebay/ui/space-card";
+import { AppFrame } from "../shell/app-frame";
+import { SampleAppFrame } from "./frame-search";
+import { member, person, world } from "@lorebay/ui/story-data";
+import { useRef, useState } from "react";
+import { DirectoryStory } from "./directory-story";
+import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
+import {
+  SpaceStoryLinks,
+  submittedTaskHref,
+  useRoutedSpaceFrame,
+  useSpaceStoryNavigation,
+  useSpaceStorySession,
+} from "./space-story-route";
+import {
+  agentRoles,
+  crewGoalRefs,
+  effectiveAgentRole,
+  memberRemoval,
+  passLocalGoalRequests,
+  personRoleChoices,
+  reroutePartyReviews,
+  retireAgentWork,
+  taskRequestsWaitingOn,
+} from "./space-members";
+import {
+  crewRuleSupportTask,
+  listTaskFixtures,
+  pendingTaskRequests,
+  mayGiveTaskVerdict,
+  taskRequestKey,
+  taskReviewRequestId,
+  taskWithRecordedVerdict,
+  webTaskVerdict,
+  withTaskResult,
+  withTaskVerdict,
+} from "./space-tasks";
+import { AddressedTaskStory, type TaskReviewSession } from "./task-story";
+import { GoalStory } from "./goal-story";
+import {
+  taskAfterMemberChange,
+  taskAfterAnswers,
+  taskAnswerControls,
+  taskWaitingDelta,
+  changeMemberAnswer,
+  goalAfterMemberChange,
+  goalOwnershipCandidates,
+  offerGoalOwnership,
+  recordGoalMembershipEffects,
+  initialMemberState,
+  useMemberSession,
+  type MemberSession,
+  type MemberState,
+  type SpaceAccess,
+} from "./space-access";
+import { addressedGoal } from "./space-goals";
+import {
+  crewRequestDelta,
+  crewRequestRows,
+  goalWithCrewPayment,
+  passOpenCrewRequests,
+  seniorCrewOwner,
+  recordCrewPayment,
+} from "./crew-request-session";
+import { KnowledgeEntryStory } from "./knowledge-entry-story";
+import { GoalTermsOwner } from "./goal-findings";
+import {
+  personalSpace,
+  personalSpaceHolder,
+  personalSpaceJoinPrompt,
+  personalSpaceNamespace,
+} from "./personal-space";
+import {
+  currentPersonalSpace,
+  PersonalSpaceDestination,
+  personalSpaceAddress,
+} from "./personal-space-route";
+import { restoredSpace } from "./story-session";
+import { OverlayPresence } from "../shell/overlay-presence";
+import { SpaceRecord } from "../views/spaces/spaces/org-spaces/space-record";
+import { Notice } from "@lorebay/ui/notice";
+import { settingsStoryFrame } from "./settings";
+
+const people = world.members.flatMap(({ id }) => {
+  const who = person(id);
+  return who ? [{ id, name: who.name, email: who.email }] : [];
+});
+
+function answerReceipt(answer: NonNullable<MemberState["answers"][string]>) {
+  return `Answered by ${answer.actorName} ${answer.channel} · ${answer.words}`;
+}
+
+function initialDialog(state: string): MemberDialog | undefined {
+  if (["add", "delegated-add"].includes(state)) return { kind: "add" };
+  if (state === "last-owner" || state === "leave")
+    return { kind: "leave", id: "elena" };
+  if (state === "viewer") return { kind: "viewer", id: "miles" };
+  if (state === "remove-empty") return { kind: "remove", id: "noor" };
+  if (state === "remove-work" || state === "phone-remove")
+    return { kind: "remove", id: "miles" };
+}
+function initialState(state: string): MembersViewProps["state"] {
+  if (state === "not-found") return "unknown";
+  if (state === "no-access" || state === "loading") return state;
+  if (state.startsWith("offline")) return "offline";
+  return "ready";
+}
+
+function MembersScenario({
+  state,
+
+  phone = false,
+  access,
+  session: incomingSession,
+  onReturn,
+  taskReview,
+  spaceId = state.startsWith("personal") ? personalSpace.id : "crew",
+  spaceName,
+  connectedAgentIds,
+  onOpenTask,
+  restoredAddress,
+  roomTasks,
+}: {
+  state: string;
+
+  phone?: boolean;
+  access?: SpaceAccess;
+  session?: MemberSession;
+  onReturn?: () => void;
+  taskReview?: TaskReviewSession;
+  spaceId?: string;
+  spaceName?: string;
+  connectedAgentIds?: readonly string[];
+  onOpenTask?: (href: string, address: MembersAddress) => void;
+  restoredAddress?: MembersAddress;
+  roomTasks?: readonly Task[];
+}) {
+  const personal = state.startsWith("personal");
+  const personalSession = useSpaceStorySession();
+  const [personalDestination, openPersonalDestination] =
+    useSpaceStoryNavigation();
+  const personalCurrent = currentPersonalSpace(
+    personal ? personalSession : undefined,
+  );
+  const personalScope = personalCurrent.space;
+  const personalGone = personal && personalCurrent.record.deleted;
+  const space = personal
+    ? personalScope
+    : spaceName
+      ? { id: spaceId, name: spaceName }
+      : requiredFixture(
+          world.spaces.find((item) => item.id === spaceId),
+          spaceId,
+        );
+  const crewPath = personal
+    ? personalScope.href
+    : routePath("space", { namespace: world.org.slug, space: space.id });
+  const namespace = personal ? personalSpaceHolder.id : world.org.slug;
+  const spaceSlug = matchRoute(crewPath)?.params.space ?? space.id;
+  const crew = spaceId === "crew";
+  const recipientStory = state === "ownership-recipient";
+  const storySession = useProvidedStorySession();
+  const currentReader = useSpaceStoryReader()?.signedIn;
+  const readerId =
+    access?.id ??
+    (recipientStory ? "priya" : state === "not-lead" ? "miles" : "elena");
+  const readOnly =
+    state === "read-only" || access?.availability === "read-only";
+  const ownSession = useMemberSession();
+  const session =
+    incomingSession ??
+    (personal ? personalSession.personalMembers : ownSession);
+  const [initialMembers] = useState(() => {
+    const initial = initialMemberState(state, access, spaceId);
+    return personal
+      ? { ...initial, rows: [personalSession.personalHolder] }
+      : initial;
+  });
+  const memberState = session.state ?? initialMembers;
+  const { pendingGoals, passedRequests, answers, crewRequests } = memberState;
+  const savedPersonal = personal ? personalSession.personalSettings : undefined;
+  const rows =
+    connectedAgentIds || savedPersonal
+      ? memberState.rows.map((row) => ({
+          ...row,
+          agents: row.agents.filter((agent) =>
+            connectedAgentIds
+              ? connectedAgentIds.includes(agent.id)
+              : savedPersonal?.connected.includes(agent.name),
+          ),
+        }))
+      : memberState.rows;
+  const otherRequests = crew ? crewRequestRows(crewRequests) : [];
+  const linkedFindings = session.findings;
+  const [availability, setAvailability] = useState(() =>
+    access?.availability === "offline" ? "offline" : initialState(state),
+  );
+
+  function updateMembers<K extends keyof MemberState>(
+    key: K,
+    apply: (value: MemberState[K]) => MemberState[K],
+  ) {
+    session.update((prior = initialMembers) => ({
+      ...prior,
+      [key]: apply(prior[key]),
+    }));
+  }
+
+  const [address, setAddress] = useState<MembersAddress>(
+    (): MembersAddress =>
+      restoredAddress ?? {
+        query: "",
+        filters: state === "former" ? { access: ["Former"] } : {},
+        sort: "role",
+        page: 0,
+        record:
+          state === "personal-details"
+            ? personalSpaceHolder.agents[0]?.id
+            : state === "details"
+              ? "miles"
+              : state === "offline-harbor" ||
+                  (!phone && ["lead", "offline", "read-only"].includes(state))
+                ? "harbor"
+                : undefined,
+      },
+  );
+  const [dialog, setDialog] = useState(() =>
+    access && state === "leave"
+      ? { kind: "leave" as const, id: readerId }
+      : initialDialog(state),
+  );
+  const [receipt, setReceipt] = useState<string>();
+  const [archivedRecord, setArchivedRecord] = useState(false);
+  const [directoryReceipt, setDirectoryReceipt] = useState<string>();
+  const directoryOrigin = useRef<HTMLElement>(null);
+  const [left, setLeft] = useState(false);
+  const departureCommitted = useRef(false);
+  const [location, setLocation] = useState<string | undefined>(() =>
+    recipientStory
+      ? crewPath + "/goals/G-4"
+      : state === "personal-spaces"
+        ? personalSpaceNamespace.href
+        : undefined,
+  );
+  const [shortcuts, setShortcuts] = useState(true);
+  const base = sharedFrame;
+  const reader = member(readerId);
+  const frameViewer = reader
+    ? {
+        name: reader.name,
+        email: person(reader.id)?.email ?? base.viewer.email,
+        initial: reader.initial,
+      }
+    : base.viewer;
+  const readerRole =
+    access?.organizationCeiling ??
+    rows.find(({ id, left }) => id === readerId && !left)?.role ??
+    "Viewer";
+  const owner = readerRole === "Owner";
+  const lead = owner || readerRole === "Admin";
+  const available = !readOnly && availability === "ready";
+  const writable = readerRole !== "Viewer" && available;
+  const authority = { name: frameViewer.name, role: readerRole, writable };
+  const savedGoals =
+    linkedFindings.collection(crewPath)?.goals ?? memberState.goalRecords;
+  function goalSourceAtHref(href: string) {
+    return (
+      savedGoals?.find((goal) => goal.href === href) ??
+      addressedGoal(href, writable, frameViewer.name)
+    );
+  }
+  const canAdd =
+    !personal &&
+    (lead || (readerRole === "Contributor" && state === "delegated-add"));
+  const addRoles: readonly SpaceRole[] = owner
+    ? roles
+    : lead
+      ? ["Admin", "Contributor", "Viewer"]
+      : agentRoles;
+  const taskSource =
+    roomTasks ??
+    taskReview?.records ??
+    listTaskFixtures("default", authority, spaceId);
+  const originalTasks =
+    crew && !roomTasks ? tasksWithFileReviews(taskSource) : taskSource;
+  const membershipTasks =
+    !crew || originalTasks.some(({ key }) => key === crewRuleSupportTask.key)
+      ? originalTasks
+      : [...originalTasks, crewRuleSupportTask];
+  const results = taskReview?.results ?? memberState.results;
+  const decidedTasks = originalTasks.map((task) =>
+    taskWithRecordedVerdict(task, results, authority),
+  );
+  const questionRecords = decidedTasks.map((task) =>
+    taskAfterMemberChange(task, memberState),
+  );
+  function effectiveTaskRecords(current: MemberState, records = originalTasks) {
+    return records.map((task) =>
+      taskAfterMemberChange(
+        taskAfterAnswers(
+          taskWithRecordedVerdict(
+            task,
+            taskReview?.results ?? current.results,
+            authority,
+          ),
+          current,
+        ),
+        current,
+      ),
+    );
+  }
+  const taskRecords = effectiveTaskRecords(memberState).map((task) =>
+    linkedFindings.taskWithGoalTitle(task, goalSourceAtHref),
+  );
+
+  function questionAnswer(requestId: string, mayAnswer: boolean) {
+    const answer = answers[requestId];
+    return answer?.due === undefined ||
+      (mayAnswer && answer.actorId === readerId)
+      ? answer
+      : undefined;
+  }
+
+  function changeQuestionAnswer(
+    taskKey: string,
+    requestId: string,
+    next: AnswerRecord | null,
+  ) {
+    const task = originalTasks.find(({ key }) => key === taskKey);
+    if (task && writable)
+      changeMemberAnswer(
+        session,
+        task,
+        requestId,
+        { id: readerId, role: readerRole, availability: "ready" },
+        next,
+        initialMembers,
+      );
+  }
+
+  const routedFrame = useRoutedSpaceFrame();
+  const memberFrame = personal
+    ? {
+        namespace: personalSpaceNamespace,
+        spaces: personalCurrent.listed ? [personalScope] : [],
+        counts: sampleCounts(0),
+        searchGroups: [],
+      }
+    : (routedFrame ??
+      adjustTaskWaiting(
+        readerId === "elena"
+          ? {
+              spaces: base.spaces.map((item) =>
+                item.id === space.id ? { ...item, lead } : item,
+              ),
+              counts: base.counts,
+            }
+          : spaceReaderFrame(base, {
+              space: space.id,
+              lead,
+              waiting: originalTasks.filter(
+                ({ waiter }) => waiter === frameViewer.name,
+              ).length,
+            }),
+        space.id,
+        taskWaitingDelta(originalTasks, taskRecords, frameViewer.name) +
+          crewRequestDelta(readerId, crewRequests),
+      ));
+  const failure =
+    personalGone || availability === "unknown" || availability === "no-access";
+  const changing =
+    dialog && "id" in dialog
+      ? rows.find(({ id }) => id === dialog.id)
+      : undefined;
+  const removal =
+    changing && dialog && "id" in dialog
+      ? memberRemoval(
+          changing,
+          rows,
+          dialog.kind,
+          readerId,
+          effectiveTaskRecords(memberState, membershipTasks),
+          (id) => Boolean(answers[id] && answers[id].due === undefined),
+          otherRequests,
+          pendingGoals,
+          memberState.releasedPursuits,
+          memberState,
+        )
+      : undefined;
+
+  function changeRole(record: RosterPerson | RosterAgent, role: SpaceRole) {
+    if (!writable || !lead) return;
+    const person = rows.find(({ id }) => id === record.id);
+    if (
+      person &&
+      !personRoleChoices(person, rows, readerRole).some(
+        (choice) => choice.role === role && !choice.disabled,
+      )
+    )
+      return;
+    const sponsor = rows.find(
+      ({ agents, left }) => !left && agents.some(({ id }) => id === record.id),
+    );
+    if (
+      !person &&
+      (!sponsor ||
+        (role !== "Contributor" && role !== "Viewer") ||
+        (sponsor.role === "Viewer" && role !== "Viewer"))
+    )
+      return;
+    if (person && role === "Viewer" && person.role !== role) {
+      setDialog({ kind: "viewer", id: record.id });
+      return;
+    }
+    const at = Date.now();
+    session.update((current = initialMembers) => {
+      const actor = current.rows.find(
+        ({ id, left }) => id === readerId && !left,
+      );
+      const subject = current.rows.find(
+        ({ id, left }) => id === record.id && !left,
+      );
+      if (!actor || (actor.role !== "Owner" && actor.role !== "Admin"))
+        return current;
+      if (
+        subject &&
+        !personRoleChoices(subject, current.rows, actor.role).some(
+          (choice) => choice.role === role && !choice.disabled,
+        )
+      )
+        return current;
+      let updated = current;
+      if (!subject) {
+        const sponsor = current.rows.find(
+          (row) => !row.left && row.agents.some(({ id }) => id === record.id),
+        );
+        if (
+          !sponsor ||
+          (role !== "Contributor" && role !== "Viewer") ||
+          (sponsor.role === "Viewer" && role !== "Viewer")
+        )
+          return current;
+        const agent = sponsor.agents.find(({ id }) => id === record.id);
+        if (
+          agent &&
+          role === "Viewer" &&
+          effectiveAgentRole(sponsor, agent) !== "Viewer"
+        ) {
+          updated = retireAgentWork(
+            current,
+            sponsor,
+            [agent],
+            effectiveTaskRecords(current, membershipTasks),
+            `${agent.name} became a Viewer in ${space.name}`,
+            at,
+          );
+        }
+      }
+      const nextRows = current.rows.map((person) =>
+        person.id === record.id
+          ? { ...person, role }
+          : {
+              ...person,
+              agents: person.agents.map((agent) =>
+                agent.id === record.id ? { ...agent, role } : agent,
+              ),
+            },
+      );
+      const changedRoles = subject
+        ? new Set(current.changedRoles).add(subject.id)
+        : current.changedRoles;
+      if (
+        subject &&
+        role === "Contributor" &&
+        (subject.role === "Admin" || subject.role === "Owner")
+      ) {
+        const reason = `${subject.name} became a Contributor in ${space.name}`;
+        return reroutePartyReviews(
+          {
+            ...updated,
+            rows: nextRows,
+            changedRoles,
+            crewRequests: !crew
+              ? updated.crewRequests
+              : passOpenCrewRequests(
+                  updated.crewRequests,
+                  subject,
+                  reason,
+                  (request) =>
+                    request.leadOnly
+                      ? seniorCrewOwner(nextRows, subject.id)
+                      : undefined,
+                ),
+          },
+          subject,
+          effectiveTaskRecords(current),
+          reason,
+        );
+      }
+      return { ...updated, rows: nextRows, changedRoles };
+    });
+    setReceipt(`${record.name} is now ${role}.`);
+  }
+
+  function change(
+    change: MemberChange,
+    recipients: Readonly<Record<string, string>>,
+  ) {
+    const person = rows.find(({ id }) => id === change.id);
+    if (
+      !person ||
+      !removal ||
+      removal.refusal ||
+      !available ||
+      (change.kind === "leave"
+        ? person.id !== readerId
+        : !lead ||
+          (!owner && person.role === "Owner") ||
+          (change.kind === "remove" && person.id === readerId))
+    )
+      return;
+    const receivingLead = requiredFixture(
+      rows.find(({ id }) => id === readerId),
+      frameViewer.name,
+    );
+    const defaultOwner =
+      change.kind !== "remove"
+        ? seniorCrewOwner(rows, person.id)
+        : receivingLead;
+    const reason =
+      change.kind === "remove"
+        ? `${person.name} was removed from ${space.name}`
+        : change.kind === "leave"
+          ? `${person.name} left ${space.name}`
+          : `${person.name} became a Viewer in ${space.name}`;
+    const departureReason =
+      change.kind === "viewer" ? reason : "disconnected by Lorebay";
+    const departedAt = Date.now();
+    const goalTransfers = removal.goals.flatMap(({ id }) => {
+      if (!defaultOwner) return [];
+      const alternate = rows.find(
+        (row) =>
+          row.id === recipients[id] &&
+          row.id !== defaultOwner.id &&
+          row.id !== person.id &&
+          row.role !== "Viewer" &&
+          !row.left,
+      );
+      return [
+        [id, { lead: defaultOwner.id, offeredTo: alternate?.id }],
+      ] as const;
+    });
+    session.update((current = initialMembers) => {
+      const departing = current.rows.find(
+        ({ id, left }) => id === person.id && !left,
+      );
+      const actor = current.rows.find(
+        ({ id, left }) => id === readerId && !left,
+      );
+      if (
+        !departing ||
+        !actor ||
+        (change.kind === "leave"
+          ? departing.id !== actor.id
+          : (actor.role !== "Owner" && actor.role !== "Admin") ||
+            (actor.role !== "Owner" && departing.role === "Owner"))
+      )
+        return current;
+      const nextOwners = {
+        ...Object.fromEntries(
+          Object.entries(current.pendingGoals).map(([id, offer]) => [
+            id,
+            offer.offeredTo === departing.id ? { lead: offer.lead } : offer,
+          ]),
+        ),
+        ...Object.fromEntries(goalTransfers),
+      };
+      const owner = seniorCrewOwner(current.rows, departing.id);
+      if (departing.role === "Owner" && !owner) return current;
+      const canPick =
+        change.kind !== "viewer" &&
+        removal.requests?.recipients?.some(
+          ({ id }) => id === recipients.requests,
+        );
+      const updated = retireAgentWork(
+        current,
+        departing,
+        departing.agents,
+        effectiveTaskRecords(current, membershipTasks),
+        departureReason,
+        departedAt,
+      );
+      const requiresLead =
+        crew &&
+        crewRequestRows(updated.crewRequests).some(
+          ({ leadOnly, recipient, open }) =>
+            leadOnly && open && recipient === departing.id,
+        );
+      const chosen = canPick
+        ? current.rows.find(
+            ({ id, role, left }) =>
+              id === recipients.requests &&
+              id !== departing.id &&
+              !left &&
+              role !== "Viewer" &&
+              (!requiresLead || role === "Owner" || role === "Admin"),
+          )
+        : undefined;
+      const fallback = change.kind === "remove" ? actor : owner;
+      const recipient = chosen ?? fallback;
+      const transfers = recipient
+        ? taskRequestsWaitingOn(
+            effectiveTaskRecords(updated, membershipTasks),
+            departing.name,
+            (id) =>
+              Boolean(
+                updated.answers[id] && updated.answers[id].due === undefined,
+              ),
+          ).map(
+            ({ id, taskKey }) =>
+              [
+                id,
+                { taskKey, id: recipient.id, name: recipient.name, reason },
+              ] as const,
+          )
+        : [];
+      const crewRequests = !crew
+        ? updated.crewRequests
+        : passOpenCrewRequests(
+            updated.crewRequests,
+            departing,
+            reason,
+            (request) => {
+              if (
+                change.kind !== "viewer" ||
+                request.target.section !== "goals" ||
+                !request.target.objectKey
+              )
+                return chosen ?? fallback;
+              const key = request.target.objectKey;
+              const nextLead = nextOwners[key]?.lead;
+              const initialLead = world.goals.find(
+                (goal) => goal.space === spaceId && goal.key === key,
+              )?.owner;
+              const goalOwner = current.rows.find(
+                ({ id, name, left, role }) =>
+                  (nextLead ? id === nextLead : name === initialLead) &&
+                  id !== departing.id &&
+                  !left &&
+                  role !== "Viewer",
+              );
+              return goalOwner ?? fallback;
+            },
+          );
+      return passLocalGoalRequests(
+        {
+          ...updated,
+          crewRequests,
+          passedRequests: Object.fromEntries([
+            ...Object.entries(updated.passedRequests),
+            ...transfers,
+          ]),
+          pendingGoals: nextOwners,
+          answers: Object.fromEntries(
+            Object.entries(updated.answers).filter(
+              ([, answer]) =>
+                answer?.due === undefined ||
+                !transfers.some(
+                  ([key, recipient]) =>
+                    key === `${answer.targetKey}:${answer.id}` &&
+                    recipient.id !== answer.actorId,
+                ),
+            ),
+          ),
+          rows: current.rows.map((row) =>
+            row.id !== person.id
+              ? row
+              : change.kind === "viewer"
+                ? { ...row, role: "Viewer" }
+                : { ...row, left: "Nov 25", agents: [] },
+          ),
+          changedRoles:
+            change.kind === "viewer"
+              ? new Set(current.changedRoles).add(person.id)
+              : current.changedRoles,
+        },
+        departing,
+        recipient,
+        reason,
+      );
+    });
+    setDialog(undefined);
+    if (change.kind === "leave") {
+      if (storySession && currentReader?.access.id === person.id)
+        storySession.account.stopCredentials(
+          currentReader,
+          world.org.slug,
+          space.name,
+          spaceId,
+        );
+      departureCommitted.current = true;
+      setLeft(true);
+      return;
+    }
+    setAddress((current) => ({ ...current, record: undefined }));
+    setReceipt(
+      change.kind === "viewer"
+        ? `${person.name} is now a Viewer.`
+        : `${person.name} was removed from ${space.name}.`,
+    );
+  }
+
+  function openWork(href: string) {
+    if (
+      onOpenTask &&
+      taskRecords.some((task) => task.href === href.split(/[?#]/u, 1)[0])
+    )
+      onOpenTask(href, address);
+    else setLocation(href);
+  }
+
+  const atDirectory = personal && location === personalSpaceNamespace.href;
+
+  function openPersonal(href: string) {
+    setDirectoryReceipt(undefined);
+    const path = href.split(/[?#]/u, 1)[0];
+    if (path === personalSpaceNamespace.href && !personalGone) {
+      setLocation(path);
+      return;
+    }
+    setLocation(undefined);
+    openNested(href);
+  }
+
+  function openNested(href: string, replace?: boolean) {
+    const membersPage =
+      personalSpaceAddress(href, personalSession).split(/[?#]/u, 1)[0] ===
+      crewPath + "/members";
+    openPersonalDestination(membersPage ? undefined : href, replace);
+  }
+
+  if (
+    personal &&
+    personalDestination &&
+    personalDestination.split(/[?#]/u, 1)[0] !== crewPath + "/members"
+  )
+    return (
+      <PersonalSpaceDestination
+        href={personalDestination}
+
+        phone={phone}
+        session={personalSession}
+        navigate={openNested}
+        onBack={() => {
+          openPersonalDestination(undefined);
+        }}
+      />
+    );
+  if (atDirectory) {
+    const scope = personalScope;
+    const settings = settingsStoryFrame(undefined, {
+      singleKeyShortcuts: shortcuts,
+      onSingleKeyShortcutsChange: setShortcuts,
+      onNavigate: openPersonal,
+    });
+    const frame = {
+      ...settings,
+      ...memberFrame,
+      accountLinks: { personal: settings.personalLinks },
+    };
+    const directorySpace: DirectorySpace = {
+      ...scope,
+      joined: true,
+      visibility: "Open",
+      archived: personalCurrent.record.archived
+        ? personalCurrent.record.archive
+        : undefined,
+      people: 1,
+      agents: personalCurrent.agents.length,
+      goals: [],
+    };
+    const directory = !personalGone;
+    const restorable = directorySpace.archived;
+    return (
+      <SpaceStoryLinks navigate={frame.onNavigate}>
+        <AppFrame
+          {...frame}
+          area="spaces"
+          namespace={personalSpaceNamespace}
+          title="Spaces"
+          spaces={personalCurrent.listed ? [scope] : []}
+          spaceId={undefined}
+          section={undefined}
+          breadcrumb={undefined}
+          scrollPhoneWorkspace
+        >
+          <SpaceLedger
+            title="Your spaces"
+            spaces={directory ? [directorySpace] : []}
+            portfolio={directory ? [directorySpace] : []}
+            controls={
+              directoryReceipt &&
+              !directorySpace.archived && (
+                <Notice role="status" tone="success">
+                  {directoryReceipt}
+                </Notice>
+              )
+            }
+            onOpen={() => {
+              if (restorable) {
+                const focused = document.activeElement;
+                directoryOrigin.current =
+                  focused instanceof HTMLElement ? focused : null;
+                setArchivedRecord(true);
+              } else openPersonal(scope.href);
+            }}
+          />
+        </AppFrame>
+        <OverlayPresence
+          selection={restorable && archivedRecord ? directorySpace : undefined}
+          selectionKey={restorable && archivedRecord ? scope.id : undefined}
+        >
+          {(shown, lifecycle) => (
+            <SpaceRecord
+              lifecycle={lifecycle}
+              space={shown}
+
+              phone={phone}
+              showLooks
+              origin={directoryOrigin}
+              offline={false}
+              canJoin={false}
+              canRestore
+              onClose={() => {
+                setArchivedRecord(false);
+              }}
+              onJoin={() => undefined}
+              onConfirmOwner={() => undefined}
+              onRestore={() => {
+                if (!lifecycle.open) return;
+                personalSession.setPersonalSettings(
+                  (current) => current && restoredSpace(current),
+                );
+                setArchivedRecord(false);
+                setDirectoryReceipt(`${shown.name} is active again.`);
+              }}
+              onNavigate={(href) => {
+                if (lifecycle.open) openPersonal(href);
+              }}
+            />
+          )}
+        </OverlayPresence>
+      </SpaceStoryLinks>
+    );
+  }
+  if (left)
+    return (
+      <DirectoryStory
+        state="left-crew"
+
+        phone={phone}
+        access={{
+          id: readerId,
+          role: readerRole,
+          availability: readOnly
+            ? "read-only"
+            : availability === "offline"
+              ? "offline"
+              : "ready",
+        }}
+        memberSession={session}
+      />
+    );
+  if (location?.includes("/tasks/")) {
+    const destination = location.split(/[?#]/u, 1)[0];
+    const task = taskRecords.find(({ href }) => href === destination);
+    const source = originalTasks.find(({ href }) => href === destination);
+    const request =
+      task?.group === "waiting"
+        ? task.requests?.find(({ kind }) => kind === "answer")
+        : undefined;
+    const related =
+      request &&
+      questionAnswer(
+        request.id,
+        writable && request.answerer === frameViewer.name,
+      );
+    return (
+      <AddressedTaskStory
+        requestMembers={session.state}
+        href={location}
+
+        phone={phone}
+        authority={authority}
+        records={taskRecords}
+        readerFrame={{ ...memberFrame, viewer: frameViewer }}
+        results={results}
+        onVerdict={(key, verdict, version, note) => {
+          const current = taskRecords.find((item) => item.key === key);
+          if (
+            !current?.href ||
+            !writable ||
+            !mayGiveTaskVerdict(current, authority, verdict, version, note)
+          )
+            return false;
+          if (taskReview)
+            return taskReview.onVerdict(key, verdict, version, note);
+          const recorded = webTaskVerdict(
+            verdict,
+            frameViewer.name,
+            current.sponsor,
+            note,
+          );
+          updateMembers("results", (prior) =>
+            withTaskVerdict(prior, current, recorded),
+          );
+          return true;
+        }}
+        onTested={(href, version, tested) => {
+          if (!writable) return;
+          if (taskReview) taskReview.onTested(href, version, tested);
+          else
+            updateMembers("results", (prior) =>
+              withTaskResult(prior, href, version, { tested }),
+            );
+        }}
+        answer={
+          task && request
+            ? {
+                record: related ?? null,
+                receipt:
+                  related && related.due === undefined
+                    ? answerReceipt(related)
+                    : undefined,
+                onChange: (next) => {
+                  changeQuestionAnswer(task.key, request.id, next);
+                },
+              }
+            : task && source
+              ? taskAnswerControls(session, source, task, {
+                  id: readerId,
+                  role: readerRole,
+                  availability: writable ? "ready" : "read-only",
+                })
+              : undefined
+        }
+        onNavigate={setLocation}
+        onBack={() => {
+          setLocation(undefined);
+        }}
+      />
+    );
+  }
+  const crewAccess: SpaceAccess = {
+    id: readerId,
+    role: readerRole,
+    availability: writable
+      ? "ready"
+      : availability === "offline"
+        ? "offline"
+        : "read-only",
+  };
+  const visitedReview = otherRequests.find(
+    ({ target, id }) => id === "R-34" && target.href === location,
+  );
+  if (visitedReview && !rows.find(({ id }) => id === readerId)?.left)
+    return (
+      <KnowledgeEntryStory
+        state="review-crew"
+        phone={phone}
+
+        handoff={{
+          access: crewAccess,
+          session,
+          frame: memberFrame,
+          onBack: () => {
+            setLocation(undefined);
+          },
+        }}
+      />
+    );
+  function effectiveGoal(source: GoalListGoal) {
+    const saved = linkedFindings.read(source) ?? source;
+    return goalWithCrewPayment(
+      goalAfterMemberChange(saved, memberState, frameViewer.name),
+      crewAccess,
+      crewRequests,
+    );
+  }
+  function goalAtHref(href: string) {
+    const source = goalSourceAtHref(href);
+    return source && effectiveGoal(source);
+  }
+  if (location?.includes("/goals/")) {
+    const record = goalAtHref(location);
+    const transfer = record && pendingGoals[record.key];
+    const owner = transfer && rows.find(({ id }) => id === transfer.lead)?.name;
+    const recipient =
+      transfer?.offeredTo &&
+      rows.find(({ id }) => id === transfer.offeredTo)?.name;
+    const ownership =
+      owner && recipient
+        ? {
+            offering: owner,
+            recipient,
+            onAccept:
+              writable && readerId === transfer.offeredTo
+                ? () => {
+                    const offeredTo = transfer.offeredTo;
+                    if (!offeredTo) return;
+                    session.update((current = initialMembers) => {
+                      const pending = current.pendingGoals[record.key];
+                      const actor = current.rows.find(
+                        ({ id, role, left }) =>
+                          id === readerId && role !== "Viewer" && !left,
+                      );
+                      if (
+                        !actor ||
+                        actor.id !== offeredTo ||
+                        pending?.offeredTo !== offeredTo ||
+                        pending.lead !== transfer.lead
+                      )
+                        return current;
+                      return {
+                        ...current,
+                        pendingGoals: {
+                          ...current.pendingGoals,
+                          [record.key]: { lead: offeredTo },
+                        },
+                      };
+                    });
+                    setReceipt(
+                      `${recipient} accepted ownership of ${record.title}.`,
+                    );
+                  }
+                : undefined,
+          }
+        : undefined;
+    if (record)
+      return (
+        <GoalTermsOwner.Provider
+          value={linkedFindings.owner(
+            record,
+            frameViewer.name,
+            writable,
+            (id) => {
+              offerGoalOwnership(session, crewAccess, record, id);
+            },
+            (before, after) => {
+              recordGoalMembershipEffects(
+                session,
+                crewAccess,
+                before,
+                after,
+                taskRecords,
+              );
+            },
+            goalOwnershipCandidates(session, crewAccess),
+          )}
+        >
+          <GoalStory
+            recordAccess={crewAccess}
+            requestMembers={session.state}
+            state={record.key === "G-4" ? "target" : "default"}
+            record={{ ...record, mayCheck: writable && record.mayCheck }}
+            ownership={ownership}
+            recordViewer={frameViewer}
+            recordFrame={memberFrame}
+            onCheckRecorded={(check) => {
+              linkedFindings.save(record.href, check);
+            }}
+            paymentHistory={
+              record.key === "G-1" ? crewRequests.payment : undefined
+            }
+            paymentTransfer={
+              record.key === "G-1" ? crewRequests.transfers["R-33"] : undefined
+            }
+            onPaymentRecorded={(verb, reason) => {
+              if (record.request?.id === "R-33" && record.request.mayDecide)
+                recordCrewPayment(session, crewAccess, verb, reason);
+            }}
+            initialCheck={
+              new URL(location, "https://lorebay.example.com").searchParams.get(
+                "check",
+              ) ?? undefined
+            }
+            onExit={() => {
+              setLocation(undefined);
+            }}
+            phone={phone}
+          />
+        </GoalTermsOwner.Provider>
+      );
+  }
+  function agentQuestion(agent: RosterAgent) {
+    const requests = questionRecords.flatMap((task) => {
+      const { href, minutes } = task;
+      if (
+        task.agent !== agent.name ||
+        task.group !== "waiting" ||
+        !href ||
+        minutes === undefined
+      )
+        return [];
+      return (task.requests ?? []).flatMap((ask) => {
+        const age = ask.age ?? task.age;
+        if (ask.kind !== "answer" || !age) return [];
+        const request: Request = {
+          id: ask.id,
+          kind: "Question",
+          asker: ask.who,
+          question: ask.title,
+          age,
+          minutes,
+          target: {
+            spaceId: space.id,
+            section: "tasks",
+            objectKey: task.key,
+            title: task.title,
+            href,
+          },
+          options: ask.options,
+          meanwhile: ask.meanwhile,
+        };
+        return [{ request, answerer: ask.answerer }];
+      });
+    });
+    const open = requests.filter(({ request: { id } }) => {
+      const outcome = answers[id];
+      return !outcome || outcome.due !== undefined;
+    });
+    const own = ({ answerer }: (typeof requests)[number]) =>
+      answerer === frameViewer.name;
+    const receipt =
+      address.record === agent.id
+        ? requests.find(({ request: { id }, answerer }) => {
+            const outcome = answers[id];
+            return (
+              answerer === frameViewer.name &&
+              outcome?.actorId === readerId &&
+              outcome.due === undefined
+            );
+          })
+        : undefined;
+    return open.find(own) ?? receipt ?? open[0];
+  }
+
+  const currentGoalRecords = savedGoals?.map(effectiveGoal);
+  const goalRefs = crewGoalRefs(currentGoalRecords, spaceId).map((goal) => ({
+    ...goal,
+    name: goalAtHref(`${crewPath}/goals/${goal.key}`)?.title ?? goal.name,
+  }));
+  const allRows = rows.map((row) => {
+    const currentGoals = row.tasks.flatMap((item) => {
+      if (pendingGoals[item.id] !== undefined) return [];
+      const goal = item.href ? goalAtHref(item.href) : undefined;
+      return goal ? [{ ...item, title: `Owns ${goal.title}` }] : [item];
+    });
+    const inherited = Object.entries(pendingGoals).flatMap(
+      ([key, { lead, offeredTo }]) => {
+        const target = offeredTo && rows.find(({ id }) => id === offeredTo);
+        const goal = goalRefs.find((goal) => goal.key === key);
+        return lead === row.id && goal
+          ? [
+              {
+                id: key,
+                title: `Owns ${goal.name}${target ? ` · Ownership requested from ${target.name}` : ""}`,
+                href: `${crewPath}/goals/${key}`,
+              },
+            ]
+          : [];
+      },
+    );
+    const assignedTo = (task: Task) =>
+      pendingTaskRequests(task).find(
+        ({ id }) =>
+          passedRequests[taskRequestKey(task, id)]?.id === row.id &&
+          (!answers[id] || answers[id].due !== undefined),
+      );
+    const reassigned = taskRecords.flatMap((task) => {
+      const title = assignedTo(task)
+        ? `Waiting on ${row.name} · ${task.title}`
+        : (task.group === "done" || task.group === "returned") &&
+            passedRequests[taskRequestKey(task, taskReviewRequestId(task))]
+              ?.id === row.id
+          ? `Review of ${task.title} · ${task.reviewActor ?? task.status}`
+          : undefined;
+      return title
+        ? [
+            {
+              id: task.key,
+              title,
+              href:
+                onOpenTask && task.group === "review"
+                  ? submittedTaskHref(task)
+                  : task.href,
+            },
+          ]
+        : [];
+    });
+    const ownedGoals = [
+      ...currentGoals,
+      ...inherited,
+      ...(currentGoalRecords ?? []).flatMap((goal) =>
+        !row.left &&
+        goal.owner === row.name &&
+        !pendingGoals[goal.key] &&
+        !currentGoals.some(({ id }) => id === goal.key)
+          ? [{ id: goal.key, title: `Owns ${goal.title}`, href: goal.href }]
+          : [],
+      ),
+    ];
+    const reviews = taskRecords.flatMap((task) =>
+      !row.left &&
+      row.role !== "Viewer" &&
+      task.group === "review" &&
+      task.waiter === row.name &&
+      !assignedTo(task)
+        ? [
+            {
+              id: task.key,
+              title: `Reviews ${task.title}`,
+              href: onOpenTask ? submittedTaskHref(task) : task.href,
+            },
+          ]
+        : [],
+    );
+    const firstGoal = ownedGoals[0];
+    const moreGoals = ownedGoals.length - 1;
+    const workSummary = row.left
+      ? "Owns no goals"
+      : row.role === "Viewer"
+        ? "Reads only"
+        : firstGoal
+          ? `${firstGoal.title}${moreGoals ? ` +${String(moreGoals)}` : ""}`
+          : (reviews[0]?.title ?? reassigned[0]?.title ?? "Owns no goals");
+    const roleChoices = personRoleChoices(row, rows, readerRole);
+    const lockReason =
+      row.role === "Owner" &&
+      !rows.some(
+        ({ id, role, left }) => id !== row.id && role === "Owner" && !left,
+      )
+        ? "Make someone else Owner first."
+        : undefined;
+    return {
+      ...row,
+      lockReason,
+      roleChoices,
+      mayRemove:
+        lead &&
+        !row.left &&
+        row.id !== readerId &&
+        (owner || row.role !== "Owner") &&
+        !lockReason,
+      tasks: [...ownedGoals, ...reviews],
+      passedRequests: [
+        ...reassigned,
+        ...otherRequests.flatMap(
+          ({ id, target, open, transfer, withdrawal }) =>
+            !row.left && transfer?.id === row.id
+              ? [
+                  {
+                    id,
+                    title: open
+                      ? `Waiting on ${row.name} · ${target.title}`
+                      : withdrawal
+                        ? `Withdrawn · ${target.title}`
+                        : `Decision on ${target.title}`,
+                    href: target.href,
+                  },
+                ]
+              : [],
+        ),
+      ],
+      workSummary,
+      agents: row.agents.map((agent) => {
+        const role = effectiveAgentRole(row, agent);
+        const current = role === "Viewer" ? undefined : agentQuestion(agent);
+        const assigned =
+          role !== "Viewer" &&
+          agent.task &&
+          taskRecords.find(
+            (task) =>
+              task.key === agent.task?.id &&
+              task.agent === agent.name &&
+              task.sponsor === row.name &&
+              (task.status === "working" ||
+                task.status === "quiet" ||
+                task.status === "waiting"),
+          );
+        const waiting = current?.request;
+        const recipient = current?.answerer;
+        const self = recipient === frameViewer.name;
+        const answer = waiting && answers[waiting.id];
+        const answered = answer && answer.due === undefined;
+        const waitingFor = answered || self ? undefined : recipient;
+        return {
+          ...agent,
+          role,
+          join: agent.join && {
+            ...agent.join,
+            description:
+              role === "Viewer"
+                ? `${row.name}’s agent joins as a Viewer. It can read in this space.`
+                : agent.join.description,
+          },
+          waiting,
+          reason:
+            waiting?.target.title ??
+            (assigned ? assigned.title : "No current work"),
+          task: waiting?.target.objectKey
+            ? {
+                id: waiting.target.objectKey,
+                title: waiting.target.title,
+                href: waiting.target.href,
+              }
+            : assigned
+              ? { id: assigned.key, title: assigned.title, href: assigned.href }
+              : undefined,
+          status:
+            role === "Viewer"
+              ? "Reads only"
+              : answered
+                ? "Answered"
+                : recipient
+                  ? self
+                    ? "Waiting on you"
+                    : `Waiting on ${recipient}`
+                  : assigned || agent.join
+                    ? agent.status
+                    : "Idle",
+          waitingFor,
+          mayAnswer:
+            writable &&
+            (waiting ? role !== "Viewer" && self : Boolean(agent.join && lead)),
+          roleChoices:
+            lead && available
+              ? (row.role === "Viewer"
+                  ? (["Viewer"] as const)
+                  : agentRoles
+                ).map((role) => ({ role }))
+              : undefined,
+        };
+      }),
+    };
+  });
+  const selectedAgent = allRows
+    .flatMap(({ agents }) => agents)
+    .find(({ id }) => id === address.record);
+  const requestId = selectedAgent?.waiting?.id;
+  const taskKey = selectedAgent?.waiting?.target.objectKey;
+  const currentAnswer =
+    requestId && questionAnswer(requestId, selectedAgent.mayAnswer);
+  const answer: MembersViewProps["answer"] =
+    requestId && taskKey && currentAnswer
+      ? currentAnswer.due === undefined
+        ? {
+            requestId,
+            receipt: {
+              text: answerReceipt(currentAnswer),
+            },
+          }
+        : {
+            requestId,
+            held: currentAnswer.words,
+            undo: () => {
+              changeQuestionAnswer(taskKey, requestId, null);
+            },
+          }
+      : undefined;
+  const phoneAdd =
+    phone && canAdd && writable && allRows.length > 0 && !address.record ? (
+      <MembersAddDock
+        onAdd={() => {
+          setDialog({ kind: "add" });
+        }}
+      />
+    ) : undefined;
+
+  const framed = (
+    <SampleAppFrame
+      origin={{
+        access: access ?? {
+          id: readerId,
+          role: readerRole,
+          availability:
+            availability === "offline"
+              ? "offline"
+              : readOnly
+                ? "read-only"
+                : "ready",
+        },
+        phone,
+      }}
+      {...base}
+      {...memberFrame}
+      viewer={personal ? base.viewer : (routedFrame?.viewer ?? frameViewer)}
+      area="spaces"
+      spaceId={failure ? undefined : space.id}
+      section="members"
+      breadcrumb={
+        failure
+          ? undefined
+          : {
+              ancestors: [{ label: space.name, href: crewPath }],
+              current: "Members",
+            }
+      }
+      hideDesktopHeader={failure}
+
+      spacePageLayout
+      scrollPhoneWorkspace
+      phoneWorkspaceFooter={phoneAdd}
+      onNavigate={personal ? openPersonal : setLocation}
+      onSignOut={() => {
+        if (personal) openPersonal(routePath("sign_in"));
+        else setLocation(undefined);
+      }}
+      singleKeyShortcuts={shortcuts}
+      onSingleKeyShortcutsChange={setShortcuts}
+    >
+      {({ compact }) => (
+        <>
+          {onReturn && (
+            <Button
+              variant="ghost"
+              size={phone ? "touch" : "lg"}
+              onClick={onReturn}
+            >
+              Back
+            </Button>
+          )}
+          <MembersView
+            phone={phone || (personal && compact)}
+            workspaceDock={compact && Boolean(phoneAdd)}
+
+            space={space.name}
+            organization={
+              personal ? personalSpaceNamespace.name : world.org.name
+            }
+            navigation={{
+              released: base.released,
+              namespace,
+              permissions: new Set(failure ? [] : ["read_content"]),
+              spaces: memberFrame.spaces,
+              onNavigate: openWork,
+            }}
+            namespace={namespace}
+            spaceId={spaceId}
+            spaceSlug={spaceSlug}
+            personal={
+              personal ? { holderId: personalSpaceHolder.id } : undefined
+            }
+            visibility={spaceId === "research" ? "Private" : "Open"}
+            state={personalGone ? "unknown" : availability}
+            unavailableReason={
+              readOnly ? "This space is read-only." : undefined
+            }
+            recordUnavailableReason={
+              readOnly ? "Read-only. Ask Jordan Ellis." : undefined
+            }
+            rows={allRows}
+            address={address}
+            dialog={dialog}
+            removal={removal}
+            add={
+              canAdd
+                ? {
+                    candidates: people,
+                    availableRoles: addRoles,
+                    initialName:
+                      state === "add" || state === "delegated-add"
+                        ? "Alex"
+                        : undefined,
+                    initialId:
+                      state === "add" || state === "delegated-add"
+                        ? "alex"
+                        : undefined,
+                  }
+                : undefined
+            }
+            leaveId={readerId}
+            receipt={receipt}
+            answer={answer}
+            joinPrompt={
+              personal
+                ? personalSpaceJoinPrompt(
+                    personalScope,
+
+                    personalCurrent.code,
+                  )
+                : crew
+                  ? crewJoinPrompt()
+                  : undefined
+            }
+            onAddress={setAddress}
+            onDialog={(next) => {
+              if (
+                !next &&
+                !departureCommitted.current &&
+                onReturn &&
+                dialog?.kind === "leave" &&
+                state === "leave"
+              ) {
+                onReturn();
+                return;
+              }
+              setDialog(next);
+            }}
+            onRole={changeRole}
+            onAdd={(person, role) => {
+              if (
+                !writable ||
+                !canAdd ||
+                !addRoles.includes(role) ||
+                rows.some(({ id, left }) => id === person.id && !left)
+              )
+                return;
+              session.update((current = initialMembers) =>
+                current.rows.some(({ id, left }) => id === person.id && !left)
+                  ? current
+                  : {
+                      ...current,
+                      rows: [
+                        ...current.rows.filter(({ id }) => id !== person.id),
+                        {
+                          id: person.id,
+                          name: person.name,
+                          role,
+                          joined: "Nov 25",
+                          tasks: [],
+                          agents: [],
+                        },
+                      ],
+                      changedRoles: new Set(current.changedRoles).add(
+                        person.id,
+                      ),
+                    },
+              );
+              setReceipt(`${person.name} was added to ${space.name}.`);
+            }}
+            onChange={change}
+            onDecideJoin={(id, approve) => {
+              if (!writable || !lead) return;
+              const sponsor = rows.find(
+                (row) =>
+                  !row.left &&
+                  row.agents.some((agent) => agent.join?.id === id),
+              );
+              const applicant = sponsor?.agents.find(
+                (agent) => agent.join?.id === id,
+              );
+              if (!sponsor || !applicant) return;
+              session.update((current = initialMembers) => {
+                const actor = current.rows.find(
+                  (row) => row.id === readerId && !row.left,
+                );
+                if (actor?.role !== "Owner" && actor?.role !== "Admin")
+                  return current;
+                return {
+                  ...current,
+                  rows: current.rows.map((row) =>
+                    row.id !== sponsor.id || row.left
+                      ? row
+                      : {
+                          ...row,
+                          agents: row.agents.flatMap((agent) =>
+                            agent.id !== applicant.id || agent.join?.id !== id
+                              ? [agent]
+                              : approve
+                                ? [
+                                    {
+                                      ...agent,
+                                      join: undefined,
+                                      status: "Idle",
+                                      tone: "quiet",
+                                    },
+                                  ]
+                                : [],
+                          ),
+                        },
+                  ),
+                };
+              });
+              if (!approve)
+                setAddress((current) => ({ ...current, record: undefined }));
+              setReceipt(
+                approve
+                  ? `${applicant.name} joined as a ${effectiveAgentRole(sponsor, applicant)}.`
+                  : `${applicant.name}’s join was declined.`,
+              );
+            }}
+            onAnswer={(id, _verb, words, _pointer, details) => {
+              if (!selectedAgent?.mayAnswer || id !== requestId || !taskKey)
+                return;
+              const task = originalTasks.find(({ key }) => key === taskKey);
+              if (!task) return;
+              changeQuestionAnswer(taskKey, id, {
+                id,
+                taskId: task.id,
+                spaceId: task.spaceId,
+                requestVersion: details?.version,
+                optionId: details?.pickedOptionId,
+                words,
+                date: "Nov 25",
+                channel: "on the web",
+                due: Date.now() + 10_000,
+              });
+            }}
+            onRetry={() => {
+              if (access?.availability !== "offline") setAvailability("ready");
+            }}
+          />
+        </>
+      )}
+    </SampleAppFrame>
+  );
+  return (
+    <SpaceStoryLinks navigate={personal ? openPersonal : setLocation}>
+      {framed}
+    </SpaceStoryLinks>
+  );
+}
+
+export const MembersStory = withStoryPins(MembersScenario);
+
+export function OrgMembersStory({
+  state,
+  phone = false,
+}: {
+  state: string;
+  phone?: boolean;
+}) {
+  const { scope, navigate } = useSettingsStoryNavigation();
+  const session = useSpaceStorySession();
+  const viewerId = scope?.readerId ?? world.me.person;
+  const namespace = {
+    id: world.org.slug,
+    slug: world.org.slug,
+    name: world.org.name,
+  };
+  const pageSize = 12;
+  const offline = state === "offline";
+  const [shortcuts, setShortcuts] = useState(true);
+  const [filters, setFilters] = useState<MembersFilters>({
+    q: state === "search" ? "Alex" : "",
+    former: state === "former",
+  });
+  const [page, setPage] = useState(1);
+  const [selected, setSelected] = useState(
+    state === "details" || state === "role" || state === "remove"
+      ? "alex"
+      : undefined,
+  );
+  const records = world.members.flatMap(
+    ({ id, role, joined }): MemberRecord[] => {
+      const who = person(id);
+      if (!who) return [];
+      const override = session.account.roles[`${namespace.id}:${id}`];
+      const removed =
+        override === null || (state === "former" && id === "priya");
+      const sponsoredAgents = removed
+        ? []
+        : world.agents
+            .filter(({ sponsor }) => sponsor === who.name)
+            .map(
+              ({
+                id: agentId,
+                name,
+                harness,
+                vendor,
+                tint,
+              }): MemberRecord["sponsoredAgents"][number] => ({
+                id: agentId,
+                name,
+                harness,
+                vendor,
+                tone: tint === 1 ? "tint-1" : tint === 2 ? "tint-2" : "tint-3",
+              }),
+            );
+      return [
+        {
+          id,
+          username: id,
+          name: who.name,
+          role: (override ?? role) === "Admin" ? "admin" : "member",
+          added_at: `${joined}, 2026`,
+          removed_at: removed ? "2026-11-25" : null,
+          left: removed ? false : null,
+          agents: sponsoredAgents.length,
+          sponsoredAgents,
+          photo: null,
+        },
+      ];
+    },
+  );
+  const viewer = records.find(({ id }) => id === viewerId);
+  const canManage =
+    !offline && viewer?.role === "admin" && viewer.removed_at === null;
+  const current = records.find(({ username }) => username === selected);
+  const visible = records.filter(
+    (row) =>
+      Boolean(row.removed_at) === Boolean(filters.former) &&
+      (!filters.role || row.role === filters.role) &&
+      row.name.toLowerCase().includes((filters.q ?? "").trim().toLowerCase()),
+  );
+  function follow(href: string) {
+    const route = matchRoute(new URL(href, window.location.origin).pathname);
+    if (route?.params.namespace === namespace.slug) {
+      if (route.id === "member") {
+        setSelected(route.params.username);
+        return;
+      }
+      if (route.id === "members") {
+        setSelected(undefined);
+        return;
+      }
+    }
+    navigate(href);
+  }
+  function targetRecord(target: MemberTarget) {
+    return (
+      target.namespaceId === namespace.id &&
+      records.find(
+        ({ id, removed_at }) => id === target.personId && removed_at === null,
+      )
+    );
+  }
+  const frame = settingsStoryFrame(
+    undefined,
+    {
+      onNavigate: follow,
+      singleKeyShortcuts: shortcuts,
+      onSingleKeyShortcutsChange: setShortcuts,
+    },
+    scope,
+  );
+  return (
+    <SettingsFrame
+      {...frame}
+      title="Members"
+      screen="members"
+      composition="organization"
+    >
+      <OrgRosterView
+        namespace={namespace}
+        roles={coreRoles}
+        viewerId={viewerId}
+        members={visible.slice((page - 1) * pageSize, page * pageSize)}
+        phone={phone}
+        filters={filters}
+        onFiltersChange={(next) => {
+          setFilters(next);
+          setPage(1);
+        }}
+        page={{ number: page, size: pageSize, total: visible.length }}
+        onPageChange={setPage}
+        selectedUsername={selected}
+        onNavigate={follow}
+        offline={offline}
+      >
+        {current && (
+          <PersonRecordView
+            namespace={namespace}
+            viewerId={viewerId}
+            roles={coreRoles}
+            member={current}
+            canManage={canManage}
+            canReadRegistry={canManage}
+            onNavigate={follow}
+            roleChange={{
+              core: (target, role) => {
+                if (!canManage || !targetRecord(target))
+                  return Promise.resolve({
+                    refusal:
+                      "This member’s role is no longer available to change.",
+                  });
+                session.account.setRole(
+                  target.namespaceId,
+                  target.personId,
+                  role === "admin" ? "Admin" : "Member",
+                );
+                return Promise.resolve({
+                  outcome: "done",
+                  person: { id: target.personId, role },
+                });
+              },
+            }}
+            removal={{
+              preview: (target) => {
+                const row = targetRecord(target);
+                return Promise.resolve(
+                  canManage && row
+                    ? {
+                        agents: row.sponsoredAgents.map((agent) => ({ agent })),
+                      }
+                    : {
+                        refusal:
+                          "This member is no longer available to remove.",
+                      },
+                );
+              },
+              confirm: (target) => {
+                if (!canManage || !targetRecord(target))
+                  return Promise.resolve({
+                    refusal: "This member is no longer available to remove.",
+                  });
+                session.account.setRole(
+                  target.namespaceId,
+                  target.personId,
+                  null,
+                );
+                return Promise.resolve({ outcome: "done" });
+              },
+            }}
+          />
+        )}
+      </OrgRosterView>
+    </SettingsFrame>
+  );
+}

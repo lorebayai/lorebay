@@ -1,0 +1,710 @@
+import type { CheckFinding } from "../views/spaces/goals/check-this/check-this-view";
+import {
+  tombstoneWords,
+  type FileRecords,
+} from "../views/spaces/files/file-view/file-record";
+import {
+  dateLabel,
+  sameCheckReview,
+  type GoalCheck,
+} from "../views/spaces/goals/goal-page/goal-model";
+import {
+  goalGates,
+  hasAchievementBasis,
+  type GoalListGoal,
+} from "../views/spaces/goals/goals-list/goals-list-model";
+import { datedReadingWords, meetsTarget } from "@lorebay/ui/target-readings";
+import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
+import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
+import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
+import { world } from "@lorebay/ui/story-data";
+import { createContext, useState } from "react";
+import { checkFindingAccess, goalNow } from "./goal";
+import {
+  crewProposals,
+  proposalCheckProof,
+  type RecordedProposal,
+} from "./goal-proposals";
+
+export const tokenFindingGoal = {
+  id: "G-321",
+  spaceId: "crew",
+  ownerId: world.me.person,
+  key: "G-321",
+  title: "Check the release asset bundle",
+  owner: world.me.name,
+  health: "On track",
+  reason: "Release checklist ready · Nov 24",
+  outcome:
+    "Check the downloadable release assets before publishing the bundle.",
+  due: "2026-11-30",
+  checks: [
+    {
+      id: "C-1",
+      title: "Eight release assets checked",
+      wordingVersion: "1",
+      state: "claimed",
+      finding:
+        "The release bundle checklist records all eight assets as checked.",
+      summary: "release-bot (Sam's token) says it passes",
+      by: { kind: "channel", text: "Sam Ortiz via token release-bot" },
+      observedOn: "Nov 24",
+    },
+    {
+      id: "C-2",
+      title: "Release download opens",
+      state: "unchecked",
+      finding: "Not checked yet.",
+      summary: "Not checked yet",
+    },
+  ],
+} satisfies Omit<GoalListGoal, "href" | "agent">;
+
+export type SavedGoalTerms = GoalDraft &
+  Pick<GoalSetupDraft, "gate" | "period"> & {
+    checkRecords?: GoalSetupDraft["checks"];
+    issuedCheckIds?: readonly string[];
+  };
+
+export type GoalRecordAction =
+  | {
+      kind: "achieve";
+      checks: readonly GoalCheck[];
+      checked: readonly string[];
+      requestId?: string;
+    }
+  | { kind: "defer"; reason: string; requestId?: string }
+  | { kind: "add-gate"; gate: string }
+  | { kind: "drop" | "release"; reason: string }
+  | { kind: "reopen" };
+
+export const GoalTermsOwner = createContext<
+  | {
+      terms: ReadonlyMap<string, SavedGoalTerms>;
+      save: (href: string, draft: SavedGoalTerms) => void;
+      act: (href: string, action: GoalRecordAction) => void;
+      offer: (href: string, id: string) => void;
+      offerMembers: readonly { id: string; name: string }[];
+    }
+  | undefined
+>(undefined);
+
+export function goalWithRecordAction(
+  goal: GoalListGoal,
+  action: GoalRecordAction,
+  reader: string,
+): GoalListGoal {
+  if (goal.owner !== reader || !goal.mayCheck) return goal;
+  if (action.kind === "reopen") {
+    if (!goal.finished) return goal;
+    const failed =
+      goal.finished !== "Achieved" &&
+      goal.checks.some(({ state }) => state === "failed");
+    return {
+      ...goal,
+      finished: undefined,
+      finishedOn: undefined,
+      agent: undefined,
+      request: undefined,
+      health: failed ? "Off track" : "On track",
+      reason: "Reopened · no agent yet",
+      checks:
+        goal.finished === "Achieved"
+          ? goal.checks.map((check) => ({
+              ...check,
+              state: "cleared",
+              finding: `Passed${check.observedOn ? ` ${check.observedOn}` : ""} · before it was reopened`,
+              summary: "Check again",
+              observedOn: undefined,
+              by: undefined,
+              badge: undefined,
+              canCheck: true,
+              history: [...(check.history ?? []), check.finding],
+              target: check.target && {
+                ...check.target,
+                readings: check.target.readings.map((reading) => ({
+                  ...reading,
+                  setsState: false,
+                })),
+              },
+            }))
+          : goal.checks.map((check) => ({ ...check, canCheck: true })),
+    };
+  }
+  if (goal.finished) return goal;
+  if (action.kind === "add-gate") {
+    if (goal.health === "Proposed" || goalGates(goal).includes(action.gate))
+      return goal;
+    return { ...goal, addedGates: [...(goal.addedGates ?? []), action.gate] };
+  }
+  if (action.kind === "achieve") {
+    if (
+      goal.period ||
+      !goal.checks.length ||
+      !sameCheckReview(action.checks, goal.checks) ||
+      (goal.request?.kind === "confirm" ? goal.request.id : undefined) !==
+        action.requestId
+    )
+      return goal;
+    const claimed = goal.checks.filter(({ state }) => state !== "passed");
+    if (
+      claimed.length !== action.checked.length ||
+      claimed.some(
+        ({ id, state, proof }) =>
+          state !== "claimed" || !proof || !action.checked.includes(id),
+      )
+    )
+      return goal;
+    const observedOn = dateLabel(new Date(goalNow).toISOString());
+    return {
+      ...goal,
+      finished: "Achieved",
+      finishedOn: "2026-11-25",
+      health: undefined,
+      reason: `Achieved ${observedOn} · confirmed by ${reader}`,
+      request: undefined,
+      checks: goal.checks.map((check) =>
+        check.state === "passed"
+          ? check
+          : {
+              ...check,
+              state: "passed",
+              finding: `${reader} checked this · ${observedOn} · ${check.proof?.label ?? ""}`,
+              observedOn,
+              by: { kind: "text", text: reader },
+              badge: { name: reader },
+              summary: observedOn,
+            },
+      ),
+    };
+  }
+  const reason = action.reason.trim();
+  if (!reason) return goal;
+  if (action.kind === "drop")
+    return {
+      ...goal,
+      finished: "Dropped",
+      finishedOn: "2026-11-25",
+      health: undefined,
+      reason,
+      request: undefined,
+    };
+  if (action.kind === "defer")
+    return goal.period ||
+      (goal.request?.kind === "confirm" ? goal.request.id : undefined) !==
+        action.requestId
+      ? goal
+      : {
+          ...goal,
+          reason: `Not yet · ${reason}`,
+          request: goal.request?.kind === "confirm" ? undefined : goal.request,
+        };
+  return goal.agent
+    ? {
+        ...goal,
+        agent: undefined,
+        reason: `Pursuit released · ${reason}`,
+        request:
+          goal.request?.asker === goal.agent.name ? undefined : goal.request,
+      }
+    : goal;
+}
+
+export function goalRecordChanges(current: GoalListGoal, next: GoalListGoal) {
+  return Object.fromEntries(
+    (Object.keys(next) as (keyof GoalListGoal)[])
+      .filter((key) => next[key] !== current[key])
+      .map((key) => [key, next[key]]),
+  ) as Partial<GoalListGoal>;
+}
+
+export function goalProofWords(check: GoalCheck) {
+  if (check.proof) return check.proof.label;
+  return check.state === "unchecked" &&
+    check.finding !== "Not checked yet." &&
+    check.finding !== "a link or a note"
+    ? check.finding
+    : "";
+}
+
+export function approvedProposalChecks(
+  checks: readonly GoalCheck[],
+  terms?: SavedGoalTerms,
+  proposal?: RecordedProposal,
+): GoalCheck[] {
+  return checks.map((check, index) => {
+    const proof =
+      terms?.checks[index]?.proof ??
+      (proposal && proposalCheckProof(proposal, check.id)) ??
+      goalProofWords(check);
+    return {
+      ...check,
+      state: "unchecked",
+      finding: proof || "Not checked yet.",
+      summary: "Not checked yet",
+      canCheck: true,
+    };
+  });
+}
+
+export function goalEditCheckRecords(
+  current: readonly GoalCheck[],
+  form: GoalSetupDraft["checks"],
+  issued: readonly string[] = [],
+) {
+  const used = new Set([...issued, ...current.map(({ id }) => id)]);
+  let next = 1;
+  const checkRecords = form.map((field) => {
+    const position = Number(/^C-(\d+)$/u.exec(field.id)?.[1] ?? 0);
+    const previous = current[position - 1];
+    if (previous) return previous;
+    while (used.has(`C-${String(next)}`)) next += 1;
+    const id = `C-${String(next)}`;
+    used.add(id);
+    return { ...field, id };
+  });
+  return { checkRecords, issuedCheckIds: [...used] };
+}
+
+export function editedGoalChecks(
+  current: readonly GoalCheck[],
+  draft: SavedGoalTerms,
+  canCheck: boolean,
+  previousTerms?: GoalDraft["checks"],
+  proposed = false,
+) {
+  return draft.checks.map(({ wording, proof }, index) => {
+    const terms = draft.checkRecords?.[index];
+    const id = terms?.id ?? `C-${String(index + 1)}`;
+    const previousIndex = current.findIndex((item) => item.id === id);
+    const previous = current[previousIndex];
+    if (!previous)
+      return {
+        ...terms,
+        id,
+        title: wording,
+        state: proposed ? ("proposed" as const) : ("unchecked" as const),
+        finding: proposed ? "Not checked yet." : proof || "Not checked yet.",
+        summary: "Not checked yet",
+        canCheck,
+      };
+    const target = terms ? terms.target : previous.target;
+    const oldTarget = previous.target;
+    const decider = terms ? terms.decider : previous.decider;
+    if (
+      previous.title === wording &&
+      (previousTerms?.[previousIndex]?.proof ?? goalProofWords(previous)) ===
+        proof &&
+      previous.decider === decider &&
+      oldTarget?.direction === target?.direction &&
+      oldTarget?.unit === target?.unit &&
+      oldTarget?.baseline === target?.baseline &&
+      oldTarget?.target === target?.target
+    )
+      return previous;
+    const wordingVersion = String(Number(previous.wordingVersion ?? "1") + 1);
+    if (proposed) return { ...previous, title: wording, wordingVersion };
+    return {
+      id,
+      title: wording,
+      wordingVersion,
+      state: "cleared" as const,
+      finding: "Its wording changed. Check again against the new wording.",
+      summary: "Check again",
+      proof: previous.proof?.label === proof ? previous.proof : undefined,
+      history: [...(previous.history ?? []), previous.finding],
+      decider,
+      targetTerms: terms?.targetTerms,
+      target: target && {
+        ...target,
+        name: wording,
+        version: (oldTarget?.version ?? 0) + 1,
+        readings: (oldTarget?.readings ?? []).map((reading) => ({
+          ...reading,
+          setsState: false,
+        })),
+      },
+      canCheck: previous.canCheck,
+      mayDecide: terms?.mayDecide,
+    };
+  });
+}
+
+export function goalWithTerms(
+  goal: GoalListGoal,
+  draft: SavedGoalTerms,
+  previous?: SavedGoalTerms,
+) {
+  const proposed = goal.health === "Proposed";
+  const proposal = proposed
+    ? crewProposals.find(({ key }) => key === goal.key)
+    : undefined;
+  const previousChecks =
+    previous?.checks ??
+    (proposal &&
+      goal.checks.map(({ title, id }) => ({
+        wording: title,
+        proof: proposalCheckProof(proposal, id) ?? "",
+      })));
+  const checks = editedGoalChecks(
+    goal.checks,
+    draft,
+    Boolean(goal.mayCheck && !proposed),
+    previousChecks,
+    proposed,
+  );
+  const current: GoalListGoal = {
+    ...goal,
+    title: draft.title,
+    outcome: draft.outcome,
+    due: draft.period ? undefined : draft.due,
+    period: draft.period,
+    constraints: draft.constraints,
+    cadence: draft.period ? undefined : draft.cadence,
+    gate: draft.gate,
+    budget: draft.budget ?? undefined,
+    checks,
+  };
+  if (current.request?.kind === "confirm" && !hasAchievementBasis(current))
+    current.request = undefined;
+  const base = goal.healthWithoutFailedChecks;
+  if (base && !checks.some(({ state }) => state === "failed"))
+    return { ...current, ...base };
+  return current;
+}
+
+export function applyCheckFinding(
+  previous: GoalCheck,
+  finding: CheckFinding,
+  reader: string,
+): GoalCheck | undefined {
+  const { wordingVersion, verdict, evidenceVerdict, file, note, reading } =
+    finding;
+  if (
+    previous.id !== finding.checkId ||
+    (previous.wordingVersion ?? "1") !== wordingVersion
+  )
+    return;
+  const access = checkFindingAccess(previous, reader);
+  const proof = [note, file?.name].filter(Boolean).join(" · ");
+  if (!proof) return;
+  const attachments = file
+    ? [...(previous.attachments ?? []), { wordingVersion, file }]
+    : previous.attachments;
+  if (access === "evidence" && evidenceVerdict && !verdict) {
+    const position =
+      evidenceVerdict === "passed" ? "says it’s ready" : "says it isn’t ready";
+    return {
+      ...previous,
+      attachments,
+      evidence: [
+        ...(previous.evidence ?? []),
+        `Evidence · ${reader} ${position} · ${proof}`,
+      ],
+    };
+  }
+  if (access !== "decide" || !verdict || evidenceVerdict) return;
+
+  const at = new Date(goalNow).toISOString();
+  const figure = previous.target;
+  if (
+    figure &&
+    (reading === undefined ||
+      !Number.isFinite(reading) ||
+      (meetsTarget(reading, figure.direction, figure.target)
+        ? "passed"
+        : "failed") !== verdict)
+  )
+    return;
+  const readings =
+    figure && reading !== undefined && Number.isFinite(reading)
+      ? [
+          ...figure.readings.map((item) => ({ ...item, setsState: false })),
+          {
+            at,
+            value: reading,
+            unit: figure.unit,
+            source: reader,
+            independent: true,
+            setsState: true,
+            version: figure.version,
+          },
+        ]
+      : undefined;
+  return {
+    ...previous,
+    state: verdict,
+    finding: proof,
+    attachments,
+    target:
+      figure && readings
+        ? {
+            ...figure,
+            readings,
+            lines: [...readings].reverse().map(datedReadingWords),
+          }
+        : figure,
+    summary: verdict === "passed" ? "Passed" : "Failed",
+    badge: { name: reader },
+    by: {
+      kind: "action",
+      actor: reader,
+      action: "Checked",
+      date: dateLabel(at),
+    },
+  };
+}
+
+export function goalWithFileTombstones(
+  goal: GoalListGoal,
+  files: FileRecords,
+): GoalListGoal {
+  const versions = Object.values(files).flatMap((file) =>
+    file?.goal?.href === goal.href
+      ? file.versions.flatMap((copy) =>
+          copy.deleted
+            ? [
+                {
+                  ids: copy.checkIds,
+                  text: `${file.filename} · File v${String(copy.number)} · ${tombstoneWords(copy.deleted)}`,
+                },
+              ]
+            : [],
+        )
+      : [],
+  );
+  if (!versions.length) return goal;
+  return {
+    ...goal,
+    checks: goal.checks.map((check) => ({
+      ...check,
+      evidence: Array.from(
+        new Set([
+          ...(check.evidence ?? []),
+          ...versions
+            .filter(({ ids }) => ids?.includes(check.id))
+            .map(({ text }) => text),
+        ]),
+      ),
+    })),
+  };
+}
+
+export function goalWithCheck(
+  goal: GoalListGoal,
+  updated: GoalCheck,
+): GoalListGoal {
+  const previous = goal.checks.find(({ id }) => id === updated.id);
+  if (
+    !previous ||
+    (previous.wordingVersion ?? "1") !== (updated.wordingVersion ?? "1")
+  )
+    return goal;
+  const checks = goal.checks.map((check) =>
+    check.id === updated.id
+      ? {
+          ...check,
+          ...updated,
+          canCheck: check.canCheck,
+          mayDecide: check.mayDecide,
+        }
+      : check,
+  );
+  const current = { ...goal, checks };
+  if (current.request?.kind === "confirm" && !hasAchievementBasis(current))
+    current.request = undefined;
+  if (
+    previous.state === updated.state ||
+    goal.finished ||
+    goal.health === "Proposed"
+  )
+    return current;
+  const base = goal.healthWithoutFailedChecks ?? {
+    health: goal.health,
+    reason: goal.reason,
+  };
+  const failed = checks.find(({ state }) => state === "failed");
+  const health =
+    failed && base.health !== "Off track"
+      ? { health: "Off track" as const, reason: `${failed.id} failed · Nov 25` }
+      : base;
+  return { ...current, ...health, healthWithoutFailedChecks: base };
+}
+
+export type FailedGoalCheck = { goal: string; at: string; title: string };
+
+function failedCheckObservation(
+  goal: string,
+  check: GoalCheck,
+  previous?: GoalCheck,
+): FailedGoalCheck[] {
+  return check.state === "failed" &&
+    check.by?.kind === "action" &&
+    check.by.action === "Checked" &&
+    check.by !== previous?.by
+    ? [{ goal, title: check.title, at: new Date(goalNow).toISOString() }]
+    : [];
+}
+
+export function useLinkedGoalFindings() {
+  type Changes = {
+    findings?: Readonly<Record<string, GoalCheck>>;
+    fields?: Partial<GoalListGoal>;
+    terms?: SavedGoalTerms;
+    failedChecks?: readonly FailedGoalCheck[];
+  };
+  type GoalCollection = {
+    goals: GoalListGoal[];
+    terms: ReadonlyMap<string, SavedGoalTerms>;
+    nextAchievement: number;
+  };
+  const [saved, setSaved] = useState<Partial<Record<string, Changes>>>({});
+  const [collections, setCollections] = useState<
+    Partial<
+      Record<string, GoalCollection & { initialGoals: readonly GoalListGoal[] }>
+    >
+  >({});
+  function read(goal: GoalListGoal, changes?: Changes) {
+    return changes
+      ? Object.values(changes.findings ?? {}).reduce(goalWithCheck, {
+          ...goal,
+          ...changes.fields,
+        })
+      : goal;
+  }
+  function write(
+    goal: GoalListGoal,
+    update: (current: GoalListGoal, terms?: SavedGoalTerms) => GoalListGoal,
+    terms?: SavedGoalTerms,
+  ) {
+    setSaved((previous) => {
+      const existing = previous[goal.href];
+      const current = read(goal, existing);
+      const next = update(current, existing?.terms);
+      if (next === current) return previous;
+      const fields = goalRecordChanges(current, next);
+      const failures = next.checks.flatMap((check) =>
+        failedCheckObservation(
+          goal.key,
+          check,
+          current.checks.find(({ id }) => id === check.id),
+        ),
+      );
+      return {
+        ...previous,
+        [goal.href]: {
+          ...existing,
+          fields: { ...existing?.fields, ...fields },
+          findings:
+            next.checks === current.checks ? existing?.findings : undefined,
+          terms: terms ?? existing?.terms,
+          failedChecks: failures.length
+            ? [...(existing?.failedChecks ?? []), ...failures]
+            : existing?.failedChecks,
+        },
+      };
+    });
+  }
+  const terms = new Map(
+    Object.entries(saved).flatMap(([href, changes]) =>
+      changes?.terms ? [[href, changes.terms] as const] : [],
+    ),
+  );
+  return {
+    change: write,
+    terms,
+    failedChecks(spaceHref: string) {
+      return Object.entries(saved).flatMap(([href, changes]) =>
+        href.startsWith(spaceHref + "/goals/")
+          ? (changes?.failedChecks ?? [])
+          : [],
+      );
+    },
+    collection(spaceHref: string) {
+      return collections[spaceHref];
+    },
+    changeCollection(
+      spaceHref: string,
+      initial: GoalCollection,
+      change: (current: GoalCollection) => GoalCollection,
+    ) {
+      setCollections((current) => ({
+        ...current,
+        [spaceHref]: {
+          ...change(current[spaceHref] ?? initial),
+          initialGoals: current[spaceHref]?.initialGoals ?? initial.goals,
+        },
+      }));
+    },
+    read(goal: GoalListGoal | undefined) {
+      return goal && read(goal, saved[goal.href]);
+    },
+    taskWithGoalTitle(
+      task: Task,
+      resolveGoal: (href: string) => GoalListGoal | undefined,
+    ) {
+      const scope = task.href?.match(/^(.+)\/tasks\/[^/?#]+$/u)?.[1];
+      if (!scope || !task.goal) return task;
+      const href = `${scope}/goals/${task.goal}`;
+      const goal = resolveGoal(href);
+      if (goal?.href !== href) return task;
+      const { title } = read(goal, saved[href]);
+      return title === task.goalLabel ? task : { ...task, goalLabel: title };
+    },
+    save(href: string, check: GoalCheck) {
+      const key = href.split("/").at(-1);
+      setSaved((previous) => {
+        const existing = previous[href];
+        const prior =
+          existing?.findings?.[check.id] ??
+          existing?.fields?.checks?.find(({ id }) => id === check.id);
+        const failures = key ? failedCheckObservation(key, check, prior) : [];
+        return {
+          ...previous,
+          [href]: {
+            ...existing,
+            findings: { ...existing?.findings, [check.id]: check },
+            failedChecks: failures.length
+              ? [...(existing?.failedChecks ?? []), ...failures]
+              : existing?.failedChecks,
+          },
+        };
+      });
+    },
+    owner(
+      goal: GoalListGoal,
+      reader: string,
+      writable: boolean,
+      offer: (id: string) => void,
+      settle: (before: GoalListGoal, after: GoalListGoal) => void,
+      offerMembers: readonly { id: string; name: string }[],
+    ) {
+      return {
+        terms,
+        offerMembers,
+        save(href: string, draft: SavedGoalTerms) {
+          if (href !== goal.href || !writable) return;
+          write(
+            goal,
+            (current, previous) =>
+              current.owner === reader && current.mayCheck && !current.finished
+                ? goalWithTerms(current, draft, previous)
+                : current,
+            draft,
+          );
+        },
+        act(href: string, action: GoalRecordAction) {
+          if (href === goal.href && writable) {
+            settle(goal, goalWithRecordAction(goal, action, reader));
+            write(goal, (current) =>
+              goalWithRecordAction(current, action, reader),
+            );
+          }
+        },
+        offer(href: string, id: string) {
+          if (href === goal.href && writable) offer(id);
+        },
+      };
+    },
+  };
+}

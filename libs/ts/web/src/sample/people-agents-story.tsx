@@ -1,0 +1,1021 @@
+import { sampleNavigation } from "./frame";
+import { sampleCounts } from "./frame";
+import { matchRoute, routePath } from "../routes";
+import { useSampleMe } from "./me-navigation";
+import { world } from "@lorebay/ui/story-data";
+import {
+  useEffect,
+  useEffectEvent,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  MyAgentsView,
+  type MyAgentsViewProps,
+} from "../views/agents/my-agents/my-agents-view";
+import type {
+  AgentActions,
+  AgentDecision,
+  AgentOrder,
+  AgentRecord,
+} from "../views/agents/my-agents/model";
+import type { DisconnectSubject } from "../views/agents/disconnect/disconnect-dialog";
+import type { ToolConnection } from "../views/agents/join-prompt/join-view";
+import { sharedFrame } from "./frame";
+import { withStorySearch } from "./frame-search";
+import {
+  personalAgentRoster,
+  storyNamespaceCounts,
+} from "./my-agents-namespaces";
+import {
+  personalSpaceJoinPrompt,
+  personalSpaceNamespace,
+} from "./personal-space";
+import {
+  currentPersonalSpace,
+  inDefaultOrganization,
+  PersonalSpaceDestination,
+} from "./personal-space-route";
+import { personalSettingsLinks } from "./settings";
+import {
+  heldSpaceRequest,
+  savedSpaceRequest,
+  SpaceStoryDestination,
+  SpaceStoryLinks,
+  spaceRequestAuthority,
+  useRoutedSpaceFrame,
+  useProvidedStorySession,
+  useSpaceStoryNavigation,
+  useSpaceStoryReader,
+  useSpaceStorySession,
+  writeSpaceAnswer,
+} from "./space-story-route";
+import {
+  activeWork,
+  agentServer,
+  agentSpaces,
+  briar,
+  cedar,
+  createSpaceHref,
+  followUpPrompt,
+  joinTargets,
+  joinTools,
+  larkRecord,
+  moss,
+  newGoalHref,
+  renamePrompt,
+  retryPrompt,
+  rosterSample,
+  sampleAgent,
+  stopPrompt,
+  namespaceTarget,
+  tern,
+} from "./people";
+
+type DisconnectPick = {
+  kind: "all" | "agent" | "space" | "sign-in" | "shared";
+  recordId?: string;
+  itemId?: string;
+};
+
+type StoryProps = {
+  mode: string;
+
+  phone?: boolean;
+  linked?: {
+    records: readonly AgentRecord[];
+    addressedAgent?: string;
+    writable?: boolean;
+    updateRecords?: (
+      update: (records: readonly AgentRecord[]) => readonly AgentRecord[],
+    ) => void;
+    onNavigate: (href: string) => void;
+    onOpenAgent: (id: string) => void;
+  };
+};
+type Selection = MyAgentsViewProps["selection"];
+type History = NonNullable<MyAgentsViewProps["history"]>[number];
+type FilterSelections = MyAgentsViewProps["filters"];
+
+const namespace = world.org.name;
+const emptyPersonalHref = routePath("namespace", {
+  namespace: world.me.personal,
+});
+const launchRequestId = larkRecord.request.id;
+const historyItem = (record: AgentRecord): History => ({
+  ...record,
+  historyLine: "by you · Nov\u00a025",
+});
+
+function startingSelection(
+  mode: string,
+
+  phone: boolean,
+): Selection {
+  if (mode === "viewer-detail" || mode === "details" || mode === "closing")
+    return { kind: "agent", id: moss.id };
+  if (mode === "reconnect") return { kind: "agent", id: tern.id };
+  if (mode === "failed" && phone) return { kind: "agent", id: cedar.id };
+  if (
+    [
+      "join-prompt",
+      "connect-tool",
+      "pick-tool",
+      "connect-waiting",
+      "connected",
+      "connect-expired",
+      "admin-waiting",
+    ].includes(mode)
+  )
+    return { kind: "join" };
+  if (["default", "waiting", "answer-held"].includes(mode))
+    return { kind: "request", id: launchRequestId };
+  return null;
+}
+
+function startingDisconnect(mode: string): DisconnectPick | undefined {
+  switch (mode) {
+    case "disconnect-one":
+      return { kind: "agent", recordId: moss.id };
+    case "disconnect-space":
+      return { kind: "space", recordId: moss.id, itemId: agentSpaces[0].id };
+    case "disconnect-sign-in":
+      return { kind: "sign-in", recordId: moss.id, itemId: "claude-old" };
+    case "disconnect-shared":
+      return { kind: "shared", recordId: moss.id, itemId: "claude-current" };
+    case "disconnect-all":
+      return { kind: "all" };
+    default:
+      return;
+  }
+}
+
+function startingConnection(mode: string): ToolConnection {
+  if (mode === "connected" || mode === "join-prompt") return "connected";
+  if (mode === "connect-waiting") return "waiting";
+  if (mode === "connect-expired") return "expired";
+  if (mode === "admin-waiting") return "admin";
+  return "ready";
+}
+
+function disconnectSubject(
+  pick: DisconnectPick,
+  records: readonly AgentRecord[],
+  namespaceId: string,
+  sponsorId: string,
+): DisconnectSubject | undefined {
+  if (pick.kind === "all")
+    return {
+      kind: "all",
+      namespaceId,
+      sponsorId,
+      namespace,
+      count: records.length,
+      work: activeWork(records),
+      stopPrompt: stopPrompt(),
+    };
+  const record = records.find(({ id }) => id === pick.recordId);
+  if (!record) return;
+  if (pick.kind === "shared" || pick.kind === "sign-in") {
+    const tool = record.signsIn.find(({ id }) => id === pick.itemId);
+    if (!tool) return;
+    const involved =
+      pick.kind === "shared"
+        ? records.filter((item) =>
+            item.signsIn.some(({ id }) => id === tool.id),
+          )
+        : [record];
+    return {
+      kind: pick.kind,
+      namespaceId,
+      signInId: tool.id,
+      namespace,
+      tool: tool.tool,
+      agents: involved.map(({ id, name, signsIn }) => ({
+        id,
+        name,
+        keepsWorking: signsIn.some((item) => item.id !== tool.id),
+      })),
+    };
+  }
+  if (pick.kind === "space") {
+    const space = record.spaces.find(({ id }) => id === pick.itemId);
+    if (!space) return;
+    return {
+      kind: "space",
+      agentId: record.id,
+      spaceId: space.id,
+      namespaceId,
+      namespace,
+      name: record.name,
+      space: space.name,
+      stopPrompt:
+        record.task?.spaceId === space.id ? stopPrompt(record) : undefined,
+      work: activeWork([record], space.id),
+      remaining: ["Other spaces and sign-ins stay connected."],
+    };
+  }
+  return {
+    kind: "agent",
+    agentId: record.id,
+    namespaceId,
+    namespace,
+    name: record.name,
+    stopPrompt: stopPrompt(record),
+    work: activeWork([record]),
+    remaining: record.signsIn.flatMap(
+      (item) =>
+        item.sharedWith?.map((name) => `${name} keeps its shared sign-in.`) ??
+        [],
+    ),
+  };
+}
+
+const phoneLayout = "(width <= 640px)";
+
+function subscribePhone(onChange: () => void) {
+  const media = window.matchMedia(phoneLayout);
+  media.addEventListener("change", onChange);
+  return () => {
+    media.removeEventListener("change", onChange);
+  };
+}
+
+function useStoryPhone(forced: boolean) {
+  return useSyncExternalStore(
+    subscribePhone,
+    () => forced || window.matchMedia(phoneLayout).matches,
+    () => forced,
+  );
+}
+
+export function PeopleAgentsStory({
+  mode,
+
+  phone: forcePhone = false,
+  linked,
+}: StoryProps) {
+  const routedFrame = useRoutedSpaceFrame();
+  const storySession = useSpaceStorySession();
+  const [destination, setDestination] = useSpaceStoryNavigation();
+  const reader = useSpaceStoryReader();
+  const signedIn = reader?.signedIn;
+  const requestSession = useProvidedStorySession();
+  const phone = useStoryPhone(forcePhone);
+  const initial = rosterSample(mode);
+  const [ownRecords, setOwnRecords] = useState<readonly AgentRecord[]>(initial);
+  const records = linked?.records ?? ownRecords;
+  function setRecords(
+    update: (records: readonly AgentRecord[]) => readonly AgentRecord[],
+  ) {
+    if (linked?.updateRecords) linked.updateRecords(update);
+    else setOwnRecords(update);
+  }
+  const [history, setHistory] = useState<History[]>(
+    mode === "disconnected" ? [historyItem(briar)] : [],
+  );
+  const [selection, setSelection] = useState<Selection>(() =>
+    linked?.addressedAgent
+      ? { kind: "agent", id: linked.addressedAgent }
+      : startingSelection(mode, phone),
+  );
+  const [disconnect, setDisconnect] = useState<DisconnectPick | undefined>(() =>
+    startingDisconnect(mode),
+  );
+  const [search, setSearch] = useState(
+    mode === "no-match" ? "Unlisted agent" : "",
+  );
+  const [filters, setFilters] = useState<FilterSelections>({});
+  const [order, setOrder] = useState<AgentOrder>("attention");
+  const [state, setState] = useState<MyAgentsViewProps["state"]>(
+    mode === "offline" ||
+      mode === "offline-cached" ||
+      mode === "loading" ||
+      mode === "not-found" ||
+      mode === "no-access"
+      ? mode
+      : "ready",
+  );
+  const [receipt, setReceipt] = useState("");
+  const [theme, setTheme] = useState<"system" | "light" | "dark">("system");
+  const [singleKeys, setSingleKeys] = useState(false);
+  const personalOnly = mode === "personal-namespace";
+  const storyOrganization =
+    mode === "other-namespaces-personal" || personalOnly
+      ? "personal"
+      : world.org.slug;
+  const organization =
+    (routedFrame?.namespace &&
+      matchRoute(routedFrame.namespace.href)?.params.namespace) ??
+    storyOrganization;
+  const [spaceId, setSpaceId] = useState(
+    mode === "empty-account" ? "" : "crew",
+  );
+  const [joinName, setJoinName] = useState<string>();
+  const [joinView, setJoinView] = useState<"prompt" | "connect">(
+    mode === "join-prompt" ? "prompt" : "connect",
+  );
+  const [server, setServer] = useState(agentServer);
+  const [toolId, setToolId] = useState<string | undefined>(() => {
+    if (mode === "join-prompt" || mode === "admin-waiting") return "claude-app";
+    if (
+      [
+        "connect-tool",
+        "connect-waiting",
+        "connected",
+        "connect-expired",
+      ].includes(mode)
+    )
+      return "claude-code";
+  });
+  const [connection, setConnection] = useState<ToolConnection>(() =>
+    startingConnection(mode),
+  );
+  const [connected, setConnected] = useState(
+    ![
+      "no-agents",
+      "empty-account",
+      "connect-tool",
+      "pick-tool",
+      "connect-waiting",
+      "connect-expired",
+      "admin-waiting",
+    ].includes(mode),
+  );
+  const [connectedToolId, setConnectedToolId] = useState(
+    mode === "connected" ? "claude-code" : "claude-app",
+  );
+  const [settled, setSettled] = useState<
+    | {
+        requestId: string;
+        held: boolean;
+        verb: string;
+        answer: string;
+      }
+    | undefined
+  >(
+    mode === "answer-held" || mode === "answered"
+      ? {
+          requestId: launchRequestId,
+          held: mode === "answer-held",
+          verb: "Answered",
+          answer: "Lead with what’s new",
+        }
+      : undefined,
+  );
+  const viewer =
+    mode === "viewer" ||
+    mode === "viewer-detail" ||
+    signedIn?.access.role === "Viewer";
+  const canWrite = !viewer && (linked?.writable ?? true);
+  const ownsOrganization = organization === world.org.slug;
+  const showNamespaceCounts =
+    !linked &&
+    [
+      "other-namespaces",
+      "other-namespaces-personal",
+      "other-namespaces-zero",
+    ].includes(mode);
+  const personalScope = currentPersonalSpace(storySession);
+  const personalRecords =
+    personalOnly || (showNamespaceCounts && mode !== "other-namespaces-zero")
+      ? personalAgentRoster(personalScope)
+      : [];
+  const activeRecords = ownsOrganization ? records : personalRecords;
+  const inPersonalSample =
+    !ownsOrganization && (personalOnly || personalRecords.length > 0);
+  const personalSpaces = personalScope.listed
+    ? [{ ...personalScope.space, role: "Owner" }]
+    : [];
+  const personalSetupKey = `${personalScope.space.id}:${personalScope.holder.name}`;
+  const joinConnected = personalOnly
+    ? Boolean(storySession.setupConnected[personalSetupKey])
+    : connected;
+  function markConnected() {
+    if (personalOnly)
+      storySession.setSetupConnected((current) => ({
+        ...current,
+        [personalSetupKey]: true,
+      }));
+    else setConnected(true);
+  }
+  const noSpace = mode === "empty-account" || !ownsOrganization;
+  const inJoinedSpace = ({ id }: { id: string }) =>
+    !signedIn || routedFrame?.spaces.some((space) => space.id === id);
+  const spaces = personalOnly
+    ? personalSpaces
+    : noSpace
+      ? []
+      : agentSpaces.filter(inJoinedSpace);
+  const tools = joinTools(
+    server,
+    personalOnly ? personalSpaceNamespace : undefined,
+  );
+  const targets = personalOnly
+    ? personalSpaces.map(({ id, name }) => ({
+        id,
+        name,
+        prompt: personalSpaceJoinPrompt(
+          { name },
+
+          personalScope.code,
+        ),
+      }))
+    : noSpace
+      ? []
+      : joinTargets(joinName).filter(inJoinedSpace);
+  const target =
+    targets.find(({ id }) => id === spaceId) ?? targets[0] ?? namespaceTarget;
+  const mayJoin = (ownsOrganization || personalOnly) && canWrite;
+  const subject =
+    ownsOrganization && disconnect
+      ? disconnectSubject(
+          disconnect,
+          records,
+          world.org.slug,
+          signedIn?.access.id ?? world.me.person,
+        )
+      : undefined;
+
+  const commitHeld = useEffectEvent((pending: NonNullable<typeof settled>) => {
+    if (
+      settled !== pending ||
+      !records.some(({ request }) => request?.id === pending.requestId)
+    )
+      return;
+    setRecords((current) =>
+      current.map((item) =>
+        item.request?.id === pending.requestId
+          ? {
+              ...item,
+              status: "Working",
+              line: `${pending.verb} ${pending.answer}`,
+            }
+          : item,
+      ),
+    );
+    setSettled((current) =>
+      current === pending ? { ...current, held: false } : current,
+    );
+    setSelection((current) =>
+      current?.kind === "request" && current.id === pending.requestId
+        ? null
+        : current,
+    );
+    setReceipt("Lark received your answer.");
+  });
+  useEffect(() => {
+    if (!settled?.held) return;
+    const timer = window.setTimeout(() => {
+      commitHeld(settled);
+    }, 10000);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [settled]);
+
+  function changeTool(id?: string) {
+    setToolId(id);
+    setConnection("ready");
+  }
+
+  function openJoin(view: "prompt" | "connect", record?: AgentRecord) {
+    if (!mayJoin) return;
+    setJoinName(view === "prompt" ? record?.name : undefined);
+    if (record?.spaces[0]) setSpaceId(record.spaces[0].id);
+    setJoinView(view);
+    setToolId(
+      view === "prompt" && joinConnected
+        ? connectedToolId
+        : view === "connect"
+          ? record?.harness
+          : undefined,
+    );
+    setConnection(view === "prompt" && joinConnected ? "connected" : "ready");
+    setSelection({ kind: "join" });
+  }
+
+  function select(next: Selection) {
+    if (!next && linked?.addressedAgent) {
+      linked.onNavigate(routePath("my_agents"));
+      return;
+    }
+    if (linked && next?.kind === "agent") {
+      linked.onOpenAgent(next.id);
+      return;
+    }
+    if (next?.kind === "join") openJoin("prompt");
+    else setSelection(next);
+  }
+
+  function actionsFor(id: string): AgentActions | undefined {
+    const record = records.find((item) => item.id === id);
+    if (!record || !ownsOrganization) return;
+    return {
+      stopPrompt: stopPrompt(record),
+      disconnect: () => {
+        setDisconnect({ kind: "agent", recordId: id });
+      },
+      spaceRemovals: Object.fromEntries(
+        record.spaces.map((space) => [
+          space.id,
+          () => {
+            setDisconnect({ kind: "space", recordId: id, itemId: space.id });
+          },
+        ]),
+      ),
+      ...(!viewer && {
+        retryPrompt:
+          record.status === "Failed" ? retryPrompt(record) : undefined,
+        followUpPrompt: followUpPrompt(record),
+        renamePrompt: renamePrompt(record),
+        addSpace: () => {
+          openJoin("prompt", record);
+        },
+        reconnect: () => {
+          openJoin("connect", record);
+        },
+        toolDisconnects: Object.fromEntries(
+          record.signsIn
+            .filter(
+              ({ sharedWith }) =>
+                sharedWith?.length || record.signsIn.length > 1,
+            )
+            .map((item) => [
+              item.id,
+              () => {
+                setDisconnect({
+                  kind: item.sharedWith?.length ? "shared" : "sign-in",
+                  recordId: id,
+                  itemId: item.id,
+                });
+              },
+            ]),
+        ),
+      }),
+    };
+  }
+
+  function acceptDisconnect() {
+    if (
+      !ownsOrganization ||
+      !disconnect ||
+      linked?.writable === false ||
+      state === "offline" ||
+      state === "offline-cached"
+    )
+      return;
+    const record = records.find(({ id }) => id === disconnect.recordId);
+    const cancelHold = (id: string | undefined) => {
+      if (id)
+        setSettled((current) =>
+          current?.held && current.requestId === id ? undefined : current,
+        );
+    };
+    if (disconnect.kind === "all") {
+      setSettled((current) => (current?.held ? undefined : current));
+      setHistory((previous) => [...records.map(historyItem), ...previous]);
+      setRecords(() => []);
+      setConnected(false);
+      setReceipt(`Your agents were disconnected from ${namespace}.`);
+    } else if (record && disconnect.kind === "agent") {
+      cancelHold(record.request?.id);
+      setHistory((previous) => [historyItem(record), ...previous]);
+      setRecords((current) => current.filter(({ id }) => id !== record.id));
+      if (records.length === 1) setConnected(false);
+      setReceipt(`${record.name} was disconnected from ${namespace}.`);
+    } else if (record && disconnect.kind === "space") {
+      const removed = record.spaces.find(({ id }) => id === disconnect.itemId);
+      if (!removed) return;
+      if (record.request?.target.spaceId === removed.id)
+        cancelHold(record.request.id);
+      setRecords((current) =>
+        current.map((item) => {
+          if (item.id !== record.id) return item;
+          const spaces = item.spaces.filter(({ id }) => id !== removed.id);
+          const task =
+            item.task?.spaceId === removed.id ? undefined : item.task;
+          const request =
+            item.request?.target.spaceId === removed.id
+              ? undefined
+              : item.request;
+          const changed = task !== item.task || request !== item.request;
+          if (!changed && spaces.length) return { ...item, spaces };
+          return {
+            ...item,
+            spaces,
+            task,
+            request,
+            status: request ? "Waiting on you" : task ? "Working" : "Idle",
+            statusLabel: undefined,
+            line:
+              request?.question ??
+              task?.title ??
+              (spaces.length ? "Idle" : "No space yet"),
+          };
+        }),
+      );
+      setReceipt(`${record.name} was removed from ${removed.name}.`);
+    } else if (record) {
+      const tool = record.signsIn.find(({ id }) => id === disconnect.itemId);
+      if (tool) {
+        setRecords((current) =>
+          current.map((item) => {
+            if (item.id !== record.id && disconnect.kind !== "shared")
+              return item;
+            const removed = item.signsIn.find(({ id }) => id === tool.id);
+            if (!removed) return item;
+            const signsIn = item.signsIn.filter(({ id }) => id !== tool.id);
+            return {
+              ...item,
+              signsIn,
+              disconnectedTools: [
+                { ...removed, disconnected: "disconnected by you, Nov 25" },
+                ...(item.disconnectedTools ?? []),
+              ],
+              ...(signsIn.length
+                ? {}
+                : {
+                    connection: "expired",
+                    status: "Idle",
+                    statusLabel: undefined,
+                    line: `Reconnect in ${item.vendor}`,
+                  }),
+            };
+          }),
+        );
+        setReceipt(`${tool.tool} was disconnected.`);
+      }
+    }
+    setDisconnect(undefined);
+    if (disconnect.kind === "agent" || disconnect.kind === "all") select(null);
+  }
+
+  const decisions: Record<string, AgentDecision> = {};
+  const canAnswer = (id: string) => {
+    if (!ownsOrganization || !canWrite) return false;
+    if (!requestSession || !reader) return true;
+    const record = records.find(({ request }) => request?.id === id);
+    return (
+      !!record?.request &&
+      record.connection === "live" &&
+      record.spaces.some(
+        ({ id, role }) =>
+          id === record.request?.target.spaceId && role !== "Viewer",
+      ) &&
+      spaceRequestAuthority(requestSession, record.request, mode, reader).canAct
+    );
+  };
+  if (requestSession && reader) {
+    for (const { request } of records) {
+      if (!request) continue;
+      const held = heldSpaceRequest(
+        requestSession,
+        request,
+        reader.viewer.name,
+      );
+      const outcome =
+        savedSpaceRequest(requestSession, request) ?? held?.outcome;
+      if (!outcome) continue;
+      decisions[request.id] = {
+        outcome,
+        undo:
+          held && canAnswer(request.id)
+            ? () => {
+                writeSpaceAnswer(requestSession, request, mode, reader);
+              }
+            : undefined,
+      };
+    }
+  } else if (settled)
+    decisions[settled.requestId] = {
+      outcome: { verb: settled.verb, answer: settled.answer },
+      undo: settled.held
+        ? () => {
+            setSettled(undefined);
+            setSelection({ kind: "request", id: settled.requestId });
+          }
+        : undefined,
+    };
+  const frame = {
+    ...sharedFrame,
+    ...routedFrame,
+  };
+  function navigate(href: string, replace?: boolean) {
+    if (linked) {
+      linked.onNavigate(href);
+      return;
+    }
+    const agentsPage =
+      href.split(/[?#]/u, 1)[0] === personalSettingsLinks.agents;
+    setDestination(agentsPage ? undefined : href, replace);
+  }
+  function navigateFromRoster(href: string) {
+    navigate(
+      showNamespaceCounts && ownsOrganization
+        ? inDefaultOrganization(href)
+        : href,
+    );
+  }
+
+  const frameProps = {
+    ...frame,
+    namespace:
+      routedFrame?.namespace ??
+      (ownsOrganization
+        ? frame.namespace
+        : {
+            name: personalOnly
+              ? personalSpaceNamespace.name
+              : "Personal namespace",
+            initial: world.me.initial,
+            href: inPersonalSample
+              ? personalSpaceNamespace.href
+              : emptyPersonalHref,
+          }),
+    counts: ownsOrganization ? frame.counts : sampleCounts(0),
+    searchGroups: ownsOrganization ? frame.searchGroups : [],
+    spaceId: routedFrame?.spaceId,
+    section: routedFrame?.section,
+    breadcrumb: undefined,
+    title: "Agents",
+    spaces: inPersonalSample
+      ? personalScope.listed
+        ? [personalScope.space]
+        : []
+      : noSpace
+        ? []
+        : frame.spaces,
+    singleKeyShortcuts: singleKeys,
+    onSingleKeyShortcutsChange: setSingleKeys,
+    appearance: routedFrame?.appearance ?? {
+      value: theme,
+      onValueChange: (next) => {
+        setTheme(next);
+        if (next === "system")
+          document.documentElement.removeAttribute("data-theme");
+        else document.documentElement.setAttribute("data-theme", next);
+      },
+    },
+    scrollPhoneWorkspace: true,
+    onNavigate: navigateFromRoster,
+    onSignOut: () => {
+      if (linked) setReceipt("Signed out.");
+      else navigate(routePath("sign_in"));
+    },
+    onCreateSpace:
+      !canWrite || !ownsOrganization
+        ? undefined
+        : () => {
+            navigate(createSpaceHref);
+          },
+  } satisfies Omit<MyAgentsViewProps["frame"], "onSearchSelect">;
+  const me = useSampleMe(
+    { ...frameProps },
+    { routed: Boolean(linked), rawFrame: !linked, origin: { phone } },
+  );
+  const elsewhere =
+    !linked &&
+    destination?.split(/[?#]/u, 1)[0] !== personalSettingsLinks.agents
+      ? destination
+      : undefined;
+  if (elsewhere)
+    return !ownsOrganization ? (
+      <PersonalSpaceDestination
+        href={elsewhere}
+
+        phone={phone}
+        session={storySession}
+        navigate={navigate}
+        onBack={() => {
+          setDestination(undefined);
+        }}
+      />
+    ) : (
+      <SpaceStoryDestination
+        readerState={mode}
+        session={storySession}
+        href={elsewhere}
+        phone={phone}
+
+        onBack={() => {
+          setDestination(undefined);
+        }}
+        navigate={navigate}
+      />
+    );
+  if (me.page) return me.page;
+
+  const framed = me.linksToMe(
+    <MyAgentsView
+      key={organization}
+      frame={withStorySearch(
+        {
+          ...me.frame,
+
+          onNavigate: me.navigate,
+          onSearchSelect: (item) => {
+            if (signedIn && item.id.startsWith("/")) me.navigate(item.id);
+            else setReceipt(`That goes to ${item.title}`);
+          },
+        },
+        me.openRecord,
+      )}
+      namespace={
+        ownsOrganization
+          ? namespace
+          : organization !== (signedIn?.personal ?? world.me.personal) &&
+              routedFrame?.namespace
+            ? routedFrame.namespace.name
+            : "Personal namespace"
+      }
+
+      phone={phone}
+      records={activeRecords}
+      sponsoredCount={activeRecords.length}
+      navigation={sampleNavigation(me.frame, me.navigate, canWrite)}
+      namespaceKind={ownsOrganization ? "org" : "personal"}
+      username={signedIn?.personal ?? world.me.personal}
+      personalAgents={
+        ownsOrganization ? personalRecords.length : activeRecords.length
+      }
+      otherNamespaces={
+        showNamespaceCounts
+          ? storyNamespaceCounts(
+              ownsOrganization ? world.org.slug : world.me.personal,
+              records.length,
+              personalRecords.length,
+            )
+          : undefined
+      }
+      spaces={
+        inPersonalSample && !personalOnly
+          ? personalRecords.flatMap(({ spaces }) => spaces)
+          : spaces
+      }
+      state={ownsOrganization ? state : "ready"}
+      selection={selection}
+      onSelection={select}
+      canAnswer={canAnswer}
+      actionsFor={!linked ? actionsFor : undefined}
+      decisions={ownsOrganization ? decisions : undefined}
+      onDecision={(requestId, verb, answer, held, details) => {
+        if (
+          !ownsOrganization ||
+          state === "offline" ||
+          state === "offline-cached" ||
+          !canWrite ||
+          (signedIn &&
+            !records.some(({ request }) => request?.id === requestId))
+        )
+          return;
+        if (requestSession && reader) {
+          const request = records.find(
+            ({ request }) => request?.id === requestId,
+          )?.request;
+          if (request && canAnswer(requestId))
+            writeSpaceAnswer(
+              requestSession,
+              request,
+              mode,
+              reader,
+              { verb, answer },
+              details,
+            );
+          return;
+        }
+        setSettled({ requestId, verb, answer, held: Boolean(held) });
+        if (!held)
+          setRecords((current) =>
+            current.map((item) =>
+              item.request?.id === requestId
+                ? {
+                    ...item,
+                    status: "Working",
+                    line: `${verb} ${answer}`,
+                  }
+                : item,
+            ),
+          );
+        if (!held) {
+          setSelection(null);
+          setReceipt("Lark received your answer.");
+        }
+      }}
+      join={
+        !mayJoin || (personalOnly && !targets.length)
+          ? undefined
+          : {
+              targets,
+              target,
+              connected: joinConnected,
+              onTargetChange: setSpaceId,
+              onConnect: () => {
+                openJoin("connect");
+              },
+            }
+      }
+      joinFlow={
+        mayJoin
+          ? {
+              view: joinView,
+              tools,
+              tool: tools.find(({ id }) => id === toolId),
+              connection,
+              onToolChange: changeTool,
+              onConnectStart: () => {
+                setConnection("waiting");
+              },
+              onAdmin: () => {
+                setConnection("admin");
+              },
+              onCheck: () => {
+                if (connection === "expired") setConnection("ready");
+                else {
+                  setConnection("connected");
+                  markConnected();
+                  if (toolId) setConnectedToolId(toolId);
+                }
+              },
+              onViewChange: setJoinView,
+              server,
+              onServerChange: setServer,
+            }
+          : undefined
+      }
+      empty={
+        ownsOrganization
+          ? {
+              createSpaceHref:
+                signedIn && !canWrite ? undefined : createSpaceHref,
+              connectHref: routePath("my_agents"),
+              goalHref: newGoalHref,
+              sample: sampleAgent,
+            }
+          : personalOnly
+            ? {
+                createSpaceHref: personalScope.listed
+                  ? undefined
+                  : personalSpaceNamespace.href,
+                connectHref: personalSettingsLinks.agents,
+                goalHref: routePath("goals", {
+                  namespace: world.me.personal,
+                  space: personalScope.record.slug,
+                }),
+                sample: sampleAgent,
+              }
+            : undefined
+      }
+      history={
+        ownsOrganization
+          ? history.map((record) => ({
+              ...record,
+              bringBack: canWrite
+                ? () => {
+                    openJoin("prompt", record);
+                  }
+                : undefined,
+            }))
+          : undefined
+      }
+      historyOpen={mode === "disconnected"}
+      onDisconnectAll={
+        canWrite && ownsOrganization && mode !== "join-without-bulk"
+          ? () => {
+              setDisconnect({ kind: "all" });
+            }
+          : undefined
+      }
+      disconnect={
+        subject
+          ? {
+              subject,
+              onClose: () => {
+                setDisconnect(undefined);
+              },
+              onConfirm: acceptDisconnect,
+            }
+          : undefined
+      }
+      viewerNote={
+        viewer && ownsOrganization
+          ? `Reads only: you’re a viewer in ${namespace}.`
+          : undefined
+      }
+      filters={filters}
+      onFilters={setFilters}
+      search={search}
+      onSearch={setSearch}
+      order={order}
+      onOrder={setOrder}
+      receipt={ownsOrganization || personalOnly ? receipt : undefined}
+      onBack={() => {
+        setState("ready");
+      }}
+      onRefresh={() => {
+        setState("ready");
+      }}
+    />,
+  );
+  return <SpaceStoryLinks navigate={me.navigate}>{framed}</SpaceStoryLinks>;
+}

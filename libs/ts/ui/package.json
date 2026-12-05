@@ -5,7 +5,7 @@
   "exports": {
     "./styles.css": "./src/styles/styles.css",
     "./tokens": "./src/styles/tokens.ts",
-    "./story-data": "./src/product/story-data/world.ts",
+    "./story-data": "./src/product/story-data/public.ts",
     "./icon": "./src/icon/index.ts",
     "./logo": "./src/brand/logo/index.ts",
     "./mark": "./src/brand/mark/index.ts",

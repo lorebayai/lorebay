@@ -1,0 +1,1222 @@
+"use client";
+
+import { matchRoute, routePath } from "../routes";
+import { sampleNavigation } from "./frame";
+import type { FileActionSubject } from "../views/spaces/files/file-view/file-view";
+import type { FileActionResult } from "../views/spaces/files/file-view/file-view-activity";
+
+import type { LinkCardRecord } from "../views/spaces/files/link-card/link-card-view";
+import {
+  recordPinControls,
+  storyPinReader,
+  usePinAccess,
+  useStoryPins,
+  withStoryPins,
+} from "./story-pin-controls";
+import { physicalFilePin, linkPin, storyLinkHref } from "./story-pin-records";
+import {
+  SpaceStoryDestination,
+  SpaceStoryLinks,
+  useSpaceStoryNavigation,
+  useSpaceStoryReader,
+  useSpaceStorySession,
+} from "./space-story-route";
+import { arranged, widget } from "./space-overview-data";
+import { useRoutedSpaceFrame } from "./space-story-route";
+import { DirectoryStory } from "./directory-story";
+import {
+  changeMemberResults,
+  currentSpaceAccess,
+  goalAfterMemberChange,
+  goalOwnershipOffer,
+  goalOwnershipCandidates,
+  offerGoalOwnership,
+  recordGoalMembershipEffects,
+  taskAfterAnswers,
+  taskAfterMemberChange,
+  taskAnswerControls,
+  taskWaitingDelta,
+  useMemberSession,
+  type MemberSession,
+  type SpaceAccess,
+} from "./space-access";
+import { TasksListStory } from "./tasks-list-story";
+import { useSpaceMenu } from "./space-menu";
+
+import { requiredFixture } from "./required-fixture";
+
+import { Button } from "@lorebay/ui/button";
+import { FileTile } from "@lorebay/ui/file-tile";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { FileText } from "lucide-react";
+import {
+  FileView,
+  type FileViewProps,
+} from "../views/spaces/files/file-view/file-view";
+import type {
+  FileAction,
+  FileAddress,
+  FileCopy,
+  FileViewRecord,
+} from "../views/spaces/files/file-view/file-record";
+import { useFileSession, type FileSession } from "./space-file-session";
+export { useFileSession } from "./space-file-session";
+import { SampleAppFrame } from "./frame-search";
+import { world } from "@lorebay/ui/story-data";
+import { useLayoutEffect, useState } from "react";
+import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
+import { crewAddress, fileFixtures, linkRecord } from "./space-files";
+import {
+  crewRequestDelta,
+  goalWithCrewPayment,
+  recordCrewPayment,
+} from "./crew-request-session";
+import { GoalStory } from "./goal-story";
+import {
+  GoalTermsOwner,
+  goalWithFileTombstones,
+  type useLinkedGoalFindings,
+} from "./goal-findings";
+import { addressedGoal } from "./space-goals";
+import { resultHistory } from "./task-history";
+import { AddressedTaskStory, type TaskReviewSession } from "./task-story";
+import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
+import {
+  addressedTask,
+  listTaskFixtures,
+  mayGiveTaskVerdict,
+  reviewPermissions,
+  taskReviewWasWithdrawn,
+  taskWithRecordedVerdict,
+  webTaskVerdict,
+  withTaskResult,
+  withTaskVerdict,
+  type TaskAuthority,
+  type TaskResultHistory,
+} from "./space-tasks";
+
+function blobDownload(name: string, blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
+function download(file: FileViewRecord, copy: FileCopy) {
+  if (!copy.picture) {
+    blobDownload(
+      file.filename,
+      new Blob([copy.source ?? ""], {
+        type:
+          file.kind === "Markdown"
+            ? "text/markdown"
+            : "application/octet-stream",
+      }),
+    );
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = 1200;
+  canvas.height = 675;
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  context.fillStyle = "#12353b";
+  context.fillRect(0, 0, 1200, 675);
+  context.fillStyle = "#e4edef";
+  context.font = "600 70px Georgia";
+  context.fillText(copy.picture.letter ?? copy.picture.name, 70, 180);
+  context.font = "600 46px Georgia";
+  context.fillText(copy.picture.title, 70, 370);
+  context.font = "32px Arial";
+  context.fillText(copy.picture.detail, 70, 500);
+  canvas.toBlob((blob) => {
+    if (blob) blobDownload(file.filename, blob);
+  });
+}
+
+function availabilityFor(state: string): FileViewProps["state"] {
+  if (state === "not-found") return "unknown";
+  if (state === "no-access" || state === "offline" || state === "loading")
+    return state;
+  return "ready";
+}
+
+function resolveFileAddress(
+  files: readonly FileViewRecord[],
+  href: string,
+): FileAddress {
+  const target = new URL(href, "https://lorebay.example.com");
+  const missing = { record: "" };
+  const file = files.find(({ href }) => href === target.pathname);
+  if (!file) return missing;
+  const version = [
+    ...target.searchParams.getAll("v"),
+    ...target.searchParams.getAll("v"),
+  ];
+  const compare = target.searchParams.getAll("compare");
+  if (
+    version.length > 1 ||
+    compare.length > 1 ||
+    (version.length && compare.length)
+  )
+    return missing;
+  if (compare.length) {
+    const parts = /^([1-9]\d*)\.\.([1-9]\d*)$/u.exec(compare[0] ?? "");
+    const first = Number(parts?.[1]);
+    const last = Number(parts?.[2]);
+    if (
+      first === last ||
+      ![first, last].every((number) =>
+        file.versions.some((copy) => copy.number === number && !copy.deleted),
+      )
+    )
+      return missing;
+    return { record: file.id, compare: [first, last] };
+  }
+  if (version.length) {
+    const number = Number(version[0]);
+    if (
+      !/^[1-9]\d*$/u.test(version[0] ?? "") ||
+      !file.versions.some((copy) => copy.number === number)
+    )
+      return missing;
+    return { record: file.id, version: number };
+  }
+  return { record: file.id };
+}
+
+function fileWithResult(
+  file: FileViewRecord,
+  history: TaskResultHistory,
+  records?: readonly Task[],
+): FileViewRecord {
+  const taskHref = file.task?.href;
+  if (!taskHref) return file;
+  const changes = history[taskHref];
+  const current = records?.find(({ href }) => href === taskHref);
+  return {
+    ...file,
+    versions: file.versions.map((copy) => {
+      if (copy.result === undefined) return copy;
+      const update = changes?.[copy.result];
+      const recorded = update?.decision?.verdict;
+      const verdict =
+        recorded === "changes"
+          ? "returned"
+          : (recorded ??
+            (current?.version === copy.result ? current.status : undefined));
+      return {
+        ...copy,
+        verdict:
+          (verdict === "delivered" && taskReviewWasWithdrawn(current)) ||
+          verdict === "accepted" ||
+          verdict === "declined" ||
+          verdict === "returned"
+            ? verdict
+            : copy.verdict,
+        verified: update?.tested ?? copy.verified,
+      };
+    }),
+  };
+}
+
+function fileAtAddress(
+  file: FileViewRecord,
+  address: FileAddress,
+  history: TaskResultHistory,
+): FileViewRecord {
+  if (file.id !== address.record) return file;
+  const number = address.compare?.[1] ?? address.version;
+  const copy =
+    number === undefined
+      ? file.versions[0]
+      : file.versions.find((version) => version.number === number);
+  const task = file.task;
+  if (
+    !copy ||
+    !task ||
+    copy.result === undefined ||
+    copy.restoredFrom !== undefined
+  )
+    return { ...file, earlierNote: undefined, live: undefined };
+
+  const decision = history[task.href]?.[copy.result]?.decision;
+  const earlierNote =
+    decision?.verdict === "changes"
+      ? [
+          decision.actor
+            ? `${decision.actor} returned v${String(copy.result)}`
+            : `Returned v${String(copy.result)}`,
+          decision.reason,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : copy.result === 1
+        ? file.earlierNote
+        : undefined;
+  const chapter =
+    file.live &&
+    !copy.deleted &&
+    resultHistory.find(
+      ({ version, path }) =>
+        version === copy.result && path.startsWith(`${task.href}/live?`),
+    );
+  const source = chapter && chapter.records.find(({ id }) => id === file.id);
+  const live =
+    chapter &&
+    (file.live?.href === chapter.path
+      ? file.live
+      : source && {
+          title: `${task.title} · Chapter ${String(chapter.number)}`,
+          href: chapter.path,
+          question: `${chapter.headline} · ${source.words}`,
+        });
+  return { ...file, earlierNote, live: live || undefined };
+}
+
+export function SampleFileRows({
+  records,
+  onOpen,
+}: {
+  records: readonly FileViewRecord[];
+  onOpen: (file: FileViewRecord) => void;
+}) {
+  const files = records.filter(({ removed }) => !removed);
+  if (!files.length) return <p>No files yet.</p>;
+  return files.map((file) => {
+    const version = file.versions.find(({ deleted }) => !deleted);
+    return (
+      <FileTile
+        key={file.href}
+        variant="row"
+        name={file.filename}
+        preview={{
+          kind: "kind",
+          icon: FileText,
+          extension: file.kind,
+          size: version?.size ?? "",
+        }}
+        href={file.href}
+        version={version && `Version ${String(version.number)}`}
+        onClick={(event) => {
+          event.preventDefault();
+          onOpen(file);
+        }}
+      />
+    );
+  });
+}
+
+function FileRecordStory({
+  state,
+
+  phone = false,
+  recordHref,
+  records,
+  recordLink,
+  linkId = "crew-plan-sheet",
+  attachmentFile,
+  fileSession,
+  goalSession,
+  memberSession,
+  taskReview,
+  context,
+  origin,
+  commentStory,
+  routed,
+}: {
+  state: string;
+
+  phone?: boolean;
+  recordHref?: string;
+  records?: FileViewRecord[];
+  recordLink?: LinkCardRecord;
+  linkId?: string;
+  attachmentFile?: File;
+  fileSession?: FileSession;
+  goalSession?: ReturnType<typeof useLinkedGoalFindings>;
+  memberSession?: MemberSession;
+  taskReview?: TaskReviewSession;
+  context?: {
+    authority: TaskAuthority;
+    entryAttachment?: boolean;
+    knowledgeAttachmentHref?: string;
+    offline?: boolean;
+    readOnly?: boolean;
+    onRetry: () => void;
+  };
+  origin?: FileViewProps["origin"];
+  routed?: {
+    space: { id: string; name: string; href: string };
+    access: SpaceAccess;
+    tasks: readonly Task[];
+    inlineCollection?: boolean;
+    navigate: (href: string) => void;
+  };
+  commentStory?: {
+    comments: FileViewProps["fileComments"];
+    viewer: (typeof world.people)[number];
+    onVersionChange: (version: number) => void;
+  };
+}) {
+  const spaceId = routed?.space.id ?? "crew";
+  const spaceName = routed?.space.name ?? "Crew launch";
+  const spaceHref = routed?.space.href ?? crewAddress;
+  const allFilesHref = spaceHref + "/files";
+  const [fixtures] = useState(() => records ?? fileFixtures(state));
+  const ownSession = useFileSession();
+  const pins = useStoryPins();
+  const routedPinReader = useSpaceStoryReader();
+  const linkJourney = state.startsWith("link-") && !routedPinReader;
+  const linkSession = useSpaceStorySession();
+  const [linkDestination, setLinkDestination] = useSpaceStoryNavigation();
+  const session =
+    fileSession ?? (linkJourney ? linkSession.fileSession : ownSession);
+  const fileRecords = session.records;
+  const sourceFiles = fixtures.map((file) => fileRecords[file.href] ?? file);
+  const [address, setAddress] = useState<FileAddress>(() => {
+    const first = requiredFixture(sourceFiles[0], "file view");
+    const suffix =
+      state === "older-version"
+        ? "?v=1"
+        : state === "compare" || state === "compare-picture"
+          ? "?compare=1..2"
+          : "";
+    return resolveFileAddress(sourceFiles, recordHref ?? first.href + suffix);
+  });
+  const [dialog, setDialog] = useState<FileViewProps["dialog"]>(() => {
+    const file = sourceFiles.find(({ id }) => id === address.record);
+    const action =
+      state === "delete-version"
+        ? ({ kind: "delete", version: 2 } as const)
+        : state === "remove-attachment"
+          ? ({ kind: "remove" } as const)
+          : undefined;
+    if (!action || !file) return;
+    const version =
+      "version" in action
+        ? action.version
+        : (address.version ?? file.versions[0]?.number);
+    if (version === undefined) return;
+    return {
+      offerId: `${state}:${file.id}:${String(version)}`,
+      action,
+      subject: {
+        namespace: world.org.slug,
+        spaceId,
+        recordId: file.id,
+        version,
+      },
+    };
+  });
+  const [availability, setAvailability] = useState(() =>
+    availabilityFor(state),
+  );
+  const [localResults, setLocalResults] = useState<TaskResultHistory>({});
+  const status = context?.offline ? "offline" : availability;
+  const [backAtSpaces, setBackAtSpaces] = useState(false);
+  const [notice, setNotice] = useState<string>();
+  const linkHref = storyLinkHref(crewAddress, linkId);
+  const [initialLink] = useState(
+    () =>
+      recordLink ??
+      (state.startsWith("link-")
+        ? linkRecord(state === "link-reported")
+        : undefined),
+  );
+  const link = session.links[linkHref] ?? initialLink;
+  const [location, setLocation] = useState<string>();
+  const [shortcuts, setShortcuts] = useState(true);
+  const base = sharedFrame;
+  const unavailable =
+    status === "unknown" ||
+    status === "no-access" ||
+    !address.record ||
+    commentStory?.comments?.record.unavailableLink;
+  const readOnly = context?.readOnly ?? state === "read-only";
+  const originAuthority: TaskAuthority = context?.authority ?? {
+    name: world.me.name,
+    role: "Owner",
+    writable: !readOnly,
+  };
+  const viewer = commentStory?.viewer.name ?? originAuthority.name;
+  const person =
+    commentStory?.viewer ??
+    [world.me, ...world.people].find(({ name }) => name === viewer);
+  const frameViewer = person ?? base.viewer;
+  const ownMemberSession = useMemberSession();
+  const members = memberSession ?? ownMemberSession;
+  const goals = goalSession ?? members.findings;
+  const results = taskReview?.results ?? {
+    ...localResults,
+    ...members.state?.results,
+  };
+  const access =
+    routed?.access ??
+    currentSpaceAccess(
+      {
+        id: person && "id" in person ? person.id : "elena",
+        role: originAuthority.role,
+        availability:
+          status === "offline" || status === "offline-empty"
+            ? "offline"
+            : readOnly
+              ? "read-only"
+              : "ready",
+      },
+      members,
+    );
+  const authority = { ...originAuthority, role: access.role };
+  const canContribute = authority.role !== "Viewer";
+  const lead = authority.role === "Owner" || authority.role === "Admin";
+  const canAlterVersions = lead && !context?.entryAttachment;
+  const canReport = !readOnly && status === "ready";
+  const canWrite =
+    authority.writable && canContribute && !readOnly && status === "ready";
+  const pinReader = storyPinReader(
+    routedPinReader?.access.id ?? access.id,
+    viewer,
+  );
+  const pinSpace = routed?.space.id ?? routedPinReader?.spaceId ?? "crew";
+  const pinAccess = {
+    readable: !unavailable,
+    writable: canWrite && (routedPinReader?.writable ?? true),
+    lead,
+  };
+  usePinAccess(pins, pinSpace, pinReader, pinAccess);
+  const storedPins = pins.pins({ kind: "space", space: pinSpace });
+  useLayoutEffect(() => {
+    if (context?.knowledgeAttachmentHref && routedPinReader) return;
+    for (const file of sourceFiles) {
+      const row = {
+        space: pinSpace,
+        kind: "file",
+        id: file.id,
+        title: file.title,
+      } as const;
+      pins.checkRecord(row, (saved) =>
+        file.removed ||
+        !file.versions.some(
+          ({ number, deleted }) => number === saved.version && !deleted,
+        )
+          ? "You can no longer open this copy."
+          : undefined,
+      );
+    }
+  });
+  const taskSources =
+    routed?.tasks ??
+    taskReview?.records ??
+    listTaskFixtures("default", authority);
+  function effectiveTask(source: Task) {
+    const task = taskWithRecordedVerdict(source, results, authority);
+    return task.href?.startsWith(crewAddress + "/tasks/")
+      ? taskAfterMemberChange(
+          taskAfterAnswers(task, members.state),
+          members.state,
+        )
+      : task;
+  }
+  const taskRecords = taskSources.map((task) =>
+    goals.taskWithGoalTitle(effectiveTask(task), goalAtHref),
+  );
+  const crewRequests = members.state?.crewRequests;
+  function storedGoalAtHref(href: string) {
+    const scope = href.slice(0, href.lastIndexOf("/goals/"));
+    const records =
+      goals.collection(scope)?.goals ??
+      (scope === crewAddress ? members.state?.goalRecords : undefined);
+    return records?.find((goal) => goal.href === href);
+  }
+  function goalAtHref(href: string) {
+    return storedGoalAtHref(href) ?? addressedGoal(href, canWrite, viewer);
+  }
+  const files = sourceFiles.map((file): FileViewRecord => {
+    const loaded = fileAtAddress(
+      fileWithResult(file, results, taskRecords),
+      address,
+      results,
+    );
+    const pin = storedPins.find(
+      ({ kind, id }) => kind === "file" && id === file.id,
+    );
+    const view = {
+      ...loaded,
+      pins:
+        pin?.version !== undefined
+          ? [{ version: pin.version, by: pin.by, place: "Overview and Files" }]
+          : [],
+    };
+    if (!view.goal) return view;
+    const base = goalAtHref(view.goal.href);
+    const saved = goals.read(base);
+    if (!saved || (saved === base && !storedGoalAtHref(view.goal.href)))
+      return view;
+    return {
+      ...view,
+      goal: { ...view.goal, title: saved.title },
+      checks: view.checks?.map(
+        (check) =>
+          saved.checks.find(({ id }) => id === check.id) ?? {
+            id: check.id,
+            title: check.title,
+            state: "unchecked",
+            summary: "Not checked",
+            finding: "This check is no longer part of the goal.",
+            proof: { href: saved.href, label: "Open goal" },
+          },
+      ),
+    };
+  });
+
+  function recordVerdict(
+    ...[key, verdict, version, note]: Parameters<TaskReviewSession["onVerdict"]>
+  ) {
+    const current = taskRecords.find((task) => task.key === key);
+    if (
+      !canWrite ||
+      !current?.href ||
+      !mayGiveTaskVerdict(current, authority, verdict, version, note)
+    )
+      return false;
+    if (taskReview) return taskReview.onVerdict(key, verdict, version, note);
+    const href = current.href;
+    const recorded = webTaskVerdict(verdict, viewer, current.sponsor, note);
+    saveResults(href, (prior) => withTaskVerdict(prior, current, recorded));
+    return true;
+  }
+  function recordTested(
+    ...[href, version, tested]: Parameters<TaskReviewSession["onTested"]>
+  ) {
+    if (!canWrite) return;
+    if (taskReview) taskReview.onTested(href, version, tested);
+    else
+      saveResults(href, (prior) =>
+        withTaskResult(prior, href, version, { tested }),
+      );
+  }
+  function saveResults(
+    href: string,
+    change: (current: TaskResultHistory) => TaskResultHistory,
+  ) {
+    if (href.startsWith(crewAddress + "/tasks/"))
+      changeMemberResults(members, access, change);
+    else setLocalResults(change);
+  }
+  const routedFrame = useRoutedSpaceFrame();
+  const fileFrame =
+    routedFrame ??
+    adjustTaskWaiting(
+      viewer === world.me.name
+        ? {
+            spaces: base.spaces.map((entry) =>
+              entry.id === "crew" ? { ...entry, lead } : entry,
+            ),
+            counts: base.counts,
+          }
+        : spaceReaderFrame(base, {
+            space: "crew",
+            lead,
+            waiting: taskSources.filter(({ waiter }) => waiter === viewer)
+              .length,
+          }),
+      "crew",
+      taskWaitingDelta(taskSources, taskRecords, viewer) +
+        crewRequestDelta(access.id, crewRequests),
+    );
+  const spaceMenu = useSpaceMenu({
+    phone,
+    spaceId,
+    spaceName,
+
+    access,
+    session: members,
+    taskReview: {
+      records: taskSources,
+      results,
+      onVerdict: recordVerdict,
+      onTested: recordTested,
+    },
+    visible: !unavailable && status !== "loading",
+    navigate: (href) => {
+      navigate(href);
+    },
+  });
+  const record = files.find(({ id }) => id === address.record);
+  function findTask(href: string) {
+    const source = addressedTask(href, authority, taskSources)?.task;
+    return source && effectiveTask(source);
+  }
+  function canRestore(file?: FileViewRecord) {
+    const task = file?.task && findTask(file.task.href);
+    return (
+      canAlterVersions &&
+      !!task &&
+      ["review", "returned", "done"].includes(task.group)
+    );
+  }
+  const currentTask = record?.task && findTask(record.task.href);
+  const mayReview =
+    canWrite &&
+    !!currentTask &&
+    currentTask.status !== "accepted" &&
+    reviewPermissions(currentTask, authority).mayReview;
+  const allFiles = location === allFilesHref;
+
+  function updateFile(
+    file: FileViewRecord,
+    update: (current: FileViewRecord) => Partial<FileViewRecord>,
+  ) {
+    const source = sourceFiles.find(({ href }) => href === file.href);
+    if (source) session.changeFile(source, update);
+  }
+  function canRemove(file?: FileViewRecord) {
+    return Boolean(
+      file?.attached &&
+      !context?.entryAttachment &&
+      (lead ||
+        (canContribute &&
+          file.versions.some(
+            ({ number, author }) => number === 1 && author.name === viewer,
+          ))),
+    );
+  }
+
+  function act(
+    file: FileViewRecord,
+    action: FileAction,
+    words: string,
+    subject: FileActionSubject,
+  ): FileActionResult {
+    if (
+      subject.namespace !== world.org.slug ||
+      subject.spaceId !== spaceId ||
+      subject.recordId !== file.id ||
+      ("version" in action && subject.version !== action.version)
+    )
+      return { kind: "refused" };
+    if (
+      !canWrite ||
+      file.removed ||
+      (action.kind === "delete" && (!canAlterVersions || !words.trim())) ||
+      (action.kind === "restore" && !canRestore(file)) ||
+      (action.kind === "remove" && !canRemove(file)) ||
+      ((action.kind === "correct" || action.kind === "comments") &&
+        !words.trim())
+    )
+      return;
+    switch (action.kind) {
+      case "delete":
+        pins.forget({
+          space: pinSpace,
+          kind: "file",
+          id: file.id,
+          title: file.title,
+          version: action.version,
+        });
+        updateFile(file, (current) => ({
+          versions: current.versions.map((copy) =>
+            copy.number === action.version && !copy.deleted
+              ? {
+                  ...copy,
+                  source: undefined,
+                  picture: undefined,
+                  deleted: { by: viewer, date: "Nov 25", reason: words },
+                }
+              : copy,
+          ),
+        }));
+        setAddress({ record: file.id, version: action.version });
+        setNotice(`Version ${String(action.version)} deleted`);
+        break;
+      case "restore": {
+        const rawFile = sourceFiles.find(({ href }) => href === file.href);
+        if (!rawFile) return;
+        const copy = rawFile.versions.find(
+          ({ number }) => number === action.version,
+        );
+        if (!copy || copy.deleted) return;
+        const number =
+          Math.max(...rawFile.versions.map(({ number }) => number)) + 1;
+        updateFile(file, (current) => {
+          const basis = current.versions.find(
+            (item) => item.number === action.version,
+          );
+          if (
+            !basis ||
+            basis.deleted ||
+            current.versions.some((item) => item.number >= number)
+          )
+            return {};
+          return {
+            versions: [
+              {
+                ...basis,
+                number,
+                author: { name: viewer },
+                restoredFrom: copy.number,
+                verdict: undefined,
+                result: undefined,
+                verified: undefined,
+                checkIds: undefined,
+                date: "Nov 25",
+              },
+              ...current.versions,
+            ],
+          };
+        });
+        setAddress({ record: file.id, version: number });
+        setNotice(`Restored v${String(copy.number)} as v${String(number)}`);
+        break;
+      }
+      case "remove":
+        pins.forget({
+          space: pinSpace,
+          kind: "file",
+          id: file.id,
+          title: file.title,
+        });
+        updateFile(file, () => ({ removed: true }));
+        setNotice("Attachment removed");
+        break;
+      case "correct":
+        updateFile(file, () => ({
+          correctedDescription: { text: words, by: viewer },
+        }));
+        setNotice("Description corrected");
+        break;
+      case "comments":
+        updateFile(file, (current) => {
+          const roots = current.comments ?? [];
+          const all = roots.flatMap((root) => [root, ...(root.replies ?? [])]);
+          const latest = all.reduce((max, { id }) => {
+            const match = /^comment-(\d+)$/u.exec(id);
+            return match ? Math.max(max, Number(match[1])) : max;
+          }, 0);
+          const added = {
+            id: `comment-${String(latest + 1)}`,
+            author: { id: viewer, name: viewer },
+            age: "just now",
+            dateTime: "2026-11-25T12:00:00Z",
+            text: words,
+            mentions: action.mentions,
+          };
+          return {
+            comments: action.replyToId
+              ? roots.map((root) =>
+                  root.id === action.replyToId &&
+                  !root.deleted &&
+                  !root.removedText
+                    ? { ...root, replies: [...(root.replies ?? []), added] }
+                    : root,
+                )
+              : [...roots, added],
+          };
+        });
+        return;
+      case "chapter":
+        return;
+    }
+    setDialog(undefined);
+  }
+
+  function navigate(href: string) {
+    if (routed) {
+      routed.navigate(href);
+      return;
+    }
+    if (
+      linkJourney &&
+      [crewAddress, crewAddress + "/overview", crewAddress + "/files"].includes(
+        href,
+      )
+    ) {
+      linkSession.setLayouts((current) =>
+        current["crew:overview"]
+          ? current
+          : {
+              ...current,
+              "crew:overview": [widget("pinned", "L"), ...arranged],
+            },
+      );
+      setLinkDestination(href);
+      return;
+    }
+    if (href !== allFilesHref && href.includes("/files/")) {
+      setAddress(resolveFileAddress(files, href));
+      setNotice(undefined);
+      setLocation(undefined);
+    } else setLocation(href);
+  }
+
+  if (linkJourney && linkDestination)
+    return (
+      <SpaceStoryDestination
+        href={linkDestination}
+        phone={phone}
+
+        session={linkSession}
+        onBack={() => {
+          setLinkDestination(undefined);
+        }}
+        navigate={setLinkDestination}
+      />
+    );
+
+  if (backAtSpaces)
+    return (
+      <DirectoryStory
+        state="default"
+
+        phone={phone}
+        access={access}
+        memberSession={members}
+      />
+    );
+  if (spaceMenu.route) return spaceMenu.route;
+  if (location === crewAddress + "/tasks")
+    return (
+      <TasksListStory
+        state="default"
+
+        phone={phone}
+        access={access}
+        memberSession={members}
+        onBack={() => {
+          setLocation(undefined);
+        }}
+      />
+    );
+  if (location?.includes("/tasks/")) {
+    const source = addressedTask(location, authority, taskSources)?.task;
+    const active = source && effectiveTask(source);
+    return (
+      <AddressedTaskStory
+        requestMembers={members.state}
+        href={location}
+
+        phone={phone}
+        authority={{ ...authority, writable: canWrite }}
+        records={taskRecords}
+        readerFrame={{ ...fileFrame, viewer: frameViewer }}
+        answer={
+          source && active
+            ? taskAnswerControls(members, source, active, access)
+            : undefined
+        }
+        results={results}
+        fileRecords={fileRecords}
+        onVerdict={recordVerdict}
+        onTested={recordTested}
+        onNavigate={navigate}
+        onBack={() => {
+          setLocation(undefined);
+        }}
+      />
+    );
+  }
+  if (location?.includes("/goals/")) {
+    const addressed = goals.read(goalAtHref(location));
+    const record =
+      addressed &&
+      (addressed.href.startsWith(crewAddress + "/goals/")
+        ? goalWithCrewPayment(
+            goalAfterMemberChange(addressed, members.state, viewer),
+            access,
+            crewRequests,
+          )
+        : addressed);
+    if (record)
+      return (
+        <GoalTermsOwner.Provider
+          value={goals.owner(
+            record,
+            viewer,
+            canWrite,
+            (id) => {
+              if (record.href.startsWith(crewAddress + "/goals/"))
+                offerGoalOwnership(members, access, record, id);
+            },
+            (before, after) => {
+              recordGoalMembershipEffects(
+                members,
+                access,
+                before,
+                after,
+                taskRecords,
+              );
+            },
+            record.href.startsWith(crewAddress + "/goals/")
+              ? goalOwnershipCandidates(members, access)
+              : [],
+          )}
+        >
+          <GoalStory
+            recordAccess={access}
+            requestMembers={members.state}
+            state={record.key === "G-4" ? "target" : "default"}
+            record={goalWithFileTombstones(
+              { ...record, mayCheck: canWrite && record.mayCheck },
+              fileRecords,
+            )}
+            paymentHistory={
+              record.key === "G-1" ? crewRequests?.payment : undefined
+            }
+            paymentTransfer={
+              record.key === "G-1" ? crewRequests?.transfers["R-33"] : undefined
+            }
+            onPaymentRecorded={(verb, reason) => {
+              if (
+                canWrite &&
+                record.request?.id === "R-33" &&
+                record.request.mayDecide
+              )
+                recordCrewPayment(members, access, verb, reason);
+            }}
+            recordViewer={
+              person ? { ...person } : { ...base.viewer, name: viewer }
+            }
+            recordFrame={fileFrame}
+            ownership={
+              record.href.startsWith(crewAddress + "/goals/")
+                ? goalOwnershipOffer(members, access, record)
+                : undefined
+            }
+            onCheckRecorded={(check) => {
+              goals.save(record.href, check);
+            }}
+            onRecordLink={(href) => {
+              if (!href.includes("/files/")) return false;
+              navigate(href);
+              return true;
+            }}
+            initialCheck={
+              new URL(location, "https://lorebay.example.com").searchParams.get(
+                "check",
+              ) ?? undefined
+            }
+            onExit={() => {
+              setLocation(undefined);
+            }}
+            phone={phone}
+          />
+        </GoalTermsOwner.Provider>
+      );
+  }
+
+  const page = (
+    <SampleAppFrame
+      retainHref={routed?.inlineCollection ? allFilesHref : undefined}
+      origin={{ session: linkSession, phone, access: access }}
+      {...base}
+      {...fileFrame}
+      area="spaces"
+      viewer={routedFrame?.viewer ?? frameViewer}
+      spaceId={unavailable ? undefined : spaceId}
+      section="files"
+      breadcrumb={
+        unavailable
+          ? undefined
+          : {
+              ancestors: [{ label: spaceName, href: spaceHref }],
+              current: "Files",
+            }
+      }
+
+      spacePageLayout
+      scrollPhoneWorkspace
+      hideDesktopHeader={unavailable}
+      onNavigate={navigate}
+      {...spaceMenu.frame(fileFrame.spaces, navigate)}
+      onSignOut={
+        routed
+          ? () => {
+              routed.navigate(routePath("sign_in"));
+            }
+          : () => {
+              setLocation(undefined);
+            }
+      }
+      singleKeyShortcuts={shortcuts}
+      onSingleKeyShortcutsChange={setShortcuts}
+      onSearchSelect={({ id }) => {
+        const file = files.find(({ id: key }) => id === key);
+        if (file) setAddress({ record: file.id });
+      }}
+    >
+      {spaceMenu.overlay}
+      {allFiles ? (
+        <>
+          <PageHeader
+            title="Files"
+            description={spaceName}
+            actions={
+              <Button
+                size={phone ? "touch" : "lg"}
+                onClick={() => {
+                  setLocation(undefined);
+                }}
+              >
+                Back to file
+              </Button>
+            }
+          />
+          <SampleFileRows
+            records={state === "no-access" ? files.slice(1) : files}
+            onOpen={(file) => {
+              setAddress({ record: file.id });
+              setNotice(undefined);
+              setLocation(undefined);
+            }}
+          />
+        </>
+      ) : (
+        <FileView
+          navigation={sampleNavigation(base, navigate, canContribute)}
+          namespace={world.org.slug}
+          spaceId={spaceId}
+          spaceSlug={matchRoute(spaceHref)?.params.space ?? spaceId}
+          fileComments={commentStory?.comments}
+
+          phone={phone}
+          state={status}
+          address={address}
+          files={files}
+          dialog={dialog}
+          permissions={{
+            review: mayReview,
+            correct: canContribute,
+            comment: true,
+            postComment: canContribute,
+            remove: canRemove(record),
+            restore: canRestore(record),
+            delete: canAlterVersions,
+          }}
+          link={link}
+          mayReportLink={canReport}
+          viewer={viewer}
+          allFilesHref={allFilesHref}
+          tasksHref={spaceHref + "/tasks"}
+          origin={origin}
+          hiddenInitially={state === "hidden"}
+          blockedReason={readOnly ? "This space is read-only." : undefined}
+          receipt={notice}
+          onNavigate={navigate}
+          onAddress={(next) => {
+            if (next.record === commentStory?.comments?.fileId) {
+              const number =
+                next.version ??
+                files
+                  .find(({ id }) => id === next.record)
+                  ?.versions.find(({ deleted }) => !deleted)?.number;
+              if (number !== undefined) commentStory.onVersionChange(number);
+            }
+            setAddress(next);
+            setNotice(undefined);
+          }}
+          onDialog={setDialog}
+          onRetry={
+            context?.onRetry ??
+            (() => {
+              setAvailability("ready");
+            })
+          }
+          onBack={() => {
+            setBackAtSpaces(true);
+          }}
+          onDownload={
+            routed &&
+            !attachmentFile &&
+            !record?.versions.some(({ source }) => source !== undefined)
+              ? undefined
+              : (record, copy) => {
+                  if (copy.deleted || record.removed) return;
+                  if (attachmentFile)
+                    blobDownload(record.filename, attachmentFile);
+                  else download(record, copy);
+                }
+          }
+          copyHref={
+            record?.href &&
+            record.href +
+              (address.compare
+                ? `?compare=${String(address.compare[0])}..${String(address.compare[1])}`
+                : address.version
+                  ? `?v=${String(address.version)}`
+                  : "")
+          }
+          onAction={act}
+          pinFor={(target) =>
+            recordPinControls({
+              phone,
+              pins,
+              record:
+                target.kind === "file"
+                  ? {
+                      ...physicalFilePin(target.file, target.copy, pinSpace),
+                      knowledgeAttachmentHref: context?.knowledgeAttachmentHref,
+                    }
+                  : linkPin(target.link, linkId, crewAddress, pinSpace),
+              reader: pinReader,
+              access: pinAccess,
+              saved: () => {
+                if (target.kind === "file") {
+                  const source = sourceFiles.find(
+                    ({ href }) => href === target.file.href,
+                  );
+                  if (source && !fileRecords[source.href])
+                    session.registerFile(source);
+                } else {
+                  session.updateLinks((links) =>
+                    links[linkHref]
+                      ? links
+                      : { ...links, [linkHref]: target.link },
+                  );
+                }
+              },
+            })
+          }
+          onReportLink={(reported, subject): FileActionResult => {
+            if (
+              !canReport ||
+              !link ||
+              subject.namespace !== world.org.slug ||
+              subject.spaceId !== spaceId ||
+              subject.recordId !== link.id ||
+              subject.version !== link.version
+            )
+              return;
+            session.updateLinks((links) => {
+              const current = links[linkHref] ?? link;
+              return {
+                ...links,
+                [linkHref]: {
+                  ...current,
+                  reporters: reported
+                    ? [...new Set([...current.reporters, viewer])]
+                    : current.reporters.filter((name) => name !== viewer),
+                  reportedOn: reported
+                    ? current.live
+                      ? "Nov 23 and 24, and today"
+                      : "today"
+                    : current.live
+                      ? "Nov 23 and 24"
+                      : undefined,
+                },
+              };
+            });
+          }}
+          onPreviewReady={(file) => {
+            updateFile(file, () => ({ preview: undefined }));
+          }}
+        />
+      )}
+    </SampleAppFrame>
+  );
+  return <SpaceStoryLinks navigate={navigate}>{page}</SpaceStoryLinks>;
+}
+
+export const FileViewStory = withStoryPins(FileRecordStory);

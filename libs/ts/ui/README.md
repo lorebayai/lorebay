@@ -20,7 +20,14 @@ moon run libs/ts/ui:tokens libs/ts/ui:format libs/ts/ui:lint libs/ts/ui:stylelin
 
 Import a component from its named entry, such as `@lorebay/ui/button`, and
 load `@lorebay/ui/styles.css` once. Import the shared sample data from
-`@lorebay/ui/story-data`.
+`@lorebay/ui/story-data`. Its Home widget fixtures also include
+`storyAgentSpendInput`, `storyCantOpenInput`, `storyConnectedToolsHome`,
+`storyDoneLatelyHome`, `storyKnowledgeToReviewInput`, `storyLatestResults`,
+`storyLiveNowInput`, `storyMyGoals`, `storyPinnedInput` and `storyStorageInput`.
+
+The Home Storage widget accepts attribution rows with an ID, a label and
+a size in GB. Its rows can name goals or storage categories. The Storage
+widget and StorageBar use the four storage categories.
 
 ## Invariants
 

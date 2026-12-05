@@ -1,0 +1,161 @@
+"use client";
+
+import { world } from "@lorebay/ui/story-data";
+import { useState } from "react";
+import { routePath, type RouteId } from "../routes";
+import { OverlayPresence } from "../shell/overlay-presence";
+import { PersonalLandingView } from "../views/home/personal-namespace/personal-landing-view";
+import { CreateASpaceView } from "../views/spaces/spaces/create-a-space/create-a-space-view";
+import { FirstSpaceStory } from "./first-space-story";
+import { noSpacesFrame } from "./frame";
+import {
+  personalSpaceJoinPrompt,
+  personalSpaceNamespace,
+} from "./personal-space";
+import {
+  currentPersonalSpace,
+  PersonalSpaceDestination,
+} from "./personal-space-route";
+import { personalSettingsLinks } from "./personal-settings-links";
+import { type StorySession, useSpaceStorySession } from "./story-session";
+
+function spaceTarget(session: StorySession) {
+  const { space, code } = currentPersonalSpace(session);
+  return {
+    id: space.id,
+    name: space.name,
+    prompt: personalSpaceJoinPrompt(space, code),
+  };
+}
+
+const routes = {
+  overview: "space",
+  members: "space_members",
+  settings: "space_settings",
+} as const satisfies Record<string, RouteId>;
+
+export function PersonalFirstSpaceStory({
+  page,
+  phone = false,
+}: {
+  page: keyof typeof routes | "agents";
+  phone?: boolean;
+}) {
+  const session = useSpaceStorySession([], undefined, "first-space");
+  const { record } = currentPersonalSpace(session);
+  const initial =
+    page === "agents"
+      ? personalSettingsLinks.agents
+      : routePath(routes[page], {
+          namespace: world.me.personal,
+          space: record.slug,
+        });
+  const [href, setHref] = useState(initial);
+  return (
+    <PersonalSpaceDestination
+      href={href}
+      phone={phone}
+      session={session}
+      navigate={setHref}
+      onBack={() => {
+        setHref(initial);
+      }}
+    />
+  );
+}
+
+export function personalFirstSpaceStory(
+  page: keyof typeof routes | "agents",
+  name: string,
+  phone = false,
+) {
+  return {
+    name: phone ? `${name} · phone` : name,
+    render: () => <PersonalFirstSpaceStory page={page} phone={phone} />,
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+
+export function PersonalNamespaceStory({
+  phone = false,
+  session,
+  navigate,
+  location = "spaces",
+}: {
+  phone?: boolean;
+  session: StorySession;
+  navigate: (href: string) => void;
+  location?: "spaces" | "home";
+}) {
+  const [creating, setCreating] = useState(false);
+  const { space, listed } = currentPersonalSpace(session);
+  const frame = {
+    ...noSpacesFrame,
+    namespace: personalSpaceNamespace,
+    onNavigate: navigate,
+    onSignOut: () => {
+      navigate(routePath("sign_in"));
+    },
+    singleKeyShortcuts: session.shortcuts,
+    onSingleKeyShortcutsChange: session.setShortcuts,
+    accountLinks: { personal: personalSettingsLinks },
+  };
+  if (listed)
+    return (
+      <FirstSpaceStory
+        space={space}
+        target={spaceTarget(session)}
+        frame={frame}
+        area={location}
+        phone={phone}
+      />
+    );
+
+  const namespace = world.me.personal;
+  const navigation = {
+    namespace,
+    permissions: new Set(["read_tenant"]),
+    onNavigate: navigate,
+  };
+  return (
+    <>
+      <PersonalLandingView
+        state="ready"
+        location={location}
+        navigation={navigation}
+        frame={frame}
+        phone={phone}
+        onCreateSpace={() => {
+          setCreating(true);
+        }}
+      />
+      <OverlayPresence
+        selection={creating ? namespace : undefined}
+        selectionKey={creating ? namespace : undefined}
+      >
+        {(opening, lifecycle) => (
+          <CreateASpaceView
+            lifecycle={lifecycle}
+            phone={phone}
+            navigation={navigation}
+            namespace={opening}
+            personal
+            organization={personalSpaceNamespace.name}
+            addressUnavailable={(slug) =>
+              slug === "settings" ? "reserved" : undefined
+            }
+            onClose={() => {
+              setCreating(false);
+            }}
+            onCreate={(draft) => {
+              session.createPersonalSpace(draft);
+              setCreating(false);
+            }}
+          />
+        )}
+      </OverlayPresence>
+    </>
+  );
+}

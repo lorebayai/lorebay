@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
 import { releasedSurfaces } from "../api/discovery";
-import { getNamespace, listNamespaces } from "../api/tenants";
+import { getNamespace, listNamespaces } from "../api/namespaces";
 import { checkHost, type Bases, type Host, type HostContext } from "../host";
 import { isReleased } from "../release";
 import { matchRoute } from "../routes";

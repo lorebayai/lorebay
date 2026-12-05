@@ -1,0 +1,137 @@
+import { routePath } from "../routes";
+import { sampleBases } from "./ways-in";
+import type { RosterPerson } from "../views/spaces/spaces/members/members-model";
+import type { FrameSpace } from "../shell/app-frame";
+import { world } from "@lorebay/ui/story-data";
+import { initialMemberState, type MemberState } from "./space-access";
+import type { SpaceData } from "./space-settings-story";
+
+export const personalSpaceNamespace = {
+  name: world.me.personal,
+  initial: world.me.initial,
+  href: routePath("namespace", { namespace: world.me.personal }),
+};
+
+export const personalSpace = {
+  id: "field-notes",
+  name: "Field notes",
+  icon: "tag",
+  tint: 1,
+  lead: true,
+  waiting: 0,
+  changed: false,
+  href: routePath("space", {
+    namespace: world.me.personal,
+    space: "field-notes",
+  }),
+} satisfies FrameSpace;
+
+export const personalSpaceAbout = "Collect notes from field research.";
+
+export function personalNoSpaceStory(phone: boolean) {
+  return `account-organizations-personal-namespace--no-space${phone ? "-phone" : ""}`;
+}
+
+export type PersonalStart = "field-notes" | "no-space" | "first-space";
+
+export const firstPersonalSpaceName = "Launch notes";
+
+export function personalSpaceData(
+  name: string,
+  about = "",
+  connected: readonly string[] = [],
+): SpaceData {
+  return {
+    name,
+    slug:
+      name
+        .trim()
+        .toLowerCase()
+        .normalize("NFKD")
+        .replace(/\p{Mark}/gu, "")
+        .replace(/[^a-z0-9]+/gu, "-")
+        .replace(/^-|-$/gu, "") || "space",
+    formerSlugs: [],
+    about,
+    icon: "tag",
+    color: "Teal",
+    visibility: "Open",
+    personRole: "Contributor",
+    invites: "Owners and admins",
+    agentRole: "Contributor",
+    approval: "Joins at once",
+    tool: connected.length ? "Claude Code" : "",
+    code: 0,
+    archived: false,
+    deleted: false,
+    connected,
+  };
+}
+
+export function personalSpaceId(
+  record: Pick<SpaceData, "slug" | "formerSlugs">,
+) {
+  return record.formerSlugs[0] ?? record.slug;
+}
+
+export function personalSpaceJoinCode(
+  record: Pick<SpaceData, "slug" | "formerSlugs" | "code">,
+) {
+  const id = personalSpaceId(record).slice(0, 24);
+  return record.code === 0 ? `${id}-48q` : `${id}-${String(62 + record.code)}h`;
+}
+
+export function personalSpaceJoinPrompt(
+  { name }: Pick<FrameSpace, "name">,
+  code: string,
+) {
+  return [
+    `Join ${name} in your personal namespace at ${sampleBases.mcp}/${world.me.personal}. Join code ${code}.`,
+    "Keep this space’s material in this space.",
+  ].join("\n");
+}
+
+export const personalSpaceHolder: RosterPerson = {
+  id: world.me.personal,
+  name: world.me.name,
+  role: "Owner",
+  joined: "Nov 25",
+  tasks: [],
+  agents: [
+    {
+      id: "fern",
+      name: "Fern",
+      harness: "Claude Code",
+      tint: 1,
+      role: "Contributor",
+      status: "Idle",
+      reason: "No current work",
+      joined: "Nov 25",
+    },
+  ],
+};
+
+export const personalSpaceOwner: RosterPerson = {
+  ...personalSpaceHolder,
+  joined: "Today",
+  agents: [],
+};
+
+export const fieldNotesSpace: SpaceData = {
+  ...personalSpaceData(
+    personalSpace.name,
+    personalSpaceAbout,
+    personalSpaceHolder.agents.map(({ name }) => name),
+  ),
+  slug: personalSpace.id,
+};
+
+export function personalMemberState(
+  space: Pick<SpaceData, "slug" | "formerSlugs">,
+  holder: RosterPerson,
+): MemberState {
+  return {
+    ...initialMemberState("default", undefined, personalSpaceId(space)),
+    rows: [holder],
+  };
+}

@@ -1,0 +1,1310 @@
+"use client";
+
+import { world } from "@lorebay/ui/story-data";
+import { sampleNavigation } from "./frame";
+import { useSampleCopy } from "./frame-search";
+import {
+  matchedQuestion,
+  questionBinding,
+} from "../views/spaces/tasks/task-page/model";
+import type { GoalConfirmation } from "../api/goal-confirmation";
+
+import { sampleCounts } from "./frame";
+import { routePath } from "../routes";
+
+import {
+  storyPinReader,
+  useStoryRecordPin,
+  withStoryPins,
+} from "./story-pin-controls";
+import { goalLivePin } from "./story-pin-records";
+import { SpaceStoryLinks, useSpaceStoryReader } from "./space-story-route";
+import {
+  GoalLiveView,
+  type LiveViewAddress,
+} from "../views/spaces/outlines/goal-live-view/goal-live-view";
+import type {
+  Answer,
+  Suggestion,
+} from "../views/spaces/outlines/goal-live-view/view-model";
+import type {
+  Ask,
+  ConfirmationEvidence,
+  Decision,
+  Scene,
+} from "../views/spaces/outlines/goal-live-view/records";
+import type {
+  StepUpDecision,
+  StepUpRequest,
+  StepUpState,
+} from "../views/spaces/requests/step-up/model";
+import { SampleAppFrame } from "./frame-search";
+import type { Outcome, Request } from "../views/spaces/requests/request";
+import { useMedia, type RoadMotion } from "@lorebay/ui/goal-live-road";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type MouseEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
+import { sharedFrame } from "./frame";
+import {
+  goalLiveActors,
+  goalLiveAsksWithChat,
+  goalLiveSample,
+  settle,
+} from "./goal-live";
+import { goalCatchUp } from "./goal-catch-up";
+import { GoalStory } from "./goal-story";
+import { stepUpLinks } from "./people-step-up";
+import { useRoutedSpaceFrame } from "./space-story-route";
+import type { RequestChatConnection } from "./request-chat";
+
+const holdTime = 10_000;
+const pickedUpTime = 1_800;
+const addressedTime = 4_000;
+
+type GoalDecision = Omit<Decision, "ask"> & { passes?: readonly string[] };
+type StoredAnswer = GoalDecision & {
+  ask: string;
+  goalId: string;
+  spaceId: string;
+  text: string;
+  actor: string;
+  channel: string;
+  at: number;
+  addressed?: string;
+  addressedHref?: string;
+};
+type Held = { answer: StoredAnswer; until: number };
+interface Answers {
+  answered: readonly StoredAnswer[];
+  held: readonly Held[];
+}
+
+interface LinkedDecisions {
+  reader: string;
+  role: Scene["role"];
+  pursuingAgent: string | undefined;
+  connectionsFor: (request: Request) => readonly RequestChatConnection[];
+  recipientFor: (request: Request) => string;
+  canDecide: (request: Request) => boolean;
+  read: (
+    request: Request,
+  ) => { outcome: Outcome; until?: number; at?: number } | undefined;
+  decide: (request: Request, decision?: Omit<Decision, "ask">) => void;
+  navigate: (href: string) => void;
+}
+
+const empty: Answers = { answered: [], held: [] };
+
+function questionFor(scene: Scene, ask: Ask) {
+  return questionBinding(world.org.slug, scene.spaceId, scene.id, {
+    id: ask.request.id,
+    version: ask.request.submittedVersion ?? 1,
+    wording: ask.request.question,
+    options: ask.request.options,
+  });
+}
+
+function receiptRecord(scene: Scene, ask: Ask) {
+  const scope = { goalId: scene.id, spaceId: scene.spaceId };
+  const record =
+    ask.id === "payment"
+      ? ["d-paid", "Print order decision"]
+      : ask.id === "result"
+        ? ["d-review", "Crew FAQ and emails review"]
+        : ask.id === "question"
+          ? ["d-send", "Launch email send-date decision"]
+          : ask.id === "confirm"
+            ? undefined
+            : ["d-" + ask.id, ask.title];
+  if (!record) return scope;
+  const chapter = scene.chapters.findIndex((item) => item.live) + 1;
+  return {
+    ...scope,
+    addressed: record[1],
+    addressedHref:
+      routePath("goal_live", {
+        namespace: "rowanfield",
+        space: "crew",
+        key: "G-1",
+      }) + `?at=${String(chapter)}#${String(record[0])}`,
+  };
+}
+
+let answersDatabase: Promise<IDBDatabase> | undefined;
+
+function answerStore() {
+  answersDatabase ??= new Promise((resolve, reject) => {
+    const request = indexedDB.open("lorebay-goal-live-stories", 1);
+    request.onupgradeneeded = () => {
+      request.result.createObjectStore("answers");
+    };
+    request.onsuccess = () => {
+      resolve(request.result);
+    };
+    request.onerror = () => {
+      reject(request.error ?? new Error("Answer storage failed"));
+    };
+  });
+  return answersDatabase;
+}
+
+function answerKey(story: string) {
+  const idKey = "lorebay-goal-live-story-tab";
+  const known = sessionStorage.getItem(idKey);
+  if (known) return `${known}:${story}`;
+  const id = crypto.randomUUID();
+  sessionStorage.setItem(idKey, id);
+  return `${id}:${story}`;
+}
+
+async function readAnswers(key: string): Promise<Answers | undefined> {
+  const database = await answerStore();
+  return new Promise((resolve, reject) => {
+    const request = database
+      .transaction("answers")
+      .objectStore("answers")
+      .get(answerKey(key));
+    request.onsuccess = () => {
+      resolve(request.result as Answers | undefined);
+    };
+    request.onerror = () => {
+      reject(request.error ?? new Error("Answer storage failed"));
+    };
+  });
+}
+
+function reviseAnswers(current: Answers, now: number): Answers {
+  const expired = current.held.filter(({ until }) => until <= now);
+  if (!expired.length) return current;
+  return {
+    held: current.held.filter(({ until }) => until > now),
+    answered: [
+      ...current.answered,
+      ...expired
+        .filter(
+          ({ answer }) =>
+            !current.answered.some(({ ask }) => ask === answer.ask),
+        )
+        .sort((a, b) => a.until - b.until)
+        .map(({ answer, until }) => ({ ...answer, at: until })),
+    ],
+  };
+}
+
+async function writeAnswers(key: string, answers: Answers) {
+  const database = await answerStore();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = database.transaction("answers", "readwrite");
+    transaction.objectStore("answers").put(answers, answerKey(key));
+    transaction.oncomplete = () => {
+      resolve();
+    };
+    transaction.onerror = () => {
+      reject(transaction.error ?? new Error("Saving the answer failed"));
+    };
+    transaction.onabort = () => {
+      reject(transaction.error ?? new Error("Saving the answer failed"));
+    };
+  });
+}
+
+function publishAnswers(key: string, answers: readonly StoredAnswer[]) {
+  if (!answers.length) return;
+  const channel = new BroadcastChannel(key);
+  channel.postMessage(answers);
+  channel.close();
+}
+
+function mergeAnswers(
+  current: Answers,
+  incoming: readonly StoredAnswer[],
+): Answers {
+  const answered = new Map(
+    current.answered.map((answer) => [answer.ask, answer]),
+  );
+  for (const answer of incoming) {
+    const prior = answered.get(answer.ask);
+    if (!prior || answer.at < prior.at) answered.set(answer.ask, answer);
+  }
+  return {
+    answered: [...answered.values()].sort(
+      (first, second) => first.at - second.at,
+    ),
+    held: current.held.filter(({ answer }) => !answered.has(answer.ask)),
+  };
+}
+
+function namedAnswer(start: ReturnType<typeof goalLiveSample>): Answers {
+  const demo = start.heldPick ?? start.answerRace;
+  const ask = start.asks.find(({ id }) => id === demo?.ask);
+  if (!ask) return empty;
+  const now = Date.now();
+  const local = Boolean(start.heldPick);
+  const label = start.heldPick?.label ?? "Dec 15";
+  const answer: StoredAnswer = {
+    ask: ask.id,
+    verb: "Answered",
+    answer: label,
+    text: start.answerRace?.words ?? `Answered · ${label}`,
+    actor: start.reader,
+    channel: local ? "on the web" : "in chat",
+    picked: local,
+    question: questionFor(start, ask),
+    optionId: ask.request.options?.find(({ label: name }) => name === label)
+      ?.id,
+    at: now,
+    ...receiptRecord(start, ask),
+  };
+  return local
+    ? { held: [{ answer, until: now + holdTime }], answered: [] }
+    : { held: [], answered: [{ ...answer, at: now - addressedTime }] };
+}
+
+function useAnswers(
+  start: ReturnType<typeof goalLiveSample>,
+  state: string,
+  share = false,
+) {
+  const demo =
+    state === "held-pick" || state === "answer-race" ? ":" + state : "";
+  const key = `lorebay:story:goal-live:${state}${demo}`;
+  const [session, setSession] = useState(() => ({
+    key,
+    answers: share ? empty : namedAnswer(start),
+  }));
+  const [clock, setClock] = useState(Date.now);
+  const latest = useRef(session);
+  if (session.key !== key)
+    setSession({ key, answers: share ? empty : namedAnswer(start) });
+
+  useEffect(() => {
+    latest.current = session;
+  }, [session]);
+
+  const answers = session.answers;
+
+  useEffect(() => {
+    if (share) return;
+    let active = true;
+    const initial = latest.current;
+    void readAnswers(key).then(
+      (stored) => {
+        if (!active || latest.current !== initial || !stored) return;
+        const now = Date.now();
+        const next = { key, answers: reviseAnswers(stored, now) };
+        latest.current = next;
+        setClock(now);
+        setSession(next);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [key, share]);
+
+  useEffect(() => {
+    if (share) return;
+    const channel = new BroadcastChannel(key);
+    channel.onmessage = (event: MessageEvent<readonly StoredAnswer[]>) => {
+      const answers = mergeAnswers(latest.current.answers, event.data);
+      const next = { key, answers };
+      latest.current = next;
+      void writeAnswers(key, answers).catch(() => undefined);
+      setClock(Date.now());
+      setSession(next);
+    };
+    return () => {
+      channel.close();
+    };
+  }, [key, share]);
+
+  const last = answers.answered.at(-1);
+  const nextReceipt =
+    last && clock < last.at + pickedUpTime
+      ? last.at + pickedUpTime
+      : last && clock < last.at + addressedTime
+        ? last.at + addressedTime
+        : Infinity;
+  const next = Math.min(
+    nextReceipt,
+    ...answers.held.map(({ until }) => Math.min(until, clock + 1_000)),
+  );
+
+  useEffect(() => {
+    if (!Number.isFinite(next)) return;
+    const tick = () => {
+      const now = Date.now();
+      const before = latest.current.answers;
+      const current = reviseAnswers(before, now);
+      const next = { key, answers: current };
+      latest.current = next;
+      if (current !== before) {
+        void writeAnswers(key, current).catch(() => undefined);
+        publishAnswers(key, current.answered);
+      }
+      setSession(next);
+      setClock(now);
+    };
+    const timer = window.setTimeout(tick, Math.max(1, next - Date.now()));
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [key, next]);
+
+  function update(change: (current: Answers, now: number) => Answers) {
+    const now = Date.now();
+    const changed = change(reviseAnswers(latest.current.answers, now), now);
+    const next = { key, answers: changed };
+    latest.current = next;
+    publishAnswers(key, changed.answered);
+    void writeAnswers(key, changed)
+      .catch(() => undefined)
+      .then(() => {
+        if (latest.current !== next) return;
+        setSession(next);
+        setClock(now);
+      });
+  }
+
+  return { answers, clock, update };
+}
+
+const pendingForms: Readonly<Record<string, LiveViewAddress["open"]>> = {
+  task: { kind: "task", id: "t-43" },
+  selected: { kind: "record", id: "f-limits" },
+  payment: { kind: "request", id: "payment" },
+  "payment-gate": { kind: "request", id: "payment" },
+  result: { kind: "request", id: "result" },
+  question: { kind: "request", id: "question" },
+  "held-pick": { kind: "request", id: "question" },
+  "answer-race": { kind: "request", id: "question" },
+  "claimed-done": { kind: "request", id: "confirm" },
+  "confirm-focused": { kind: "request", id: "confirm" },
+  "claimed-focused": { kind: "request", id: "confirm" },
+  "done-viewer": { kind: "request", id: "confirm" },
+  blocked: { kind: "request", id: "blocked" },
+  suggest: { kind: "step", id: "s-recheck" },
+  sent: { kind: "step", id: "s-recheck" },
+  "picked-up": { kind: "step", id: "s-recheck" },
+  understood: { kind: "step", id: "s-recheck" },
+  addressed: { kind: "step", id: "s-recheck" },
+  "addressed-without-read-back": { kind: "step", id: "s-recheck" },
+  "addressed-with-decision": { kind: "step", id: "s-recheck" },
+  withdrawn: { kind: "step", id: "s-recheck" },
+  corrected: { kind: "step", id: "s-recheck" },
+  outdated: { kind: "step", id: "s-recheck" },
+  revised: { kind: "plan" },
+  plan: { kind: "plan" },
+  "out-of-plan": { kind: "plan" },
+  proposed: { kind: "plan" },
+  history: { kind: "history" },
+  "standing-history": { kind: "history" },
+  "waiting-other": { kind: "work" },
+};
+
+const sentAt = { label: "Nov 25, 10:00", dateTime: "2026-11-25T10:00:00" };
+const pickedUpAt = { label: "10:02", dateTime: "2026-11-25T10:02:00" };
+const readBackAt = { label: "10:03", dateTime: "2026-11-25T10:03:00" };
+const addressedAt = { label: "10:08", dateTime: "2026-11-25T10:08:00" };
+const verifiedReadBack = {
+  text: "Understood as “I’ll verify the live Plans page against our signed sheet before the send.”",
+  time: readBackAt,
+};
+
+function suggestionFor(scene: Scene, state: string): Suggestion | undefined {
+  let receipt: Suggestion["receipt"];
+  switch (state) {
+    case "sent":
+      receipt = { stage: "sent", sent: sentAt };
+      break;
+    case "picked-up":
+      receipt = { stage: "picked-up", sent: sentAt, pickedUp: pickedUpAt };
+      break;
+    case "understood":
+    case "corrected":
+    case "outdated":
+      receipt = {
+        stage: "read-back",
+        sent: sentAt,
+        pickedUp: pickedUpAt,
+        readBack: verifiedReadBack,
+      };
+      break;
+    case "withdrawn":
+      receipt = { stage: "withdrawn", sent: sentAt, time: pickedUpAt };
+      break;
+    case "addressed":
+    case "addressed-without-read-back":
+      receipt = {
+        stage: "addressed",
+        sent: sentAt,
+        pickedUp: pickedUpAt,
+        readBack: state === "addressed" ? verifiedReadBack : undefined,
+        time: addressedAt,
+        result: {
+          label: "Plan changed: +2 planned tasks",
+          href: scene.liveHref,
+        },
+        note:
+          state === "addressed-without-read-back"
+            ? "Use the signed plan sheet for both pages."
+            : undefined,
+      };
+      break;
+    case "addressed-with-decision": {
+      const decision = scene.chapters[0]?.things.find(
+        ({ id }) => id === "d-sheet",
+      );
+      if (!decision) return;
+      receipt = {
+        stage: "addressed",
+        sent: sentAt,
+        pickedUp: pickedUpAt,
+        readBack: verifiedReadBack,
+        time: addressedAt,
+        result: {
+          label: decision.title,
+          href: `${scene.goalHref}/live?at=1#${decision.id}`,
+        },
+      };
+      break;
+    }
+    default:
+      return;
+  }
+  return {
+    goalId: scene.id,
+    spaceId: scene.spaceId,
+    authorId: scene.readerId,
+    about: "s-recheck",
+    text: "Compare the public Plans page with the signed plan sheet before sending.",
+    author: scene.reader,
+    receipt,
+    revision:
+      state === "outdated"
+        ? 2
+        : (scene.steps.find(({ id }) => id === "s-recheck")?.revision ??
+          scene.plan?.number ??
+          1),
+    outdated: state === "outdated",
+  };
+}
+
+function presentAnswer(answer: StoredAnswer): Answer {
+  return {
+    ...answer,
+    time:
+      answer.channel === "in chat"
+        ? "10:24"
+        : new Intl.DateTimeFormat("en-US", {
+            hour: "numeric",
+            minute: "2-digit",
+          }).format(answer.at),
+  };
+}
+
+function confirmationPreview(
+  evidence: ConfirmationEvidence,
+  revision: number,
+): GoalConfirmation {
+  return {
+    revision,
+    effects: [evidence.effect],
+    spend: [evidence.spend],
+    checks: evidence.checks.map(
+      ({ key, text, by, when, proof, href, claim, needsOwnerPass }) => {
+        const row = {
+          key,
+          wording: text,
+          state_line: `${by} · ${when}`,
+          source: by,
+        };
+        const entry = { label: proof, href: href ?? null, attached: null };
+        return (needsOwnerPass ?? Boolean(claim))
+          ? { ...row, state: "claimed_pass", evidence: [entry] }
+          : {
+              ...row,
+              state: "passed",
+              evidence: [entry],
+              corroboration: claim,
+            };
+      },
+    ),
+  };
+}
+
+function stepUpRequest(scene: Scene): StepUpRequest | undefined {
+  const evidence = scene.confirmation;
+  const request = evidence?.request;
+  if (!evidence || !request) return;
+  const actor = goalLiveActors[scene.agent];
+  const revision = evidence.revision ?? 1;
+  return {
+    id: request.request.id,
+    namespace: world.org.slug,
+    target: { ...request.request.target, objectId: scene.id },
+    asker: {
+      kind: "agent",
+      name: scene.agent,
+      harness: actor?.harness,
+      tone: actor?.tint
+        ? ({ 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const)[actor.tint]
+        : undefined,
+      sponsor: scene.sponsor,
+    },
+    age: scene.round?.age ?? request.age,
+    subject: {
+      kind: "goal",
+      title: "Confirm achievement",
+      confirm: "Confirm achieved",
+      consequence: evidence.effect,
+      revision,
+      preview: evidence.preview ?? confirmationPreview(evidence, revision),
+    },
+  };
+}
+
+function StoryAddress({
+  openAddress,
+  children,
+}: {
+  openAddress: () => LiveViewAddress;
+  children: (
+    address: LiveViewAddress,
+    setAddress: Dispatch<SetStateAction<LiveViewAddress>>,
+  ) => ReactNode;
+}) {
+  const [address, setAddress] = useState(openAddress);
+  return children(address, setAddress);
+}
+
+function GoalOutlineStory({
+  state,
+  phone: requestedPhone = false,
+
+  addressedChapter,
+  addressedScene,
+  addressedRecord,
+  addressedRequest,
+  readOnly = false,
+  linked,
+}: {
+  state: string;
+  phone?: boolean;
+
+  addressedChapter?: string;
+  addressedScene?: ReturnType<typeof goalLiveSample>;
+  addressedRecord?: string;
+  addressedRequest?: string;
+  readOnly?: boolean;
+  linked?: LinkedDecisions;
+}) {
+  const narrow = useMedia("(max-width: 640px)");
+  const phone = requestedPhone || narrow;
+  const [online, setOnline] = useState(false);
+  const [back, setBack] = useState(false);
+  const start = useMemo(() => {
+    const scene =
+      addressedScene ??
+      goalLiveSample(readOnly ? "read-only" : online ? "after" : state);
+    if (!linked) return scene;
+    return {
+      ...scene,
+      reader: linked.reader,
+      role: linked.role,
+      asks: goalLiveAsksWithChat(
+        scene.asks,
+        linked.reader,
+        linked.pursuingAgent ?? scene.agent,
+        linked.connectionsFor,
+        linked.recipientFor,
+      ),
+      otherAsks:
+        scene.otherAsks &&
+        goalLiveAsksWithChat(
+          scene.otherAsks,
+          linked.reader,
+          linked.pursuingAgent ?? scene.agent,
+          linked.connectionsFor,
+          linked.recipientFor,
+        ),
+    };
+  }, [online, state, readOnly, linked, addressedScene]);
+  const local = useAnswers(start, state, !!linked);
+  const [linkedClock, setLinkedClock] = useState(Date.now);
+  const answers = linked
+    ? [...start.asks, ...(start.otherAsks ?? [])].reduce<Answers>(
+        (current, ask) => {
+          const saved = linked.read(ask.request);
+          if (!saved) return current;
+          const { outcome, until, at } = saved;
+          const answer = {
+            ask: ask.id,
+            verb: outcome.verb,
+            answer: outcome.answer,
+            text: outcome.verb + " · " + outcome.answer,
+            reason: outcome.message,
+            actor: outcome.actor ?? linked.reader,
+            channel: outcome.channel ?? "on the web",
+            at: at ?? 0,
+            picked: outcome.verb === "Answered" && !!ask.request.options,
+            ...receiptRecord(start, ask),
+          };
+          return until === undefined
+            ? { ...current, answered: [...current.answered, answer] }
+            : { ...current, held: [...current.held, { answer, until }] };
+        },
+        empty,
+      )
+    : local.answers;
+  const hasLinkedHold = !!linked && answers.held.length > 0;
+  useEffect(() => {
+    if (!hasLinkedHold) return;
+    const timer = window.setInterval(() => {
+      setLinkedClock(Date.now());
+    }, 250);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasLinkedHold]);
+  const clock = linked
+    ? Math.max(linkedClock, ...answers.held.map(({ answer }) => answer.at))
+    : local.clock;
+  const [location, setLocation] = useState<string>();
+  const [shortcuts, setShortcuts] = useState(true);
+  const standing = start.standing;
+  const missingUpdate =
+    state === "standing-catch-up-missing"
+      ? start.standingCatchUp?.exceptions[0]
+      : undefined;
+  const openAddress = (): LiveViewAddress => ({
+    zoom:
+      state === "overview"
+        ? 0
+        : ["detail", "older", "history-at-scale"].includes(state)
+          ? 2
+          : 1,
+    chapterId:
+      addressedChapter ??
+      (state === "older" ? start.chapters[1]?.id : undefined),
+    open:
+      !back && addressedRequest
+        ? { kind: "request", id: addressedRequest }
+        : !back && addressedRecord
+          ? { kind: "record", id: addressedRecord }
+          : !back && addressedChapter && requestedPhone
+            ? { kind: "chapter", id: addressedChapter }
+            : !back && state === "older" && requestedPhone && start.chapters[1]
+              ? { kind: "chapter", id: start.chapters[1].id }
+              : back
+                ? undefined
+                : missingUpdate
+                  ? { kind: "chapter", id: missingUpdate.id }
+                  : pendingForms[state],
+    version: state === "kept-version" ? 1 : undefined,
+  });
+  const [suggestion, setSuggestion] = useState(() =>
+    suggestionFor(start, state),
+  );
+  const [sentInteractively, setSentInteractively] = useState(false);
+  const catchUpScope = [state, start.id, start.reader, start.role].join(":");
+  const [seenVisit, setSeenVisit] = useState<{ scope: string; scene: Scene }>();
+  const seenScene =
+    seenVisit?.scope === catchUpScope ? seenVisit.scene : undefined;
+  const catchUpSeenChapterId = (
+    seenScene ??
+    (state === "catch-up-no-update" || state === "catch-up-all-seen"
+      ? start
+      : undefined)
+  )?.chapters.at(-1)?.id;
+  const [playback, setPlayback] = useState<RoadMotion | undefined>(() =>
+    state === "achievement-motion" || state.startsWith("catch-up")
+      ? undefined
+      : { event: "catch-up", occurrence: 0 },
+  );
+  const scene = useMemo(
+    () =>
+      answers.answered.reduce<Scene>(
+        (scene, answer) =>
+          answer.verb === "Withdrawn"
+            ? {
+                ...scene,
+                asks: scene.asks.filter(({ id }) => id !== answer.ask),
+              }
+            : settle(scene, {
+                ...answer,
+                pendingRace:
+                  answer.ask === start.answerRace?.ask &&
+                  answer.channel === "in chat",
+              }),
+        start,
+      ),
+    [answers.answered, start],
+  );
+  const visibleScene = useMemo(
+    () => ({
+      ...scene,
+      lastSeenChapterId: catchUpSeenChapterId ?? scene.lastSeenChapterId,
+
+      asks: scene.asks,
+      otherAsks: [
+        ...(scene.otherAsks ?? []),
+        ...start.asks.filter(
+          ({ id }) => !scene.asks.some((ask) => ask.id === id),
+        ),
+      ],
+    }),
+    [catchUpSeenChapterId, scene, start],
+  );
+  const markCatchUpSeen = useCallback(() => {
+    setSeenVisit({ scope: catchUpScope, scene });
+  }, [catchUpScope, scene]);
+  const last = answers.answered.at(-1);
+  const receipt = last
+    ? {
+        ...presentAnswer(last),
+        stage:
+          clock < last.at + pickedUpTime
+            ? ("Answered" as const)
+            : clock < last.at + addressedTime
+              ? ("Picked up" as const)
+              : ("Addressed" as const),
+      }
+    : undefined;
+
+  useEffect(() => {
+    const receipt = suggestion?.receipt;
+    if (
+      !sentInteractively ||
+      (receipt?.stage !== "sent" && receipt?.stage !== "picked-up")
+    )
+      return;
+    const timer = window.setTimeout(
+      () => {
+        setSuggestion((current) => {
+          if (!current || current.receipt !== receipt) return current;
+          return {
+            ...current,
+            receipt:
+              receipt.stage === "sent"
+                ? {
+                    stage: "picked-up",
+                    sent: receipt.sent,
+                    pickedUp: pickedUpAt,
+                  }
+                : {
+                    ...receipt,
+                    stage: "read-back",
+                    readBack: {
+                      ...verifiedReadBack,
+                      text: "Understood as “I’ll review your note against the current plan before the next revision.”",
+                    },
+                  },
+          };
+        });
+      },
+      receipt.stage === "sent" ? 1800 : 2200,
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [sentInteractively, suggestion]);
+
+  function decide(ask: Ask, decision: GoalDecision, message: string) {
+    if (linked) {
+      linked.decide(ask.request, decision);
+      return;
+    }
+    local.update((current, now) => {
+      if (
+        current.answered.some(({ ask: id }) => id === ask.id) ||
+        current.held.some(({ answer }) => answer.ask === ask.id)
+      )
+        return current;
+      const answer = {
+        ...decision,
+        ask: ask.id,
+        text: message,
+        actor: scene.reader,
+        channel: "on the web",
+        at: now,
+        ...receiptRecord(scene, ask),
+      };
+      return decision.picked
+        ? {
+            ...current,
+            held: [...current.held, { answer, until: now + holdTime }],
+          }
+        : { ...current, answered: [...current.answered, answer] };
+    });
+    if (decision.verb === "Confirmed") {
+      setPlayback((current) => ({
+        event: "achieved",
+        occurrence: Number(current?.occurrence ?? 0) + 1,
+      }));
+    }
+  }
+
+  const routedFrame = useRoutedSpaceFrame();
+  const baseFrame = sharedFrame;
+  const frame = { ...baseFrame, ...routedFrame };
+  const routedSpaceHref = addressedScene?.spaceHref;
+  const spaceId = routedSpaceHref
+    ? routedSpaceHref.split("/")[2]
+    : standing
+      ? "ops"
+      : "crew";
+  const space =
+    frame.spaces.find(({ href }) => href === routedSpaceHref) ??
+    frame.spaces.find(({ id }) => id === spaceId) ??
+    baseFrame.spaces.find(({ id, href }) =>
+      routedSpaceHref ? href === routedSpaceHref : id === spaceId,
+    );
+  if (!space) throw new Error("Missing goal space");
+  const focused =
+    !back && (state === "confirm-focused" || state === "claimed-focused")
+      ? stepUpRequest(start)
+      : undefined;
+  const neutral = scene.surface === "missing" || scene.surface === "offline";
+  const canDecide = (id: string) => {
+    const candidate = [
+      ...scene.asks,
+      ...(scene.otherAsks ?? []),
+      ...(scene.confirmation?.request ? [scene.confirmation.request] : []),
+    ].find((ask) => ask.id === id);
+    if (linked) return !!candidate && linked.canDecide(candidate.request);
+    return (
+      !!candidate &&
+      !scene.surface &&
+      !scene.offlineWithData &&
+      !scene.ended &&
+      scene.role !== "viewer" &&
+      (candidate.request.goalAction === "confirm"
+        ? scene.role === "owner"
+        : !candidate.waitsOn || candidate.waitsOn === scene.reader)
+    );
+  };
+  const onBack = () => {
+    setBack(true);
+    setLocation(focused ? scene.goalHref : frame.namespace.href);
+  };
+  const focusedAsk = scene.confirmation?.request;
+  const focusedState: StepUpState | undefined =
+    focused &&
+    (receipt
+      ? {
+          state: "decided",
+          request: focused,
+          receipt: {
+            title: receipt.text,
+            actor: {
+              name: scene.reader,
+              initials: goalLiveActors[scene.reader]?.initials ?? "",
+            },
+            channel: receipt.channel,
+            time: receipt.time,
+          },
+        }
+      : { state: "pending", request: focused });
+  function stepUpDecide(decision: StepUpDecision) {
+    const ask = [
+      scene.confirmation?.request,
+      ...scene.asks,
+      ...(scene.otherAsks ?? []),
+    ].find((item) => item?.request.id === decision.requestId);
+    if (!ask || !canDecide(ask.id) || decision.action === "answered") return;
+    if (decision.action === "confirm") {
+      const evidence: ConfirmationEvidence | undefined =
+        scene.confirmation?.request?.id === ask.id
+          ? scene.confirmation
+          : ask.request.achievement;
+      const required = evidence?.checks
+        .filter((check) => check.needsOwnerPass ?? Boolean(check.claim))
+        .map(({ key }) => key);
+      const reported = new Set(decision.passes);
+      if (
+        !evidence ||
+        decision.version !== (evidence.revision ?? 1) ||
+        required?.length !== reported.size ||
+        !required.every((id) => reported.has(id))
+      )
+        return;
+    }
+    decide(
+      ask,
+      {
+        verb: decision.action === "confirm" ? "Confirmed" : "Not yet",
+        answer: decision.reason ?? "Achieved",
+        reason: decision.reason,
+        details: {
+          version:
+            typeof decision.version === "number" ? decision.version : undefined,
+        },
+        passes: decision.passes,
+      },
+      decision.action === "confirm"
+        ? "Confirmed · Goal achieved"
+        : `Not yet · ${decision.reason ?? ""}`,
+    );
+  }
+
+  function followLink(
+    event: MouseEvent<HTMLElement>,
+    setAddress: Dispatch<SetStateAction<LiveViewAddress>>,
+  ) {
+    if (
+      event.defaultPrevented ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey
+    )
+      return;
+    const link = (event.target as HTMLElement).closest("a");
+    if (!link || !link.getAttribute("href")?.startsWith("/")) return;
+    event.preventDefault();
+    setLocation(link.getAttribute("href") ?? undefined);
+    if (!link.href.startsWith(window.location.origin)) return;
+    const url = new URL(link.href);
+    const chapters = standing
+      ? [...standing.earlierPeriods, ...scene.chapters]
+      : scene.chapters;
+    const chapter = chapters[Number(url.searchParams.get("at")) - 1];
+    const id = decodeURIComponent(url.hash.slice(1));
+    const record = chapters
+      .flatMap(({ things }) => things)
+      .find((thing) => thing.id === id || thing.aliases?.includes(id));
+    if (record)
+      setAddress((current) => ({
+        ...current,
+        open: { kind: "record", id: record.id },
+      }));
+    else if (chapter && standing?.earlierPeriods.includes(chapter))
+      setAddress((current) => ({
+        ...current,
+        open: { kind: "chapter", id: chapter.id },
+      }));
+    else if (chapter)
+      setAddress((current) => ({
+        ...current,
+        chapterId: chapter.id,
+        zoom: 2,
+        open: undefined,
+      }));
+  }
+
+  const routedPinReader = useSpaceStoryReader();
+  const pinReader = storyPinReader(routedPinReader?.access.id, scene.reader);
+  const lead = routedPinReader
+    ? routedPinReader.access.role === "Owner" ||
+      routedPinReader.access.role === "Admin"
+    : scene.role === "owner";
+  const pin = useStoryRecordPin(
+    goalLivePin(scene, routedPinReader?.spaceId),
+    pinReader,
+    {
+      readable:
+        Boolean(scene.liveHref) &&
+        (!scene.surface ||
+          scene.surface === "read-only" ||
+          Boolean(scene.offlineWithData)),
+      writable:
+        (routedPinReader?.writable ?? !readOnly) &&
+        !scene.surface &&
+        !scene.offlineWithData,
+      lead,
+    },
+    phone,
+  );
+  const clipboard = useSampleCopy(phone);
+  const renderView = (
+    address: LiveViewAddress,
+    setAddress: Dispatch<SetStateAction<LiveViewAddress>>,
+  ) => (
+    <div
+      onClick={(event) => {
+        followLink(event, setAddress);
+      }}
+    >
+      <GoalLiveView
+        navigation={sampleNavigation(frame, linked?.navigate ?? setLocation)}
+        namespace={world.org.slug}
+        spaceId={scene.spaceId}
+        spaceSlug={scene.spaceId}
+        goalId={scene.id}
+        goalKey={scene.key ?? ""}
+        pin={pin}
+        scene={visibleScene}
+        standing={standing}
+        address={address}
+        onAddressChange={setAddress}
+        actors={goalLiveActors}
+        phone={phone}
+        shortcuts={shortcuts}
+        onBack={onBack}
+        onRetry={() => {
+          setOnline(true);
+        }}
+        onNavigate={linked?.navigate ?? setLocation}
+        onCopyLink={(href) => {
+          const address = new URL(href, "https://lorebay.example.com").href;
+          void clipboard.copy(address);
+        }}
+        canDecide={canDecide}
+        canStepUp={(id) => {
+          const ask = [
+            scene.confirmation?.request,
+            ...scene.asks,
+            ...(scene.otherAsks ?? []),
+          ].find((candidate) => candidate?.request.id === id);
+          return scene.role === "owner" && Boolean(ask && canDecide(ask.id));
+        }}
+        onStepUpDecision={stepUpDecide}
+        canSuggest={
+          scene.role !== "viewer" &&
+          !scene.surface &&
+          !scene.offlineWithData &&
+          !scene.ended
+        }
+        canAssign={
+          scene.role !== "viewer" &&
+          !scene.surface &&
+          !scene.offlineWithData &&
+          !scene.ended
+        }
+        stopAuthority={
+          scene.role === "viewer" ||
+          scene.surface ||
+          scene.offlineWithData ||
+          scene.ended
+            ? undefined
+            : scene.reader === scene.sponsor
+              ? "direct"
+              : "request"
+        }
+        onDecision={decide}
+        onUndo={({ subject, optionId }) => {
+          const ask = start.asks.find(
+            (item) => item.request.id === subject.requestId,
+          );
+          if (
+            !ask ||
+            !matchedQuestion(questionFor(start, ask), subject, optionId)
+          )
+            return;
+          if (linked) {
+            linked.decide(ask.request);
+            return;
+          }
+          local.update((current) => ({
+            ...current,
+            held: current.held.filter(
+              ({ answer }) =>
+                answer.ask !== ask.id ||
+                answer.optionId !== optionId ||
+                !matchedQuestion(answer.question, subject, optionId),
+            ),
+          }));
+        }}
+        onSuggest={(about, text, revision, intent) => {
+          if (intent === "correction") {
+            setSuggestion((current) =>
+              current?.receipt.stage === "read-back" &&
+              current.about === about &&
+              current.revision === revision &&
+              current.author === scene.reader &&
+              !current.outdated &&
+              !current.reply
+                ? { ...current, reply: text }
+                : current,
+            );
+            return;
+          }
+          setSentInteractively(true);
+          setSuggestion({
+            goalId: scene.id,
+            spaceId: scene.spaceId,
+            authorId: scene.readerId,
+            about,
+            text,
+            revision,
+            author: scene.reader,
+            receipt: { stage: "sent", sent: sentAt },
+          });
+        }}
+        onWithdrawSuggestion={() => {
+          setSuggestion((current) =>
+            current?.receipt.stage === "sent"
+              ? {
+                  ...current,
+                  receipt: {
+                    stage: "withdrawn",
+                    sent: current.receipt.sent,
+                    time: pickedUpAt,
+                  },
+                }
+              : current,
+          );
+        }}
+        catchUp={
+          start.standingCatchUp
+            ? {
+                ...start.standingCatchUp,
+                lastSeenAt: {
+                  ...start.standingCatchUp.lastSeenAt,
+                  allSeen: Boolean(seenScene),
+                },
+                onMarkAllSeen:
+                  !readOnly && !linked && !scene.offlineWithData
+                    ? markCatchUpSeen
+                    : undefined,
+              }
+            : goalCatchUp(
+                visibleScene,
+                start,
+                state,
+                seenScene,
+                !readOnly && !linked && !scene.offlineWithData
+                  ? markCatchUpSeen
+                  : undefined,
+              )
+        }
+        answers={answers.answered.map(presentAnswer)}
+        heldAnswers={answers.held.map(({ answer, until }) => ({
+          answer: presentAnswer(answer),
+          seconds: Math.max(1, Math.ceil((until - clock) / 1000)),
+        }))}
+        receipt={receipt}
+        suggestion={suggestion}
+        initialSuggestion={state === "suggest"}
+        initialMode={
+          ["outline", "canvas-fit"].includes(state) ||
+          (standing &&
+            (state === "standing-outline" || state === "standing-phone"))
+            ? "outline"
+            : undefined
+        }
+        playback={playback}
+        focusedDecision={
+          focusedState &&
+          focused && {
+            view: focusedState,
+            namespace: world.org.slug,
+            navigation: sampleNavigation(
+              frame,
+              linked?.navigate ?? setLocation,
+            ),
+            requestId: focused.id,
+            targetId: scene.id,
+            spaceId: scene.spaceId,
+            spaceSlug: scene.spaceId,
+            phone,
+
+            canDecide:
+              focusedAsk?.request.id === focused.id && canDecide(focusedAsk.id),
+            online: true,
+            inboxHref: frame.accountLinks?.personal.inbox ?? stepUpLinks.inbox,
+            onBack,
+            onDecide: stepUpDecide,
+            onRetract: () => {},
+            onUndo: () => {},
+          }
+        }
+      />
+      {clipboard.fallback}
+      {location && (
+        <output aria-live="polite" hidden>
+          {location}
+        </output>
+      )}
+    </div>
+  );
+  const view = (
+    <StoryAddress key={back ? "back" : "live"} openAddress={openAddress}>
+      {renderView}
+    </StoryAddress>
+  );
+
+  if (focused) return view;
+  if (!linked && state.startsWith("catch-up") && location === scene.goalHref) {
+    return (
+      <GoalStory
+        state="active"
+        phone={phone}
+
+        initialCheck="C-1"
+        onExit={() => {
+          setLocation(undefined);
+        }}
+      />
+    );
+  }
+  const framed = (
+    <SampleAppFrame
+      {...frame}
+      area="spaces"
+      spaceId={neutral ? undefined : space.id}
+      section={neutral ? undefined : "goals"}
+      counts={
+        routedFrame?.counts ??
+        (standing
+          ? frame.counts
+          : sampleCounts(scene.asks.length, frame.spaces))
+      }
+      spaces={
+        routedFrame?.spaces ??
+        (standing
+          ? frame.spaces
+          : frame.spaces.map((item) =>
+              item.id === space.id
+                ? { ...item, waiting: scene.asks.length }
+                : item,
+            ))
+      }
+      breadcrumb={
+        neutral
+          ? undefined
+          : {
+              ancestors: [
+                { label: space.name, href: space.href },
+                { label: "Goals", href: space.href + "/goals" },
+                ...(standing
+                  ? []
+                  : [
+                      {
+                        label: scene.goal,
+                        href: scene.canonicalHref ?? scene.goalHref,
+                      },
+                    ]),
+              ],
+              current: "Live view",
+            }
+      }
+      onNavigate={linked?.navigate ?? setLocation}
+      singleKeyShortcuts={shortcuts}
+      onSingleKeyShortcutsChange={setShortcuts}
+      scrollPhoneWorkspace
+      onSignOut={() => {
+        setLocation(routePath("sign_in"));
+      }}
+    >
+      {view}
+    </SampleAppFrame>
+  );
+  return (
+    <SpaceStoryLinks navigate={linked?.navigate ?? setLocation}>
+      {framed}
+    </SpaceStoryLinks>
+  );
+}
+
+export const GoalLiveStory = withStoryPins(GoalOutlineStory);

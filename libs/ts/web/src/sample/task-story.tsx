@@ -1,0 +1,1430 @@
+"use client";
+import { sampleNavigation } from "./frame";
+import { routePath } from "../routes";
+
+import {
+  changeTaskWork,
+  taskReviewers,
+  type MemberSession,
+  type MemberState,
+  type SpaceAccess,
+} from "./space-access";
+import {
+  fileKindName,
+  type FileRecord,
+} from "../views/spaces/tasks/task-page/files-model";
+import {
+  tombstoneWords,
+  type FileRecords,
+} from "../views/spaces/files/file-view/file-record";
+import type { TaskPageViewProps } from "../views/spaces/tasks/task-page/task-page-view";
+import type { Suggestion } from "../views/spaces/tasks/task-page/views";
+import { TaskPageView } from "../views/spaces/tasks/task-page/task-page-view";
+import type {
+  AnswerRecord,
+  Mode,
+  SponsorQuestion,
+  TabId,
+  Verdict,
+} from "../views/spaces/tasks/task-page/use-task";
+import { AddressStateView } from "../shell/not-found/address-state-view";
+import {
+  resultKind,
+  type Task,
+} from "../views/spaces/tasks/tasks-list/tasks-list-model";
+import { SampleAppFrame } from "./frame-search";
+import { Button } from "@lorebay/ui/button";
+import {
+  sampleRequestChatHint,
+  sampleRequestConnections,
+} from "./request-chat";
+import {
+  SpaceStoryDestination,
+  SpaceStoryLinks,
+  useSpaceStoryNavigation,
+  useSpaceStorySession,
+  spaceRequestConnections,
+  useProvidedStorySession,
+} from "./space-story-route";
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { Icon } from "@lorebay/ui/icon";
+import { world } from "@lorebay/ui/story-data";
+import { Tile } from "@lorebay/ui/tile";
+import { ChevronRight } from "lucide-react";
+import { useEffect, useState } from "react";
+import { sharedFrame } from "./frame";
+import {
+  addressedTask,
+  fixtureState,
+  mayGiveTaskVerdict,
+  recordScene,
+  reviewPermissions,
+  taskVerdictHistory,
+  taskVerdictPartyMark,
+  taskWithRecordedVerdict,
+  webTaskVerdict,
+  type TaskAuthority,
+  type TaskResultHistory,
+  type TaskResultVersions,
+} from "./space-tasks";
+import { taskAddress, taskShortLink } from "./task-address";
+import { fileHref } from "./space-files";
+import { faq } from "./task-documents";
+import { firstReturn } from "./task-rows";
+import { linkedTaskStates, taskSample } from "./task";
+import styles from "./task-story.module.css";
+
+interface TaskStoryProps {
+  state: string;
+  phone?: boolean;
+}
+
+const responseDelay = 10_000;
+const storyDate = "Nov 25";
+
+type ControlledAnswer = {
+  addressed?: TaskPageViewProps["scene"]["ask"];
+  record: AnswerRecord | null;
+  onChange: (answer: AnswerRecord | null) => void;
+  receipt?: string;
+  recordedFacts?: TaskPageViewProps["scene"]["facts"];
+};
+
+type TestHistory = Partial<Record<number, TaskPageViewProps["tested"]>>;
+type TaskReaderFrame = Pick<
+  React.ComponentProps<typeof SampleAppFrame>,
+  "viewer" | "spaces" | "counts"
+> &
+  Partial<Pick<React.ComponentProps<typeof SampleAppFrame>, "searchGroups">>;
+
+export function compactTaskPrompt(task: Task, reader: string) {
+  if (task.status === "canceled" && task.key === "T-33") {
+    const content = taskSample("canceled", false, false, false, []).content
+      .canceled;
+    if (content?.followUpPrompt)
+      return {
+        label: "Copy a prompt to start a follow-up",
+        text: content.followUpPrompt,
+      };
+  }
+  if (reader !== task.sponsor) return undefined;
+  const href = taskShortLink(task.key) || task.href || "";
+  switch (task.status) {
+    case "failed": {
+      const failure = taskSample("failed", false, false, false, []).content
+        .failed;
+      if (!failure) return undefined;
+      return {
+        label: "Copy a prompt to retry",
+        text: `Start a new task linked to ${task.title}: ${href}. Needs: ${failure.needs}. Next: ${failure.next}.`,
+      };
+    }
+    case "working":
+      return {
+        label: "Copy a stop prompt",
+        text: `Finish ${task.title}, then stop.`,
+      };
+    case "quiet":
+      return {
+        label: `Copy a prompt for ${task.agent}`,
+        text: `Continue ${task.title} or end it with a reason: ${href}`,
+      };
+    case "returned":
+      return {
+        label: `Copy a prompt for ${task.agent}`,
+        text: `Take the next attempt on ${task.title}: ${href}`,
+      };
+  }
+}
+
+function initialAnswer(key: string): AnswerRecord | null {
+  try {
+    const value = window.sessionStorage.getItem(key);
+    if (!value) return null;
+    const fields: unknown = JSON.parse(value);
+    if (
+      !Array.isArray(fields) ||
+      !fields.every((field): field is string => typeof field === "string")
+    )
+      return null;
+    const [id, words, date, due, channel, taskId, spaceId, version, optionId] =
+      fields;
+    return id && words && date && channel && taskId && spaceId
+      ? {
+          id,
+          taskId,
+          spaceId,
+          words,
+          date,
+          due: due ? Number(due) : undefined,
+          channel,
+          requestVersion: version ? Number(version) : undefined,
+          optionId: optionId || undefined,
+        }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveAnswer(key: string, answer: AnswerRecord | null) {
+  if (answer) {
+    const {
+      id,
+      words,
+      date,
+      due,
+      channel,
+      taskId,
+      spaceId,
+      requestVersion,
+      optionId,
+    } = answer;
+    const fields = [
+      id,
+      words,
+      date,
+      due === undefined ? "" : String(due),
+      channel,
+      taskId,
+      spaceId,
+      requestVersion === undefined ? "" : String(requestVersion),
+      optionId ?? "",
+    ];
+    window.sessionStorage.setItem(key, JSON.stringify(fields));
+  } else window.sessionStorage.removeItem(key);
+}
+
+const agentTones = { 1: "tint-1", 2: "tint-2", 3: "tint-3" } as const;
+
+const panelKeys: Readonly<Record<string, readonly string[]>> = {
+  crew: ["T-19", "T-22", "T-51", "T-29"],
+  research: ["T-47", "T-48"],
+  ops: ["T-41", "T-46"],
+} as const;
+
+function TaskList({
+  scene,
+  open,
+  onOpen,
+}: {
+  scene: TaskPageViewProps["scene"];
+  open: boolean;
+  onOpen: (key: string) => void;
+}) {
+  const keys = panelKeys[scene.space] ?? [];
+  return (
+    <div className={styles.tasks}>
+      <h1>Tasks</h1>
+      <ul>
+        {keys.map((key) => {
+          const task = world.tasks.find((entry) => entry.key === key);
+          if (!task) return null;
+          const actor = world.agents.find(({ name }) => name === task.agent);
+          const current = task.key === scene.key;
+          return (
+            <li key={task.key}>
+              <button
+                type="button"
+                className={styles.taskRow}
+                aria-current={open && current ? "true" : undefined}
+                onClick={() => {
+                  onOpen(task.key);
+                }}
+              >
+                <span className={styles.row}>
+                  <Tile
+                    size="md"
+                    tone={actor ? agentTones[actor.tint] : "tint-1"}
+                    letter={Array.from(task.agent)[0] ?? ""}
+                  />
+                  <span className={styles.words}>
+                    <strong>{current ? scene.title : task.title}</strong>
+                    <small>
+                      {current ? scene.word : task.state}, {task.age} ·{" "}
+                      {task.agent}
+                      {actor && (
+                        <HarnessLogo
+                          harness={actor.harness}
+                          presentation="nested"
+                        />
+                      )}
+                    </small>
+                  </span>
+                  <Icon icon={ChevronRight} />
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+export function TaskStory({ state, phone = false }: TaskStoryProps) {
+  return (
+    <TaskScenario key={`${state}-${String(phone)}`} {...{ state, phone }} />
+  );
+}
+
+function TaskScenario({ state, phone = false }: TaskStoryProps) {
+  const [active, setActive] = useState(state);
+  const [started, setStarted] = useState<readonly string[]>([state]);
+  const [shortcuts, setShortcuts] = useState(true);
+  const [focusedOpen, setFocusedOpen] = useState(true);
+  const session = useSpaceStorySession();
+  const [destination, navigateDestination] = useSpaceStoryNavigation();
+  if (destination)
+    return (
+      <SpaceStoryDestination
+        href={destination}
+        phone={phone}
+        session={session}
+        navigate={navigateDestination}
+        onBack={() => {
+          navigateDestination();
+        }}
+      />
+    );
+  function navigate(href: string) {
+    const next = linkedTaskStates[href.split(/[?#]/, 1)[0] ?? ""];
+    if (next) {
+      setStarted((prior) => (prior.includes(next) ? prior : [...prior, next]));
+      setActive(next);
+      setFocusedOpen(true);
+      return;
+    }
+    navigateDestination(href);
+  }
+  return focusedOpen ? (
+    <TaskState
+      key={active}
+      state={active}
+      {...{ phone, started, shortcuts, setShortcuts, navigate }}
+      onCloseFocus={() => {
+        setFocusedOpen(false);
+      }}
+    />
+  ) : (
+    <div className={styles.launch}>
+      <Button
+        size="touch"
+        onClick={() => {
+          setFocusedOpen(true);
+        }}
+      >
+        Open task
+      </Button>
+    </div>
+  );
+}
+
+export function TaskRecordStory({
+  state,
+  phone,
+
+  task,
+  reader,
+  space,
+  canAct,
+  canReview,
+  canAccept = canReview,
+  fullPage = false,
+  compact = "list",
+  availability,
+  unavailableReason,
+  reviewOpen,
+  selectedVersion,
+  resultVersions,
+  fileRecords,
+  taskFiles,
+  submittedHref,
+  workSession,
+  requestMembers,
+  workAccess,
+  sentQuestions,
+  readerFrame,
+  onTestedChange,
+  navigate,
+  onClose,
+  onVerdict,
+  answer,
+}: {
+  state: string;
+  phone: boolean;
+
+  task: Task;
+  reader: string;
+  space: string;
+  canAct: boolean;
+  canReview: boolean;
+  canAccept?: boolean;
+  fullPage?: boolean;
+  compact?: "list" | "board";
+  availability?: TaskPageViewProps["availability"];
+  unavailableReason?: string;
+  reviewOpen?: boolean;
+  selectedVersion?: number;
+  resultVersions?: TaskResultVersions;
+  fileRecords?: FileRecords;
+  taskFiles?: readonly FileRecord[];
+  submittedHref?: string;
+  sentQuestions?: readonly SponsorQuestion[];
+  workSession?: MemberSession;
+  requestMembers?: MemberState;
+  workAccess?: SpaceAccess;
+  readerFrame?: TaskReaderFrame;
+  onTestedChange?: (
+    version: number,
+    tested: TaskPageViewProps["tested"],
+  ) => void;
+  navigate: (href: string) => void;
+  onClose: () => void;
+  onVerdict: TaskPageViewProps["onVerdict"];
+  answer?: ControlledAnswer;
+}) {
+  return (
+    <TaskState
+      state={state}
+      phone={phone}
+
+      started={[state]}
+      shortcuts
+      setShortcuts={() => undefined}
+      navigate={navigate}
+      onCloseFocus={onClose}
+      record={{
+        task,
+        reader,
+        space,
+        canAct,
+        canReview,
+        canAccept,
+        fullPage,
+        compact,
+        availability,
+        unavailableReason,
+        reviewOpen,
+        selectedVersion,
+        resultVersions,
+        fileRecords,
+        taskFiles,
+        submittedHref,
+        workSession,
+        requestMembers,
+        workAccess,
+        sentQuestions,
+        readerFrame,
+        onTestedChange,
+        onVerdict,
+        answer,
+      }}
+    />
+  );
+}
+
+export function addressedSample(
+  sample: ReturnType<typeof taskSample>,
+  task: Task,
+  reader: string,
+  space: string,
+): ReturnType<typeof taskSample> {
+  const canonical =
+    sample.scene.key === task.key && sample.scene.space === space;
+  const original = recordScene(
+    task,
+    reader,
+    space,
+    canonical ? sample.scene : undefined,
+  );
+  const sameResult =
+    canonical &&
+    (original.kind === "result" || original.kind === "delivered") &&
+    sample.files.some(
+      ({ filename, version }) =>
+        filename === task.result &&
+        (version ?? sample.version) === task.version,
+    );
+  const scene =
+    (original.kind === "result" || original.kind === "delivered") && !sameResult
+      ? { ...original, headline: undefined }
+      : original;
+  const deliveredDocument = sameResult && sample.content.delivered?.document;
+  const file = task.result && {
+    id: task.key + "-result",
+    taskId: task.id,
+    spaceId: task.spaceId,
+    title: task.result,
+    filename: task.result,
+    kind: resultKind(task.result),
+    group: "review" as const,
+    version: task.version,
+    summary: task.reviewReason ?? task.reason,
+    preview: "none" as const,
+  };
+  const by = task.reviewActor;
+  const words = task.reviewReason;
+  const reviewNotes = by && words ? [{ who: by, words }] : [];
+  return {
+    ...sample,
+    scene,
+    version: task.version ?? 1,
+    isSponsor: reader === task.sponsor,
+    shortLink: taskShortLink(task.key),
+    canCancelTask: canonical && sample.canCancelTask,
+    historyLocations: sameResult ? sample.historyLocations : undefined,
+    acceptanceAuthority:
+      (sameResult && sample.acceptanceAuthority) ||
+      `An owner or admin of ${world.spaces.find(({ id }) => id === space)?.name ?? "this space"} may accept it.`,
+    nextAsk: undefined,
+    tested: sameResult ? sample.tested : [],
+    earlierTested: sameResult ? sample.earlierTested : [],
+    earlierVerdicts: sameResult ? sample.earlierVerdicts : [],
+    reading: sameResult ? sample.reading : undefined,
+    planSheet: sameResult ? sample.planSheet : "",
+    fileComments: sameResult ? sample.fileComments : [],
+    confidence: sameResult ? sample.confidence : { level: "", words: "" },
+    details: sameResult
+      ? sample.details
+      : { next: "", decisions: [], deadEnd: "", note: task.reviewReason ?? "" },
+    tab: !sameResult && file ? "files" : sample.tab,
+    documents: deliveredDocument
+      ? [deliveredDocument]
+      : sameResult
+        ? sample.documents
+        : [],
+    files: sameResult
+      ? sample.files.map((item) =>
+          deliveredDocument &&
+          task.group === "review" &&
+          item.filename === task.result
+            ? { ...item, group: "review" }
+            : item,
+        )
+      : file
+        ? [file]
+        : [],
+    taskRecord: canonical
+      ? sample.taskRecord
+      : { peopleSteppedIn: reviewNotes },
+    content: canonical
+      ? sample.content
+      : {
+          canceled:
+            task.canceledBy && task.canceledReason
+              ? {
+                  actor: task.canceledBy,
+                  why: task.canceledReason,
+                  at: task.canceledAt,
+                }
+              : undefined,
+          now:
+            scene.kind === "now"
+              ? { headline: task.reason, brief: task.title }
+              : undefined,
+          planned:
+            scene.kind === "planned"
+              ? {
+                  brief:
+                    task.key === "T-68"
+                      ? "Set the order for publishing the Crew help center updates."
+                      : task.reason,
+                  status: scene.word,
+                }
+              : undefined,
+        },
+  };
+}
+
+function TaskState({
+  state,
+  phone,
+
+  started,
+  shortcuts,
+  setShortcuts,
+  navigate,
+  onCloseFocus,
+  record,
+}: {
+  state: string;
+  phone: boolean;
+
+  started: readonly string[];
+  shortcuts: boolean;
+  setShortcuts: (value: boolean) => void;
+  navigate: (href: string) => void;
+  onCloseFocus: () => void;
+  record?: {
+    task: Task;
+    reader: string;
+    space: string;
+    canAct: boolean;
+    canReview: boolean;
+    canAccept: boolean;
+    fullPage: boolean;
+    compact: "list" | "board";
+    availability?: TaskPageViewProps["availability"];
+    unavailableReason?: string;
+    reviewOpen?: boolean;
+    selectedVersion?: number;
+    resultVersions?: TaskResultVersions;
+    fileRecords?: FileRecords;
+    taskFiles?: readonly FileRecord[];
+    submittedHref?: string;
+    sentQuestions?: readonly SponsorQuestion[];
+    workSession?: MemberSession;
+    requestMembers?: MemberState;
+    workAccess?: SpaceAccess;
+    readerFrame?: TaskReaderFrame;
+    onTestedChange?: (
+      version: number,
+      tested: TaskPageViewProps["tested"],
+    ) => void;
+    onVerdict: TaskPageViewProps["onVerdict"];
+    answer?: ControlledAnswer;
+  };
+}) {
+  const [reconnected, setReconnected] = useState(false);
+  const [versionSeen, setVersionSeen] = useState(false);
+  const historical =
+    record?.selectedVersion !== undefined &&
+    record.selectedVersion !== record.task.version;
+  const base = taskSample(
+    historical && record.task.key === "T-19" ? "stale" : state,
+    phone,
+
+    reconnected,
+    versionSeen,
+    started,
+  );
+  let displayedTask = record?.task;
+  if (record && historical && record.selectedVersion !== undefined) {
+    const earlier = record.resultVersions?.[record.selectedVersion]?.decision;
+    const seededReturn =
+      record.task.key === "T-19" &&
+      record.selectedVersion === firstReturn.version;
+    const verdict = earlier?.verdict ?? (seededReturn ? "changes" : undefined);
+    const reason =
+      earlier?.reason ?? (seededReturn ? firstReturn.words : undefined);
+    displayedTask = {
+      ...record.task,
+      version: record.selectedVersion,
+      status: verdict === "changes" ? "returned" : (verdict ?? "to review"),
+      group: verdict === "changes" ? "returned" : verdict ? "done" : "review",
+      reviewActor:
+        earlier?.actor ?? (seededReturn ? firstReturn.who : undefined),
+      reviewReason: reason,
+      reason: reason ?? "Submitted for review",
+      waiter: undefined,
+      ask: undefined,
+      requests: undefined,
+    };
+  }
+  const sample =
+    record && displayedTask
+      ? addressedSample(base, displayedTask, record.reader, record.space)
+      : base;
+  const embedded = record && !record.fullPage ? record.compact : undefined;
+  const returned = Boolean(embedded && record?.task.status === "returned");
+  const [tab, setTab] = useState<TabId>(
+    embedded &&
+      (sample.scene.kind === "result" || sample.scene.kind === "delivered")
+      ? "result"
+      : sample.tab,
+  );
+  const [previewFile, setPreviewFile] = useState<string | null>(
+    sample.previewFile ?? null,
+  );
+  const [resultFile, setResultFile] = useState<string>();
+  const [version, setVersion] = useState<number>(sample.version);
+  const [chapter, setChapter] = useState(sample.chapter);
+  const [dialog, setDialog] = useState<Verdict | null>(sample.dialog ?? null);
+  const [mode, setMode] = useState<Mode>(sample.mode);
+  const [decisionOpen, setDecisionOpen] = useState(
+    record?.reviewOpen ?? sample.decisionOpen,
+  );
+  const [stepUp, setStepUp] = useState(sample.stepUp);
+  const [showComments, setShowComments] = useState(sample.showComments);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [expand, setExpand] = useState(false);
+  const [localVerdict, setLocalVerdict] =
+    useState<ReturnType<typeof webTaskVerdict>>();
+  const [localPriorVerdicts, setLocalPriorVerdicts] = useState<
+    TaskPageViewProps["earlierVerdicts"]
+  >([]);
+  const recorded = record?.resultVersions?.[version]?.decision;
+  const verdict = record
+    ? localVerdict?.verdict === recorded?.verdict &&
+      localVerdict?.actor === recorded?.actor &&
+      localVerdict?.reason === recorded?.reason
+      ? (localVerdict?.verdict ?? null)
+      : null
+    : (localVerdict?.verdict ?? sample.verdict ?? null);
+  const readBasis = {
+    status: record?.task.status,
+    waiter: record?.task.waiter,
+    decision: recorded,
+  };
+  const [verdictBasis, setVerdictBasis] = useState(readBasis);
+  const [decidedNow, setDecidedNow] = useState(false);
+  const [reviewer, setReviewer] = useState<string>();
+  const [cancelReason, setCancelReason] = useState("");
+  const [sponsorQuestions, setSponsorQuestions] = useState<
+    readonly SponsorQuestion[]
+  >([]);
+  const [voidedVerdict, setVoidedVerdict] =
+    useState<TaskPageViewProps["voidedVerdict"]>();
+  const [suggestions, setSuggestions] = useState<readonly Suggestion[]>(
+    sample.content.now?.suggestions ?? [],
+  );
+  const [suggestionCounter, setSuggestionCounter] = useState(
+    suggestions.length,
+  );
+  const [outcomes, setOutcomes] = useState<TestHistory>({});
+  const answerKey = `rowanfield-task-story:${state}:${sample.scene.key}`;
+  const [localAnswer, setLocalAnswer] = useState(() =>
+    initialAnswer(answerKey),
+  );
+  const answerController = record?.answer;
+  const answerRecord = answerController ? answerController.record : localAnswer;
+
+  function updateAnswer(next: AnswerRecord | null) {
+    if (answerController) {
+      answerController.onChange(next);
+    } else {
+      setLocalAnswer(next);
+      saveAnswer(answerKey, next);
+    }
+  }
+
+  useEffect(() => {
+    if (answerController || localAnswer?.due === undefined) return;
+    const timer = window.setTimeout(
+      () => {
+        const settled = { ...localAnswer, due: undefined };
+        setLocalAnswer(settled);
+        saveAnswer(answerKey, settled);
+      },
+      Math.max(0, localAnswer.due - Date.now()),
+    );
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [answerKey, answerController, localAnswer]);
+
+  const availability = record?.availability ?? sample.availability;
+  const storySession = useProvidedStorySession();
+  const questionFacts =
+    embedded || (sample.scene.kind !== "now" && sample.scene.kind !== "failed")
+      ? record?.sentQuestions?.map((question, index) => ({
+          id: "sent-question-" + String(index),
+          label: "Question you sent",
+          value: question.words,
+          sub: question.status,
+        }))
+      : undefined;
+  const showing = answerController
+    ? {
+        ...sample.scene,
+        ask: answerController.addressed ?? sample.scene.ask,
+        answerAlready: answerController.receipt ?? sample.scene.answerAlready,
+        facts: [
+          ...sample.scene.facts,
+          ...(answerController.recordedFacts ?? []),
+          ...(questionFacts ?? []),
+        ],
+      }
+    : sample.scene;
+  const currentScene: typeof showing = voidedVerdict
+    ? {
+        ...showing,
+        status: "to review",
+        word: "To review",
+        tone: "wait",
+        why: "Waiting for review",
+        statusBy: undefined,
+        verdictChannel: undefined,
+      }
+    : recorded
+      ? {
+          ...showing,
+          statusBy: recorded.actor,
+          why: [
+            `${recorded.actor}, ${taskVerdictHistory(recorded, version, "").when}`,
+            "on the web",
+            taskVerdictPartyMark(recorded),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+          verdictChannel: "on the web",
+        }
+      : showing;
+  const canAnswer = record
+    ? record.canAct &&
+      (currentScene.ask?.kind === "verdict"
+        ? record.canReview
+        : !currentScene.ask?.answerer ||
+          currentScene.ask.answerer === currentScene.viewer)
+    : sample.canAnswer;
+  const scene =
+    currentScene.ask && currentScene.ask.kind !== "prompt"
+      ? {
+          ...currentScene,
+          ask: {
+            ...currentScene.ask,
+            chatHint:
+              availability === "ready" &&
+              canAnswer &&
+              !historical &&
+              !stepUp &&
+              !answerRecord &&
+              !currentScene.answerAlready
+                ? sampleRequestChatHint({
+                    request: {
+                      asker: currentScene.ask.who,
+                      kind:
+                        currentScene.ask.kind === "approval"
+                          ? "Approval"
+                          : currentScene.ask.kind === "verdict"
+                            ? "Review"
+                            : "Question",
+                      askBefore: currentScene.ask.approval?.gate,
+                    },
+                    connections: record
+                      ? spaceRequestConnections(
+                          storySession,
+                          currentScene.space,
+                          record.requestMembers ?? record.workSession?.state,
+                        )
+                      : sampleRequestConnections(currentScene.space),
+                    recipient: currentScene.ask.answerer,
+                    reader: currentScene.viewer,
+                    authoringAgents: [currentScene.agent],
+                  })
+                : undefined,
+          },
+        }
+      : currentScene;
+  const earlierVerdicts = record
+    ? [
+        ...Object.entries(record.resultVersions ?? {})
+          .sort(([a], [b]) => Number(b) - Number(a))
+          .flatMap(([value, result]) => {
+            const number = Number(value);
+            if (!result || number > version) return [];
+            const previous = result.priorVerdicts ?? [];
+            return result.decision && number < version
+              ? [
+                  taskVerdictHistory(
+                    result.decision,
+                    number,
+                    `decision:${value}`,
+                  ),
+                  ...previous,
+                ]
+              : previous;
+          }),
+        ...sample.earlierVerdicts.filter(
+          (past) =>
+            past.version < version &&
+            !record.resultVersions?.[past.version]?.decision,
+        ),
+      ]
+    : [...localPriorVerdicts, ...sample.earlierVerdicts];
+  const addressUnavailable =
+    availability === "no-access" || availability === "not-found";
+  const baseFrame = sharedFrame;
+  const frame = { ...baseFrame, ...record?.readerFrame };
+  const selected = frame.spaces.find(({ id }) => id === scene.space);
+  const person = [world.me, ...world.people].find(
+    ({ name }) => name === scene.viewer,
+  );
+  const panel = sample.layout === "panel" && !expand;
+  const taskHref = taskAddress(scene);
+  const tasksHref = routePath("tasks", {
+    namespace: "rowanfield",
+    space: scene.space,
+  });
+  const goBack = record?.fullPage ? onCloseFocus : undefined;
+  const task = record?.task;
+  const result = task?.result;
+  const fileLink = fileHref(faq.name, task?.key ?? scene.key);
+  const deleted = record?.fileRecords?.[fileLink]?.versions.find(
+    ({ number }) => number === version,
+  )?.deleted;
+  const taskFiles =
+    record?.taskFiles ??
+    sample.files.map((file) => {
+      if (!file.filename) return file;
+      const path = fileHref(file.filename, scene.key);
+      const copy = record?.fileRecords?.[path]?.versions.find(
+        ({ number }) =>
+          number ===
+          (file.group === "review" ? version : (file.version ?? version)),
+      );
+      if (!copy?.deleted) return file;
+      const tombstone = tombstoneWords(copy.deleted);
+      return {
+        ...file,
+        summary: tombstone,
+        tombstone,
+        preview: "none" as const,
+        document: undefined,
+        download: undefined,
+        url: undefined,
+        asset: undefined,
+        hiddenRun: undefined,
+      };
+    });
+  const deletedDocs = new Set(
+    taskFiles.filter(({ tombstone }) => tombstone).map(({ id }) => id),
+  );
+  const lead =
+    record?.submittedHref &&
+    (taskFiles.find(
+      (file) => file.group !== "support" && file.filename === result,
+    ) ??
+      taskFiles.find((file) => file.group !== "support"));
+  const deliverable = result
+    ? task.key === "T-19"
+      ? {
+          title: faq.title,
+          summary: deleted
+            ? `${faq.name} · ${tombstoneWords(deleted)}`
+            : `${faq.name} · Version ${String(version)} · ${String(faq.pages.length)} pages`,
+          href: fileLink + "?v=" + String(version),
+          cover: !deleted,
+        }
+      : lead
+        ? {
+            title: lead.title,
+            summary: [lead.filename, fileKindName(lead.kind)]
+              .filter(Boolean)
+              .join(" · "),
+            href: record.submittedHref,
+          }
+        : {
+            title: result,
+            summary: {
+              sheet: "Spreadsheet",
+              deck: "Slide deck",
+              document: result.endsWith(".md") ? "Markdown" : "Document",
+            }[resultKind(result)],
+          }
+    : undefined;
+  const taskView = (
+    <TaskPageView
+      {...sample}
+      files={taskFiles}
+      taskId={scene.id}
+      taskKey={scene.key}
+      namespace={world.org.slug}
+      spaceId={scene.spaceId}
+      spaceSlug={scene.space}
+      navigation={sampleNavigation(frame, navigate, canAnswer)}
+      documents={sample.documents.filter(({ id }) => !deletedDocs.has(id))}
+      scene={scene}
+      embedded={embedded}
+      availability={availability}
+      unavailableReason={record?.unavailableReason}
+      returnedPrompt={
+        returned && record?.canAct
+          ? compactTaskPrompt(record.task, record.reader)
+          : undefined
+      }
+      deliverable={deliverable}
+      waitingOnReviewer={
+        task?.href &&
+        task.version !== undefined &&
+        task.waiter &&
+        task.waiter !== scene.viewer &&
+        record?.workSession?.state?.taskWork?.[task.href]?.assignment
+          ?.version === task.version
+          ? `Waiting on ${task.waiter}${record.canAccept ? " · You can also decide" : ""}`
+          : sample.waitingOnReviewer
+      }
+      nameVerdictVersion={record ? true : undefined}
+      canAct={record?.canAct ?? sample.canAct}
+      canAccept={record?.canAccept ?? sample.canAccept}
+      canAnswer={canAnswer}
+      canCancelTask={record?.canAct === false ? false : sample.canCancelTask}
+      reviewers={
+        record?.workSession
+          ? taskReviewers(record.space, record.reader, record.workSession.state)
+          : sample.reviewers
+      }
+      canRequestReview={
+        (record?.canAct ?? sample.canAct) &&
+        scene.kind === "delivered" &&
+        scene.viewer === scene.sponsor
+      }
+      canDecideResult={record?.canReview ?? sample.canAct}
+      content={{
+        ...sample.content,
+        now: sample.content.now && { ...sample.content.now, suggestions },
+      }}
+      onSuggest={(words) => {
+        setSuggestions((prior) => [
+          ...prior,
+          {
+            id: `suggestion-${String(suggestionCounter)}`,
+            words,
+            sent: "just now",
+          },
+        ]);
+        setSuggestionCounter((count) => count + 1);
+      }}
+      onWithdrawSuggestion={(id) => {
+        setSuggestions((prior) =>
+          prior.map((suggestion) =>
+            suggestion.id === id
+              ? { ...suggestion, withdrawn: true }
+              : suggestion,
+          ),
+        );
+      }}
+      layout={panel ? "panel" : "page"}
+      ownAgentWork={sample.isSponsor}
+      backHref={routePath("namespace", { namespace: "rowanfield" })}
+      taskHref={taskHref}
+      planSheetHref="https://sheets.rowanfield.example/crew/plan"
+      panelOpen={panelOpen}
+      onPanelOpenChange={setPanelOpen}
+      panelList={
+        <TaskList
+          scene={scene}
+          open={panelOpen}
+          onOpen={(key) => {
+            if (key === scene.key) setPanelOpen(true);
+            else navigate(taskAddress({ key, space: scene.space }));
+          }}
+        />
+      }
+      onCloseFocus={undefined}
+      tab={tab}
+      onTabChange={setTab}
+      previewFile={previewFile}
+      onPreviewFileChange={setPreviewFile}
+      resultFile={resultFile}
+      onResultFileChange={setResultFile}
+      version={version}
+      onVersionChange={setVersion}
+      chapter={chapter}
+      onChapterChange={setChapter}
+      mode={mode}
+      onModeChange={setMode}
+      dialog={dialog}
+      onDialogChange={(next) => {
+        if (next) setVerdictBasis(readBasis);
+        setDialog(next);
+      }}
+      decisionOpen={decisionOpen}
+      onDecisionOpenChange={(open) => {
+        if (open) setVerdictBasis(readBasis);
+        setDecisionOpen(open);
+      }}
+      stepUp={stepUp}
+      onStepUpChange={setStepUp}
+      showComments={showComments}
+      onShowCommentsChange={setShowComments}
+      verdict={verdict}
+      verdictReason={verdict ? localVerdict?.reason : recorded?.reason}
+      earlierVerdicts={earlierVerdicts}
+      decidedNow={decidedNow}
+      reviewer={reviewer}
+      cancelReason={cancelReason}
+      sponsorQuestions={
+        record?.sentQuestions ??
+        (record?.workSession && task?.href
+          ? (record.workSession.state?.taskWork?.[task.href]?.questions?.filter(
+              (item) => item.by === scene.viewer,
+            ) ?? [])
+          : sponsorQuestions)
+      }
+      answerRecord={answerRecord}
+      voidedVerdict={voidedVerdict}
+      undoable={answerRecord?.due !== undefined}
+      tested={
+        record?.resultVersions?.[version]?.tested ??
+        outcomes[version] ??
+        (version === 1 ? sample.earlierTested : sample.tested)
+      }
+      stale={historical || sample.stale}
+      latestVersion={
+        record?.task.version ?? (sample.stale ? 2 : sample.version)
+      }
+      staleFromVersion={
+        historical ? record.selectedVersion : sample.stale ? 1 : undefined
+      }
+      navigate={(href) => {
+        if (panel && href === taskHref) setExpand(true);
+        else navigate(href);
+      }}
+      onBack={
+        goBack ??
+        (() => {
+          navigate(routePath("namespace", { namespace: "rowanfield" }));
+        })
+      }
+      onRetry={() => {
+        setReconnected(true);
+      }}
+      onLatest={() => {
+        if (historical && record.task.version !== undefined) {
+          navigate(taskHref + "?view=review&v=" + String(record.task.version));
+          return;
+        }
+        setVersionSeen(true);
+      }}
+      onVerdict={(next, openVersion, reason) => {
+        if (historical || sample.stale || openVersion !== version) {
+          setVersionSeen(true);
+          return false;
+        }
+        if (
+          record &&
+          (verdictBasis.status !== readBasis.status ||
+            verdictBasis.waiter !== readBasis.waiter ||
+            verdictBasis.decision !== readBasis.decision ||
+            !record.onVerdict(next, openVersion, reason))
+        )
+          return false;
+        if (!record) {
+          const actor =
+            sample.scene.statusBy ??
+            (sample.verdict === "accepted" ? sample.scene.viewer : undefined);
+          const prior = localVerdict
+            ? taskVerdictHistory(
+                localVerdict,
+                version,
+                `local:${String(localPriorVerdicts.length)}`,
+              )
+            : actor &&
+                !sample.earlierVerdicts.some(
+                  (past) => past.version === version,
+                ) &&
+                (sample.verdict === "accepted" ||
+                  sample.scene.word === "Accepted")
+              ? {
+                  id: `${taskHref}:${String(version)}:seed-accepted`,
+                  who: actor,
+                  version,
+                  when: sample.scene.why.startsWith(
+                    `${actor.split(" ")[0] ?? actor}, `,
+                  )
+                    ? sample.scene.why.slice(
+                        (actor.split(" ")[0] ?? actor).length + 2,
+                      )
+                    : "",
+                  words: [
+                    `Accepted v${String(version)}`,
+                    taskVerdictPartyMark({
+                      actor,
+                      ownAgentWork: actor === sample.scene.sponsor,
+                    }),
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                  channel: sample.scene.verdictChannel ?? "",
+                }
+              : undefined;
+          if (prior) setLocalPriorVerdicts((earlier) => [prior, ...earlier]);
+        }
+        setLocalVerdict(
+          webTaskVerdict(next, scene.viewer, scene.sponsor, reason),
+        );
+        setDecidedNow(true);
+        return true;
+      }}
+      onAnswer={(request, response, channel) => {
+        const optionId = "optionId" in response ? response.optionId : undefined;
+        const words =
+          "text" in response
+            ? response.text
+            : request.options?.find(({ id }) => id === optionId)?.label;
+        if (!words) return;
+        const answer = {
+          id: request.id,
+          taskId: request.taskId,
+          spaceId: request.spaceId,
+          requestVersion: request.version,
+          optionId,
+          words,
+          date: storyDate,
+          due: "hold" in response ? Date.now() + responseDelay : undefined,
+          channel,
+        };
+        updateAnswer(answer);
+      }}
+      onUndoAnswer={() => {
+        updateAnswer(null);
+      }}
+      onReview={(name) => {
+        if (
+          record?.workSession &&
+          record.workAccess &&
+          task?.version !== undefined
+        )
+          changeTaskWork(record.workSession, record.workAccess, task, {
+            kind: "review",
+            reviewer: name,
+            version: task.version,
+          });
+        else setReviewer(name);
+      }}
+      onTest={(id, result, evidence, testedVersion) => {
+        const next = (
+          record?.resultVersions?.[testedVersion]?.tested ??
+          outcomes[testedVersion] ??
+          (testedVersion === 1 ? sample.earlierTested : sample.tested)
+        ).map((item) =>
+          item.id !== id
+            ? item
+            : {
+                ...item,
+                state: result,
+                who: scene.viewer,
+                when: "just now",
+                words:
+                  evidence === ("evidence" in item ? item.evidence : undefined)
+                    ? undefined
+                    : evidence,
+              },
+        );
+        if (record?.onTestedChange) record.onTestedChange(testedVersion, next);
+        else setOutcomes((prior) => ({ ...prior, [testedVersion]: next }));
+      }}
+      onCancel={(reason) => {
+        if (record?.workSession && record.workAccess && task)
+          changeTaskWork(record.workSession, record.workAccess, task, {
+            kind: "cancel",
+            reason,
+            at: Date.now(),
+          });
+        else setCancelReason(reason);
+      }}
+      onAskSponsor={(topic, words) => {
+        if (record?.workSession && record.workAccess && task)
+          changeTaskWork(record.workSession, record.workAccess, task, {
+            kind: "question",
+            topic,
+            words,
+          });
+        else setSponsorQuestions((prior) => [...prior, { topic, words }]);
+      }}
+      onTakeBackVerdict={() => {
+        setVoidedVerdict({
+          who: scene.viewer,
+          version,
+          words: scene.why,
+          channel: scene.verdictChannel ?? "on the web",
+          when: storyDate,
+          mark: `taken back by ${scene.viewer} (Not me)`,
+        });
+      }}
+    />
+  );
+
+  if (record && !record.fullPage) return taskView;
+  const framed = (
+    <SampleAppFrame
+      {...frame}
+      viewer={
+        record?.readerFrame?.viewer ??
+        (person
+          ? {
+              name: person.name,
+              email: person.email,
+              initial: person.initial,
+            }
+          : frame.viewer)
+      }
+      area="spaces"
+      section={addressUnavailable ? undefined : "tasks"}
+      spaceId={addressUnavailable ? undefined : scene.space}
+      spaces={
+        addressUnavailable
+          ? frame.spaces.filter(({ id }) => id !== scene.space)
+          : frame.spaces
+      }
+      searchGroups={
+        addressUnavailable
+          ? frame.searchGroups.map((group) => ({
+              ...group,
+              items: group.items.filter(
+                (item) =>
+                  item.id !== scene.space &&
+                  item.description !== selected?.name,
+              ),
+            }))
+          : frame.searchGroups
+      }
+      breadcrumb={
+        addressUnavailable
+          ? undefined
+          : {
+              ancestors: [
+                {
+                  label: selected?.name ?? "Spaces",
+                  href:
+                    selected?.href ??
+                    routePath("namespace", { namespace: "rowanfield" }),
+                },
+                ...(!panel && availability !== "loading"
+                  ? [{ label: "Tasks", href: tasksHref }]
+                  : []),
+              ],
+              current:
+                panel || availability === "loading"
+                  ? "Tasks"
+                  : sample.long
+                    ? "Task"
+                    : scene.title,
+            }
+      }
+      onNavigate={navigate}
+      onSearchSelect={({ id }) => {
+        if (record?.readerFrame?.searchGroups) navigate(id);
+      }}
+      onCreateSpace={() => {
+        navigate(routePath("namespace", { namespace: "rowanfield" }));
+      }}
+      singleKeyShortcuts={shortcuts}
+      onSingleKeyShortcutsChange={setShortcuts}
+      scrollPhoneWorkspace
+      onSignOut={() => {
+        navigate(routePath("sign_in"));
+      }}
+    >
+      {goBack && (
+        <Button variant="ghost" size={phone ? "touch" : "lg"} onClick={goBack}>
+          Back
+        </Button>
+      )}
+      {taskView}
+    </SampleAppFrame>
+  );
+  return <SpaceStoryLinks navigate={navigate}>{framed}</SpaceStoryLinks>;
+}
+
+export type AddressedTaskVerdict = (
+  key: string,
+  verdict: Verdict,
+  version: number,
+  note?: string,
+) => boolean;
+
+export type AddressedTaskTested = (
+  href: string,
+  version: number,
+  tested: TaskPageViewProps["tested"],
+) => void;
+
+export interface TaskReviewSession {
+  records: readonly Task[];
+  results: TaskResultHistory;
+  onVerdict: AddressedTaskVerdict;
+  onTested: AddressedTaskTested;
+}
+
+export function AddressedTaskStory({
+  href,
+  phone,
+
+  authority,
+  records,
+  answer,
+  requestMembers,
+  results,
+  fileRecords,
+  readerFrame,
+  onVerdict,
+  onTested,
+  onBack,
+  onNavigate,
+}: {
+  href: string;
+  phone: boolean;
+
+  authority: TaskAuthority;
+  records?: readonly Task[];
+  answer?: ControlledAnswer;
+  requestMembers?: MemberState;
+  results?: TaskResultHistory;
+  fileRecords?: FileRecords;
+  readerFrame?: TaskReaderFrame;
+  onVerdict?: AddressedTaskVerdict;
+  onTested?: AddressedTaskTested;
+  onBack: () => void;
+  onNavigate: (href: string) => void;
+}) {
+  const selected = addressedTask(href, authority, records);
+  const canonical = linkedTaskStates[href.split(/[?#]/, 1)[0] ?? ""];
+  const scenario = canonical
+    ? taskSample(canonical, phone, false, false, [])
+    : undefined;
+  const original: Task | undefined =
+    selected?.task ??
+    (scenario
+      ? {
+          id: scenario.scene.id,
+          spaceId: scenario.scene.spaceId,
+          key: scenario.scene.key,
+          title: scenario.scene.title,
+          status: "working",
+          group: "working",
+          sponsor: scenario.scene.sponsor,
+          agent: scenario.scene.agent,
+          reason: scenario.scene.why,
+          href: taskAddress(scenario.scene),
+        }
+      : undefined);
+  const space = selected?.space ?? scenario?.scene.space;
+  if (!original || !space)
+    return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
+
+  const url = new URL(href, "https://lorebay.example.com");
+  const versions = results?.[url.pathname];
+  const task = taskWithRecordedVerdict(original, results, authority);
+  const permissions = reviewPermissions(task, authority);
+  const canAct = authority.writable && authority.role !== "Viewer";
+  return (
+    <TaskRecordStory
+      key={href}
+      fullPage
+      state={
+        selected ? fixtureState(task, "default") : (canonical ?? "working")
+      }
+      phone={phone}
+
+      task={task}
+      reader={authority.name}
+      space={space}
+      canAct={canAct}
+      reviewOpen={url.searchParams.get("view") === "review"}
+      canReview={permissions.mayReview}
+      canAccept={permissions.mayAccept}
+      answer={answer}
+      requestMembers={requestMembers}
+      resultVersions={versions}
+      fileRecords={fileRecords}
+      readerFrame={readerFrame}
+      onTestedChange={
+        onTested &&
+        ((version, tested) => {
+          if (canAct && task.version === version)
+            onTested(url.pathname, version, tested);
+        })
+      }
+      onClose={onBack}
+      navigate={onNavigate}
+      onVerdict={(verdict, version, note) => {
+        if (!mayGiveTaskVerdict(task, authority, verdict, version, note))
+          return false;
+        return onVerdict?.(task.key, verdict, version, note) ?? false;
+      }}
+    />
+  );
+}
