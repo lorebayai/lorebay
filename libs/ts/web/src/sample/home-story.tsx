@@ -256,8 +256,10 @@ export function HomeStory({
   state,
   phone,
   linked,
-  webBase = "",
+  webBase: suppliedBase,
 }: HomeStoryProps) {
+  const inheritedBase = useContext(FrameWebBase);
+  const webBase = suppliedBase ?? inheritedBase;
   return (
     <FrameWebBase.Provider value={webBase}>
       <HomeScenario

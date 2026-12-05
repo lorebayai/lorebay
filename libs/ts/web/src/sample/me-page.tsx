@@ -604,6 +604,7 @@ export function ProfileStory({
 type NotificationScenario =
   | "default"
   | "request-email"
+  | "request-only"
   | "waiting-off"
   | "digest"
   | "digest-off"
@@ -632,7 +633,7 @@ export function NotificationSettingsStory({
     requestEmails: state !== "waiting-off",
     digest: {
       ...notificationPreferences.digest,
-      enabled: state !== "digest-off",
+      enabled: state !== "digest-off" && state !== "request-only",
       frequency: state === "weekly" ? ("weekly" as const) : ("daily" as const),
       timeZone:
         state === "worst-case"

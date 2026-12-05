@@ -76,6 +76,7 @@ import {
   type RequestAssignment,
 } from "./request-assignment";
 import { rosterFixtures } from "./space-members";
+import { PersonalNamespaceStory } from "./personal-first-space-story";
 import {
   accessLost,
   activityTime,
@@ -123,6 +124,9 @@ export type Scenario = {
   alsoQuestion?: boolean;
   initialRequest?: string;
   readerId?: string;
+  onDecisionAttempt?: (
+    ...input: Parameters<InboxViewProps["onDecision"]>
+  ) => void;
   onRoutedNavigate?: (href: string, returnToRequest?: string) => void;
   linkedFrame?: Pick<
     InboxFrameOptions,
@@ -277,6 +281,7 @@ export function InboxStory({
   refuseFirstApproval,
   alsoQuestion,
   initialRequest,
+  onDecisionAttempt,
   linkedFrame,
   linkedQueue,
   onRoutedNavigate,
@@ -973,6 +978,7 @@ export function InboxStory({
         onOrderChange={setOrder}
         onSelect={setSelected}
         onDecision={(subject, binding, answer, details) => {
+          onDecisionAttempt?.(subject, binding, answer, details);
           if (linkedQueue)
             return linkedQueue.onDecision(subject, binding, answer, details);
           const id = subject.id;
@@ -1133,7 +1139,13 @@ export function InboxStory({
 }
 
 type OwnAgentLanded =
-  "unavailable" | "offline" | "read-only" | "elsewhere" | "error" | "grouped";
+  | "unavailable"
+  | "offline"
+  | "read-only"
+  | "elsewhere"
+  | "error"
+  | "grouped"
+  | "held";
 
 const decidedElsewhere: Outcome = {
   verb: "Approved",
@@ -1151,26 +1163,17 @@ function secondApproval(state: OwnAgentState = "waiting"): OwnAgentApproval {
   };
 }
 
-function decidedApproval(
-  verb: string,
-  dailyLimit: boolean,
-  make: (state: OwnAgentState) => OwnAgentApproval,
-) {
-  if (verb === "Declined") return make("declined");
-  return make(dailyLimit ? "waiting" : "decided");
-}
-
 export function OwnAgentInboxStory({
   kind,
   state = "waiting",
   phone: phoneStory = false,
-  dailyLimit = false,
+  refuseFirstApproval = false,
   landed,
 }: {
   kind: OwnAgentCase;
   state?: OwnAgentState;
   phone?: boolean;
-  dailyLimit?: boolean;
+  refuseFirstApproval?: boolean;
   landed?: OwnAgentLanded;
 }) {
   const webBase = useContext(FrameWebBase);
@@ -1178,9 +1181,16 @@ export function OwnAgentInboxStory({
   const narrow = useMedia(settingsCompactViewport);
   const phone = phoneStory || narrow;
   const grouped = landed === "grouped";
+  const personal = useSpaceStorySession([], undefined, "no-space");
+  const [created, setCreated] = useState(false);
   const [approval, setApproval] = useState(() => ownAgentApproval(kind, state));
   const [other, setOther] = useState(() => secondApproval());
-  const [error, setError] = useState(landed === "error");
+  const [error, setError] = useState(
+    landed === "error"
+      ? "Your approval wasn’t recorded. Approve again."
+      : undefined,
+  );
+  const [refuse, setRefuse] = useState(refuseFirstApproval);
   const [tab, setTab] = useState<InboxTab>("waiting");
   const [selected, setSelected] = useState<InboxSelection>(() => ({
     id: grouped ? "R-fold" : approval.id,
@@ -1234,6 +1244,16 @@ export function OwnAgentInboxStory({
     },
   } satisfies InboxFrameOptions & typeof routeScope;
   const mountedFrame = mountedStoryFrame(frame, webBase);
+  if (created)
+    return (
+      <PersonalNamespaceStory
+        session={personal}
+        phone={phone}
+        navigate={(href) => {
+          if (href === routePath("inbox")) setCreated(false);
+        }}
+      />
+    );
   const inbox = (
     <InboxView
       phone={phone}
@@ -1278,7 +1298,38 @@ export function OwnAgentInboxStory({
       namespaceId={world.org.slug}
       navigation={sampleNavigation(frame, mountedFrame.onNavigate)}
       decisions={Object.fromEntries(
-        [request, otherRequest].map((item) => [item.id, decisionActions(item)]),
+        [request, otherRequest].map((item) => {
+          const actions = decisionActions(item);
+          const approved = actions.inline.Approved;
+          const items =
+            item.id === other.id
+              ? 3
+              : kind === "three"
+                ? 3
+                : kind === "twelve"
+                  ? 12
+                  : 1;
+          const label =
+            items > 1 ? `Approve ${String(items)} items` : "Approve";
+          return [
+            item.id,
+            {
+              ...actions,
+              inline: {
+                ...actions.inline,
+                Approved: approved && {
+                  ...approved,
+                  label,
+                  accessibleName: `${label}: ${item.question}`,
+                },
+              },
+              approveBlocked:
+                landed === "held"
+                  ? "The launch items are still under review."
+                  : undefined,
+            },
+          ];
+        }),
       )}
       tab={tab}
       filters={filters}
@@ -1289,11 +1340,7 @@ export function OwnAgentInboxStory({
       offline={landed === "offline"}
       canDecide={landed === "read-only" ? () => false : undefined}
       remoteOutcome={landed === "elsewhere" ? approval.id : undefined}
-      errors={
-        error
-          ? { [approval.id]: "Your approval wasn’t recorded. Approve again." }
-          : undefined
-      }
+      errors={error ? { [approval.id]: error } : undefined}
       unavailable={
         landed === "unavailable"
           ? {
@@ -1310,28 +1357,46 @@ export function OwnAgentInboxStory({
       onOrderChange={setOrder}
       onSelect={setSelected}
       onDecision={(subject, binding) => {
-        if (
-          subject.namespaceId !== world.org.slug ||
-          subject.spaceId !== request.target.spaceId ||
-          subject.targetId !== subject.id ||
-          binding.version !== 1
-        )
+        const selectedRequest =
+          subject.id === other.id && grouped ? otherRequest : request;
+        const current = selectedRequest.ownAgentApproval;
+        const verb = decisionVerb(selectedRequest, subject, binding);
+        if (!current || !verb || ownAgentApprovalSettled(current)) return;
+        if (verb === "Approved" && refuse) {
+          setRefuse(false);
+          setError(
+            "Sharing is temporarily unavailable. This request is still open. Try again later.",
+          );
           return;
-        const verb =
-          binding.operation === "decline_request" ? "Declined" : "Approved";
-        setError(false);
-        if (subject.id === other.id && !ownAgentApprovalSettled(other)) {
-          const next = decidedApproval(verb, dailyLimit, secondApproval);
-          setOther(next);
-          const outcome = ownAgentOutcome(next, true);
-          return outcome ? { outcome } : undefined;
         }
-        if (subject.id !== approval.id || ownAgentApprovalSettled(approval))
-          return;
-        const next = decidedApproval(verb, dailyLimit, (result) =>
-          ownAgentApproval(kind, result),
-        );
-        setApproval(next);
+        if (kind === "create" && verb === "Approved") {
+          const space = personal.createPersonalSpace(
+            {
+              name: "Launch notes",
+              slug: "launch-notes",
+              visibility: "Private",
+            },
+            {
+              actorId: personal.personalHolder.id,
+              namespace: personal.personalNamespace.slug,
+              revision: personal.personalRevision,
+            },
+          );
+          if (!space) {
+            setError("This space changed. The request is still open.");
+            return;
+          }
+          setCreated(true);
+        }
+        setError(undefined);
+        const nextState = verb === "Declined" ? "declined" : "decided";
+        const next =
+          current.id === other.id
+            ? secondApproval(nextState)
+            : ownAgentApproval(kind, nextState);
+        if (current.id === other.id) setOther(next);
+        else setApproval(next);
+        if (grouped) setSelected({ id: "R-fold", section: "queue" });
         const outcome = ownAgentOutcome(next, true);
         return outcome ? { outcome } : undefined;
       }}

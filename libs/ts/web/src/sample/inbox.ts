@@ -1417,7 +1417,7 @@ export function ownAgentApproval(
   const words =
     state === "decided"
       ? creates
-        ? "Launch notes prepared"
+        ? "Launch notes created"
         : "Launch material shared"
       : state === "declined"
         ? creates
@@ -1436,15 +1436,15 @@ export function ownAgentApproval(
       tone: "tint-2",
       sponsor: ownAgentViewer.name,
     },
-    kind: creates ? "prepare_launch_notes" : "share_launch_material",
-    verb: creates ? "Prepare" : "Share",
+    kind: creates ? "create_launch_space" : "share_launch_material",
+    verb: creates ? "Create" : "Share",
     title: creates
-      ? "Prepare launch notes"
+      ? "Create Launch notes"
       : scenario === "one"
         ? "Share the Crew FAQ"
         : `Share ${String(count)} launch items`,
     facts: creates
-      ? [{ label: "Space", value: "Crew launch" }]
+      ? [{ label: "Namespace", value: world.me.personal }]
       : items.length > 1
         ? [{ label: "Items", value: items.join(", ") }]
         : [],

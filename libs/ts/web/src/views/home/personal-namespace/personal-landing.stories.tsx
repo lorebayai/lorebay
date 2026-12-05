@@ -1,0 +1,452 @@
+import { Button } from "@lorebay/ui/button";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { world } from "@lorebay/ui/story-data";
+import { expect, waitFor, within } from "storybook/test";
+import { useState } from "react";
+import { everySurface } from "../../../release";
+import { routePath } from "../../../routes";
+import { FrameWebBase } from "../../../shell/app-frame";
+import { noSpacesFrame, sampleNavigation } from "../../../sample/frame";
+import { mountedStoryFrame } from "../../../sample/frame-search";
+import { PersonalNamespaceStory } from "../../../sample/personal-first-space-story";
+import {
+  personalSpaceData,
+  type PersonalStart,
+} from "../../../sample/personal-space";
+import {
+  currentPersonalSpace,
+  PersonalSpaceDestination,
+} from "../../../sample/personal-space-route";
+import { personalSettingsLinks } from "../../../sample/personal-settings-links";
+import { sampleReader } from "../../../sample/story-account";
+import { refuseClipboard } from "../../../sample/story-clipboard";
+import { useSpaceStorySession } from "../../../sample/story-session";
+import { framePerson } from "../../../sample/space-access";
+import type { PersonalLandingState } from "./personal-namespace-model";
+import { PersonalLandingView } from "./personal-landing-view";
+
+type Scenario =
+  | "empty"
+  | "home-setup"
+  | "personal-space"
+  | "personal-home"
+  | "loading"
+  | "unknown"
+  | "no-access"
+  | "offline"
+  | "offline-cached"
+  | "updates"
+  | "worst-case"
+  | "other-reader"
+  | "stale-create";
+
+const withoutPersonalSpaces = new Set(
+  [...everySurface].filter((surface) => surface !== "personal_spaces"),
+);
+
+function PersonalLandingStory({
+  initial,
+  phone = false,
+  webBase = "",
+}: {
+  initial: Scenario;
+  phone?: boolean;
+  webBase?: string;
+}) {
+  const personalStart: PersonalStart =
+    initial === "home-setup"
+      ? "first-space"
+      : initial === "personal-space" || initial === "personal-home"
+        ? "field-notes"
+        : "no-space";
+  const alternate =
+    initial === "other-reader"
+      ? framePerson("dana")
+      : initial === "worst-case"
+        ? framePerson(world.worstCase.long.id)
+        : undefined;
+  const reader = alternate && sampleReader(alternate);
+  const session = useSpaceStorySession([], undefined, personalStart, reader);
+  const { space } = currentPersonalSpace(session);
+  const [href, setHref] = useState(
+    initial === "personal-space"
+      ? space.href
+      : initial === "personal-home" || initial === "home-setup"
+        ? routePath("home")
+        : session.personalNamespace.href,
+  );
+  const [visited, setVisited] = useState<string>();
+  const [state, setState] = useState(initial);
+  function navigate(next: string) {
+    setVisited(next);
+    setHref(next);
+  }
+  const retry = () => {
+    setState("empty");
+  };
+  const frame = {
+    ...noSpacesFrame,
+    namespace: session.personalNamespace,
+    viewer: session.personalIdentity?.viewer ?? noSpacesFrame.viewer,
+    accountLinks: { personal: personalSettingsLinks },
+    singleKeyShortcuts: session.shortcuts,
+    onSignOut: () => {
+      navigate(routePath("sign_in"));
+    },
+    released: state === "updates" ? withoutPersonalSpaces : undefined,
+    onNavigate: navigate,
+  };
+  const landingState: PersonalLandingState | undefined =
+    state === "loading"
+      ? { state }
+      : state === "unknown" || state === "no-access"
+        ? { state, backHref: session.personalNamespace.href }
+        : state === "offline"
+          ? { state, onRetry: retry }
+          : state === "offline-cached"
+            ? { state, onRetry: retry, onCreateSpace: retry }
+            : state === "updates"
+              ? {
+                  state: "ready",
+                  updates: [
+                    {
+                      id: "launch-notes",
+                      title: "Launch notes prepared",
+                      detail: "Harbor prepared the launch notes you approved.",
+                    },
+                  ],
+                }
+              : undefined;
+  const mounted = mountedStoryFrame(
+    {
+      ...frame,
+      onNavigate: (next) => {
+        if (landingState) retry();
+        navigate(next);
+      },
+    },
+    webBase,
+  );
+  const navigation = sampleNavigation(frame, mounted.onNavigate);
+  return (
+    <FrameWebBase.Provider value={webBase}>
+      {webBase && <output aria-label="Current address">{visited}</output>}
+      {state === "stale-create" && (
+        <Button
+          onClick={() => {
+            session.setPersonalSettings(() => ({
+              ...personalSpaceData("Field draft"),
+              deleted: true,
+            }));
+          }}
+        >
+          Refresh the space list
+        </Button>
+      )}
+      {landingState ? (
+        <PersonalLandingView
+          {...landingState}
+          frame={mounted}
+          navigation={navigation}
+          phone={phone}
+          location="spaces"
+        />
+      ) : href === session.personalNamespace.href ||
+        (initial === "home-setup" && href === routePath("home")) ? (
+        <PersonalNamespaceStory
+          session={session}
+          phone={phone}
+          navigate={navigate}
+          location={href === routePath("home") ? "home" : "spaces"}
+        />
+      ) : (
+        <PersonalSpaceDestination
+          href={href}
+          phone={phone}
+          session={session}
+          navigate={navigate}
+          onBack={() => {
+            navigate(session.personalNamespace.href);
+          }}
+        />
+      )}
+    </FrameWebBase.Provider>
+  );
+}
+
+const meta = {
+  title: "Catch-up/Catch up/Home/Personal namespace",
+  component: PersonalLandingStory,
+  parameters: { layout: "fullscreen" },
+  args: { initial: "empty" },
+} satisfies Meta<typeof PersonalLandingStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+function story(initial: Scenario, name: string, phone = false): Story {
+  return {
+    name: phone ? `${name} on a phone` : name,
+    args: { initial, phone },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+    render: (args) => <PersonalLandingStory key={args.initial} {...args} />,
+  };
+}
+
+export const NoSpace: Story = {
+  ...story("empty", "A personal namespace with no space"),
+  name: "A personal namespace with no space",
+};
+export const NoSpacePhone: Story = {
+  ...story("empty", "A personal namespace with no space", true),
+  name: "A personal namespace with no space on a phone",
+};
+export const HomeSetup: Story = {
+  ...story("home-setup", "Set up with your agent"),
+  name: "Set up with your agent",
+};
+export const HomeSetupPhone: Story = {
+  ...story("home-setup", "Set up with your agent", true),
+  name: "Set up with your agent on a phone",
+};
+export const FromPersonalSpace: Story = {
+  ...story("personal-space", "Return from your space"),
+  name: "Return from your space",
+};
+export const FromPersonalSpacePhone: Story = {
+  ...story("personal-space", "Return from your space", true),
+  name: "Return from your space on a phone",
+};
+export const PersonalHome: Story = {
+  ...story("personal-home", "Personal Home"),
+  name: "Personal Home",
+};
+export const PersonalHomePhone: Story = {
+  ...story("personal-home", "Personal Home", true),
+  name: "Personal Home on a phone",
+};
+export const Loading: Story = {
+  ...story("loading", "Loading"),
+  name: "Loading",
+};
+export const LoadingPhone: Story = {
+  ...story("loading", "Loading", true),
+  name: "Loading on a phone",
+};
+export const NotFound: Story = {
+  ...story("unknown", "Not found"),
+  name: "Not found",
+};
+export const NotFoundPhone: Story = {
+  ...story("unknown", "Not found", true),
+  name: "Not found on a phone",
+};
+export const NoAccess: Story = {
+  ...story("no-access", "No access"),
+  name: "No access",
+};
+export const NoAccessPhone: Story = {
+  ...story("no-access", "No access", true),
+  name: "No access on a phone",
+};
+export const Offline: Story = {
+  ...story("offline", "Offline"),
+  name: "Offline",
+};
+export const OfflinePhone: Story = {
+  ...story("offline", "Offline", true),
+  name: "Offline on a phone",
+};
+export const OfflineCached: Story = {
+  ...story("offline-cached", "Offline with the last view"),
+  name: "Offline with the last view",
+};
+export const OfflineCachedPhone: Story = {
+  ...story("offline-cached", "Offline with the last view", true),
+  name: "Offline with the last view on a phone",
+};
+export const Updates: Story = {
+  ...story("updates", "Inbox updates"),
+  name: "Inbox updates",
+};
+export const UpdatesPhone: Story = {
+  ...story("updates", "Inbox updates", true),
+  name: "Inbox updates on a phone",
+};
+export const WorstCase: Story = {
+  ...story("worst-case", "Long names and address"),
+  name: "Long names and address",
+};
+export const WorstCasePhone: Story = {
+  ...story("worst-case", "Long names and address", true),
+  name: "Long names and address on a phone",
+};
+
+async function createSpace({
+  canvas,
+  canvasElement,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  await userEvent.click(canvas.getByRole("button", { name: "Create a space" }));
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.type(
+    await page.findByRole("textbox", { name: "Name" }),
+    "Field draft",
+  );
+  await userEvent.click(page.getByRole("button", { name: "Create space" }));
+}
+
+export const CreatePersonalSpace: Story = {
+  ...story("other-reader", "Create a space in Dana’s namespace"),
+  play: async (context) => {
+    await createSpace(context);
+    const { canvas } = context;
+    await expect(
+      await canvas.findByRole("heading", { name: "Field draft" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/Join Field draft in your personal namespace/),
+    ).toHaveTextContent("/dana");
+  },
+};
+
+export const StaleCreate: Story = {
+  ...story("stale-create", "Refuse a stale create form"),
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Create a space" }),
+    );
+    const name = await page.findByRole("textbox", { name: "Name" });
+    await userEvent.type(name, "Field draft");
+    canvas.getByText("Refresh the space list").click();
+    await userEvent.click(page.getByRole("button", { name: "Create space" }));
+    await expect(
+      await canvas.findByText(
+        "This space changed. Close the form and open it again.",
+      ),
+    ).toBeInTheDocument();
+    await expect(name).toHaveValue("Field draft");
+  },
+};
+
+export const PersonalSpaceMountedHome: Story = {
+  ...story("personal-space", "Home from a mounted personal space"),
+  args: { initial: "personal-space", webBase: "/rowanfield" },
+  play: async ({ canvas, userEvent }) => {
+    const home = await canvas.findByRole("link", { name: "Home" });
+    await expect(home).toHaveAttribute("href", "/rowanfield/home");
+    await userEvent.click(home);
+    await expect(canvas.getByLabelText("Current address")).toHaveTextContent(
+      /^\/home$/,
+    );
+  },
+};
+
+export const PersonalHomeMountedHome: Story = {
+  ...story("personal-home", "Home in a mounted personal namespace"),
+  args: { initial: "personal-home", webBase: "/rowanfield" },
+  play: async ({ canvas, userEvent }) => {
+    const home = await canvas.findByRole("link", { name: "Home" });
+    await expect(home).toHaveAttribute("href", "/rowanfield/home");
+    await userEvent.click(home);
+    await expect(canvas.getByLabelText("Current address")).toHaveTextContent(
+      /^\/home$/,
+    );
+  },
+};
+
+export const JoinPromptCopyRefused: Story = {
+  ...story("home-setup", "Join prompt copy refused"),
+  beforeEach: refuseClipboard,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: /copy a prompt/i }),
+    );
+    await expect(
+      await canvas.findByText(/Copy the selected prompt/),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(canvasElement.ownerDocument.getSelection()?.toString()).toContain(
+        "Join Launch notes",
+      ),
+    );
+  },
+};
+
+function toolCopy(
+  name: string,
+  tool: RegExp,
+  label: string,
+  value: RegExp,
+  options: { connect?: boolean; admin?: boolean; counted?: boolean } = {},
+): Story {
+  return {
+    ...story("home-setup", name),
+    beforeEach: refuseClipboard,
+    play: async ({ canvas, userEvent }) => {
+      if (options.connect)
+        await userEvent.click(
+          canvas.getByRole("button", { name: "Connect a tool" }),
+        );
+      await userEvent.click(canvas.getByRole("button", { name: tool }));
+      if (options.admin)
+        await userEvent.click(
+          canvas.getByRole("button", { name: /Can’t add connectors/ }),
+        );
+      await userEvent.click(canvas.getByRole("button", { name: label }));
+      await expect(
+        await canvas.findByLabelText("Text to copy by hand"),
+      ).toHaveTextContent(value);
+      if (options.counted) {
+        await userEvent.click(
+          canvas.getByRole("button", { name: "I copied it" }),
+        );
+        await expect(await canvas.findByText(/Waiting for/)).toBeVisible();
+      }
+    },
+  };
+}
+
+export const ConnectorNameCopyRefused = toolCopy(
+  "Connector name copy refused",
+  /Claude app/i,
+  "Copy name",
+  /Lorebay/,
+);
+export const ConnectorAddressCopyRefused = toolCopy(
+  "Connector address copy refused",
+  /Claude app/i,
+  "Copy connector address",
+  /lorebay\.example\.com/,
+  { counted: true },
+);
+export const AdminLinkCopyRefused = toolCopy(
+  "Connector admin link copy refused",
+  /Claude app/i,
+  "Copy admin link",
+  /namespace=/,
+  { admin: true },
+);
+export const ToolAddressCopyRefused = toolCopy(
+  "Tool address copy refused",
+  /Other compatible tool/i,
+  "Copy the address",
+  /lorebay\.example\.com/,
+  { counted: true },
+);
+export const SetupCommandCopyRefused = toolCopy(
+  "Setup command copy refused",
+  /^Claude Code/i,
+  "Copy command",
+  /claude plugin install lorebay/,
+  { counted: true },
+);
+export const ConnectionCommandCopyRefused = toolCopy(
+  "Connection command copy refused",
+  /^Claude Code/i,
+  "Copy the command",
+  /claude plugin install lorebay/,
+  { connect: true, counted: true },
+);
