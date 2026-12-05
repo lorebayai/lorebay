@@ -54,7 +54,7 @@ pub(crate) async fn snapshot(
         let backend = transaction.get_database_backend();
         let sql = match backend {
             DbBackend::Postgres => {
-                "SELECT column_name, concat_ws(':', udt_schema, udt_name, character_maximum_length, numeric_precision, numeric_scale, datetime_precision), is_nullable, column_default, t.oid::text, concat_ws(':', is_generated, generation_expression) FROM information_schema.columns c JOIN pg_namespace n ON n.nspname = c.table_schema JOIN pg_class t ON t.relnamespace = n.oid AND t.relname = c.table_name WHERE table_schema = current_schema() AND table_name = $1 ORDER BY column_name"
+                "SELECT column_name, concat_ws(':', udt_schema, udt_name, character_maximum_length, numeric_precision, numeric_scale, datetime_precision), is_nullable, column_default, concat_ws(':', t.oid::text, a.attnum::text), concat_ws(':', is_generated, generation_expression) FROM information_schema.columns c JOIN pg_namespace n ON n.nspname = c.table_schema JOIN pg_class t ON t.relnamespace = n.oid AND t.relname = c.table_name JOIN pg_attribute a ON a.attrelid = t.oid AND a.attname = c.column_name WHERE table_schema = current_schema() AND table_name = $1 ORDER BY column_name"
             }
             _ => {
                 "SELECT name, type, CAST(\"notnull\" AS TEXT), dflt_value, (SELECT CAST(count(*) AS TEXT) FROM sqlite_temp_master WHERE type = 'trigger' AND name = ?2 AND tbl_name = ?1), CAST(hidden AS TEXT) FROM pragma_table_xinfo(?1) ORDER BY name"
