@@ -1,3 +1,4 @@
+import type { GoalListRequest } from "../views/spaces/goals/goals-list/goals-list-model";
 import type {
   InboxDecisionBinding,
   InboxRequestSubject,
@@ -426,32 +427,65 @@ const webinar = required(
 
 const storyGoalReady = { ...storyGoal, passed: 3 };
 
+const storyGoalEvidence = {
+  checks: storyGoal.checks.map((check, index) => ({
+    key: check.key,
+    text: check.text,
+    by: ["Miles", "Dana", "Priya"][index] ?? "Tide",
+    when: ["Nov 14", "Nov 24", "Nov 25"][index] ?? "Nov 25",
+    proof: check.proof,
+    href: `${goalTarget(storyGoal).href}#${check.key}`,
+    claim:
+      check.state === "says"
+        ? `${check.by} says it passes · ${check.when}`
+        : undefined,
+  })),
+  effect: "Takes Tide off G-2 · tells 1 working task’s agent",
+  spend: "Final spend: $63 of $150 · Reported by agents",
+};
+
+export const storyGoalConfirmation = {
+  id: "R-41",
+  spaceId: storyGoal.space,
+  goalKey: storyGoal.key,
+  kind: "confirm",
+  asker: "Tide",
+  decider: storyGoal.owner,
+  question: "Can you confirm Q4 customer stories is achieved?",
+  age: "20 min",
+  minutes: 20,
+  confirmation: {
+    revision: 1,
+    preview: {
+      revision: 1,
+      checks: storyGoalEvidence.checks.map((check) => ({
+        key: check.key,
+        wording: check.text,
+        state: "passed",
+        state_line: check.when,
+        source: check.by,
+        evidence: [{ label: check.proof, href: check.href, attached: null }],
+      })),
+      effects: [storyGoalEvidence.effect],
+      spend: [storyGoalEvidence.spend],
+    },
+  },
+} satisfies GoalListRequest;
+
 const goalRequests: readonly Request[] = [
   {
     ...requests[5],
-    id: "R-41",
+    id: storyGoalConfirmation.id,
     kind: "Goal decision",
-    asker: "Tide",
-    question: "Can you confirm Q4 customer stories is achieved?",
+    asker: storyGoalConfirmation.asker,
+    assignedTo: storyGoalConfirmation.decider,
+    question: storyGoalConfirmation.question,
+    age: storyGoalConfirmation.age,
+    minutes: storyGoalConfirmation.minutes,
     target: goalTarget(storyGoalReady),
     goalAction: "confirm",
     goalFact: storyGoalReady,
-    achievement: {
-      checks: storyGoal.checks.map((check, index) => ({
-        key: check.key,
-        text: check.text,
-        by: ["Miles", "Dana", "Priya"][index] ?? "Tide",
-        when: ["Nov 14", "Nov 24", "Nov 25"][index] ?? "Nov 25",
-        proof: check.proof,
-        href: `${goalTarget(storyGoal).href}#${check.key}`,
-        claim:
-          check.state === "says"
-            ? `${check.by} says it passes · ${check.when}`
-            : undefined,
-      })),
-      effect: "Takes Tide off G-2 · tells 1 working task’s agent",
-      spend: "Final spend: $63 of $150 · Reported by agents",
-    },
+    achievement: storyGoalEvidence,
     meanwhile: undefined,
     options: undefined,
   },
@@ -562,7 +596,17 @@ export function stateRequests(
       "goal-blocked",
     ].includes(state)
   )
-    return [...base, ...goalRequests];
+    return [
+      ...base,
+      ...goalRequests.map((request) =>
+        state === "goal-achieved" && request.id === storyGoalConfirmation.id
+          ? {
+              ...request,
+              submittedVersion: storyGoalConfirmation.confirmation.revision,
+            }
+          : request,
+      ),
+    ];
   return base
     .filter(
       (request) =>
@@ -1490,7 +1534,11 @@ export function decisionActions(request: Request) {
             "Changes requested": "return_task",
             Declined: "decline_task",
           }
-        : { Answered: "answer_request" };
+        : request.goalAction === "confirm"
+          ? request.submittedVersion === undefined
+            ? {}
+            : { Confirmed: "confirm_goal", "Not yet": "not_yet_goal" }
+          : { Answered: "answer_request" };
   const version = request.submittedVersion ?? 1;
   return {
     inline: Object.fromEntries(

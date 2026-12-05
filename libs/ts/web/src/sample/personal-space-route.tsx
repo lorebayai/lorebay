@@ -7,7 +7,7 @@ import { AddressStateView } from "../shell/not-found/address-state-view";
 import { PageListState } from "../shell/state-view";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { world } from "@lorebay/ui/story-data";
-import { lazy, Suspense, useState, type ReactNode } from "react";
+import { lazy, Suspense, useContext, useState, type ReactNode } from "react";
 import { sharedFrame } from "./frame";
 import {
   fieldNotesSpace,
@@ -17,6 +17,9 @@ import {
   personalSpaceJoinCode,
   personalSpaceJoinPrompt,
 } from "./personal-space";
+import { RoutedReader, useSpaceStoryReader } from "./story-reader";
+import { SampleRouteScope } from "./sample-destination";
+import { contentWritable, type SpaceAccess } from "./space-access";
 import { useSpaceMenu } from "./space-menu";
 import { personalSettingsLinks, SettingsStoryDestination } from "./settings";
 import { emptyHomeWidgets } from "./space-home";
@@ -107,6 +110,17 @@ export function currentPersonalSpace(
   };
 }
 
+export function personalSpaceAccess(
+  session: StorySession,
+  actorId: string,
+  availability: SpaceAccess["availability"],
+): SpaceAccess {
+  const member = session.personalMembers.state?.rows.find(
+    ({ id, left }) => id === actorId && !left,
+  );
+  return { id: actorId, role: member?.role ?? "Viewer", availability };
+}
+
 export type PersonalSpaceScope = ReturnType<typeof currentPersonalSpace>;
 
 export function personalSpaceAddress(
@@ -176,13 +190,15 @@ function PersonalHome({
   navigate: (href: string) => void;
 }) {
   const { space, listed } = currentPersonalSpace(session);
-  const frame = sharedFrame;
+  const frame = { ...sharedFrame, ...useContext(SampleRouteScope) };
   return (
     <Home
       state="empty"
       phone={phone}
       linked={{
         frame: {
+          released: frame.released,
+          restrictedTo: frame.restrictedTo,
           viewer: session.personalIdentity?.viewer ?? frame.viewer,
           counts: sampleCounts(0),
           spaces: listed ? [space] : [],
@@ -290,6 +306,8 @@ function PersonalSpacePage({
   phone: boolean;
   navigate: (href: string) => void;
 }) {
+  const frame = { ...sharedFrame, ...useContext(SampleRouteScope) };
+  const reader = useSpaceStoryReader();
   const [shortcuts, setShortcuts] = useState(true);
   const { record, space, listed, holder, agents, code } =
     currentPersonalSpace(session);
@@ -302,11 +320,7 @@ function PersonalSpacePage({
   const spaceMenu = useSpaceMenu({
     phone,
 
-    access: {
-      id: holder.id,
-      role: "Owner",
-      availability: "ready",
-    },
+    access: reader?.access ?? personalSpaceAccess(session, holder.id, "ready"),
     session: session.personalMembers,
     visible: listed,
     spaceId: space.id,
@@ -330,7 +344,7 @@ function PersonalSpacePage({
   return (
     <>
       <AppFrame
-        {...sharedFrame}
+        {...frame}
 
         namespace={session.personalNamespace}
         viewer={session.personalIdentity?.viewer ?? sharedFrame.viewer}
@@ -397,12 +411,12 @@ function PersonalSpacePage({
             <SpaceOverviewView
               navigation={sampleNavigation(
                 {
-                  ...sharedFrame,
+                  ...frame,
                   namespace: session.personalNamespace,
                   spaces: listed ? [space] : [],
                 },
                 navigate,
-                listed,
+                listed && (reader?.writable ?? false),
               )}
               namespace={session.personalNamespace.slug}
               spaceId={space.id}
@@ -472,6 +486,7 @@ export function PersonalSpaceDestination({
   session,
   navigate,
   onBack,
+  canWrite = true,
 }: {
   href: string;
 
@@ -479,7 +494,9 @@ export function PersonalSpaceDestination({
   session: StorySession;
   navigate: (href: string, replace?: boolean) => void;
   onBack: () => void;
+  canWrite?: boolean;
 }) {
+  const inherited = useSpaceStoryReader();
   const address = personalSpaceAddress(href, session);
   if (namesOrganization(address))
     return (
@@ -495,6 +512,22 @@ export function PersonalSpaceDestination({
       />
     );
   const { record, space } = currentPersonalSpace(session);
+  const identity = inherited?.signedIn ?? session.personalIdentity;
+  const actorId =
+    identity?.access.id ?? inherited?.access.id ?? session.personalHolder.id;
+  const access = personalSpaceAccess(
+    session,
+    actorId,
+    inherited?.access.availability ?? "ready",
+  );
+  const reader = {
+    viewer: identity?.viewer ?? inherited?.viewer ?? sharedFrame.viewer,
+    access,
+    writable: canWrite && !inherited?.namespaceHeld && contentWritable(access),
+    namespaceHeld: inherited?.namespaceHeld ?? false,
+    spaceId: space.id,
+    signedIn: identity,
+  };
   const path = addressPath(address);
   const section =
     path === space.href
@@ -582,10 +615,12 @@ export function PersonalSpaceDestination({
     );
   else page = <SettingsStoryDestination href={address} onBack={onBack} />;
   return (
-    <RoutedSpaceStory session={session} navigate={navigate}>
-      <Suspense fallback={<AddressStateView state="loading" />}>
-        {page}
-      </Suspense>
-    </RoutedSpaceStory>
+    <RoutedReader.Provider value={reader}>
+      <RoutedSpaceStory session={session} navigate={navigate}>
+        <Suspense fallback={<AddressStateView state="loading" />}>
+          {page}
+        </Suspense>
+      </RoutedSpaceStory>
+    </RoutedReader.Provider>
   );
 }

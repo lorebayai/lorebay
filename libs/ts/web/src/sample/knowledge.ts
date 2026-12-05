@@ -1,10 +1,12 @@
 import { sampleBases } from "./ways-in";
 import { routePath } from "../routes";
+import { basedRouteHref } from "../shell/route-navigation";
 import { agent, person, world } from "@lorebay/ui/story-data";
 import {
   entryAddress,
   entriesIn,
   levelsAt,
+  knowledgeHref,
   type Entry,
   type Folder,
   type Location,
@@ -26,6 +28,122 @@ export type LinkedKnowledgeLibrary = {
   location?: Location;
   onChange: (root: Folder) => void;
 };
+
+const knownKnowledgeAliases = [
+  { token: "2fw9rj5a", space: "ops", entryId: "refund-policy" },
+  { token: "7dg4ct6r", space: "crew", entryId: "crew-plan-limits" },
+  { token: "9wx5hs3b", space: "crew", entryId: "annual-billing" },
+  { token: "6qt4vm8d", space: "crew", entryId: "invoice-fields" },
+  { token: "5zg8tf7n", space: "crew", entryId: "press-contacts" },
+  { token: "3fk6rw9c", space: "crew", entryId: "phone-support-hours" },
+];
+
+type KnowledgeAlias = {
+  token: string;
+  space: string;
+  entryId: string;
+  owner?: object;
+};
+
+const aliasesByToken = new Map(
+  knownKnowledgeAliases.map((alias): [string, KnowledgeAlias] => [
+    alias.token,
+    alias,
+  ]),
+);
+const stockAliases = new Map(
+  knownKnowledgeAliases.map((alias): [string, KnowledgeAlias] => [
+    aliasKey(alias.space, alias.entryId),
+    alias,
+  ]),
+);
+const libraryAliases = new WeakMap<object, Map<string, KnowledgeAlias>>();
+const aliasLetters = "abcdefghjkmnpqrstuvwxyz23456789";
+let nextAlias = 0;
+
+function aliasKey(space: string, entryId: string) {
+  return `${world.org.slug}/${encodeURIComponent(space)}/${encodeURIComponent(entryId)}`;
+}
+
+function nextAliasToken() {
+  let index = ++nextAlias;
+  let token = "";
+  for (let digit = 0; digit < 8; digit += 1) {
+    token = aliasLetters.charAt(index % aliasLetters.length) + token;
+    index = Math.floor(index / aliasLetters.length);
+  }
+  return token;
+}
+
+function allocateAlias(space: string, entryId: string, owner?: object) {
+  const key = aliasKey(space, entryId);
+  let scoped = owner ? libraryAliases.get(owner) : stockAliases;
+  if (!scoped && owner) {
+    scoped = new Map();
+    libraryAliases.set(owner, scoped);
+  }
+  const known = stockAliases.get(key) ?? scoped?.get(key);
+  if (known) return known;
+  let token = nextAliasToken();
+  while (aliasesByToken.has(token)) token = nextAliasToken();
+  const alias = { token, space, entryId, owner };
+  scoped?.set(key, alias);
+  aliasesByToken.set(token, alias);
+  return alias;
+}
+
+export function sampleKnowledgeAliasExists(
+  space: string,
+  entryId: string,
+  owner: object,
+) {
+  const key = aliasKey(space, entryId);
+  return stockAliases.has(key) || libraryAliases.get(owner)?.has(key) === true;
+}
+
+export function sampleKnowledgeCopy(
+  base: string,
+  space: string,
+  root: Folder,
+  location: Location,
+  owner?: object,
+) {
+  const entry = levelsAt(root, location.path)
+    .at(-1)
+    ?.entries.find(
+      ({ id, removed, proposed }) =>
+        id === location.entryId && !removed && !proposed,
+    );
+  if (!entry) return;
+  const { token } = allocateAlias(space, entry.id, owner);
+  const href = basedRouteHref(base, "knowledge_link", { token });
+  return href && new URL(href, sampleBases.web).href;
+}
+
+export function sampleKnowledgeAlias(
+  token: string | undefined,
+  library: (space: string) => Folder | undefined,
+  owner?: object,
+) {
+  const alias = token && aliasesByToken.get(token);
+  if (!alias || (alias.owner && alias.owner !== owner)) return;
+  const root = library(alias.space);
+  const address = root && entryAddress(root, alias.entryId);
+  if (!root || !address) return;
+  const levels = levelsAt(root, address.path);
+  const entry = levels
+    .at(-1)
+    ?.entries.find(
+      ({ id, removed, proposed }) =>
+        id === alias.entryId && !removed && !proposed,
+    );
+  if (entry)
+    return knowledgeHref(
+      routePath("knowledge", { namespace: world.org.slug, space: alias.space }),
+      levels,
+      entry,
+    );
+}
 
 export function spaceKnowledgeRoot(space: string): Folder {
   if (space === "crew") return knowledgeSample("default").root;
@@ -1672,4 +1790,11 @@ export function projectLibrary(
     };
   }
   return projectLinks(projected);
+}
+
+// Stock records get the same fixture address before any copy action.
+for (const { id } of world.spaces) {
+  for (const entry of entriesIn(spaceKnowledgeRoot(id))) {
+    if (!entry.removed && !entry.proposed) allocateAlias(id, entry.id);
+  }
 }

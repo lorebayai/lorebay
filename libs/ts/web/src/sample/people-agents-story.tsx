@@ -17,7 +17,11 @@ import type {
 import type { DisconnectSubject } from "../views/agents/disconnect/disconnect-dialog";
 import type { ToolConnection } from "../views/agents/join-prompt/join-view";
 import { sharedFrame } from "./frame";
-import { agentAnswerKey, type AgentAnswerSubject } from "./story-session";
+import {
+  agentAnswerKey,
+  useStandaloneAgentAnswers,
+  type AgentAnswerSubject,
+} from "./story-session";
 import { decisionActions } from "./inbox";
 import { withStorySearch } from "./frame-search";
 import {
@@ -155,6 +159,31 @@ function startingConnection(mode: string): ToolConnection {
   return "ready";
 }
 
+export function removeAgentSpace(
+  item: AgentRecord,
+  spaceId: string,
+): AgentRecord {
+  if (!item.spaces.some(({ id }) => id === spaceId)) return item;
+  const spaces = item.spaces.filter(({ id }) => id !== spaceId);
+  const task = item.task?.spaceId === spaceId ? undefined : item.task;
+  const request =
+    item.request?.target.spaceId === spaceId ? undefined : item.request;
+  const changed = task !== item.task || request !== item.request;
+  if (!changed && spaces.length) return { ...item, spaces };
+  return {
+    ...item,
+    spaces,
+    task,
+    request,
+    status: request ? "Waiting on you" : task ? "Working" : "Idle",
+    statusLabel: undefined,
+    line:
+      request?.question ??
+      task?.title ??
+      (spaces.length ? "Idle" : "No space yet"),
+  };
+}
+
 function disconnectSubject(
   pick: DisconnectPick,
   records: readonly AgentRecord[],
@@ -283,18 +312,20 @@ export function PeopleAgentsStory({
 }: StoryProps) {
   const routedFrame = useRoutedSpaceFrame();
   const storySession = useSpaceStorySession();
+  const standaloneAnswers = useStandaloneAgentAnswers(mode);
   const [destination, setDestination] = useSpaceStoryNavigation();
   const reader = useSpaceStoryReader();
   const signedIn = reader?.signedIn;
   const requestSession = useProvidedStorySession();
+  const answerStore =
+    requestSession && linked ? storySession : standaloneAnswers;
   const phone = useStoryPhone(forcePhone);
   const initial = rosterSample(mode);
   const [ownRecords, setOwnRecords] = useState<readonly AgentRecord[]>(initial);
   const actorId = signedIn?.access.id ?? world.me.personal;
   const records = (linked?.records ?? ownRecords).map((record) => {
     const subject = acceptedAgentSubject(record, actorId);
-    const answer =
-      subject && storySession.agentAnswers[agentAnswerKey(subject)];
+    const answer = subject && answerStore.agentAnswers[agentAnswerKey(subject)];
     if (!answer || answer.until !== undefined) return record;
     return {
       ...record,
@@ -456,7 +487,7 @@ export function PeopleAgentsStory({
         )
       : undefined;
 
-  const acceptAgentAnswer = storySession.acceptAgentAnswer;
+  const acceptAgentAnswer = answerStore.acceptAgentAnswer;
   useEffect(() => {
     if (
       (requestSession && reader) ||
@@ -581,33 +612,12 @@ export function PeopleAgentsStory({
     } else if (record && disconnect.kind === "space") {
       const removed = record.spaces.find(({ id }) => id === disconnect.itemId);
       if (!removed) return;
-      if (record.request?.target.spaceId === removed.id)
-        setRecords((current) =>
-          current.map((item) => {
-            if (item.id !== record.id) return item;
-            const spaces = item.spaces.filter(({ id }) => id !== removed.id);
-            const task =
-              item.task?.spaceId === removed.id ? undefined : item.task;
-            const request =
-              item.request?.target.spaceId === removed.id
-                ? undefined
-                : item.request;
-            const changed = task !== item.task || request !== item.request;
-            if (!changed && spaces.length) return { ...item, spaces };
-            return {
-              ...item,
-              spaces,
-              task,
-              request,
-              status: request ? "Waiting on you" : task ? "Working" : "Idle",
-              statusLabel: undefined,
-              line:
-                request?.question ??
-                task?.title ??
-                (spaces.length ? "Idle" : "No space yet"),
-            };
-          }),
-        );
+      setRecords((current) =>
+        current.map((item) => {
+          if (item.id !== record.id) return item;
+          return removeAgentSpace(item, removed.id);
+        }),
+      );
       setReceipt(`${record.name} was removed from ${removed.name}.`);
     } else if (record) {
       const tool = record.signsIn.find(({ id }) => id === disconnect.itemId);
@@ -673,14 +683,14 @@ export function PeopleAgentsStory({
     if (!request) continue;
     const subject = acceptedAgentSubject(record, actorId);
     const accepted =
-      subject && storySession.agentAnswers[agentAnswerKey(subject)];
+      subject && answerStore.agentAnswers[agentAnswerKey(subject)];
     if (accepted) {
       decisions[request.id] = {
         outcome: accepted.outcome,
         undo:
           accepted.until !== undefined && accepted.optionId
             ? () => {
-                if (storySession.undoAgentAnswer(accepted))
+                if (answerStore.undoAgentAnswer(accepted))
                   setSelection({
                     kind: "request",
                     id: accepted.subject.requestId,
@@ -710,8 +720,7 @@ export function PeopleAgentsStory({
   }
   const received = records.find((record) => {
     const subject = acceptedAgentSubject(record, actorId);
-    const answer =
-      subject && storySession.agentAnswers[agentAnswerKey(subject)];
+    const answer = subject && answerStore.agentAnswers[agentAnswerKey(subject)];
     return answer && answer.until === undefined;
   });
   const receivedId = received?.request?.id;

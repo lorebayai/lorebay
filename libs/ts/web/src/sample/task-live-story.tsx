@@ -1,5 +1,11 @@
 "use client";
 
+import { FrameWebBase } from "../shell/app-frame";
+import {
+  sampleNavigationAddress,
+  sampleStoryWebBase,
+} from "./sample-destination";
+
 import { sampleCounts, sampleNavigation } from "./frame";
 import { person, world } from "@lorebay/ui/story-data";
 import {
@@ -35,7 +41,7 @@ import { SampleAppFrame } from "./frame-search";
 import { Button } from "@lorebay/ui/button";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { sharedFrame } from "./frame";
 import {
   initialTaskAddress,
@@ -287,6 +293,7 @@ function StoryView({
   const [back, setBack] = useState(false);
   const [location, setLocation] = useState("");
   const [announcement, setAnnouncement] = useState("");
+  const webBase = sampleStoryWebBase(useContext(FrameWebBase));
   const narrow = useMedia("(max-width: 700px)");
   const phone = forcedPhone || narrow;
   const missing = state === "not-found" || state === "no-access";
@@ -416,7 +423,9 @@ function StoryView({
     };
   }, [initial, answers, proposal, verdict, suggestion, arrivals]);
 
-  function navigate(href: string) {
+  function navigate(address: string) {
+    const href = sampleNavigationAddress(webBase, address, frame)?.href;
+    if (!href) return;
     if (onLinkedNavigate) {
       onLinkedNavigate(href);
       return;
@@ -513,6 +522,7 @@ function StoryView({
   const story = (
     <>
       <TaskLiveView
+        webBase={webBase}
         navigation={sampleNavigation(frame, navigate)}
         namespace={world.org.slug}
         spaceId={scene.spaceId}
@@ -633,58 +643,60 @@ function StoryView({
         : "crew";
   const space = frame.spaces.find(({ id }) => id === spaceId);
   const framed = (
-    <SampleAppFrame
-      {...frame}
-      area="spaces"
-      spaceId={spaceId}
-      section={unavailable ? undefined : "tasks"}
-      counts={
-        unavailable
-          ? sampleCounts(0)
-          : (recordFrame?.counts ?? sampleCounts(count, frame.spaces))
-      }
-      spaces={
-        recordFrame?.spaces ??
-        frame.spaces.map((item) => ({
-          ...item,
-          waiting: item.id === spaceId && !unavailable ? count : 0,
-        }))
-      }
-      breadcrumb={
-        unavailable || !space
-          ? undefined
-          : {
-              ancestors: [
-                { label: space.name, href: space.href },
-                { label: "Tasks", href: space.href + "/tasks" },
-                { label: scene.key, href: scene.href },
-              ],
-              current: "Live view",
-            }
-      }
-      onNavigate={navigate}
-      onSignOut={() => {
-        navigate(routePath("sign_in"));
-      }}
-      singleKeyShortcuts={shortcuts}
-      onSingleKeyShortcutsChange={setShortcuts}
-      scrollPhoneWorkspace
-    >
-      {back ? (
-        <section>
-          <h1>Spaces</h1>
-          <Button
-            onClick={() => {
-              setBack(false);
-            }}
-          >
-            Back to Live view
-          </Button>
-        </section>
-      ) : (
-        story
-      )}
-    </SampleAppFrame>
+    <FrameWebBase.Provider value={webBase}>
+      <SampleAppFrame
+        {...frame}
+        area="spaces"
+        spaceId={spaceId}
+        section={unavailable ? undefined : "tasks"}
+        counts={
+          unavailable
+            ? sampleCounts(0)
+            : (recordFrame?.counts ?? sampleCounts(count, frame.spaces))
+        }
+        spaces={
+          recordFrame?.spaces ??
+          frame.spaces.map((item) => ({
+            ...item,
+            waiting: item.id === spaceId && !unavailable ? count : 0,
+          }))
+        }
+        breadcrumb={
+          unavailable || !space
+            ? undefined
+            : {
+                ancestors: [
+                  { label: space.name, href: space.href },
+                  { label: "Tasks", href: space.href + "/tasks" },
+                  { label: scene.key, href: scene.href },
+                ],
+                current: "Live view",
+              }
+        }
+        onNavigate={navigate}
+        onSignOut={() => {
+          navigate(routePath("sign_in"));
+        }}
+        singleKeyShortcuts={shortcuts}
+        onSingleKeyShortcutsChange={setShortcuts}
+        scrollPhoneWorkspace
+      >
+        {back ? (
+          <section>
+            <h1>Spaces</h1>
+            <Button
+              onClick={() => {
+                setBack(false);
+              }}
+            >
+              Back to Live view
+            </Button>
+          </section>
+        ) : (
+          story
+        )}
+      </SampleAppFrame>
+    </FrameWebBase.Provider>
   );
   return <SpaceStoryLinks navigate={navigate}>{framed}</SpaceStoryLinks>;
 }

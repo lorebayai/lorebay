@@ -254,13 +254,28 @@ function SpaceSettingsScenario({
       updateMembers((current) => current ?? opening.effects);
   }, [opening, personal, seedSpace, setSettings, updateMembers]);
   function setSpace(update: (current: SpaceData) => SpaceData) {
-    setSettings((current) => {
+    function revise(current: SpaceData | undefined) {
       const before = current ?? seedSpace;
       const next = update(before);
       return before.slug === next.slug
         ? next
         : { ...next, formerSlugs: [...before.formerSlugs, before.slug] };
-    });
+    }
+    if (personal) {
+      const actorId =
+        inheritedReader?.access.id ?? linkSession.personalHolder.id;
+      const owner = linkSession.personalMembers
+        .read()
+        ?.rows.find(
+          ({ id, left, role }) => id === actorId && !left && role === "Owner",
+        );
+      if (!owner || !mayManage) return false;
+      return linkSession.setPersonalSettings((current) =>
+        current === space ? revise(current) : current,
+      );
+    }
+    linkSession.setSettings(revise);
+    return true;
   }
   const [advanced, setAdvanced] = useState(advancedStates.has(state));
   const [edit, setEdit] = useState<string | undefined>(editorSeeds[state]);
@@ -291,8 +306,11 @@ function SpaceSettingsScenario({
     !space.archived &&
     !offline &&
     !namespaceHeld &&
+    (!personal || owner) &&
     (inheritedReader?.writable ?? true);
-  const mayArchive = owner && !space.archived && !offline;
+  const mayManage =
+    owner && !offline && !namespaceHeld && (inheritedReader?.writable ?? true);
+  const mayArchive = mayManage && !space.archived;
   const namespace = personal
     ? linkSession.personalNamespace
     : sharedFrame.namespace;
@@ -367,7 +385,7 @@ function SpaceSettingsScenario({
   );
 
   function update(patch: Partial<SpaceData>) {
-    setSpace((current) => ({ ...current, ...patch }));
+    return setSpace((current) => ({ ...current, ...patch }));
   }
   function begin(id?: string) {
     setEdit(id);
@@ -378,12 +396,11 @@ function SpaceSettingsScenario({
     setSaved(id);
   }
   function save<K extends keyof SpaceData>(key: K, value: SpaceData[K]) {
-    update({ [key]: value });
-    finish(key);
+    if (update({ [key]: value })) finish(key);
   }
 
   function restore() {
-    setSpace(restoredSpace);
+    if (!mayManage || !setSpace(restoredSpace)) return;
     setCopied(false);
     setReceipt(
       "Space restored. Goals resume, and withdrawn requests stay withdrawn. Copy the new join prompt to bring agents back.",
@@ -682,7 +699,7 @@ function SpaceSettingsScenario({
             ? "Permanently deletes the space and everything it holds."
             : "Only an archived space can be deleted.",
           action:
-            owner && space.archived && !offline ? (
+            mayManage && space.archived ? (
               <Button
                 onClick={() => {
                   setConfirmation("delete");
@@ -785,15 +802,18 @@ function SpaceSettingsScenario({
           ),
           onConfirm: () => {
             const at = Date.now();
-            setSpace((current) => ({
-              ...current,
-              archived: true,
-              archive: {
-                by: (inheritedReader?.viewer ?? spaceStoryViewer(state)).name,
-                date: "Nov 25",
-              },
-              connected: [],
-            }));
+            if (
+              !setSpace((current) => ({
+                ...current,
+                archived: true,
+                archive: {
+                  by: (inheritedReader?.viewer ?? spaceStoryViewer(state)).name,
+                  date: "Nov 25",
+                },
+                connected: [],
+              }))
+            )
+              return;
             updateMembers((current) =>
               endSpaceWork(
                 current ?? opening.effects,
@@ -814,7 +834,7 @@ function SpaceSettingsScenario({
           },
         },
       };
-    if (confirmation === "delete" && owner && space.archived && !offline)
+    if (confirmation === "delete" && mayManage && space.archived)
       return {
         kind: "danger",
         dialog: {
@@ -855,7 +875,7 @@ function SpaceSettingsScenario({
             </>
           ),
           onConfirm: () => {
-            update({ deleted: true });
+            if (!update({ deleted: true })) return;
             closeConfirmation();
             if (personal) openPersonal(namespace.href, true);
           },
@@ -1045,7 +1065,7 @@ function SpaceSettingsScenario({
                 permissions: new Set(
                   unavailable
                     ? []
-                    : writable || (owner && space.archived)
+                    : writable || (mayManage && space.archived)
                       ? ["read_tenant", "read_content", "write_content"]
                       : ["read_tenant", "read_content"],
                 ),
@@ -1106,10 +1126,7 @@ function SpaceSettingsScenario({
                 space.archived
                   ? {
                       byline: archiveBy,
-                      restore:
-                        owner && !offline && !namespaceHeld
-                          ? restore
-                          : undefined,
+                      restore: mayManage ? restore : undefined,
                     }
                   : undefined
               }

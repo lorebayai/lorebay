@@ -6,6 +6,8 @@ import { FrameWebBase, type AppFrameProps } from "../shell/app-frame";
 
 import {
   followSampleLink,
+  packageRouteAddress,
+  sampleNavigationAddress,
   sampleRouteAddress,
   useSampleDestination,
   type DestinationOrigin,
@@ -95,11 +97,9 @@ export function useSampleMe<T extends MeFrame>(
     isReleased("appearance", source.released) && reader
       ? storyFrameAppearance(session, reader)
       : undefined;
+  const active = destination.active(source, recordOrigin);
   useStoryAppearanceEffects(
-    sharedAppearance &&
-      reader &&
-      !destination.active &&
-      (appearanceActive || screen)
+    sharedAppearance && reader && !active && (appearanceActive || screen)
       ? storyAppearance(session, reader)
       : undefined,
   );
@@ -143,7 +143,7 @@ export function useSampleMe<T extends MeFrame>(
     destination.open(href, recordFrame, recordOrigin);
   }
   function navigate(address: string) {
-    const target = sampleRouteAddress(base, address, frame);
+    const target = sampleNavigationAddress(base, address, frame);
     if (!target) return;
     const href = target.href;
     const next = isReleased("me_tab", frame.released)
@@ -176,13 +176,13 @@ export function useSampleMe<T extends MeFrame>(
       origin={recordOrigin}
       onNavigate={navigate}
       openRecord={openRecord}
-      recordActive={destination.active}
+      recordActive={active}
       record={record}
     />
   );
   function followPersonalLink(href: string) {
     if (
-      !sampleRouteAddress(base, href, frame) ||
+      !packageRouteAddress(href, frame) ||
       !isReleased("me_tab", frame.released) ||
       !settingsScreens.some((name) => personalLinks[name] === href)
     )
@@ -222,9 +222,9 @@ export function useSampleMe<T extends MeFrame>(
     linksToMe,
     followPersonalLink,
     openRecord,
-    page: me || (destination.active ? record : undefined),
+    page: me || (active ? record : undefined),
     record,
-    active: Boolean(me) || destination.active,
+    active: Boolean(me) || active,
     session,
     signedIn: reader,
   };

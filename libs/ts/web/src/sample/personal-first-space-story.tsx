@@ -1,5 +1,6 @@
 "use client";
 
+import { Notice } from "@lorebay/ui/notice";
 import { world } from "@lorebay/ui/story-data";
 import { useContext, useState } from "react";
 import { routePath, type RouteId } from "../routes";
@@ -15,7 +16,11 @@ import {
   PersonalSpaceDestination,
 } from "./personal-space-route";
 import { personalSettingsLinks } from "./personal-settings-links";
-import { type StorySession, useSpaceStorySession } from "./story-session";
+import {
+  type PersonalCreateSubject,
+  type StorySession,
+  useSpaceStorySession,
+} from "./story-session";
 
 function spaceTarget(session: StorySession) {
   const { space, code } = currentPersonalSpace(session);
@@ -91,11 +96,11 @@ export function PersonalNamespaceStory({
   navigate: (href: string) => void;
   location?: "spaces" | "home";
 }) {
-  const [creating, setCreating] = useState(false);
+  const [opening, setOpening] = useState<PersonalCreateSubject>();
+  const [refused, setRefused] = useState(false);
   const { space, listed } = currentPersonalSpace(session);
   const namespace = session.personalNamespace.slug;
   const scope = useContext(SampleRouteScope);
-  const opening = { namespace, actorId: session.personalHolder.id };
   const frame = {
     ...noSpacesFrame,
     ...scope,
@@ -135,13 +140,24 @@ export function PersonalNamespaceStory({
         frame={frame}
         phone={phone}
         onCreateSpace={() => {
-          setCreating(true);
+          setRefused(false);
+          setOpening({
+            namespace,
+            actorId: session.personalHolder.id,
+            revision: session.personalRevision,
+          });
         }}
       />
+      {refused && (
+        <Notice role="alert">
+          This space changed. Close the form and open it again.
+        </Notice>
+      )}
       <OverlayPresence
-        selection={creating ? opening : undefined}
+        selection={opening}
         selectionKey={
-          creating ? `${opening.namespace}:${opening.actorId}` : undefined
+          opening &&
+          `${opening.namespace}:${opening.actorId}:${String(opening.revision)}`
         }
       >
         {(opening, lifecycle) => (
@@ -156,11 +172,14 @@ export function PersonalNamespaceStory({
               slug === "settings" ? "reserved" : undefined
             }
             onClose={() => {
-              setCreating(false);
+              setOpening(undefined);
+              setRefused(false);
             }}
             onCreate={(draft) => {
-              session.createPersonalSpace(draft, opening);
-              setCreating(false);
+              if (session.createPersonalSpace(draft, opening)) {
+                setOpening(undefined);
+                setRefused(false);
+              } else setRefused(true);
             }}
           />
         )}

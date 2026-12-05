@@ -56,7 +56,7 @@ import { SpaceStorySession } from "./story-session";
 import {
   isSampleDestination,
   SampleRouteScope,
-  sampleRouteAddress,
+  sampleNavigationAddress,
 } from "./sample-destination";
 
 type State = keyof typeof states;
@@ -362,7 +362,7 @@ function HomeScenario({
       linked.onNavigate(address);
       return;
     }
-    const target = sampleRouteAddress(webBase, address, routeScope);
+    const target = sampleNavigationAddress(webBase, address, routeScope);
     if (!target || !isSampleDestination(target.id)) return;
     if (target.id === "home") setMode("ready");
     setHref(target.href);

@@ -1,10 +1,8 @@
-import { world } from "@lorebay/ui/story-data";
+import { person, world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
-import { sampleBases } from "./ways-in";
 import { matchRoute, routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
-import { basedRouteHref } from "../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
 import {
   Dialog,
@@ -18,6 +16,7 @@ import {
 import {
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -50,6 +49,8 @@ import { personalSettingsLinks } from "./settings";
 import {
   useRoutedSpaceFrame,
   useSpaceStoryNavigation,
+  useSpaceStorySession,
+  useSpaceStoryReader,
 } from "./space-story-route";
 import {
   initialDecisions,
@@ -62,6 +63,7 @@ import {
   reviewFixture,
   reviewOptions,
   spaceKnowledgeLocation,
+  sampleKnowledgeCopy,
   type LinkedKnowledgeLibrary,
 } from "./knowledge";
 
@@ -69,19 +71,6 @@ type Destination = { title: string; detail?: string };
 type Surface = "browse" | "review" | "health";
 
 const healthOptions = { health: "Health", "health-empty": "Health · no flags" };
-
-function shortEntryHref(base: string, id: string) {
-  const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
-  let token = 7;
-  for (const letter of id)
-    token = (Math.imul(token, 31) + letter.charCodeAt(0)) >>> 0;
-  let suffix = "";
-  for (let index = 0; index < 8; index++) {
-    suffix = alphabet.charAt(token % alphabet.length) + suffix;
-    token = Math.floor(token / alphabet.length);
-  }
-  return basedRouteHref(base, "knowledge_link", { token: suffix });
-}
 
 function updateEntries(
   folder: Folder,
@@ -152,6 +141,8 @@ function KnowledgeScenario({
 }: Required<Omit<KnowledgeStoryProps, "linkedLibrary">> &
   Pick<KnowledgeStoryProps, "linkedLibrary">) {
   const webBase = useContext(FrameWebBase);
+  const session = useSpaceStorySession();
+  const routedReader = useSpaceStoryReader();
   const fixture = useMemo(() => knowledgeSample(state), [state]);
   const scopedMetadata =
     linkedLibrary?.space && linkedLibrary.space.id !== "crew";
@@ -230,16 +221,6 @@ function KnowledgeScenario({
     showTransientFolder,
     state,
   ]);
-  const before = useRef({ cleared, decisions });
-  useEffect(() => {
-    if (
-      before.current.cleared === cleared &&
-      before.current.decisions === decisions
-    )
-      return;
-    before.current = { cleared, decisions };
-    linkedLibrary?.onChange(root);
-  }, [cleared, decisions, linkedLibrary, root]);
   const all = entriesIn(root);
   const ruleLimit = {
     max: 10000,
@@ -316,6 +297,29 @@ function KnowledgeScenario({
     spaceId: space.id,
     spaceSlug: matchRoute(space.href)?.params.space ?? space.id,
   };
+  const readerId =
+    routedReader?.access.id ??
+    person(frame.viewer.name)?.id ??
+    world.me.personal;
+  function publishLibrary() {
+    if (linkedLibrary) linkedLibrary.onChange(root);
+    else
+      session.setKnowledge((previous) => ({
+        ...previous,
+        [`${readerId}:${scopedNavigation.spaceId}`]: root,
+      }));
+  }
+  const publishRoot = useEffectEvent(publishLibrary);
+  const before = useRef({ cleared, decisions });
+  useEffect(() => {
+    if (
+      before.current.cleared === cleared &&
+      before.current.decisions === decisions
+    )
+      return;
+    before.current = { cleared, decisions };
+    publishRoot();
+  }, [cleared, decisions]);
   const home = routePath("knowledge", {
     namespace: scopedNavigation.namespace,
     space: scopedNavigation.spaceSlug,
@@ -436,13 +440,18 @@ function KnowledgeScenario({
     }
     if (action === "/copy-link") {
       if (!entry || copyScope === undefined) return;
-      const link = shortEntryHref(webBase, entry.id);
+      const link = sampleKnowledgeCopy(
+        webBase,
+        scopedNavigation.spaceId,
+        root,
+        location,
+        session.knowledgeAliasOwner,
+      );
       if (!link) return;
-      void clipboard
-        .copy(new URL(link, sampleBases.web).href)
-        .then((copied) => {
-          if (copied) setCopiedEntry(copyScope);
-        });
+      publishLibrary();
+      void clipboard.copy(link).then((copied) => {
+        if (copied) setCopiedEntry(copyScope);
+      });
       return;
     }
     const details: Record<string, Destination> = {
@@ -541,6 +550,7 @@ function KnowledgeScenario({
   return (
     <div onClick={followStoryLink}>
       <SampleAppFrame
+        origin={{ session, phone, access: routedReader?.access }}
         {...frame}
         area="spaces"
         section={addressUnavailable ? undefined : "knowledge"}

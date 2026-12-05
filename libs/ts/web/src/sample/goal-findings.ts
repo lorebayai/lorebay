@@ -18,7 +18,7 @@ import type { GoalDraft } from "../views/spaces/goals/new-goal/new-goal-view";
 import type { GoalSetupDraft } from "../views/spaces/goals/new-goal/goal-setup-view";
 import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import { world } from "@lorebay/ui/story-data";
-import { createContext, useState } from "react";
+import { createContext, useRef, useState } from "react";
 import { checkFindingAccess, goalNow } from "./goal";
 import {
   crewProposals,
@@ -564,6 +564,22 @@ export function useLinkedGoalFindings() {
       Record<string, GoalCollection & { initialGoals: readonly GoalListGoal[] }>
     >
   >({});
+  const currentSaved = useRef(saved);
+  const currentCollections = useRef(collections);
+
+  function writeSaved(update: (previous: typeof saved) => typeof saved) {
+    const next = update(currentSaved.current);
+    currentSaved.current = next;
+    setSaved(next);
+  }
+  function writeCollections(
+    update: (previous: typeof collections) => typeof collections,
+  ) {
+    const next = update(currentCollections.current);
+    currentCollections.current = next;
+    setCollections(next);
+  }
+
   function read(goal: GoalListGoal, changes?: Changes) {
     return changes
       ? Object.values(changes.findings ?? {}).reduce(goalWithCheck, {
@@ -577,7 +593,7 @@ export function useLinkedGoalFindings() {
     update: (current: GoalListGoal, terms?: SavedGoalTerms) => GoalListGoal,
     terms?: SavedGoalTerms,
   ) {
-    setSaved((previous) => {
+    writeSaved((previous) => {
       const existing = previous[goal.href];
       const current = read(goal, existing);
       const next = update(current, existing?.terms);
@@ -620,6 +636,17 @@ export function useLinkedGoalFindings() {
           : [],
       );
     },
+    readCurrent(
+      goal: GoalListGoal | undefined,
+      spaceHref: string,
+      key: string,
+    ) {
+      const current =
+        currentCollections.current[spaceHref]?.goals.find(
+          (item) => item.key === key,
+        ) ?? goal;
+      return current && read(current, currentSaved.current[current.href]);
+    },
     collection(spaceHref: string) {
       return collections[spaceHref];
     },
@@ -628,7 +655,7 @@ export function useLinkedGoalFindings() {
       initial: GoalCollection,
       change: (current: GoalCollection) => GoalCollection,
     ) {
-      setCollections((current) => ({
+      writeCollections((current) => ({
         ...current,
         [spaceHref]: {
           ...change(current[spaceHref] ?? initial),
@@ -653,7 +680,7 @@ export function useLinkedGoalFindings() {
     },
     save(href: string, check: GoalCheck) {
       const key = href.split("/").at(-1);
-      setSaved((previous) => {
+      writeSaved((previous) => {
         const existing = previous[href];
         const prior =
           existing?.findings?.[check.id] ??

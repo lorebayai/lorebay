@@ -16,6 +16,13 @@ import {
 import { matchRoute, type RouteId } from "../routes";
 import { sampleBases } from "./ways-in";
 import type { SignedInStoryReader, StorySession } from "./space-story-route";
+import {
+  currentStoryReader,
+  mayReadSpace,
+  storySpaceMembership,
+} from "./story-account";
+import { world } from "@lorebay/ui/story-data";
+import { sampleKnowledgeAlias, spaceKnowledgeRoot } from "./knowledge";
 import type { SpaceAccess } from "./space-access";
 
 const Destination = lazy(() => import("./sample-destination-view"));
@@ -48,6 +55,22 @@ export function intersectSampleRouteScope(
         ? restrictedTo.filter((route) => inner.restrictedTo?.includes(route))
         : (restrictedTo ?? inner?.restrictedTo),
   };
+}
+
+export function packageRouteAddress(href: string, scope: RouteScope) {
+  if (
+    !href.startsWith("/") ||
+    href.startsWith("//") ||
+    href !== href.trim() ||
+    href.includes("\\")
+  )
+    return;
+  const target = URL.parse(href, sampleBases.web);
+  if (!target) return;
+  const match = matchRoute(target.pathname);
+  return match && routeIsVisible(scope, match.id)
+    ? { ...match, href: target.pathname + target.search + target.hash }
+    : undefined;
 }
 
 export function sampleRouteAddress(
@@ -87,9 +110,21 @@ export function sampleRouteAddress(
   const path = based
     ? target.pathname.slice(prefix.length) || "/"
     : target.pathname;
-  const match = matchRoute(path);
-  if (!match || !routeIsVisible(scope, match.id)) return;
-  return { ...match, href: path + target.search + target.hash };
+  return packageRouteAddress(path + target.search + target.hash, scope);
+}
+
+export function sampleNavigationAddress(
+  base: string,
+  href: string,
+  scope: RouteScope,
+) {
+  return packageRouteAddress(href, {})
+    ? packageRouteAddress(href, scope)
+    : sampleRouteAddress(base, href, scope);
+}
+
+export function sampleStoryWebBase(base: string) {
+  return new URL(base || "/", sampleBases.web).href.replace(/\/+$/u, "");
 }
 
 const sampleDestinations: ReadonlySet<RouteId> = new Set([
@@ -120,6 +155,7 @@ const sampleDestinations: ReadonlySet<RouteId> = new Set([
   "task",
   "task_live",
   "knowledge",
+  "knowledge_link",
   "files",
   "file",
   "space_feed",
@@ -131,7 +167,40 @@ export function isSampleDestination(route: RouteId) {
   return sampleDestinations.has(route);
 }
 
-type VisitHop = { id: string; href: string };
+export function admittedSampleDestination(
+  href: string | undefined,
+  scope: RouteScope,
+  origin?: DestinationOrigin,
+) {
+  const target = href && packageRouteAddress(href, scope);
+  if (!target || !isSampleDestination(target.id)) return;
+  if (target.id !== "knowledge_link")
+    return { ...target, canonical: target.href };
+  const { session, signedIn, access } = origin ?? {};
+  const reader =
+    session && signedIn ? currentStoryReader(session, signedIn) : signedIn;
+  const actor = reader?.access.id ?? access?.id ?? world.me.personal;
+  const canonical = sampleKnowledgeAlias(
+    target.params.token,
+    (space) => {
+      if (
+        session &&
+        !(reader
+          ? storySpaceMembership(session, reader, space)
+          : mayReadSpace(session, space, actor))
+      )
+        return;
+      return (
+        session?.readKnowledge(`${actor}:${space}`) ?? spaceKnowledgeRoot(space)
+      );
+    },
+    session?.knowledgeAliasOwner,
+  );
+  if (canonical && packageRouteAddress(canonical, scope))
+    return { ...target, canonical };
+}
+
+type VisitHop = { id: string; href: string; scope?: RouteScope };
 
 type SearchVisit = {
   documentId: string;
@@ -202,7 +271,7 @@ export function useStoryVisits(owner: string) {
 export function changeStoryVisit(
   owner: string,
   href: string,
-  options: { retain: boolean; replace?: boolean },
+  options: { retain: boolean; replace?: boolean; scope?: RouteScope },
   onOpen?: (id: string) => void,
 ) {
   const previous = currentVisit();
@@ -211,7 +280,7 @@ export function changeStoryVisit(
   if (active?.href === href) return;
   const append = options.retain && !options.replace;
   const id = append || !active ? String(++nextHop) : active.id;
-  const hop = { id, href };
+  const hop = { id, href, scope: options.scope };
   const entry = {
     ...destinationHistory(),
     sampleSearch: {
@@ -316,14 +385,10 @@ export function useSampleDestination<Screen extends string = never>() {
   const [addressed] = useState(
     () => !retain && !hasStoryVisits() && Boolean(sourceStoryAddress()),
   );
-  const [opened, setOpened] = useState(false);
   const address = useSyncExternalStore(subscribe, () =>
     addressed ? sourceStoryAddress() : undefined,
   );
-  const active = useSyncExternalStore(
-    subscribe,
-    () => currentVisit()?.owner === owner,
-  );
+  const visits = useStoryVisits(owner);
   const [screen, openScreen] = useState<Screen>();
 
   function open(
@@ -331,27 +396,45 @@ export function useSampleDestination<Screen extends string = never>() {
     frame?: DestinationFrame,
     origin?: DestinationOrigin,
   ) {
-    const target = sampleRouteAddress(
-      base,
-      href,
-      intersectSampleRouteScope(scope, frame),
+    const activeScope = intersectSampleRouteScope(scope, frame);
+    const target = admittedSampleDestination(
+      sampleNavigationAddress(base, href, activeScope)?.href,
+      activeScope,
+      origin,
     );
-    if (!target || !isSampleDestination(target.id)) return;
+    if (!target) return;
     if (retain) {
       retain(target.href, frame, origin);
       return;
     }
     const namespace =
       frame &&
-      sampleRouteAddress(base, frame.namespace.href, {})?.params.namespace;
-    setOpened(true);
+      (
+        packageRouteAddress(frame.namespace.href, {}) ??
+        sampleRouteAddress(base, frame.namespace.href, {})
+      )?.params.namespace;
     changeStoryVisit(owner, inDestinationNamespace(target.href, namespace), {
       retain: true,
     });
   }
 
+  function active(frame: DestinationFrame, origin?: DestinationOrigin) {
+    if (retain) return false;
+    const currentScope = intersectSampleRouteScope(scope, frame);
+    return Boolean(
+      admittedSampleDestination(address, currentScope, origin) ||
+      visits.some(({ href, scope }) =>
+        admittedSampleDestination(
+          href,
+          intersectSampleRouteScope(currentScope, scope),
+          origin,
+        ),
+      ),
+    );
+  }
+
   function render(frame: DestinationFrame, origin?: DestinationOrigin) {
-    if (retain || (!opened && !active && !address)) return;
+    if (!active(frame, origin)) return;
     return (
       <Suspense>
         <Destination
@@ -367,7 +450,7 @@ export function useSampleDestination<Screen extends string = never>() {
   return {
     open,
     render,
-    active: !retain && (active || Boolean(address)),
+    active,
     screen,
     openScreen,
   };

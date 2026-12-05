@@ -82,8 +82,7 @@ export function useSettingsStoryNavigation(released?: ReadonlySet<Surface>) {
   return {
     scope,
     openRecord,
-    recordPage: (frame: DestinationFrame) =>
-      record.active ? record.render(frame, origin) : undefined,
+    recordPage: (frame: DestinationFrame) => record.render(frame, origin),
     navigate,
     destination,
     onBack: () => {

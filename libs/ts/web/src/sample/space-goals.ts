@@ -5,7 +5,7 @@ import { agent, person, world } from "@lorebay/ui/story-data";
 import { goalSample, sampleUpdates } from "./goal";
 import { tokenFindingGoal } from "./goal-findings";
 import { crewProposals, proposalWords } from "./goal-proposals";
-import { octoberPrintGate, requests } from "./inbox";
+import { octoberPrintGate, requests, storyGoalConfirmation } from "./inbox";
 import { routePath, matchRoute } from "../routes";
 
 const reader = world.me.name;
@@ -379,7 +379,34 @@ function worldGoal(source: (typeof world.goals)[number]): FixtureGoal {
 function listFixtures(worst: boolean, state: string, spaceId: string) {
   if (state.startsWith("empty")) return [];
   if (spaceId !== "crew") {
-    return world.goals.filter(({ space }) => space === spaceId).map(worldGoal);
+    return world.goals
+      .filter(({ space }) => space === spaceId)
+      .map((source): FixtureGoal => {
+        const goal = worldGoal(source);
+        if (
+          state !== "goal-achieved" ||
+          source.space !== storyGoalConfirmation.spaceId ||
+          source.key !== storyGoalConfirmation.goalKey
+        )
+          return goal;
+        const preview = storyGoalConfirmation.confirmation.preview;
+        return {
+          ...goal,
+          reason: storyGoalConfirmation.question,
+          request: storyGoalConfirmation,
+          checks: goal.checks.map((check) => {
+            const checked = preview.checks.find(({ key }) => key === check.id);
+            return checked
+              ? {
+                  ...check,
+                  state: "passed",
+                  summary: checked.state_line,
+                  by: { kind: "text", text: checked.source },
+                }
+              : check;
+          }),
+        };
+      });
   }
   const sample = (["G-1", "G-4", "G-5"] as const).map((key) => goalRecord(key));
   if (state === "waiting-group")
@@ -473,17 +500,15 @@ export function addressedGoal(
 
   mayCheck: boolean,
   currentReader: string,
+  state = "default",
 ): GoalListGoal | undefined {
   const route = matchRoute(new URL(href, sampleBases.web).pathname);
   if (route?.id !== "goal" || route.params.namespace !== world.org.slug) return;
   const { space, key } = route.params;
   if (!space || !key) return undefined;
-  const listed = listGoalFixtures(
-    "default",
-    mayCheck,
-    space,
-    currentReader,
-  ).find((item) => item.key === key);
+  const listed = listGoalFixtures(state, mayCheck, space, currentReader).find(
+    (item) => item.key === key,
+  );
   if (listed) return listed;
   if (space === "crew") {
     const fixture = [tokenFindingGoal, notInForceGoal, ...proposalGoals].find(

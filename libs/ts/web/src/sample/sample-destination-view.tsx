@@ -4,6 +4,7 @@ import { settingsCompactViewport } from "../shell/settings-frame";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import {
   changeStoryVisit,
+  packageRouteAddress,
   sampleRouteAddress,
   type DestinationFrame,
   type DestinationOrigin,
@@ -28,8 +29,10 @@ export default function SampleDestinationView({
   origin?: DestinationOrigin;
 }) {
   const base = useContext(FrameWebBase);
-  const namespace = sampleRouteAddress(base, frame.namespace.href, {})?.params
-    .namespace;
+  const namespace = (
+    packageRouteAddress(frame.namespace.href, {}) ??
+    sampleRouteAddress(base, frame.namespace.href, {})
+  )?.params.namespace;
   const shared = useSpaceStorySession();
   const [, navigate] = useSpaceStoryNavigation();
   const inherited = useSpaceStoryReader();

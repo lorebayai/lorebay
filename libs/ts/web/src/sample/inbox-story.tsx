@@ -4,6 +4,7 @@ import {
   SpaceStoryLinks,
   useSpaceStoryNavigation,
   useSpaceStorySession,
+  writeSpaceAnswer,
   SpaceStoryDestination,
   type SignedInStoryReader,
 } from "./space-story-route";
@@ -409,7 +410,10 @@ export function InboxStory({
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [destination, setDestination] = useState<string>();
   const [recordHref, openRecord] = useSpaceStoryNavigation();
-  const recordSession = useSpaceStorySession();
+  const recordSession = useSpaceStorySession(
+    [],
+    baseState === "goal-achieved" ? baseState : undefined,
+  );
   const navigate = (href: string) => {
     if (onRoutedNavigate && href.startsWith("/")) {
       const request =
@@ -964,6 +968,31 @@ export function InboxStory({
             (request.id !== also.id && recipientOf(request) !== reader)
           )
             return;
+          if (request.goalAction === "confirm") {
+            if (
+              request.submittedVersion === undefined ||
+              typeof binding.version !== "number"
+            )
+              return;
+            const result = writeSpaceAnswer(
+              recordSession,
+              request,
+              "default",
+              undefined,
+              {
+                verb,
+                answer,
+                message: details?.reason ?? details?.message,
+              },
+              {
+                version: details?.version ?? binding.version,
+                reason: details?.reason,
+              },
+            );
+            if (result.kind !== "settled") return;
+            setOutcomes((previous) => ({ ...previous, [id]: result.outcome }));
+            return { outcome: result.outcome };
+          }
           const optionId = details?.pickedOptionId;
           if (
             optionId &&

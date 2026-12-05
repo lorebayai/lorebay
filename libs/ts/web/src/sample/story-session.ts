@@ -5,12 +5,14 @@ import {
   useContext,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { world } from "@lorebay/ui/story-data";
 import type { UserMenuTheme } from "@lorebay/ui/user-menu";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
 import type { HomeLayout } from "../views/home/home-page/model";
 import type { Folder } from "../views/spaces/knowledge/library/model";
+import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import type { Outcome } from "../views/spaces/requests/request";
 import type { MembersAddress } from "../views/spaces/spaces/members/members-view";
 import type { TaskListOrigin } from "./tasks-list-story";
@@ -33,8 +35,12 @@ import type { SpaceData } from "./space-settings-story";
 import { partnerSpace, useStoryAccount } from "./story-account";
 import { useStoryPins } from "./story-pin-controls";
 
-type StoryOutcome = Outcome & {
-  confirmation?: { revision: number; passes: readonly string[] };
+export type StoryOutcome = Outcome & {
+  confirmation?: {
+    revision: number;
+    passes: readonly string[];
+    goal: GoalListGoal;
+  };
 };
 
 export type AgentAnswerSubject = {
@@ -62,6 +68,7 @@ export function agentAnswerKey(subject: AgentAnswerSubject) {
     subject.recordId,
     subject.agentId,
     subject.requestId,
+    typeof subject.version,
     String(subject.version),
     subject.operation,
     subject.actorId,
@@ -69,6 +76,91 @@ export function agentAnswerKey(subject: AgentAnswerSubject) {
     .map(encodeURIComponent)
     .join("/");
 }
+
+function createAgentAnswerStore() {
+  let answers: Readonly<Record<string, AgentAnswer>> = {};
+  const seeded = new Set<string>();
+  const listeners = new Set<() => void>();
+  function publish(next: typeof answers) {
+    answers = next;
+    for (const listener of listeners) listener();
+  }
+  function acceptAgentAnswer(
+    details: Omit<AgentAnswer, "until">,
+    hold: boolean,
+    seed = false,
+  ) {
+    const key = agentAnswerKey(details.subject);
+    if (answers[key] || (seed && seeded.has(key))) return;
+    if (seed) seeded.add(key);
+    const answer: AgentAnswer = {
+      ...details,
+      subject: { ...details.subject },
+      outcome: { ...details.outcome },
+      until: hold ? Date.now() + 10_000 : undefined,
+    };
+    publish({ ...answers, [key]: answer });
+    if (answer.until === undefined) return;
+    window.setTimeout(
+      () => {
+        if (answers[key] !== answer) return;
+        publish({ ...answers, [key]: { ...answer, until: undefined } });
+      },
+      Math.max(0, answer.until - Date.now()),
+    );
+  }
+  function undoAgentAnswer(answer: AgentAnswer) {
+    const key = agentAnswerKey(answer.subject);
+    if (
+      answer.until === undefined ||
+      answer.until <= Date.now() ||
+      !answer.optionId ||
+      answers[key] !== answer
+    )
+      return false;
+    publish(
+      Object.fromEntries(Object.entries(answers).filter(([id]) => id !== key)),
+    );
+    return true;
+  }
+  return {
+    acceptAgentAnswer,
+    undoAgentAnswer,
+    read: () => answers,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+function useAgentAnswerStore(store: ReturnType<typeof createAgentAnswerStore>) {
+  return {
+    agentAnswers: useSyncExternalStore(store.subscribe, store.read, store.read),
+    acceptAgentAnswer: store.acceptAgentAnswer,
+    undoAgentAnswer: store.undoAgentAnswer,
+  };
+}
+
+const standaloneAgentAnswerStores = {
+  regular: createAgentAnswerStore(),
+  "answer-held": createAgentAnswerStore(),
+  answered: createAgentAnswerStore(),
+};
+
+export function useStandaloneAgentAnswers(mode: string) {
+  const example =
+    mode === "answer-held" || mode === "answered" ? mode : "regular";
+  return useAgentAnswerStore(standaloneAgentAnswerStores[example]);
+}
+
+export type PersonalCreateSubject = {
+  namespace: string;
+  actorId: string;
+  revision: number;
+};
 
 export type EvidenceOrigin = {
   from: string;
@@ -159,7 +251,8 @@ function useOwnedSpaceStorySession(
     };
   });
   const partnerMembers = useMemberSession(() => {
-    if (!populationScene || worst) return;
+    if (!populationScene || worst || populationScene === "goal-achieved")
+      return;
     const base = initialMemberState(
       "default",
       solo ? { id: "jordan", role: "Owner", availability: "ready" } : undefined,
@@ -218,61 +311,9 @@ function useOwnedSpaceStorySession(
     setOutcomes(next);
     return true;
   }
-  const [agentAnswers, setAgentAnswers] = useState<
-    Readonly<Record<string, AgentAnswer>>
-  >({});
-  const currentAgentAnswers = useRef(agentAnswers);
-  const seededAgentAnswers = useRef(new Set<string>());
-  const acceptAgentAnswer = useCallback(
-    (details: Omit<AgentAnswer, "until">, hold: boolean, seed = false) => {
-      const key = agentAnswerKey(details.subject);
-      if (
-        currentAgentAnswers.current[key] ||
-        (seed && seededAgentAnswers.current.has(key))
-      )
-        return;
-      if (seed) seededAgentAnswers.current.add(key);
-      const answer: AgentAnswer = {
-        ...details,
-        until: hold ? Date.now() + 10_000 : undefined,
-      };
-      const next = { ...currentAgentAnswers.current, [key]: answer };
-      currentAgentAnswers.current = next;
-      setAgentAnswers(next);
-      if (answer.until === undefined) return;
-      window.setTimeout(
-        () => {
-          const current = currentAgentAnswers.current;
-          if (current[key] !== answer) return;
-          const settled = {
-            ...current,
-            [key]: { ...answer, until: undefined },
-          };
-          currentAgentAnswers.current = settled;
-          setAgentAnswers(settled);
-        },
-        Math.max(0, answer.until - Date.now()),
-      );
-    },
-    [],
-  );
-  function undoAgentAnswer(answer: AgentAnswer) {
-    const key = agentAnswerKey(answer.subject);
-    const current = currentAgentAnswers.current;
-    if (
-      answer.until === undefined ||
-      answer.until <= Date.now() ||
-      !answer.optionId ||
-      current[key] !== answer
-    )
-      return false;
-    const next = Object.fromEntries(
-      Object.entries(current).filter(([id]) => id !== key),
-    );
-    currentAgentAnswers.current = next;
-    setAgentAnswers(next);
-    return true;
-  }
+  const [agentAnswerStore] = useState(createAgentAnswerStore);
+  const { agentAnswers, acceptAgentAnswer, undoAgentAnswer } =
+    useAgentAnswerStore(agentAnswerStore);
   const [seen, setSeen] = useState<readonly string[]>([]);
   const [mute, setMute] = useState(initialMutes);
   const [linkReports, setLinkReports] = useState<
@@ -412,10 +453,24 @@ function useOwnedSpaceStorySession(
     initial: personalIdentity?.viewer.initial ?? world.me.initial,
     href: routePath("namespace", { namespace }),
   };
-  const [personalSettings, setPersonalSettings] = useState(() =>
-    startingPersonalSpace(personalAccount),
+  const [personalRecord, setPersonalRecord] = useState(() => ({
+    space: startingPersonalSpace(personalAccount),
+    revision: 1,
+  }));
+  const currentPersonalRecord = useRef(personalRecord);
+  const personalSettings = personalRecord.space;
+  const setPersonalSettings = useCallback(
+    (change: (current: SpaceData | undefined) => SpaceData | undefined) => {
+      const current = currentPersonalRecord.current;
+      const space = change(current.space);
+      if (space === current.space) return false;
+      const next = { space, revision: current.revision + 1 };
+      currentPersonalRecord.current = next;
+      setPersonalRecord(next);
+      return true;
+    },
+    [],
   );
-  const firstCreation = useRef(false);
   const personalMembers = useMemberSession(() =>
     personalSettings
       ? personalMemberState(personalSettings, personalHolder)
@@ -423,24 +478,36 @@ function useOwnedSpaceStorySession(
   );
   function createPersonalSpace(
     draft: Pick<SpaceData, "name" | "slug" | "visibility">,
-    accepted: { namespace: string; actorId: string },
+    accepted: PersonalCreateSubject,
   ) {
+    const current = currentPersonalRecord.current;
     if (
       accepted.namespace !== namespace ||
       accepted.actorId !== personalHolder.id ||
-      personalSettings ||
-      firstCreation.current
+      accepted.revision !== current.revision ||
+      (current.space && !current.space.deleted) ||
+      draft.slug === "settings" ||
+      !draft.slug ||
+      !draft.name.trim()
     )
       return;
-    firstCreation.current = true;
     const space = { ...personalSpaceData(draft.name), ...draft };
-    setPersonalSettings(space);
+    if (!setPersonalSettings(() => space)) return;
     personalMembers.update(() => personalMemberState(space, personalHolder));
     return space;
   }
-  const [knowledge, setKnowledge] = useState<
+  const [knowledge, publishKnowledge] = useState<
     Readonly<Partial<Record<string, Folder>>>
   >({});
+  const currentKnowledge = useRef(knowledge);
+  const [knowledgeAliasOwner] = useState(() => ({}));
+  function setKnowledge(
+    update: (current: typeof knowledge) => typeof knowledge,
+  ) {
+    const next = update(currentKnowledge.current);
+    currentKnowledge.current = next;
+    publishKnowledge(next);
+  }
   const [shortcuts, setShortcuts] = useState(true);
   const [theme, setTheme] = useState<UserMenuTheme>("system");
   const previewAppearance = {
@@ -481,6 +548,7 @@ function useOwnedSpaceStorySession(
     members,
     outcomes,
     settleRequest,
+    requestOutcome: (key: string) => currentOutcomes.current[key],
     agentAnswers,
     acceptAgentAnswer,
     undoAgentAnswer,
@@ -504,9 +572,12 @@ function useOwnedSpaceStorySession(
     personalHolder,
     personalMembers,
     personalSettings,
+    personalRevision: personalRecord.revision,
     setPersonalSettings,
     createPersonalSpace,
     knowledge,
+    knowledgeAliasOwner,
+    readKnowledge: (key: string) => currentKnowledge.current[key],
     setKnowledge,
     shortcuts,
     setShortcuts,

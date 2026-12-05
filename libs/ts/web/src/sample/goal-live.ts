@@ -17,7 +17,7 @@ import { requests } from "./inbox";
 import { goalHref as primaryGoalHref, goalSample } from "./goal";
 import { requested } from "./task-documents";
 import { tested } from "./task-rows";
-import type { Request } from "../views/spaces/requests/request";
+import { requestHref, type Request } from "../views/spaces/requests/request";
 import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
 import { person, world } from "@lorebay/ui/story-data";
 import type {
@@ -985,7 +985,10 @@ export function settle(
     passes?: readonly string[];
   },
 ): GoalScene {
-  if (ask === "confirm" && (scene.role !== "owner" || !scene.confirmation))
+  if (
+    ask === "confirm" &&
+    (!scene.confirmation || actor !== (scene.owner ?? scene.reader))
+  )
     return scene;
   const answered = scene.asks.find(({ id }) => id === ask);
   if (ask !== "confirm" && !answered) return scene;
@@ -999,12 +1002,26 @@ export function settle(
       ) ?? [];
     if (verb === "Confirmed") {
       if (
-        details?.version !== confirmation?.revision ||
+        confirmation?.revision === undefined ||
+        details?.version !== confirmation.revision ||
+        claimed.length !== (passes?.length ?? 0) ||
         !claimed.every(({ key }) => passes?.includes(key))
       )
         return scene;
       return {
-        ...scopeScene(claimed.length ? claimedFinished : finished),
+        ...(scene.spaceId === "crew" && scene.id === "G-1"
+          ? {
+              ...scopeScene(claimed.length ? claimedFinished : finished),
+              reader: scene.reader,
+              readerId: scene.readerId,
+              owner: scene.owner,
+            }
+          : {
+              ...next,
+              ended: "Achieved Nov 25",
+              status: "Achieved",
+              confirmation: undefined,
+            }),
         endState: "achieved",
       };
     }
@@ -3323,6 +3340,119 @@ export function goalLiveSample(state: string): PublishedScene {
   return scopeScene(merged);
 }
 
+export function goalConfirmationRecord(goal: GoalListGoal) {
+  const request = goal.request;
+  if (
+    goal.finished ||
+    request?.kind !== "confirm" ||
+    request.spaceId !== goal.spaceId ||
+    request.goalKey !== goal.key
+  )
+    return;
+  const evidence = request.confirmation;
+  if (
+    !evidence ||
+    !Number.isInteger(evidence.revision) ||
+    evidence.revision < 1 ||
+    evidence.revision !== evidence.preview.revision
+  )
+    return;
+  const preview = evidence.preview;
+  if (preview.checks.length !== goal.checks.length) return;
+  const checks = preview.checks.flatMap((row) => {
+    const check = goal.checks.find(({ id }) => id === row.key);
+    if (!check || check.title !== row.wording) return [];
+    if (
+      row.state === "claimed_pass"
+        ? check.state !== "claimed" || !check.proof
+        : check.state !== "passed"
+    )
+      return [];
+    return [row];
+  });
+  if (
+    checks.length !== goal.checks.length ||
+    new Set(checks.map(({ key }) => key)).size !== checks.length
+  )
+    return;
+  return {
+    request,
+    revision: evidence.revision,
+    preview,
+    ownerPasses: checks
+      .filter(({ state }) => state === "claimed_pass")
+      .map(({ key }) => key),
+  };
+}
+
+function withGoalConfirmation(
+  scene: PublishedScene,
+  goal: GoalListGoal,
+): PublishedScene {
+  const record = goalConfirmationRecord(goal);
+  if (!record) return scene;
+  const { request, revision, preview } = record;
+  const checks = preview.checks.map((row) => ({
+    key: row.key,
+    text: row.wording,
+    by: row.source,
+    when: row.state_line,
+    proof: row.evidence.map(({ label }) => label).join(" · "),
+    href: row.evidence.at(0)?.href ?? undefined,
+    claim: row.state === "claimed_pass" ? row.state_line : undefined,
+    needsOwnerPass: row.state === "claimed_pass",
+  }));
+  const evidence = {
+    revision,
+    preview,
+    checks,
+    effects: preview.effects,
+    effect: preview.effects.join(" · "),
+    spend: preview.spend.join(" · "),
+  };
+  const ask: Ask = {
+    ...confirmAsk,
+    who: request.asker,
+    age: request.age,
+    goalId: goal.id,
+    title: request.question,
+    short: request.question,
+    figure: undefined,
+    waitsOn: request.decider,
+    request: {
+      id: request.id,
+      kind: "Goal decision",
+      asker: request.asker,
+      age: request.age,
+      minutes: request.minutes,
+      question: request.question,
+      target: {
+        section: "goals",
+        spaceId: goal.spaceId,
+        objectKey: goal.key,
+        href: goal.href,
+        title: goal.title,
+      },
+      assignedTo: request.decider,
+      submittedVersion: revision,
+      goalAction: "confirm",
+      achievement: evidence,
+    },
+  };
+  return {
+    ...scene,
+    endState: undefined,
+    ended: undefined,
+    owner: goal.owner,
+    confirmation: {
+      ...evidence,
+      href: requestHref(ask.request) ?? goal.href,
+      request: ask,
+    },
+    asks: [...scene.asks.filter(({ id }) => id !== ask.id), ask],
+  };
+}
+
 export function addressedGoalLive(
   goal: GoalListGoal,
 
@@ -3335,14 +3465,19 @@ export function addressedGoalLive(
       space: "research",
       key: "G-3",
     });
+  const customerStories =
+    goal.spaceId === "research" &&
+    goal.key === "G-2" &&
+    (goal.finished === "Achieved" || Boolean(goalConfirmationRecord(goal)));
   if (
     !research &&
+    !customerStories &&
     goal.href !==
       routePath("goal", { namespace: "rowanfield", space: "crew", key: "G-1" })
   )
     return;
   const history = historySample(research ? "finished" : "default");
-  const historyChapters = [...history.chapters]
+  const historyChapters = (customerStories ? [] : [...history.chapters])
     .reverse()
     .map((chapter): Chapter => ({
       id: chapter.id.replace("chapter-", "ch"),
@@ -3361,7 +3496,7 @@ export function addressedGoalLive(
         revision: event.version,
       })),
     }));
-  if (research) {
+  if (research || customerStories) {
     const scene: SampleScene = {
       id: goal.key,
       key: goal.key,
@@ -3372,8 +3507,8 @@ export function addressedGoalLive(
         namespace: "rowanfield",
         space: "research",
       }),
-      tone: "done",
-      status: goal.finished ?? history.status.label,
+      tone: goal.finished ? "done" : "ok",
+      status: goal.finished ?? goal.health ?? history.status.label,
       why: goal.reason,
       agent: goal.agent?.name ?? history.chapters[0]?.author ?? goal.owner,
       sponsor: goal.agent?.sponsor ?? goal.owner,
@@ -3382,7 +3517,7 @@ export function addressedGoalLive(
       since: historyChapters[0]?.dates ?? "",
       due: goal.due ?? "",
       startLabel: historyChapters[0]?.dates ?? "",
-      endState: "achieved",
+      endState: goal.finished === "Achieved" ? "achieved" : undefined,
       ended: goal.finishedOn,
       chapters: historyChapters,
       checks: goal.checks.map((check, index) => ({
@@ -3403,9 +3538,16 @@ export function addressedGoalLive(
       asks: [],
       steps: [],
     };
-    return scopeScene(scene);
+    return withGoalConfirmation(scopeScene(scene), goal);
   }
-  const current = goalLiveSample("default");
+  const current =
+    goal.finished === "Achieved"
+      ? {
+          ...goalLiveSample("finished"),
+          why: goal.reason,
+          ended: goal.finishedOn,
+        }
+      : withGoalConfirmation(goalLiveSample("default"), goal);
   const retained = ready.things.find((item) => item.id === anchor);
   return {
     ...current,

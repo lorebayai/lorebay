@@ -1,6 +1,8 @@
 "use client";
 import { sampleNavigation } from "./frame";
 import { routePath } from "../routes";
+import { FrameWebBase } from "../shell/app-frame";
+import { useSampleCopy } from "./frame-search";
 
 import { withStoryPins } from "./story-pin-controls";
 import { KnowledgeView } from "../views/spaces/knowledge/library/knowledge-view";
@@ -12,7 +14,7 @@ import { SampleAppFrame } from "./frame-search";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { Button } from "@lorebay/ui/button";
 import { world } from "@lorebay/ui/story-data";
-import { useState, useSyncExternalStore } from "react";
+import { useContext, useState, useSyncExternalStore } from "react";
 import {
   commentExamples,
   useCommentsStory,
@@ -22,7 +24,11 @@ import {
 import { FileViewStory } from "./file-view-story";
 import { SpaceStoryLinks } from "./space-story-route";
 import { sharedFrame } from "./frame";
-import { knowledgeDate, knowledgeSample } from "./knowledge";
+import {
+  knowledgeDate,
+  knowledgeSample,
+  sampleKnowledgeCopy,
+} from "./knowledge";
 import { requiredFixture } from "./required-fixture";
 import { fileFixtures } from "./space-files";
 import { taskSample } from "./task";
@@ -116,6 +122,19 @@ function StoryPage({
     readingLocation || staleEntryResponse
       ? { ...record, unavailableLink: staleEntryResponse }
       : record;
+
+  const webBase = useContext(FrameWebBase);
+  const copy =
+    host === "entry" && !showInbox && !noRecord
+      ? sampleKnowledgeCopy(webBase, crew.id, entry.root, location)
+      : undefined;
+  const clipboard = useSampleCopy(phone, copy);
+
+  function onKnowledgeAction(action: string) {
+    if (action === "/copy-link") {
+      if (copy) void clipboard.copy(copy);
+    } else navigate(action);
+  }
 
   function navigate(href: string) {
     if (href.endsWith(routePath("inbox"))) setInbox(true);
@@ -254,7 +273,7 @@ function StoryPage({
           onReview={noop}
           onHealth={noop}
           onFix={noop}
-          onAction={navigate}
+          onAction={onKnowledgeAction}
           onBackToSpaces={() => {
             setWentBack(true);
           }}
@@ -328,6 +347,7 @@ function StoryPage({
           }}
         />
       )}
+      {clipboard.fallback}
     </SampleAppFrame>
   );
   return <SpaceStoryLinks navigate={navigate}>{page}</SpaceStoryLinks>;

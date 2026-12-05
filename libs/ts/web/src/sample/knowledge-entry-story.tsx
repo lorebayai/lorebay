@@ -1,8 +1,6 @@
 "use client";
 
 import { FrameWebBase } from "../shell/app-frame";
-import { basedRouteHref } from "../shell/route-navigation";
-import { sampleBases } from "./ways-in";
 import { useSampleCopy } from "./frame-search";
 import { sampleNavigation } from "./frame";
 import { matchRoute, routePath } from "../routes";
@@ -127,6 +125,8 @@ import {
   knowledgeSample,
   projectLibrary,
   reviewFixture,
+  sampleKnowledgeCopy,
+  sampleKnowledgeAliasExists,
   type LinkedKnowledgeLibrary,
 } from "./knowledge";
 import { orgPath } from "./spaces";
@@ -1145,10 +1145,16 @@ function KnowledgeRecordStory({
   }
   const publishedRoot = incomingRoot ?? published(root, decision);
   const previousLibrary = useRef({ root, decision });
-  const shareLibrary = useEffectEvent(() => {
+  function publishLibrary() {
     if (routeSpace) libraryPublishers.set(publishedRoot, formId);
-    linkedLibrary?.onChange(publishedRoot);
-  });
+    if (linkedLibrary) linkedLibrary.onChange(publishedRoot);
+    else
+      pinSession.setKnowledge((previous) => ({
+        ...previous,
+        [knowledgeKey]: publishedRoot,
+      }));
+  }
+  const shareLibrary = useEffectEvent(publishLibrary);
   useEffect(() => {
     if (adoptedLibrary?.root === root && adoptedLibrary.decision === decision) {
       previousLibrary.current = adoptedLibrary;
@@ -1464,7 +1470,12 @@ function KnowledgeRecordStory({
       ...Object.keys(revisions),
     ]);
     let id = baseId;
-    for (let suffix = 2; used.has(id); suffix += 1) {
+    for (
+      let suffix = 2;
+      used.has(id) ||
+      sampleKnowledgeAliasExists(spaceId, id, pinSession.knowledgeAliasOwner);
+      suffix += 1
+    ) {
       id = `${baseId}-${String(suffix)}`;
     }
     return id;
@@ -2008,17 +2019,20 @@ function KnowledgeRecordStory({
     }
     if (action === "/copy-link") {
       if (copyScope === undefined) return;
-      const route = matchRoute(entryHref(active.id));
-      const link =
-        route?.id === "knowledge"
-          ? basedRouteHref(webBase, route.id, route.params)
-          : undefined;
-      if (link)
-        void clipboard
-          .copy(new URL(link, sampleBases.web).href)
-          .then((copied) => {
-            if (copied) setReceipt("Link copied.");
-          });
+      const location = entryAddress(publishedRoot, currentEntry.id);
+      if (!location) return;
+      const link = sampleKnowledgeCopy(
+        webBase,
+        spaceId,
+        publishedRoot,
+        location,
+        pinSession.knowledgeAliasOwner,
+      );
+      if (!link) return;
+      publishLibrary();
+      void clipboard.copy(link).then((copied) => {
+        if (copied) setReceipt("Link copied.");
+      });
       return;
     }
     if (action === "/entry-reads") {

@@ -361,6 +361,31 @@ export function storySpaceMembership(
 
 export const partnerSpace = { id: "partner-launch", name: "Partner launch" };
 
+export function membersOf(session: StorySession, space: string) {
+  if (space === partnerSpace.id) return session.partnerMembers;
+  if (space === "ops") return session.opsMembers;
+  if (space === "research") return session.researchMembers;
+  return session.members;
+}
+
+export function mayReadSpace(
+  session: StorySession,
+  space: string,
+  actorId: string,
+) {
+  if (space === "crew" && session.settings?.deleted) return false;
+  const members = membersOf(session, space);
+  const prior = members.state?.rows.find((row) => row.id === actorId);
+  if (prior) return !prior.left;
+  if (
+    space === "research" ||
+    (space === "crew" && session.settings?.visibility === "Private")
+  ) {
+    return rosterFixtures("default", space).some((row) => row.id === actorId);
+  }
+  return true;
+}
+
 export function storySpaceMemberships(
   session: StorySession,
   reader: SignedInStoryReader,

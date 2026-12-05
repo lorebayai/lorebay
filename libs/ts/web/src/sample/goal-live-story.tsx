@@ -1,5 +1,13 @@
 "use client";
 
+import { FrameWebBase } from "../shell/app-frame";
+import {
+  followSampleLink,
+  sampleNavigationAddress,
+  sampleRouteAddress,
+  sampleStoryWebBase,
+} from "./sample-destination";
+
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
 import {
@@ -38,10 +46,12 @@ import type {
   StepUpState,
 } from "../views/spaces/requests/step-up/model";
 import { SampleAppFrame } from "./frame-search";
-import type { Outcome, Request } from "../views/spaces/requests/request";
+import type { StoryOutcome } from "./story-session";
+import type { Request } from "../views/spaces/requests/request";
 import { useMedia, type RoadMotion } from "@lorebay/ui/goal-live-road";
 import {
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -95,7 +105,7 @@ interface LinkedDecisions {
   canDecide: (request: Request) => boolean;
   read: (
     request: Request,
-  ) => { outcome: Outcome; until?: number; at?: number } | undefined;
+  ) => { outcome: StoryOutcome; until?: number; at?: number } | undefined;
   decide: (request: Request, decision?: GoalDecision) => void;
   navigate: (href: string) => void;
 }
@@ -544,9 +554,9 @@ function confirmationPreview(
 function stepUpRequest(scene: Scene): StepUpRequest | undefined {
   const evidence = scene.confirmation;
   const request = evidence?.request;
-  if (!evidence || !request) return;
+  if (!evidence || !request || evidence.revision === undefined) return;
   const actor = goalLiveActors[scene.agent];
-  const revision = evidence.revision ?? 1;
+  const revision = evidence.revision;
   return {
     id: request.request.id,
     namespace: world.org.slug,
@@ -607,6 +617,7 @@ function GoalOutlineStory({
   readOnly?: boolean;
   linked?: LinkedDecisions;
 }) {
+  const webBase = sampleStoryWebBase(useContext(FrameWebBase));
   const narrow = useMedia("(max-width: 640px)");
   const phone = requestedPhone || narrow;
   const [online, setOnline] = useState(false);
@@ -641,29 +652,40 @@ function GoalOutlineStory({
   const local = useAnswers(start, state, !!linked);
   const [linkedClock, setLinkedClock] = useState(Date.now);
   const answers = linked
-    ? [...start.asks, ...(start.otherAsks ?? [])].reduce<Answers>(
-        (current, ask) => {
-          const saved = linked.read(ask.request);
-          if (!saved) return current;
-          const { outcome, until, at } = saved;
-          const answer = {
-            ask: ask.id,
-            verb: outcome.verb,
-            answer: outcome.answer,
-            text: outcome.verb + " · " + outcome.answer,
-            reason: outcome.message,
-            actor: outcome.actor ?? linked.reader,
-            channel: outcome.channel ?? "on the web",
-            at: at ?? 0,
-            picked: outcome.verb === "Answered" && !!ask.request.options,
-            ...receiptRecord(start, ask),
-          };
-          return until === undefined
-            ? { ...current, answered: [...current.answered, answer] }
-            : { ...current, held: [...current.held, { answer, until }] };
-        },
-        empty,
-      )
+    ? [
+        ...new Map(
+          [
+            ...start.asks,
+            ...(start.otherAsks ?? []),
+            ...(start.confirmation?.request
+              ? [start.confirmation.request]
+              : []),
+          ].map((ask) => [ask.request.id, ask]),
+        ).values(),
+      ].reduce<Answers>((current, ask) => {
+        const saved = linked.read(ask.request);
+        if (!saved) return current;
+        const { outcome, until, at } = saved;
+        const answer = {
+          ask: ask.id,
+          verb: outcome.verb,
+          answer: outcome.answer,
+          text: outcome.verb + " · " + outcome.answer,
+          reason: outcome.message,
+          actor: outcome.actor ?? linked.reader,
+          channel: outcome.channel ?? "on the web",
+          at: at ?? 0,
+          picked: outcome.verb === "Answered" && !!ask.request.options,
+          details: outcome.confirmation && {
+            version: outcome.confirmation.revision,
+          },
+          passes: outcome.confirmation?.passes,
+          ...receiptRecord(start, ask),
+        };
+        return until === undefined
+          ? { ...current, answered: [...current.answered, answer] }
+          : { ...current, held: [...current.held, { answer, until }] };
+      }, empty)
     : local.answers;
   const hasLinkedHold = !!linked && answers.held.length > 0;
   useEffect(() => {
@@ -932,7 +954,8 @@ function GoalOutlineStory({
       const reported = new Set(decision.passes);
       if (
         !evidence ||
-        decision.version !== (evidence.revision ?? 1) ||
+        evidence.revision === undefined ||
+        decision.version !== evidence.revision ||
         required?.length !== reported.size ||
         !required.every((id) => reported.has(id))
       )
@@ -956,49 +979,51 @@ function GoalOutlineStory({
     );
   }
 
+  function navigateLocation(href: string) {
+    const target = sampleNavigationAddress(webBase, href, frame);
+    if (target) setLocation(target.href);
+  }
+
   function followLink(
-    event: MouseEvent<HTMLElement>,
+    event: MouseEvent<HTMLDivElement>,
     setAddress: Dispatch<SetStateAction<LiveViewAddress>>,
   ) {
-    if (
-      event.defaultPrevented ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey
-    )
-      return;
-    const link = (event.target as HTMLElement).closest("a");
-    if (!link || !link.getAttribute("href")?.startsWith("/")) return;
-    event.preventDefault();
-    setLocation(link.getAttribute("href") ?? undefined);
-    if (!link.href.startsWith(window.location.origin)) return;
-    const url = new URL(link.href);
-    const chapters = standing
-      ? [...standing.earlierPeriods, ...scene.chapters]
-      : scene.chapters;
-    const chapter = chapters[Number(url.searchParams.get("at")) - 1];
-    const id = decodeURIComponent(url.hash.slice(1));
-    const record = chapters
-      .flatMap(({ things }) => things)
-      .find((thing) => thing.id === id || thing.aliases?.includes(id));
-    if (record)
-      setAddress((current) => ({
-        ...current,
-        open: { kind: "record", id: record.id },
-      }));
-    else if (chapter && standing?.earlierPeriods.includes(chapter))
-      setAddress((current) => ({
-        ...current,
-        open: { kind: "chapter", id: chapter.id },
-      }));
-    else if (chapter)
-      setAddress((current) => ({
-        ...current,
-        chapterId: chapter.id,
-        zoom: 2,
-        open: undefined,
-      }));
+    followSampleLink(
+      event,
+      (href) => {
+        const target = sampleRouteAddress(webBase, href, frame);
+        if (!target) return false;
+        setLocation(target.href);
+        const url = new URL(target.href, webBase);
+        const chapters = standing
+          ? [...standing.earlierPeriods, ...scene.chapters]
+          : scene.chapters;
+        const chapter = chapters[Number(url.searchParams.get("at")) - 1];
+        const id = decodeURIComponent(url.hash.slice(1));
+        const record = chapters
+          .flatMap(({ things }) => things)
+          .find((thing) => thing.id === id || thing.aliases?.includes(id));
+        if (record)
+          setAddress((current) => ({
+            ...current,
+            open: { kind: "record", id: record.id },
+          }));
+        else if (chapter && standing?.earlierPeriods.includes(chapter))
+          setAddress((current) => ({
+            ...current,
+            open: { kind: "chapter", id: chapter.id },
+          }));
+        else if (chapter)
+          setAddress((current) => ({
+            ...current,
+            chapterId: chapter.id,
+            zoom: 2,
+            open: undefined,
+          }));
+        return true;
+      },
+      true,
+    );
   }
 
   const routedPinReader = useSpaceStoryReader();
@@ -1034,7 +1059,11 @@ function GoalOutlineStory({
       }}
     >
       <GoalLiveView
-        navigation={sampleNavigation(frame, linked?.navigate ?? setLocation)}
+        webBase={webBase}
+        navigation={sampleNavigation(
+          frame,
+          linked?.navigate ?? navigateLocation,
+        )}
         namespace={world.org.slug}
         spaceId={scene.spaceId}
         spaceSlug={scene.spaceId}
@@ -1052,7 +1081,7 @@ function GoalOutlineStory({
         onRetry={() => {
           setOnline(true);
         }}
-        onNavigate={linked?.navigate ?? setLocation}
+        onNavigate={linked?.navigate ?? navigateLocation}
         onCopyLink={() => {}}
         canDecide={canDecide}
         canStepUp={(id) => {
@@ -1196,7 +1225,7 @@ function GoalOutlineStory({
             namespace: world.org.slug,
             navigation: sampleNavigation(
               frame,
-              linked?.navigate ?? setLocation,
+              linked?.navigate ?? navigateLocation,
             ),
             requestId: focused.id,
             targetId: scene.id,
@@ -1243,59 +1272,61 @@ function GoalOutlineStory({
     );
   }
   const framed = (
-    <SampleAppFrame
-      {...frame}
-      area="spaces"
-      spaceId={neutral ? undefined : space.id}
-      section={neutral ? undefined : "goals"}
-      counts={
-        routedFrame?.counts ??
-        (standing
-          ? frame.counts
-          : sampleCounts(scene.asks.length, frame.spaces))
-      }
-      spaces={
-        routedFrame?.spaces ??
-        (standing
-          ? frame.spaces
-          : frame.spaces.map((item) =>
-              item.id === space.id
-                ? { ...item, waiting: scene.asks.length }
-                : item,
-            ))
-      }
-      breadcrumb={
-        neutral
-          ? undefined
-          : {
-              ancestors: [
-                { label: space.name, href: space.href },
-                { label: "Goals", href: space.href + "/goals" },
-                ...(standing
-                  ? []
-                  : [
-                      {
-                        label: scene.goal,
-                        href: scene.canonicalHref ?? scene.goalHref,
-                      },
-                    ]),
-              ],
-              current: "Live view",
-            }
-      }
-      onNavigate={linked?.navigate ?? setLocation}
-      singleKeyShortcuts={shortcuts}
-      onSingleKeyShortcutsChange={setShortcuts}
-      scrollPhoneWorkspace
-      onSignOut={() => {
-        setLocation(routePath("sign_in"));
-      }}
-    >
-      {view}
-    </SampleAppFrame>
+    <FrameWebBase.Provider value={webBase}>
+      <SampleAppFrame
+        {...frame}
+        area="spaces"
+        spaceId={neutral ? undefined : space.id}
+        section={neutral ? undefined : "goals"}
+        counts={
+          routedFrame?.counts ??
+          (standing
+            ? frame.counts
+            : sampleCounts(scene.asks.length, frame.spaces))
+        }
+        spaces={
+          routedFrame?.spaces ??
+          (standing
+            ? frame.spaces
+            : frame.spaces.map((item) =>
+                item.id === space.id
+                  ? { ...item, waiting: scene.asks.length }
+                  : item,
+              ))
+        }
+        breadcrumb={
+          neutral
+            ? undefined
+            : {
+                ancestors: [
+                  { label: space.name, href: space.href },
+                  { label: "Goals", href: space.href + "/goals" },
+                  ...(standing
+                    ? []
+                    : [
+                        {
+                          label: scene.goal,
+                          href: scene.canonicalHref ?? scene.goalHref,
+                        },
+                      ]),
+                ],
+                current: "Live view",
+              }
+        }
+        onNavigate={linked?.navigate ?? navigateLocation}
+        singleKeyShortcuts={shortcuts}
+        onSingleKeyShortcutsChange={setShortcuts}
+        scrollPhoneWorkspace
+        onSignOut={() => {
+          setLocation(routePath("sign_in"));
+        }}
+      >
+        {view}
+      </SampleAppFrame>
+    </FrameWebBase.Provider>
   );
   return (
-    <SpaceStoryLinks navigate={linked?.navigate ?? setLocation}>
+    <SpaceStoryLinks navigate={linked?.navigate ?? navigateLocation}>
       {framed}
     </SpaceStoryLinks>
   );
