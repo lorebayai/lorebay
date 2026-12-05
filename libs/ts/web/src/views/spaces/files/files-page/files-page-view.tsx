@@ -345,6 +345,8 @@ function FilesPage(
   const editing = Boolean(layout.edit && !props.phone);
   const shown = new Set<string>();
   const ids = new Set<string>();
+  let latest: typeof latestResults = [];
+  let latestLimit = 0;
   for (const { kind } of (editing ? layout.edit?.items : undefined) ??
     layout.items) {
     const options =
@@ -361,16 +363,24 @@ function FilesPage(
           : undefined;
     const count =
       kind === "latest" ? (editing ? 3 : props.phone || wide ? 5 : 4) : 5;
-    for (const entry of (options ?? [])
-      .filter((item) => item.task && !shown.has(item.task))
-      .slice(0, count)) {
+    const taken = new Set<string>();
+    const eligible = (options ?? []).filter((item) => {
+      if (!item.task || shown.has(item.task) || taken.has(item.task))
+        return false;
+      if (kind === "latest") taken.add(item.task);
+      return true;
+    });
+    for (const entry of eligible.slice(0, count)) {
       if (entry.task) shown.add(entry.task);
       ids.add(kind + ":" + entry.id);
     }
+    if (kind === "latest") {
+      latest = latestResults.filter((result) =>
+        eligible.some(({ id }) => id === result.id),
+      );
+      latestLimit = count;
+    }
   }
-  const latest = latestResults.filter((result) =>
-    ids.has("latest:" + result.id),
-  );
   const footer =
     !file &&
     review?.onVerdict &&
@@ -537,6 +547,7 @@ function FilesPage(
               <LatestFileResults
                 {...props.latest}
                 results={latest}
+                limit={latestLimit}
                 spaceId={spaceId}
                 spaceResults={spaceResults}
                 figures={isReleased("figures", released)}

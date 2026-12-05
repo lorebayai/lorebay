@@ -36,6 +36,7 @@ export function LatestFileResults({
   results,
   spaceResults,
   spaceId,
+  limit,
   historicalArrivals,
   today,
   readerId,
@@ -55,22 +56,25 @@ export function LatestFileResults({
   | "onOpenResult"
 > & {
   spaceId: string;
+  limit: number;
   spaceResults: LatestResultsProps["results"];
   figures: boolean;
   onSeeAll?: () => void;
 }) {
   const [order, setOrder] = useState<LatestResultsOrder>("newest-delivered");
-  const displayed = [...results].sort((a, b) => {
-    const newest = a.ageMinutes - b.ageMinutes;
-    if (order === "for-me-first")
-      return (
-        Number(b.waitsOnId === readerId) - Number(a.waitsOnId === readerId) ||
-        newest
-      );
-    if (order === "by-space")
-      return spaceName.compare(a.space.name, b.space.name) || newest;
-    return newest;
-  });
+  const displayed = [...results]
+    .sort((a, b) => {
+      const newest = a.ageMinutes - b.ageMinutes;
+      if (order === "for-me-first")
+        return (
+          Number(b.waitsOnId === readerId) - Number(a.waitsOnId === readerId) ||
+          newest
+        );
+      if (order === "by-space")
+        return spaceName.compare(a.space.name, b.space.name) || newest;
+      return newest;
+    })
+    .slice(0, limit);
   const points =
     figures && size === "L"
       ? (() => {
