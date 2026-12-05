@@ -351,7 +351,7 @@ async function openCreateForm(
   const page = within(canvasElement.ownerDocument.body);
   await userEvent.click(canvas.getByRole("button", { name: "Create a space" }));
   const name = await page.findByRole("textbox", { name: "Name" });
-  await expect(name).toBeVisible();
+  await waitFor(() => expect(name).toBeVisible());
   if (phone)
     await expect(name.closest("form")).toHaveAttribute("data-phone", "true");
   else await expect(name.closest("form")).not.toHaveAttribute("data-phone");

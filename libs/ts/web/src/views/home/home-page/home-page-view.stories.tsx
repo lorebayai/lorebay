@@ -700,6 +700,9 @@ export const ThrowingEditRetry: Story = {
     const expected: HomeLayout = {
       ...homeData.layout,
       items: homeData.layout.items.filter(({ kind }) => kind !== "goals"),
+      pinIds: homeData.widgets.pinned.pins
+        .filter(({ kind }) => kind !== "file" && kind !== "link")
+        .map(({ id }) => id),
     };
     const scope = { namespaceId: world.org.slug, namespace: world.org.slug };
     await userEvent.click(

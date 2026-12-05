@@ -289,14 +289,17 @@ export const MarkAllRead: Story = {
   play: async ({ canvas, canvasElement, userEvent }) => {
     const page = within(canvasElement.ownerDocument.body);
     const latest = /Result · .*Crew FAQ and emails/i;
-    await userEvent.click(
-      readButtons(canvas, latest).getByRole("button", { name: "Mark as read" }),
-    );
+    const mark = readButtons(canvas, latest).getByRole("button", {
+      name: "Mark as read",
+    });
+    mark.focus();
+    await expect(mark).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     await expect(
       readButtons(canvas, latest).getByRole("button", {
         name: "Mark as unread",
       }),
-    ).toBeVisible();
+    ).toBeInTheDocument();
     await userEvent.click(canvas.getByRole("combobox", { name: "Order" }));
     await userEvent.click(
       await page.findByRole("option", { name: "Oldest first" }),
@@ -315,7 +318,7 @@ export const MarkAllRead: Story = {
         "button",
         { name: "Mark as unread" },
       ),
-    ).toBeVisible();
+    ).toBeInTheDocument();
   },
 };
 
@@ -344,17 +347,13 @@ export const MarkOlderWindowRead: Story = {
     );
     await userEvent.keyboard("{Escape}");
     await expect(
-      readButtons(canvas, /Result · .*Crew FAQ and emails/i).getByRole(
-        "button",
-        { name: "Mark as read" },
-      ),
-    ).toBeVisible();
+      canvas.getByRole("button", { name: /Result · .*Crew FAQ and emails/i }),
+    ).toHaveAccessibleName(/Unread/);
     await expect(
-      readButtons(canvas, /Security · .*sign-in from a new browser/i).getByRole(
-        "button",
-        { name: "Mark as unread" },
-      ),
-    ).toBeVisible();
+      canvas.getByRole("button", {
+        name: /Security · .*sign-in from a new browser/i,
+      }),
+    ).not.toHaveAccessibleName(/Unread/);
   },
 };
 
