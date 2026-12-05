@@ -352,6 +352,7 @@ export const listInboxRequests = {
   ...listRequests,
   input: input.omit({ cursor: true, kind: true }).extend({
     view: z.literal("inbox"),
+    limit: positive.max(50).optional(),
     order: z.enum(["newest", "oldest"]).optional(),
     after: z.string().min(1).optional(),
     as_of: time.optional(),

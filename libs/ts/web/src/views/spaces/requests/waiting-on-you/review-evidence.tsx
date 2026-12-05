@@ -539,7 +539,9 @@ function GoalProposal({
       {!!change.effects.length && <TextLines lines={change.effects} />}
       <h4>After approval</h4>
       <p>
-        {change.preview.health?.replaceAll("_", " ")} · {change.preview.reason}
+        {[change.preview.health?.replaceAll("_", " "), change.preview.reason]
+          .filter(Boolean)
+          .join(" · ")}
       </p>
       <ul>
         {change.preview.checks.map(({ key, state }) => (

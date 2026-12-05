@@ -248,7 +248,7 @@ export function FeedView(props: FeedViewProps) {
     base,
     navigation,
     selected?.history,
-    "goal",
+    "goal_history",
   );
   const related = props.related?.flatMap(({ href, label }) => {
     const links = allowedRouteHref(base, navigation, href, [
