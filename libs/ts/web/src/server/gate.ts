@@ -75,6 +75,7 @@ async function gateRoute(id: RouteId, surface: Surface): Promise<GateAnswer> {
     });
     const destination = mode?.redirects[id];
     if (destination !== undefined) redirect(destination);
+    if (id === "inbox" && mode && !mode.entries.includes(id)) notFound();
   }
   return { kind: "open", viewer };
 }

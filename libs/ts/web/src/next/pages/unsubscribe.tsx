@@ -1,8 +1,9 @@
 import { host } from "@host";
 
 import { isReleased } from "../../release";
-import { isRouteId, routePath } from "../../routes";
+import { routePath } from "../../routes";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
+import { visibleModeEntries } from "../../server/frame-counts";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import { unsubscribeToken } from "../../server/unsubscribe";
@@ -53,7 +54,7 @@ export default withAuthPageRetry(async function UnsubscribePage({
     : null;
   const navigation = {
     released,
-    restrictedTo: mode?.entries.filter(isRouteId),
+    restrictedTo: visibleModeEntries(mode),
   };
   const settingsHref = routePath("settings_notifications");
   const token = unsubscribeToken.safeParse((await searchParams).token);

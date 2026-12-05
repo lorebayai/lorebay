@@ -35,10 +35,11 @@ import { SidePanel } from "@lorebay/ui/side-panel";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { Dot } from "@lorebay/ui/space-list";
 import { isReleased } from "../../../../release";
-import { FrameWebBase } from "../../../../shell/app-frame";
+import { FrameSpaceScope, FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   followRouteLink,
+  routeIsVisible,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { ArrowDown, ChevronRight, Ellipsis } from "lucide-react";
@@ -210,12 +211,19 @@ function Decision({
 export function FeedView(props: FeedViewProps) {
   const opener = useRef<HTMLElement>(null);
   const inheritedBase = useContext(FrameWebBase);
+  const frameSpace = useContext(FrameSpaceScope);
   const base = props.webBase ?? inheritedBase;
   const { navigation } = props;
   const seen = isReleased("seen_state", navigation.released);
   const pending = seen ? props.pending : undefined;
   const { list: stream, show } = useFeedArrivals(Boolean(pending));
-  if (!isReleased("feed", navigation.released)) return null;
+  if (
+    !routeIsVisible(
+      navigation,
+      props.scope !== undefined || frameSpace ? "space_feed" : "feed",
+    )
+  )
+    return null;
   if (props.state === "loading") return <Loading />;
   if (props.state !== "ready") {
     return (

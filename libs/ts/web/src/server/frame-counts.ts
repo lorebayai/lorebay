@@ -15,15 +15,13 @@ export function frameAvailability(
   namespace: PageNamespace,
 ) {
   const released = releasedSurfaces(discovery);
-  const restrictedTo =
-    host
-      .restrictedTo?.({
-        surfaces: released,
-        capabilities: discovery.capabilities,
-        namespace,
-        space: null,
-      })
-      ?.entries.filter(isRouteId) ?? null;
+  const mode = host.restrictedTo?.({
+    surfaces: released,
+    capabilities: discovery.capabilities,
+    namespace,
+    space: null,
+  });
+  const restrictedTo = visibleModeEntries(mode) ?? null;
   const inbox =
     isReleased("inbox", released) &&
     (restrictedTo == null || restrictedTo.includes("inbox"));
@@ -37,6 +35,14 @@ export function frameAvailability(
           isReleased(routes[id].surface, released),
       ));
   return { released, restrictedTo, inbox, spaces };
+}
+
+export function visibleModeEntries(
+  mode: ReturnType<NonNullable<typeof host.restrictedTo>> | undefined,
+) {
+  return mode?.entries
+    .filter(isRouteId)
+    .filter((id) => mode.redirects[id] === undefined);
 }
 
 export async function readFrameCounts(

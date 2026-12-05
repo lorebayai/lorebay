@@ -248,7 +248,7 @@ const sharedRoutes = {
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
-    hints: ["inbox", "requests"],
+    hints: ["inbox", "requests", "tasks", "goals", "knowledge", "files"],
     searchName: "Inbox",
   },
   feed: {
