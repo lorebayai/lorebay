@@ -287,6 +287,41 @@ export function externalWebHref(base: string, href: string) {
     return target.href;
 }
 
+/** Projects a source once, without reclassifying a denied app route as external. */
+export function allowedSourceHref(
+  base: string,
+  navigation: RouteNavigation,
+  href: string | undefined,
+  expected: RouteId | readonly RouteId[] | undefined,
+  options: DestinationOptions,
+) {
+  const internal = allowedRouteHref(base, navigation, href, expected, options);
+  if (internal || !href) return internal;
+  const target = URL.parse(href);
+  const configured = configuredBase(base);
+  if (!target || !configured || href !== href.trim() || href.includes("\\"))
+    return;
+  if (target.origin === configured.origin) return;
+  if (!configured.absolute) {
+    if (
+      typeof window !== "undefined" &&
+      target.origin === window.location.origin
+    )
+      return;
+    const matchesMount =
+      configured.prefix && isWithin(target.pathname, configured.prefix);
+    const path = matchesMount
+      ? target.pathname.slice(configured.prefix.length) || "/"
+      : target.pathname;
+    if (
+      matchesMount ||
+      matchRoute(path)?.params.namespace === navigation.namespace
+    )
+      return;
+  }
+  return externalWebHref(base, href);
+}
+
 export function isPlainLinkClick(event: MouseEvent) {
   return (
     !event.defaultPrevented &&

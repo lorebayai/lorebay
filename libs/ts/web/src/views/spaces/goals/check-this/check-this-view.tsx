@@ -3,7 +3,7 @@
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   viewStateKey,
-  allowedRouteHref,
+  allowedSourceHref,
   sceneRouteHref,
   sceneScopeKey,
   type SceneNavigation,
@@ -65,7 +65,7 @@ export function CheckThisView(props: CheckThisViewProps) {
     checkScope.checkId !== check.id
   )
     return null;
-  const href = allowedRouteHref(
+  const href = allowedSourceHref(
     base,
     navigation,
     check.proof?.href,
@@ -120,6 +120,8 @@ function ScopedCheckThis({
     setVersion(proofVersion);
     setVerdict(undefined);
     setReading("");
+    setNote("");
+    setFile(undefined);
     setFormError(undefined);
   }
   const target = check.target;
@@ -274,6 +276,7 @@ function ScopedCheckThis({
             placeholder="Paste a link or write what you saw"
           />
           <input
+            key={proofVersion}
             type="file"
             hidden
             ref={fileInput}

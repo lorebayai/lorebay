@@ -147,12 +147,97 @@ export type StepUpDecision = {
       action: "confirm" | "declined" | "changes";
       version?: number | string;
       termsVersion?: number;
+      binding?: StepUpTermBinding;
       passes?: readonly string[];
       reason?: string;
       details?: DecisionDetails;
     }
   | { action: "answered"; answer: { optionId: string } | { text: string } }
 );
+
+type StepUpTermBinding =
+  | Pick<
+      Extract<Subject, { kind: "gate" }>,
+      "kind" | "amount" | "payee" | "period" | "gate"
+    >
+  | Pick<
+      Extract<Subject, { kind: "removal" }>,
+      "kind" | "access" | "ends" | "successor" | "succession" | "takesOver"
+    >;
+
+export function stepUpTermBinding(
+  subject: Subject,
+): StepUpTermBinding | undefined {
+  switch (subject.kind) {
+    case "gate": {
+      const { kind, amount, payee, period, gate } = subject;
+      return { kind, amount, payee, period, gate };
+    }
+    case "removal": {
+      const { kind, access, ends, successor, succession, takesOver } = subject;
+      return {
+        kind,
+        access: [...access],
+        ends: ends.map((row) => ({ ...row })),
+        successor: { ...successor },
+        succession,
+        takesOver: takesOver.map((row) => ({ ...row })),
+      };
+    }
+  }
+}
+
+export function subjectDecisionKey(subject: Subject) {
+  const facts = (rows: Facts) =>
+    viewStateKey(
+      ...rows.map(({ id, label, value }) => viewStateKey(id, label, value)),
+    );
+  switch (subject.kind) {
+    case "goal":
+      return goalProofKey(subject);
+    case "gate":
+      return viewStateKey(
+        subject.amount,
+        subject.payee,
+        subject.period,
+        subject.gate,
+      );
+    case "removal":
+      return viewStateKey(
+        viewStateKey(...subject.access),
+        facts(subject.ends),
+        subject.successor.name,
+        subject.succession,
+        facts(subject.takesOver),
+      );
+    case "result":
+      return viewStateKey(
+        subject.taskId,
+        subject.boundVersion,
+        decisionVersion(subject),
+      );
+    case "rule":
+      return subject.change.version;
+    case "goal-change":
+      return viewStateKey(
+        subject.version,
+        subject.termsVersion,
+        subject.checkId,
+        subject.before.words,
+        subject.after.words,
+        subject.effect,
+      );
+    case "own-agent":
+      return viewStateKey(
+        subject.approval.id,
+        subject.approval.kind,
+        subject.approval.verb,
+        ...subject.approval.facts.map(({ label, value }) =>
+          viewStateKey(label, value),
+        ),
+      );
+  }
+}
 
 export function decisionVersion(subject: Subject) {
   switch (subject.kind) {

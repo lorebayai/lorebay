@@ -7,6 +7,7 @@ import {
 } from "../../../../shell/list-motion";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
+  allowedSourceHref,
   viewStateKey,
   sceneRouteHref,
   sceneScopeKey,
@@ -38,6 +39,7 @@ import type { WaitingAction } from "@lorebay/ui/waiting-card";
 import { ChevronDown, Plus } from "lucide-react";
 import {
   useContext,
+  useId,
   useRef,
   useState,
   type ComponentProps,
@@ -67,11 +69,13 @@ import {
   goalHealthOrder,
   goalRank,
   hasAchievementBasis,
+  reviewedGoalProposal,
   type GoalListGoal,
   type GoalListRequest,
 } from "./goals-list-model";
 import { ConfirmAchievedView } from "../confirm-achieved/confirm-achieved-view";
 import { needsStepUp } from "../../requests/request";
+import { SelectedReview } from "../../requests/waiting-on-you/review-evidence";
 import { PaymentReview } from "./payment-review";
 import css from "./goals-list-view.module.css";
 
@@ -186,6 +190,7 @@ function RequestDecision({
   phone,
   onClose,
   onDecide,
+  navigation,
 }: {
   goal: GoalListGoal;
   request: GoalListRequest;
@@ -193,10 +198,19 @@ function RequestDecision({
   phone: boolean;
   onClose: () => void;
   onDecide: (verb: string, reason?: string) => void;
+  navigation: GoalsListViewProps["navigation"];
 }) {
   const [writing, setWriting] = useState(false);
   const [reason, setReason] = useState("");
+  const formId = useId();
   const decline = useRef<HTMLButtonElement>(null);
+  const decided = useRef(false);
+  const proposal = reviewedGoalProposal(goal, request);
+  function decide(verb: string, reason?: string) {
+    if (decided.current) return;
+    decided.current = true;
+    onDecide(verb, reason);
+  }
   const confirm = request.kind === "confirm";
   const offer = request.kind === "offer";
   const size = phone ? "touch" : "lg";
@@ -220,9 +234,8 @@ function RequestDecision({
               size={size}
               variant="primary"
               disabled={confirm && !reason.trim()}
-              onClick={() => {
-                onDecide(confirm ? "Not yet" : "Declined", reason.trim());
-              }}
+              type="submit"
+              form={formId}
             >
               {confirm ? "Keep goal open" : "Decline proposal"}
             </Button>
@@ -233,7 +246,7 @@ function RequestDecision({
               size={size}
               ref={decline}
               onClick={() => {
-                if (offer) onDecide("Declined");
+                if (offer) decide("Declined");
                 else setWriting(true);
               }}
             >
@@ -243,9 +256,7 @@ function RequestDecision({
               size={size}
               variant="primary"
               onClick={() => {
-                onDecide(
-                  offer ? "Accepted" : confirm ? "Confirmed" : "Approved",
-                );
+                decide(offer ? "Accepted" : confirm ? "Confirmed" : "Approved");
               }}
             >
               {offer ? "Accept" : confirm ? "Confirm achieved" : "Approve"}
@@ -257,7 +268,15 @@ function RequestDecision({
       <div className={css.requestFacts}>
         {byline}
         <p>{keepTogether(`Waiting on you · ${request.age}`)}</p>
-        {request.terms && <p>{keepTogether(request.terms)}</p>}
+        {proposal ? (
+          <SelectedReview
+            request={proposal}
+            navigation={navigation}
+            phone={phone}
+          />
+        ) : (
+          request.terms && <p>{keepTogether(request.terms)}</p>
+        )}
         {confirm && (
           <p>
             {keepTogether(
@@ -265,23 +284,47 @@ function RequestDecision({
             )}
           </p>
         )}
-        {request.kind === "proposal" && <p>{goal.outcome}</p>}
         {writing && (
-          <ReasonField
-            label={confirm ? "What remains?" : "Why decline?"}
-            variant={confirm ? "required" : "optional"}
-            options={[]}
-            size={phone ? "phone" : "default"}
-            hint={
-              confirm
-                ? `${request.asker} gets your words at its next call.`
-                : undefined
-            }
-            value={{ selectedId: null, text: reason }}
-            onValueChange={({ text }) => {
-              setReason(text);
+          <form
+            id={formId}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const text = reason.trim();
+              if (!confirm || text)
+                decide(confirm ? "Not yet" : "Declined", text);
             }}
-          />
+            onKeyDown={(event) => {
+              if (event.defaultPrevented || event.nativeEvent.isComposing)
+                return;
+              if (
+                event.key === "Enter" &&
+                !event.shiftKey &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                event.target instanceof HTMLTextAreaElement
+              ) {
+                event.preventDefault();
+                event.currentTarget.requestSubmit();
+              }
+            }}
+          >
+            <ReasonField
+              label={confirm ? "What remains?" : "Why decline?"}
+              variant={confirm ? "required" : "optional"}
+              options={[]}
+              size={phone ? "phone" : "default"}
+              hint={
+                confirm
+                  ? `${request.asker} gets your words at its next call.`
+                  : undefined
+              }
+              value={{ selectedId: null, text: reason }}
+              onValueChange={({ text }) => {
+                setReason(text);
+              }}
+            />
+          </form>
         )}
       </div>
     </Modal>
@@ -302,7 +345,9 @@ export function GoalsListView(props: GoalsListViewProps) {
         onBack={back}
       />
     );
-  const goals = props.goals.filter((goal) => goal.spaceId === spaceId);
+  const goals = props.goals.filter(
+    (goal) => goal.id && goal.spaceId === spaceId,
+  );
   return (
     <ScopedGoalsList
       key={sceneScopeKey(props)}
@@ -393,16 +438,52 @@ function ScopedGoalsList({
     ? "You’re offline."
     : (blockedReason ?? (!write ? "Read only." : undefined));
   const scope = { namespace, spaceId, spaceSlug, navigation };
-  const eligible = goals.map((goal) => ({
-    ...goal,
-    request:
-      goal.request?.spaceId === spaceId && goal.request.goalKey === goal.key
-        ? goal.request
-        : undefined,
-  }));
-  const { query, sort, page, record, filters } = address;
   const allowedGoal = ({ key }: GoalListGoal) =>
     sceneRouteHref(webBase, scope, "goal", key);
+  const checkForms = isReleased("goal_check_forms", navigation.released);
+  const eligible = goals.map((goal) => {
+    const mayCheck = Boolean(
+      goal.mayCheck &&
+      !goal.finished &&
+      !unavailable &&
+      checkForms &&
+      allowedGoal(goal),
+    );
+    const request =
+      goal.request?.spaceId === spaceId && goal.request.goalKey === goal.key
+        ? goal.request
+        : undefined;
+    const proposal = request?.kind === "proposal" || request?.kind === "change";
+    const review = proposal ? reviewedGoalProposal(goal, request) : undefined;
+    return {
+      ...goal,
+      mayCheck,
+      checks: goal.checks.map((check) => {
+        const href = allowedSourceHref(
+          webBase,
+          navigation,
+          check.proof?.href,
+          undefined,
+          { spaceId },
+        );
+        return {
+          ...check,
+          canCheck: mayCheck && !!check.canCheck,
+          proof: href && check.proof ? { ...check.proof, href } : undefined,
+        };
+      }),
+      request:
+        request && proposal
+          ? {
+              ...request,
+              approval: undefined,
+              mayDecide:
+                !!review && !needsStepUp(review) && !!request.mayDecide,
+            }
+          : request,
+    };
+  });
+  const { query, sort, page, record, filters } = address;
   const selected = eligible.find(
     ({ key }) => key === record && sceneRouteHref(webBase, scope, "goal", key),
   );
@@ -429,22 +510,24 @@ function ScopedGoalsList({
       request.approval?.submittedVersion,
       request.approval?.amount,
       request.approval?.payee,
+      request.proposal?.goalId,
+      request.proposal?.version,
     );
   const size = phone ? "touch" : "lg";
   const findCheck =
     selected && dialog?.kind === "check"
-      ? selected.checks.find(({ id }) => id === dialog.id)
+      ? selected.checks.find(({ id, canCheck }) => canCheck && id === dialog.id)
       : undefined;
   const checkId =
     selected && openedCheck?.goal === selected.key
       ? openedCheck.id
       : (initialCheck ??
-        selected?.checks.find(({ state }) => state === "failed")?.id);
-  const canCheck =
-    selected?.mayCheck &&
-    !selected.finished &&
-    !unavailable &&
-    isReleased("goal_check_forms", navigation.released);
+        selected?.checks.find(
+          ({ state, canCheck }) => canCheck && state === "failed",
+        )?.id);
+  const canCheck = selected?.checks.some((check) => check.canCheck);
+  const canCheckId = (id: string) =>
+    selected?.checks.some((check) => check.id === id && check.canCheck);
   const queryString = query.trim().toLocaleLowerCase();
   const dateReference =
     create?.today ??
@@ -814,9 +897,9 @@ function ScopedGoalsList({
       {selected?.mayCheck && !selected.finished && checkId && (
         <Button
           size="touch"
-          disabled={!canCheck}
+          disabled={!canCheckId(checkId)}
           onClick={() => {
-            onDialog({ kind: "check", id: checkId });
+            if (canCheckId(checkId)) onDialog({ kind: "check", id: checkId });
           }}
         >
           Check this
@@ -884,7 +967,7 @@ function ScopedGoalsList({
                 setOpenedCheck({ goal: selected.key, id });
               }}
               onCheck={(id) => {
-                if (canCheck) onDialog({ kind: "check", id });
+                if (canCheckId(id)) onDialog({ kind: "check", id });
               }}
             />
           </RecordPane>
@@ -909,35 +992,41 @@ function ScopedGoalsList({
       {canCheck && (
         <OverlayPresence
           selection={
-            findCheck ? { check: findCheck, goal: selected } : undefined
+            selected && findCheck
+              ? { check: findCheck, goal: selected }
+              : undefined
           }
-          selectionKey={findCheck && `${selected.key}:${findCheck.id}`}
+          selectionKey={
+            selected && findCheck && viewStateKey(selected.id, findCheck.id)
+          }
         >
-          {({ check, goal }, lifecycle) => (
-            <CheckThisView
-              {...scope}
-              webBase={webBase}
-              goalKey={goal.key}
-              checkScope={{
-                spaceId: goal.spaceId,
-                goalKey: goal.key,
-                checkId: check.id,
-              }}
-              lifecycle={lifecycle}
-              phone={phone}
-              check={check}
-              goal={goal.title}
-              wordingVersion={check.wordingVersion ?? "1"}
-              canDecide={check.mayDecide}
-              decider={check.decider}
-              onClose={() => {
-                onDialog();
-              }}
-              onSave={(finding) => {
-                if (lifecycle.open) onCheck(goal, finding);
-              }}
-            />
-          )}
+          {({ check, goal }, lifecycle) =>
+            goal.id === selected?.id && canCheckId(check.id) ? (
+              <CheckThisView
+                {...scope}
+                webBase={webBase}
+                goalKey={goal.key}
+                checkScope={{
+                  spaceId: goal.spaceId,
+                  goalKey: goal.key,
+                  checkId: check.id,
+                }}
+                lifecycle={lifecycle}
+                phone={phone}
+                check={check}
+                goal={goal.title}
+                wordingVersion={check.wordingVersion ?? "1"}
+                canDecide={check.mayDecide}
+                decider={check.decider}
+                onClose={() => {
+                  onDialog();
+                }}
+                onSave={(finding) => {
+                  if (lifecycle.open) onCheck(goal, finding);
+                }}
+              />
+            ) : null
+          }
         </OverlayPresence>
       )}
       {dialog?.kind === "request" &&
@@ -991,6 +1080,7 @@ function ScopedGoalsList({
             key={decisionKey}
             goal={selected}
             request={request}
+            navigation={navigation}
             byline={byline}
             phone={phone}
             onClose={() => {

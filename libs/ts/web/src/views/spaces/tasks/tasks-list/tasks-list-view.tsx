@@ -9,6 +9,7 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   sceneRouteHref,
   sceneScopeKey,
+  viewStateKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../release";
@@ -59,6 +60,7 @@ import {
   order,
   type Task,
   type TaskGroup,
+  type TaskResultBinding,
 } from "./tasks-list-model";
 import css from "./tasks-list-view.module.css";
 
@@ -97,7 +99,7 @@ interface TasksListCommonProps extends SceneNavigation {
   dataChanges?: number;
   unseen?: ReadonlySet<string>;
   foldedResults?: readonly string[];
-  viewed?: ReadonlySet<string>;
+  viewed?: readonly TaskResultBinding[];
   checked?: Readonly<Record<string, readonly CheckPipState[]>>;
   goalScoped?: boolean;
   initialReviewExpanded?: boolean;
@@ -110,7 +112,7 @@ interface TasksListCommonProps extends SceneNavigation {
   renderRecordActions?: (task: Task) => ReactNode;
   onAddress: (address: TasksListAddress) => void;
   onOpen?: (id: string) => void;
-  onAcceptBatch?: (ids: readonly string[]) => void;
+  onAcceptBatch?: (results: readonly TaskResultBinding[]) => void;
   onChanges?: () => void;
   onRetry: () => void;
   onBack?: () => void;
@@ -374,7 +376,9 @@ export function TasksListView(props: TasksListViewProps) {
         onBack={back}
       />
     );
-  const tasks = props.tasks.filter(({ spaceId }) => spaceId === props.spaceId);
+  const tasks = props.tasks.filter(
+    ({ id, spaceId }) => id && spaceId === props.spaceId,
+  );
   return (
     <ScopedTasksList
       key={sceneScopeKey(props)}
@@ -431,6 +435,8 @@ function ScopedTasksList(props: TasksListViewProps) {
     "data-presentation": props.presentation ?? "page",
   };
   const origin = useRef<HTMLElement>(null);
+  const acceptedBatches = useRef(new Set<string>());
+  const [submittedBatch, setSubmittedBatch] = useState<string>();
   const {
     list: orderList,
     intent: orderIntent,
@@ -715,6 +721,37 @@ function ScopedTasksList(props: TasksListViewProps) {
       )}
     </div>
   );
+  const viewedResult = (task: Task) =>
+    task.id && task.version !== undefined
+      ? viewed?.find(
+          ({ spaceId, taskId, taskKey, version }) =>
+            spaceId === task.spaceId &&
+            taskId === task.id &&
+            taskKey === task.key &&
+            version === task.version,
+        )
+      : undefined;
+  const batch = folded.flatMap((task) => {
+    const seen = viewedResult(task);
+    return seen &&
+      task.group === "review" &&
+      task.mayAccept &&
+      canOpen(task.key)
+      ? [{ ...seen }]
+      : [];
+  });
+  const batchKey = viewStateKey(
+    ...batch
+      .map(({ spaceId, taskId, taskKey, version }) =>
+        viewStateKey(spaceId, taskId, taskKey, version),
+      )
+      .sort(),
+  );
+  const canAcceptBatch =
+    !unavailable &&
+    batch.length === folded.length &&
+    new Set(batch.map(({ taskId }) => taskId)).size === batch.length &&
+    submittedBatch !== batchKey;
   const [firstFolded, anotherFolded] = folded;
   const foldedGroup = firstFolded && anotherFolded && (
     <TaskFold
@@ -735,7 +772,7 @@ function ScopedTasksList(props: TasksListViewProps) {
               title={task.title}
               reason={task.reason}
               status={
-                viewed?.has(task.key)
+                viewedResult(task)
                   ? "Viewed"
                   : `View v${String(task.version ?? 1)}`
               }
@@ -761,12 +798,13 @@ function ScopedTasksList(props: TasksListViewProps) {
           <Button
             size={size}
             variant={selected ? "secondary" : "primary"}
-            disabled={folded.some(
-              ({ key, mayAccept }) =>
-                !canOpen(key) || !mayAccept || !viewed?.has(key),
-            )}
+            disabled={!canAcceptBatch}
             onClick={() => {
-              onAcceptBatch(folded.map(({ key }) => key));
+              if (!canAcceptBatch || acceptedBatches.current.has(batchKey))
+                return;
+              acceptedBatches.current.add(batchKey);
+              setSubmittedBatch(batchKey);
+              onAcceptBatch(batch);
             }}
           >
             Accept all

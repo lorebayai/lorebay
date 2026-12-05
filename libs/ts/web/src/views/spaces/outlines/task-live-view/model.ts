@@ -83,6 +83,8 @@ export interface TaskLiveProposal {
 
 export interface TaskLiveChild {
   id: string;
+  key: string;
+  spaceId: string;
   title: string;
   headline: string;
   status: "Done" | "Waiting" | "Failed" | "Working";

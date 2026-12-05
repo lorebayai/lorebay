@@ -36,7 +36,14 @@ import { FocusedConfirmation } from "./focused-confirmation";
 import { NowCard } from "./now-card";
 import { ChapterRecords } from "./chapter-panel";
 import { Opened } from "./panels";
-import { linkedTo, liveChapter, type Ask, type Chapter } from "./records";
+import {
+  findThing,
+  linkedTo,
+  liveChapter,
+  type Ask,
+  type Scene,
+  type ScopedChapter,
+} from "./records";
 import { RequestBar } from "./request-bar";
 import {
   type Answer,
@@ -44,6 +51,7 @@ import {
   type GoalLiveViewProps,
   type LiveView,
   type Open,
+  type StandingLive,
 } from "./view-model";
 import local from "./layout.module.css";
 
@@ -105,18 +113,66 @@ export function GoalLiveView(props: GoalLiveViewProps) {
         },
       ];
     });
-  const chapters = (items: readonly Chapter[]) =>
-    items.map((chapter) => ({
-      ...chapter,
-      href: allowedRouteHref(base, navigation, chapter.href, "goal_live", {
-        spaceId,
-        params: { key: goalKey },
-      }),
-      things: chapter.things.map((thing) => ({
-        ...thing,
-        href: link(thing.href),
-      })),
-    }));
+  const currentChapters = new Map(
+    [...(props.standing?.earlierPeriods ?? []), ...scene.chapters].map(
+      (item) => [item.id, item],
+    ),
+  );
+  const chapters = (items: readonly ScopedChapter[]) =>
+    items.flatMap((chapter) => {
+      const current = currentChapters.get(chapter.id);
+      if (!current) return [];
+      return [
+        {
+          ...chapter,
+          href: allowedRouteHref(base, navigation, current.href, "goal_live", {
+            spaceId,
+            params: { namespace, space: spaceSlug, key: goalKey },
+          }),
+          things: chapter.things.flatMap((thing) => {
+            const readable = current.things.find(
+              ({ id, spaceId: recordSpace }) =>
+                id && id === thing.id && recordSpace === spaceId,
+            );
+            if (
+              !readable ||
+              thing.spaceId !== spaceId ||
+              thing.key !== readable.key
+            )
+              return [];
+            const href =
+              thing.key &&
+              ["working", "waiting", "stopped", "made", "dead-end"].includes(
+                thing.kind,
+              )
+                ? (allowedRouteHref(
+                    base,
+                    navigation,
+                    readable.href,
+                    ["task", "task_live"],
+                    {
+                      spaceId,
+                      params: { namespace, space: spaceSlug, key: thing.key },
+                    },
+                  ) ??
+                  allowedRouteHref(
+                    base,
+                    navigation,
+                    readable.href,
+                    "task_link",
+                    { spaceId },
+                  ))
+                : link(readable.href);
+            return [{ ...thing, href }];
+          }),
+        },
+      ];
+    });
+  const projectStanding = (standing?: StandingLive) =>
+    standing && {
+      ...standing,
+      earlierPeriods: chapters(standing.earlierPeriods),
+    };
   const asks = projectAsks(scene.asks);
   const otherAsks = projectAsks(scene.otherAsks ?? []);
   const confirmationAsk =
@@ -178,6 +234,72 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       "tasks",
       { spaceId },
     );
+  const projectScene = (source: Scene): Scene => {
+    const currentChecks = new Map(
+      scene.checks.map((check) => [check.id, check]),
+    );
+    const currentPlan = new Map(
+      scene.planTasks?.map((task) => [task.id, task]),
+    );
+    return {
+      ...source,
+      liveHref,
+      goalHref: scene.goalHref ? (goalHref ?? "") : "",
+      canonicalHref: undefined,
+      spaceHref: spaceHref ?? "",
+      asks: source.asks.flatMap(({ id }) => {
+        const ask = currentRequests.get(id);
+        return ask ? [ask] : [];
+      }),
+      otherAsks,
+      confirmation,
+      chapters: chapters(source.chapters),
+      checks: source.checks.flatMap((check) => {
+        const current = currentChecks.get(check.id);
+        if (!current) return [];
+        const href =
+          current.evidence?.href === check.evidence?.href
+            ? link(current.evidence?.href)
+            : undefined;
+        return [
+          {
+            ...check,
+            evidence:
+              check.evidence && href ? { ...check.evidence, href } : undefined,
+          },
+        ];
+      }),
+      planTasks: source.planTasks?.flatMap((task) => {
+        const current = currentPlan.get(task.id);
+        return current
+          ? [
+              {
+                ...task,
+                href: allowedRouteHref(
+                  base,
+                  navigation,
+                  current.href,
+                  ["task", "task_live"],
+                  {
+                    spaceId,
+                    params: current.key ? { key: current.key } : undefined,
+                  },
+                ),
+              },
+            ]
+          : [];
+      }),
+      availabilityAction:
+        source.availabilityAction && retryHref
+          ? { ...source.availabilityAction, href: retryHref }
+          : undefined,
+      stopHref: writable ? link(scene.stopHref) : undefined,
+      pursuitPrompt:
+        source.pursuitPrompt && (source.pursuitPrompt.connected || connectHref)
+          ? { ...source.pursuitPrompt, href: liveHref, connectHref }
+          : undefined,
+    };
+  };
   return (
     <FrameWebBase.Provider value={base}>
       <LiveViewActors value={props.actors}>
@@ -187,47 +309,12 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           webBase={base}
           tasksHref={tasksHref}
           writable={writable}
-          scene={{
-            ...scene,
-            liveHref,
-            goalHref: scene.goalHref ? (goalHref ?? "") : "",
-            canonicalHref: undefined,
-            spaceHref: spaceHref ?? "",
-            asks,
-            otherAsks,
-            confirmation,
-            chapters: chapters(scene.chapters),
-            checks: scene.checks.map((check) => {
-              const href = link(check.evidence?.href);
-              return {
-                ...check,
-                evidence:
-                  check.evidence && href
-                    ? { ...check.evidence, href }
-                    : undefined,
-              };
-            }),
-            planTasks: scene.planTasks?.map((task) => ({
-              ...task,
-              href: link(task.href),
-            })),
-            availabilityAction:
-              scene.availabilityAction && retryHref
-                ? { ...scene.availabilityAction, href: retryHref }
-                : undefined,
-            stopHref: writable ? link(scene.stopHref) : undefined,
-            pursuitPrompt:
-              scene.pursuitPrompt &&
-              (scene.pursuitPrompt.connected || connectHref)
-                ? { ...scene.pursuitPrompt, href: liveHref, connectHref }
-                : undefined,
-          }}
-          standing={
-            props.standing && {
-              ...props.standing,
-              earlierPeriods: chapters(props.standing.earlierPeriods),
-            }
-          }
+          scene={projectScene(scene)}
+          standing={projectStanding(props.standing)}
+          rawScene={scene}
+          rawStanding={props.standing}
+          projectScene={projectScene}
+          projectStanding={projectStanding}
           pin={
             writable && isReleased("pins", navigation.released)
               ? props.pin
@@ -291,7 +378,8 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           }}
           onNavigate={(target) => {
             const href =
-              link(target) ?? allowedRouteHref(base, navigation, target);
+              link(target) ??
+              (target === connectHref ? connectHref : undefined);
             if (href) (navigation.onNavigate ?? props.onNavigate)(href);
           }}
         />
@@ -308,6 +396,10 @@ function LiveSurface({
   webBase = "",
   scene: incoming,
   standing: incomingStanding,
+  rawScene,
+  rawStanding,
+  projectScene,
+  projectStanding,
   address,
   onAddressChange,
   actors,
@@ -337,14 +429,20 @@ function LiveSurface({
   initialMode,
   focusedDecision,
   playback,
-}: GoalLiveViewProps & { tasksHref?: string; writable: boolean }) {
+}: GoalLiveViewProps & {
+  tasksHref?: string;
+  writable: boolean;
+  rawScene: Scene;
+  rawStanding?: StandingLive;
+  projectScene: (scene: Scene) => Scene;
+  projectStanding: (standing?: StandingLive) => StandingLive | undefined;
+}) {
   const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
-  const selected = address.open;
   const [earlier, setEarlier] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const upstream = {
-    scene: incoming,
-    standing: incomingStanding,
+    scene: rawScene,
+    standing: rawStanding,
     version: address.version,
     answers: incomingAnswers,
     heldAnswers: incomingHeld,
@@ -360,7 +458,6 @@ function LiveSurface({
   const sameAddress =
     heldSnapshot &&
     heldSnapshot.scene.id === incoming.id &&
-    heldSnapshot.scene.goalHref === incoming.goalHref &&
     heldSnapshot.version === address.version &&
     heldSnapshot.writable === writable &&
     heldSnapshot.scene.surface === incoming.surface &&
@@ -396,14 +493,14 @@ function LiveSurface({
     setArrivals(0);
   }
   const paused = Boolean(snapshot);
-  const { scene: snapshotScene, standing } = snapshot ?? upstream;
-  const roadScene = useMemo(
-    () =>
-      standing
-        ? { ...snapshotScene, periodEnd: standing.periodEnd }
-        : snapshotScene,
-    [snapshotScene, standing],
+  const standing = useMemo(
+    () => (snapshot ? projectStanding(snapshot.standing) : incomingStanding),
+    [snapshot, projectStanding, incomingStanding],
   );
+  const roadScene = useMemo(() => {
+    const scene = snapshot ? projectScene(snapshot.scene) : incoming;
+    return standing ? { ...scene, periodEnd: standing.periodEnd } : scene;
+  }, [snapshot, projectScene, incoming, standing]);
   const scene = useMemo(
     () =>
       standing?.earlierPeriods.length
@@ -414,9 +511,45 @@ function LiveSurface({
         : roadScene,
     [roadScene, standing],
   );
+  function canOpen(target: Open) {
+    switch (target.kind) {
+      case "task":
+      case "record":
+        return !!findThing(scene, target.id);
+      case "chapter":
+      case "notes":
+        return scene.chapters.some(({ id }) => id === target.id);
+      case "step":
+        return scene.steps.some(({ id }) => id === target.id);
+      case "check":
+        return scene.checks.some(({ id }) => id === target.id);
+      case "request":
+        return (
+          incoming.asks.some(({ id }) => id === target.id) ||
+          incoming.otherAsks?.some(({ id }) => id === target.id) ||
+          incoming.confirmation?.request?.id === target.id
+        );
+      default:
+        return true;
+    }
+  }
+  const selected =
+    address.open && canOpen(address.open) ? address.open : undefined;
   const catchUpData =
     catchUp && !scene.surface && address.version == null
-      ? (snapshot ?? upstream).catchUp
+      ? snapshot?.catchUp
+        ? {
+            ...snapshot.catchUp,
+            latestUpdate:
+              snapshot.catchUp.latestUpdate?.chapterId ===
+              catchUp.latestUpdate?.chapterId
+                ? snapshot.catchUp.latestUpdate && {
+                    ...snapshot.catchUp.latestUpdate,
+                    healthHref: catchUp.latestUpdate?.healthHref ?? "",
+                  }
+                : undefined,
+          }
+        : catchUp
       : undefined;
 
   function setPaused(shouldPause: boolean) {
@@ -435,7 +568,7 @@ function LiveSurface({
       ]);
       const current = new Set([
         ...[
-          ...(upstream.standing?.earlierPeriods ?? []),
+          ...(incomingStanding?.earlierPeriods ?? []),
           ...incoming.chapters,
         ].flatMap(({ id, things }) => [id, ...things.map((thing) => thing.id)]),
         ...incoming.asks.map(({ id }) => id),
@@ -537,6 +670,7 @@ function LiveSurface({
   }, [scene.surface]);
 
   function open(target: Open, origin?: HTMLElement) {
+    if (!canOpen(target)) return;
     if (!selected) {
       const active = origin ?? document.activeElement;
       if (active instanceof HTMLElement) opener.current = active;
@@ -885,7 +1019,7 @@ function LiveSurface({
             {phone && (
               <OverlayPresence
                 key={readerScope}
-                selection={selected && { view, target: selected, actors }}
+                selection={selected}
                 selectionKey={
                   selected
                     ? viewStateKey(
@@ -895,20 +1029,22 @@ function LiveSurface({
                     : undefined
                 }
               >
-                {(shown, lifecycle) => (
-                  <div>
-                    <LiveViewActors value={shown.actors}>
-                      <Opened
-                        view={shown.view}
-                        target={shown.target}
-                        close={close}
-                        open={open}
-                        returnFocus={returnFocus}
-                        lifecycle={lifecycle}
-                      />
-                    </LiveViewActors>
-                  </div>
-                )}
+                {(shown, lifecycle) =>
+                  canOpen(shown) ? (
+                    <div>
+                      <LiveViewActors value={actors}>
+                        <Opened
+                          view={view}
+                          target={shown}
+                          close={close}
+                          open={open}
+                          returnFocus={returnFocus}
+                          lifecycle={lifecycle}
+                        />
+                      </LiveViewActors>
+                    </div>
+                  ) : null
+                }
               </OverlayPresence>
             )}
             {incomingReceipt && !selected && (

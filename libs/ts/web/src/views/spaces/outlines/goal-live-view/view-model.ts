@@ -8,7 +8,7 @@ import type { RecordPinControls } from "@lorebay/ui/pin-button";
 import type { ReceiptTime, SuggestionReceipt } from "@lorebay/ui/receipt-row";
 import type { StepUpDecision } from "../../requests/step-up/model";
 import type { StepUpViewProps } from "../../requests/step-up/step-up-view";
-import type { Ask, Chapter, Decision, Scene } from "./records";
+import type { Ask, Chapter, Decision, Scene, ScopedChapter } from "./records";
 import type { LiveViewAddress, Open } from "./address";
 
 export { useMedia } from "@lorebay/ui/goal-live-road";
@@ -48,7 +48,7 @@ export interface Suggestion {
 export type StandingLive = {
   rhythm: StandingRhythm;
   periodEnd: string;
-  earlierPeriods: readonly Chapter[];
+  earlierPeriods: readonly ScopedChapter[];
 };
 
 export interface GoalLiveViewProps extends SceneNavigation {

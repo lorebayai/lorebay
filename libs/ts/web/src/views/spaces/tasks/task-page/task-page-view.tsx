@@ -49,6 +49,7 @@ import { CancelTaskDialog } from "./decision-dialogs";
 import { LoadingTask, MissingTask } from "./edges";
 import { TaskActors, TaskNavigation } from "./frame";
 import { PriorVerdict } from "./prior-verdict";
+import { projectTaskFile } from "./files-model";
 import { TaskBody } from "./task-body";
 import { Facts } from "./task-facts";
 import { Header } from "./task-header";
@@ -104,6 +105,10 @@ export function TaskPageView(props: TaskPageViewProps) {
             props={{
               ...scope,
               scene: { ...scene, ask },
+              files: props.files.flatMap((file) => {
+                const projected = projectTaskFile(file, scope);
+                return projected ? [projected] : [];
+              }),
               taskHref: props.taskHref
                 ? allowedRouteHref(base, navigation, props.taskHref, "task", {
                     spaceId,

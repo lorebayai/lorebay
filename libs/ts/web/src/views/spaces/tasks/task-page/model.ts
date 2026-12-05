@@ -28,8 +28,10 @@ export function taskDeclineDetails(
   otherTasks?: ReadonlySet<string>,
 ): DecisionDetails | undefined {
   const reasonChoice = details?.reasonChoice;
-  if (reasonChoice === "not_needed" || reasonChoice === "wrong_approach")
-    return { reasonChoice };
+  if (reasonChoice === "unneeded" || reasonChoice === "not_needed")
+    return { reasonChoice: "not_needed" };
+  if (reasonChoice === "approach" || reasonChoice === "wrong_approach")
+    return { reasonChoice: "wrong_approach" };
   const reasonText = details?.reasonText?.trim().toUpperCase();
   if (
     reasonChoice === "duplicate" &&
@@ -71,6 +73,7 @@ export interface Ask {
   spaceId: string;
   id: string;
   kind: "verdict" | "answer" | "prompt" | "approval";
+  version?: number;
   who: string;
   /** Shown instead of `who`, whose mark it keeps. */
   name?: string;

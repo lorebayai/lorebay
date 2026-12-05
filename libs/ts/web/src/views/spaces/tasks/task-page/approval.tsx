@@ -75,7 +75,7 @@ export function ApprovalControls({ view, ask }: { view: TaskView; ask: Ask }) {
   const { answerRecord } = view;
 
   function finish(words: string) {
-    view.answer(ask, words);
+    view.answer(ask, { text: words });
     setDeclining(false);
   }
 
@@ -95,6 +95,19 @@ export function ApprovalControls({ view, ask }: { view: TaskView; ask: Ask }) {
             finish(reason.trim() ? `Declined · ${reason.trim()}` : "Declined");
           }}
           onKeyDown={(event) => {
+            if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+            if (
+              event.key === "Enter" &&
+              !event.shiftKey &&
+              !event.altKey &&
+              !event.ctrlKey &&
+              !event.metaKey &&
+              event.target instanceof HTMLTextAreaElement
+            ) {
+              event.preventDefault();
+              event.currentTarget.requestSubmit();
+              return;
+            }
             if (event.key === "Escape") {
               event.preventDefault();
               event.stopPropagation();

@@ -52,7 +52,8 @@ import {
 import {
   claimedChecks,
   decisionVersion,
-  goalProofKey,
+  stepUpTermBinding,
+  subjectDecisionKey,
   matchedClaimPasses,
   stepUpChannel,
   type RelayState,
@@ -319,6 +320,7 @@ function DecisionScreen({
       action,
       channel: stepUpChannel(request.openedFrom),
       version: decisionVersion(subject),
+      binding: stepUpTermBinding(subject),
       termsVersion:
         subject.kind === "goal-change" ? subject.termsVersion : undefined,
       ...(subject.kind === "goal" && action === "confirm" ? { passes } : {}),
@@ -579,7 +581,17 @@ function RelayScreen({
   const { state, question, relay } = view;
   const action = useRef<HTMLButtonElement>(null);
   const acted = useRef(false);
-  const disabled = !canDecide || !online;
+  const accepted = useRef(new Set<RelayState["state"]>());
+  const [submittedStage, setSubmittedStage] = useState<RelayState["state"]>();
+  const disabled = !canDecide || !online || submittedStage === state;
+
+  function submit(run: () => void) {
+    if (disabled || accepted.current.has(state)) return;
+    accepted.current.add(state);
+    acted.current = true;
+    setSubmittedStage(state);
+    run();
+  }
   const size = phone ? "touch" : "lg";
 
   useLayoutEffect(() => {
@@ -650,8 +662,9 @@ function RelayScreen({
             size={size}
             disabled={disabled}
             onClick={() => {
-              acted.current = true;
-              onRetract(question.id);
+              submit(() => {
+                onRetract(question.id);
+              });
             }}
           >
             Not me
@@ -663,8 +676,9 @@ function RelayScreen({
             size={size}
             disabled={disabled}
             onClick={() => {
-              acted.current = true;
-              onUndo(question.id);
+              submit(() => {
+                onUndo(question.id);
+              });
             }}
           >
             Undo
@@ -677,12 +691,13 @@ function RelayScreen({
             disabled={disabled}
             focusOnOpen={acted}
             send={(answer) => {
-              acted.current = true;
-              onDecide({
-                requestId: question.id,
-                action: "answered",
-                answer,
-                channel: stepUpChannel(question.openedFrom),
+              submit(() => {
+                onDecide({
+                  requestId: question.id,
+                  action: "answered",
+                  answer,
+                  channel: stepUpChannel(question.openedFrom),
+                });
               });
             }}
           />
@@ -837,6 +852,7 @@ export function useStepUpScope(props: StepUpViewProps) {
     navigation.permissions?.has("write_content") &&
     (subject?.kind !== "goal" ||
       subject.revision === subject.preview.revision) &&
+    subject?.kind !== "rule" &&
     (subject?.kind !== "own-agent" || subject.approval.id === props.requestId)
   );
   return {
@@ -927,9 +943,8 @@ export function StepUpView(input: StepUpViewProps) {
         request.id,
         canDecide,
         scope.proofAccessKey,
-        subject.kind === "goal"
-          ? goalProofKey(subject)
-          : decisionVersion(subject),
+        subject.kind,
+        subjectDecisionKey(subject),
       );
       if (subject.kind === "own-agent")
         return (
@@ -961,6 +976,8 @@ export function StepUpView(input: StepUpViewProps) {
             input.spaceId,
             input.targetId,
             view.question.id,
+            view.question.title,
+            view.relay.dateTime,
             canDecide,
             ...view.question.options.map(({ id, label, recommended }) =>
               viewStateKey(id, label, recommended),

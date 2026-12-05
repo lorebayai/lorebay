@@ -3,6 +3,7 @@
 import type { DragPreview, ReviewMove } from "@lorebay/ui/review-drag";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
+  allowedRouteHref,
   sceneRouteHref,
   sceneScopeKey,
   type SceneNavigation,
@@ -104,7 +105,7 @@ export function TasksBoardView(props: TasksBoardViewProps) {
     !sceneRouteHref(base, props, "tasks")
   )
     return null;
-  const scoped = (task: Task) => task.spaceId === spaceId;
+  const scoped = (task: Task) => Boolean(task.id && task.spaceId === spaceId);
   const tasks = props.tasks.filter(scoped);
   const spaceTasks = props.spaceTasks.filter(scoped);
   const openable = (key: string) =>
@@ -117,6 +118,27 @@ export function TasksBoardView(props: TasksBoardViewProps) {
       : undefined;
   const dragEnabled =
     props.dragEnabled && !!navigation.permissions?.has("write_content");
+  const canReview = (task: Task) =>
+    dragEnabled &&
+    task.group === "review" &&
+    Boolean(task.id && task.mayReview && task.version !== undefined) &&
+    openable(task.key);
+  const goals = Object.fromEntries(
+    Object.entries(props.goals ?? {}).flatMap(([key, goal]) => {
+      if (
+        !goal.id ||
+        goal.spaceId !== spaceId ||
+        goal.key !== key ||
+        !spaceTasks.some((task) => task.goalId === goal.id && task.goal === key)
+      )
+        return [];
+      const href = allowedRouteHref(base, navigation, goal.href, "goal", {
+        spaceId,
+        params: { namespace: props.namespace, space: props.spaceSlug, key },
+      });
+      return href ? [[key, { ...goal, href }]] : [];
+    }),
+  );
   return (
     <ScopedTasksBoard
       key={sceneScopeKey(props)}
@@ -126,18 +148,18 @@ export function TasksBoardView(props: TasksBoardViewProps) {
       selected={active}
       record={active ? props.record : undefined}
       dragEnabled={dragEnabled}
+      canReview={canReview}
+      goals={goals}
       onOpen={(id) => {
         if (openable(id) && spaceTasks.some(({ key }) => key === id))
           props.onOpen(id);
       }}
       onDecision={(id, move, version) => {
         if (
-          dragEnabled &&
-          openable(id) &&
           tasks.some(
             (task) =>
               task.key === id &&
-              task.mayReview &&
+              canReview(task) &&
               task.version === version &&
               (move !== "accept" || task.mayAccept),
           )
@@ -168,7 +190,8 @@ function ScopedTasksBoard({
   onFolds,
   onCanceled,
   onDecision,
-}: TasksBoardViewProps) {
+  canReview,
+}: TasksBoardViewProps & { canReview: (task: Task) => boolean }) {
   const origin = useRef<HTMLElement>(null);
   const { kanban, shelves, layout, place } = useBoardPlace(
     tasks.length > 0,
@@ -212,11 +235,7 @@ function ScopedTasksBoard({
               folds={folds}
               onFolds={onFolds}
               settledId={settled}
-              canReview={(task) =>
-                dragEnabled &&
-                task.group === "review" &&
-                Boolean(task.mayReview && task.version !== undefined)
-              }
+              canReview={canReview}
             />
           )}
         </div>

@@ -50,8 +50,14 @@ export type SponsorQuestion = {
 export type Availability =
   "ready" | "loading" | "not-found" | "no-access" | "offline" | "read-only";
 
+export type TaskAnswer = { optionId: string; hold: true } | { text: string };
+
 export interface AnswerRecord {
   id: string;
+  taskId: string;
+  spaceId: string;
+  requestVersion?: number;
+  optionId?: string;
   words: string;
   date: string;
   due?: number;
@@ -190,8 +196,8 @@ export interface TaskPageViewProps extends SceneNavigation {
     reason?: string,
     details?: DecisionDetails,
   ) => boolean;
-  onAnswer: (ask: Ask, words: string, hold?: boolean, channel?: string) => void;
-  onUndoAnswer: (ask: Ask) => void;
+  onAnswer: (ask: Ask, answer: TaskAnswer, channel: string) => void;
+  onUndoAnswer: (ask: Ask, answer: AnswerRecord) => void;
   onReview: (reviewer: string) => void;
   onTest: (
     id: string,
@@ -294,6 +300,8 @@ export function useTask(props: TaskPageViewProps) {
   const resultCommentsHeading = useId();
   const [commentJump, setCommentJump] = useState(0);
   const handledCommentJump = useRef(0);
+  const acceptedAnswers = useRef(new Set<string>());
+  const acceptedUndo = useRef<string>(undefined);
   const result = taskResultFor(
     props.result,
     props.spaceId,
@@ -361,7 +369,10 @@ export function useTask(props: TaskPageViewProps) {
   const setTab = props.onTabChange;
   const waiting = verdict ? props.nextAsk : base.ask;
   const request =
-    waiting?.spaceId === props.spaceId && waiting.taskId === props.taskId
+    waiting?.spaceId === props.spaceId &&
+    waiting.taskId === props.taskId &&
+    (waiting.kind !== "answer" ||
+      (waiting.version !== undefined && waiting.version > 0))
       ? waiting
       : undefined;
   const canAnswer = canAct && props.canAnswer === true;
@@ -380,9 +391,28 @@ export function useTask(props: TaskPageViewProps) {
     (!props.canTakeBackVerdict || props.voidedVerdict)
       ? request
       : undefined;
-  const answerRecord = answer && answer.id === decisionAsk?.id ? answer : null;
+  const scopedAnswer =
+    answer &&
+    request &&
+    answer.id === request.id &&
+    answer.taskId === props.taskId &&
+    answer.spaceId === props.spaceId &&
+    answer.requestVersion === request.version
+      ? answer
+      : null;
+  const answerKey = request && viewStateKey(request.id, request.version);
+  useLayoutEffect(() => {
+    if (answerKey && !scopedAnswer && acceptedUndo.current === answerKey) {
+      acceptedAnswers.current.delete(answerKey);
+      acceptedUndo.current = undefined;
+    }
+  }, [answerKey, scopedAnswer]);
+  const answerRecord = decisionAsk ? scopedAnswer : null;
   const held = Boolean(
-    answerRecord && (props.undoable ?? answerRecord.due !== undefined),
+    answerRecord &&
+    (decisionAsk?.kind !== "answer" ||
+      decisionAsk.options?.some(({ id }) => id === answerRecord.optionId)) &&
+    (props.undoable ?? answerRecord.due !== undefined),
   );
   const ask = answerRecord && !held ? undefined : decisionAsk;
   const supplementVerdicts =
@@ -395,7 +425,7 @@ export function useTask(props: TaskPageViewProps) {
       (base.kind === "result" && !decisionAsk));
   const { tested } = props;
   const canCheck = canAct && version === latestVersion && !stale;
-  const display = displayScene(props, base, answer, held);
+  const display = displayScene(props, base, scopedAnswer, held);
   const scene =
     !canAnswer &&
     request?.kind === "verdict" &&
@@ -584,17 +614,32 @@ export function useTask(props: TaskPageViewProps) {
       base.answerAlready ??
       (base.kind === "result" ? verdictReceipt(verdict, version) : null),
     decide,
-    answer(ask: Ask, words: string, hold = false, channel = "on the web") {
+    answer(ask: Ask, input: TaskAnswer, channel = "on the web") {
       if (
-        canAnswer &&
-        ask.id === request?.id &&
-        ask.taskId === props.taskId &&
-        ask.spaceId === props.spaceId
+        !decisionAsk ||
+        answerRecord ||
+        ask.id !== decisionAsk.id ||
+        ask.version !== decisionAsk.version ||
+        ask.taskId !== props.taskId ||
+        ask.spaceId !== props.spaceId
       )
-        props.onAnswer(ask, words, hold, channel);
+        return;
+      if (
+        "optionId" in input &&
+        (decisionAsk.kind !== "answer" ||
+          !decisionAsk.options?.some(({ id }) => id === input.optionId))
+      )
+        return;
+      if ("text" in input && !input.text.trim()) return;
+      if (!answerKey || acceptedAnswers.current.has(answerKey)) return;
+      acceptedAnswers.current.add(answerKey);
+      props.onAnswer(decisionAsk, input, channel);
     },
     undo: () => {
-      if (held && request) props.onUndoAnswer(request);
+      if (!held || !decisionAsk || !answerRecord) return;
+      if (!answerKey || acceptedUndo.current === answerKey) return;
+      acceptedUndo.current = answerKey;
+      props.onUndoAnswer(decisionAsk, answerRecord);
     },
     undoable: held,
     tab,

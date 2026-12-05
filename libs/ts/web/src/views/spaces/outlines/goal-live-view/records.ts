@@ -4,6 +4,7 @@ import type { Request } from "../../requests/request";
 
 import {
   type GoalRoad,
+  type Chapter,
   type Check,
   type Milestone,
   type PlanRevision,
@@ -57,7 +58,13 @@ export interface Decision {
   details?: DecisionDetails;
 }
 
+export type ScopedThing = Thing & { spaceId: string };
+export type ScopedChapter = Omit<Chapter, "things"> & {
+  things: readonly ScopedThing[];
+};
+
 export interface Scene extends GoalRoad {
+  chapters: readonly ScopedChapter[];
   spaceId: string;
   id: string;
   goal: string;

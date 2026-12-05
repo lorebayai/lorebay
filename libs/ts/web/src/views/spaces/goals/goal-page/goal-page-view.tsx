@@ -53,6 +53,8 @@ import { UpdatesTab, type UpdatesTabProps } from "./updates-tab";
 import { WorkTab, type WorkTabProps } from "./work-tab";
 import css from "./goal-page-view.module.css";
 
+type HeldGoalDecision = { requestId: string; version: number };
+
 export interface GoalPageViewProps extends SceneNavigation {
   goalKey: string;
   goalId: string;
@@ -71,7 +73,12 @@ export interface GoalPageViewProps extends SceneNavigation {
     size: number;
     onMove: (direction: -1 | 1) => void;
   };
-  receipt?: DecisionReceipt;
+  receipt?: DecisionReceipt & {
+    goalId: string;
+    spaceId: string;
+    held?: HeldGoalDecision;
+  };
+  heldDecision?: HeldGoalDecision & { goalId: string; spaceId: string };
   commentCount?: number;
   onComments?: () => void;
   menu?: readonly { label: string; run: () => void }[];
@@ -202,11 +209,28 @@ function GoalPage(input: GoalPageViewProps) {
       : undefined;
   const link = (href?: string) =>
     allowedRouteHref(webBase, navigation, href, undefined, { spaceId });
+  const { receipt: incomingReceipt, heldDecision } = input;
+  const scopedReceipt =
+    incomingReceipt?.spaceId === spaceId &&
+    incomingReceipt.goalId === input.goalId
+      ? {
+          ...incomingReceipt,
+          onUndo:
+            canWrite &&
+            incomingReceipt.held &&
+            heldDecision?.goalId === input.goalId &&
+            heldDecision.spaceId === spaceId &&
+            incomingReceipt.held.requestId === heldDecision.requestId &&
+            incomingReceipt.held.version === heldDecision.version
+              ? incomingReceipt.onUndo
+              : undefined,
+        }
+      : undefined;
   const props: GoalPageViewProps = {
     ...input,
     waiting: scopedWaiting,
     waitingPosition: scopedWaiting ? input.waitingPosition : undefined,
-    receipt: input.receipt,
+    receipt: scopedReceipt,
     menu: input.menu?.filter(
       ({ label }) =>
         label === "Copy link" ||

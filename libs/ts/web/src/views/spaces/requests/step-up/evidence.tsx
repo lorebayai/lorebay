@@ -8,6 +8,7 @@ import { DiffView } from "@lorebay/ui/diff-view";
 import { Link } from "@lorebay/ui/link";
 import { useId } from "react";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
+import { FrameWebBase } from "../../../../shell/app-frame";
 import { ResultReview } from "../waiting-on-you/review-evidence";
 import { verifiedStamp } from "../../outlines/task-live-view/result-panel";
 import {
@@ -332,12 +333,14 @@ export function Evidence({
       );
     case "result":
       return (
-        <ResultReview
-          review={subject.result}
-          navigation={navigation}
-          spaceId={target.spaceId}
-          verifiedStamp={verifiedStamp}
-        />
+        <FrameWebBase.Provider value={base}>
+          <ResultReview
+            review={subject.result}
+            navigation={navigation}
+            spaceId={target.spaceId}
+            verifiedStamp={verifiedStamp}
+          />
+        </FrameWebBase.Provider>
       );
     case "goal-change":
       return (

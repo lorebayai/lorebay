@@ -1,3 +1,4 @@
+import { viewStateKey } from "../../../../shell/route-navigation";
 import { TaskResultReview, TaskReviewActions } from "./task-result-review";
 export { ReviewEvidence } from "./task-result-review";
 import { AnswerOptions } from "@lorebay/ui/answer-options";
@@ -215,7 +216,12 @@ function QuestionOptions({ view, ask }: { view: TaskView; ask: Ask }) {
         data-resolved={Boolean(answer) || undefined}
       >
         <AnswerOptions
-          key={ask.id}
+          key={viewStateKey(
+            ask.id,
+            ask.version,
+            ...(ask.options?.map(({ id, label }) => viewStateKey(id, label)) ??
+              []),
+          )}
           asker={view.embedded ? { name: ask.who, tint: actor?.tint } : ask.who}
           variant="stacked"
           className={css.options}
@@ -227,11 +233,9 @@ function QuestionOptions({ view, ask }: { view: TaskView; ask: Ask }) {
           labels={{ ownAnswerSubmit: "Send answer" }}
           onPick={({ option, text }) => {
             shouldFocus.current = true;
-            view.answer(
-              ask,
-              text ?? option.label,
-              text === undefined && option.id !== "own",
-            );
+            if (text !== undefined) view.answer(ask, { text });
+            else if (option.id !== "own")
+              view.answer(ask, { optionId: option.id, hold: true });
           }}
         />
       </div>

@@ -30,6 +30,8 @@ export function fileAtVersion(
     return { ...file, download: undefined };
   return {
     id: file.id,
+    spaceId: file.spaceId,
+    taskId: file.taskId,
     title: file.title,
     kind: file.kind,
     group: file.group,

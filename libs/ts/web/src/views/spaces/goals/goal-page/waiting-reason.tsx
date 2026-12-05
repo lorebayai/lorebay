@@ -35,6 +35,19 @@ export function WaitingReason({
         if (reason) onSend(reason);
       }}
       onKeyDown={(event) => {
+        if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+        if (
+          event.key === "Enter" &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          event.target instanceof HTMLTextAreaElement
+        ) {
+          event.preventDefault();
+          event.currentTarget.requestSubmit();
+          return;
+        }
         if (event.key !== "Escape") return;
         event.stopPropagation();
         event.preventDefault();

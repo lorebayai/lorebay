@@ -1,10 +1,18 @@
 import type { FileKind } from "@lorebay/ui/file-thumbnail";
 import type { Doc } from "@lorebay/ui/result-reader";
+import {
+  allowedRouteHref,
+  allowedSourceHref,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import { isReleased } from "../../../../release";
 
 export type FileGroup = "review" | "support" | "links";
 export type FileMark = "Checked" | "Returned" | "Accepted";
 export type FileRecord = {
   id: string;
+  spaceId: string;
+  taskId: string;
   title: string;
   filename?: string;
   kind: FileKind;
@@ -27,6 +35,50 @@ export type FileRecord = {
   extracted?: boolean;
   tombstone?: string;
 };
+
+const fileRoutes = ["file", "file_link", "goal_check_file"] as const;
+
+export function projectTaskFile(
+  file: FileRecord,
+  scope: SceneNavigation & { taskId: string },
+): FileRecord | undefined {
+  const { spaceId, taskId, navigation, webBase = "" } = scope;
+  if (!file.id || file.spaceId !== spaceId || file.taskId !== taskId) return;
+  const source = (href?: string) =>
+    allowedSourceHref(webBase, navigation, href, fileRoutes, { spaceId });
+  const newer = allowedRouteHref(
+    webBase,
+    navigation,
+    file.newerCopy?.href,
+    fileRoutes,
+    { spaceId },
+  );
+  const assetUrl = source(file.asset?.url);
+  const downloadUrl =
+    file.download && "url" in file.download
+      ? source(file.download.url)
+      : undefined;
+  return {
+    ...file,
+    url: source(file.url),
+    newerCopy:
+      newer && file.newerCopy ? { ...file.newerCopy, href: newer } : undefined,
+    asset:
+      file.asset && assetUrl && isReleased("rich_previews", navigation.released)
+        ? {
+            ...file.asset,
+            url: assetUrl,
+            thumbnail: source(file.asset.thumbnail),
+          }
+        : undefined,
+    download:
+      file.download && "text" in file.download
+        ? file.download
+        : downloadUrl
+          ? { url: downloadUrl }
+          : undefined,
+  };
+}
 
 export function fileWarning(file: FileRecord) {
   if (file.hiddenRun) return file.hiddenRun.label;

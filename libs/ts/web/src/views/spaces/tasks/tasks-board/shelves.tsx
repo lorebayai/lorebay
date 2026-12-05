@@ -83,6 +83,9 @@ function shelfRackStatus(tasks: Task[], reader: string) {
 }
 
 export type ShelfGoalRecord = {
+  id: string;
+  key: string;
+  spaceId: string;
   name: string;
   href: string;
   state: StatusState<"goal">;

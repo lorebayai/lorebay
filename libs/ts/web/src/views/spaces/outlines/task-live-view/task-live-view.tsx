@@ -4,12 +4,16 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   viewStateKey,
   allowedRouteHref,
-  externalWebHref,
+  allowedSourceHref,
   followRouteLink,
   sceneRouteHref,
   sceneScopeKey,
 } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../release";
+import {
+  projectTaskFile,
+  type FileRecord,
+} from "../../tasks/task-page/files-model";
 import { taskResultFor } from "../../tasks/task-page/model";
 
 import { Button } from "@lorebay/ui/button";
@@ -425,13 +429,29 @@ export function TaskLiveView(props: TaskLiveViewProps) {
     scene.proposal?.spaceId === spaceId && scene.proposal.taskId === taskId
       ? scene.proposal
       : undefined;
-  const noticeHref = links(scene.notice?.destination?.href);
   const canAnswer = (id: string) =>
     writable &&
     requests.some((question) => question.id === id) &&
     props.canAnswer(id);
-  const projected = {
-    ...scene,
+  const scope = { ...props, webBase: base };
+  const currentFiles = new Map(
+    scene.files
+      .filter(
+        (file) => file.id && file.spaceId === spaceId && file.taskId === taskId,
+      )
+      .map((file) => [file.id, file]),
+  );
+  const currentChapters = new Map(
+    scene.chapters.map((chapter) => [chapter.id, chapter]),
+  );
+  const currentChildren = new Map(
+    scene.children
+      .filter((child) => child.id && child.key && child.spaceId === spaceId)
+      .map((child) => [child.id, child]),
+  );
+  const noticeHref = links(scene.notice?.destination?.href);
+  const projectScene = (source: TaskLiveScene): TaskLiveScene => ({
+    ...source,
     liveHref,
     href: scene.href ? (taskHref ?? "") : "",
     goalHref:
@@ -444,42 +464,127 @@ export function TaskLiveView(props: TaskLiveViewProps) {
       writable &&
       scene.canSuggest &&
       isReleased("suggestions", navigation.released),
-    requests,
-    proposal,
-    chapters: scene.chapters.map((chapter) => ({
-      ...chapter,
-      href: allowedRouteHref(base, navigation, chapter.href, "task_live", {
-        spaceId,
-        params: { key: taskKey },
-      }),
-    })),
-    files: scene.files.map((file) => ({
-      ...file,
-      url:
-        links(file.url) ??
-        (file.kind === "link" && file.url
-          ? externalWebHref(base, file.url)
-          : undefined),
-    })),
-    children: scene.children.map((child) => ({
-      ...child,
-      href: allowedRouteHref(base, navigation, child.href, "task", { spaceId }),
-    })),
-    notice: scene.notice && {
-      ...scene.notice,
+    requests: requests.filter(({ id }) =>
+      source.requests.some((question) => question.id === id),
+    ),
+    proposal: source.proposal?.id === proposal?.id ? proposal : undefined,
+    chapters: source.chapters.flatMap((chapter) => {
+      const current = currentChapters.get(chapter.id);
+      if (!current) return [];
+      const recordIds = new Set(current.records.map(({ id }) => id));
+      return [
+        {
+          ...chapter,
+          href: allowedRouteHref(base, navigation, current.href, "task_live", {
+            spaceId,
+            params: {
+              namespace: props.namespace,
+              space: props.spaceSlug,
+              key: taskKey,
+            },
+          }),
+          records: chapter.records.filter(
+            ({ id, fileId }) =>
+              recordIds.has(id) && (!fileId || currentFiles.has(fileId)),
+          ),
+        },
+      ];
+    }),
+    files: source.files.flatMap((file) => {
+      const current = currentFiles.get(file.id);
+      if (!current) return [];
+      const currentVersion =
+        current.version === file.version
+          ? current
+          : current.versions.find(({ version }) => version === file.version)
+              ?.record;
+      if (!currentVersion) return [];
+      const projectFile = (stored: FileRecord, readable: FileRecord) => {
+        if (
+          readable.id !== stored.id ||
+          readable.spaceId !== spaceId ||
+          readable.taskId !== taskId
+        )
+          return;
+        return projectTaskFile(
+          {
+            ...stored,
+            url: readable.url,
+            newerCopy: readable.newerCopy,
+            asset: readable.asset,
+            download:
+              readable.download && "url" in readable.download
+                ? readable.download
+                : readable.download &&
+                    stored.download &&
+                    "text" in stored.download
+                  ? stored.download
+                  : undefined,
+          },
+          scope,
+        );
+      };
+      const projected = projectFile(file, currentVersion);
+      if (!projected) return [];
+      return [
+        {
+          ...file,
+          ...projected,
+          versions: file.versions.flatMap((saved) => {
+            const latest = current.versions.find(
+              ({ version }) => version === saved.version,
+            );
+            if (!latest || !currentChapters.has(latest.chapter)) return [];
+            const record =
+              saved.record?.id === file.id && latest.record?.id === file.id
+                ? projectFile(saved.record, latest.record)
+                : undefined;
+            return [{ ...saved, chapter: latest.chapter, record }];
+          }),
+        },
+      ];
+    }),
+    children: source.children.flatMap((child) => {
+      const current = currentChildren.get(child.id);
+      if (!current || child.spaceId !== spaceId || child.key !== current.key)
+        return [];
+      return [
+        {
+          ...child,
+          href: allowedRouteHref(
+            base,
+            navigation,
+            current.href,
+            ["task_live", "task"],
+            {
+              spaceId,
+              params: {
+                namespace: props.namespace,
+                space: props.spaceSlug,
+                key: child.key,
+              },
+            },
+          ),
+        },
+      ];
+    }),
+    notice: source.notice && {
+      ...source.notice,
       destination:
-        noticeHref && scene.notice.destination
+        noticeHref && scene.notice?.destination
           ? { ...scene.notice.destination, href: noticeHref }
           : undefined,
     },
-  };
+  });
   return (
     <FrameWebBase.Provider value={base}>
       <ScopedTaskLive
         key={sceneScopeKey(props, taskId)}
         {...props}
         webBase={base}
-        scene={projected}
+        scene={projectScene(scene)}
+        rawScene={scene}
+        projectScene={projectScene}
         onBack={back}
         pin={
           isReleased("pins", navigation.released) && writable
@@ -493,7 +598,9 @@ export function TaskLiveView(props: TaskLiveViewProps) {
         }}
         canDecideProposal={writable && !!proposal && props.canDecideProposal}
         onNavigate={(target) => {
-          const href = links(target) ?? externalWebHref(base, target);
+          const href = allowedSourceHref(base, navigation, target, undefined, {
+            spaceId,
+          });
           if (href) (navigation.onNavigate ?? props.onNavigate)(href);
         }}
       />
@@ -501,7 +608,12 @@ export function TaskLiveView(props: TaskLiveViewProps) {
   );
 }
 
-function ScopedTaskLive(props: TaskLiveViewProps) {
+function ScopedTaskLive(
+  props: TaskLiveViewProps & {
+    rawScene: TaskLiveScene;
+    projectScene: (scene: TaskLiveScene) => TaskLiveScene;
+  },
+) {
   const {
     scene,
     address,
@@ -510,10 +622,13 @@ function ScopedTaskLive(props: TaskLiveViewProps) {
     availability,
     actors,
     onAddressChange,
+    projectScene,
   } = props;
   const copy = useLiveLinkCopy(scene.liveHref, props.onCopyLink);
   const [snapshot, setSnapshot] = useState<HeldPresentation | undefined>(() =>
-    props.initiallyPaused ? heldPresentation(props) : undefined,
+    props.initiallyPaused
+      ? heldPresentation({ ...props, scene: props.rawScene })
+      : undefined,
   );
   const write = navigation.permissions?.has("write_content");
   const [authority, setAuthority] = useState({
@@ -549,7 +664,10 @@ function ScopedTaskLive(props: TaskLiveViewProps) {
   const offline = availability === "offline";
   const showResumeReceipt =
     seen && resumedCheckpoints > 0 && !paused && !offline && !loading;
-  const displayed = paused ? (snapshot?.scene ?? scene) : scene;
+  const displayed = useMemo(
+    () => (paused && snapshot ? projectScene(snapshot.scene) : scene),
+    [paused, snapshot, projectScene, scene],
+  );
   const actor = (name: string) => actors[name] ?? { name };
   const chapters = useMemo<readonly Chapter[]>(
     () =>
@@ -625,7 +743,47 @@ function ScopedTaskLive(props: TaskLiveViewProps) {
     ({ id }) => (snapshot ?? props).answers[id]?.status !== "recorded",
   ).length;
 
+  function canOpen(selection: TaskLiveSelection, fromLiveTour = false) {
+    const source = fromLiveTour ? scene : content;
+    switch (selection.kind) {
+      case "file":
+        return source.files.some(
+          (file) =>
+            (file.id === selection.id || file.filename === selection.id) &&
+            (selection.version === undefined ||
+              file.version === selection.version ||
+              (file.version === undefined &&
+                file.kind === "link" &&
+                file.url) ||
+              file.versions.some(
+                ({ version }) => version === selection.version,
+              )),
+        );
+      case "chapter":
+      case "notes":
+        return source.chapters.some(({ id }) => id === selection.id);
+      case "child":
+        return source.children.some(({ id }) => id === selection.id);
+      case "record":
+      case "suggest":
+        return (selection.kind === "suggest" ? scene : source).chapters.some(
+          ({ records }) =>
+            records.some(
+              ({ id, revision }) =>
+                id === selection.id && revision === selection.revision,
+            ),
+        );
+      case "request":
+        return scene.requests.some(({ id }) => id === selection.id);
+      case "proposal":
+        return !!scene.proposal;
+      default:
+        return true;
+    }
+  }
+
   function open(selection: TaskLiveSelection, fromLiveTour = false) {
+    if (!canOpen(selection, fromLiveTour)) return;
     if (!address.selection && document.activeElement instanceof HTMLElement)
       origin.current = document.activeElement;
     setLiveTourSelection(
@@ -720,7 +878,9 @@ function ScopedTaskLive(props: TaskLiveViewProps) {
   }
   function togglePause(next: boolean) {
     const previous = new Set(snapshot?.scene.chapters.map(({ id }) => id));
-    setSnapshot(next ? heldPresentation(props) : undefined);
+    setSnapshot(
+      next ? heldPresentation({ ...props, scene: props.rawScene }) : undefined,
+    );
     setResumedCheckpoints(
       next || !snapshot
         ? 0
@@ -797,45 +957,60 @@ function ScopedTaskLive(props: TaskLiveViewProps) {
       {notice.label}
     </Link>
   );
-  const panelProps = !loading &&
-    address.selection && {
-      ...props,
-      scene:
-        livePanel ||
-        address.selection.kind === "request" ||
-        address.selection.kind === "result" ||
-        address.selection.kind === "proposal" ||
-        address.selection.kind === "suggest" ||
-        address.selection.kind === "outstanding"
-          ? scene
-          : content,
-      target: address.selection,
-      actor,
-      open: (selection: TaskLiveSelection) => {
-        open(selection, livePanel);
-      },
-      close,
-      openChapter: (id: string) => {
-        openChapter(id, true);
-      },
-      returnFocus,
-    };
+  const panelProps = {
+    ...props,
+    actor,
+    open: (selection: TaskLiveSelection) => {
+      open(selection, livePanel);
+    },
+    close,
+    openChapter: (id: string) => {
+      openChapter(id, true);
+    },
+    returnFocus,
+  };
+  function panelScene(target: TaskLiveSelection) {
+    return livePanel ||
+      target.kind === "request" ||
+      target.kind === "result" ||
+      target.kind === "proposal" ||
+      target.kind === "suggest" ||
+      target.kind === "outstanding"
+      ? scene
+      : content;
+  }
+  const activeSelection =
+    !loading && address.selection && canOpen(address.selection, livePanel)
+      ? address.selection
+      : undefined;
   const panel = phone ? (
     <OverlayPresence
       key={viewStateKey(write, availability)}
-      selection={panelProps || undefined}
-      selectionKey={selectedKey}
+      selection={activeSelection}
+      selectionKey={selectionKey(activeSelection)}
     >
-      {(shown, lifecycle) => (
-        <div>
-          <TaskPanel {...shown} lifecycle={lifecycle} />
-        </div>
-      )}
+      {(shown, lifecycle) =>
+        !loading && canOpen(shown, livePanel) ? (
+          <div>
+            <TaskPanel
+              {...panelProps}
+              target={shown}
+              scene={panelScene(shown)}
+              lifecycle={lifecycle}
+            />
+          </div>
+        ) : null
+      }
     </OverlayPresence>
   ) : (
-    panelProps && (
+    activeSelection && (
       <div className={css.overlay} data-canvas-overlay>
-        <TaskPanel key={viewStateKey(write, selectedKey)} {...panelProps} />
+        <TaskPanel
+          {...panelProps}
+          key={viewStateKey(write, selectedKey)}
+          target={activeSelection}
+          scene={panelScene(activeSelection)}
+        />
       </div>
     )
   );
@@ -982,7 +1157,7 @@ function ScopedTaskLive(props: TaskLiveViewProps) {
                 chapters={chapters}
                 level={address.zoom}
                 fullScreen={address.fullScreen}
-                panelOpen={!outlined && Boolean(address.selection)}
+                panelOpen={!outlined && Boolean(activeSelection)}
                 chapterId={address.chapterId}
                 terminal={content.terminal}
                 beforeFirst={content.beforeFirst}

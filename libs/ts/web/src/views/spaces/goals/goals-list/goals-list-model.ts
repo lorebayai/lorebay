@@ -35,6 +35,7 @@ export interface GoalListRequest {
   age: string;
   minutes: number;
   terms?: string;
+  proposal?: { goalId: string; version: number; request: Request };
   approval?: Request;
   confirmation?: { revision: number; preview: GoalConfirmation };
   mayDecide?: boolean;
@@ -45,6 +46,7 @@ export interface GoalListWork {
   about: string;
 }
 export interface GoalListGoal {
+  id: string;
   spaceId: string;
   key: string;
   href: string;
@@ -81,6 +83,38 @@ export interface GoalListGoal {
   cadence?: string;
   gate?: string;
   addedGates?: readonly string[];
+}
+
+export function reviewedGoalProposal(goal: GoalListGoal, row: GoalListRequest) {
+  const projection = row.proposal;
+  if (!projection || !goal.id || projection.goalId !== goal.id) return;
+  const { request, version } = projection;
+  if (
+    request.id !== row.id ||
+    request.submittedVersion !== version ||
+    request.target.section !== "goals" ||
+    request.target.spaceId !== goal.spaceId ||
+    request.target.objectKey !== goal.key ||
+    request.reviewError
+  )
+    return;
+  const { review } = request;
+  if (
+    row.kind === "proposal" &&
+    review?.kind === "goal-terms" &&
+    review.terms.version === version &&
+    review.owner.id === goal.ownerId &&
+    review.terms.budget?.words.parts.some(
+      ({ by }) => by.id !== goal.ownerId,
+    ) !== true
+  )
+    return request;
+  if (
+    row.kind === "change" &&
+    review?.kind === "goal" &&
+    review.change.version === version
+  )
+    return request;
 }
 
 export function goalGates({

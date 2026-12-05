@@ -32,7 +32,15 @@ export type TaskStatus =
   | "canceled";
 
 export const order = Object.keys(groupNames) as TaskGroup[];
+export type TaskResultBinding = {
+  spaceId: string;
+  taskId: string;
+  taskKey: string;
+  version: number;
+};
+
 export type Task = {
+  id: string;
   spaceId: string;
   key: string;
   title: string;
@@ -42,6 +50,7 @@ export type Task = {
   group: TaskGroup;
   status: TaskStatus;
   goal?: string;
+  goalId?: string;
   href?: string;
   agentInfo?: { harness?: string; tint?: 1 | 2 | 3 };
   mayReview?: boolean;
