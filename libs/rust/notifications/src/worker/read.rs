@@ -1,0 +1,255 @@
+use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::sync::Arc;
+
+use futures_util::future::{BoxFuture, FutureExt, Shared};
+use jiff::tz::TimeZone;
+use lorebay_database::Database;
+use uuid::Uuid;
+
+use crate::delivery::{
+    ACCOUNT_RECIPIENT, BATCHED_PURPOSE, DIGEST_PURPOSE, NOTICE_PURPOSE, REQUEST_PURPOSE,
+};
+use crate::entity::notification_delivery::Model;
+use crate::preferences::preferences_for_accounts;
+use crate::zone::require_time_zone;
+use crate::{
+    AccountEmailRead, AccountEmailState, Category, Choice, CurrentNotification, DeliverySettings,
+    EmailLookup, NotificationCandidate, NotificationFacts, NotificationPreferences,
+    NotificationReadKind, NotificationReader, NotificationSource,
+};
+
+use super::claim::{Reason, Resolution};
+
+type Cached<T> = Shared<BoxFuture<'static, Arc<T>>>;
+type AccountRead<T> = Cached<Option<HashMap<Uuid, T>>>;
+type ScopedRead = (NotificationReader, AccountRead<CurrentNotification>);
+
+pub(super) struct BatchReads {
+    preferences: AccountRead<NotificationPreferences>,
+    statuses: AccountRead<AccountEmailState>,
+    addresses: AccountRead<AccountEmailState>,
+    zones: AccountRead<String>,
+    scoped: Vec<ScopedRead>,
+}
+
+impl BatchReads {
+    pub(super) fn new(database: &Database, settings: &DeliverySettings, rows: &[Model]) -> Self {
+        let accounts: Vec<_> = rows
+            .iter()
+            .filter(|row| row.recipient_kind == ACCOUNT_RECIPIENT)
+            .collect();
+        let db = database.clone();
+        let categories = distinct_accounts(
+            accounts
+                .iter()
+                .copied()
+                .filter(|row| row.class == "activity"),
+        );
+        let preferences = cached(async move {
+            if categories.is_empty() {
+                return Some(HashMap::new());
+            }
+            preferences_for_accounts(db.connection(), &categories)
+                .await
+                .ok()
+        });
+        let directory = settings.directory.clone();
+        let zone_accounts = distinct_accounts(accounts.iter().copied());
+        let zones = cached(async move {
+            if zone_accounts.is_empty() {
+                return Some(HashMap::new());
+            }
+            directory.time_zones(&zone_accounts).await.ok()
+        });
+        Self {
+            preferences,
+            statuses: email_accounts(settings, &accounts, EmailLookup::Status),
+            addresses: email_accounts(settings, &accounts, EmailLookup::VerifiedAddress),
+            zones,
+            scoped: scoped_reads(settings, &accounts),
+        }
+    }
+
+    pub(super) async fn category(
+        &self,
+        account: Uuid,
+        category: Category,
+    ) -> Result<(), Resolution> {
+        let preferences = self.preferences.clone().await;
+        let preferences = preferences
+            .as_ref()
+            .as_ref()
+            .ok_or_else(Resolution::unavailable)?;
+        if preferences
+            .get(&account)
+            .is_some_and(|choices| choices.choice(category) == Choice::Off)
+        {
+            return Err(Resolution::Skipped(Reason::CategoryOff));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn address(&self, row: &Model) -> Result<String, Resolution> {
+        let requested = if row.address.is_some() {
+            self.statuses.clone().await
+        } else {
+            self.addresses.clone().await
+        };
+        let state = requested
+            .as_ref()
+            .as_ref()
+            .and_then(|answers| answers.get(&row.recipient_id));
+        match (&row.address, state) {
+            (_, Some(AccountEmailState::Deleting | AccountEmailState::Gone)) => {
+                Err(Resolution::failed(Reason::NoAccount))
+            }
+            (Some(old), Some(AccountEmailState::Active)) if valid_address(old) => Ok(old.clone()),
+            (Some(_), Some(AccountEmailState::Active))
+            | (None, Some(AccountEmailState::Unverified)) => {
+                Err(Resolution::failed(Reason::NoVerifiedEmail))
+            }
+            (None, Some(AccountEmailState::Verified { address })) if valid_address(address) => {
+                Ok(address.clone())
+            }
+            _ => Err(Resolution::unavailable()),
+        }
+    }
+
+    pub(super) async fn zone(&self, account: Uuid) -> Result<TimeZone, Resolution> {
+        let zones = self.zones.clone().await;
+        let name = zones
+            .as_ref()
+            .as_ref()
+            .and_then(|zones| zones.get(&account));
+        require_time_zone(name.map(String::as_str)).map_err(|_| Resolution::unavailable())
+    }
+
+    pub(super) async fn facts(&self, row: &Model) -> Result<NotificationFacts, Resolution> {
+        let (_, cached) = self
+            .scoped
+            .iter()
+            .find(|(scope, _)| *scope == reader(row))
+            .ok_or_else(Resolution::unavailable)?;
+        let current = cached.clone().await;
+        match current
+            .as_ref()
+            .as_ref()
+            .and_then(|facts| facts.get(&row.id))
+        {
+            Some(CurrentNotification::Ready(facts)) => Ok(facts.clone()),
+            Some(CurrentNotification::Denied) => Err(Resolution::Skipped(Reason::NoAccess)),
+            Some(CurrentNotification::Resolved)
+                if matches!(row.purpose.as_str(), REQUEST_PURPOSE | BATCHED_PURPOSE) =>
+            {
+                Err(Resolution::Skipped(Reason::Resolved))
+            }
+            _ => Err(Resolution::unavailable()),
+        }
+    }
+}
+
+pub(super) fn reader(row: &Model) -> NotificationReader {
+    NotificationReader {
+        account_id: row.recipient_id,
+        tenant_id: row.tenant_id,
+        person_id: row.person_id,
+    }
+}
+
+fn cached<T: Send + Sync + 'static>(future: impl Future<Output = T> + Send + 'static) -> Cached<T> {
+    future.map(Arc::new).boxed().shared()
+}
+
+fn distinct_accounts<'a>(rows: impl Iterator<Item = &'a Model>) -> Vec<Uuid> {
+    rows.map(|row| row.recipient_id)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn email_accounts(
+    settings: &DeliverySettings,
+    rows: &[&Model],
+    lookup: EmailLookup,
+) -> AccountRead<AccountEmailState> {
+    let accounts = distinct_accounts(
+        rows.iter()
+            .copied()
+            .filter(|row| row.address.is_some() == (lookup == EmailLookup::Status)),
+    );
+    let directory = settings.directory.clone();
+    cached(async move {
+        if accounts.is_empty() {
+            return Some(HashMap::new());
+        }
+        let requests: Vec<_> = accounts
+            .into_iter()
+            .map(|account_id| AccountEmailRead { account_id, lookup })
+            .collect();
+        directory.email_accounts(&requests).await.ok()
+    })
+}
+
+fn scoped_reads(settings: &DeliverySettings, rows: &[&Model]) -> Vec<ScopedRead> {
+    let mut groups: Vec<(NotificationReader, Vec<NotificationCandidate>)> = Vec::new();
+    for row in rows {
+        let Some(candidate) = candidate(row) else {
+            continue;
+        };
+        let scope = reader(row);
+        if let Some((_, candidates)) = groups.iter_mut().find(|(reader, _)| *reader == scope) {
+            candidates.push(candidate);
+        } else {
+            groups.push((scope, vec![candidate]));
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(scope, candidates)| {
+            let directory = settings.directory.clone();
+            let current =
+                cached(async move { directory.read_notifications(&scope, &candidates).await.ok() });
+            (scope, current)
+        })
+        .collect()
+}
+
+fn candidate(row: &Model) -> Option<NotificationCandidate> {
+    let kind = match row.purpose.as_str() {
+        NOTICE_PURPOSE | DIGEST_PURPOSE => NotificationReadKind::Notice,
+        BATCHED_PURPOSE | REQUEST_PURPOSE => NotificationReadKind::Request,
+        _ => return None,
+    };
+    let source = if let Some(id) = row.event_id {
+        NotificationSource::Event {
+            id,
+            kind: row.event_kind.clone(),
+            schema_version: row.event_schema_version,
+        }
+    } else {
+        NotificationSource::Slot {
+            at: row.slot_at?.to_utc(),
+        }
+    };
+    let refs = row
+        .object_refs
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()
+        .ok()?
+        .unwrap_or_default();
+    Some(NotificationCandidate {
+        id: row.id,
+        source,
+        type_key: row.type_key.clone(),
+        kind,
+        refs,
+        space_id: row.space_id,
+        agent_id: row.agent_id,
+    })
+}
+
+pub(super) fn valid_address(address: &str) -> bool {
+    !address.trim().is_empty() && !address.chars().any(char::is_control)
+}

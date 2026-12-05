@@ -16,8 +16,10 @@ use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    EmailPace, EmailRule, InboxQuery, NOTIFICATIONS_CONSUMER, NotificationClass,
-    NotificationConsumer, NotificationType, PipelineSettings, RecipientDirectory, SIGN_IN_SECURITY,
+    AccountEmailRead, AccountEmailState, CurrentNotification, EmailLookup, EmailPace, EmailRule,
+    InboxQuery, NOTIFICATIONS_CONSUMER, NoNotifier, NotificationCandidate, NotificationClass,
+    NotificationConsumer, NotificationReadKind, NotificationReader, NotificationSource,
+    NotificationType, Notifier, PipelineSettings, RecipientDirectory, SIGN_IN_SECURITY,
     TypeRegistry, core_types, list_inbox,
 };
 use lorebay_types::{Parts, SystemClock};
@@ -205,11 +207,18 @@ async fn pipeline_resync_returns_bus_failure_with_its_source() -> Result<()> {
 #[derive(Clone, Default)]
 pub(super) struct Directory {
     accounts: HashMap<Uuid, Uuid>,
-    deleting: HashSet<Uuid>,
+    pub deleting: HashSet<Uuid>,
     pub personal: HashMap<Uuid, (Uuid, Uuid)>,
     pub personal_failure: Option<HandlerFailure>,
     pub zones: Arc<RwLock<HashMap<Uuid, String>>>,
+    pub zone_failure: Option<HandlerFailure>,
     pub addresses: HashMap<Uuid, String>,
+    pub current: HashMap<(Uuid, Uuid), CurrentNotification>,
+    pub unavailable_reader: Arc<RwLock<Option<Uuid>>>,
+    pub current_digest: HashMap<(Uuid, Uuid), CurrentNotification>,
+    pub digest_scopes: HashMap<(Uuid, Uuid), CurrentNotification>,
+    pub previous: HashMap<Uuid, String>,
+    pub previous_failure: Option<HandlerFailure>,
     pub memberships: HashMap<Uuid, Vec<(Uuid, Uuid)>>,
     pub names: Arc<RwLock<HashMap<Uuid, String>>>,
 }
@@ -235,18 +244,84 @@ impl RecipientDirectory for Directory {
         &'a self,
         accounts: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
-        Box::pin(ready(select_locked(&self.zones, accounts)))
+        let zones = self.zone_failure.map_or_else(
+            || select_locked(&self.zones, accounts),
+            |failure| Err(anyhow::Error::new(DatabaseTimeout).context(failure)),
+        );
+        Box::pin(ready(zones))
     }
 
-    fn verified_addresses<'a>(
+    fn email_accounts<'a>(
         &'a self,
-        accounts: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
-        Box::pin(ready(Ok(select(&self.addresses, accounts))))
+        requests: &'a [AccountEmailRead],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountEmailState>>> {
+        Box::pin(ready(Ok(requests
+            .iter()
+            .map(|request| {
+                let id = request.account_id;
+                let state = if self.deleting.contains(&id) {
+                    AccountEmailState::Deleting
+                } else if request.lookup == EmailLookup::Status {
+                    AccountEmailState::Active
+                } else {
+                    self.addresses
+                        .get(&id)
+                        .map_or(AccountEmailState::Unverified, |address| {
+                            AccountEmailState::Verified {
+                                address: address.clone(),
+                            }
+                        })
+                };
+                (id, state)
+            })
+            .collect())))
     }
 
-    fn previous_address(&self, _event: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
-        Box::pin(ready(Ok(None)))
+    fn read_notifications<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        candidates: &'a [NotificationCandidate],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>> {
+        let unavailable = match self.unavailable_reader.read() {
+            Ok(account) => *account,
+            Err(error) => return Box::pin(ready(Err(anyhow::anyhow!("{error}")))),
+        };
+        if unavailable == Some(reader.account_id) {
+            return Box::pin(ready(Err(anyhow::anyhow!(
+                "current notification read unavailable"
+            ))));
+        }
+        Box::pin(ready(Ok(candidates
+            .iter()
+            .filter_map(|candidate| {
+                let current = match candidate.source {
+                    NotificationSource::Event { id, .. } => {
+                        let source = if candidate.kind == NotificationReadKind::DigestUpdate {
+                            &self.current_digest
+                        } else {
+                            &self.current
+                        };
+                        source.get(&(reader.account_id, id))
+                    }
+                    NotificationSource::Slot { .. }
+                        if candidate.kind == NotificationReadKind::Notice =>
+                    {
+                        self.digest_scopes
+                            .get(&(reader.account_id, reader.tenant_id?))
+                    }
+                    NotificationSource::Slot { .. } => None,
+                }?;
+                Some((candidate.id, current.clone()))
+            })
+            .collect())))
+    }
+
+    fn previous_address(&self, event: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
+        let address = self.previous_failure.map_or_else(
+            || Ok(self.previous.get(&event).cloned()),
+            |failure| Err(anyhow::Error::new(DatabaseTimeout).context(failure)),
+        );
+        Box::pin(ready(address))
     }
 
     fn personal_namespaces<'a>(
@@ -274,8 +349,8 @@ impl RecipientDirectory for Directory {
 }
 
 #[derive(Debug, Error)]
-#[error(transparent)]
-struct ApplyFailure(#[from] anyhow::Error);
+#[error("{0}")]
+struct ApplyFailure(#[source] anyhow::Error);
 
 struct FailingPublish(Arc<dyn LiveBus>);
 
@@ -368,6 +443,7 @@ pub(super) fn consumer(
             .bus(bus)
             .released(released(&[]))
             .host_handler_version(version)
+            .notifier(NoNotifier.capabilities())
             .build(),
     )))
 }

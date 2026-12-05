@@ -1,8 +1,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::{self, Debug, Formatter};
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
+use serde::{Deserialize, Serialize};
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
+
+use crate::RenderedText;
 
 // TODO(#355): implement over the account store and Core's people reads.
 /// Batched recipient reads for the notifications pipeline and delivery.
@@ -19,19 +25,33 @@ pub trait RecipientDirectory: Send + Sync {
     /// The accounts among these whose deletion has started.
     fn deleting<'a>(&'a self, account_ids: &'a [Uuid]) -> BoxFuture<'a, Result<HashSet<Uuid>>>;
 
-    /// Each account's profile time zone, an IANA name.
+    /// Each account's profile time zone, an IANA name. Use an explicit UTC name for UTC.
+    /// A missing or malformed answer leaves civil-time scheduling unavailable.
     fn time_zones<'a>(
         &'a self,
         account_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>>;
 
-    /// Each account's verified email address.
-    fn verified_addresses<'a>(
+    /// Current email state for each account read, including explicit absence and deletion.
+    /// An omitted result means the read is incomplete.
+    fn email_accounts<'a>(
         &'a self,
-        account_ids: &'a [Uuid],
-    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>>;
+        accounts: &'a [AccountEmailRead],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, AccountEmailState>>>;
+
+    /// Reads each candidate with this reader's current access and, for digest items, mutes.
+    /// A digest slot in Notice context checks current namespace access and names.
+    /// DigestUpdate context checks access and mutes for each Inbox item.
+    /// Missing results and errors leave the affected candidates unavailable.
+    fn read_notifications<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        candidates: &'a [NotificationCandidate],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, CurrentNotification>>>;
 
     /// The address an `account.email_changed` event replaced, while it is kept.
+    /// The caller treats an absent required address as a handler failure. Errors from the
+    /// read preserve their cause and carry safe diagnostics without the address.
     fn previous_address(&self, event_id: Uuid) -> BoxFuture<'_, Result<Option<String>>>;
 
     /// The tenant ID and person ID of each account's Personal namespace.
@@ -52,4 +72,134 @@ pub trait RecipientDirectory: Send + Sync {
 
     /// Display names by ID of people, agents, spaces and orgs.
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
+}
+
+/// An account lookup for a send attempt. A stored address needs only an account status check.
+#[derive(Clone, Copy, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct AccountEmailRead {
+    pub account_id: Uuid,
+    pub lookup: EmailLookup,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmailLookup {
+    Status,
+    VerifiedAddress,
+}
+
+#[derive(Clone, Eq, PartialEq)]
+pub enum AccountEmailState {
+    /// An active account when only its status was requested.
+    Active,
+    Deleting,
+    Gone,
+    /// An active account without the requested verified address.
+    Unverified,
+    Verified {
+        address: String,
+    },
+}
+
+/// The account and namespace from which one batch of candidates must be checked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NotificationReader {
+    pub account_id: Uuid,
+    pub tenant_id: Option<Uuid>,
+    pub person_id: Option<Uuid>,
+}
+
+/// A stable event or slot whose content must be checked again at send.
+/// Inbox and relay candidates can name an event by ID when their rows omit its kind and schema.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NotificationSource {
+    Event {
+        id: Uuid,
+        kind: Option<String>,
+        schema_version: Option<i16>,
+    },
+    Slot {
+        at: DateTime<Utc>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotificationReadKind {
+    DigestUpdate,
+    Notice,
+    RelayDecision { record_id: Option<Uuid> },
+    Request,
+}
+
+/// One immutable object identity, with no recorded keys or tokens.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NotificationObject {
+    pub kind: String,
+    pub id: Uuid,
+}
+
+/// The immutable object IDs and version recorded for an event.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NotificationRefs {
+    pub record: Option<NotificationObject>,
+    pub outermost: Option<NotificationObject>,
+    pub version: Option<i64>,
+}
+
+/// A stored candidate sent to the Host's current access and state read.
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NotificationCandidate {
+    pub id: Uuid,
+    pub source: NotificationSource,
+    pub type_key: String,
+    pub kind: NotificationReadKind,
+    pub refs: NotificationRefs,
+    pub space_id: Option<Uuid>,
+    pub agent_id: Option<Uuid>,
+}
+
+#[derive(Clone, Debug)]
+pub enum CurrentNotification {
+    /// The reader cannot open the candidate, or muted it in the digest.
+    Denied,
+    Ready(NotificationFacts),
+    /// The request no longer waits for this reader.
+    Resolved,
+}
+
+/// Current render facts from the same authorized read.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NotificationFacts {
+    pub names: BTreeMap<Uuid, String>,
+    #[builder(default = 0)]
+    pub identical_open_requests: u32,
+    #[builder(default = None)]
+    pub relay_decision: Option<Box<RelayDecision>>,
+}
+
+/// Facts for one authorized relay entry, with names supplied in `NotificationFacts::names`.
+#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RelayDecision {
+    pub agent_id: Uuid,
+    pub space_id: Uuid,
+    /// The decision, its target, time and provenance for this reader.
+    pub text: RenderedText,
+}
+
+impl Debug for AccountEmailState {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Active => "Active",
+            Self::Deleting => "Deleting",
+            Self::Gone => "Gone",
+            Self::Unverified => "Unverified",
+            Self::Verified { .. } => "Verified { .. }",
+        })
+    }
 }

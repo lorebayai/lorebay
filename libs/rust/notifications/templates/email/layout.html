@@ -1,0 +1,182 @@
+{% macro show_action(action) %}
+<p style="margin: 16px 0 0">{{ action.sentence }}</p>
+{% if let Some(link) = action.link %}
+<table
+  role="presentation"
+  cellpadding="0"
+  cellspacing="0"
+  border="0"
+  style="margin: 24px 0 0"
+>
+  <tr>
+    <td
+      height="40"
+      bgcolor="#1f6f78"
+      style="height: 40px; border-radius: 6px; background-color: #1f6f78"
+    >
+      <a
+        href="{{ link.url }}"
+        style="
+          display: inline-block;
+          padding: 0 12px;
+          color: #ffffff;
+          font:
+            500 14px/40px &quot;Instrument Sans&quot;,
+            &quot;Helvetica Neue&quot;,
+            Arial,
+            sans-serif;
+          text-decoration: none;
+        "
+        >{{ link.label }}</a
+      >
+    </td>
+  </tr>
+</table>
+{% endif %} {% endmacro %}
+<!doctype html>
+<html lang="en" style="color-scheme: light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <meta name="supported-color-schemes" content="light" />
+    <title>{{ data.rendered.subject }}</title>
+  </head>
+  <body style="margin: 0; padding: 0; background-color: #f8f5f1">
+    <table
+      role="presentation"
+      cellpadding="0"
+      cellspacing="0"
+      border="0"
+      width="100%"
+      bgcolor="#f8f5f1"
+      style="background-color: #f8f5f1"
+    >
+      <tr>
+        <td align="center" style="padding: 32px 16px">
+          <table
+            role="presentation"
+            cellpadding="0"
+            cellspacing="0"
+            border="0"
+            align="center"
+            width="100%"
+            style="width: 100%; max-width: 560px"
+          >
+            <tr>
+              <td
+                style="
+                  padding: 0 0 24px;
+                  color: #10262c;
+                  font:
+                    600 22px/32px Fraunces,
+                    Georgia,
+                    serif;
+                "
+              >
+                Lorebay
+              </td>
+            </tr>
+            <tr>
+              <td
+                bgcolor="#ffffff"
+                style="
+                  padding: 24px;
+                  background-color: #ffffff;
+                  border: 1px solid #e6e2db;
+                  border-radius: 10px;
+                  color: #10262c;
+                  font:
+                    400 16px/1.6 &quot;Instrument Sans&quot;,
+                    &quot;Helvetica Neue&quot;,
+                    Arial,
+                    sans-serif;
+                "
+              >
+                <h1
+                  style="
+                    margin: 0;
+                    font:
+                      600 22px/1.25 Fraunces,
+                      Georgia,
+                      serif;
+                  "
+                >
+                  {{ data.rendered.subject }}
+                </h1>
+                {% for line in data.rendered.lines %}
+                <p style="margin: 16px 0 0">{{ line }}</p>
+                {% endfor %} {% for row in data.digest_rows %}
+                <p style="margin: 16px 0 0">
+                  {% if let Some(url) = row.url %}
+                  <a
+                    href="{{ url }}"
+                    style="color: #1f6f78; text-decoration: underline"
+                    >{{ row.title }}</a
+                  >
+                  {% else %} {{ row.title }} {% endif %}
+                </p>
+                {% for detail in row.details %}
+                <p style="margin: 8px 0 0">{{ detail }}</p>
+                {% endfor %} {% endfor %} {% if let Some(action) =
+                data.rendered.action %} {% call show_action(action) %}{% endcall
+                %} {% endif %} {% for entry in data.entries %}
+                <p style="margin: 16px 0 0">
+                  <strong>{{ entry.subject }}</strong>
+                </p>
+                {% for line in entry.lines %}
+                <p style="margin: 8px 0 0">{{ line }}</p>
+                {% endfor %} {% if let Some(action) = entry.action %} {% if
+                data.entries.len() == 1 %} {% call show_action(action) %}{%
+                endcall %} {% else %}
+                <p style="margin: 8px 0 0">{{ action.sentence }}</p>
+                {% if let Some(link) = action.link %}
+                <p style="margin: 8px 0 0">
+                  <a
+                    href="{{ link.url }}"
+                    style="color: #1f6f78; text-decoration: underline"
+                    >{{ link.label }}</a
+                  >
+                </p>
+                {% endif %} {% endif %} {% endif %} {% endfor %}
+              </td>
+            </tr>
+            <tr>
+              <td
+                style="
+                  padding: 16px 24px 0;
+                  color: #536468;
+                  font:
+                    400 13px/1.45 &quot;Instrument Sans&quot;,
+                    &quot;Helvetica Neue&quot;,
+                    Arial,
+                    sans-serif;
+                "
+              >
+                {% for line in data.footer %}
+                <p style="margin: 8px 0 0">{{ line }}</p>
+                {% endfor %} {% if let Some(link) = data.unsubscribe %}
+                <p style="margin: 8px 0 0">
+                  <a
+                    href="{{ link.url }}"
+                    style="color: #1f6f78; text-decoration: underline"
+                    >Unsubscribe from {{ link.category }} email</a
+                  >
+                </p>
+                {% endif %} {% if let Some(url) = data.settings %}
+                <p style="margin: 8px 0 0">
+                  <a
+                    href="{{ url }}"
+                    style="color: #1f6f78; text-decoration: underline"
+                    >Manage email notifications</a
+                  >
+                </p>
+                {% endif %}
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>

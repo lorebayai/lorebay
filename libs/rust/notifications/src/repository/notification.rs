@@ -167,6 +167,35 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
         cursor.all(self.connection).await
     }
 
+    pub(crate) async fn unread_in_window(
+        &self,
+        scope: &DigestPage,
+        limit: u64,
+    ) -> Result<Vec<StoredUpdate>, DbErr> {
+        let mut select = with_read_state(scope.account)
+            .filter(Column::TenantId.eq(scope.tenant))
+            .filter(Column::PersonId.eq(scope.person))
+            .filter(ReadColumn::NotificationId.is_null())
+            .filter(Column::OccurredAt.gte(scope.start))
+            .filter(Column::OccurredAt.lt(scope.end));
+        if let Some((at, id)) = scope.before {
+            select = select.filter(
+                Condition::any().add(Column::OccurredAt.lt(at)).add(
+                    Condition::all()
+                        .add(Column::OccurredAt.eq(at))
+                        .add(Column::Id.lt(id)),
+                ),
+            );
+        }
+        select
+            .order_by_desc(Column::OccurredAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .into_model()
+            .all(self.connection)
+            .await
+    }
+
     pub(crate) async fn recovery_accounts(
         &self,
         event_ids: &[Uuid],
@@ -213,6 +242,15 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
             .unwrap_or_default();
         u64::try_from(count).map_err(|error| DbErr::Type(error.to_string()))
     }
+}
+
+pub(crate) struct DigestPage {
+    pub(crate) account: Uuid,
+    pub(crate) tenant: Uuid,
+    pub(crate) person: Uuid,
+    pub(crate) start: DateTimeWithTimeZone,
+    pub(crate) end: DateTimeWithTimeZone,
+    pub(crate) before: Option<(DateTimeWithTimeZone, Uuid)>,
 }
 
 // Fifteen values per row fit below 999 SQL parameters.

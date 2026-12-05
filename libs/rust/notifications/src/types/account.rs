@@ -5,12 +5,12 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use lorebay_core::Event;
 use serde_json::{Value, json};
 use typed_builder::TypedBuilder;
-use url::Url;
 
 use super::{
     Action, EmailPace, EmailRule, Fields, Link, NotificationClass, NotificationType, RenderContext,
     RenderedText, SIGN_IN_SECURITY, TypeHandler, UpdateKind, WEBHOOKS,
 };
+use crate::email::action_url;
 use crate::zone::zoned_time;
 
 pub(super) fn types() -> Vec<NotificationType> {
@@ -254,24 +254,4 @@ fn account_action(context: &RenderContext) -> Action {
         sentence: sentence.into(),
         link,
     }
-}
-
-fn action_url(base: &Url, path: &str) -> Option<Url> {
-    let web_scheme =
-        base.scheme() == "https" || base.scheme() == "http" && base.host_str() == Some("localhost");
-    if !web_scheme
-        || !base.has_host()
-        || !base.username().is_empty()
-        || base.password().is_some()
-        || base.query().is_some()
-        || base.fragment().is_some()
-    {
-        return None;
-    }
-    let mut url = base.clone();
-    url.path_segments_mut()
-        .ok()?
-        .pop_if_empty()
-        .extend(path.trim_start_matches('/').split('/'));
-    Some(url)
 }
