@@ -1,0 +1,324 @@
+.page {
+  container: knowledge-health / inline-size;
+  display: grid;
+  align-content: start;
+  gap: var(--space-lg);
+  inline-size: 100%;
+  max-inline-size: 1640px;
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding-block: var(--space-lg) var(--space-3xl);
+  overflow-wrap: anywhere;
+}
+
+.page h1 {
+  margin: 0;
+  font: var(--type-headline-lg);
+  font-variation-settings: var(--type-headline-lg-variation);
+  letter-spacing: var(--type-headline-lg-tracking);
+}
+
+.page h2 {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.page[data-phone] {
+  padding-block-start: var(--space-2xs);
+  gap: var(--space-sm);
+}
+
+.title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-lg);
+}
+
+.back {
+  min-block-size: var(--space-2xl);
+  justify-self: start;
+  padding-inline: 0;
+}
+
+.filterButton {
+  min-block-size: var(--space-2xl);
+}
+
+.totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-md) var(--space-xl);
+  margin: 0;
+}
+
+.totals > div {
+  display: grid;
+  align-content: space-between;
+  gap: var(--space-2xs);
+}
+
+.totals dt {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.totals dd {
+  margin: 0;
+  font: var(--type-number-lg);
+}
+
+.page[data-phone] .totals {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--space-sm);
+}
+
+.folders,
+.entries {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.folders {
+  max-inline-size: var(--space-reading-max);
+}
+
+.folder {
+  display: grid;
+  grid-template-columns: minmax(0, 0.55fr) minmax(0, 1fr) minmax(0, 1.4fr);
+  gap: var(--space-sm);
+  align-items: center;
+  font: var(--type-body-md);
+}
+
+.page[data-phone] .folder {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.page[data-phone] .folder > span {
+  grid-column: 1 / -1;
+}
+
+@container knowledge-health (inline-size < 17rem) {
+  .page:not([data-phone]) .folders {
+    grid-template-columns: minmax(min-content, 0.55fr) minmax(0, 1fr) minmax(
+        min-content,
+        1.4fr
+      );
+  }
+
+  .page:not([data-phone]) :is(.folders > h2, .folder) {
+    grid-column: 1 / -1;
+  }
+
+  .page:not([data-phone]) .folder {
+    grid-template-columns: subgrid;
+  }
+
+  .page:not([data-phone]) .folder > strong {
+    max-inline-size: 40cqi;
+    overflow-wrap: break-word;
+  }
+
+  .page:not([data-phone]) .folder > span {
+    overflow-wrap: break-word;
+  }
+}
+
+.entries > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-md);
+}
+
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.filter {
+  inline-size: auto;
+  min-inline-size: 0;
+  min-block-size: var(--space-control-lg);
+}
+
+.filters[data-phone] .filter {
+  min-block-size: var(--space-target-touch);
+}
+
+@container knowledge-health (inline-size < 17rem) {
+  .entries {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .filters {
+    min-inline-size: 0;
+  }
+
+  .filters .filter {
+    max-inline-size: min(100%, var(--select-width));
+  }
+
+  .filters .filterValue {
+    padding-block: var(--space-xs);
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+.entries ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.entries li {
+  display: flex;
+  min-inline-size: 0;
+  align-items: center;
+}
+
+.entries li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.selectSlot {
+  display: grid;
+  flex: 0 0 var(--space-target-touch);
+  place-items: center;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: var(--space-icon-sm) minmax(0, 1fr) minmax(0, 10rem);
+  gap: var(--space-xs);
+  align-items: center;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: var(--space-row-list);
+  padding: var(--space-xs);
+  border: 0;
+  background: transparent;
+  color: var(--color-on-surface);
+  text-align: start;
+  font: var(--type-body-md);
+  cursor: pointer;
+}
+
+.row:hover {
+  background: var(--color-surface-hover);
+}
+
+.row > svg {
+  inline-size: 14px;
+  color: var(--color-on-surface-muted);
+}
+
+.page[data-phone] .row {
+  min-block-size: 52px;
+  grid-template-columns: var(--space-icon-sm) minmax(0, 1fr) minmax(0, 42%);
+}
+
+.rowTitle {
+  min-inline-size: 0;
+}
+
+.rowTitle strong {
+  font-weight: 600;
+}
+
+.rowTitle small {
+  margin-inline-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.flag {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  font: var(--type-body-sm);
+}
+
+.flag i {
+  flex: none;
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: var(--radius-full);
+}
+
+.flag[data-flag="info"] i {
+  background: var(--color-primary);
+}
+
+.flag[data-flag="warning"] i {
+  background: var(--color-dot-warning);
+}
+
+.flag[data-flag="neutral"] i {
+  background: var(--color-on-surface-subtle);
+}
+
+.page[data-phone] .markAction {
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+}
+
+@container knowledge-health (inline-size < 13rem) {
+  .row,
+  .page[data-phone] .row {
+    grid-template-columns: var(--space-icon-sm) minmax(min-content, 1fr) minmax(
+        min-content,
+        42%
+      );
+  }
+
+  .rowTitle,
+  .flag {
+    max-inline-size: 44cqi;
+    overflow-wrap: break-word;
+  }
+}
+
+@container knowledge-health (10rem <= inline-size < 13rem) {
+  .page[data-phone] .totals {
+    grid-template-columns: repeat(3, minmax(min-content, 1fr));
+  }
+
+  .page[data-phone] .totals dt {
+    overflow-wrap: break-word;
+  }
+}
+
+@container knowledge-health (inline-size < 10rem) {
+  .page[data-phone] .totals {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .selectSlot + .row {
+    column-gap: var(--space-2xs);
+    padding-inline: var(--space-2xs);
+  }
+
+  .title {
+    min-inline-size: 0;
+  }
+
+  .page h1 {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+    overflow-x: auto;
+    overflow-wrap: normal;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .back {
+    max-inline-size: 100%;
+  }
+}

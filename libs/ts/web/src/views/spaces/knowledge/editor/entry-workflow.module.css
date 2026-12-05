@@ -1,0 +1,254 @@
+.page {
+  display: flex;
+  min-inline-size: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-lg);
+}
+
+.editor,
+.actions {
+  inline-size: min(100%, 48rem);
+  margin-inline: auto;
+}
+
+.page[data-workflow="editor"] {
+  padding: var(--space-lg);
+}
+
+.page[data-workflow="editor"][data-phone] {
+  padding: var(--space-md);
+}
+
+.actions {
+  display: flex;
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+}
+
+.page[data-workflow="history"] {
+  container: entry-history / inline-size;
+  padding: var(--space-md);
+  gap: var(--space-md);
+}
+
+.history {
+  display: grid;
+  grid-template-columns: minmax(11rem, 16rem) minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-xl);
+}
+
+@container entry-history (width < 36rem) {
+  .history {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-sm);
+  }
+}
+
+.page[data-workflow="history"][data-phone] .history {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.historyPaper {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+  padding: var(--space-lg);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.historyPaper h2,
+.historyPaper p {
+  margin: 0;
+}
+
+.historyPaper h2 {
+  font: var(--type-headline-md);
+}
+
+.byline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.byline > :last-child {
+  white-space: nowrap;
+}
+
+.versionByline,
+.versionIdentity,
+.versionControls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  min-inline-size: 0;
+}
+
+.versionByline,
+.versionControls {
+  flex-wrap: wrap;
+}
+
+.versionIdentity {
+  flex: 1 1 9rem;
+}
+
+.versionIdentity strong {
+  font: var(--type-label-button);
+}
+
+.versionIdentity p {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.versionIdentity p span {
+  white-space: nowrap;
+}
+
+.versionControls {
+  margin-inline-start: auto;
+  justify-content: end;
+}
+
+.versionControls:empty {
+  display: none;
+}
+
+.relayProof {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-md);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.phoneDock {
+  display: grid;
+  min-inline-size: 0;
+  padding-inline-start: max(
+    calc(var(--space-sm) + var(--space-3xs)),
+    env(safe-area-inset-left)
+  );
+  padding-inline-end: max(
+    calc(var(--space-sm) + var(--space-3xs)),
+    env(safe-area-inset-right)
+  );
+}
+
+.phoneDockActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.historyTouchAction {
+  min-block-size: var(--space-2xl);
+}
+
+.fold {
+  padding-block: var(--space-2xs);
+  border-block-end: var(--space-border) solid var(--color-outline);
+}
+
+.fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-block-size: var(--space-2xl);
+  font: var(--type-label-md);
+  list-style: none;
+  cursor: pointer;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary > svg {
+  flex: none;
+}
+
+.fold[open] > summary > svg {
+  transform: rotate(180deg);
+}
+
+.rename {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.restriction {
+  margin: 0;
+}
+
+.page[data-workflow="history"][data-phone] .historyPaper {
+  padding: var(--space-md);
+}
+
+.historyBack {
+  align-self: start;
+}
+
+.historyTitle,
+.confirmationHead h3 {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.historyHeading p {
+  margin: 0;
+}
+
+.confirmation {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-md);
+  padding: var(--space-lg);
+}
+
+.confirmationHead,
+.confirmationActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.confirmationHead {
+  justify-content: space-between;
+}
+
+.confirmationHead h3:focus {
+  outline: none;
+}
+
+.confirmationActions {
+  justify-content: end;
+}
+
+.confirmation > p {
+  margin: 0;
+}
+
+.revision p {
+  margin: var(--space-xs) 0 0;
+}

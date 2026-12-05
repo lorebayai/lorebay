@@ -1,0 +1,508 @@
+"use client";
+
+import { isReleased } from "../../../../release";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import {
+  allowedRouteHref,
+  sceneScopeKey,
+  viewStateKey,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
+import { knowledgeAddress } from "../health/health-model";
+import { Button } from "@lorebay/ui/button";
+import { HarnessLogo } from "@lorebay/ui/harness-logo";
+import { QueueRow } from "@lorebay/ui/queue-row";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import { ArrowLeft } from "lucide-react";
+import {
+  useContext,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+} from "react";
+import { AgeLine } from "@lorebay/ui/age-line";
+import type { RecordComments } from "../../comments/comments-panel";
+import { FocusedReview } from "./focused-review";
+import {
+  proposalDecisions,
+  proposalRevision,
+  reviewChangeKey,
+  type Decisions,
+  type ReviewContext,
+  type ReviewEntryIntent,
+  type ReviewOpening,
+  type ReviewProposal,
+} from "./review-model";
+import css from "./review-view.module.css";
+
+const groups = [
+  { id: "you", name: "Waiting on you" },
+  { id: "also", name: "You can also decide" },
+  { id: "agents", name: "From your agents" },
+] as const;
+
+export interface ReviewViewProps extends SceneNavigation {
+  proposals: readonly ReviewProposal[];
+  decisions: Decisions;
+  otherWaits: readonly number[];
+  phone: boolean;
+  byFolder?: boolean;
+  onByFolderChange?: (byFolder: boolean) => void;
+  initial?: string;
+  opening: ReviewOpening;
+  hiddenRules: number;
+  context: (proposal: ReviewProposal) => ReviewContext;
+  onEntry: (id: string, intent?: ReviewEntryIntent) => void;
+  onBack: () => void;
+  onSettle: (
+    proposal: ReviewProposal,
+    decisions: Decisions,
+    subject: { namespace: string; spaceId: string; proposalId: string },
+  ) => GoalDecisionResult | Promise<GoalDecisionResult>;
+  completedAction?: ReactNode;
+  paneRef?: Ref<HTMLElement>;
+  commentsFor?: (proposal: ReviewProposal) => RecordComments | undefined;
+}
+
+export function ReviewView(props: ReviewViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const claimed = useRef(new Set<string>());
+  const [results, setResults] = useState<
+    ReadonlyMap<string, NonNullable<GoalDecisionResult>>
+  >(new Map());
+  const capture = {
+    results,
+    submit(
+      keys: readonly string[],
+      target: string,
+      send: () => GoalDecisionResult | Promise<GoalDecisionResult>,
+    ) {
+      if (!keys.length || keys.some((key) => claimed.current.has(key))) return;
+      for (const key of keys) claimed.current.add(key);
+      setResults((current) =>
+        new Map(current).set(target, { kind: "pending" }),
+      );
+      async function run() {
+        try {
+          const answer = await send();
+          if (!answer) return;
+          if (answer.kind === "refused")
+            for (const key of keys) claimed.current.delete(key);
+          setResults((current) => new Map(current).set(target, answer));
+        } catch {
+          setResults((current) =>
+            new Map(current).set(target, {
+              kind: "unknown",
+              message: "The review outcome is unknown.",
+            }),
+          );
+        }
+      }
+      void run();
+    },
+  };
+  const scope = { ...props, webBase: props.webBase ?? frameBase };
+  const baseHref = knowledgeAddress(scope);
+  if (!baseHref)
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={props.phone}
+        onBack={props.onBack}
+      />
+    );
+  return (
+    <KnowledgeReview
+      key={sceneScopeKey(scope)}
+      {...scope}
+      baseHref={baseHref}
+      capture={capture}
+    />
+  );
+}
+
+function KnowledgeReview({
+  namespace,
+  spaceId,
+  webBase,
+  baseHref,
+  navigation,
+  capture,
+  onByFolderChange,
+  proposals,
+  decisions,
+  otherWaits,
+  phone,
+  byFolder,
+  initial,
+  opening,
+  hiddenRules,
+  context,
+  onEntry,
+  onBack,
+  onSettle,
+  completedAction,
+  paneRef,
+  commentsFor,
+}: ReviewViewProps & {
+  webBase: string;
+  baseHref: string;
+  capture: {
+    results: ReadonlyMap<string, NonNullable<GoalDecisionResult>>;
+    submit: (
+      keys: readonly string[],
+      target: string,
+      send: () => GoalDecisionResult | Promise<GoalDecisionResult>,
+    ) => void;
+  };
+}) {
+  const [localGrouping, setGrouping] = useState("batch");
+  const grouping =
+    byFolder === undefined ? localGrouping : byFolder ? "folder" : "batch";
+  const canWrite = navigation.permissions?.has("write_content") === true;
+  function settle(proposal: ReviewProposal, results: Decisions) {
+    if (!canWrite) return;
+    const changes = proposal.changes.filter((change) => !!results[change.id]);
+    const keys = changes.map((change) =>
+      viewStateKey(namespace, spaceId, reviewChangeKey(proposal.id, change)),
+    );
+    capture.submit(keys, viewStateKey(namespace, spaceId, proposal.id), () =>
+      onSettle(proposal, results, {
+        namespace,
+        spaceId,
+        proposalId: proposal.id,
+      }),
+    );
+  }
+  function reviewContext(proposal: ReviewProposal) {
+    const supplied = context(proposal);
+    return {
+      ...supplied,
+      baseHref,
+      webBase,
+      navigation,
+      space: {
+        ...supplied.space,
+        href:
+          allowedRouteHref(webBase, navigation, supplied.space.href, "space", {
+            spaceId,
+          }) ?? "",
+      },
+      entryHref: (id: string) =>
+        allowedRouteHref(
+          webBase,
+          navigation,
+          supplied.entryHref?.(id),
+          "knowledge",
+          { spaceId },
+        ),
+    };
+  }
+  function comments(proposal: ReviewProposal) {
+    const record = isReleased("comments", navigation.released)
+      ? commentsFor?.(proposal)
+      : undefined;
+    if (!record) return;
+    return canWrite
+      ? record
+      : {
+          ...record,
+          onSend: undefined,
+          onEdit: undefined,
+          onDelete: undefined,
+          onRemoveText: undefined,
+        };
+  }
+  const [selected, setSelected] = useState<string | undefined | null>(initial);
+  const [openingRevision] = useState(() => {
+    const proposal = proposals.find(({ id }) => id === initial);
+    return proposal && proposalRevision(proposal);
+  });
+  const [viewed, setViewed] = useState<Record<string, readonly string[]>>({});
+  const page = useRef<HTMLElement>(null);
+  const restoreRow = useRef<string>(undefined);
+  const [focusPane, setFocusPane] = useState(false);
+  const queue = proposals
+    .map((proposal) => {
+      const standing = proposalDecisions(proposal, decisions);
+      return {
+        proposal,
+        count: proposal.changes.filter(
+          (change) => !change.stale && !standing[change.id],
+        ).length,
+      };
+    })
+    .filter(
+      ({ proposal, count }) =>
+        count &&
+        !proposal.erasure &&
+        proposal.condition !== "decided" &&
+        proposal.condition !== "viewer",
+    );
+  const active =
+    selected !== undefined
+      ? selected
+      : !phone
+        ? queue.find(({ proposal }) => proposal.group === "you")?.proposal.id
+        : undefined;
+  const current = proposals.find(({ id }) => id === active);
+  if (selected === undefined && current) setSelected(current.id);
+  const outcome =
+    current &&
+    capture.results.get(viewStateKey(namespace, spaceId, current.id));
+  const currentComments =
+    current && !current.erasure ? comments(current) : undefined;
+  const revision = current && proposalRevision(current);
+  const waits = [
+    ...otherWaits,
+    ...queue.flatMap(({ proposal, count }) =>
+      Array<number>(count).fill(proposal.hours),
+    ),
+  ];
+  const groupControl = queue.length > 0 && (
+    <SegmentedControl
+      aria-label="Group changes"
+      value={grouping}
+      onValueChange={(value) => {
+        if (value !== "batch" && value !== "folder") return;
+        setGrouping(value);
+        onByFolderChange?.(value === "folder");
+      }}
+    >
+      <SegmentedControlItem className={css.groupOption} value="batch">
+        By batch
+      </SegmentedControlItem>
+      <SegmentedControlItem className={css.groupOption} value="folder">
+        By folder
+      </SegmentedControlItem>
+    </SegmentedControl>
+  );
+  const hasWaiting = queue.some(({ proposal }) => proposal.group === "you");
+
+  function rowButtons() {
+    return Array.from(
+      page.current?.querySelectorAll<HTMLButtonElement>(
+        "button[data-queue-row]",
+      ) ?? [],
+    );
+  }
+
+  function choose(id: string, keyboard: boolean) {
+    restoreRow.current = id;
+    setFocusPane(keyboard);
+    setSelected(id);
+    if (keyboard && id === current?.id) {
+      requestAnimationFrame(() =>
+        page.current
+          ?.querySelector<HTMLElement>("[data-review-heading]")
+          ?.focus(),
+      );
+    }
+  }
+
+  function handleQueueKeys(event: KeyboardEvent<HTMLUListElement>) {
+    const rows = rowButtons();
+    const index = rows.findIndex((row) => row === event.target);
+    if (index < 0) return;
+    let next: HTMLButtonElement | undefined;
+    switch (event.key) {
+      case "ArrowDown":
+        next = rows[index + 1];
+        break;
+      case "ArrowUp":
+        next = rows[index - 1];
+        break;
+      case "Home":
+        next = rows[0];
+        break;
+      case "End":
+        next = rows.at(-1);
+        break;
+      case "ArrowRight": {
+        const id = rows[index]?.dataset.queueRow;
+        if (id) choose(id, true);
+        break;
+      }
+      default:
+        return;
+    }
+    event.preventDefault();
+    next?.focus();
+  }
+
+  function backFromReview() {
+    setSelected(null);
+    requestAnimationFrame(() => {
+      const row = rowButtons().find(
+        (item) => item.dataset.queueRow === (restoreRow.current ?? active),
+      );
+      (
+        row ??
+        rowButtons()[0] ??
+        page.current?.querySelector<HTMLButtonElement>("button")
+      )?.focus();
+    });
+  }
+
+  const renderRows = (rows: typeof queue) => (
+    <ul className={css.rows} onKeyDown={handleQueueKeys}>
+      {rows.map(({ proposal, count }) => (
+        <QueueRow
+          key={proposal.id}
+          render={<li />}
+          id={proposal.id}
+          actor={{ name: proposal.agent, type: "agent" }}
+          kind="Review"
+          words={
+            proposal.changes[0]?.kind === "rule"
+              ? proposal.title
+              : `${String(count)} ${count === 1 ? "change" : "changes"} to ${proposal.title}`
+          }
+          when={proposal.age}
+          variant="compact"
+          pressed={proposal.id === active}
+          choose={(keyboard) => {
+            choose(proposal.id, keyboard);
+          }}
+          detail={
+            <>
+              {proposal.agent}{" "}
+              <HarnessLogo
+                className={css.harness}
+                harness={proposal.harness}
+                presentation="nested"
+              />{" "}
+              for {proposal.sponsor}
+            </>
+          }
+        />
+      ))}
+    </ul>
+  );
+  return (
+    <article
+      ref={page}
+      className={css.page}
+      data-review-view=""
+      data-phone={phone || undefined}
+    >
+      {phone && (
+        <Button
+          className={css.back}
+          variant="ghost"
+          size="touch"
+          leadingIcon={ArrowLeft}
+          onClick={onBack}
+        >
+          Back to Knowledge
+        </Button>
+      )}
+      <header className={css.title}>
+        <h1>Review</h1>
+        <AgeLine hours={waits} phone={phone} />
+      </header>
+      {outcome?.message && <p role="status">{outcome.message}</p>}
+      <div className={css.split} data-single={!current || undefined}>
+        <div className={css.queue}>
+          {!hasWaiting && !current && (
+            <section className={css.empty}>
+              <h2>Nothing waits on you</h2>
+              {!phone && (
+                <Button variant="secondary" size="lg" onClick={onBack}>
+                  Back to Knowledge
+                </Button>
+              )}
+            </section>
+          )}
+          {groups.map((group) => {
+            const items = queue.filter(
+              ({ proposal }) => proposal.group === group.id,
+            );
+            if (!items.length) return null;
+            const folders = [
+              ...new Set(items.map(({ proposal }) => proposal.folder)),
+            ];
+            return (
+              <section className={css.group} key={group.id}>
+                <header className={css.groupHeader}>
+                  <h2>{group.name}</h2>
+                  {(group.id === "you" ||
+                    (!hasWaiting && group.id === queue[0]?.proposal.group)) &&
+                    groupControl}
+                </header>
+                {grouping === "folder"
+                  ? folders.map((folder) => {
+                      const rows = items.filter(
+                        ({ proposal }) => proposal.folder === folder,
+                      );
+                      const first = rows[0];
+                      if (!first) return null;
+                      return (
+                        <div key={folder}>
+                          <h3>{context(first.proposal).folderName}</h3>
+                          {renderRows(rows)}
+                        </div>
+                      );
+                    })
+                  : renderRows(items)}
+              </section>
+            );
+          })}
+          {!!otherWaits.length && (
+            <p>
+              {otherWaits.length}{" "}
+              {otherWaits.length === 1 ? "change" : "changes"} waiting on other
+              people
+            </p>
+          )}
+          {!!hiddenRules && (
+            <p>
+              {hiddenRules} Rule change waiting. An owner or admin decides it.
+            </p>
+          )}
+        </div>
+        {current && revision && (
+          <FocusedReview
+            key={viewStateKey(current.id, Boolean(current.erasure))}
+            proposal={
+              !canWrite && !current.erasure && current.condition !== "decided"
+                ? { ...current, condition: "viewer" }
+                : current
+            }
+            decisions={decisions}
+            completedAction={completedAction}
+            paneRef={paneRef}
+            comments={currentComments}
+            phone={phone}
+            opening={{
+              ...(revision === openingRevision ? opening : { viewed: [] }),
+              viewed:
+                viewed[revision] ??
+                (revision === openingRevision ? opening.viewed : []),
+            }}
+            context={reviewContext(current)}
+            onViewedChange={(ids) => {
+              setViewed((previous) => ({ ...previous, [revision]: ids }));
+            }}
+            onEntry={onEntry}
+            onBack={backFromReview}
+            focusOnOpen={focusPane}
+            onDecision={(id, decision) => {
+              settle(current, { [id]: decision });
+            }}
+            onApproveAll={(results) => {
+              settle(current, results);
+            }}
+          />
+        )}
+      </div>
+    </article>
+  );
+}

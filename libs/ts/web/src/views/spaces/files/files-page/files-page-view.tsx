@@ -1,0 +1,666 @@
+"use client";
+
+import { isReleased } from "../../../../release";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  routeIsVisible,
+  sceneRouteHref,
+  sceneScopeKey,
+  viewStateKey,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import { TaskNavigation } from "../../tasks/task-page/frame";
+import { fileRoutes, filesAddress } from "../file-view/file-record";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import {
+  TaskResultReview,
+  TaskReviewActions,
+  type TaskResultReviewRecord,
+} from "../../tasks/task-page/task-result-review";
+import { SpaceNotice, type SpaceNoticeData } from "../../spaces/space-notice";
+import { Button } from "@lorebay/ui/button";
+import {
+  ConfirmDialog,
+  type ConfirmDialogProps,
+} from "@lorebay/ui/confirm-dialog";
+import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
+import { EvidenceForChecks } from "@lorebay/ui/evidence-for-checks";
+import type { LatestResultsProps } from "@lorebay/ui/latest-results";
+import {
+  FileReviewQueue,
+  type FileReviewQueueProps,
+} from "@lorebay/ui/file-shelf";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { SearchField } from "@lorebay/ui/search-field";
+import { SidePanel } from "@lorebay/ui/side-panel";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { WidgetFrame } from "@lorebay/ui/widget-frame";
+import { WidgetPage } from "@lorebay/ui/widget-grid";
+import { ChevronRight, type LucideIcon } from "lucide-react";
+import { useContext, useState } from "react";
+import {
+  useSpaceLayout,
+  type SpaceLayout,
+} from "../../spaces/space-layout-editor";
+import { useMedia } from "@lorebay/ui/goal-live-road";
+import {
+  FileWidgetBody,
+  LatestFileResults,
+  type FileWidgetData,
+} from "./files-widgets";
+import {
+  AllFilesView,
+  type AllFilesViewProps,
+} from "../all-files/all-files-view";
+import { FileView, type FileViewProps } from "../file-view/file-view";
+import {
+  FileOperations,
+  FileViewActivity,
+  useFileOperations,
+  type FileActionResult,
+} from "../file-view/file-view-activity";
+import css from "./files-page-view.module.css";
+
+export type FilesWidget = {
+  name: string;
+  icon: LucideIcon;
+
+  onOpen?: () => void;
+  onRetry?: () => void;
+  onAddToHome?: () => void;
+};
+export type FileReview = Omit<TaskResultReviewRecord, "onVerdict"> & {
+  onVerdict?: (
+    verdict: Parameters<NonNullable<TaskResultReviewRecord["onVerdict"]>>[0],
+    reason: string | undefined,
+    target: {
+      namespace: string;
+      spaceId: string;
+      taskKey: string;
+      version: number;
+    },
+  ) => FileActionResult | Promise<FileActionResult>;
+};
+export type FilesPageViewProps = SceneNavigation & {
+  phone: boolean;
+  state: "ready" | "loading" | "offline" | "unknown" | "no-access";
+  onRetry: () => void;
+  notice?: SpaceNoticeData;
+  count: string;
+  search: string;
+  onSearch: (search: string) => void;
+  layout: SpaceLayout;
+  widgetData: FileWidgetData;
+  widgets: Readonly<Record<string, FilesWidget | undefined>>;
+  reviewQueue?: Pick<FileReviewQueueProps, "summary" | "cards" | "rows"> & {
+    taskByFile: Readonly<Record<string, string>>;
+  };
+  latest?: Pick<
+    LatestResultsProps,
+    "results" | "historicalArrivals" | "today" | "readerId" | "onOpenResult"
+  >;
+  onLibrary: () => void;
+  library?: AllFilesViewProps & { display: "panel" | "page" | "search" };
+  file?: FileViewProps;
+  review?: FileReview;
+  trim?: Omit<
+    Extract<ConfirmDialogProps, { variant: "required-reason" }>,
+    "onConfirm"
+  > & {
+    planId: string;
+    onConfirm: (target: {
+      namespace: string;
+      spaceId: string;
+      planId: string;
+    }) => FileActionResult | Promise<FileActionResult>;
+  };
+  onClose: () => void;
+  onBack: () => void;
+  receipt?: string;
+};
+
+function Loading() {
+  return (
+    <>
+      <PageHeader className={css.loadingHeader} title="Files" />
+      <div
+        className={css.loading}
+        role="status"
+        aria-busy="true"
+        aria-label="Loading Files"
+      >
+        <Skeleton className={css.searchPlaceholder} shape="block" />
+        <div className={css.placeholders}>
+          {[1, 2, 3, 4, 5].map((slot) => (
+            <Skeleton key={slot} shape="block" />
+          ))}
+        </div>
+      </div>
+    </>
+  );
+}
+
+export function FilesPageView(props: FilesPageViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const operations = useFileOperations();
+  const library =
+    props.library?.namespace === props.namespace &&
+    props.library.spaceId === props.spaceId
+      ? props.library
+      : undefined;
+  const file =
+    props.file?.namespace === props.namespace &&
+    props.file.spaceId === props.spaceId
+      ? props.file
+      : undefined;
+  const scope = {
+    namespace: props.namespace,
+    spaceId: props.spaceId,
+    spaceSlug: props.spaceSlug,
+    navigation: props.navigation,
+    webBase: props.webBase ?? frameBase,
+  };
+  const unknown = (
+    <AddressStateView
+      state="unknown"
+      phone={props.phone}
+      backLabel="Back to Spaces"
+      onBack={props.onBack}
+    />
+  );
+  if (
+    !scope.namespace ||
+    scope.navigation.namespace !== scope.namespace ||
+    !routeIsVisible(scope.navigation, "files")
+  )
+    return unknown;
+  if (props.state === "loading") return <Loading />;
+  if (props.state === "offline")
+    return (
+      <AddressStateView
+        state="offline"
+        phone={props.phone}
+        onRetry={props.onRetry}
+      />
+    );
+  if (props.state !== "ready" || !filesAddress(scope, "files")) return unknown;
+  return (
+    <FileOperations.Provider value={operations}>
+      <FilesPage
+        key={sceneScopeKey(scope)}
+        {...props}
+        {...scope}
+        file={file}
+        library={
+          library && {
+            ...library,
+            phone: props.phone,
+          }
+        }
+      />
+    </FileOperations.Provider>
+  );
+}
+
+function FilesPage(
+  props: FilesPageViewProps & {
+    webBase: string;
+  },
+) {
+  const { namespace, spaceId, spaceSlug, navigation, webBase } = props;
+  const operations = useContext(FileOperations);
+  const scope = { namespace, spaceId, spaceSlug, navigation, webBase };
+  const released = navigation.released;
+  const canWrite =
+    navigation.permissions?.has("write_content") === true && !props.notice;
+  const isLead =
+    navigation.spaces?.some((space) => space.id === spaceId && space.lead) ??
+    false;
+  const pinsReleased = isReleased("pins", released);
+  const searchReleased = isReleased("file_search", released);
+  const canTrim = isLead && canWrite && isReleased("trim", released);
+  const libraryAvailable = isReleased("space_pages", released);
+  const widgetData = {
+    ...props.widgetData,
+    prompt: canWrite ? props.widgetData.prompt : undefined,
+    isLead,
+    storage: {
+      ...props.widgetData.storage,
+      trim: canTrim ? props.widgetData.storage.trim : undefined,
+    },
+  };
+  const layout = useSpaceLayout(
+    isLead && canWrite && !props.phone
+      ? props.layout
+      : { items: props.layout.items },
+    (kind) => <FileWidgetBody kind={kind} content={widgetData} />,
+    isReleased("layout_versions", released),
+  );
+  const wide = useMedia("(min-width: 1440px)");
+  const library =
+    libraryAvailable && (props.library?.display !== "search" || searchReleased)
+      ? props.library
+      : undefined;
+  const file = libraryAvailable ? props.file : undefined;
+  const reviewHref =
+    libraryAvailable &&
+    props.review &&
+    sceneRouteHref(webBase, scope, "task", props.review.key);
+  const review = reviewHref ? props.review : undefined;
+  const verdictKey =
+    review &&
+    viewStateKey("result", namespace, spaceId, review.key, review.version);
+  const verdictAction = verdictKey
+    ? operations?.operation(verdictKey)
+    : undefined;
+  const trim = canTrim ? props.trim : undefined;
+  const trimAction = trim?.planId
+    ? operations?.operation(
+        viewStateKey("trim", namespace, spaceId, trim.planId),
+      )
+    : undefined;
+  const reviewRoutes = ["task", "task_link", ...fileRoutes] as const;
+  const reviewDestination = (href?: string) =>
+    allowedRouteHref(webBase, navigation, href, reviewRoutes, { spaceId });
+  const spaceResults =
+    props.latest?.results.filter((result) => result.space.id === spaceId) ?? [];
+  const latestResults = spaceResults.flatMap((result) => {
+    const href = reviewDestination(result.href);
+    return href ? [{ ...result, href }] : [];
+  });
+  const deniedReviewCards = new Set<string>();
+  const reviewCards = props.reviewQueue?.cards.map((card) => {
+    if (card.href === undefined) return card;
+    const href = reviewDestination(card.href);
+    if (!href) {
+      deniedReviewCards.add(card.id);
+      return { ...card, href: undefined, onOpen: undefined };
+    }
+    return { ...card, href };
+  });
+  const projectRow = <
+    T extends { secondaryLink?: { label: string; href: string } },
+  >(
+    row: T,
+  ) => {
+    const href = allowedRouteHref(
+      webBase,
+      navigation,
+      row.secondaryLink?.href,
+      undefined,
+      { spaceId },
+    );
+    return {
+      ...row,
+      secondaryLink:
+        row.secondaryLink && href ? { ...row.secondaryLink, href } : undefined,
+    };
+  };
+  const pins = widgetData.pins.flatMap<PinnedRecord>((pin) => {
+    if (pin.space?.id !== spaceId) return [];
+    if (pin.access !== "open") return [pin];
+    const href = allowedRouteHref(webBase, navigation, pin.href, fileRoutes, {
+      spaceId,
+    });
+    if (!href) return [];
+    if (pin.kind !== "file" || !pin.version?.newer) return [{ ...pin, href }];
+    const newer = pin.version.newer;
+    if (!("href" in newer)) return [{ ...pin, href }];
+    const newerHref = allowedRouteHref(
+      webBase,
+      navigation,
+      newer.href,
+      fileRoutes,
+      { spaceId },
+    );
+    return [
+      {
+        ...pin,
+        href,
+        version: {
+          ...pin.version,
+          newer: newerHref
+            ? { label: newer.label, href: newerHref }
+            : undefined,
+        },
+      },
+    ];
+  });
+  const recordKey = file?.address.record ?? verdictKey ?? library?.display;
+  const [swap, setSwap] = useState({ recordKey, contentKey: 0, revision: 0 });
+  const [step, setStep] = useState<{ target: string; key: number }>();
+  const fileOpen = file !== undefined;
+  const keyboardStep =
+    fileOpen && step?.target === recordKey ? step : undefined;
+  if (swap.recordKey !== recordKey || keyboardStep) {
+    const revision = swap.revision + 1;
+    setSwap({
+      recordKey,
+      contentKey: keyboardStep?.key ?? revision,
+      revision,
+    });
+    setStep(undefined);
+  }
+  const editing = Boolean(layout.edit && !props.phone);
+  const shown = new Set<string>();
+  const ids = new Set<string>();
+  let latest: typeof latestResults = [];
+  let latestLimit = 0;
+  for (const { kind } of (editing ? layout.edit?.items : undefined) ??
+    layout.items) {
+    const options =
+      kind === "latest"
+        ? latestResults.map((result) => ({
+            id: result.id,
+            task: result.taskKey,
+          }))
+        : kind === "review"
+          ? props.reviewQueue?.cards.map((file) => ({
+              id: file.id,
+              task: props.reviewQueue?.taskByFile[file.id],
+            }))
+          : undefined;
+    const count =
+      kind === "latest" ? (editing ? 3 : props.phone || wide ? 5 : 4) : 5;
+    const taken = new Set<string>();
+    const eligible = (options ?? []).filter((item) => {
+      if (!item.task || shown.has(item.task) || taken.has(item.task))
+        return false;
+      if (kind === "latest") taken.add(item.task);
+      return true;
+    });
+    for (const entry of eligible.slice(0, count)) {
+      if (entry.task) shown.add(entry.task);
+      ids.add(kind + ":" + entry.id);
+    }
+    if (kind === "latest") {
+      latest = latestResults.filter((result) =>
+        eligible.some(({ id }) => id === result.id),
+      );
+      latestLimit = count;
+    }
+  }
+  const footer =
+    !file &&
+    review?.onVerdict &&
+    canWrite &&
+    verdictAction &&
+    !verdictAction.pending ? (
+      <TaskReviewActions
+        key={verdictKey}
+        phone={props.phone}
+        asker={review.asker}
+        version={review.version}
+        canAccept={review.canAccept}
+        canRequestChanges={review.canRequestChanges}
+        currentTaskKey={review.key}
+        canDecline={false}
+        onDecide={(verdict, reason) => {
+          verdictAction.submit(() =>
+            review.onVerdict?.(verdict, reason, {
+              namespace,
+              spaceId,
+              taskKey: review.key,
+              version: review.version,
+            }),
+          );
+        }}
+        stacked
+        fill
+        actionSize="page-action"
+      />
+    ) : undefined;
+  const opened = Boolean(file || review) || library?.display === "panel";
+  const selectedFile =
+    file && (file.state === undefined || file.state === "ready")
+      ? file.files.find(
+          ({ id, href }) =>
+            id === file.address.record &&
+            allowedRouteHref(webBase, navigation, href, fileRoutes, {
+              spaceId,
+            }),
+        )
+      : undefined;
+  const pane = {
+    open: opened,
+    onOpenChange: (open: boolean) => {
+      if (!open) props.onClose();
+    },
+    label:
+      file && props.phone
+        ? (selectedFile?.title ?? "File")
+        : file
+          ? "File"
+          : (review?.title ?? "All files"),
+    closeLabel: "Close",
+    contentKey: swap.contentKey,
+    footer: (
+      <TaskNavigation.Provider value={scope}>{footer}</TaskNavigation.Provider>
+    ),
+  };
+  const record = file ? (
+    <FileView
+      {...file}
+      {...scope}
+      key={file.address.record}
+      paneHeader={props.phone && !!selectedFile}
+      state={
+        props.notice && (!file.state || file.state === "ready")
+          ? "offline"
+          : file.state
+      }
+      onRetry={props.notice?.onRetry ?? file.onRetry}
+      onAddress={(address, source) => {
+        setStep(
+          source === "keyboard"
+            ? { target: address.record, key: swap.contentKey }
+            : undefined,
+        );
+        file.onAddress(address);
+      }}
+    />
+  ) : review ? (
+    <TaskNavigation.Provider value={scope}>
+      <TaskResultReview
+        presentation="files-record"
+        review={{
+          ...review,
+          onVerdict: undefined,
+          files: review.files.map(projectRow),
+        }}
+        phone={props.phone}
+      />
+    </TaskNavigation.Provider>
+  ) : library?.display === "panel" ? (
+    <AllFilesView {...library} {...scope} heading={!props.phone} />
+  ) : null;
+  const phonePanel = props.phone && (
+    <FileViewActivity value={fileOpen}>
+      <SidePanel {...pane} variant="record">
+        {record}
+      </SidePanel>
+    </FileViewActivity>
+  );
+  const summary = (
+    <>
+      <SpaceNotice notice={props.notice} />
+      {searchReleased && (
+        <div className={css.search}>
+          <SearchField
+            data-section-search=""
+            label="Search files"
+            placeholder="Search files"
+            value={props.search}
+            onValueChange={props.onSearch}
+          />
+        </div>
+      )}
+      {props.receipt && <p role="status">{props.receipt}</p>}
+    </>
+  );
+  const board =
+    library?.display === "page" ? (
+      <AllFilesView {...library} {...scope} />
+    ) : (
+      <WidgetPage
+        {...layout}
+        variant="reorder-only"
+        phone={props.phone}
+        before={
+          <>
+            {summary}
+            {library?.display === "search" && (
+              <AllFilesView {...library} {...scope} />
+            )}
+          </>
+        }
+        items={library?.display === "search" ? [] : props.layout.items}
+        name={(kind) => props.widgets[kind]?.name ?? kind}
+        header={(edit) => (
+          <PageHeader
+            className={css.pageHeader}
+            title="Files"
+            description={props.count}
+            actions={
+              <>
+                {libraryAvailable && (
+                  <Button
+                    variant="ghost"
+                    size="page-action"
+                    trailingIcon={ChevronRight}
+                    onClick={props.onLibrary}
+                  >
+                    All files
+                  </Button>
+                )}
+                {edit}
+              </>
+            }
+          />
+        )}
+        renderWidget={(entry, editing) => {
+          const widget = props.widgets[entry.kind];
+          if (entry.kind === "pinned" && !pinsReleased) return null;
+          if (entry.kind === "latest" && props.latest) {
+            return (
+              <LatestFileResults
+                {...props.latest}
+                results={latest}
+                limit={latestLimit}
+                spaceId={spaceId}
+                spaceResults={spaceResults}
+                figures={isReleased("figures", released)}
+                size={props.phone ? "phone" : entry.size}
+                onSeeAll={editing ? undefined : widget?.onOpen}
+                menu={
+                  widget?.onAddToHome && isReleased("home", released)
+                    ? { onAddToHome: widget.onAddToHome }
+                    : undefined
+                }
+              />
+            );
+          }
+          if (entry.kind === "review" && props.reviewQueue && reviewCards) {
+            return (
+              <FileReviewQueue
+                {...props.reviewQueue}
+                cards={reviewCards.filter((row) => ids.has("review:" + row.id))}
+                rows={props.reviewQueue.rows
+                  .filter(
+                    (row) =>
+                      ids.has("review:" + row.id) &&
+                      !deniedReviewCards.has(row.id),
+                  )
+                  .map(projectRow)}
+                size={props.phone ? "phone" : entry.size}
+                onOpen={editing ? undefined : widget?.onOpen}
+                menu={
+                  widget?.onAddToHome && isReleased("home", released)
+                    ? { onAddToHome: widget.onAddToHome }
+                    : undefined
+                }
+              />
+            );
+          }
+          if (!widget) return null;
+          const frame = {
+            headingLevel: 2 as const,
+            size: props.phone ? ("phone" as const) : entry.size,
+            state: widget.onRetry
+              ? { kind: "failed" as const, onRetry: widget.onRetry }
+              : undefined,
+            headerActions: entry.kind !== "storage" &&
+              !editing &&
+              widget.onOpen && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`See all · ${widget.name}`}
+                  onClick={widget.onOpen}
+                >
+                  See all
+                </Button>
+              ),
+            menu:
+              widget.onAddToHome && isReleased("home", released)
+                ? { onAddToHome: widget.onAddToHome }
+                : undefined,
+          };
+          if (entry.kind === "evidence") {
+            return (
+              <EvidenceForChecks
+                {...widgetData.evidence}
+                {...frame}
+                spaceId={spaceId}
+              />
+            );
+          }
+          if (entry.kind === "pinned" && pins.length)
+            return (
+              <Pinned
+                {...frame}
+                context={{ page: "space", spaceId, view: "files" }}
+                pins={pins}
+              />
+            );
+          return (
+            <WidgetFrame title={widget.name} {...frame}>
+              <FileWidgetBody kind={entry.kind} content={widgetData} />
+            </WidgetFrame>
+          );
+        }}
+      />
+    );
+  return (
+    <>
+      {props.phone ? (
+        board
+      ) : (
+        <FileViewActivity value={fileOpen}>
+          <SidePanel {...pane} variant="record" list={board}>
+            {record}
+          </SidePanel>
+        </FileViewActivity>
+      )}
+      {phonePanel}
+      {trim && trimAction && (
+        <ConfirmDialog
+          {...trim}
+          confirmDisabled={trim.confirmDisabled || trimAction.pending}
+          onConfirm={() => {
+            trimAction.submit(() =>
+              trim.onConfirm({ namespace, spaceId, planId: trim.planId }),
+            );
+          }}
+        />
+      )}
+      {verdictAction?.outcome?.message && (
+        <p role="status">{verdictAction.outcome.message}</p>
+      )}
+      {trimAction?.outcome?.message && (
+        <p role="status">{trimAction.outcome.message}</p>
+      )}
+    </>
+  );
+}

@@ -1,0 +1,14 @@
+.record {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.preview {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.thumbnail {
+  display: block;
+  block-size: 8rem;
+}

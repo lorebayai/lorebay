@@ -1,0 +1,143 @@
+import { routePath, type RouteId } from "../../../../routes";
+import {
+  allowedRouteHref,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import type { GoalCheck } from "../../goals/goal-page/goal-model";
+import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
+import type { Doc } from "@lorebay/ui/result-reader";
+import type { Tested } from "../../tasks/task-page/model";
+import type { CommentRoot, CommentSend } from "@lorebay/ui/comment-thread";
+
+export interface FileTombstone {
+  by: string;
+  date: string;
+  reason: string;
+}
+
+export function tombstoneWords(tombstone: FileTombstone) {
+  return `Deleted by ${tombstone.by} · ${tombstone.date} · ${tombstone.reason}`;
+}
+
+export type FileRecords = Readonly<Partial<Record<string, FileViewRecord>>>;
+
+export interface FileActor {
+  name: string;
+  harness?: string;
+  tint?: 1 | 2 | 3;
+}
+export interface FileCopy {
+  number: number;
+  basis: number;
+  date: string;
+  size: string;
+  author: FileActor;
+  verdict?: "to review" | "delivered" | "returned" | "accepted" | "declined";
+  result?: number;
+  verified?: readonly Tested[];
+  checkIds?: readonly string[];
+  restoredFrom?: number;
+  deleted?: FileTombstone;
+  source?: string;
+  preview?: FileThumbnailPreview;
+  picture?: {
+    name: string;
+    title: string;
+    detail: string;
+    letter?: string;
+    description?: string;
+  };
+}
+export interface FileAddress {
+  record: string;
+  version?: number;
+  compare?: readonly [number, number];
+}
+export type FileAction =
+  | { kind: "delete" | "restore"; version: number }
+  | { kind: "remove" | "correct" | "chapter" }
+  | ({ kind: "comments" } & Omit<CommentSend, "text">);
+
+export interface FileViewRecord {
+  id: string;
+  href: string;
+  title: string;
+  filename: string;
+  kind: string;
+  detail?: string;
+  role?: string;
+  task?: {
+    key: string;
+    title: string;
+    href: string;
+    sponsor?: string;
+    reviewHref?: string;
+  };
+  goal?: { title: string; href: string };
+  related?: { title: string; href: string };
+  live?: { title: string; href: string; question: string };
+  versions: readonly FileCopy[];
+  document?: Doc;
+  preview?: "unsupported" | "preparing";
+  description?: string;
+  correctedDescription?: { text: string; by: string };
+  comments?: readonly CommentRoot[];
+  pins?: readonly { version: number; by: string; place: string }[];
+  hiddenText?: string;
+  scanReason?: string;
+  checks?: readonly GoalCheck[];
+  verified?: readonly Tested[];
+  earlierNote?: string;
+  attached?: boolean;
+  removed?: boolean;
+}
+
+export interface FilePermissions {
+  review?: boolean;
+  correct?: boolean;
+  comment?: boolean;
+  postComment?: boolean;
+  remove?: boolean;
+  restore?: boolean;
+  delete?: boolean;
+}
+
+export const fileRoutes = ["file", "file_link", "goal_check_file"] as const;
+
+export function filesAddress(
+  scope: SceneNavigation & { webBase: string },
+  route: "files" | "file",
+  path?: string,
+) {
+  const { namespace, spaceId, spaceSlug, navigation, webBase } = scope;
+  if (
+    !namespace ||
+    !spaceId ||
+    !spaceSlug ||
+    navigation.namespace !== namespace
+  )
+    return;
+  if (route === "file" && !path) return;
+  const params = { namespace, space: spaceSlug, ...(path ? { path } : {}) };
+  return allowedRouteHref(
+    webBase,
+    navigation,
+    routePath(route, params),
+    route,
+    { spaceId, params },
+  );
+}
+
+export function fileSource(
+  {
+    namespace,
+    navigation,
+    webBase,
+    spaceId,
+  }: SceneNavigation & { webBase: string },
+  href: string | undefined,
+  routes: RouteId | readonly RouteId[] = fileRoutes,
+) {
+  if (!namespace || navigation.namespace !== namespace) return;
+  return allowedRouteHref(webBase, navigation, href, routes, { spaceId });
+}

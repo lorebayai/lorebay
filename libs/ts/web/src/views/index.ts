@@ -406,3 +406,74 @@ export type {
   StepUpRequest,
   StepUpState,
 } from "./spaces/requests/step-up/model";
+export {
+  FilesPageView,
+  type FileReview,
+  type FilesPageViewProps,
+  type FilesWidget,
+} from "./spaces/files/files-page/files-page-view";
+export type { FileWidgetData } from "./spaces/files/files-page/files-widgets";
+export {
+  AllFilesView,
+  type AllFilesViewProps,
+} from "./spaces/files/all-files/all-files-view";
+export {
+  FileView,
+  type FileActionResult,
+  type FileActionSubject,
+  type FileViewProps,
+} from "./spaces/files/file-view/file-view";
+export type {
+  FileAction,
+  FileActor,
+  FileAddress,
+  FileCopy,
+  FilePermissions,
+  FileTombstone,
+  FileViewRecord,
+} from "./spaces/files/file-view/file-record";
+export {
+  LinkCardView,
+  type LinkCardRecord,
+  type LinkCardViewProps,
+} from "./spaces/files/link-card/link-card-view";
+export {
+  KnowledgeView,
+  type KnowledgeViewProps,
+} from "./spaces/knowledge/library/knowledge-view";
+export type {
+  Entry as KnowledgeEntry,
+  Folder as KnowledgeFolder,
+  KnowledgeOrder,
+  Location as KnowledgeLocation,
+  Waiting as KnowledgeWaiting,
+} from "./spaces/knowledge/library/model";
+export {
+  HealthView,
+  type HealthViewProps,
+} from "./spaces/knowledge/health/health-view";
+export {
+  ReviewView,
+  type ReviewViewProps,
+} from "./spaces/knowledge/review/review-view";
+export {
+  EntryConfirmation,
+  EntryEditorActions,
+  EntryEditorPage,
+  EntryHistory,
+  EntryHistoryActions,
+  historyActionsFor,
+  type EntryConfirmationProps,
+  type EntryDialog,
+  type EntryEditorActionsProps,
+  type EntryEditorPageProps,
+  type EntryHistoryActionsProps,
+  type EntryHistoryProps,
+  type EntryVersion,
+} from "./spaces/knowledge/editor/entry-workflow";
+export {
+  newEntryDraft,
+  ruleImpact as entryRuleImpact,
+  seedDraft as seedEntryDraft,
+  type Draft as EntryDraft,
+} from "./spaces/knowledge/editor/entry-draft";
