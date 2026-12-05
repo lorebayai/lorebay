@@ -9,14 +9,16 @@ use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use futures_util::stream::{BoxStream, StreamExt};
 use lorebay_core::{
-    Applied, Event, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogHandler, Presence,
+    Applied, Event, EventRetentionJob, Hint, LiveBus, LiveBusCapabilities, LiveMessage, LogHandler,
+    Position, Presence, read_events,
 };
-use lorebay_database::Database;
-use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RunMode};
+use lorebay_database::{Database, RetentionRule};
+use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RetentionJob, RunMode};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    InboxQuery, InboxUpdate, NOTIFICATIONS_GENERATION, NotificationConsumer,
-    NotificationRetentionJob, core_types, find_update, list_inbox, mark_read, parse_update_code,
+    Config, EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NOTIFICATIONS_GENERATION,
+    NotificationClass, NotificationConsumer, NotificationRetentionJob, core_types, find_update,
+    list_deliveries, list_inbox, mark_read, parse_update_code, retention_rules,
 };
 use lorebay_types::Clock;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
@@ -26,8 +28,150 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::helpers::{AT, TestDatabase, WAIT, append, append_positioned, until, with_database};
+use super::delivery::{declaration, email_consumer};
+use super::helpers::{
+    AT, TestClock, TestDatabase, WAIT, append, append_positioned, until, with_database,
+};
 use super::pipeline::{Directory, account_event, commit_part, consumer, hints_for, run};
+
+#[tokio::test]
+async fn retention_keeps_event_intent_until_core_source_disappears() -> Result<()> {
+    with_database(async |db| {
+        let now = AT.parse::<DateTime<Utc>>()?;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let account = Uuid::from_u128(2);
+        let (marker, source) = old_source(db, now).await?;
+        let producer = retention_producer(now, bus.clone())?;
+        db.register(producer.clone()).await?;
+        replay(&db.database, &producer, &source).await?;
+        let owed = list_deliveries(db.database.connection(), account).await?;
+        assert_eq!(owed.len(), 1);
+
+        trim_through(db, now, marker).await?;
+        assert!(
+            source_exists(db, source.id).await?,
+            "The Core consumer floor still protects this old event"
+        );
+        sweep(db, bus.clone(), now, None).await?;
+        assert_eq!(
+            list_deliveries(db.database.connection(), account).await?,
+            owed,
+            "An old intent remains a deduplication key while its source is live"
+        );
+
+        advance_floor(db, producer, &bus).await?;
+        trim_through(db, now, source.id).await?;
+        sweep(db, bus, now, None).await?;
+        assert!(
+            list_deliveries(db.database.connection(), account)
+                .await?
+                .is_empty(),
+            "Actual source disappearance releases the delivery intent"
+        );
+        Ok(())
+    })
+    .await
+}
+
+pub(super) async fn sweep_ages(db: &TestDatabase) -> Result<()> {
+    let mut marker = account_event(999)?;
+    marker.occurred_at = Utc::now() - TimeDelta::days(400);
+    append(&db.database, from_ref(&marker)).await?;
+    until(async || Ok(source_exists(db, marker.id).await?.then_some(()))).await?;
+
+    let mut rules = retention_rules(&Config::default());
+    // The marker is the only event in this fixture older than the final rule's cutoff.
+    rules.push(
+        RetentionRule::builder()
+            .table("event")
+            .age_column("occurred_at")
+            .window(Duration::from_secs(300 * 86_400))
+            .build(),
+    );
+    let (errors, mut failed) = mpsc::unbounded_channel();
+    let job = ObservedAgeSweep {
+        job: RetentionJob::new(rules),
+        errors,
+    };
+    let jobs = JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?;
+    let swept = until(async || Ok((!source_exists(db, marker.id).await?).then_some(()))).await;
+    jobs.stop().await;
+    if let Ok(error) = failed.try_recv() {
+        return Err(error);
+    }
+    swept.context("The generic runner must reach the marker after applying notification rules")
+}
+
+async fn old_source(db: &TestDatabase, now: DateTime<Utc>) -> Result<(Uuid, Event)> {
+    let mut marker = account_event(1)?;
+    marker.occurred_at = now - TimeDelta::days(101);
+    let mut source = account_event(2)?;
+    source.kind = "test.delivery_source".into();
+    source.occurred_at = now - TimeDelta::days(100);
+    let id = marker.id;
+    let events = append_positioned(&db.database, &[marker, source]).await?;
+    until(async || Ok(source_exists(db, events[1].id).await?.then_some(()))).await?;
+    Ok((id, events[1].clone()))
+}
+
+fn retention_producer(
+    now: DateTime<Utc>,
+    bus: Arc<InProcessLiveBus>,
+) -> Result<Arc<NotificationConsumer>> {
+    let mut types = core_types();
+    types.push(declaration(
+        "test.delivery_source",
+        NotificationClass::Transactional,
+        EmailRule::Always {
+            phrase: "emails about your file".into(),
+            pace: EmailPace::AtOnce,
+        },
+    ));
+    Ok(Arc::new(email_consumer(
+        types,
+        Directory::default(),
+        bus,
+        Arc::new(TestClock::new(now)),
+        vec![EmailClass::Transactional],
+    )?))
+}
+
+async fn source_exists(db: &TestDatabase, id: Uuid) -> Result<bool> {
+    Ok(read_events(db.database.connection(), Position::START, 20)
+        .await?
+        .into_iter()
+        .any(|event| event.id == id))
+}
+
+async fn trim_through(db: &TestDatabase, now: DateTime<Utc>, expired: Uuid) -> Result<()> {
+    let core = EventRetentionJob::new(Arc::new(TestClock::new(now)));
+    let jobs = JobRunner::start(db.runner_settings(), vec![Arc::new(core)]).await?;
+    let trimmed = until(async || Ok((!source_exists(db, expired).await?).then_some(()))).await;
+    jobs.stop().await;
+    trimmed.context("The Core retention sweep must remove an expired event behind its floor")
+}
+
+async fn advance_floor(
+    db: &TestDatabase,
+    producer: Arc<NotificationConsumer>,
+    bus: &InProcessLiveBus,
+) -> Result<()> {
+    let mut stream = bus.subscribe().await?;
+    let jobs = run(db, producer).await?;
+    let advanced = async {
+        for account in [3, 4] {
+            append(&db.database, &[account_event(account)?]).await?;
+            assert_eq!(
+                hints_for(&mut stream, "inbox", 1).await?,
+                BTreeSet::from([Uuid::from_u128(account)])
+            );
+        }
+        Ok::<(), anyhow::Error>(())
+    }
+    .await;
+    jobs.stop().await;
+    advanced
+}
 
 #[tokio::test]
 async fn retention_holds_late_update_code_from_disappearance() -> Result<()> {
@@ -260,7 +404,7 @@ enum Notification {
 }
 
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
-enum BusFailure {
+pub(super) enum BusFailure {
     #[error("drain failed after the write committed")]
     Drain,
     #[error("publication failed after queuing the hint")]
@@ -334,6 +478,34 @@ impl Clock for SweepClock {
     }
 }
 
+struct ObservedAgeSweep {
+    job: RetentionJob,
+    errors: mpsc::UnboundedSender<anyhow::Error>,
+}
+
+impl Job for ObservedAgeSweep {
+    fn key(&self) -> &str {
+        self.job.key()
+    }
+
+    fn role(&self) -> ProcessRole {
+        self.job.role()
+    }
+
+    fn mode(&self) -> RunMode {
+        self.job.mode()
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            if let Err(error) = self.job.run(context).await {
+                let _ = self.errors.send(error);
+            }
+            Ok(())
+        })
+    }
+}
+
 struct ObservedRetention {
     job: NotificationRetentionJob,
     errors: mpsc::UnboundedSender<Option<BusFailure>>,
@@ -366,7 +538,7 @@ impl Job for ObservedRetention {
     }
 }
 
-async fn sweep(
+pub(super) async fn sweep(
     db: &TestDatabase,
     bus: Arc<InProcessLiveBus>,
     now: DateTime<Utc>,

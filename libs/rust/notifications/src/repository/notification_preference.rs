@@ -29,6 +29,22 @@ impl<'a, C: ConnectionTrait> NotificationPreferenceRows<'a, C> {
             .await
     }
 
+    pub(crate) async fn find_for_accounts(
+        &self,
+        account_ids: &[Uuid],
+    ) -> Result<Vec<Model>, DbErr> {
+        let mut rows = Vec::new();
+        for batch in account_ids.chunks(900) {
+            rows.extend(
+                Entity::find()
+                    .filter(Column::AccountId.is_in(batch.iter().copied()))
+                    .all(self.connection)
+                    .await?,
+            );
+        }
+        Ok(rows)
+    }
+
     pub(crate) async fn upsert(&self, row: ActiveModel) -> Result<(), DbErr> {
         let choice = row.choice.as_ref().as_str();
         let conflict = OnConflict::columns([Column::AccountId, Column::Category])

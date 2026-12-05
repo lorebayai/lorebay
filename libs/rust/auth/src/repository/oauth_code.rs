@@ -4,6 +4,7 @@ use sea_orm::{
 };
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::oauth_code::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -34,7 +35,7 @@ impl<C: ConnectionTrait> OauthCodeRepository<'_, C> {
 
     pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
         Ok(Entity::delete_many()
-            .filter(Column::ExpiresAt.lte(now))
+            .filter(Column::ExpiresAt.lte(stored_time(now)?))
             .exec(self.connection)
             .await?
             .rows_affected)
@@ -42,7 +43,7 @@ impl<C: ConnectionTrait> OauthCodeRepository<'_, C> {
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
         Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().cloned()))
+            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
             .exec(self.connection)
             .await?;
         Ok(())

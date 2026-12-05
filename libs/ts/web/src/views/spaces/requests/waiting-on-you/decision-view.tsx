@@ -91,6 +91,28 @@ export function DecisionEvidence({
 }) {
   const base = useContext(FrameWebBase);
   const { amount, result, target, askBefore, goalFact } = request;
+  if (request.achievementChecks?.length)
+    return (
+      <ul className={css.checks} aria-label="Checks">
+        {request.achievementChecks.map(({ key, wording, evidence, source }) => (
+          <li key={key}>
+            <div className={css.checkWords}>
+              <span>
+                {key} · {wording}
+              </span>
+              <span>{source}</span>
+              {evidence.length > 0 && (
+                <ul aria-label="Evidence">
+                  {evidence.map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
   if (amount)
     return (
       <PaymentEvidence
@@ -232,6 +254,24 @@ function decisionsFor(
         { label: "Decline", verb: "Declined", answer: "Goal ownership" },
       ],
     };
+  if (request.goalAction === "proposal")
+    return {
+      yes: "Approve proposal",
+      verb: "Approved",
+      answer: request.target.title,
+      others: [
+        {
+          label: "Decline…",
+          verb: "Declined",
+          form: {
+            label: "Why decline?",
+            variant: "optional",
+            options: [],
+            submit: "Decline proposal",
+          },
+        },
+      ],
+    };
   if (isProposal)
     return {
       yes: "Approve change",
@@ -337,6 +377,8 @@ export function DecisionActions({
   presentation,
   decide,
   navigation,
+  isDecisionAllowed = () => true,
+  editorKeys,
 }: {
   request: Request;
   phone: boolean;
@@ -345,6 +387,8 @@ export function DecisionActions({
   presentation?: "record" | "compact-record" | "proposal";
   decide: (...details: Parameters<Decide>) => void;
   navigation: RouteNavigation;
+  isDecisionAllowed?: (verb: string) => boolean;
+  editorKeys?: Readonly<Record<string, string>>;
 }) {
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
@@ -360,41 +404,49 @@ export function DecisionActions({
   const stickyFooter = presentation === "compact-record";
   const density = presentation ? "compact" : undefined;
 
-  if (needsStepUp(request)) {
-    if (!isReleased("step_up", navigation.released)) return null;
-    const href = allowedRouteHref(base, navigation, request.stepUpHref, [
-      "request_link",
-      "goal_link",
-      "step_up_link",
-    ]);
-    if (!href) return null;
-    const action = (
-      <Button
-        render={<a href={href} />}
-        onClick={(event) => {
-          followRouteLink(event, href, navigation.onNavigate);
-        }}
-        variant="primary"
-        size={presentation ? "page-action" : "md"}
-      >
-        Continue to approval
-      </Button>
-    );
-    return presentation ? (
-      <span className={css.recordHandoff}>{action}</span>
+  const stepUp = needsStepUp(request);
+  const scope = request.stepUpScope;
+  const href =
+    stepUp && isReleased("step_up", navigation.released)
+      ? allowedRouteHref(
+          base,
+          navigation,
+          request.stepUpHref,
+          ["request_link", "goal_link", "step_up_link"],
+          { spaceId: scope?.spaceId ?? (request.target.spaceId || undefined) },
+        )
+      : undefined;
+  const handoff = href && (
+    <Button
+      render={<a href={href} />}
+      onClick={(event) => {
+        followRouteLink(event, href, navigation.onNavigate);
+      }}
+      variant="primary"
+      size={presentation ? "page-action" : "md"}
+    >
+      Continue to approval
+    </Button>
+  );
+  if (stepUp && !scope)
+    return handoff && presentation ? (
+      <span className={css.recordHandoff}>{handoff}</span>
     ) : (
-      action
+      handoff
     );
-  }
   if (request.goalAction === "provide")
     return (
-      <ProvideAnswer
-        request={request}
-        decide={decide}
-        stacked={presentation ? phone : stacked}
-        size={size}
-        density={density}
-      />
+      handoff ||
+      (isDecisionAllowed("Provided") ? (
+        <ProvideAnswer
+          key={editorKeys?.Provided}
+          request={request}
+          decide={decide}
+          stacked={presentation ? phone : stacked}
+          size={size}
+          density={density}
+        />
+      ) : null)
     );
 
   const decisions = decisionsFor(request, presentation === "proposal");
@@ -404,43 +456,78 @@ export function DecisionActions({
       changes: "Changes requested",
       declined: "Declined",
     };
+    const review =
+      request.review?.kind === "result" ? request.review.task : undefined;
+    const hidden = review
+      ? new Set(
+          review.result.deliverables
+            .filter(({ hidden }) => hidden.length)
+            .map(({ id }) => id),
+        ).size
+      : 0;
     return (
-      <ResultVerdictActions
-        asker={request.asker}
-        currentTaskKey={
-          request.target.section === "tasks"
-            ? request.target.objectKey
-            : undefined
-        }
-        phone={phone}
-        stacked={stacked}
-        actionSize={presentation ? size : undefined}
-        actionDensity={presentation && !phone ? "compact" : undefined}
-        stickyFooter={stickyFooter}
-        initialMode={
-          initialForm === 0
-            ? "changes"
-            : initialForm === 1
-              ? "decline"
+      <>
+        {handoff}
+        {review && (
+          <p className={css.evidence}>Tested · {review.verified_count}</p>
+        )}
+        {hidden > 0 && (
+          <p className={css.evidence}>
+            {hidden} {hidden === 1 ? "file has" : "files have"} hidden text.
+          </p>
+        )}
+        <ResultVerdictActions
+          editorKeys={
+            editorKeys && {
+              changes: editorKeys[verbs.changes],
+              decline: editorKeys[verbs.declined],
+            }
+          }
+          canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
+          acceptLabel={
+            request.review?.kind === "result"
+              ? `Accept version ${String(request.review.task.result.version)}`
               : undefined
-        }
-        onDecide={(verdict, reason, pointer) => {
-          const verb = verbs[verdict];
-          decide(verb, request.result?.name ?? "", pointer, {
-            reason,
-            message: reason ? `${verb} · ${reason}` : undefined,
-          });
-        }}
-      />
+          }
+          canRequestChanges={isDecisionAllowed(verbs.changes)}
+          canDecline={isDecisionAllowed(verbs.declined)}
+          asker={request.asker}
+          currentTaskKey={
+            request.target.section === "tasks"
+              ? request.target.objectKey
+              : undefined
+          }
+          phone={phone}
+          stacked={stacked}
+          actionSize={presentation ? size : undefined}
+          actionDensity={presentation && !phone ? "compact" : undefined}
+          stickyFooter={stickyFooter}
+          initialMode={
+            initialForm === 0
+              ? "changes"
+              : initialForm === 1
+                ? "decline"
+                : undefined
+          }
+          onDecide={(verdict, reason, pointer, details) => {
+            const verb = verbs[verdict];
+            decide(verb, request.result?.name ?? "", pointer, {
+              ...details,
+              reason,
+              message: reason ? `${verb} · ${reason}` : undefined,
+            });
+          }}
+        />
+      </>
     );
   }
 
   const { yes, verb, answer, others } = decisions;
   const form = others[writing];
-  if (form?.form)
+  if (form?.form && isDecisionAllowed(form.verb))
     return (
       <ReasonForm
-        key={form.label}
+        key={editorKeys?.[form.verb] ?? form.label}
         form={form.form}
         phone={phone}
         stacked={stacked}
@@ -457,8 +544,10 @@ export function DecisionActions({
           setWriting(-1);
           requestAnimationFrame(() =>
             buttons.current
-              ?.querySelectorAll<HTMLElement>("button")
-              [opened.current + 1]?.focus(),
+              ?.querySelector<HTMLElement>(
+                `[data-decision-option="${String(opened.current)}"]`,
+              )
+              ?.focus(),
           );
         }}
       />
@@ -470,33 +559,40 @@ export function DecisionActions({
       ref={buttons}
       data-stacked={stacked || undefined}
     >
-      <Button
-        variant="primary"
-        size={size}
-        density={density}
-        onClick={(event) => {
-          decide(verb, answer, event.detail > 0);
-        }}
-      >
-        {yes}
-      </Button>
-      {others.map((other, index) => (
+      {handoff}
+      {!stepUp && isDecisionAllowed(verb) && (
         <Button
-          key={other.label}
+          variant="primary"
           size={size}
           density={density}
           onClick={(event) => {
-            if (!other.form) {
-              decide(other.verb, other.answer ?? "", event.detail > 0);
-              return;
-            }
-            opened.current = index;
-            setWriting(index);
+            decide(verb, answer, event.detail > 0);
           }}
         >
-          {other.label}
+          {yes}
         </Button>
-      ))}
+      )}
+      {others.map(
+        (other, index) =>
+          isDecisionAllowed(other.verb) && (
+            <Button
+              key={other.label}
+              data-decision-option={index}
+              size={size}
+              density={density}
+              onClick={(event) => {
+                if (!other.form) {
+                  decide(other.verb, other.answer ?? "", event.detail > 0);
+                  return;
+                }
+                opened.current = index;
+                setWriting(index);
+              }}
+            >
+              {other.label}
+            </Button>
+          ),
+      )}
     </div>
   );
 }

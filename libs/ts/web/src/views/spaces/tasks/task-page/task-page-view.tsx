@@ -1,0 +1,668 @@
+"use client";
+
+import { ConfirmDialogPresence } from "../../../../shell/confirm-dialog-presence";
+
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  sceneRouteHref,
+  sceneScopeKey,
+} from "../../../../shell/route-navigation";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogClose,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { Button } from "@lorebay/ui/button";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import { TaskFold } from "../tasks-list/task-fold";
+import { FactList } from "@lorebay/ui/fact-list";
+import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
+import { Icon } from "@lorebay/ui/icon";
+import { Group, Row } from "@lorebay/ui/space-list";
+import { FileText } from "lucide-react";
+import { StateChip } from "@lorebay/ui/state-chip";
+import { StatusLine } from "@lorebay/ui/status-line";
+import { Dock } from "@lorebay/ui/dock";
+import { SidePanel } from "@lorebay/ui/side-panel";
+import { WaitingCard } from "@lorebay/ui/waiting-card";
+import {
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { stylesFor } from "../tasks-list/task-appearance";
+import {
+  useDecisionCapture,
+  type DecisionCapture,
+} from "../../requests/step-up/step-up-view";
+import { ApprovalStepUp } from "./approval";
+import {
+  CompactVerdictEffect,
+  Foot,
+  ReviewEvidence,
+  Verdict,
+} from "./decision";
+import { CancelTaskDialog } from "./decision-dialogs";
+import { LoadingTask, MissingTask } from "./edges";
+import { TaskActors, TaskNavigation } from "./frame";
+import { PriorVerdict } from "./prior-verdict";
+import { projectTaskFile } from "./files-model";
+import { TaskBody } from "./task-body";
+import { Facts } from "./task-facts";
+import { Header } from "./task-header";
+import {
+  AskSponsor,
+  currentAction,
+  decisionReceipt,
+  DeliveredActs,
+  NoReviewerCard,
+  readOnlyRequest,
+  Side,
+} from "./task-waiting";
+import { useTask, type TaskPageViewProps, type TaskView } from "./use-task";
+import dialogCss from "./decision-dialogs.module.css";
+import css from "./page.module.css";
+
+export type { TaskPageViewProps } from "./use-task";
+
+export function TaskPageView(props: TaskPageViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const paymentCapture = useDecisionCapture();
+  const base = props.webBase ?? frameBase;
+  const { navigation, taskId, taskKey, spaceId, scene } = props;
+  const scope = { ...props, webBase: base };
+  const taskHref = sceneRouteHref(base, scope, "task", taskKey);
+  const href = (address?: string) =>
+    allowedRouteHref(base, navigation, address, undefined, { spaceId });
+  const backHref = href(props.backHref);
+  const back = sceneRouteHref(base, scope, "tasks") ? props.onBack : undefined;
+  if (
+    !taskHref ||
+    !taskId ||
+    scene.id !== taskId ||
+    scene.key !== taskKey ||
+    scene.spaceId !== spaceId
+  )
+    return (
+      <AddressStateView
+        state="no-access"
+        phone={props.device === "phone"}
+        onBack={back}
+      />
+    );
+  const ask =
+    scene.ask?.taskId === taskId && scene.ask.spaceId === spaceId
+      ? scene.ask
+      : undefined;
+  return (
+    <FrameWebBase.Provider value={base}>
+      <TaskNavigation.Provider value={scope}>
+        <TaskActors value={props.actors ?? {}}>
+          <TaskPage
+            key={sceneScopeKey(scope, taskId)}
+            paymentCapture={paymentCapture}
+            props={{
+              ...scope,
+              scene: { ...scene, ask },
+              content: {
+                ...props.content,
+                now: props.content.now && {
+                  ...props.content.now,
+                  drafts: props.content.now.drafts?.flatMap((draft) => {
+                    const address = allowedRouteHref(
+                      base,
+                      navigation,
+                      draft.href,
+                      ["file", "file_link", "goal_check_file"],
+                      { spaceId },
+                    );
+                    return address ? [{ ...draft, href: address }] : [];
+                  }),
+                },
+              },
+              files: props.files.flatMap((file) => {
+                const projected = projectTaskFile(file, scope);
+                return projected ? [projected] : [];
+              }),
+              taskHref: props.taskHref
+                ? allowedRouteHref(base, navigation, props.taskHref, "task", {
+                    spaceId,
+                    params: { key: taskKey },
+                  })
+                : undefined,
+              shortLink: allowedRouteHref(
+                base,
+                navigation,
+                props.shortLink,
+                "task_link",
+                { spaceId },
+              ),
+              planSheetHref: href(props.planSheetHref),
+              deliverable: props.deliverable && {
+                ...props.deliverable,
+                href: href(props.deliverable.href),
+              },
+              backHref,
+              onBack: back,
+              navigate: (target) => {
+                const next = href(target);
+                if (next) (navigation.onNavigate ?? props.navigate)(next);
+              },
+            }}
+          />
+        </TaskActors>
+      </TaskNavigation.Provider>
+    </FrameWebBase.Provider>
+  );
+}
+
+function ExtraVerdict({
+  view,
+  focusRoot,
+}: {
+  view: TaskView;
+  focusRoot: RefObject<HTMLElement | null>;
+}) {
+  if (!view.verdictDialog || !view.supplementVerdicts) return null;
+  const title =
+    view.verdictDialog === "changes"
+      ? "Request changes"
+      : view.verdictDialog === "declined"
+        ? "Decline result"
+        : "Review result";
+  return (
+    <Dialog
+      open
+      presentation={view.phone ? "sheet" : "dialog"}
+      onOpenChange={(open) => {
+        if (!open) view.closeVerdictDialog();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        className={dialogCss.dialog}
+        data-phone={view.phone || undefined}
+        initialFocus="content"
+        finalFocus={() => {
+          const root = focusRoot.current;
+          if (view.decidedNow)
+            return root?.querySelector<HTMLElement>("[data-task-status]");
+          if (
+            view.scene.kind === "delivered" &&
+            view.verdictDialog === "accepted"
+          ) {
+            const accept = root?.querySelector<HTMLElement>(
+              "[data-delivered-accept]",
+            );
+            if (accept) return accept;
+          }
+          return root?.querySelector<HTMLElement>("[data-task-menu]");
+        }}
+      >
+        <div className={[dialogCss.body, dialogCss.verdictBody].join(" ")}>
+          <DialogTitle className={dialogCss.title}>{title}</DialogTitle>
+          <Verdict view={view} standalone onLeave={view.closeVerdictDialog} />
+        </div>
+        <DialogClose className={dialogCss.close} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function TaskPage({
+  props,
+  paymentCapture,
+}: {
+  props: TaskPageViewProps;
+  paymentCapture: DecisionCapture;
+}) {
+  const view = useTask(props, paymentCapture);
+  const { phone, scene, setTight, taskHref } = view;
+  const page = useRef<HTMLElement>(null);
+  const panel = view.layout === "panel" && !phone;
+  const phoneSheet = phone && view.layout === "sheet";
+  const [localPanelOpen, setLocalPanelOpen] = useState(true);
+  const wasFocused = useRef(view.stepUp);
+
+  useLayoutEffect(() => {
+    if (wasFocused.current && !view.stepUp) {
+      const selector = phone
+        ? "[data-decision-dock-button]"
+        : "[data-approval-approve]:not([disabled])";
+      const target =
+        page.current?.querySelector<HTMLElement>(selector) ??
+        page.current?.querySelector<HTMLElement>("[data-task-status]");
+      target?.focus({ preventScroll: true });
+    }
+    wasFocused.current = view.stepUp;
+  }, [phone, view.stepUp]);
+
+  useLayoutEffect(() => {
+    const element = page.current;
+    if (!element || panel) return;
+    const measure = () => {
+      setTight(element.clientWidth < 780);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [setTight, panel, view.availability, view.stepUp]);
+
+  useLayoutEffect(() => {
+    if (!view.decidedNow || !view.verdict) return;
+    const target =
+      page.current?.querySelector<HTMLElement>("[data-decision-receipt]") ??
+      page.current?.querySelector<HTMLElement>("[data-task-status]");
+    target?.focus({ preventScroll: true });
+  }, [view.decidedNow, view.verdict]);
+
+  useEffect(() => {
+    if (!view.reviewer && !view.cancelReason) return;
+    const frame = requestAnimationFrame(() =>
+      page.current
+        ?.querySelector<HTMLElement>("[data-task-status]")
+        ?.focus({ preventScroll: true }),
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [view.reviewer, view.cancelReason]);
+
+  if (view.resultComments?.unavailableLink) {
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={phone}
+        onBack={
+          view.onBack ??
+          (view.backHref
+            ? () => {
+                view.navigate(view.backHref ?? "");
+              }
+            : undefined)
+        }
+      />
+    );
+  }
+  if (view.availability === "loading")
+    return <LoadingTask phone={phone} tight={view.tight} pageRef={page} />;
+  if (view.availability === "not-found" || view.availability === "no-access")
+    return <MissingTask view={view} />;
+  if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
+  const action = currentAction(view);
+  const retry = scene.kind === "failed" &&
+    view.content.failed &&
+    view.canAct &&
+    !view.isSponsor &&
+    !view.historyRequest && (
+      <AskSponsor
+        key={scene.key}
+        view={view}
+        topic="retry"
+        label={`Ask ${scene.sponsor.split(" ")[0] ?? scene.sponsor} to retry`}
+      />
+    );
+  const receipt = view.historyRequest ? undefined : decisionReceipt(view);
+  const result = scene.kind === "result";
+  const delivered = scene.kind === "delivered";
+  const phoneFactsFirst =
+    delivered || scene.kind === "now" || Boolean(scene.noReviewerReason);
+  const phoneFacts = phone && (
+    <div className={css.phoneFacts}>
+      <NoReviewerCard view={view} />
+      <DeliveredActs view={view} />
+      <Facts view={view} />
+    </div>
+  );
+  const cancel = (
+    <ConfirmDialogPresence
+      selection={
+        view.mode === "cancel" && view.canCancelTask ? scene : undefined
+      }
+      presentation={phone ? "sheet" : "dialog"}
+    >
+      {(scene, presence) => (
+        <CancelTaskDialog
+          presence={presence}
+          focusRoot={page}
+          phone={phone}
+          title={scene.title}
+          agent={scene.agent}
+          sponsor={scene.sponsor}
+          sponsorIsViewer={view.isSponsor}
+          onCancel={() => {
+            view.setMode("ask");
+          }}
+          onConfirm={view.cancel}
+        />
+      )}
+    </ConfirmDialogPresence>
+  );
+  const extraVerdict = <ExtraVerdict view={view} focusRoot={page} />;
+  if (props.embedded) {
+    const chip = scene.status && stylesFor[scene.status];
+    const tone = chip?.statusTone === "quiet" ? "neutral" : chip?.statusTone;
+    const { deliverable } = props;
+    const canceled = view.content.canceled;
+    const planned = view.content.planned;
+    const failed = view.content.failed;
+    const waiting =
+      scene.kind === "failed" || scene.word === "Returned"
+        ? undefined
+        : (action ?? (receipt ? undefined : readOnlyRequest(view)));
+    const earlier = view.earlierVerdicts.filter(
+      ({ version }) => version <= view.version,
+    );
+    const returned = scene.word === "Returned";
+    const recordedReason = view.verdict ? undefined : view.verdictReason;
+    const status =
+      returned && scene.statusBy && !recordedReason
+        ? `${scene.statusBy.split(" ")[0] ?? scene.statusBy} returned v${String(view.version)}`
+        : scene.kind === "failed"
+          ? `${scene.agent} reports it failed: ${scene.why}`
+          : recordedReason && !returned
+            ? `${scene.why} · ${recordedReason}`
+            : scene.why;
+    const effects =
+      scene.kind === "canceled" && canceled
+        ? [
+            { label: "Reason", value: canceled.why },
+            ...(canceled.replacement
+              ? [
+                  {
+                    label: "Superseded by",
+                    value: canceled.replacement.label,
+                    detail: canceled.replacement.state,
+                  },
+                ]
+              : []),
+            ...(canceled.partial
+              ? [{ label: "Partial result", value: canceled.partial }]
+              : []),
+            ...(canceled.sideEffect
+              ? [{ label: "Side effects", value: canceled.sideEffect }]
+              : []),
+          ]
+        : scene.kind === "failed" && failed
+          ? [
+              { label: "Tried", value: failed.tried },
+              { label: "Needs", value: failed.needs },
+              { label: "Next step", value: failed.next },
+            ]
+          : scene.kind === "planned" && planned
+            ? [{ label: "Brief", value: planned.brief }]
+            : [];
+    return (
+      <article
+        ref={page}
+        className={css.embedded}
+        data-phone={phone || undefined}
+      >
+        {props.embedded === "board" ? (
+          <StatusLine
+            icon={chip?.glyph}
+            word={scene.word}
+            tone={tone}
+            reason={status}
+          />
+        ) : (
+          <p className={css.embeddedStatus}>
+            <span className={css.embeddedStatusMark}>
+              <StateChip appearance="plain" tone={tone}>
+                {chip && (
+                  <>
+                    <Icon
+                      icon={chip.glyph}
+                      className={css.embeddedStatusGlyph}
+                    />{" "}
+                  </>
+                )}
+                {scene.word}
+              </StateChip>
+            </span>
+            {status && <> {status}</>}
+          </p>
+        )}
+        {scene.kind === "result" &&
+          view.content.delivered &&
+          scene.headline && (
+            <div className={css.deliveredSummary}>
+              <p className={css.deliveredHeadline}>{scene.headline}</p>
+              {!waiting && !returned && view.tab === "result" && (
+                <ReviewEvidence view={view} />
+              )}
+            </div>
+          )}
+        <WaitingCard
+          action={waiting}
+          receipt={
+            returned
+              ? undefined
+              : canceled?.at !== undefined
+                ? { text: "Canceled task" }
+                : receipt
+          }
+        />
+        {scene.kind === "now" &&
+          view.canAct &&
+          view.isSponsor &&
+          scene.word === "Working" && (
+            <p className={css.embeddedHint}>
+              Stopping happens in {scene.agent}’s own chat.
+            </p>
+          )}
+        {returned && (
+          <div className={css.returnedSummary}>
+            <div className={css.returnedActions}>
+              <p className={css.embeddedHint}>{recordedReason ?? scene.why}</p>
+              {props.returnedPrompt && (
+                <CopyButton
+                  {...props.returnedPrompt}
+                  variant="secondary"
+                  size={view.buttonSize}
+                />
+              )}
+            </div>
+            {view.tab === "result" && (
+              <div>
+                <ReviewEvidence view={view} inline />
+                {view.canDecideResult && <CompactVerdictEffect scene={scene} />}
+              </div>
+            )}
+          </div>
+        )}
+        {(result || delivered) && view.tab !== "result" && (
+          <TaskBody view={view} compact />
+        )}
+        {earlier.length > 0 && (
+          <TaskFold label="Earlier verdicts" count={earlier.length}>
+            {earlier.map((record) => (
+              <PriorVerdict key={record.id ?? record.version} record={record} />
+            ))}
+          </TaskFold>
+        )}
+        {effects.length > 0 && (
+          <div className={css.compactFacts}>
+            <FactList facts={effects} variant="detail" phone={phone} />
+          </div>
+        )}
+        {delivered && (
+          <div className={css.deliveredSummary}>
+            {scene.headline && (
+              <p className={css.deliveredHeadline}>{scene.headline}</p>
+            )}
+            <div>
+              <ReviewEvidence view={view} />
+              {(view.canDecideResult || view.canRequestReview) && (
+                <CompactVerdictEffect scene={scene} />
+              )}
+            </div>
+          </div>
+        )}
+        {(!view.historyRequest || deliverable) && (
+          <div>
+            {!view.historyRequest && <Facts view={view} compact />}
+            {deliverable && (
+              <Group title="Deliverable">
+                <Row
+                  title={deliverable.title}
+                  reason={deliverable.summary}
+                  leading={
+                    deliverable.cover ? (
+                      <FileThumbnail
+                        preview={{ kind: "cover", file: { kind: "document" } }}
+                        size="xs"
+                      />
+                    ) : (
+                      <Icon icon={FileText} />
+                    )
+                  }
+                  onOpen={
+                    deliverable.href
+                      ? () => {
+                          if (deliverable.href) view.navigate(deliverable.href);
+                        }
+                      : undefined
+                  }
+                />
+              </Group>
+            )}
+          </div>
+        )}
+        {cancel}
+        {extraVerdict}
+      </article>
+    );
+  }
+  if (panel)
+    return (
+      <article ref={page} className={css.split} data-task-panel="">
+        <SidePanel
+          className={css.panelLayout}
+          label={scene.title}
+          list={view.panelList}
+          open={view.panelOpen ?? localPanelOpen}
+          onOpenChange={view.onPanelOpenChange ?? setLocalPanelOpen}
+          onExpand={
+            taskHref
+              ? () => {
+                  view.navigate(taskHref);
+                }
+              : undefined
+          }
+          contentKey={scene.key}
+          footer={
+            !view.historyRequest && (view.decisionAsk || receipt) ? (
+              <Foot view={view} />
+            ) : (
+              retry || undefined
+            )
+          }
+        >
+          <div className={css.panelBody}>
+            <Header view={view} level={2} />
+            <TaskBody view={view} compact />
+            {!view.historyRequest && (
+              <>
+                <DeliveredActs view={view} />
+                <Facts view={view} />
+              </>
+            )}
+          </div>
+        </SidePanel>
+        {cancel}
+        {extraVerdict}
+      </article>
+    );
+
+  const content = (
+    <>
+      <Header view={view} />
+      {view.stale && !view.decisionAsk && view.latestVersion !== undefined && (
+        <Button variant="primary" size={view.buttonSize} onClick={view.latest}>
+          Review version {view.latestVersion}
+        </Button>
+      )}
+      {phoneFactsFirst && !view.historyRequest && phoneFacts}
+      <div className={css.main}>
+        <TaskBody view={view} compact={view.layout === "panel"} />
+      </div>
+      {phone ? (
+        !phoneFactsFirst && !view.historyRequest && phoneFacts
+      ) : (
+        <Side view={view} action={action} receipt={receipt} retry={retry} />
+      )}
+    </>
+  );
+  const dock = phone && !view.historyRequest && (
+    <Dock
+      className={css.phoneDock}
+      action={action}
+      receipt={receipt}
+      animate={view.animateVerdict}
+      focusSheetTitle={view.decisionAsk?.kind === "answer"}
+      open={view.showDecision}
+      onOpenChange={view.openDecision}
+    />
+  );
+  const additionalActions = (
+    <>
+      {phone && retry}
+      {view.onCloseFocus && (action || receipt) && (
+        <div className={css.decisionFooter}>
+          <WaitingCard action={action} receipt={receipt} />
+        </div>
+      )}
+      {view.tight && (action || receipt) && (
+        <div className={css.footBar} data-task-foot="">
+          <Foot view={view} />
+        </div>
+      )}
+    </>
+  );
+  return (
+    <article
+      ref={page}
+      className={css.page}
+      data-task-view=""
+      data-tight={view.tight || undefined}
+      data-phone={phone || undefined}
+      data-sheet={phoneSheet || undefined}
+      data-delivered={delivered || undefined}
+      data-reading={
+        (result && view.tab === "result" && !view.historyRequest) || undefined
+      }
+      data-fill={(result && !phone && view.tab === "result") || undefined}
+      data-wide={result || undefined}
+      data-verdict-focus={Boolean(view.onCloseFocus) || undefined}
+    >
+      {phoneSheet ? (
+        <>
+          <div className={css.sheetScroll} data-task-sheet-scroll="">
+            {content}
+            {additionalActions}
+          </div>
+          {dock}
+        </>
+      ) : (
+        <>
+          {content}
+          {dock}
+          {additionalActions}
+        </>
+      )}
+      {cancel}
+      {extraVerdict}
+    </article>
+  );
+}

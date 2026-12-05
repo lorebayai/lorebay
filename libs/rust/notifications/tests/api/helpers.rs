@@ -1,8 +1,9 @@
+use std::collections::VecDeque;
 use std::env;
 use std::mem::take;
 use std::slice::from_ref;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
@@ -12,10 +13,16 @@ use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventWake, Hint, LiveMessage, register_positions,
 };
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, migrate};
-use lorebay_jobs::{InProcessLeases, JobLeases, PostgresLeases, ProcessRole, RunnerSettings};
-use lorebay_notifications::RenderContext;
+use lorebay_jobs::{
+    InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
+};
+use lorebay_notifications::{
+    Channel, Delivery, DeliverySettings, DeliveryWorker, EmailClass, NoDigestSections, Notifier,
+    NotifierCapabilities, RecipientDirectory, RenderContext, RenderedEmail, TypeRegistry,
+    UnsubscribeKeys,
+};
 use lorebay_testkit::database::{PostgresDatabase, postgres, sqlite};
-use lorebay_types::{Secret, Surface};
+use lorebay_types::{Clock, Secret, Surface};
 use sea_orm::DatabaseTransaction;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use serde_json::{Map, Value};
@@ -26,6 +33,24 @@ use uuid::Uuid;
 pub(super) const AT: &str = "2026-12-04T09:02:00Z";
 pub(super) const WAIT: Duration = Duration::from_secs(30);
 pub(super) const WEB_BASE: &str = "https://lorebay.example.com";
+
+pub(super) struct TestClock(Mutex<SystemTime>);
+
+impl TestClock {
+    pub fn new(now: DateTime<Utc>) -> Self {
+        Self(Mutex::new(now.into()))
+    }
+
+    pub fn set(&self, now: DateTime<Utc>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = now.into();
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> SystemTime {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
 
 pub(super) struct TestDatabase {
     pub database: Database,
@@ -43,6 +68,89 @@ impl TestDatabase {
             .leases(self.leases.clone())
             .roles(vec![ProcessRole::Work])
             .build()
+    }
+}
+
+pub(super) fn worker_settings(
+    directory: impl RecipientDirectory + 'static,
+    clock: Arc<TestClock>,
+    notifier: Arc<dyn Notifier>,
+    keys: Option<UnsubscribeKeys>,
+) -> Result<DeliverySettings> {
+    Ok(DeliverySettings::builder()
+        .notifier(notifier)
+        .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
+        .sections(Arc::new(NoDigestSections) as Arc<dyn lorebay_notifications::DigestSections>)
+        .released(released(&[]))
+        .web_base(Some("https://lorebay.example.com/team/".parse()?))
+        .unsubscribe_keys(keys)
+        .clock(clock as Arc<dyn Clock>)
+        .build())
+}
+
+pub(super) async fn run_worker(
+    db: &TestDatabase,
+    registry: TypeRegistry,
+    settings: DeliverySettings,
+) -> Result<RunningJobs> {
+    let worker = DeliveryWorker::new(Arc::new(registry), settings);
+    Ok(JobRunner::start(db.runner_settings(), vec![Arc::new(worker)]).await?)
+}
+
+#[derive(Default)]
+pub(super) struct CapturingNotifier {
+    emails: Mutex<Vec<RenderedEmail>>,
+    answers: Mutex<VecDeque<Delivery>>,
+}
+
+impl CapturingNotifier {
+    pub fn answering(answers: impl IntoIterator<Item = Delivery>) -> Self {
+        Self {
+            answers: Mutex::new(answers.into_iter().collect()),
+            ..Self::default()
+        }
+    }
+
+    pub fn emails(&self) -> Vec<RenderedEmail> {
+        self.emails
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+impl Notifier for CapturingNotifier {
+    fn capabilities(&self) -> NotifierCapabilities {
+        NotifierCapabilities {
+            channels: self.channels(),
+            classes: vec![
+                EmailClass::Activity,
+                EmailClass::Security,
+                EmailClass::Transactional,
+            ],
+        }
+    }
+
+    fn channels(&self) -> Vec<Channel> {
+        vec![Channel::Email]
+    }
+
+    fn from(&self, _class: EmailClass) -> Option<&str> {
+        Some("Lorebay <notices@example.test>")
+    }
+
+    fn deliver<'a>(&'a self, email: &'a RenderedEmail) -> BoxFuture<'a, Delivery> {
+        self.emails
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(email.clone());
+        Box::pin(ready(
+            self.answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+                .unwrap_or(Delivery::Sent { message: None }),
+        ))
     }
 }
 

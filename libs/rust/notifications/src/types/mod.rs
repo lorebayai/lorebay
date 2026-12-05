@@ -27,16 +27,31 @@ pub trait TypeHandler: Send + Sync {
     fn fields(&self, event: &Event) -> Option<Fields>;
 
     /// The words of the update and its email, or `None` when the fields cannot be read.
+    /// An addressed type has no recipient Profile and omits recipient-zone time of day.
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText>;
 }
 
 /// Looks up the recipient and send state for an addressed email.
 pub trait AddressRead: Send + Sync {
     /// The address the event's record holds, read before the consumer's write.
+    /// A missing record returns `None`. A partial or failed read returns an error.
+    /// Errors carry safe diagnostics without the address.
     fn address<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, Result<Option<String>>>;
 
-    /// Whether the record still owes its email, read at send.
-    fn still_owed(&self, record_id: Uuid) -> BoxFuture<'_, Result<bool>>;
+    /// Reads the record's current send state and any transient action on each attempt.
+    /// Errors carry safe diagnostics without the action or its secrets.
+    fn send<'a>(
+        &'a self,
+        record_id: Uuid,
+        context: &'a RenderContext,
+    ) -> BoxFuture<'a, Result<AddressedSend>>;
+}
+
+/// The current state of a record's email, including any action read only at send.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AddressedSend {
+    Ended,
+    Owed { action: Option<Action> },
 }
 
 /// A kind of notification, declared in one place with its email policy, moments and words.
@@ -119,7 +134,10 @@ pub enum RowPlace {
 pub enum RelayCopy {
     #[default]
     Off,
+    /// Prompts an email with all outstanding decisions.
     On,
+    /// Waits until local midnight when a copy is already owed or sent that day.
+    QuestionAnswer,
 }
 
 /// The IDs, versions, enumerated values, numbers and recorded keys a type's rows may keep.
@@ -147,7 +165,7 @@ pub struct RenderContext {
 }
 
 /// The text and optional action of an update or email.
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[derive(Clone, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct RenderedText {
     pub subject: String,
@@ -157,7 +175,7 @@ pub struct RenderedText {
 }
 
 /// A notice's one action, with its sentence and optional link.
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[derive(Clone, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Action {
     pub sentence: String,
@@ -166,11 +184,37 @@ pub struct Action {
 }
 
 /// The label and destination of a notice's action link.
-#[derive(Clone, Debug, Eq, PartialEq, TypedBuilder)]
+#[derive(Clone, Eq, PartialEq, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Link {
     pub label: String,
     pub url: Url,
+}
+
+impl Debug for RenderedText {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RenderedText")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Debug for Action {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Action").finish_non_exhaustive()
+    }
+}
+
+impl Debug for Link {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Link").finish_non_exhaustive()
+    }
+}
+
+impl RelayCopy {
+    pub(crate) fn enabled(self) -> bool {
+        self != Self::Off
+    }
 }
 
 impl Debug for NotificationType {

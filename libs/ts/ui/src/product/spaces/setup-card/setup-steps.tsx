@@ -102,21 +102,34 @@ function OptionalSteps({
           <CollapsiblePanel>
             <ol role="list" className={styles.substeps}>
               <Step number={1}>
-                <NextLink href={connectHref}>Connect your tool</NextLink>
+                {connectHref ? (
+                  <NextLink href={connectHref}>Connect your tool</NextLink>
+                ) : (
+                  "Connect your tool"
+                )}
               </Step>
               <Step number={2}>Paste the join prompt</Step>
             </ol>
           </CollapsiblePanel>
         </Collapsible>
       </li>
-      <li>
-        <NextLink href={goalHref}>Set a goal</NextLink>
-      </li>
+      {goalHref && (
+        <li>
+          <NextLink href={goalHref}>Set a goal</NextLink>
+        </li>
+      )}
     </ul>
   );
 }
 
 export function SetupSteps(props: SetupStepsProps) {
+  return <SetupStepsContent {...props} />;
+}
+
+export function SetupStepsContent({
+  joinAction,
+  ...props
+}: SetupStepsProps & { joinAction?: ReactNode }) {
   const {
     step,
     activity,
@@ -214,7 +227,8 @@ export function SetupSteps(props: SetupStepsProps) {
                 : undefined
             }
             action={
-              joining && (
+              joining &&
+              (joinAction ?? (
                 <Button
                   ref={actionRef}
                   variant="primary"
@@ -228,7 +242,7 @@ export function SetupSteps(props: SetupStepsProps) {
                 >
                   Copy the join prompt
                 </Button>
-              )
+              ))
             }
           >
             Paste the join prompt
@@ -247,7 +261,7 @@ export function SetupSteps(props: SetupStepsProps) {
           </Step>
         )}
       </ol>
-      {!joining && !size && (
+      {!joining && !size && goalHref && (
         <p className={styles.alternative}>
           <NextLink href={goalHref}>Or set a goal first</NextLink>
         </p>

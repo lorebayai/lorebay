@@ -1,71 +1,66 @@
 # lorebay-notifications
 
-`lorebay-notifications` lets a Host turn recorded events into account and
-tenant Inbox updates with stable codes, read state and account-wide email
-preferences. It provides Core's account security and tenancy notices, a
-checked registry for Host types, and the jobs that project and retain
-updates.
+`lorebay-notifications` turns recorded events into account and tenant Inbox
+updates and email. It gives Hosts Core's security and tenancy notices, a
+checked registry for Host types, and jobs for delivery and retention.
 
 ## Usage
 
-Start with `core_types()` and append Host declarations before building a
-`TypeRegistry`. A `NotificationType` declares a stable key, class, optional
-Inbox kind, email rule, event kinds and schema versions, optional release
-surface, and a handler that extracts fields and renders them. The registry
-keeps declaration order and rejects malformed or duplicate type keys,
-reserved type prefixes, invalid class and email combinations, and
-overlapping claims on an event kind and schema version. Core defines ten
-Inbox kinds. A `HostKind` gives a Host's kind a prefixed key, a label, and one
-of the five Inbox filter groups. The registry checks the key and requires
-consistent labels and groups wherever that key is used.
+Build a `TypeRegistry` from `core_types()` followed by Host declarations.
+Each `NotificationType` declares its key, class, optional Inbox kind,
+email rule, event kinds and versions, optional release surface and handler.
+The registry preserves declaration order and checks keys, rules and
+overlapping event claims. Core defines ten Inbox kinds. A `HostKind` has a
+prefixed key, a consistent label and one of five Inbox filter groups.
 
-Configure `NotificationConsumer` with the registry and `PipelineSettings`,
-supplying a `RecipientDirectory`, Core `LiveBus`, release predicate, and
-Host handler version. Register the consumer with Core's event log and run
-its log handler through `LogConsumerJob`. A new registration starts at the
-log head. An account event targets its account. For tenant events, the
-directory resolves the recorded people to accounts and supplies Personal
-namespaces when the type files there. For example, removal from an org
-reaches the recipient's Personal Inbox. The consumer writes updates for
-released Inbox types when their handler returns fields. It queues
-account-scoped Inbox hints in the update transaction and drains them after
-commit.
-Publication recovery reconstructs account scopes from committed updates.
+Register a `NotificationConsumer` with Core's event log and run its handler
+through `LogConsumerJob`. Supply the registry, `RecipientDirectory`, Core
+`LiveBus`, release predicate and Host handler version through its settings.
+Registrations start at the log head. Account events target their account.
+The directory resolves tenant recipients and supplies Personal namespaces
+when needed. Released Inbox types with fields write updates and account
+hints together. Hints drain after commit, and recovery uses committed scopes.
 
-Use `list_inbox` to page through active candidates for an account in a tenant,
-including the account-wide rows. It takes a descending ID cursor and
-optional exact space, raw kind key, and agent filters. `unread_count` counts
-all unread tenant and account-wide candidates for the selected account and
-tenant. `find_update` takes an account and a canonical code and can return
-a candidate from any of that account's namespaces. A stored kind key remains
-readable after its declaration is removed. Check the caller's account,
-namespace and update access before exposing candidates or counts and
-applying marks. To render a candidate, pass its type key and fields to the
-registry with the current names and reader's profile time zone in
-`RenderContext`. Supply the Host's release gates, email capability, and
-web base if it has one.
+`default_notifier` returns `NoNotifier`, and the default `consumers()` and
+`jobs()` helpers return empty lists. For the `mailgun` adapter, build
+`MailgunNotifier` from `NotifierConfig`. Share its capabilities with
+`PipelineSettings`, `DigestJob` and `RelayCopyJob`. Build `DeliveryWorker`
+with the registry and `DeliverySettings`, supplying the notifier, directory,
+digest sections, release predicate, web base, `UnsubscribeKeys::from_config` keys
+and clock. Use the same clock and digest timer in the pipeline and digest job.
+Pass the three delivery jobs explicitly to `JobRunner::start`.
+The digest skips accounts undergoing deletion and covers one namespace.
+Held-only relay copies are due at the end of the decision's local day.
+Each copy has 24 hours to send from its original slot.
 
-Use `mark_read` and `mark_unread` with the account, selected update IDs and
-bus. An account-wide update shares its read state across namespaces. Use
-`notification_preferences` and `set_notification_preference` to read or
-set the account's Digest and Waiting on You email choices. Both default to
-`On`, and setting a choice to `On` clears its override.
+Use `list_inbox` and `unread_count` for tenant and account-wide candidates.
+Listing uses a descending ID cursor and exact space, raw kind key and
+agent filters. Stored kind keys remain readable after declaration removal.
+`find_update` uses an account and canonical code across its namespaces.
+Check account, namespace and update access before exposing candidates or
+counts or marking updates. Render the type key and fields with current
+names, the reader's Profile zone, release gates, email capability and
+optional web base in `RenderContext`.
 
-Codes are account-scoped and use lowercase `up_` with 4 to 8 Crockford
-base32 characters. `parse_update_code` normalizes case and the aliases
-`o`, `i` and `l`, and accepts surrounding whitespace and an optional
-prefix. At the Inbox operation boundary, require the `up_` prefix and
-4 to 8 code characters, case-insensitively, before normalization.
+Use `mark_read` and `mark_unread` with the account, update IDs and bus.
+Account-wide updates share read state across namespaces. Read and set Digest and
+Waiting on You with `notification_preferences` and
+`set_notification_preference`. Both default to `On`, which clears an override.
+`set_digest_setting` stores the schedule and email choice together.
 
-Register `NotificationRetentionJob` with the same bus and a clock. It
-expires updates by event time in bounded batches after 90 days and queues
-an Inbox hint for each affected account. When the last generation of an
-update disappears, the job clears its read state and keeps its code
-reserved for at least 90 more days. The job maintains each account's
-held-code count as it releases expired reservations.
+Codes are account-scoped, with lowercase `up_` and 4 to 8 Crockford base32
+characters. `parse_update_code` accepts surrounding whitespace and an optional
+prefix and normalizes case and `o`, `i` and `l`. At the Inbox boundary require
+the prefix and 4 to 8 code characters, case-insensitively, before normalization.
 
-Run the development checks from the repository root. The Postgres
-integration task needs Docker.
+Register `NotificationRetentionJob` with the same bus and clock. It expires
+updates by event time in bounded batches after 90 days and queues an Inbox
+hint per affected account. It clears read state when the last generation
+disappears, holds codes for at least 90 more days and keeps the held counts
+accurate. It also prunes delivery intents. Supply `retention_rules` to
+the generic `RetentionJob` for batch windows and assigned relay items.
+
+Run the checks from the repository root. Postgres integration needs Docker.
 
 ```bash
 moon run libs/rust/notifications:format libs/rust/notifications:lint libs/rust/notifications:build
@@ -74,15 +69,26 @@ moon run libs/rust/notifications:integration
 moon run libs/rust/notifications:integration-postgres
 ```
 
-The shared entity generator applies the ordered OSS migration set,
-including `create_notifications`, to disposable Postgres. It generates
-only the tables in `entity-tables.txt`. From the repository root, regenerate
-after a schema edit and check the committed entities with these tasks.
+Regenerate and check `entity-tables.txt`'s entities from the root after schema
+edits. The generator applies the ordered OSS migrations to disposable Postgres.
 
 ```bash
 moon run libs/rust/notifications:generate-entities
 moon run libs/rust/notifications:entities-check
 ```
+
+## Configuration
+
+| Config key | Meaning |
+| --- | --- |
+| `notifier.adapter` | `none` (default) or `mailgun` |
+| `notifier.{security,transactional,activity}_from` | The sender address for each class. The notifier returns the full `Lorebay <address>` From value. |
+| `notifier.{security,transactional,activity}_key` | The Mailgun sending key for each class's domain (`Secret`). |
+| `notifier.mailgun_api_url` | Mailgun API base URL, default `https://api.mailgun.net`. |
+| `notifications.unsubscribe_keys` | Signing keys by ID (0 to 255), each base64url of at least 32 bytes. The highest ID signs new links and all listed keys verify links during rotation. |
+
+Mailgun logs an error and leaves a class Inbox-only if its address or key
+is missing. Email requires a valid API URL and at least one usable sender.
 
 ## Invariants
 

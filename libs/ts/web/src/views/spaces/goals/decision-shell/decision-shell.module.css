@@ -1,0 +1,219 @@
+.dialog[data-presentation="dialog"] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+  inline-size: min(42rem, calc(100vw - var(--space-2xl)));
+  max-block-size: calc(100dvh - var(--space-3xl));
+  padding: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.header,
+.body,
+.footer {
+  padding: var(--space-lg);
+  min-inline-size: 0;
+}
+.header {
+  display: grid;
+  gap: var(--space-2xs);
+  position: relative;
+  padding-inline-end: var(--space-3xl);
+  padding-block-end: var(--space-sm);
+}
+.title.title {
+  margin: 0;
+  padding: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+}
+.close {
+  position: absolute;
+  inset-block-start: var(--space-md);
+  inset-inline-end: var(--space-md);
+}
+.body {
+  display: grid;
+  align-content: start;
+  padding-block-start: var(--space-xs);
+  scrollbar-gutter: stable;
+  gap: var(--space-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.body p {
+  margin-block: 0;
+}
+.context {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+.footer {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-sm);
+  border-block-start: 1px solid var(--color-outline-subtle);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.dialog .footer > .actions:not([data-phone]) {
+  flex-direction: row;
+}
+
+.dialog .footer > .actions:not([data-phone]) > * {
+  inline-size: auto;
+}
+
+.dialog .footer > .actions[data-align="start"] {
+  justify-content: flex-start;
+}
+
+.actions[data-phone] {
+  --button-touch-height: var(--space-2xl);
+  --button-touch-typography: var(--type-label-button);
+
+  display: grid;
+  align-items: stretch;
+}
+.form,
+.field,
+.list,
+.terms {
+  display: grid;
+  gap: var(--space-sm);
+}
+.form {
+  gap: var(--space-md);
+}
+.field {
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+.field label,
+.label {
+  font: var(--type-label-md);
+}
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.list > li {
+  display: grid;
+  gap: var(--space-2xs);
+  padding-block: var(--space-xs);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+.finding,
+.reading,
+.pass {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.terms {
+  margin: 0;
+}
+.terms dd {
+  margin: 0;
+}
+.focused {
+  min-block-size: 100dvh;
+  overflow-wrap: anywhere;
+}
+.focused .body {
+  overflow: visible;
+  padding: 0;
+}
+.dialog[data-phone][data-presentation="dialog"] {
+  --edge-top: max(var(--space-md), env(safe-area-inset-top));
+  --edge-end: max(var(--space-md), env(safe-area-inset-right));
+
+  inline-size: 100%;
+  max-inline-size: none;
+  block-size: min(100dvh, var(--visual-viewport-height, 100dvh));
+  max-block-size: none;
+  border: 0;
+  inset: 0;
+  margin: 0;
+  translate: none;
+  border-radius: 0;
+}
+.dialog[data-phone] .header,
+.dialog[data-phone] .body,
+.dialog[data-phone] .footer {
+  padding-inline-start: max(var(--space-md), env(safe-area-inset-left));
+  padding-inline-end: var(--edge-end);
+}
+.dialog[data-phone] .header {
+  padding-block: calc(var(--edge-top) + var(--space-lg) - var(--space-md))
+    var(--space-sm);
+  padding-inline-end: calc(
+    var(--edge-end) + var(--space-3xl) - var(--space-md)
+  );
+}
+.dialog[data-phone] .footer {
+  padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
+}
+.dialog[data-phone] .close {
+  inset-block-start: var(--edge-top);
+  inset-inline-end: var(--edge-end);
+}
+.fields {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.fields legend {
+  margin-block-end: var(--space-sm);
+}
+.checkFields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-sm);
+}
+.dialog[data-phone] .checkFields {
+  grid-template-columns: minmax(0, 1fr);
+}
+.settings > summary {
+  min-block-size: var(--space-target-touch);
+  cursor: pointer;
+}
+.error {
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.footNote {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+.actions[data-phone] .footNote {
+  grid-row: 1;
+}
+.findingIcon {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.finding {
+  display: grid;
+}
+.inlineActions {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.inlineActions[data-phone] {
+  --button-touch-height: var(--space-2xl);
+  --button-touch-typography: var(--type-label-button);
+}

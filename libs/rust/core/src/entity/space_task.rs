@@ -8,37 +8,32 @@ pub struct Model {
     #[sea_orm(
         primary_key,
         auto_increment = false,
-        column_type = "Text",
         unique_key = "space_task_id_space"
     )]
-    pub id: String,
-    #[sea_orm(column_type = "Text", unique_key = "space_task_id_space")]
-    pub space_id: String,
+    pub id: Uuid,
+    #[sea_orm(unique_key = "space_task_id_space")]
+    pub space_id: Uuid,
     #[sea_orm(unique_key = "space_task_space_number")]
     pub number: i64,
-    #[sea_orm(column_type = "Text", unique)]
-    pub random_id: String,
-    #[sea_orm(column_type = "Text")]
-    pub person_id: String,
+    #[sea_orm(unique)]
+    pub random_id: Uuid,
+    pub person_id: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub agent_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub holder: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub planner_person_id: Option<String>,
+    pub planner_person_id: Option<Uuid>,
     #[sea_orm(column_type = "Text", nullable)]
     pub planner_agent_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub state_reason: Option<String>,
-    #[sea_orm(column_type = "Text")]
-    pub state_changed_by: String,
+    pub state_changed_by: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub state_changed_agent_name: Option<String>,
-    pub state_changed_at: i64,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub waiting_request_id: Option<String>,
+    pub state_changed_at: DateTimeWithTimeZone,
+    pub waiting_request_id: Option<Uuid>,
     pub work_recorded: i64,
-    pub created_at: i64,
+    pub created_at: DateTimeWithTimeZone,
     #[sea_orm(column_type = "Text")]
     pub title: String,
     #[sea_orm(column_type = "Text")]
@@ -46,9 +41,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text")]
     pub result: String,
     pub result_version: i64,
-    pub started_at: Option<i64>,
-    pub ended_at: Option<i64>,
-    pub last_activity_at: i64,
+    pub started_at: Option<DateTimeWithTimeZone>,
+    pub ended_at: Option<DateTimeWithTimeZone>,
+    pub last_activity_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

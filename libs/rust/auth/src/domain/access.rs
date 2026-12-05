@@ -6,6 +6,7 @@ use typed_builder::TypedBuilder;
 
 use super::TENANT_ID;
 use super::token::{Claims, TokenKind};
+use crate::domain::stored::wire_time;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 
 #[derive(Debug, Error)]
@@ -47,16 +48,16 @@ pub(crate) async fn verify_agent(
         .build()
         .by_random_id(&claims.sid)
         .await?
-        .filter(|sign_in| sign_in.refresh_expires_at > now)
+        .filter(|sign_in| wire_time(sign_in.refresh_expires_at) > now)
         .ok_or(AccessError::Unauthorized)?;
-    person_by_id(&transaction, TENANT_ID, &sign_in.account_id)
+    person_by_id(&transaction, TENANT_ID, &sign_in.account_id.to_string())
         .await?
         .filter(|account| account.removed_at.is_none() && account.username == claims.sub)
         .ok_or(AccessError::Unauthorized)?;
     transaction.commit().await?;
     Ok(AgentCaller::builder()
-        .account_id(sign_in.account_id)
-        .agent_sign_in_id(sign_in.id)
+        .account_id(sign_in.account_id.to_string())
+        .agent_sign_in_id(sign_in.id.to_string())
         .name(sign_in.name)
         .build())
 }

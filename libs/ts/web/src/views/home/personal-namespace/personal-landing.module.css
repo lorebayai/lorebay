@@ -1,0 +1,98 @@
+.landing {
+  container: personal-landing / inline-size;
+  display: grid;
+  align-content: start;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 100%;
+  gap: var(--space-lg);
+}
+
+.landing :where(h1, h2, h3, p) {
+  margin: 0;
+}
+
+.homeHeading {
+  margin: 0;
+  font: var(--type-home-sentence);
+  font-variation-settings: var(--type-home-sentence-variation);
+  letter-spacing: var(--type-home-sentence-tracking);
+  text-wrap: balance;
+}
+.startSpace.startSpace {
+  display: grid;
+  gap: var(--space-sm);
+  max-inline-size: 38rem;
+  padding: var(--space-md);
+}
+
+.setupSummary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-sm);
+}
+.setupSummary p {
+  font: var(--type-body-lg);
+}
+.setupSummary .setupScene {
+  inline-size: 96px;
+  block-size: 96px;
+  object-fit: contain;
+}
+.setupActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+}
+.landing[data-phone] .setupActions {
+  --button-touch-height: var(--space-2xl);
+
+  display: grid;
+}
+
+.landing[data-phone] .setupActions > * {
+  inline-size: 100%;
+  justify-content: center;
+}
+
+.workspace {
+  display: grid;
+  align-content: start;
+  flex: 1;
+  min-inline-size: 0;
+  min-block-size: 100%;
+  padding-block: var(--space-xs) var(--space-3xl);
+}
+
+.inboxUpdates {
+  display: grid;
+  gap: var(--space-xs);
+  max-inline-size: 38rem;
+}
+
+.inboxUpdates h2 {
+  font: var(--type-label-lg);
+}
+
+.landing .loadingHeading {
+  inline-size: min(65%, 17rem);
+  block-size: var(--space-xl);
+}
+
+.loadingCard.loadingCard {
+  display: grid;
+  gap: var(--space-sm);
+  max-inline-size: 38rem;
+  padding: var(--space-md);
+}
+
+@container personal-landing (width <= 640px) {
+  .homeHeading {
+    font-size: clamp(1.48rem, 7.4cqi, 1.8rem);
+  }
+  .startSpace.startSpace {
+    padding: var(--space-sm);
+  }
+}

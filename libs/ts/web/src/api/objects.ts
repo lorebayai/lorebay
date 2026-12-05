@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { goalTerms, knowledgeVersion, taskReview } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 
 const scope = z.object({ namespace: z.string(), space: z.string() });
@@ -30,7 +31,24 @@ export const getGoal = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/spaces/{space}/goals/{goal}",
   input: scope.extend({ goal: z.string(), v: version }),
-  answer: keyed.extend({ title: z.string(), space }),
+  answer: keyed
+    .extend({
+      title: z.string(),
+      space,
+      state: z
+        .enum(["proposed", "active", "achieved", "dropped", "declined"])
+        .optional(),
+      owner: z.object({ id: z.uuidv7(), name: z.string() }).optional(),
+      terms: goalTerms.optional(),
+    })
+    .refine(
+      ({ owner, terms }) =>
+        !terms?.budget ||
+        Boolean(
+          owner &&
+          terms.budget.words.parts.every(({ by }) => by.id === owner.id),
+        ),
+    ),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
@@ -44,10 +62,18 @@ export const getTask = {
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
 
+export const getTaskReview = {
+  ...getTask,
+  answer: getTask.answer.extend(taskReview.shape),
+} as const;
+
 const request = z.object({
   id: z.string(),
   key: z.string().nullable(),
-  link: z.string().optional(),
+  link: z
+    .string()
+    .nullish()
+    .transform((link) => link ?? undefined),
   kind: z.string(),
   // Host request kinds supply their own verb.
   verb: z.string().optional(),
@@ -84,6 +110,11 @@ export const getKnowledge = {
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+export const getKnowledgeVersion = {
+  ...getKnowledge,
+  answer: getKnowledge.answer.extend(knowledgeVersion.shape),
+} as const;
 
 /** Lists file groups, including attachments under their checks. */
 export const listFiles = {

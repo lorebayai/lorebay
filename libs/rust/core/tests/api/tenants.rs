@@ -4,7 +4,10 @@ use lorebay_core::{
 use sea_orm::TransactionTrait;
 use tokio::sync::mpsc;
 
-use super::helpers::{Gates, Pause, new_space, next_pid, spawn_tenant, with_postgres};
+use super::helpers::{
+    FIRST_TENANT_ID, Gates, Pause, SECOND_TENANT_ID, new_space, next_pid, spawn_tenant,
+    with_postgres,
+};
 
 #[tokio::test]
 async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
@@ -18,7 +21,7 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
             false,
         );
         let winner = Caller {
-            tenant_id: "first".to_owned(),
+            tenant_id: FIRST_TENANT_ID.to_owned(),
             ..fixture.person.clone()
         };
         let creating = spawn_tenant(first, winner.clone());
@@ -32,7 +35,7 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
             false,
         );
         let loser = Caller {
-            tenant_id: "second".to_owned(),
+            tenant_id: SECOND_TENANT_ID.to_owned(),
             ..fixture.person.clone()
         };
         let duplicate = spawn_tenant(second, loser);
@@ -51,9 +54,12 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
         assert_eq!(read["acme"].creator_person_id, winner.person_id);
         assert_eq!(read["acme"].created_at, tenant.created_at);
         assert!(tenant.created_at > 0);
-        let ids = tenants_by_id(&transaction, &[winner.tenant_id, "second".to_owned()])
-            .await
-            .unwrap();
+        let ids = tenants_by_id(
+            &transaction,
+            &[winner.tenant_id, SECOND_TENANT_ID.to_owned()],
+        )
+        .await
+        .unwrap();
         assert_eq!(ids.len(), 1);
         assert_ne!(suggestion, "acme");
         let availability = tenant_slug_availability(&transaction, &suggestion.try_into().unwrap())

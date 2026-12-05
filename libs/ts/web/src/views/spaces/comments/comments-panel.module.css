@@ -1,0 +1,253 @@
+.section,
+.dialog {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--color-surface-raised);
+  color: var(--color-on-surface);
+  --comments-stream-padding: var(--space-lg);
+  --comments-footer-padding: var(--space-sm) var(--space-lg) var(--space-lg);
+}
+
+.section[data-comments-panel="entry"] {
+  flex: 1;
+  --comments-stream-padding: 0 var(--space-lg) var(--space-md);
+  --comments-footer-padding: var(--space-md) var(--space-lg);
+  min-block-size: 380px;
+  max-block-size: min(600px, 70dvh);
+  padding-block-start: var(--space-sm);
+}
+
+.section[data-comments-panel="proposal"] {
+  --comments-stream-padding: 0 var(--space-lg) var(--space-md);
+  --comments-footer-padding: var(--space-md) var(--space-lg);
+  min-block-size: 340px;
+  max-block-size: min(560px, 70dvh);
+  padding-block-start: var(--space-sm);
+}
+
+/* On a short window the Review pane scrolls the whole form, so the thread keeps no scroll of its own. */
+@media (max-height: 560px) {
+  .section[data-comments-panel="proposal"] {
+    min-block-size: 0;
+    max-block-size: none;
+  }
+}
+
+.section[data-comments-panel="result"] {
+  margin-block: var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.section[data-comments-panel="result"] > .resultThread {
+  background: transparent;
+}
+
+.section[data-phone] {
+  --comments-stream-padding: var(--space-sm);
+  --comments-footer-padding: var(--space-sm);
+}
+
+.section[data-comments-panel="result"][data-phone] {
+  --comments-link-context: var(--space-2xl);
+  --comments-focus-dock: fixed;
+  --comments-focus-dock-offset: 150px;
+  --comments-footer-padding: var(--space-sm)
+    max(var(--space-sm), env(safe-area-inset-right, 0px))
+    max(var(--space-sm), env(safe-area-inset-bottom, 0px))
+    max(var(--space-sm), env(safe-area-inset-left, 0px));
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-block-size: var(--space-2xl);
+  padding: var(--space-2xs) var(--space-lg);
+}
+
+.section[data-comments-panel="result"] .header {
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.section[data-phone] .header {
+  padding-inline: var(--space-sm);
+}
+
+.header h2 {
+  margin: 0;
+  font: var(--type-headline-sm);
+  scroll-margin-block-start: var(--space-sm);
+}
+
+.header h2:focus {
+  outline: none;
+}
+
+.dialog.dialog {
+  gap: 0;
+  inline-size: min(560px, calc(100% - 2 * var(--space-md)));
+  max-block-size: min(
+    720px,
+    calc(var(--visual-viewport-height, 100dvh) - 2 * var(--space-md))
+  );
+  padding: 0;
+}
+
+.dialog.dialog[data-phone] {
+  grid-template-rows: auto auto minmax(0, 1fr);
+  inset-inline: 0;
+  inline-size: 100%;
+  max-block-size: min(92dvh, var(--visual-viewport-height, 92dvh));
+  padding-block-start: var(--space-2xs);
+  --comments-stream-padding: var(--space-md);
+  --comments-footer-padding: var(--space-sm)
+    max(var(--space-md), env(safe-area-inset-right, 0px))
+    max(var(--space-md), env(safe-area-inset-bottom, 0px))
+    max(var(--space-md), env(safe-area-inset-left, 0px));
+}
+
+.dialog.dialog[data-phone][data-comments-panel="proposal"] {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  block-size: min(94dvh, 980px);
+  max-block-size: min(94dvh, var(--visual-viewport-height, 94dvh));
+}
+
+.foot {
+  min-inline-size: 0;
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding: var(--space-sm) var(--space-lg) var(--space-md);
+}
+
+.dialog[data-phone] .foot {
+  padding: var(--space-sm) max(var(--space-md), env(safe-area-inset-right, 0px))
+    max(var(--space-md), env(safe-area-inset-bottom, 0px))
+    max(var(--space-md), env(safe-area-inset-left, 0px));
+}
+
+.footScroll {
+  max-block-size: 48dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.dialogHeader.dialogHeader {
+  padding: var(--space-md) var(--space-lg) var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.dialog[data-phone] .dialogHeader {
+  padding: var(--space-xs) var(--space-md) 0;
+}
+
+.phoneClose.phoneClose {
+  inset-inline-end: var(--space-xs);
+  min-inline-size: var(--space-target-touch);
+  min-block-size: var(--space-target-touch);
+}
+
+.stateStream {
+  min-inline-size: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  padding: var(--comments-stream-padding);
+}
+
+.error {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: var(--space-sm);
+  inline-size: min(100%, 480px);
+  min-inline-size: 0;
+  margin-inline: auto;
+  padding-block: var(--space-2xl) var(--space-xl);
+  text-align: center;
+}
+
+.error h3 {
+  margin: 0;
+  font: var(--type-headline-md);
+}
+
+.error p {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}
+
+.errorRetry.errorRetry {
+  min-block-size: var(--space-2xl);
+  margin-block-start: var(--space-xs);
+}
+
+.error[data-phone] .errorRetry {
+  inline-size: 100%;
+}
+
+.skeletons {
+  display: grid;
+  align-content: start;
+  gap: var(--space-md);
+  padding-block: var(--space-xs);
+}
+
+.skeletonRow {
+  display: grid;
+  grid-template-columns: var(--avatar-sm-size) minmax(0, 1fr);
+  gap: 10px;
+  min-block-size: 60px;
+}
+
+.skeletonFace {
+  inline-size: var(--avatar-sm-size);
+  block-size: var(--avatar-sm-size);
+}
+
+.skeletonName {
+  inline-size: min(115px, 100%);
+  block-size: var(--space-sm);
+  margin-block: var(--space-2xs) var(--space-xs);
+}
+
+.skeletonText {
+  inline-size: 86%;
+  block-size: 14px;
+}
+
+.skeletonRow + .skeletonRow .skeletonText {
+  inline-size: 74%;
+}
+
+.retry {
+  min-block-size: var(--space-2xl);
+}
+
+.offline {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+}
+
+.offline:has(.offlineLine[data-phone]) {
+  align-items: start;
+}
+
+.offlineLine {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.offlineLine[data-phone] {
+  flex-direction: column;
+  align-items: stretch;
+}

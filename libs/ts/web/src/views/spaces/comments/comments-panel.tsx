@@ -1,0 +1,407 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import {
+  CommentComposer,
+  type CommentComposerMember,
+} from "@lorebay/ui/comment-composer";
+import {
+  CommentThread,
+  type CommentRoot,
+  type CommentThreadComposerProps,
+  type CommentThreadProps,
+} from "@lorebay/ui/comment-thread";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Notice } from "@lorebay/ui/notice";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { Seal } from "@lorebay/ui/seal";
+import { X } from "lucide-react";
+import {
+  useCallback,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type ReactNode,
+} from "react";
+import { useCommentDraft } from "./comment-drafts";
+import css from "./comments-panel.module.css";
+
+export interface RecordComments extends Pick<
+  CommentThreadProps,
+  "onSend" | "onEdit" | "onDelete" | "onRemoveText" | "onReadMore"
+> {
+  namespaceId: string;
+  /** The record's immutable address, including its kind and space. */
+  recordId: string;
+  recordLabel: string;
+  comments: readonly CommentRoot[];
+  totalCount?: number;
+  viewerId?: string;
+  members?: readonly CommentComposerMember[];
+  status?: "ready" | "loading" | "error" | "offline";
+  readOnlyReason?: string;
+  onRetry?: () => void;
+  /** Resolved on the latest version, with its containing thread already loaded. */
+  linkedCommentId?: string;
+  unavailableLink?: boolean;
+}
+
+export function commentCount(record: RecordComments) {
+  if (record.status === "loading" || record.status === "error")
+    return undefined;
+  return (
+    record.totalCount ??
+    (record.onReadMore
+      ? undefined
+      : record.comments.reduce(
+          (count, root) => count + 1 + (root.replies?.length ?? 0),
+          0,
+        ))
+  );
+}
+
+export function commentLauncher(record: RecordComments, joiner = " · ") {
+  const count = commentCount(record);
+  return count === undefined ? "Comments" : `Comments${joiner}${String(count)}`;
+}
+
+type Layout = "entry" | "result" | "file" | "proposal";
+
+const emptyCopy: Record<Layout, string> = {
+  entry: "Space members can start a conversation about this entry.",
+  result: "Space members can start a conversation about this result.",
+  file: "Space members can start a conversation about this file.",
+  proposal: "Space members can start a conversation about this proposal.",
+};
+
+const noMembers: readonly CommentComposerMember[] = [];
+
+function LoadingComments() {
+  return (
+    <div
+      className={css.stateStream}
+      role="status"
+      aria-label="Loading comments"
+    >
+      <div className={css.skeletons} aria-hidden="true">
+        {[1, 2].map((row) => (
+          <div key={row} className={css.skeletonRow}>
+            <Skeleton shape="circle" className={css.skeletonFace} />
+            <div>
+              <Skeleton className={css.skeletonName} />
+              <Skeleton className={css.skeletonText} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function readingScroller(element: HTMLElement) {
+  for (
+    let parent = element.parentElement;
+    parent;
+    parent = parent.parentElement
+  ) {
+    if (
+      parent.scrollHeight > parent.clientHeight &&
+      ["auto", "scroll"].includes(getComputedStyle(parent).overflowY)
+    )
+      return parent;
+  }
+}
+
+export function scrollResultComments(heading: HTMLElement, phone: boolean) {
+  const scroller = phone && readingScroller(heading);
+  if (!scroller) {
+    heading.scrollIntoView({ block: "start", behavior: "instant" });
+    return;
+  }
+  scroller.scrollBy({
+    top:
+      heading.getBoundingClientRect().top -
+      scroller.getBoundingClientRect().top -
+      scroller.clientTop,
+    behavior: "instant",
+  });
+}
+
+function DraftComposer({
+  record,
+  layout,
+  phone,
+  onClose,
+  replyTo,
+  onCancelReply,
+  focusRef,
+  onSend,
+}: CommentThreadComposerProps & {
+  record: RecordComments;
+  layout: Layout;
+  phone: boolean;
+  onClose?: () => void;
+}) {
+  const field = useRef<HTMLTextAreaElement>(null);
+  const bindField = useCallback(
+    (element: HTMLTextAreaElement | null) => {
+      field.current = element;
+      focusRef(element);
+    },
+    [focusRef],
+  );
+  const { draft, pendingSend, submit, update } = useCommentDraft(
+    record.namespaceId,
+    record.recordId,
+    record.viewerId ?? "",
+    replyTo?.id,
+  );
+  return (
+    <CommentComposer
+      variant={phone ? "docked" : "inline"}
+      submitVariant={layout === "proposal" ? "secondary" : "primary"}
+      members={record.members ?? noMembers}
+      draft={draft}
+      onDraftChange={update}
+      replyTo={replyTo?.author.name}
+      onCancelReply={replyTo ? onCancelReply : undefined}
+      textareaRef={bindField}
+      pendingSend={pendingSend}
+      onSend={async ({ text, ...metadata }) => {
+        await submit(() => onSend(text, metadata));
+        if (layout === "result" && !phone) {
+          requestAnimationFrame(() => {
+            const form = field.current?.form;
+            if (form?.contains(form.ownerDocument.activeElement))
+              form.scrollIntoView({ block: "nearest", behavior: "instant" });
+          });
+        }
+      }}
+      onDone={onClose}
+    />
+  );
+}
+
+function CommentsBody({
+  record,
+  layout,
+  phone,
+  onClose,
+}: {
+  record: RecordComments;
+  layout: Layout;
+  phone: boolean;
+  onClose?: () => void;
+}) {
+  const offline = record.status === "offline";
+  const readOnly = offline || Boolean(record.readOnlyReason);
+  if (record.status === "loading") return <LoadingComments />;
+  if (record.status === "error") {
+    return (
+      <div className={css.stateStream}>
+        <div className={css.error} data-phone={phone || undefined} role="alert">
+          <Seal pose="empty" size="empty" />
+          <h3>Couldn&apos;t load comments.</h3>
+          <p>Try again in a moment.</p>
+          {record.onRetry && (
+            <Button
+              size="touch"
+              variant="primary"
+              className={css.errorRetry}
+              onClick={record.onRetry}
+            >
+              Try again
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  const send = readOnly ? undefined : record.onSend;
+  return (
+    <CommentThread
+      key={`${record.namespaceId}:${record.recordId}:${record.viewerId ?? ""}`}
+      className={layout === "result" ? css.resultThread : undefined}
+      variant={phone ? "phone" : "embedded"}
+      comments={record.comments}
+      totalCount={commentCount(record)}
+      viewerId={record.viewerId}
+      members={record.members}
+      recordLabel={record.recordLabel}
+      highlightedCommentId={record.linkedCommentId}
+      onSend={send}
+      readOnlyReason={
+        !send
+          ? offline
+            ? "You can post comments when you’re back online."
+            : (record.readOnlyReason ?? "")
+          : undefined
+      }
+      onEdit={readOnly ? undefined : record.onEdit}
+      onDelete={readOnly ? undefined : record.onDelete}
+      onRemoveText={offline ? undefined : record.onRemoveText}
+      onReadMore={offline ? undefined : record.onReadMore}
+      context={
+        offline ? (
+          <Notice
+            tone="warning"
+            variant="boxed"
+            className={css.offline}
+            role="status"
+          >
+            <div className={css.offlineLine} data-phone={phone || undefined}>
+              <span>You’re offline. This is the last saved copy.</span>
+              {record.onRetry && (
+                <Button
+                  size="touch"
+                  variant="ghost"
+                  className={css.retry}
+                  onClick={record.onRetry}
+                >
+                  Try again
+                </Button>
+              )}
+            </div>
+          </Notice>
+        ) : record.comments.length === 0 ? (
+          <span>{emptyCopy[layout]}</span>
+        ) : undefined
+      }
+      renderComposer={
+        send
+          ? (props) => (
+              <DraftComposer
+                key={props.replyTo?.id ?? "root"}
+                {...props}
+                {...{ record, layout, phone, onClose }}
+              />
+            )
+          : undefined
+      }
+    />
+  );
+}
+
+export function CommentsPanel({
+  record,
+  layout,
+  phone,
+  labelId,
+  autoFocus,
+  onClose,
+  finalFocus,
+  footer,
+  open = true,
+  onOpenChangeComplete,
+}: {
+  record: RecordComments;
+  layout: Layout;
+  phone: boolean;
+  labelId?: string;
+  autoFocus?: boolean;
+  onClose?: () => void;
+  finalFocus?: () => HTMLElement | null | undefined;
+  /** Pinned below the scrolling thread, such as the review actions of a proposal. */
+  footer?: ReactNode;
+  /** Drives the modal dialog; the inline section ignores it. */
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
+}): ReactNode {
+  const id = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  const modal =
+    layout === "file" ||
+    ((layout === "entry" || layout === "proposal") && phone);
+  useLayoutEffect(() => {
+    if (autoFocus && !modal && !record.linkedCommentId) {
+      heading.current?.focus({ preventScroll: true });
+    }
+  }, [autoFocus, modal, record.linkedCommentId]);
+  const body = <CommentsBody {...{ record, layout, phone, onClose }} />;
+  const foot = footer && (
+    <div className={css.foot}>
+      <div className={css.footScroll}>{footer}</div>
+    </div>
+  );
+
+  if (modal) {
+    return (
+      <Dialog
+        open={open}
+        onOpenChangeComplete={onOpenChangeComplete}
+        presentation={phone ? "sheet" : "dialog"}
+        onOpenChange={(next) => {
+          if (!next) onClose?.();
+        }}
+      >
+        <DialogBackdrop />
+        <DialogContent
+          inert={!open}
+          className={css.dialog}
+          data-comments-panel={layout}
+          data-phone={phone || undefined}
+          ref={content}
+          initialFocus={
+            record.linkedCommentId
+              ? () =>
+                  content.current?.querySelector<HTMLElement>(
+                    "[data-highlighted]",
+                  ) ?? content.current
+              : "content"
+          }
+          finalFocus={finalFocus}
+          data-scroll-body=""
+        >
+          <DialogHeader className={css.dialogHeader}>
+            <DialogTitle>Comments</DialogTitle>
+            <DialogClose
+              aria-label="Close comments"
+              className={phone ? css.phoneClose : undefined}
+            />
+          </DialogHeader>
+          {body}
+          {foot}
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  return (
+    <section
+      className={css.section}
+      data-comments-panel={layout}
+      data-phone={phone || undefined}
+      aria-labelledby={labelId ?? id}
+      onKeyDown={(event) => {
+        if (onClose && event.key === "Escape" && !event.defaultPrevented) {
+          event.stopPropagation();
+          onClose();
+        }
+      }}
+    >
+      <div className={css.header}>
+        <h2 ref={heading} id={labelId ?? id} tabIndex={-1}>
+          Comments
+        </h2>
+        {onClose && (
+          <IconButton
+            icon={X}
+            label="Close comments"
+            variant="ghost"
+            onClick={onClose}
+          />
+        )}
+      </div>
+      {body}
+      {foot}
+    </section>
+  );
+}

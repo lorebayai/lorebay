@@ -5,28 +5,27 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "agent_sign_in")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
-    #[sea_orm(column_type = "Text", unique_key = "agent_sign_in_account_name")]
-    pub account_id: String,
-    #[sea_orm(column_type = "Text")]
-    pub client_id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    #[sea_orm(unique_key = "agent_sign_in_account_name")]
+    pub account_id: Uuid,
+    pub oauth_client_id: Uuid,
     #[sea_orm(column_type = "Text", unique_key = "agent_sign_in_account_name")]
     pub name: String,
-    #[sea_orm(column_type = "Text", unique)]
-    pub random_id: String,
+    #[sea_orm(unique)]
+    pub random_id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub refresh_token_hash: String,
-    pub refresh_expires_at: i64,
-    pub created_at: i64,
+    pub refresh_expires_at: DateTimeWithTimeZone,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::oauth_client::Entity",
-        from = "Column::ClientId",
-        to = "super::oauth_client::Column::ClientId",
+        from = "Column::OauthClientId",
+        to = "super::oauth_client::Column::Id",
         on_update = "NoAction",
         on_delete = "NoAction"
     )]

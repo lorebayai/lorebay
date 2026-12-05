@@ -3,6 +3,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use crate::Caller;
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::space_task::Model;
 
 use super::task_access::{TaskAccessError, invalid_state_hint};
@@ -101,7 +102,7 @@ pub(super) fn change_state(
     }
     validate_reason(next, reason.as_deref())?;
     let time = now_millis()?;
-    record_state_change(task, caller, time);
+    record_state_change(task, caller, time)?;
     task.state = next.as_str().to_owned();
     task.state_reason = reason;
     task.waiting_request_id = None;
@@ -109,7 +110,7 @@ pub(super) fn change_state(
         next,
         TaskState::Done | TaskState::Failed | TaskState::Canceled
     )
-    .then_some(time);
+    .then_some(stored_time(time)?);
     task.holder = if matches!(next, TaskState::Working | TaskState::Waiting) {
         Some(caller.agent()?.to_owned())
     } else {
@@ -121,10 +122,15 @@ pub(super) fn change_state(
     Ok(())
 }
 
-pub(super) fn record_state_change(task: &mut Model, caller: &Caller, time: i64) {
-    task.state_changed_by = caller.person_id.clone();
+pub(super) fn record_state_change(
+    task: &mut Model,
+    caller: &Caller,
+    time: i64,
+) -> Result<(), DbErr> {
+    task.state_changed_by = require_stored_id(&caller.person_id)?;
     task.state_changed_agent_name = caller.agent_name.clone();
-    task.state_changed_at = time;
+    task.state_changed_at = stored_time(time)?;
+    Ok(())
 }
 
 fn validate_reason(state: TaskState, reason: Option<&str>) -> Result<(), TaskError> {

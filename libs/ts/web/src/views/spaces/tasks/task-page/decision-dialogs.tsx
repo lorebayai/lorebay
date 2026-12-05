@@ -1,0 +1,277 @@
+import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
+import { Button } from "@lorebay/ui/button";
+import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { Textarea } from "@lorebay/ui/textarea";
+import { ChevronDown } from "lucide-react";
+import { useId, useRef, useState, type RefObject } from "react";
+import { Name, Who } from "./frame";
+import css from "./decision-dialogs.module.css";
+
+export function AskForReview({
+  phone,
+  reviewers,
+  onSelect,
+  initialOpen = false,
+}: {
+  phone: boolean;
+  reviewers: readonly string[];
+  onSelect: (name: string) => void;
+  initialOpen?: boolean;
+}) {
+  return (
+    <Menu presentation={phone ? "sheet" : "popover"} defaultOpen={initialOpen}>
+      <MenuTrigger
+        render={
+          <Button
+            className={phone ? css.phoneReviewTrigger : undefined}
+            size={phone ? "touch" : "lg"}
+            trailingIcon={ChevronDown}
+          />
+        }
+      >
+        Ask for review
+      </MenuTrigger>
+      <MenuContent aria-label="Choose a reviewer">
+        {reviewers.map((name) => (
+          <MenuItem
+            key={name}
+            onSelect={() => {
+              onSelect(name);
+            }}
+          >
+            <Who name={name} size="sm" />
+          </MenuItem>
+        ))}
+      </MenuContent>
+    </Menu>
+  );
+}
+
+export function CancelTaskDialog({
+  presence,
+  focusRoot,
+  phone,
+  title,
+  agent,
+  sponsor,
+  sponsorIsViewer,
+  onCancel,
+  onConfirm,
+}: {
+  presence: ConfirmationPresence;
+  focusRoot: RefObject<HTMLElement | null>;
+  phone: boolean;
+  title: string;
+  agent: string;
+  sponsor: string;
+  sponsorIsViewer: boolean;
+  onCancel: () => void;
+  onConfirm: (reason: string) => void;
+}) {
+  const [reason, setReason] = useState("");
+  const inputId = useId();
+  const origin = useRef(
+    typeof document === "undefined" ? null : document.activeElement,
+  );
+  const trimmedReason = reason.trim();
+  return (
+    <ConfirmDialog
+      className={css.cancel}
+      presentation={phone ? "sheet" : "dialog"}
+      {...presence}
+      onOpenChange={(open) => {
+        if (!open) onCancel();
+      }}
+      finalFocus={() =>
+        origin.current instanceof HTMLElement &&
+        origin.current.isConnected &&
+        origin.current !== document.body
+          ? origin.current
+          : focusRoot.current?.querySelector<HTMLElement>(
+              "[data-cancel-task], [data-task-menu], [data-task-status]",
+            )
+      }
+      variant="required-reason"
+      tone="danger"
+      title={`Cancel ${title}`}
+      description={
+        <span className={css.cancelDescription}>
+          <span className={css.people}>
+            <Who name={agent} size="sm" /> for <Who name={sponsor} size="sm" />
+          </span>
+          <span>
+            Closes the task. <Name name={agent} /> can keep working.{" "}
+            {sponsorIsViewer
+              ? "The reason is recorded for you as the sponsor."
+              : `${sponsor} is told why.`}
+          </span>
+        </span>
+      }
+      reason={
+        <div className={css.field}>
+          <label htmlFor={inputId}>Reason (required)</label>
+          <Textarea
+            id={inputId}
+            rows={3}
+            required
+            value={reason}
+            onChange={(event) => {
+              setReason(event.currentTarget.value);
+            }}
+          />
+        </div>
+      }
+      reasonFilled={Boolean(trimmedReason)}
+      blockedLabel="Add a reason to cancel"
+      cancelLabel="Keep the task"
+      confirmLabel="Cancel task"
+      onConfirm={() => {
+        onConfirm(trimmedReason);
+      }}
+    />
+  );
+}
+
+export function StopPromptDialog({
+  lifecycle,
+  phone,
+  agent,
+  text,
+  onClose,
+  finalFocus,
+}: {
+  lifecycle: OverlayLifecycle;
+  phone: boolean;
+  agent: string;
+  text: string;
+  onClose: () => void;
+  finalFocus: () => HTMLElement | null;
+}) {
+  return (
+    <Dialog
+      presentation={phone ? "sheet" : "dialog"}
+      {...lifecycle}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        inert={!lifecycle.open}
+        finalFocus={finalFocus}
+        className={css.dialog}
+        data-phone={phone || undefined}
+        initialFocus="content"
+      >
+        <div className={css.form}>
+          <div className={css.body}>
+            <DialogTitle className={css.title}>
+              Stop prompt for {agent}
+            </DialogTitle>
+            <DialogDescription className={css.description}>
+              Stopping happens in {agent}’s own chat.
+            </DialogDescription>
+            <p className={css.promptText}>{text}</p>
+          </div>
+          <div className={css.actions}>
+            <CopyButton
+              text={text}
+              label="Copy stop prompt"
+              copiedLabel="Copied"
+              size={phone ? "touch" : "lg"}
+            />
+          </div>
+        </div>
+        <DialogClose className={css.close} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function AskSponsorDialog({
+  lifecycle,
+  phone,
+  sponsor,
+  subject,
+  onClose,
+  onSend,
+  finalFocus,
+}: {
+  lifecycle?: OverlayLifecycle;
+  phone: boolean;
+  sponsor: string;
+  subject: string;
+  onClose: () => void;
+  onSend: (words: string) => void;
+  finalFocus?: () => HTMLElement | null;
+}) {
+  const [words, setWords] = useState("");
+  const input = useId();
+  return (
+    <Dialog
+      presentation={phone ? "sheet" : "dialog"}
+      open={lifecycle?.open ?? true}
+      onOpenChangeComplete={lifecycle?.onOpenChangeComplete}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        inert={lifecycle?.open === false}
+        finalFocus={finalFocus}
+        className={css.dialog}
+        data-phone={phone || undefined}
+        initialFocus="content"
+      >
+        <form
+          className={css.form}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (words.trim()) onSend(words.trim());
+          }}
+        >
+          <div className={css.body}>
+            <DialogTitle className={css.title}>{subject}</DialogTitle>
+            <DialogDescription className={css.description}>
+              Your question will wait on {sponsor}.
+            </DialogDescription>
+            <div className={css.field}>
+              <label htmlFor={input}>Your question</label>
+              <Textarea
+                id={input}
+                rows={3}
+                required
+                value={words}
+                onChange={(event) => {
+                  setWords(event.currentTarget.value);
+                }}
+              />
+            </div>
+          </div>
+          <div className={css.actions}>
+            <Button
+              type="submit"
+              size={phone ? "touch" : "lg"}
+              disabled={!words.trim()}
+            >
+              Send question
+            </Button>
+          </div>
+        </form>
+        <DialogClose className={css.close} />
+      </DialogContent>
+    </Dialog>
+  );
+}

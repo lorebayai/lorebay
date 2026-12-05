@@ -49,6 +49,8 @@ pub enum RunMode {
 /// | 3 | `events.notifications` | `NOTIFICATIONS_LEASE` | `lorebay-notifications` |
 /// | 4 | `events.audit` | `AUDIT_LEASE` | `lorebay-audit` |
 /// | 5 | `events.live_hints` | `LIVE_HINTS_LEASE` | `lorebay-live` |
+/// | 6 | `notifications_relay_copy` | `RELAY_COPY_LEASE` | `lorebay-notifications` |
+/// | 7 | `notifications_digest` | `DIGEST_LEASE` | `lorebay-notifications` |
 /// | 8 | `event_retention` | `EVENT_RETENTION_LEASE` | `lorebay-core` |
 /// | 9 | `notifications_retention` | `NOTIFICATIONS_RETENTION_LEASE` | `lorebay-notifications` |
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]

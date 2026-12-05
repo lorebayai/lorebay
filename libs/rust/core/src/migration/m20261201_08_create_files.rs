@@ -1,5 +1,8 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, text, text_null, text_uniq};
+use sea_orm_migration::schema::{
+    big_integer, big_integer_null, text, text_null, text_uniq, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid,
+};
 
 use super::identifiers::*;
 use super::index;
@@ -37,18 +40,18 @@ impl MigrationTrait for Migration {
 fn agent_file() -> TableCreateStatement {
     Table::create()
         .table(SpaceAgentFile::Table)
-        .col(text(SpaceAgentFile::Id).primary_key())
-        .col(text(SpaceAgentFile::SpaceId))
-        .col(text(SpaceAgentFile::TaskId))
+        .col(uuid(SpaceAgentFile::Id).primary_key())
+        .col(uuid(SpaceAgentFile::SpaceId))
+        .col(uuid(SpaceAgentFile::TaskId))
         .col(text(SpaceAgentFile::AgentName))
         .col(big_integer(SpaceAgentFile::Number))
         .col(text(SpaceAgentFile::FileName))
         .col(text(SpaceAgentFile::Summary))
         .col(text_uniq(SpaceAgentFile::StorageKey))
         .col(big_integer_null(SpaceAgentFile::Size))
-        .col(big_integer(SpaceAgentFile::CreatedAt))
-        .col(big_integer_null(SpaceAgentFile::CompletedAt))
-        .col(big_integer_null(SpaceAgentFile::RefusedAt))
+        .col(timestamp_with_time_zone(SpaceAgentFile::CreatedAt))
+        .col(timestamp_with_time_zone_null(SpaceAgentFile::CompletedAt))
+        .col(timestamp_with_time_zone_null(SpaceAgentFile::RefusedAt))
         .index(
             Index::create()
                 .name("space_agent_file_space_number")
@@ -86,10 +89,10 @@ fn agent_file() -> TableCreateStatement {
 fn cleanup() -> TableCreateStatement {
     Table::create()
         .table(SpaceCleanup::Table)
-        .col(text(SpaceCleanup::Id).primary_key())
+        .col(uuid(SpaceCleanup::Id).primary_key())
         .col(text_uniq(SpaceCleanup::Name))
         .col(text_null(SpaceCleanup::Cursor))
-        .col(big_integer_null(SpaceCleanup::CutoffAt))
+        .col(timestamp_with_time_zone_null(SpaceCleanup::CutoffAt))
         .check(Expr::col(SpaceCleanup::Name).is_in(["abandoned_agent_files", "orphaned_files"]))
         .to_owned()
 }
@@ -97,8 +100,8 @@ fn cleanup() -> TableCreateStatement {
 fn cleanup_file() -> TableCreateStatement {
     Table::create()
         .table(SpaceCleanupFile::Table)
-        .col(text(SpaceCleanupFile::Id).primary_key())
-        .col(text(SpaceCleanupFile::CleanupId))
+        .col(uuid(SpaceCleanupFile::Id).primary_key())
+        .col(uuid(SpaceCleanupFile::CleanupId))
         .col(text_uniq(SpaceCleanupFile::StorageKey))
         .foreign_key(
             ForeignKey::create()

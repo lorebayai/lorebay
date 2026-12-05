@@ -1,0 +1,38 @@
+.record {
+  display: grid;
+  margin-block: var(--space-md);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.record > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(0, 3fr);
+  gap: var(--space-md);
+  padding-block: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.record :is(dt, li span) {
+  color: var(--color-on-surface-muted);
+}
+
+.record dd {
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.record ul {
+  display: grid;
+  gap: var(--space-xs);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+@container page (width < 520px) {
+  .record > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3xs);
+  }
+}

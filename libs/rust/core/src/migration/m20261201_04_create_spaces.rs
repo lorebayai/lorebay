@@ -1,5 +1,5 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, text};
+use sea_orm_migration::schema::{big_integer, text, timestamp_with_time_zone, uuid};
 
 use super::identifiers::*;
 use super::index;
@@ -27,17 +27,17 @@ impl MigrationTrait for Migration {
 fn space() -> TableCreateStatement {
     Table::create()
         .table(Space::Table)
-        .col(text(Space::Id).primary_key())
+        .col(uuid(Space::Id).primary_key())
         .col(big_integer(Space::Number))
-        .col(text(Space::TenantId))
+        .col(uuid(Space::TenantId))
         .col(text(Space::Name))
         .col(text(Space::Summary))
         .col(big_integer(Space::NextTaskNumber).default(1))
         .col(big_integer(Space::NextKnowledgeNumber).default(1))
         .col(big_integer(Space::NextAgentFileNumber).default(1))
         .col(big_integer(Space::NextPersonRequestNumber).default(1))
-        .col(big_integer(Space::CreatedAt))
-        .col(big_integer(Space::UpdatedAt))
+        .col(timestamp_with_time_zone(Space::CreatedAt))
+        .col(timestamp_with_time_zone(Space::UpdatedAt))
         .index(
             Index::create()
                 .name("space_tenant_number")
@@ -56,13 +56,13 @@ fn space() -> TableCreateStatement {
 fn member() -> TableCreateStatement {
     Table::create()
         .table(Member::Table)
-        .col(text(Member::Id).primary_key())
-        .col(text(Member::SpaceId))
-        .col(text(Member::AccountId))
+        .col(uuid(Member::Id).primary_key())
+        .col(uuid(Member::SpaceId))
+        .col(uuid(Member::AccountId))
         .col(big_integer(Member::SpaceNumber))
         .col(text(Member::Role))
-        .col(big_integer(Member::CreatedAt))
-        .col(big_integer(Member::UpdatedAt))
+        .col(timestamp_with_time_zone(Member::CreatedAt))
+        .col(timestamp_with_time_zone(Member::UpdatedAt))
         .index(
             Index::create()
                 .name("member_space_account")

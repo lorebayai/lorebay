@@ -1,0 +1,472 @@
+use std::mem::take;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, TimeDelta, Utc};
+use futures_util::future::BoxFuture;
+use lorebay_core::Event;
+use lorebay_notifications::{
+    Action, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, Delivery, DeliveryIntent,
+    DeliveryState, DigestAsk, DigestContributions, DigestSections, EmailClass, Fields, Link,
+    NotificationFacts, NotificationType, RenderContext, RenderedEmail, RenderedText, TypeHandler,
+    TypeRegistry, core_types, list_inbox,
+};
+use uuid::Uuid;
+
+use super::{add_member, run_digest, seed_schedule, update_zone};
+use crate::delivery::{TEST_ADDRESS, delivery_when, queue_mail};
+use crate::helpers::{
+    CapturingNotifier, TestClock, TestDatabase, run_worker, with_database, worker_settings,
+};
+use crate::inbox::inbox_query;
+use crate::pipeline::{Directory, account_event, fan_out};
+use crate::unsubscribe::keys;
+
+const ACCOUNT: Uuid = Uuid::from_u128(1);
+const FLOOR: &str = "2026-12-04T06:00:00Z";
+const FIRST: &str = "2026-12-04T07:00:00Z";
+const SECOND: &str = "2026-12-05T06:00:00Z";
+const GOAL_TARGET: &str = "https://lorebay.example.com/team/goals/g1";
+const INBOX_TARGET: &str = "https://lorebay.example.com/team/inbox/n1";
+const OTHER_ORIGIN: &str = "https://outside.example.test/team/goals/g2";
+const OTHER_PREFIX: &str = "https://lorebay.example.com/team-elsewhere/goals/g3";
+const QUIET_TENANT: Uuid = Uuid::from_u128(1000);
+const REQUEST_TARGET: &str = "https://lorebay.example.com/team/requests/r1";
+
+#[tokio::test]
+async fn digest_retries_frozen_window_and_counts_scoped_unread_updates() -> Result<()> {
+    with_database(async |db| {
+        let start = "2026-12-04T05:00:00Z".parse()?;
+        let first = FIRST.parse::<DateTime<Utc>>()?;
+        let second = SECOND.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(start));
+        let mut directory = digest_inbox(db, &clock).await?;
+        seed_schedule(
+            db,
+            &clock,
+            ACCOUNT,
+            (8, "Europe/Berlin"),
+            DEFAULT_DIGEST_TIMER,
+        )
+        .await?;
+        let mail = DigestMail::rate_limited();
+
+        issue(db, &mut directory, &clock, (first, "Europe/Berlin"), 1).await?;
+        let first_attempt = mail
+            .tick(
+                db,
+                &directory,
+                &clock,
+                ("2026-12-04", DeliveryState::Pending),
+            )
+            .await?;
+        seed_schedule(
+            db,
+            &clock,
+            ACCOUNT,
+            (8, "Europe/Athens"),
+            DEFAULT_DIGEST_TIMER,
+        )
+        .await?;
+
+        issue(db, &mut directory, &clock, (second, "Europe/Athens"), 2).await?;
+        let second_attempt = mail
+            .tick(
+                db,
+                &directory,
+                &clock,
+                ("2026-12-05", DeliveryState::Pending),
+            )
+            .await?;
+        clock.set(first_attempt.next_attempt_at);
+        mail.tick(db, &directory, &clock, ("2026-12-04", DeliveryState::Sent))
+            .await?;
+        clock.set(second_attempt.next_attempt_at);
+        mail.tick(db, &directory, &clock, ("2026-12-05", DeliveryState::Sent))
+            .await?;
+
+        let asked = take(
+            &mut *mail
+                .sections
+                .0
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        assert_windows(&asked, first, second)?;
+        assert_messages(&mail.notifier.emails())?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn digest_excludes_account_updates_from_every_namespace() -> Result<()> {
+    with_database(async |db| {
+        let at = FLOOR.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(at));
+        let types = types_with_inbox_target()?;
+        let (directory, tenant) = scoped_digest_inbox(db, &clock, at, types.clone()).await?;
+        let timer = DEFAULT_DIGEST_TIMER;
+        seed_schedule(db, &clock, ACCOUNT, (8, "Europe/Berlin"), timer).await?;
+        clock.set(FIRST.parse()?);
+        run_digest(db, &directory, &clock, timer, (ACCOUNT, 2)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+        let jobs = run_worker(db, TypeRegistry::new(types)?, settings).await?;
+        let outcome = async {
+            let active = namespace_digest(db, tenant).await?;
+            let quiet = namespace_digest(db, QUIET_TENANT).await?;
+            Ok::<_, anyhow::Error>((active, quiet))
+        }
+        .await;
+        jobs.stop().await;
+        let (active, quiet) = outcome?;
+        assert_eq!(active.state, DeliveryState::Sent);
+        assert_eq!(
+            (quiet.state, quiet.reason.as_deref()),
+            (DeliveryState::Skipped, Some("quiet_day"))
+        );
+        let emails = notifier.emails();
+        let digests: Vec<_> = emails
+            .iter()
+            .filter(|email| email.class == EmailClass::Activity)
+            .collect();
+        assert_eq!(digests.len(), 1);
+        for part in [&digests[0].text, &digests[0].html] {
+            assert!(part.contains("You were added to Acme"));
+            assert!(!part.contains("Your Lorebay password changed"));
+        }
+        Ok(())
+    })
+    .await
+}
+
+async fn scoped_digest_inbox(
+    db: &TestDatabase,
+    clock: &Arc<TestClock>,
+    at: DateTime<Utc>,
+    types: Vec<NotificationType>,
+) -> Result<(Directory, Uuid)> {
+    let (template, mut directory) = fan_out(1)?;
+    let tenant = template.tenant_id.context("missing tenant")?;
+    for (tenant, person, name) in [
+        (tenant, template.recipients[0], "Acme"),
+        (QUIET_TENANT, Uuid::from_u128(23), "Quiet org"),
+    ] {
+        add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+        directory
+            .digest_scopes
+            .insert((ACCOUNT, tenant), current_org(tenant, name));
+    }
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    let changed = inbox_event(&template, at);
+    directory
+        .current_digest
+        .insert((ACCOUNT, changed.id), current_org(tenant, "Acme"));
+    let security = inbox_event(&account_event(1)?, at);
+    let security_id = security.id;
+    let facts = CurrentNotification::Ready(NotificationFacts::default());
+    directory
+        .current
+        .insert((ACCOUNT, security_id), facts.clone());
+    directory
+        .current_digest
+        .insert((ACCOUNT, security_id), facts);
+    queue_mail(db, types, &directory, clock, &[changed, security]).await?;
+    let inbox = list_inbox(
+        db.database.connection(),
+        &inbox_query(ACCOUNT, QUIET_TENANT, 10),
+    )
+    .await?;
+    assert!(
+        inbox
+            .iter()
+            .any(|row| row.event_id == security_id && !row.read),
+        "The usual Inbox includes the unread account notice"
+    );
+    Ok((directory, tenant))
+}
+
+async fn namespace_digest(db: &TestDatabase, tenant: Uuid) -> Result<DeliveryIntent> {
+    let prefix = format!("digest:{ACCOUNT}:{tenant}:");
+    delivery_when(db, ACCOUNT, |row| {
+        row.type_key == DIGEST_TYPE_KEY
+            && row.source_key.starts_with(&prefix)
+            && row.state != DeliveryState::Pending
+    })
+    .await
+}
+
+async fn digest_inbox(db: &TestDatabase, clock: &Arc<TestClock>) -> Result<Directory> {
+    let (template, mut directory) = fan_out(1)?;
+    let tenant = template.tenant_id.context("missing tenant")?;
+    let person = template.recipients[0];
+    add_member(&mut directory, ACCOUNT, tenant, person, "Europe/Berlin");
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, tenant), current_org(tenant, "Acme"));
+    let floor = FLOOR.parse::<DateTime<Utc>>()?;
+    let second = SECOND.parse::<DateTime<Utc>>()?;
+    let mut events = Vec::new();
+    for (offset, org) in (0..7).map(|offset| (offset, "Included org")) {
+        let event = inbox_event(&template, floor + TimeDelta::seconds(offset));
+        directory
+            .current_digest
+            .insert((ACCOUNT, event.id), current_org(tenant, org));
+        events.push(event);
+    }
+    for offset in 1..=101 {
+        let event = inbox_event(&template, second - TimeDelta::seconds(offset));
+        directory
+            .current_digest
+            .insert((ACCOUNT, event.id), CurrentNotification::Denied);
+        events.push(event);
+    }
+    let boundary = inbox_event(&template, second);
+    directory
+        .current_digest
+        .insert((ACCOUNT, boundary.id), current_org(tenant, "Next slot org"));
+    events.push(boundary);
+    queue_mail(db, types_with_inbox_target()?, &directory, clock, &events).await?;
+    Ok(directory)
+}
+
+fn inbox_event(template: &Event, at: DateTime<Utc>) -> Event {
+    let mut event = template.clone();
+    event.id = Uuid::now_v7();
+    event.occurred_at = at;
+    event
+}
+
+fn current_org(tenant: Uuid, label: &str) -> CurrentNotification {
+    CurrentNotification::Ready(NotificationFacts {
+        names: [(tenant, label.into())].into_iter().collect(),
+        ..NotificationFacts::default()
+    })
+}
+
+fn provider_wait(seconds: u64) -> Delivery {
+    Delivery::Retry {
+        wait: Some(Duration::from_secs(seconds)),
+        status: Some(429),
+    }
+}
+
+async fn issue(
+    db: &TestDatabase,
+    directory: &mut Directory,
+    clock: &Arc<TestClock>,
+    (at, zone): (DateTime<Utc>, &str),
+    count: usize,
+) -> Result<()> {
+    update_zone(directory, ACCOUNT, zone);
+    clock.set(at);
+    run_digest(db, directory, clock, DEFAULT_DIGEST_TIMER, (ACCOUNT, count)).await
+}
+
+struct DigestMail {
+    notifier: Arc<CapturingNotifier>,
+    sections: Arc<Sections>,
+}
+
+impl DigestMail {
+    fn rate_limited() -> Self {
+        Self {
+            sections: Arc::new(Sections::default()),
+            notifier: Arc::new(CapturingNotifier::answering([
+                provider_wait(23 * 60 * 60 + 30 * 60),
+                provider_wait(60 * 60),
+            ])),
+        }
+    }
+
+    async fn tick(
+        &self,
+        db: &TestDatabase,
+        directory: &Directory,
+        clock: &Arc<TestClock>,
+        (date, state): (&str, DeliveryState),
+    ) -> Result<DeliveryIntent> {
+        let keys = keys()?;
+        let mut settings = worker_settings(
+            directory.clone(),
+            clock.clone(),
+            self.notifier.clone(),
+            Some(keys),
+        )?;
+        settings.sections = self.sections.clone();
+        let jobs = run_worker(db, TypeRegistry::new(types_with_inbox_target()?)?, settings).await?;
+        let result = delivery_when(db, ACCOUNT, |row| {
+            row.source_key.starts_with("digest:")
+                && row.source_key.ends_with(date)
+                && row.state == state
+                && row.attempts > 0
+                && (state != DeliveryState::Pending
+                    || row.reason.as_deref() == Some("provider_retry"))
+        })
+        .await;
+        jobs.stop().await;
+        result
+    }
+}
+
+fn assert_messages(mail: &[RenderedEmail]) -> Result<()> {
+    assert_eq!(mail.len(), 4);
+    for email in [&mail[1], &mail[3]] {
+        let text = &email.text;
+        let requests = text
+            .find("A request waits")
+            .context("requests lead the digest")?;
+        let updates = text
+            .find("Also for you")
+            .context("Inbox follows requests")?;
+        let goals = text
+            .find("A goal changed")
+            .context("goals finish the digest")?;
+        assert!(requests < updates && updates < goals);
+        for part in [&email.text, &email.html] {
+            assert!(part.contains("Waiting on you (7)"));
+            assert!(part.contains("+2 more waiting on you"));
+            assert!(!part.contains("Waiting request 6") && !part.contains("Waiting request 7"));
+        }
+        assert!(text.contains("+2 more in your Inbox"));
+        assert!(!text.contains("Next slot org"));
+        assert!(email.subject.contains("Acme"));
+        assert!(text.contains("Open Waiting on you to answer them."));
+        assert!(!text.contains("Open Home"));
+        assert_row_links(email);
+    }
+    Ok(())
+}
+
+fn assert_row_links(email: &RenderedEmail) {
+    let mut links = vec![
+        ("A request waits".into(), REQUEST_TARGET.into(), 1),
+        (
+            "You were added to Included org".into(),
+            INBOX_TARGET.into(),
+            5,
+        ),
+        ("A goal changed".into(), GOAL_TARGET.into(), 1),
+    ];
+    links.extend((2..=5).map(|id| (format!("Waiting request {id}"), request_target(id), 1)));
+    let html = email.html.split_whitespace().collect::<Vec<_>>().join(" ");
+    for (title, target, count) in links {
+        assert_eq!(
+            email.text.matches(&format!("{title}\n{target}")).count(),
+            count,
+            "Each rendered row is followed by its full destination in plain text"
+        );
+        assert_eq!(
+            html.matches(&format!(
+                "<a href=\"{target}\" style=\"color: #1f6f78; text-decoration: underline\" >{title}</a"
+            ))
+                .count(),
+            count,
+            "The HTML links the subject of each row to its destination"
+        );
+    }
+    for (title, target) in [
+        ("A goal from another origin", OTHER_ORIGIN),
+        ("A goal outside the web prefix", OTHER_PREFIX),
+    ] {
+        for part in [&email.text, &email.html] {
+            assert!(part.contains(title) && !part.contains(target));
+        }
+    }
+}
+
+fn request_target(id: u8) -> String {
+    format!("https://lorebay.example.com/team/requests/r{id}")
+}
+
+fn types_with_inbox_target() -> Result<Vec<NotificationType>> {
+    let mut types = core_types();
+    let added = types
+        .iter_mut()
+        .find(|notice| notice.key == "tenancy.added_to_org")
+        .context("the fixture needs the tenant Inbox declaration")?;
+    added.handler = Arc::new(InboxLink(added.handler.clone()));
+    Ok(types)
+}
+
+struct InboxLink(Arc<dyn TypeHandler>);
+
+impl TypeHandler for InboxLink {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        self.0.fields(event)
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let mut rendered = self.0.render(fields, context)?;
+        rendered.action = Some(fixture_action(INBOX_TARGET).ok()?);
+        Some(rendered)
+    }
+}
+
+fn fixture_action(target: &str) -> Result<Action> {
+    Ok(Action {
+        sentence: "Open the target.".into(),
+        link: Some(Link {
+            label: "Open".into(),
+            url: target.parse()?,
+        }),
+    })
+}
+
+fn assert_windows(asks: &[DigestAsk], first: DateTime<Utc>, second: DateTime<Utc>) -> Result<()> {
+    let floor = FLOOR.parse::<DateTime<Utc>>()?;
+    assert_eq!(asks.len(), 4);
+    assert_eq!(asks[0].window.end, first);
+    for ask in [&asks[1], &asks[3]] {
+        assert_eq!(ask.window, floor..second);
+        assert_eq!(ask.updates.total, 7);
+        assert_eq!(ask.updates.lines.len(), 5);
+        assert!(
+            ask.updates
+                .lines
+                .iter()
+                .all(|line| line.text.subject.contains("Included org"))
+        );
+    }
+    assert_eq!(asks[2].window, asks[0].window);
+    Ok(())
+}
+
+#[derive(Default)]
+struct Sections(Mutex<Vec<DigestAsk>>);
+
+impl DigestSections for Sections {
+    fn sections<'a>(&'a self, ask: &'a DigestAsk) -> BoxFuture<'a, Result<DigestContributions>> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(ask.clone());
+        Box::pin(async {
+            let section = |subject: &str, target: &str| {
+                Ok::<_, anyhow::Error>(RenderedText {
+                    subject: subject.into(),
+                    lines: Vec::new(),
+                    action: Some(fixture_action(target)?),
+                })
+            };
+            let mut requests = vec![section("A request waits", REQUEST_TARGET)?];
+            for id in 2..=7 {
+                requests.push(section(
+                    &format!("Waiting request {id}"),
+                    &request_target(id),
+                )?);
+            }
+            Ok(DigestContributions {
+                requests,
+                goals: vec![
+                    section("A goal changed", GOAL_TARGET)?,
+                    section("A goal from another origin", OTHER_ORIGIN)?,
+                    section("A goal outside the web prefix", OTHER_PREFIX)?,
+                ],
+            })
+        })
+    }
+}

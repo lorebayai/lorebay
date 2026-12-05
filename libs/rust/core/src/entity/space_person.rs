@@ -5,16 +5,16 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_person")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
-    #[sea_orm(column_type = "Text", unique_key = "space_person_tenant_username")]
-    pub tenant_id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    #[sea_orm(unique_key = "space_person_tenant_username")]
+    pub tenant_id: Uuid,
     #[sea_orm(column_type = "Text", unique_key = "space_person_tenant_username")]
     pub username: String,
     #[sea_orm(column_type = "Text")]
     pub name: String,
-    pub created_at: i64,
-    pub removed_at: Option<i64>,
+    pub created_at: DateTimeWithTimeZone,
+    pub removed_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

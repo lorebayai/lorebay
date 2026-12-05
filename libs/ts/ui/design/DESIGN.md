@@ -955,6 +955,10 @@ here.
   `on-surface-subtle` otherwise. A review outcome never takes
   `dot-danger`, which is kept for failures. Task status-column headers
   place the chip on `surface-raised` against the sunken column.
+- **StatusLabel.** Pass the typed object and its corresponding state.
+  For a Verified item, use `object="verified"` with `checked` for Checked
+  (on), `claimed-pass` for Claimed pass (neutral), `failed` for Failed
+  (off), or `not-run` for Not run (neutral).
 - **Task strips.** The week and goal plan pair task keys and titles with
   scheduled spans, a Today line, a state label and one time cue. Running
   spans have a colored end, planned and blocked spans have a dashed

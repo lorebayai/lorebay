@@ -8,6 +8,7 @@ import {
   ReasonForm,
   type FocusedReason,
 } from "./decision-reason";
+import type { DecisionDetails } from "../request";
 import css from "./decision-view.module.css";
 
 export type ResultVerdict = "accepted" | "changes" | "declined";
@@ -30,6 +31,7 @@ interface ResultVerdictProps {
   acceptLabel?: string;
   canRequestChanges?: boolean;
   canDecline?: boolean;
+  editorKeys?: { changes?: string; decline?: string };
   mode?: ResultVerdictForm | null;
   onModeChange?: (mode: ResultVerdictForm | null) => void;
   initialMode?: ResultVerdictForm;
@@ -38,6 +40,7 @@ interface ResultVerdictProps {
     verdict: ResultVerdict,
     reason?: string,
     pointer?: boolean,
+    details?: DecisionDetails,
   ) => void;
 }
 
@@ -58,6 +61,7 @@ export function ResultVerdictActions({
   acceptLabel = "Accept result",
   canRequestChanges = true,
   canDecline = true,
+  editorKeys,
   mode: modeProp,
   onModeChange,
   initialMode,
@@ -71,6 +75,7 @@ export function ResultVerdictActions({
   const setMode = onModeChange ?? setDraft;
   const actions = useRef<HTMLDivElement>(null);
   const size = actionSize ?? (phone ? "touch" : "lg");
+  const boundDecline = editorKeys?.decline !== undefined;
 
   function cancel(form: ResultVerdictForm) {
     if (onCancel) {
@@ -88,7 +93,7 @@ export function ResultVerdictActions({
   if (mode === "changes" && canRequestChanges)
     return (
       <ReasonForm
-        key="changes"
+        key={editorKeys?.changes ?? "changes"}
         form={{
           label: compactTaskKey
             ? "Why are you requesting changes?"
@@ -112,8 +117,11 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Write what should change" }
             : undefined
         }
-        send={(reason) => {
-          onDecide("changes", reason);
+        send={(reason, choice) => {
+          onDecide("changes", reason, undefined, {
+            reasonChoice: choice.selectedId,
+            reasonText: choice.text,
+          });
         }}
         cancel={() => {
           cancel("changes");
@@ -124,14 +132,15 @@ export function ResultVerdictActions({
   if (mode === "decline" && canDecline)
     return (
       <ReasonForm
-        key="decline"
+        key={editorKeys?.decline ?? "decline"}
         form={{
           label: compactTaskKey
             ? "Why are you declining this result?"
             : "Why decline?",
           variant: "required",
           options: declineResult,
-          placeholder: "Say it in your own words",
+          choiceRequired: boundDecline,
+          placeholder: boundDecline ? undefined : "Say it in your own words",
           duplicatePlaceholder: "Which task? Enter its task key",
           duplicateKind: "task",
           submit: "Decline result",
@@ -149,8 +158,14 @@ export function ResultVerdictActions({
             ? { blockedLabel: "Add a reason to decline", tone: "danger" }
             : undefined
         }
-        send={(reason) => {
-          onDecide("declined", reason);
+        send={(reason, choice) => {
+          onDecide("declined", reason, undefined, {
+            reasonChoice: choice.selectedId,
+            reasonText:
+              !boundDecline || choice.selectedId === "duplicate"
+                ? choice.text
+                : undefined,
+          });
         }}
         cancel={() => {
           cancel("decline");

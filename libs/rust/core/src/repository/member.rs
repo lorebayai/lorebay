@@ -4,7 +4,9 @@ use sea_orm::{
     FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::domain::stored::stored_id;
 use crate::entity::member::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
@@ -35,7 +37,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         if self.connection.get_database_backend() == DbBackend::Postgres {
             // The immutable owner row serializes writes when a new target has no membership yet.
             Entity::find()
-                .filter(Column::SpaceId.eq(space_id))
+                .filter(Column::SpaceId.eq(stored_id(space_id)))
                 .order_by_asc(Column::Id)
                 .lock_exclusive()
                 .all(self.connection)
@@ -91,7 +93,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn delete(&self, id: &str) -> Result<(), DbErr> {
+    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }
@@ -102,8 +104,8 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         account_id: &str,
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::SpaceId.eq(space_id))
-            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::SpaceId.eq(stored_id(space_id)))
+            .filter(Column::AccountId.eq(stored_id(account_id)))
             .one(self.connection)
             .await
     }
@@ -115,7 +117,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::SpaceNumber.gt(after))
             .order_by_asc(Column::SpaceNumber)
             .limit(limit)
@@ -129,7 +131,7 @@ impl<C: ConnectionTrait> MemberRepository<'_, C> {
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
         Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().cloned()))
+            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
             .exec(self.connection)
             .await?;
         Ok(())
@@ -157,9 +159,9 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
             SpacePerson::Table,
             Expr::col((Entity, Column::AccountId)).equals((SpacePerson::Table, SpacePerson::Id)),
         )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(space_id))
+        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space_id)))
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
-        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(tenant));
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(stored_id(tenant)));
     let mut agents = Query::select();
     agents
         .column((SpacePerson::Table, SpacePerson::Username))
@@ -179,9 +181,9 @@ fn roster_query(tenant: &str, space_id: &str) -> SelectStatement {
             Expr::col((Entity, Column::AccountId))
                 .equals((AgentSignIn::Table, AgentSignIn::AccountId)),
         )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(space_id))
+        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space_id)))
         .and_where(Expr::col((SpacePerson::Table, SpacePerson::RemovedAt)).is_null())
-        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(tenant));
+        .and_where(Expr::col((SpacePerson::Table, SpacePerson::TenantId)).eq(stored_id(tenant)));
     people.union(UnionType::All, agents).to_owned()
 }
 

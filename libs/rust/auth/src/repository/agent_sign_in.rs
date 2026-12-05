@@ -3,8 +3,12 @@ use sea_orm::{
     QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::domain::id::decode_random_id;
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::agent_sign_in::{ActiveModel, Column, Entity, Model};
+use crate::entity::oauth_client;
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -18,21 +22,22 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         account_id: &str,
         after: Option<&str>,
         limit: u64,
-    ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::AccountId.eq(account_id));
+    ) -> Result<Vec<(Model, Option<oauth_client::Model>)>, DbErr> {
+        let mut query = Entity::find().filter(Column::AccountId.eq(stored_id(account_id)));
         if let Some(name) = after {
             query = query.filter(Column::Name.gt(name));
         }
         query
             .order_by_asc(Column::Name)
             .limit(limit)
+            .find_also_related(oauth_client::Entity)
             .all(self.connection)
             .await
     }
 
     pub async fn delete_by_name(&self, account_id: &str, name: &str) -> Result<u64, DbErr> {
         Ok(Entity::delete_many()
-            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::Name.eq(name))
             .exec(self.connection)
             .await?
@@ -41,7 +46,7 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
 
     pub async fn by_random_id(&self, random_id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::RandomId.eq(random_id))
+            .filter(Column::RandomId.eq(decode_random_id(random_id)))
             .one(self.connection)
             .await
     }
@@ -52,13 +57,13 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         name: &str,
     ) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::AccountId.eq(account_id))
+            .filter(Column::AccountId.eq(stored_id(account_id)))
             .filter(Column::Name.eq(name))
             .one(self.connection)
             .await
     }
 
-    pub async fn delete_by_id(&self, id: &str) -> Result<(), DbErr> {
+    pub async fn delete_by_id(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }
@@ -81,7 +86,7 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn delete(&self, id: &str, account_id: &str) -> Result<u64, DbErr> {
+    pub async fn delete(&self, id: Uuid, account_id: Uuid) -> Result<u64, DbErr> {
         Ok(Entity::delete_by_id(id)
             .filter(Column::AccountId.eq(account_id))
             .exec(self.connection)
@@ -91,7 +96,7 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
 
     pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
         Ok(Entity::delete_many()
-            .filter(Column::RefreshExpiresAt.lte(now))
+            .filter(Column::RefreshExpiresAt.lte(stored_time(now)?))
             .exec(self.connection)
             .await?
             .rows_affected)
@@ -99,7 +104,7 @@ impl<C: ConnectionTrait> AgentSignInRepository<'_, C> {
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
         Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().cloned()))
+            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
             .exec(self.connection)
             .await?;
         Ok(())

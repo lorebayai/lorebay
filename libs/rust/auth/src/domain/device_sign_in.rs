@@ -15,6 +15,7 @@ use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
 use super::{TENANT_ID, primary_key};
 use crate::AuthState;
+use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
 use crate::rate_limit::{
     DEVICE_SIGN_IN_PREFIX, DEVICE_VERIFICATION_PREFIX, RateLimitError, check_rate_limit,
@@ -103,10 +104,10 @@ pub(crate) async fn request_device_code(
             user_code_hash: Set(sha256_hex(normalize_user_code(&codes.user_code).expose())),
             status: Set(DeviceStatus::Pending.as_str().to_owned()),
             account_id: Set(None),
-            created_at: Set(now),
-            expires_at: Set(
-                now + state.config.device_request_lifetime_seconds as i64 * MILLIS_PER_SECOND
-            ),
+            created_at: Set(stored_time(now)?),
+            expires_at: Set(stored_time(
+                now + state.config.device_request_lifetime_seconds as i64 * MILLIS_PER_SECOND,
+            )?),
             poll_interval_seconds: Set(state.config.device_poll_interval_seconds as i64),
             last_polled_at: Set(None),
         };
@@ -152,11 +153,13 @@ pub(crate) async fn read_device_request(
         .build()
         .by_user_hash(&sha256_hex(normalized.expose()))
         .await?
-        .filter(|row| row.expires_at > now && row.status == DeviceStatus::Pending.as_str())
+        .filter(|row| {
+            wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
+        })
         .ok_or(DeviceError::InvalidUserCode)?;
     Ok(DeviceDetails::builder()
         .user_code(display_user_code(&normalized))
-        .created_at(row.created_at)
+        .created_at(wire_time(row.created_at))
         .build())
 }
 
@@ -183,12 +186,14 @@ pub(crate) async fn decide_device_request(
     let row = repository
         .by_user_hash(&sha256_hex(normalize_user_code(&input.user_code).expose()))
         .await?
-        .filter(|row| row.expires_at > now && row.status == DeviceStatus::Pending.as_str())
+        .filter(|row| {
+            wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
+        })
         .ok_or(DeviceError::InvalidUserCode)?;
     let mut model: ActiveModel = row.into();
     let status = match decision {
         DeviceDecision::Approve => {
-            model.account_id = Set(Some(caller.account_id.clone()));
+            model.account_id = Set(Some(require_stored_id(&caller.account_id)?));
             DeviceStatus::Approved
         }
         DeviceDecision::Decline => DeviceStatus::Declined,
@@ -215,7 +220,7 @@ pub(crate) async fn exchange_device_code(
         .await?
         .ok_or(DeviceError::InvalidGrant)?;
     let now = now_millis().map_err(anyhow::Error::from)?;
-    if row.expires_at <= now {
+    if wire_time(row.expires_at) <= now {
         return Err(DeviceError::ExpiredToken);
     }
     let status = DeviceStatus::try_from(row.status.as_str())?;
@@ -224,11 +229,11 @@ pub(crate) async fn exchange_device_code(
     }
     let too_fast = row
         .last_polled_at
-        .is_some_and(|last| now - last < row.poll_interval_seconds * MILLIS_PER_SECOND);
+        .is_some_and(|last| now - wire_time(last) < row.poll_interval_seconds * MILLIS_PER_SECOND);
     if too_fast || matches!(status, DeviceStatus::Pending) {
         let interval = row.poll_interval_seconds;
         let mut model: ActiveModel = row.into();
-        model.last_polled_at = Set(Some(now));
+        model.last_polled_at = Set(Some(stored_time(now)?));
         if too_fast {
             model.poll_interval_seconds = Set(interval.saturating_add(SLOW_DOWN_SECONDS));
         }
@@ -241,7 +246,7 @@ pub(crate) async fn exchange_device_code(
         });
     }
     let tokens = complete_device_request(state, &transaction, &row).await?;
-    repository.delete(&row.id).await?;
+    repository.delete(row.id).await?;
     transaction.commit().await?;
     Ok(tokens)
 }
@@ -296,8 +301,8 @@ async fn complete_device_request(
     transaction: &DatabaseTransaction,
     row: &Model,
 ) -> Result<Tokens, DeviceError> {
-    let account_id = row.account_id.as_deref().ok_or(DeviceError::InvalidGrant)?;
-    let account = person_by_id(transaction, TENANT_ID, account_id)
+    let account_id = row.account_id.as_ref().ok_or(DeviceError::InvalidGrant)?;
+    let account = person_by_id(transaction, TENANT_ID, &account_id.to_string())
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(DeviceError::InvalidGrant)?;

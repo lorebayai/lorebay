@@ -1,0 +1,292 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { FocusedPage } from "@lorebay/ui/focused-page";
+import { Icon } from "@lorebay/ui/icon";
+import { Link } from "@lorebay/ui/link";
+import { Logo } from "@lorebay/ui/logo";
+import type { RoadActor } from "@lorebay/ui/goal-live-road";
+import { ArrowLeft } from "lucide-react";
+import { useLayoutEffect, useRef, useState } from "react";
+import { OfflineNotice } from "../../../../shell/state-view";
+import {
+  viewStateKey,
+  followRouteLink,
+} from "../../../../shell/route-navigation";
+import {
+  GoalDecisionNotice,
+  type useGoalDecisionSubmission,
+} from "../../goals/confirm-achieved/confirm-achieved-view";
+import { ProofCheck } from "../../requests/step-up/evidence";
+import { ReasonForm } from "../../requests/waiting-on-you/decision-reason";
+import {
+  claimedChecks,
+  goalProofKey,
+  matchedClaimPasses,
+  stepUpChannel,
+  type StepUpRequest,
+  type StepUpState,
+} from "../../requests/step-up/model";
+import {
+  StepUpView,
+  useStepUpScope,
+  type StepUpViewProps,
+} from "../../requests/step-up/step-up-view";
+import { PersonLine } from "./request-panel";
+import styles from "./layout.module.css";
+import stepUpStyles from "../../requests/step-up/step-up.module.css";
+import panel from "./panel-content.module.css";
+
+const tints = { "tint-1": 1, "tint-2": 2, "tint-3": 3 } as const;
+
+function actorOf(actor: StepUpRequest["asker"]): RoadActor {
+  if ("initials" in actor)
+    return { name: actor.name, initials: actor.initials };
+  const tone = actor.tone;
+  return {
+    name: actor.name,
+    harness: actor.harness,
+    tint: tone && tone in tints ? tints[tone] : 1,
+  };
+}
+
+type FocusedProps = Omit<StepUpViewProps, "view"> & {
+  view: Extract<StepUpState, { state: "pending" | "decided" }>;
+  submission: ReturnType<typeof useGoalDecisionSubmission>;
+};
+
+export function FocusedConfirmation({ submission, ...props }: FocusedProps) {
+  const scope = useStepUpScope(props);
+  const subject = props.view.request.subject;
+  const binding = viewStateKey(
+    props.namespace,
+    props.spaceId,
+    props.requestId,
+    props.targetId,
+    subject.kind === "goal" ? goalProofKey(subject) : undefined,
+  );
+  const { spaceId } = scope;
+  if (!scope.canRead || !spaceId || subject.kind !== "goal")
+    return <StepUpView {...props} />;
+  return (
+    <ScopedConfirmation
+      key={viewStateKey(binding, scope.canDecide, scope.proofAccessKey)}
+      {...props}
+      scope={scope}
+      spaceId={spaceId}
+      submission={submission}
+    />
+  );
+}
+
+function ScopedConfirmation({
+  view,
+  scope,
+  submission,
+  ...props
+}: FocusedProps & {
+  scope: ReturnType<typeof useStepUpScope>;
+  spaceId: string;
+}) {
+  const { request } = view;
+  const { subject } = request;
+  const {
+    online,
+    onRecovery,
+    onDecide,
+    onGoalDecision,
+    onBack,
+    phone = false,
+    initialForm,
+  } = props;
+  const { canDecide } = scope;
+  const [reason, setReason] = useState(() =>
+    initialForm ? { focusOnOpen: false } : undefined,
+  );
+  const [passes, setPasses] = useState<ReadonlySet<string>>(() => new Set());
+  const heading = useRef<HTMLHeadingElement>(null);
+  const decline = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    heading.current?.focus({ preventScroll: true });
+  }, []);
+
+  if (view.state === "decided" || subject.kind !== "goal")
+    return (
+      <StepUpView
+        {...props}
+        view={view}
+        focusReceipt={submission.pending || props.focusReceipt}
+      />
+    );
+
+  const { preview } = subject;
+  const required = claimedChecks(preview);
+  const checked = matchedClaimPasses(preview, passes);
+  const left = required.length - checked.length;
+  const disabled = !online || submission.pending;
+  const density = phone && required.length ? undefined : "compact";
+  const asker = actorOf(request.asker);
+  function submit(action: "confirm" | "declined", words?: string) {
+    if (!canDecide || disabled || (action === "confirm" && left > 0)) return;
+    submission.submit(() => {
+      const intent = {
+        requestId: request.id,
+        action,
+        operation: action === "confirm" ? "confirm_goal" : "not_yet_goal",
+        version: preview.revision,
+        channel: stepUpChannel(request.openedFrom),
+        ...(action === "confirm" ? { passes: checked } : {}),
+        reason: words || undefined,
+      } as const;
+      if (onGoalDecision) return onGoalDecision(intent);
+      onDecide(intent);
+    });
+  }
+
+  return (
+    <FocusedPage
+      appearance="record"
+      titleSize="section"
+      brand={
+        <div className={styles.confirmationBrand}>
+          <Logo />
+          {scope.targetHref && (
+            <div className={styles.confirmationReturn}>
+              <Link
+                href={scope.targetHref}
+                onClick={(event) => {
+                  if (scope.targetHref)
+                    followRouteLink(event, scope.targetHref, onBack);
+                }}
+              >
+                <span className={styles.confirmationReturnLabel}>
+                  <Icon icon={ArrowLeft} size="sm" /> Back to goal
+                </span>
+              </Link>
+            </div>
+          )}
+        </div>
+      }
+      title={
+        <h1 ref={heading} tabIndex={-1}>
+          {subject.title}
+        </h1>
+      }
+      trust={
+        <PersonLine name={asker.name} actor={asker}>
+          {" reports done"}
+          {request.age && ` · ${request.age}`}
+        </PersonLine>
+      }
+      actionLayout="stack"
+      primaryAction={
+        canDecide && (
+          <div className={styles.confirmationActions}>
+            {reason ? (
+              <ReasonForm
+                form={{
+                  label: "What remains?",
+                  variant: "required",
+                  options: [],
+                  hint: `${asker.name} gets your words at its next call.`,
+                  submit: "Keep goal open",
+                }}
+                phone={phone}
+                actionSize="page-action"
+                actionDensity={density}
+                stacked
+                focused={{ disabled, focusOnOpen: reason.focusOnOpen }}
+                send={(words) => {
+                  submit("declined", words);
+                }}
+                cancel={() => {
+                  setReason(undefined);
+                  requestAnimationFrame(() => decline.current?.focus());
+                }}
+              />
+            ) : (
+              <div className={panel.confirmationVerdicts}>
+                {left > 0 && (
+                  <p className={panel.context} role="status">
+                    {left} to check
+                  </p>
+                )}
+                <Button
+                  variant="primary"
+                  size="page-action"
+                  density={density}
+                  disabled={disabled || left > 0}
+                  onClick={() => {
+                    submit("confirm");
+                  }}
+                >
+                  {subject.confirm}
+                </Button>
+                <Button
+                  ref={decline}
+                  size="page-action"
+                  density={density}
+                  disabled={disabled}
+                  onClick={() => {
+                    setReason({ focusOnOpen: true });
+                  }}
+                >
+                  Not yet…
+                </Button>
+              </div>
+            )}
+          </div>
+        )
+      }
+    >
+      <div className={styles.confirmationBody}>
+        <GoalDecisionNotice outcome={submission.outcome} />
+        {!online && canDecide && (
+          <OfflineNotice onRetry={onRecovery}>
+            Reconnect to decide on this request.
+          </OfflineNotice>
+        )}
+        {request.claim && (
+          <blockquote>
+            <q>{request.claim}</q>
+          </blockquote>
+        )}
+        <section aria-label={request.target.title}>
+          <ul aria-label="Goal checks" className={stepUpStyles.checks}>
+            {preview.checks.map((check) => (
+              <ProofCheck
+                key={check.key}
+                check={check}
+                base={scope.base}
+                navigation={props.navigation}
+                spaceId={props.spaceId}
+                checked={passes.has(check.key)}
+                mayCheck={canDecide}
+                disabled={disabled}
+                onCheck={(pass) => {
+                  setPasses((current) => {
+                    const next = new Set(current);
+                    if (pass) next.add(check.key);
+                    else next.delete(check.key);
+                    return next;
+                  });
+                }}
+              />
+            ))}
+          </ul>
+          {preview.effects.map((effect, index) => (
+            <p key={index}>{effect}</p>
+          ))}
+          {!!preview.spend.length && (
+            <section aria-label="Reported spend">
+              {preview.spend.map((line, index) => (
+                <p key={index}>{line}</p>
+              ))}
+            </section>
+          )}
+        </section>
+        {!canDecide && <p>This request is read-only.</p>}
+      </div>
+    </FocusedPage>
+  );
+}

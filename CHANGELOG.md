@@ -13,8 +13,14 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- Task, scratchpad and person-request list cursors with times after
+  9999-12-31 now return 400 `request.invalid_query` instead of 200 pages.
+  Person-request cursors with negative times make the same change.
 - `lorebayd` startup and shutdown log messages are now `listening`, `ready`
   and `stopped`, under the `lorebay_server` target.
+- `lorebayd` uses native ID and time columns for Core and auth data. Start
+  with an empty data directory or Postgres database; existing data is not
+  migrated.
 - Data directories and Postgres databases written by earlier releases are
   refused at startup. Start with an empty one; the users file recreates the
   accounts. This refusal takes precedence over users-file errors.
@@ -46,6 +52,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core and auth create migrations use UUID columns for IDs,
+  references and `*_by` values, and `timestamptz` columns for times on
+  Postgres. Recreate existing databases.
+- **Breaking:** `agent_sign_in.client_id` and `oauth_code.client_id` become
+  `oauth_client_id`, referencing `oauth_client.id`. A null authorization-code
+  client reference identifies the built-in CLI client.
+- **Breaking:** `lorebay_auth::TENANT_ID` is a fixed UUID string.
+- **Breaking:** Core writes require UUID strings for tenant and person IDs,
+  including `Caller.tenant_id`, `Caller.person_id`, and `add_person`'s
+  `tenant` and `id`. A write with another string returns a database error;
+  a lookup by a non-UUID ID answers not found.
 - **Breaking:** `lorebay_mcp::state` returns a `Result`, reporting a missing
   `LibraryState` or a public URL without a host or port. `McpState` holds
   Core's state and the built MCP transport and no longer implements `Default`.
@@ -61,9 +78,9 @@ that depends on a crate under `libs/rust/` can observe.
   drains connections and workers and closes the database.
 - **Breaking:** `create_data_directory`, `library_settings` and
   `library_state` are private; assemble through `Server::builder`.
-- `ServerBuilder::serve` takes a bound listener and a shutdown future.
-  `workers` and `WorkerStart` register host loops; `mcp_server_name` sets
-  the name reported to MCP clients.
+- **Breaking:** `ServerBuilder::serve` takes a bound listener and a shutdown
+  future. `workers` and `WorkerStart` register host loops; `mcp_server_name`
+  sets the name reported to MCP clients.
 - **Breaking:** `lorebay-core-migration` and `lorebay-daemon-migration` are
   removed. Core and auth export their own numbered create migrations through
   `migrations()`; apply the complete OSS set with `lorebay_server::OssMigrator`.
@@ -176,6 +193,83 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** the `create_notifications` migration changes in place to
   create the notification, code, code length, read state and preference
   tables. Recreate databases that already applied it.
+- **Breaking:** the `create_notifications` migration also creates tables
+  for email delivery intents, batching windows, relay items and digest
+  settings. It adds a digest fan-out bookmark with an index for resuming
+  interrupted slots, digest period progress, and indexes for due claims,
+  batching and relay partitions. Recreate databases that already applied it.
+- **Breaking:** `lorebay_notifications::Notifier` offers one channel, email.
+  `Channel::Webhook` is removed. `NotifierCapabilities` lists the offered
+  email classes and `Notifier::from` supplies each class's full
+  `Lorebay <address>` identity. `RenderedEmail` replaces
+  `RenderedNotification` with class, From, To, subject, plain text, HTML
+  and an optional one-click unsubscribe URL. `deliver` returns
+  `Delivery::Sent`, `Retry` or `Failed` in place of `Result<()>`.
+- **Breaking:** `RecipientDirectory::email_accounts` replaces
+  `verified_addresses` with typed account status and verified-address
+  reads. Implement `read_notifications` to return current access, request
+  state and render facts scoped to the recipient and namespace.
+  `AddressRead::send` replaces `still_owed` with an ended or owed state
+  and an optional transient action. Each attempt reads that action fresh
+  and uses it only in the outgoing render. Debug output for
+  `RenderedText`, `Action` and `Link` omits their contents.
+- **Breaking:** the notification consumer writes independent delivery
+  intents and relay items for supported email classes and recomputes
+  digest scheduling on Profile changes. Its library handler version is
+  2. `PipelineSettings` adds notifier capabilities, a clock and a digest
+  timer, with defaults for each. `RelayCopy` adds `QuestionAnswer`.
+- `lorebay_notifications::DeliveryWorker` claims due intents, rechecks
+  current recipient state and preferences, and sends outside database
+  writes. Attempts can retry for up to 24 hours after the intent is due.
+  The worker records an outcome only for its current claim and clears
+  stored recipient addresses when an intent settles. Blank addresses and
+  addresses containing control characters fail without a send. Batched requests
+  get five individual emails per person, tenant and agent within a
+  one-hour window, followed by one summary.
+- `NotifierConfig` and `MailgunNotifier` provide Mailgun sending with
+  separate Security, Transactional and Activity identities and keys.
+  The adapter disables tracking and bounds receipt reads. An accepted
+  email with an oversized or unreadable receipt settles without a message
+  ID. The worker honors `Retry-After`. The adapter offers email only with
+  a valid API URL and at least one usable sending identity.
+- **Breaking:** notifications `Config` gains `unsubscribe_keys` for
+  rotating base64url signing keys. The library adds signed category
+  unsubscribe links, one-click headers, and a token operation to turn
+  off the category for an active account. Unsubscribe links retain the
+  web base path and use the signed token as their sole query parameter.
+  Category email waits if keys
+  are absent. Hosts construct and register the delivery jobs explicitly.
+- Always-sent emails put the policy before the reason in plain text and
+  HTML. `always_sent` composes the settings sentence from released
+  declarations with subscribed moments and offered email classes, and
+  capitalizes the start of the sentence.
+- `lorebay_notifications::DigestJob` schedules a digest intent per tenant
+  when the notifier supports Activity email and skips accounts undergoing
+  deletion without advancing their schedule. It resumes interrupted
+  tenant fan-out with the original slot and period. `DigestSections`
+  supplies requests and changed goals around the authorized Inbox lines
+  from that namespace for a fixed digest window. The email lists the first
+  five waiting requests and counts any remaining. `set_digest_setting` stores the cadence,
+  local hour and quiet-day rule with the email choice, using the Profile
+  time zone to calculate the next slot. A setting or Profile update whose
+  schedule still matches a due slot keeps that slot. An issued scaled
+  period remains scheduled once even after its intent expires.
+- `lorebay_notifications::RelayCopyJob` schedules Transactional copies for
+  outstanding decisions. A prompt includes held answers, which otherwise
+  wait for their own local midnight and keep that slot if the job is late.
+  Only decisions from the current local day count toward that day's copy.
+  The consumer classifies answers and the job
+  commits each copy in the same account order, so a concurrent answer
+  joins the prompt or waits for release. The authorized relay read supplies
+  the agent and space for each rendered entry. Each copy includes take-back
+  guidance. A single decision has a navigation button, and several decisions
+  each have a text link.
+- `NotificationRetentionJob` keeps each event delivery intent until its
+  source event disappears and each slot intent for seven days after its
+  slot.
+- **Breaking:** notifications `retention_rules` supplies age-based rules
+  for batching windows after two hours and assigned relay items seven days
+  after their slots.
 - `lorebay-notifications` adds a checked registry for Core's account
   security and tenancy notices and Host types. Addressed types omit an
   Inbox kind, and event schema versions start at one. Org removal and
@@ -238,15 +332,14 @@ that depends on a crate under `libs/rust/` can observe.
   the root OAuth routes. Both answer a database pool or write timeout with
   503 `server.timeout` and `Retry-After: 1`. `lorebay-auth` also exports
   `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
-  `WEB_API_SURFACE`, `MCP_PATH`, `TENANT_ID`, `sync_people`, `list_options`,
+  `WEB_API_SURFACE`, `TENANT_ID`, `sync_people`, `list_options`,
   `ConsentPages` and `default_consent_pages`, `AgentCaller`, `PersonCaller`,
   `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`, `AuthError`,
   `hash_password`, `no_store_headers`, `CredentialCleanupError`,
   `RemovedCredentials` and `remove_expired_credentials`.
-- `lorebay-server` adds `consent_pages` on its builder, `create_data_directory`,
-  `library_settings` (with the host's MCP server name), `library_state`
-  and `LocalDirectory`, the URL-based file store. The builder's MCP
-  server name defaults to `Lorebay`; the daemon supplies `lorebayd`.
+- `lorebay-server` adds `consent_pages` on its builder and `LocalDirectory`,
+  the URL-based file store. The builder's MCP server name defaults to
+  `Lorebay`; the daemon supplies `lorebayd`.
 - **Breaking:** `lorebay-storage::StorageError` adds `DuplicatePurgeFunction`
   with `scope_kind`, `cause` and `name`; update exhaustive matches. Its create
   migration adds `erasure_entries`, `erasure_tombstones`, `purge_rows` and
@@ -268,12 +361,11 @@ that depends on a crate under `libs/rust/` can observe.
   page. Failed snapshots or deletes yield to later pages; only unreferenced
   old objects leave. `S3BlobStore` lists at most 1,000 objects per page.
   `retention_rules` removes done purge rows at retention's next run.
-- **Breaking:** `lorebay-core-migration`'s create migration also creates
-  `member`; a database where it already ran lacks the table and must be
-  recreated.
+- **Breaking:** Core's tenancy create migration includes `member`; recreate
+  existing databases.
 - `lorebay-core` adds member operations: `create_space_as_owner` creates a
   space and makes the caller its owner. Other operations add, change and
-  remove members, read the roster (using the Host's `agent_sign_in`), read
+  remove members, read the roster (using auth's OSS `agent_sign_in`), read
   roles and memberships, and delete memberships for account removal.
 - **Breaking:** `lorebay_core::members`, `lorebay_server::local_files`
   and `lorebay_types::public_url` are private; import their items from
@@ -378,8 +470,8 @@ that depends on a crate under `libs/rust/` can observe.
   Its builder defaults `children` to an empty slice. `lorebay-database` adds
   `LeaseConnection` and `LEASE_CLASS`.
 - **Breaking:** The library crates are renamed `lorebay-types`,
-  `lorebay-core`, `lorebay-core-migration` and `lorebay-mcp`, move to
-  `libs/rust/`, and take the workspace version.
+  `lorebay-core` and `lorebay-mcp`, move to `libs/rust/`, and take the
+  workspace version.
 - `lorebay-types` adds `Parts`, a map holding one value per type, and the
   `Unsupported` error. `lorebay-core` adds the `Entitlements` port
   with its `Unlimited` default; the `ChangeConsumer` trait with `Event`;
@@ -404,11 +496,15 @@ that depends on a crate under `libs/rust/` can observe.
   `FromRef<AppState> for RendererState` implementation. Remove the empty
   renderer router from Host composition and drop its state wiring. Use the
   `PreviewRenderer` port to supply a renderer adapter.
+- **Breaking:** `PreviewRenderer::render` takes a `RenderRequest` and streams
+  the rendition, then its facts.
+- Add the renderer sidecar (`lorebay-renderer serve`, feature `sidecar`) with
+  PDF renditions in a sandbox with no network, and its HTTP client.
 - **Breaking:** `lorebay_http::purge_expired_idempotency` is removed. Remove
   its call sites. The server drops its no-op idempotency purge job.
 - `lorebay_database::RetentionRule` names a `table` and `age_column` and
   records its retention `window` as a `Duration`. `lorebay-http`, `lorebay-auth`,
-  `lorebay-notifications`, `lorebay-audit` and `lorebay-storage` each export
+  `lorebay-audit` and `lorebay-storage` each export
   `retention_rules(&Config) -> Vec<RetentionRule>` and return an empty list.
 - **Breaking:** `lorebay_jobs::jobs` takes `Vec<RetentionRule>`. Pass the
   collected rules, or `Vec::new()` when there are none. The function returns

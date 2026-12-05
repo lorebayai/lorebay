@@ -1,0 +1,80 @@
+"use client";
+
+import { RecordList } from "@lorebay/ui/goal-live-road";
+import { AgentHarness, Mark } from "./actors";
+import { RecordRow as Row } from "@lorebay/ui/goal-live-road";
+import { openThing } from "./chapter-panel";
+import { allThings, type Ask } from "./records";
+import css from "./panel-content.module.css";
+import type { PanelSelection, LiveView } from "./view-model";
+
+export function WaitingRequestRow({
+  ask,
+  view,
+  open,
+}: {
+  ask: Ask;
+  view: LiveView;
+  open: PanelSelection;
+}) {
+  const approver = ask.waitsOn ?? view.scene.owner ?? view.scene.reader;
+  return (
+    <Row
+      title={ask.title}
+      description={`${approver} decides`}
+      line={
+        <span className={css.workByline} title={approver}>
+          <Mark name={approver} />
+          <span>
+            {approver.split(" ")[0]} <AgentHarness name={approver} /> decides
+          </span>
+          {ask.age && <span>· {ask.age}</span>}
+        </span>
+      }
+      workRequest
+      onClick={() => {
+        open({ kind: "request", id: ask.id });
+      }}
+    />
+  );
+}
+
+export function Work({ view, open }: { view: LiveView; open: PanelSelection }) {
+  const tasks = allThings(view.scene).filter((thing) =>
+    ["waiting", "working", "stopped"].includes(thing.kind),
+  );
+  return (
+    <div className={css.records}>
+      {Boolean(view.scene.otherAsks?.length) && (
+        <section className={css.group}>
+          <h3>Waiting on others</h3>
+          <RecordList>
+            {view.scene.otherAsks?.map((ask) => (
+              <WaitingRequestRow
+                key={ask.id}
+                ask={ask}
+                view={view}
+                open={open}
+              />
+            ))}
+          </RecordList>
+        </section>
+      )}
+      <section className={css.group}>
+        <h3>Tasks</h3>
+        <RecordList>
+          {tasks.map((thing) => (
+            <Row
+              key={thing.id}
+              title={thing.title}
+              line={thing.line}
+              onClick={() => {
+                openThing(view, thing, open);
+              }}
+            />
+          ))}
+        </RecordList>
+      </section>
+    </div>
+  );
+}

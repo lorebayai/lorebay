@@ -7,6 +7,7 @@ use sea_orm::{
 };
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::stored_id;
 use crate::entity::space_person::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -18,22 +19,25 @@ pub(crate) struct PersonRepository<'a, C> {
 impl<C: ConnectionTrait> PersonRepository<'_, C> {
     pub async fn all(&self, tenant: &str) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .order_by_asc(Column::Username)
             .all(self.connection)
             .await
     }
 
     pub async fn by_id(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
         Entity::find_by_id(id)
-            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .one(self.connection)
             .await
     }
 
     pub async fn by_username(&self, tenant: &str, username: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Username.eq(username))
             .one(self.connection)
             .await
@@ -41,8 +45,14 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
 
     pub async fn by_ids(&self, tenant: &str, ids: &[String]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::TenantId.eq(tenant))
-            .filter(Column::Id.is_in(ids.iter().cloned().collect::<HashSet<_>>()))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(
+                Column::Id.is_in(
+                    ids.iter()
+                        .filter_map(|id| stored_id(id))
+                        .collect::<HashSet<_>>(),
+                ),
+            )
             .all(self.connection)
             .await
     }
@@ -54,7 +64,7 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
-            .filter(Column::TenantId.eq(tenant))
+            .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::RemovedAt.is_null());
         if let Some(after) = after {
             query = query.filter(Column::Username.gt(after));
@@ -67,7 +77,10 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
     }
 
     pub async fn lock_by_id(&self, tenant: &str, id: &str) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(tenant));
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
+        let mut query = Entity::find_by_id(id).filter(Column::TenantId.eq(stored_id(tenant)));
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock(LockType::NoKeyUpdate);
         }

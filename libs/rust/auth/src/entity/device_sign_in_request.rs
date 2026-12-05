@@ -5,20 +5,19 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "device_sign_in_request")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub device_code_hash: String,
     #[sea_orm(column_type = "Text", unique)]
     pub user_code_hash: String,
     #[sea_orm(column_type = "Text")]
     pub status: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub account_id: Option<String>,
-    pub created_at: i64,
-    pub expires_at: i64,
+    pub account_id: Option<Uuid>,
+    pub created_at: DateTimeWithTimeZone,
+    pub expires_at: DateTimeWithTimeZone,
     pub poll_interval_seconds: i64,
-    pub last_polled_at: Option<i64>,
+    pub last_polled_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

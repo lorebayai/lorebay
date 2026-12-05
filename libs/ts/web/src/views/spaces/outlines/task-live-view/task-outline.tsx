@@ -1,0 +1,125 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import {
+  GoalOutline,
+  type Chapter,
+  type RoadActor,
+  type TaskOutlineProps,
+} from "@lorebay/ui/goal-live-road";
+import { ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { ChapterBody } from "./chapter-body";
+import {
+  checkpointTally,
+  type TaskLiveChapter,
+  type TaskLiveScene,
+} from "./model";
+import { TaskNow, TaskShelf, type OpenTaskRecord } from "./task-now";
+import css from "./task-live-view.module.css";
+
+export function TaskOutline({
+  scene,
+  chapters,
+  byId,
+  actor,
+  phone,
+  open,
+  active,
+  atEarlier,
+  onChapter,
+  order,
+  onOrderChange,
+}: {
+  scene: TaskLiveScene;
+  chapters: readonly Chapter[];
+  byId: ReadonlyMap<string, TaskLiveChapter>;
+  actor: (name: string) => RoadActor;
+  phone: boolean;
+  open: OpenTaskRecord;
+  active?: string;
+  atEarlier: boolean;
+  onChapter: (id?: string) => void;
+} & Pick<TaskOutlineProps["task"], "order" | "onOrderChange">) {
+  const [expanded, setExpanded] = useState(true);
+  const latest = scene.chapters.at(-1);
+  const latestOpen = expanded || latest?.id === active;
+  const anchor = latest?.records[0];
+  const chapterBody = (chapter: TaskLiveChapter) => (
+    <ChapterBody
+      chapter={chapter}
+      actor={actor}
+      open={open}
+      childrenAtChapter={scene.children.filter(
+        ({ chapter: id }) => id === chapter.id,
+      )}
+    />
+  );
+  return (
+    <GoalOutline
+      task={{
+        chapters,
+        active:
+          active && active !== latest?.id && byId.has(active)
+            ? active
+            : undefined,
+        atEarlier,
+        phone,
+        onChapter,
+        order,
+        onOrderChange,
+        current: latest && (
+          <>
+            <TaskNow
+              scene={scene}
+              chapter={latest}
+              actor={actor}
+              open={open}
+              onDetail={() => {
+                if (active === latest.id) onChapter(undefined);
+                setExpanded(!latestOpen);
+              }}
+              incoming={false}
+              outline
+            />
+            {latestOpen && chapterBody(latest)}
+            {scene.canSuggest && !scene.terminal && anchor && (
+              <Button
+                className={css.outlineSuggest}
+                size="page-action"
+                density="compact"
+                variant="ghost"
+                trailingIcon={ChevronRight}
+                onClick={() => {
+                  open({
+                    kind: "suggest",
+                    id: anchor.id,
+                    revision: anchor.revision,
+                  });
+                }}
+              >
+                Suggest…
+              </Button>
+            )}
+          </>
+        ),
+        renderChapter: (chapter) => {
+          const record = byId.get(chapter.id);
+          return record && chapterBody(record);
+        },
+        tally: (chapter) => {
+          const record = byId.get(chapter.id);
+          return record ? checkpointTally(record) || "No records yet" : "";
+        },
+        shelf: (
+          <TaskShelf
+            scene={scene}
+            actor={actor(scene.agent)}
+            open={open}
+            outline
+          />
+        ),
+      }}
+    />
+  );
+}

@@ -1,0 +1,273 @@
+import type { ReactNode } from "react";
+import type { VerbCount } from "@lorebay/ui/verb-counts";
+import type { FilterField, FilterSelections } from "@lorebay/ui/filter-bar";
+import type { KindActor } from "@lorebay/ui/kind-mark";
+import type { ProvenanceSegment } from "@lorebay/ui/provenance-line";
+import type {
+  ManagementMode,
+  RequestTransfer,
+} from "../../../spaces/requests/hand-off/hand-off-view";
+import type {
+  DecisionDetails,
+  HeldPick,
+  Outcome,
+  Receipt,
+  Request,
+  Settled,
+} from "../../../spaces/requests/request";
+import type { RouteNavigation } from "../../../../shell/route-navigation";
+import type { AppFrameProps } from "../../../../shell/app-frame";
+import type { Activity, ReadActivityTime } from "./activity";
+
+export type InboxTab = "waiting" | "all";
+export type InboxFilterChoices = {
+  id: string;
+  label: string;
+  options: readonly { value: string; label: string }[];
+};
+export type InboxOrder = "default" | "oldest" | "space" | "kind";
+export type InboxSelection = {
+  id: string;
+  section: "queue" | "resolved" | "all";
+};
+export type InboxWriteRetry = {
+  id: string;
+  key: string;
+  detail: string;
+  run: () => void;
+  disabled?: boolean;
+};
+export type InboxStatus =
+  "ready" | "loading" | "list-error" | "stale" | "no-access";
+export type OlderStatus = "idle" | "loading" | "error" | "done";
+export type InboxFrameOptions = Omit<
+  AppFrameProps,
+  | "children"
+  | "counts"
+  | "released"
+  | "restrictedTo"
+  | "area"
+  | "title"
+  | "onInboxKey"
+  | "onInboxNavigate"
+  | "scrollPhoneWorkspace"
+  | "singleKeyShortcuts"
+  | "onSingleKeyShortcutsChange"
+>;
+
+type FramedInbox = {
+  frame: InboxFrameOptions;
+  singleKeyShortcuts: boolean;
+  onSingleKeyShortcutsChange: (enabled: boolean) => void;
+  counts: AppFrameProps["counts"];
+};
+
+type UnframedInbox = {
+  [Field in keyof FramedInbox]?: never;
+};
+
+export type InboxViewProps = InboxContentProps & (FramedInbox | UnframedInbox);
+
+interface InboxContentProps {
+  namespaceId: string;
+  navigation: RouteNavigation;
+  webBase?: string;
+  backHref?: string;
+  homeHref?: string;
+  phone: boolean;
+  requests: readonly Request[];
+  outcomes: Readonly<Record<string, Outcome | undefined>>;
+  heldPicks: Readonly<Record<string, HeldPick | undefined>>;
+  recentOutcomes: ReadonlySet<string>;
+  settledChanges: Readonly<Record<string, Settled | undefined>>;
+  /** The All window in the caller’s merged order, including requests. */
+  updates: readonly Activity[];
+  addressedActivity?: Activity;
+  focusedActivity?: Activity;
+  resolved: readonly Activity[];
+  unread: ReadonlySet<string>;
+  spaces: Readonly<Record<string, { name: string; href: string }>>;
+  actors: Readonly<Record<string, KindActor>>;
+  provenance: Readonly<Record<string, readonly ProvenanceSegment[]>>;
+  readTime: ReadActivityTime;
+  /** Waiting total for this namespace, independent of the loaded window. */
+  count: number;
+  head?: {
+    blocking: number;
+    other?: number;
+    oldest?: string;
+    verbs?: readonly VerbCount[];
+    alsoDecide?: number;
+    resolved?: number;
+  };
+  filterFields?: readonly FilterField[];
+  filterChoices?: readonly InboxFilterChoices[];
+  filterCount?: (filters: FilterSelections) => number;
+  /** The newest visible update code, in the caller’s authorized order. */
+  markThrough?: string;
+  shortcutsEnabled?: boolean;
+  decisions?: Readonly<Record<string, InboxRequestActions | undefined>>;
+  canDecide?: (request: Request) => boolean;
+  tab: InboxTab;
+  allTab?: boolean;
+  filters: FilterSelections;
+  order: InboxOrder;
+  selected?: InboxSelection;
+  status?: InboxStatus;
+  older?: OlderStatus;
+  failedSpaceFilter?: boolean;
+  firstRun?: boolean;
+  offline?: boolean;
+  remoteOutcome?: string;
+  errors?: Readonly<Record<string, string | undefined>>;
+  unavailable?: Readonly<Record<string, Receipt | undefined>>;
+  receiptTrails?: Readonly<Record<string, Receipt["trail"]>>;
+  notes?: Readonly<Record<string, string | undefined>>;
+  takenBack?: string;
+  alsoDecide?: readonly Request[];
+  chatHints?: Readonly<Record<string, string | undefined>>;
+  management?: Readonly<
+    Record<
+      string,
+      { transfer?: RequestTransfer; canAcknowledge?: boolean } | undefined
+    >
+  >;
+  focusRetry?: { id: string; run: () => void; detail?: string };
+  writeRetries?: readonly InboxWriteRetry[];
+  recordDialog?: { id: string; content: ReactNode };
+  detailNavigation?: { id: string; value: RouteNavigation };
+  history?: Readonly<Record<string, readonly Activity[] | undefined>>;
+  editor?: { id: string; key: string; ready?: object };
+  answerDays?: readonly string[];
+  initiallyOpen?: boolean;
+  initiallyResolved?: boolean;
+  initiallyAlsoDecide?: boolean;
+  initialDecisionForm?: number;
+  initialKnowledgeDecline?: boolean;
+  initialWriteAnswer?: boolean;
+  initiallyManage?: ManagementMode;
+  initiallyMenu?: boolean;
+  initiallyShowEffects?: boolean;
+  scrollTo?: "older" | "resolved" | "also";
+  destinationStatus?: string;
+  onTabChange: (tab: InboxTab) => void;
+  onFiltersChange: (filters: FilterSelections) => void;
+  onOrderChange: (order: InboxOrder) => void;
+  onSelect: (selection: InboxSelection) => void;
+  onDecision: (
+    subject: InboxRequestSubject,
+    binding: InboxDecisionBinding,
+    answer: string,
+    details?: DecisionDetails,
+  ) =>
+    InboxDecisionResult | undefined | Promise<InboxDecisionResult | undefined>;
+  onUndo: (
+    subject: InboxRequestSubject,
+    binding: InboxDecisionBinding,
+  ) => void | Promise<void>;
+  onTakeBack?: (
+    subject: InboxSubject,
+    binding: InboxDecisionBinding,
+  ) => void | Promise<void>;
+  onUndoTakeBack?: (
+    subject: InboxSubject,
+    binding: InboxDecisionBinding,
+  ) => void | Promise<void>;
+  onLeaveOutcome: (id: string) => void;
+  onReadChange: (subject: InboxSubject, read: boolean) => void | Promise<void>;
+  onMarkAllRead: (through: InboxSubject) => void | Promise<void>;
+  onLoadOlder?: () => void;
+  onRetry: (target: "list" | "space" | "connection") => void;
+  onTransfer?: (
+    subject: InboxRequestSubject,
+    person: string,
+    reason: string,
+  ) => void | Promise<void>;
+  onAnswerLater?: (
+    subject: InboxRequestSubject,
+    day: string,
+  ) => void | Promise<void>;
+}
+
+export type InboxSubject = {
+  namespaceId: string;
+  id: string;
+  spaceId?: string;
+};
+export type InboxRequestSubject = InboxSubject & { targetId: string };
+
+/** An operation and the version authorized for the exact decision being shown. */
+export type InboxDecisionBinding = {
+  operation: string;
+  version: string | number;
+  targetId?: string;
+  label?: string;
+  accessibleName?: string;
+};
+
+export type InboxRequestActions = {
+  inline?: Readonly<Record<string, InboxDecisionBinding | undefined>>;
+  changes?: Readonly<
+    Record<
+      string,
+      | { approve?: InboxDecisionBinding; decline?: InboxDecisionBinding }
+      | undefined
+    >
+  >;
+  approveRemaining?: InboxDecisionBinding;
+  approveBlocked?: string;
+  undo?: InboxDecisionBinding;
+};
+
+export type InboxDecisionResult = {
+  outcome: Outcome;
+  held?: HeldPick;
+  undo?: InboxDecisionBinding;
+};
+
+export function requestSubject(
+  namespaceId: string,
+  request: Request,
+  binding?: InboxDecisionBinding,
+): InboxRequestSubject {
+  return {
+    namespaceId,
+    id: request.id,
+    spaceId: request.target.spaceId || undefined,
+    targetId: binding?.targetId ?? request.id,
+  };
+}
+
+export const countLabel = (count: number) =>
+  count > 99 ? "99+" : String(count);
+
+export function requestWaits(
+  request: Request,
+  outcomes: InboxViewProps["outcomes"],
+  heldPicks: InboxViewProps["heldPicks"],
+): boolean {
+  return (
+    (!outcomes[request.id] || !!heldPicks[request.id]) &&
+    (!request.fold ||
+      request.fold.some((child) => requestWaits(child, outcomes, heldPicks)))
+  );
+}
+
+export function requestWords(request: Request, viewed = 0) {
+  if (request.fold || request.person || request.ownAgentApproval)
+    return request.question;
+  if (request.changes)
+    return `${String(request.changes.length)} changes · ${String(viewed)} of ${String(request.changes.length)} viewed`;
+  return `“${request.question}”`;
+}
+
+export function quietOutcome(outcome: Outcome) {
+  return (
+    outcome.message ??
+    `${outcome.verb} ${outcome.answer} · ${outcome.channel ?? "on the web"}`
+  );
+}
+
+export function lowerInitial(words: string) {
+  return words.charAt(0).toLowerCase() + words.slice(1);
+}

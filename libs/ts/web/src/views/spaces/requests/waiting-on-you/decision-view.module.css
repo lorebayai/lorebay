@@ -72,6 +72,26 @@
   margin-block: 0 var(--space-xs);
 }
 
+.goalChecks {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goalChecks > li {
+  display: grid;
+  gap: var(--space-2xs);
+  padding-block: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.goalFinding {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
 .editor {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

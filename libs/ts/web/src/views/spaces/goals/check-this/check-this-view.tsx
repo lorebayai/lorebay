@@ -1,0 +1,312 @@
+"use client";
+
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  viewStateKey,
+  allowedSourceHref,
+  sceneRouteHref,
+  sceneScopeKey,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import { isReleased } from "../../../../release";
+import type { OverlayLifecycle } from "../../../../shell/overlay-presence";
+import { Button } from "@lorebay/ui/button";
+import { Input } from "@lorebay/ui/input";
+import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
+import { RadioGroup, RadioOption } from "@lorebay/ui/radio-group";
+import { measure, meetsTarget, targetWords } from "@lorebay/ui/target-readings";
+import { Textarea } from "@lorebay/ui/textarea";
+import { Paperclip } from "lucide-react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
+import { CheckAuthor } from "../goal-page/check-author";
+import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
+import type { GoalCheck } from "../goal-page/goal-model";
+import css from "../decision-shell/decision-shell.module.css";
+
+type Verdict = "passed" | "failed";
+export interface CheckFinding {
+  checkId: string;
+  wordingVersion: string;
+  verdict?: Verdict;
+  evidenceVerdict?: Verdict;
+  reading?: number;
+  note: string;
+  file?: File;
+}
+
+export interface CheckThisViewProps extends SceneNavigation {
+  goalKey: string;
+  checkScope: { spaceId: string; goalKey: string; checkId: string };
+  check: GoalCheck;
+  goal: ReactNode;
+  wordingVersion: string;
+  changed?: boolean;
+  canDecide?: boolean;
+  decider?: string;
+  phone: boolean;
+  initialNote?: string;
+  error?: string;
+  onClose: () => void;
+  onSave: (finding: CheckFinding) => void;
+  lifecycle?: OverlayLifecycle;
+}
+
+export function CheckThisView(props: CheckThisViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const base = props.webBase ?? frameBase;
+  const { check, checkScope, spaceId, goalKey, navigation } = props;
+  if (
+    !navigation.permissions?.has("write_content") ||
+    !isReleased("goal_check_forms", navigation.released) ||
+    !sceneRouteHref(base, props, "goal", goalKey) ||
+    checkScope.spaceId !== spaceId ||
+    checkScope.goalKey !== goalKey ||
+    checkScope.checkId !== check.id
+  )
+    return null;
+  const href = allowedSourceHref(
+    base,
+    navigation,
+    check.proof?.href,
+    undefined,
+    { spaceId },
+  );
+  return (
+    <ScopedCheckThis
+      key={sceneScopeKey(props, goalKey + "/" + check.id)}
+      {...props}
+      proofHref={href}
+    />
+  );
+}
+
+function ScopedCheckThis({
+  check,
+  goal,
+  wordingVersion,
+  changed,
+  canDecide,
+  decider,
+  phone,
+  initialNote = "",
+  error,
+  onClose,
+  onSave,
+  lifecycle,
+  proofHref,
+}: CheckThisViewProps & { proofHref?: string }) {
+  const id = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [note, setNote] = useState(initialNote);
+  const [reading, setReading] = useState("");
+  const [file, setFile] = useState<File>();
+  const proofVersion = viewStateKey(
+    wordingVersion,
+    check.title,
+    check.target?.direction,
+    check.target?.unit,
+    check.target?.target,
+    decider,
+    canDecide,
+  );
+  const [version, setVersion] = useState(proofVersion);
+  const [verdict, setVerdict] = useState<Verdict>();
+  const [formError, setFormError] = useState<string>();
+  const [dismissedError, setDismissedError] = useState<string>();
+  const visibleError =
+    formError ?? (error !== dismissedError ? error : undefined);
+  if (version !== proofVersion) {
+    setVersion(proofVersion);
+    setVerdict(undefined);
+    setReading("");
+    setNote("");
+    setFile(undefined);
+    setFormError(undefined);
+  }
+  const target = check.target;
+  const evidenceOnly = Boolean(decider && !canDecide);
+  function submit() {
+    if (lifecycle?.open === false) return;
+    if (!note.trim() && !file) {
+      setFormError("Add a link, a note or a file.");
+      return;
+    }
+    const finding: CheckFinding = {
+      checkId: check.id,
+      wordingVersion,
+      note: note.trim(),
+      file,
+    };
+    if (target) {
+      const parts = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*(\S+)?$/u.exec(
+        reading.trim(),
+      );
+      const value = Number(parts?.[1]);
+      if (!Number.isFinite(value)) {
+        setFormError(
+          `Not recorded. A reading needs a value in ${target.unit}.`,
+        );
+        return;
+      }
+      const unit = parts?.[2];
+      if (unit && unit !== target.unit) {
+        setFormError(
+          `Not recorded. This check takes readings in ${target.unit}, rather than ${unit}.`,
+        );
+        return;
+      }
+      finding.reading = value;
+      finding.verdict = meetsTarget(value, target.direction, target.target)
+        ? "passed"
+        : "failed";
+    } else {
+      if (!verdict) {
+        setFormError("Choose Pass or Fail.");
+        return;
+      }
+      if (evidenceOnly) finding.evidenceVerdict = verdict;
+      else finding.verdict = verdict;
+    }
+    setDismissedError(undefined);
+    onSave(finding);
+  }
+  return (
+    <DecisionShell
+      {...lifecycle}
+      title={check.title}
+      context={goal}
+      phone={phone}
+      onClose={onClose}
+      actions={
+        <>
+          <Button
+            variant="primary"
+            size={phone ? "touch" : "lg"}
+            type="submit"
+            form={id}
+          >
+            {evidenceOnly ? "Add evidence" : "Save check"}
+          </Button>
+          <Cancel phone={phone} onClick={onClose} />
+        </>
+      }
+    >
+      <form
+        id={id}
+        className={css.form}
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          submit();
+        }}
+      >
+        {changed && (
+          <Notice tone="warning" role="alert">
+            The wording changed. Read it and choose again.
+          </Notice>
+        )}
+        {target && (
+          <p>
+            {targetWords(target.direction, target.target, target.unit)} ·
+            baseline {measure(target.baseline, target.unit)}
+          </p>
+        )}
+        {check.proof && <p>Proof to look for · {check.proof.label}</p>}
+        {check.by && check.proof && !changed && (
+          <div className={css.finding}>
+            <CheckAuthor check={check} />
+            <Link href={proofHref} render={proofHref ? undefined : <span />}>
+              {check.state === "claimed" ? "Claimed a pass" : "Latest evidence"}
+              {check.observedOn && ` · ${check.observedOn}`}
+            </Link>
+          </div>
+        )}
+        {evidenceOnly && (
+          <Notice>
+            Only {decider} decides this check. Yours shows beside it as
+            evidence.
+          </Notice>
+        )}
+        {target ? (
+          <div className={css.field}>
+            <label htmlFor={id + "-reading"}>What did you find?</label>
+            <div className={css.reading}>
+              <Input
+                id={id + "-reading"}
+                inputMode="decimal"
+                value={reading}
+                onValueChange={(value) => {
+                  setReading(value);
+                  setFormError(undefined);
+                  setDismissedError(error);
+                }}
+              />
+              <span>{target.unit}</span>
+            </div>
+          </div>
+        ) : (
+          <RadioGroup
+            aria-label="What did you find?"
+            value={verdict ?? ""}
+            size={phone ? "phone" : "default"}
+            onValueChange={(value) => {
+              if (value === "passed" || value === "failed") {
+                setVerdict(value);
+                setFormError(undefined);
+                setDismissedError(error);
+              }
+            }}
+          >
+            <RadioOption value="passed" label="Pass" />
+            <RadioOption value="failed" label="Fail" />
+          </RadioGroup>
+        )}
+        <div className={css.field}>
+          <label htmlFor={id + "-note"}>Link or note</label>
+          <Textarea
+            id={id + "-note"}
+            rows={2}
+            value={note}
+            onChange={(event) => {
+              setNote(event.target.value);
+              setFormError(undefined);
+              setDismissedError(error);
+            }}
+            placeholder="Paste a link or write what you saw"
+          />
+          <input
+            key={proofVersion}
+            type="file"
+            hidden
+            ref={fileInput}
+            onChange={(event) => {
+              setFile(event.currentTarget.files?.[0]);
+              setFormError(undefined);
+              setDismissedError(error);
+            }}
+          />
+          <div>
+            <Button
+              variant="ghost"
+              type="button"
+              size={phone ? "touch" : "lg"}
+              leadingIcon={Paperclip}
+              onClick={() => {
+                fileInput.current?.click();
+              }}
+            >
+              {file ? "Replace file" : "Attach a file"}
+            </Button>
+          </div>
+          {file && <p>{file.name}</p>}
+        </div>
+        {visibleError && (
+          <Notice tone="danger" role="alert">
+            {visibleError}
+          </Notice>
+        )}
+      </form>
+    </DecisionShell>
+  );
+}

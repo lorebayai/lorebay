@@ -251,7 +251,13 @@ async fn delete_checkpoint_removes_one_checkpoint_from_scratchpad() {
         scratchpad(&server, &person, &task_key(1)).await,
         json!([checkpoints[0], checkpoints[2]])
     );
-    for missing in [time, "0".to_owned()] {
+    for missing in [
+        time,
+        "0".to_owned(),
+        (-1_000_000_000_000_000_i64).to_string(),
+        i64::MAX.to_string(),
+        i64::MIN.to_string(),
+    ] {
         assert_problem(
             remove(&server, &person, SPACE, id, Some(&missing)).await,
             StatusCode::NOT_FOUND,

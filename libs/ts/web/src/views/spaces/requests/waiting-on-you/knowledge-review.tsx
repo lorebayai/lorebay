@@ -1,0 +1,290 @@
+"use client";
+
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@lorebay/ui/accordion";
+import { Button } from "@lorebay/ui/button";
+import { DiffView } from "@lorebay/ui/diff-view";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  type Ref,
+} from "react";
+import type { Changes, Request, Settled } from "../request";
+import { ReasonForm, declineKnowledge } from "./decision-reason";
+import css from "./decision-view.module.css";
+
+export function KnowledgeReview({
+  changes,
+  entries,
+  targetTitle,
+  asker,
+  phone,
+  openChange,
+  setOpenChange,
+  viewed,
+  view,
+  settled,
+  approve,
+  decline,
+  declining,
+  setDeclining,
+  locked,
+}: {
+  changes: Changes;
+  entries?: Request["knowledgeEntries"];
+  targetTitle: string;
+  asker: string;
+  phone: boolean;
+  openChange: string;
+  setOpenChange: (id: string) => void;
+  viewed: readonly string[];
+  view: (id: string) => void;
+  settled: Settled;
+  approve: (id: string) => (() => void) | undefined;
+  decline: (id: string) => ((reason: string) => void) | undefined;
+  declining: string;
+  setDeclining: (id: string) => void;
+  locked: boolean;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  const startOfDiff = useRef<HTMLSpanElement>(null);
+  const endOfDiff = useRef<HTMLSpanElement>(null);
+  const markViewed = useEffectEvent(view);
+  useEffect(() => {
+    const start = startOfDiff.current;
+    const end = endOfDiff.current;
+    if (!start || !end || !openChange) return;
+    const seen = new Set<Element>();
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio === 1)
+            seen.add(entry.target);
+        }
+        if (seen.size === 2) {
+          observer.disconnect();
+          markViewed(openChange);
+        }
+      },
+      { threshold: 1 },
+    );
+    observer.observe(start);
+    observer.observe(end);
+    return () => {
+      observer.disconnect();
+    };
+  }, [openChange]);
+  return (
+    <div ref={body}>
+      <Accordion
+        value={openChange ? [openChange] : []}
+        onValueChange={(value) => {
+          setDeclining("");
+          setOpenChange(value.at(-1) ?? "");
+        }}
+      >
+        {changes.map(({ id, title, before, after }) => {
+          const outcome = settled[id];
+          const seen = viewed.includes(id);
+          const accept = approve(id);
+          const reject = decline(id);
+          return (
+            <AccordionItem key={id} value={id}>
+              <AccordionHeader>
+                <AccordionTrigger>
+                  <span className={css.changeHead}>
+                    <span>{title}</span>
+                    <span data-settled={outcome ? "" : undefined}>
+                      {outcome
+                        ? [outcome.verb, outcome.reason]
+                            .filter(Boolean)
+                            .join(" · ")
+                        : seen
+                          ? "Viewed"
+                          : "Not viewed"}
+                    </span>
+                  </span>
+                </AccordionTrigger>
+              </AccordionHeader>
+              <AccordionPanel>
+                {id === openChange && (
+                  <span className={css.diffEnd} ref={startOfDiff} />
+                )}
+                <DiffView
+                  entries={entries}
+                  title={title}
+                  path={targetTitle}
+                  changes={[
+                    {
+                      byline: asker,
+                      body: { before, after },
+                    },
+                  ]}
+                  surface="embedded"
+                  context="full"
+                  header="legend"
+                />
+                {id === openChange && (
+                  <span className={css.diffEnd} ref={endOfDiff} />
+                )}
+                {!locked &&
+                  !outcome &&
+                  (declining === id && reject ? (
+                    <ReasonForm
+                      form={{
+                        label: "Why decline?",
+                        variant: "optional",
+                        options: declineKnowledge,
+                        placeholder: `Goes back to ${asker}`,
+                        submit: "Decline change",
+                      }}
+                      size="compact"
+                      phone={phone}
+                      send={(reason) => {
+                        setDeclining("");
+                        reject(reason);
+                      }}
+                      cancel={() => {
+                        setDeclining("");
+                        requestAnimationFrame(() => {
+                          body.current
+                            ?.querySelector<HTMLElement>(
+                              "[data-decline-change]",
+                            )
+                            ?.focus();
+                        });
+                      }}
+                    />
+                  ) : (
+                    <div className={css.actions} data-change>
+                      {accept && (
+                        <Button size="sm" onClick={accept}>
+                          Approve
+                        </Button>
+                      )}
+                      {reject && (
+                        <Button
+                          size="sm"
+                          data-decline-change
+                          onClick={() => {
+                            setDeclining(id);
+                          }}
+                        >
+                          Decline…
+                        </Button>
+                      )}
+                      {!seen && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => {
+                            view(id);
+                          }}
+                        >
+                          Mark viewed
+                        </Button>
+                      )}
+                    </div>
+                  ))}
+              </AccordionPanel>
+            </AccordionItem>
+          );
+        })}
+      </Accordion>
+    </div>
+  );
+}
+
+export function ChangeActions({
+  changes,
+  viewed,
+  settled,
+  nextChange,
+  onReviewReady,
+  approveRemaining,
+  actionSize,
+  canApprove = true,
+  canReviewMore = false,
+  approvalLabel,
+  actionRef,
+  className,
+  progressClassName,
+}: {
+  changes: Changes;
+  viewed: readonly string[];
+  settled: Settled;
+  nextChange: () => void;
+  onReviewReady: () => void;
+  approveRemaining?: () => void;
+  actionSize?: "touch" | "lg";
+  canApprove?: boolean;
+  canReviewMore?: boolean;
+  approvalLabel?: string;
+  actionRef?: Ref<HTMLButtonElement>;
+  className?: string;
+  progressClassName?: string;
+}) {
+  const progressId = useId();
+  const keyboardReview = useRef(false);
+  const open = changes.filter(({ id }) => !settled[id]);
+  const seen = changes.filter(({ id }) => viewed.includes(id)).length;
+  const viewedAll = open.every(({ id }) => viewed.includes(id));
+  const ready = canApprove && viewedAll && !!approveRemaining;
+
+  useLayoutEffect(() => {
+    if (!ready || !keyboardReview.current) return;
+    keyboardReview.current = false;
+    onReviewReady();
+  }, [onReviewReady, ready]);
+
+  if (!open.length) return null;
+  return (
+    <div
+      className={className ?? css.actions}
+      data-stacked={actionSize === "touch" || undefined}
+    >
+      {(ready || !viewedAll || canReviewMore) && (
+        <Button
+          ref={actionRef}
+          variant="primary"
+          size={actionSize}
+          aria-describedby={progressId}
+          onClick={(event) => {
+            const pointer = event.detail > 0;
+            if (!ready) {
+              keyboardReview.current = !pointer;
+              nextChange();
+              return;
+            }
+            approveRemaining();
+          }}
+        >
+          {ready
+            ? (approvalLabel ??
+              (open.length === changes.length
+                ? `Approve all ${String(changes.length)}`
+                : open.length > 1
+                  ? `Approve the other ${String(open.length)}`
+                  : "Approve the last one"))
+            : "Next change"}
+        </Button>
+      )}
+      <span
+        className={progressClassName ?? css.evidence}
+        id={progressId}
+        aria-live="polite"
+        data-progress
+      >
+        {seen} of {changes.length} viewed
+      </span>
+    </div>
+  );
+}

@@ -1,3 +1,4 @@
+use chrono::DateTime;
 use reqwest::{Method, Response, StatusCode};
 use sea_orm::ConnectionTrait;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
@@ -90,7 +91,10 @@ pub async fn age_registration(server: &Server, key: &str) {
         .unwrap();
     let statement = Query::update()
         .table(Alias::new("space_agent_file"))
-        .value(Alias::new("created_at"), Expr::value(0_i64))
+        .value(
+            Alias::new("created_at"),
+            Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+        )
         .and_where(Expr::col(Alias::new("number")).eq(number))
         .to_owned();
     database.execute(&statement).await.unwrap();

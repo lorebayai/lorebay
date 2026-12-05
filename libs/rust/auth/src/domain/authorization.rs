@@ -1,4 +1,5 @@
 use std::net::IpAddr;
+use uuid::Uuid;
 
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
@@ -13,6 +14,7 @@ use url::{Host, Url};
 use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::{authorization_server_metadata, primary_key, random_id};
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::oauth_code::ActiveModel;
 use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
@@ -66,6 +68,7 @@ pub(crate) struct AuthorizationDetails {
     pub client_name: String,
     pub redirect_host: String,
     pub default_agent_name: Option<String>,
+    pub oauth_client_id: Option<Uuid>,
 }
 
 pub(crate) async fn read_authorization_request(
@@ -102,8 +105,16 @@ pub(crate) async fn decide_authorization(
             agent_name,
             conflict,
         } => {
+            let oauth_client_id = details.oauth_client_id;
             let agent_name = chosen_agent_name(details, agent_name)?;
-            let code = issue_code(&transaction, caller, &input, agent_name, conflict).await?;
+            let code = issue_code(
+                &transaction,
+                caller,
+                &input,
+                (agent_name, oauth_client_id),
+                conflict,
+            )
+            .await?;
             ("code", code)
         }
         AuthorizationDecision::Decline => ("error", Secret::from("access_denied".to_owned())),
@@ -136,9 +147,10 @@ async fn issue_code<C: ConnectionTrait>(
     connection: &C,
     caller: &PersonCaller,
     input: &AuthorizationInput,
-    agent_name: Option<String>,
+    agent: (Option<String>, Option<Uuid>),
     conflict: AgentNameConflict,
 ) -> Result<Secret<String>, AuthorizationError> {
+    let (agent_name, oauth_client_id) = agent;
     let existing = if let Some(name) = &agent_name {
         AgentSignInRepository::builder()
             .connection(connection)
@@ -157,14 +169,14 @@ async fn issue_code<C: ConnectionTrait>(
     let model = ActiveModel {
         id: Set(primary_key()),
         code_hash: Set(sha256_hex(code.expose())),
-        account_id: Set(caller.account_id.clone()),
-        client_id: Set(input.client_id.clone()),
+        account_id: Set(require_stored_id(&caller.account_id)?),
+        oauth_client_id: Set(oauth_client_id),
         redirect_uri: Set(input.redirect_uri.clone()),
         code_challenge: Set(input.code_challenge.clone()),
         agent_name: Set(agent_name),
         replaces_sign_in_id: Set(replaces_sign_in_id),
-        created_at: Set(now),
-        expires_at: Set(now + CODE_LIFETIME_MILLIS),
+        created_at: Set(stored_time(now)?),
+        expires_at: Set(stored_time(now + CODE_LIFETIME_MILLIS)?),
         exchanged_at: Set(None),
         agent_sign_in_id: Set(None),
         person_sign_in_id: Set(None),
@@ -183,11 +195,11 @@ async fn client_details<C: ConnectionTrait>(
 ) -> Result<AuthorizationDetails, AuthorizationError> {
     let redirect = Url::parse(&input.redirect_uri)
         .map_err(|_| AuthorizationError::InvalidParameter("redirect_uri"))?;
-    let name = if input.client_id == CLI_CLIENT_ID {
+    let (name, oauth_client_id) = if input.client_id == CLI_CLIENT_ID {
         if !loopback_redirect(&redirect) {
             return Err(AuthorizationError::InvalidParameter("redirect_uri"));
         }
-        None
+        (None, None)
     } else {
         let client = OAuthClientRepository::new(connection)
             .by_client_id(&input.client_id)
@@ -202,12 +214,13 @@ async fn client_details<C: ConnectionTrait>(
         {
             return Err(AuthorizationError::InvalidParameter("redirect_uri"));
         }
-        Some(client.client_name)
+        (Some(client.client_name), Some(client.id))
     };
     Ok(AuthorizationDetails::builder()
         .client_name(name.clone().unwrap_or_else(|| "lorebay CLI".to_owned()))
         .redirect_host(redirect.host_str().unwrap_or_default())
         .default_agent_name(name)
+        .oauth_client_id(oauth_client_id)
         .build())
 }
 

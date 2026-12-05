@@ -5,27 +5,35 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "oauth_client")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
-    #[sea_orm(column_type = "Text", unique)]
-    pub client_id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    #[sea_orm(unique)]
+    pub client_id: Uuid,
     #[sea_orm(column_type = "Text")]
     pub client_name: String,
     #[sea_orm(column_type = "Text")]
     pub metadata: String,
-    pub created_at: i64,
-    pub first_authorized_at: Option<i64>,
+    pub created_at: DateTimeWithTimeZone,
+    pub first_authorized_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
     #[sea_orm(has_many = "super::agent_sign_in::Entity")]
     AgentSignIn,
+    #[sea_orm(has_many = "super::oauth_code::Entity")]
+    OauthCode,
 }
 
 impl Related<super::agent_sign_in::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::AgentSignIn.def()
+    }
+}
+
+impl Related<super::oauth_code::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::OauthCode.def()
     }
 }
 

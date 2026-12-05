@@ -12,7 +12,7 @@ pub(crate) struct CleanupFileRepository<'a, C> {
 }
 
 impl<C: ConnectionTrait> CleanupFileRepository<'_, C> {
-    pub async fn pending(&self, cleanup_id: &str) -> Result<Vec<Model>, DbErr> {
+    pub async fn pending(&self, cleanup_id: Uuid) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::CleanupId.eq(cleanup_id))
             .order_by_asc(Column::Id)
@@ -20,13 +20,13 @@ impl<C: ConnectionTrait> CleanupFileRepository<'_, C> {
             .await
     }
 
-    pub async fn enqueue(&self, cleanup_id: &str, locations: Vec<String>) -> Result<(), DbErr> {
+    pub async fn enqueue(&self, cleanup_id: Uuid, locations: Vec<String>) -> Result<(), DbErr> {
         if locations.is_empty() {
             return Ok(());
         }
         let rows = locations.into_iter().map(|location| ActiveModel {
-            id: Set(Uuid::now_v7().to_string()),
-            cleanup_id: Set(cleanup_id.to_owned()),
+            id: Set(Uuid::now_v7()),
+            cleanup_id: Set(cleanup_id),
             storage_key: Set(location),
         });
         Entity::insert_many(rows)
@@ -41,7 +41,7 @@ impl<C: ConnectionTrait> CleanupFileRepository<'_, C> {
         Ok(())
     }
 
-    pub async fn acknowledge(&self, id: &str) -> Result<(), DbErr> {
+    pub async fn acknowledge(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_many()
             .filter(Column::Id.eq(id))
             .exec(self.connection)

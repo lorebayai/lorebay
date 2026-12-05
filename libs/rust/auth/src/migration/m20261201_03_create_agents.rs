@@ -1,5 +1,8 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, text, text_null, text_uniq};
+use sea_orm_migration::schema::{
+    text, text_null, text_uniq, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    uuid_null, uuid_uniq,
+};
 
 use super::identifiers::*;
 use super::index;
@@ -42,26 +45,28 @@ impl MigrationTrait for Migration {
 fn oauth_client() -> TableCreateStatement {
     Table::create()
         .table(OauthClient::Table)
-        .col(text(OauthClient::Id).primary_key())
-        .col(text_uniq(OauthClient::ClientId))
+        .col(uuid(OauthClient::Id).primary_key())
+        .col(uuid_uniq(OauthClient::ClientId))
         .col(text(OauthClient::ClientName))
         .col(text(OauthClient::Metadata))
-        .col(big_integer(OauthClient::CreatedAt))
-        .col(big_integer_null(OauthClient::FirstAuthorizedAt))
+        .col(timestamp_with_time_zone(OauthClient::CreatedAt))
+        .col(timestamp_with_time_zone_null(
+            OauthClient::FirstAuthorizedAt,
+        ))
         .to_owned()
 }
 
 fn agent_sign_in() -> TableCreateStatement {
     Table::create()
         .table(AgentSignIn::Table)
-        .col(text(AgentSignIn::Id).primary_key())
-        .col(text(AgentSignIn::AccountId))
-        .col(text(AgentSignIn::ClientId))
+        .col(uuid(AgentSignIn::Id).primary_key())
+        .col(uuid(AgentSignIn::AccountId))
+        .col(uuid(AgentSignIn::OauthClientId))
         .col(text(AgentSignIn::Name))
-        .col(text_uniq(AgentSignIn::RandomId))
+        .col(uuid_uniq(AgentSignIn::RandomId))
         .col(text_uniq(AgentSignIn::RefreshTokenHash))
-        .col(big_integer(AgentSignIn::RefreshExpiresAt))
-        .col(big_integer(AgentSignIn::CreatedAt))
+        .col(timestamp_with_time_zone(AgentSignIn::RefreshExpiresAt))
+        .col(timestamp_with_time_zone(AgentSignIn::CreatedAt))
         .index(
             Index::create()
                 .name("agent_sign_in_account_name")
@@ -76,8 +81,9 @@ fn agent_sign_in() -> TableCreateStatement {
         )
         .foreign_key(
             ForeignKey::create()
-                .from(AgentSignIn::Table, AgentSignIn::ClientId)
-                .to(OauthClient::Table, OauthClient::ClientId),
+                .name("agent_sign_in_oauth_client_id_fkey")
+                .from(AgentSignIn::Table, AgentSignIn::OauthClientId)
+                .to(OauthClient::Table, OauthClient::Id),
         )
         .to_owned()
 }
@@ -85,19 +91,19 @@ fn agent_sign_in() -> TableCreateStatement {
 fn oauth_code() -> TableCreateStatement {
     Table::create()
         .table(OauthCode::Table)
-        .col(text(OauthCode::Id).primary_key())
+        .col(uuid(OauthCode::Id).primary_key())
         .col(text_uniq(OauthCode::CodeHash))
-        .col(text(OauthCode::AccountId))
-        .col(text(OauthCode::ClientId))
+        .col(uuid(OauthCode::AccountId))
+        .col(uuid_null(OauthCode::OauthClientId))
         .col(text(OauthCode::RedirectUri))
         .col(text(OauthCode::CodeChallenge))
         .col(text_null(OauthCode::AgentName))
-        .col(text_null(OauthCode::ReplacesSignInId))
-        .col(big_integer(OauthCode::CreatedAt))
-        .col(big_integer(OauthCode::ExpiresAt))
-        .col(big_integer_null(OauthCode::ExchangedAt))
-        .col(text_null(OauthCode::AgentSignInId))
-        .col(text_null(OauthCode::PersonSignInId))
+        .col(uuid_null(OauthCode::ReplacesSignInId))
+        .col(timestamp_with_time_zone(OauthCode::CreatedAt))
+        .col(timestamp_with_time_zone(OauthCode::ExpiresAt))
+        .col(timestamp_with_time_zone_null(OauthCode::ExchangedAt))
+        .col(uuid_null(OauthCode::AgentSignInId))
+        .col(uuid_null(OauthCode::PersonSignInId))
         .check(
             Expr::col(OauthCode::AgentSignInId)
                 .is_null()
@@ -126,6 +132,12 @@ fn oauth_code() -> TableCreateStatement {
                 .to(AgentSignIn::Table, AgentSignIn::Id)
                 .on_delete(ForeignKeyAction::SetNull),
         )
+        .foreign_key(
+            ForeignKey::create()
+                .name("oauth_code_oauth_client_id_fkey")
+                .from(OauthCode::Table, OauthCode::OauthClientId)
+                .to(OauthClient::Table, OauthClient::Id),
+        )
         .to_owned()
 }
 
@@ -133,11 +145,11 @@ fn refresh_token_history() -> TableCreateStatement {
     let mut table = Table::create();
     table
         .table(RefreshTokenHistory::Table)
-        .col(text(RefreshTokenHistory::Id).primary_key())
+        .col(uuid(RefreshTokenHistory::Id).primary_key())
         .col(text_uniq(RefreshTokenHistory::TokenHash))
-        .col(text_null(RefreshTokenHistory::AgentSignInId))
-        .col(text_null(RefreshTokenHistory::PersonSignInId))
-        .col(big_integer(RefreshTokenHistory::ExpiresAt))
+        .col(uuid_null(RefreshTokenHistory::AgentSignInId))
+        .col(uuid_null(RefreshTokenHistory::PersonSignInId))
+        .col(timestamp_with_time_zone(RefreshTokenHistory::ExpiresAt))
         .check(
             Expr::col(RefreshTokenHistory::AgentSignInId)
                 .is_null()

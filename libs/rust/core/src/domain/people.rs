@@ -5,6 +5,7 @@ use sea_orm::{ConnectionTrait, DbErr, IntoActiveModel, Set, SqlErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, stored_id, stored_time, wire_time};
 use crate::entity::space_person;
 use crate::repository::{PersonRepository, TenantRepository};
 use crate::{Caller, CallerError, LibraryState, Write, WriteOperation};
@@ -67,12 +68,12 @@ pub struct Person {
 impl From<space_person::Model> for Person {
     fn from(model: space_person::Model) -> Self {
         Self {
-            id: model.id,
-            tenant_id: model.tenant_id,
+            id: model.id.to_string(),
+            tenant_id: model.tenant_id.to_string(),
             username: model.username,
             name: model.name,
-            created_at: model.created_at,
-            removed_at: model.removed_at,
+            created_at: wire_time(model.created_at),
+            removed_at: model.removed_at.map(wire_time),
         }
     }
 }
@@ -135,11 +136,11 @@ pub async fn add_person(
         return Err(PersonError::UsernameTaken);
     }
     let model = space_person::Model {
-        id: id.to_owned(),
-        tenant_id: tenant.to_owned(),
+        id: require_stored_id(id)?,
+        tenant_id: require_stored_id(tenant)?,
         username: input.username,
         name: input.name,
-        created_at: now_millis()?,
+        created_at: stored_time(now_millis()?)?,
         removed_at: None,
     };
     if repository.insert(model.clone().into_active_model()).await? == 0 {
@@ -176,7 +177,7 @@ pub async fn rename_person(
         .await?
         .ok_or(PersonError::NotFound)?;
     if let Some(other) = repository.by_username(tenant, &input.username).await?
-        && other.id != id
+        && Some(other.id) != stored_id(id)
     {
         return Err(PersonError::UsernameTaken);
     }
@@ -214,7 +215,7 @@ pub async fn remove_person(
         return Ok(person.into());
     }
     let mut model = person.into_active_model();
-    model.removed_at = Set(Some(now_millis()?));
+    model.removed_at = Set(Some(stored_time(now_millis()?)?));
     let model = repository.update(model).await?;
     write.record(WriteOperation::RemovePerson, None);
     Ok(model.into())
@@ -310,6 +311,6 @@ pub(super) async fn people_names<C: ConnectionTrait>(
         .by_ids(tenant, ids)
         .await?
         .into_iter()
-        .map(|person| (person.id, person.name))
+        .map(|person| (person.id.to_string(), person.name))
         .collect())
 }

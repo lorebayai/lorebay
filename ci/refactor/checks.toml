@@ -22,7 +22,7 @@ checks = [
   { id = "C15", fixed_by = 348, state = "pending", run = "cargo test --locked deleted_account_username_claimable" },
   { id = "C16", fixed_by = 349, state = "pending", run = "absent -i scratchpad" },
   { id = "C17", fixed_by = 350, state = "pending", run = "absent -E 'upload_url|download_url|presign' -- libs/rust services apps contracts && cargo test --locked stored_bytes_unreadable_without_key" },
-  { id = "C18", fixed_by = 341, state = "pending", run = "cargo test --locked postgres_schema_uses_uuid_and_timestamptz" },
+  { id = "C18", fixed_by = 341, state = "enforced", run = "cargo test --locked postgres_schema_uses_uuid_and_timestamptz" },
   { id = "C19", fixed_by = 348, state = "pending", run = '''for ban in '"ring"' rust_crypto '"aes-gcm"' '"chacha20poly1305"'; do grep -qF "$ban" deny.toml || exit 1; done; CI= moon run :deny''' },
   { id = "C20", fixed_by = 357, state = "pending", run = "git grep -qF 'reads gates from discovery capabilities' -- 'tests/e2e/*.ts'" },
   { id = "C21", fixed_by = 356, state = "pending", run = "cargo build --locked -p lorebay-server --example reference_host" },

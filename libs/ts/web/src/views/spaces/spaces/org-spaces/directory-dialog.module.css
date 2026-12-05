@@ -1,0 +1,90 @@
+.dialog {
+  --dialog-text-color: var(--color-on-surface);
+  --sheet-text-color: var(--color-on-surface);
+
+  color: var(--color-on-surface);
+  overflow: hidden;
+}
+
+.head,
+.foot {
+  flex: none;
+}
+
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.head .close {
+  position: static;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  margin: 0;
+  padding-inline-end: 0;
+}
+
+.title bdi {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.body {
+  display: grid;
+  flex: 0 1 auto;
+  align-content: start;
+  gap: var(--space-md);
+  min-block-size: 0;
+  min-inline-size: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.body p {
+  margin: 0;
+}
+
+.foot {
+  gap: var(--space-xs);
+}
+
+.dialog[data-mobile] {
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+  padding-block-end: max(var(--space-md), env(safe-area-inset-bottom));
+}
+
+.dialog[data-mobile] .close {
+  inline-size: var(--space-target-touch);
+  block-size: var(--space-target-touch);
+}
+
+.dialog[data-mobile] .foot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.dialog[data-mobile] .foot > * {
+  order: initial;
+  inline-size: 100%;
+  min-block-size: var(--space-2xl);
+}
+
+.dialog[data-mobile][data-full] {
+  block-size: 100dvh;
+  max-block-size: 100dvh;
+  border-radius: 0;
+  padding-block-start: max(var(--space-md), env(safe-area-inset-top));
+}
+
+.dialog[data-mobile][data-full] .body {
+  flex: 1;
+}

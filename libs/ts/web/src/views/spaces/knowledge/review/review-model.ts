@@ -1,0 +1,263 @@
+import type { RouteNavigation } from "../../../../shell/route-navigation";
+import type { Entry, Folder, KnowledgeFolderOption } from "../library/model";
+
+export type ReviewEntryIntent = {
+  kind: "edit-reversal";
+  proposalId: string;
+  changeId: string;
+};
+
+export interface ReviewChange {
+  id: string;
+  title: string;
+  entryId: string;
+  kind: "edit" | "new" | "move" | "rename" | "remove" | "rule";
+  name?: string;
+  summary?: string;
+  before: string;
+  after: string;
+  context?: string;
+  placement: string;
+  effects: readonly string[];
+  similar?: readonly string[];
+  stale?: boolean;
+  staleReason?: "removed";
+  staleRevision?: string;
+  destinationFolder?: string;
+  destinationPath?: readonly string[];
+  revision?: string;
+  stepUp?: { href?: string };
+}
+
+export interface ReviewProposal {
+  id: string;
+  title: string;
+  folder: string;
+  age: string;
+  hours: number;
+  agent: string;
+  harness: string;
+  sponsor: string;
+  rationale: string;
+  group: "you" | "also" | "agents";
+  changes: readonly ReviewChange[];
+  condition?: "revised" | "own-party" | "decided" | "reversing" | "viewer";
+  settlement?: {
+    name: string;
+    initials: string;
+    date: string;
+    isoDate: string;
+  };
+  /** Who erased the proposal's text, rationale and difference, and when; its decision record stays. */
+  erasure?: {
+    name: string;
+    date: string;
+    isoDate: string;
+  };
+}
+
+export function reversalApplies(
+  body: string,
+  change: Pick<ReviewChange, "before">,
+) {
+  return (
+    Boolean(change.before) &&
+    body.includes(change.before) &&
+    body.indexOf(change.before) === body.lastIndexOf(change.before)
+  );
+}
+
+export interface ReviewEdits {
+  after?: string;
+  name?: string;
+  destinationPath?: readonly string[];
+}
+
+export interface Decision extends ReviewEdits {
+  kind: "approved" | "declined";
+  recordedBy?: { reviewer: ReviewContext["reviewer"]; at: string };
+  reason?: string;
+  revision?: string;
+}
+
+export type Decisions = Readonly<Partial<Record<string, Decision>>>;
+export type ReviewDrafts = Readonly<Partial<Record<string, ReviewEdits>>>;
+
+export interface ReviewContext {
+  space: { name: string; href: string };
+  folderName: string;
+  reviewer: { kind: "person"; name: string; initials: string };
+  entries: readonly Entry[];
+  baseHref: string;
+  webBase?: string;
+  navigation: RouteNavigation;
+  folders: readonly KnowledgeFolderOption[];
+  preview: (proposal: ReviewProposal, decisions: Decisions) => Folder;
+  ruleLimit?: { used: number; max: number };
+  entryHref?: (id: string) => string | undefined;
+}
+
+export interface ReviewOpening {
+  viewed: readonly string[];
+  end?: boolean;
+  collapsed?: boolean;
+  preview?: boolean;
+  form?: "edit" | "decline";
+  confirmation?: boolean;
+}
+
+export function existingRule(change: ReviewChange, context: ReviewContext) {
+  return context.entries.find(
+    (entry) =>
+      entry.id === change.entryId &&
+      entry.rule &&
+      !entry.proposed &&
+      !entry.removed,
+  );
+}
+
+export function isRuleChange(change: ReviewChange, context: ReviewContext) {
+  return (
+    change.kind === "rule" ||
+    Boolean(existingRule(change, context)) ||
+    (change.kind === "new" &&
+      context.entries.some(({ id, rule }) => id === change.entryId && rule))
+  );
+}
+
+export function folderLabel(
+  folders: readonly KnowledgeFolderOption[],
+  path: readonly string[],
+) {
+  return folders.find((folder) => folder.path.join("/") === path.join("/"))
+    ?.label;
+}
+
+export function reviewAfter(
+  change: ReviewChange,
+  edits: ReviewEdits | undefined,
+  context: ReviewContext,
+) {
+  if (change.kind === "move" && edits?.destinationPath) {
+    const destination = folderLabel(context.folders, edits.destinationPath);
+    const entry = context.entries.find(({ id }) => id === change.entryId);
+    if (destination && entry) return `${destination} / ${entry.name}`;
+  }
+  if (change.kind === "rename") return edits?.name ?? change.after;
+  return edits?.after ?? change.after;
+}
+
+export function previewApprovals(
+  proposal: ReviewProposal,
+  decisions: Decisions,
+  drafts: ReviewDrafts,
+  selectedId?: string,
+) {
+  const standing = proposalDecisions(proposal, decisions);
+  return {
+    ...decisions,
+    ...Object.fromEntries(
+      proposal.changes.flatMap((change) =>
+        !change.stale &&
+        (!selectedId || selectedId === change.id) &&
+        !standing[change.id]
+          ? [
+              [
+                change.id,
+                {
+                  kind: "approved",
+                  revision: changeRevision(change),
+                  ...drafts[change.id],
+                } satisfies Decision,
+              ],
+            ]
+          : [],
+      ),
+    ),
+  };
+}
+
+export function changeRevision(change: ReviewChange) {
+  return (
+    change.revision ??
+    [
+      change.kind,
+      change.entryId,
+      change.title,
+      ...(change.name === undefined ? [] : [change.name]),
+      change.summary ?? "",
+      change.before,
+      change.after,
+      change.placement,
+      ...(change.destinationPath ?? []),
+      ...change.effects,
+    ]
+      .map((text) => `${String(text.length)}:${text}`)
+      .join("")
+  );
+}
+
+export function reviewChangeKey(proposalId: string, change: ReviewChange) {
+  return [proposalId, change.id, changeRevision(change)]
+    .map((value) => `${String(value.length)}:${value}`)
+    .join("");
+}
+
+export function decisionFor(change: ReviewChange, decisions: Decisions) {
+  const decision = decisions[change.id];
+  if (!decision) return undefined;
+  if (decision.revision === undefined && change.revision === undefined)
+    return decision;
+  return decision.revision === changeRevision(change) ? decision : undefined;
+}
+
+/** The decision standing on each change: a revised change drops its old one, an erased proposal keeps every recorded one. */
+export function proposalDecisions(
+  proposal: ReviewProposal,
+  decisions: Decisions,
+): Decisions {
+  return Object.fromEntries(
+    proposal.changes.map((change) => [
+      change.id,
+      proposal.erasure ? decisions[change.id] : decisionFor(change, decisions),
+    ]),
+  );
+}
+
+export function proposalRevision(proposal: ReviewProposal) {
+  return [
+    proposal.id,
+    proposal.condition ?? "",
+    proposal.erasure ? "erased" : "",
+    ...proposal.changes.flatMap((change) => [
+      change.id,
+      change.kind,
+      change.stale ? "stale" : "",
+      ...(change.staleReason ? [change.staleReason] : []),
+      changeRevision(change),
+      change.before,
+      change.after,
+      change.summary ?? "",
+    ]),
+  ]
+    .map((value) => `${String(value.length)}:${value}`)
+    .join("");
+}
+
+export function changeStatus(
+  decision: Decision | undefined,
+  viewed: boolean | undefined,
+  stale?: boolean,
+) {
+  if (stale) return "Needs redoing";
+  if (decision?.kind === "declined") return "Declined";
+  if (
+    decision?.after !== undefined ||
+    decision?.name !== undefined ||
+    decision?.destinationPath
+  )
+    return "Edited and approved";
+  if (decision?.kind === "approved") return "Approved";
+  if (viewed === undefined) return undefined;
+  return viewed ? "Viewed" : "Not viewed";
+}

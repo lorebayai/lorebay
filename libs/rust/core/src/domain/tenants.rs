@@ -5,6 +5,7 @@ use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
 use crate::repository::{TenantRepository, TenantSlugRepository};
 use crate::{Caller, CallerError, Write, WriteOperation};
@@ -57,11 +58,11 @@ pub struct Tenant {
 impl From<space_tenant::Model> for Tenant {
     fn from(model: space_tenant::Model) -> Self {
         Self {
-            id: model.id,
+            id: model.id.to_string(),
             name: model.name,
             slug: model.slug,
-            creator_person_id: model.creator_person_id,
-            created_at: model.created_at,
+            creator_person_id: model.creator_person_id.to_string(),
+            created_at: wire_time(model.created_at),
         }
     }
 }
@@ -87,18 +88,18 @@ pub async fn create_tenant(
         .connection(write.transaction())
         .build();
     let model = space_tenant::Model {
-        id: caller.tenant_id.clone(),
+        id: require_stored_id(&caller.tenant_id)?,
         name: input.name,
         slug: input.slug.0,
-        creator_person_id: caller.person_id.clone(),
-        created_at: now,
+        creator_person_id: require_stored_id(&caller.person_id)?,
+        created_at: stored_time(now)?,
         next_space_number: 1,
     };
     if repository.insert(model.clone().into_active_model()).await? == 0 {
         return Err(TenantError::IdTaken);
     }
-    claim_slug(write.transaction(), &model.slug, &model.id).await?;
-    write.created_tenant(&model.id);
+    claim_slug(write.transaction(), &model.slug, &model.id.to_string()).await?;
+    write.created_tenant(&model.id.to_string());
     write.record(WriteOperation::CreateTenant, None);
     Ok(model.into())
 }
@@ -125,11 +126,11 @@ pub async fn rename_tenant(
         .ok_or(TenantError::NotFound)?;
     if tenant.slug != input.slug.0 {
         // Claim first: a refused current slug must not wait while holding another slug's lock.
-        claim_slug(write.transaction(), &input.slug.0, &tenant.id).await?;
+        claim_slug(write.transaction(), &input.slug.0, &tenant.id.to_string()).await?;
         TenantSlugRepository::builder()
             .connection(write.transaction())
             .build()
-            .retire(&tenant.slug, &tenant.id, now_millis()?)
+            .retire(&tenant.slug, &tenant.id.to_string(), now_millis()?)
             .await?;
     }
     let mut model = tenant.into_active_model();
@@ -157,7 +158,7 @@ pub async fn tenants_by_id(
         .by_ids(&ids)
         .await?
         .into_iter()
-        .map(|model| (model.id.clone(), model.into()))
+        .map(|model| (model.id.to_string(), model.into()))
         .collect())
 }
 
@@ -179,14 +180,14 @@ pub async fn tenants_by_slug(
         .await?;
     let ids: Vec<_> = mappings
         .iter()
-        .map(|mapping| mapping.tenant_id.clone())
+        .map(|mapping| mapping.tenant_id.to_string())
         .collect();
     let tenants = tenants_by_id(transaction, &ids).await?;
     Ok(mappings
         .into_iter()
         .filter_map(|mapping| {
             tenants
-                .get(&mapping.tenant_id)
+                .get(&mapping.tenant_id.to_string())
                 .cloned()
                 .map(|tenant| (mapping.slug, tenant))
         })

@@ -1,0 +1,127 @@
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { OfflineNotice } from "../../../../shell/state-view";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import type { RefObject } from "react";
+import type { TaskView } from "./use-task";
+import css from "./edges.module.css";
+import pageCss from "./page.module.css";
+
+export function LoadingTask({
+  phone,
+  tight,
+  pageRef,
+}: {
+  phone: boolean;
+  tight: boolean;
+  pageRef: RefObject<HTMLElement | null>;
+}) {
+  return (
+    <div
+      ref={(element) => {
+        pageRef.current = element;
+      }}
+      role="status"
+      aria-busy="true"
+      className={[pageCss.page, css.loading].join(" ")}
+      data-wide=""
+      data-phone={phone || undefined}
+      data-tight={tight || undefined}
+    >
+      <VisuallyHidden render={<h1 />}>Loading the task…</VisuallyHidden>
+      <div className={pageCss.header} aria-hidden="true">
+        <div className={css.loadingHeading}>
+          <Skeleton className={css.loadingTitle} />
+          {phone && <Skeleton className={css.loadingTitle} />}
+        </div>
+        <div className={css.loadingStatus}>
+          <Skeleton className={css.loadingPill} />
+          <Skeleton className={css.loadingLine} />
+        </div>
+      </div>
+      <div className={pageCss.main} aria-hidden="true">
+        <div className={css.loadingTabs}>
+          <Skeleton />
+          <Skeleton />
+          <Skeleton />
+          <Skeleton />
+        </div>
+        <div className={css.loadingReader}>
+          <div className={css.loadingToolbar}>
+            <Skeleton className={css.loadingFile} />
+            <Skeleton className={css.loadingModes} />
+          </div>
+          <div className={css.loadingPaper}>
+            <Skeleton className={css.loadingPassage} />
+            <Skeleton />
+            <Skeleton />
+            <Skeleton className={css.loadingLine} />
+            <Skeleton className={css.loadingPassage} />
+            <Skeleton />
+            <Skeleton className={css.loadingLine} />
+          </div>
+        </div>
+      </div>
+      <div
+        className={[pageCss.side, css.loadingRail].join(" ")}
+        aria-hidden="true"
+      >
+        <div className={css.loadingDecision}>
+          <div className={css.loadingDecisionText}>
+            <Skeleton className={css.loadingLine} />
+            <Skeleton />
+          </div>
+          <Skeleton className={css.loadingAction} />
+        </div>
+        {!phone && (
+          <div className={css.loadingFacts}>
+            {[1, 2, 3, 4].map((row) => (
+              <div key={row}>
+                <Skeleton className={css.loadingPill} />
+                <Skeleton className={css.loadingLine} />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function MissingTask({ view }: { view: TaskView }) {
+  return (
+    <AddressStateView
+      state={view.availability === "no-access" ? "no-access" : "unknown"}
+      phone={view.phone}
+      backLabel="Back to Spaces"
+      onBack={
+        view.onBack ??
+        (view.backHref
+          ? () => {
+              view.navigate(view.backHref ?? "");
+            }
+          : undefined)
+      }
+    />
+  );
+}
+
+export function TaskAvailability({
+  offline,
+  retry,
+}: {
+  offline: boolean;
+  retry: () => void;
+}) {
+  if (offline)
+    return (
+      <OfflineNotice onRetry={retry}>
+        You’re offline. This is the last saved copy.
+      </OfflineNotice>
+    );
+  return (
+    <p className={css.availability} role="status">
+      This space is read-only. You can still read the task.
+    </p>
+  );
+}

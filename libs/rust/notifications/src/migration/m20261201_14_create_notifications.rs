@@ -1,8 +1,10 @@
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
-    boolean, integer, json_binary, small_integer, text, text_null, timestamp_with_time_zone, uuid,
-    uuid_null,
+    boolean, integer, integer_null, json_binary, json_binary_null, small_integer,
+    small_integer_null, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null,
+    uuid, uuid_null,
 };
+use sea_orm_migration::sea_orm::DbBackend;
 
 #[derive(DeriveMigrationName)]
 pub(crate) struct Migration;
@@ -10,15 +12,19 @@ pub(crate) struct Migration;
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
-        manager.create_table(notification_table()).await?;
-        manager.create_table(notification_read_table()).await?;
-        manager.create_table(notification_code_table()).await?;
-        manager
-            .create_table(notification_code_length_table())
-            .await?;
-        manager
-            .create_table(notification_preference_table())
-            .await?;
+        for table in [
+            notification_table(),
+            notification_read_table(),
+            notification_code_table(),
+            notification_code_length_table(),
+            notification_preference_table(),
+            notification_delivery_table(manager.get_database_backend()),
+            notification_batch_window_table(),
+            notification_relay_item_table(),
+            digest_setting_table(),
+        ] {
+            manager.create_table(table).await?;
+        }
         for index in [
             Index::create()
                 .name("notification_account_id_tenant_id_id_idx")
@@ -55,8 +61,140 @@ impl MigrationTrait for Migration {
         ] {
             manager.create_index(index).await?;
         }
+        for index in notification_delivery_indexes()
+            .into_iter()
+            .chain(notification_batch_window_indexes())
+            .chain(notification_relay_item_indexes())
+            .chain(digest_setting_indexes())
+        {
+            manager.create_index(index).await?;
+        }
         Ok(())
     }
+}
+
+fn notification_delivery_indexes() -> [IndexCreateStatement; 5] {
+    [
+        Index::create()
+            .name("notification_delivery_source_key_recipient_id_purpose_key")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::SourceKey)
+            .col(NotificationDelivery::RecipientId)
+            .col(NotificationDelivery::Purpose)
+            .unique()
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_state_lane_next_attempt_at_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::State)
+            .col(NotificationDelivery::Lane)
+            .col(NotificationDelivery::NextAttemptAt)
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_kept_until_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::KeptUntil)
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_batch_scope_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::PersonId)
+            .col(NotificationDelivery::TenantId)
+            .col(NotificationDelivery::AgentId)
+            .col(NotificationDelivery::BatchStartedAt)
+            .and_where(Expr::col(NotificationDelivery::BatchStartedAt).is_not_null())
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_recipient_scope_slot_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::RecipientId)
+            .col(NotificationDelivery::TenantId)
+            .col(NotificationDelivery::Purpose)
+            .col(NotificationDelivery::State)
+            .col(NotificationDelivery::SlotAt)
+            .to_owned(),
+    ]
+}
+
+fn notification_batch_window_indexes() -> [IndexCreateStatement; 3] {
+    [
+        Index::create()
+            .name("notification_batch_window_scope_key")
+            .table(NotificationBatchWindow::Table)
+            .col(NotificationBatchWindow::PersonId)
+            .col(NotificationBatchWindow::TenantId)
+            .col(NotificationBatchWindow::AgentId)
+            .col(NotificationBatchWindow::HourStartedAt)
+            .and_where(Expr::col(NotificationBatchWindow::EventId).is_null())
+            .unique()
+            .to_owned(),
+        Index::create()
+            .name("notification_batch_window_scope_event_id_key")
+            .table(NotificationBatchWindow::Table)
+            .col(NotificationBatchWindow::PersonId)
+            .col(NotificationBatchWindow::TenantId)
+            .col(NotificationBatchWindow::AgentId)
+            .col(NotificationBatchWindow::EventId)
+            .and_where(Expr::col(NotificationBatchWindow::EventId).is_not_null())
+            .unique()
+            .to_owned(),
+        Index::create()
+            .name("notification_batch_window_hour_started_at_idx")
+            .table(NotificationBatchWindow::Table)
+            .col(NotificationBatchWindow::HourStartedAt)
+            .to_owned(),
+    ]
+}
+
+fn notification_relay_item_indexes() -> [IndexCreateStatement; 4] {
+    [
+        Index::create()
+            .name("notification_relay_item_event_id_person_id_key")
+            .table(NotificationRelayItem::Table)
+            .col(NotificationRelayItem::EventId)
+            .col(NotificationRelayItem::PersonId)
+            .unique()
+            .to_owned(),
+        Index::create()
+            .name("notification_relay_item_delivery_id_idx")
+            .table(NotificationRelayItem::Table)
+            .col(NotificationRelayItem::DeliveryId)
+            .col(NotificationRelayItem::DecidedAt)
+            .col(NotificationRelayItem::EventId)
+            .to_owned(),
+        Index::create()
+            .name("notification_relay_item_unassigned_partition_idx")
+            .table(NotificationRelayItem::Table)
+            .col(NotificationRelayItem::TenantId)
+            .col(NotificationRelayItem::PersonId)
+            .col(NotificationRelayItem::AccountId)
+            .col(NotificationRelayItem::Held)
+            .col(NotificationRelayItem::DecidedAt)
+            .and_where(Expr::col(NotificationRelayItem::DeliveryId).is_null())
+            .to_owned(),
+        Index::create()
+            .name("notification_relay_item_kept_until_idx")
+            .table(NotificationRelayItem::Table)
+            .col(NotificationRelayItem::KeptUntil)
+            .to_owned(),
+    ]
+}
+
+fn digest_setting_indexes() -> [IndexCreateStatement; 2] {
+    [
+        Index::create()
+            .name("digest_setting_next_slot_at_idx")
+            .table(DigestSetting::Table)
+            .col(DigestSetting::NextSlotAt)
+            .col(DigestSetting::AccountId)
+            .to_owned(),
+        Index::create()
+            .name("digest_setting_fanout_idx")
+            .table(DigestSetting::Table)
+            .col(DigestSetting::AccountId)
+            .and_where(Expr::col(DigestSetting::Fanout).is_not_null())
+            .to_owned(),
+    ]
 }
 
 fn notification_table() -> TableCreateStatement {
@@ -198,6 +336,338 @@ fn notification_preference_table() -> TableCreateStatement {
         .to_owned()
 }
 
+fn notification_delivery_table(backend: DbBackend) -> TableCreateStatement {
+    let mut table = Table::create()
+        .table(NotificationDelivery::Table)
+        .col(uuid(NotificationDelivery::Id))
+        .col(text(NotificationDelivery::SourceKey))
+        .col(uuid_null(NotificationDelivery::EventId))
+        .col(text_null(NotificationDelivery::EventKind))
+        .col(small_integer_null(NotificationDelivery::EventSchemaVersion))
+        .col(timestamp_with_time_zone_null(NotificationDelivery::SlotAt))
+        .col(text(NotificationDelivery::Purpose))
+        .col(text(NotificationDelivery::RecipientKind))
+        .col(uuid(NotificationDelivery::RecipientId))
+        .col(uuid_null(NotificationDelivery::TenantId))
+        .col(uuid_null(NotificationDelivery::PersonId))
+        .col(text_null(NotificationDelivery::Address))
+        .col(text(NotificationDelivery::TypeKey))
+        .col(json_binary_null(NotificationDelivery::ObjectRefs))
+        .col(uuid_null(NotificationDelivery::SpaceId))
+        .col(uuid_null(NotificationDelivery::AgentId))
+        .col(timestamp_with_time_zone_null(
+            NotificationDelivery::BatchStartedAt,
+        ))
+        .col(timestamp_with_time_zone_null(
+            NotificationDelivery::DigestPeriodStartedAt,
+        ))
+        .col(timestamp_with_time_zone_null(
+            NotificationDelivery::DigestWindowStartedAt,
+        ))
+        .col(json_binary(NotificationDelivery::Fields))
+        .col(text(NotificationDelivery::Class))
+        .col(small_integer(NotificationDelivery::Lane))
+        .col(timestamp_with_time_zone(NotificationDelivery::DueAt))
+        .col(timestamp_with_time_zone(NotificationDelivery::ExpiresAt))
+        .col(text(NotificationDelivery::State))
+        .col(integer(NotificationDelivery::Attempts))
+        .col(timestamp_with_time_zone(
+            NotificationDelivery::NextAttemptAt,
+        ))
+        .col(text_null(NotificationDelivery::ProviderMessage))
+        .col(text_null(NotificationDelivery::Reason))
+        .col(small_integer_null(NotificationDelivery::ProviderStatus))
+        .col(timestamp_with_time_zone(NotificationDelivery::KeptUntil))
+        .col(timestamp_with_time_zone(NotificationDelivery::CreatedAt))
+        .col(timestamp_with_time_zone(NotificationDelivery::UpdatedAt))
+        .primary_key(
+            Index::create()
+                .name("notification_delivery_pkey")
+                .col(NotificationDelivery::Id),
+        )
+        .to_owned();
+    notification_delivery_source_checks(&mut table, backend);
+    notification_delivery_outcome_checks(&mut table, backend);
+    table
+}
+
+fn notification_delivery_source_checks(table: &mut TableCreateStatement, backend: DbBackend) {
+    let purpose = Expr::col(NotificationDelivery::Purpose);
+    table
+        .check((
+            "notification_delivery_source_check",
+            delivery_source_check(),
+        ))
+        .check((
+            "notification_delivery_event_kind_check",
+            dotted_key_check(NotificationDelivery::EventKind),
+        ))
+        .check((
+            "notification_delivery_event_schema_version_check",
+            integer_range_check(NotificationDelivery::EventSchemaVersion, 1, i16::MAX.into()),
+        ))
+        .check((
+            "notification_delivery_purpose_check",
+            code_key_check(purpose),
+        ))
+        .check((
+            "notification_delivery_recipient_kind_check",
+            Expr::col(NotificationDelivery::RecipientKind).is_in(["account", "record"]),
+        ))
+        .check((
+            "notification_delivery_address_check",
+            bounded_text_check(NotificationDelivery::Address, 320, backend),
+        ))
+        .check((
+            "notification_delivery_settled_address_check",
+            Expr::col(NotificationDelivery::State)
+                .eq("pending")
+                .or(Expr::col(NotificationDelivery::Address).is_null()),
+        ))
+        .check((
+            "notification_delivery_type_key_check",
+            dotted_key_check(NotificationDelivery::TypeKey),
+        ))
+        .check((
+            "notification_delivery_batch_scope_check",
+            batch_scope_check(),
+        ))
+        .check((
+            "notification_delivery_digest_window_check",
+            digest_window_check(),
+        ));
+}
+
+fn notification_delivery_outcome_checks(table: &mut TableCreateStatement, backend: DbBackend) {
+    table
+        .check((
+            "notification_delivery_class_check",
+            Expr::col(NotificationDelivery::Class).is_in(["activity", "security", "transactional"]),
+        ))
+        .check((
+            "notification_delivery_lane_check",
+            Expr::col(NotificationDelivery::Lane).is_in([0, 1]),
+        ))
+        .check((
+            "notification_delivery_state_check",
+            Expr::col(NotificationDelivery::State).is_in(["failed", "pending", "sent", "skipped"]),
+        ))
+        .check((
+            "notification_delivery_attempts_check",
+            integer_range_check(NotificationDelivery::Attempts, 0, i32::MAX),
+        ))
+        .check((
+            "notification_delivery_provider_message_check",
+            bounded_text_check(NotificationDelivery::ProviderMessage, 256, backend),
+        ))
+        .check((
+            "notification_delivery_reason_check",
+            code_key_check(Expr::col(NotificationDelivery::Reason)),
+        ))
+        .check((
+            "notification_delivery_provider_status_check",
+            integer_range_check(
+                NotificationDelivery::ProviderStatus,
+                i16::MIN.into(),
+                i16::MAX.into(),
+            ),
+        ));
+}
+
+fn delivery_source_check() -> Expr {
+    let event = Expr::col(NotificationDelivery::EventId);
+    let event_kind = Expr::col(NotificationDelivery::EventKind);
+    let schema_version = Expr::col(NotificationDelivery::EventSchemaVersion);
+    let slot = Expr::col(NotificationDelivery::SlotAt);
+    event
+        .clone()
+        .is_not_null()
+        .and(slot.clone().is_null())
+        .and(event_kind.clone().is_not_null())
+        .and(schema_version.clone().is_not_null())
+        .or(event
+            .is_null()
+            .and(slot.is_not_null())
+            .and(event_kind.is_null())
+            .and(schema_version.is_null()))
+}
+
+fn batch_scope_check() -> Expr {
+    let start = Expr::col(NotificationDelivery::BatchStartedAt);
+    let slot = Expr::col(NotificationDelivery::SlotAt);
+    let purpose = Expr::col(NotificationDelivery::Purpose);
+    start
+        .clone()
+        .is_null()
+        .and(purpose.clone().ne("batched"))
+        .or(start
+            .clone()
+            .is_not_null()
+            .and(Expr::col(NotificationDelivery::PersonId).is_not_null())
+            .and(Expr::col(NotificationDelivery::TenantId).is_not_null())
+            .and(Expr::col(NotificationDelivery::AgentId).is_not_null())
+            .and(
+                purpose
+                    .clone()
+                    .eq("request")
+                    .and(slot.clone().is_null())
+                    .or(purpose
+                        .eq("batched")
+                        .and(slot.clone().is_not_null())
+                        .and(slot.eq(start))),
+            ))
+}
+
+fn digest_window_check() -> Expr {
+    let purpose = Expr::col(NotificationDelivery::Purpose);
+    let period = Expr::col(NotificationDelivery::DigestPeriodStartedAt);
+    let window = Expr::col(NotificationDelivery::DigestWindowStartedAt);
+    let slot = Expr::col(NotificationDelivery::SlotAt);
+    purpose
+        .clone()
+        .ne("digest")
+        .and(period.clone().is_null())
+        .and(window.clone().is_null())
+        .or(purpose
+            .eq("digest")
+            .and(slot.clone().is_not_null())
+            .and(period.clone().is_not_null())
+            .and(period.clone().lt(slot.clone()))
+            .and(
+                window
+                    .clone()
+                    .is_null()
+                    .or(window.clone().gte(period).and(window.lt(slot))),
+            ))
+}
+
+fn notification_batch_window_table() -> TableCreateStatement {
+    let event = Expr::col(NotificationBatchWindow::EventId);
+    let count = Expr::col(NotificationBatchWindow::Count);
+    Table::create()
+        .table(NotificationBatchWindow::Table)
+        .col(uuid(NotificationBatchWindow::Id))
+        .col(uuid(NotificationBatchWindow::PersonId))
+        .col(uuid(NotificationBatchWindow::TenantId))
+        .col(uuid(NotificationBatchWindow::AgentId))
+        .col(timestamp_with_time_zone(
+            NotificationBatchWindow::HourStartedAt,
+        ))
+        .col(uuid_null(NotificationBatchWindow::EventId))
+        .col(integer_null(NotificationBatchWindow::Count))
+        .primary_key(
+            Index::create()
+                .name("notification_batch_window_pkey")
+                .col(NotificationBatchWindow::Id),
+        )
+        .check((
+            "notification_batch_window_row_check",
+            event
+                .clone()
+                .is_null()
+                .and(count.clone().is_not_null())
+                .or(event.is_not_null().and(count.is_null())),
+        ))
+        .check((
+            "notification_batch_window_count_check",
+            integer_range_check(NotificationBatchWindow::Count, 0, i32::MAX),
+        ))
+        .to_owned()
+}
+
+fn notification_relay_item_table() -> TableCreateStatement {
+    let delivery = Expr::col(NotificationRelayItem::DeliveryId);
+    let kept_until = Expr::col(NotificationRelayItem::KeptUntil);
+    Table::create()
+        .table(NotificationRelayItem::Table)
+        .col(uuid(NotificationRelayItem::Id))
+        .col(uuid(NotificationRelayItem::PersonId))
+        .col(uuid(NotificationRelayItem::TenantId))
+        .col(uuid(NotificationRelayItem::AccountId))
+        .col(uuid(NotificationRelayItem::EventId))
+        .col(uuid_null(NotificationRelayItem::RecordId))
+        .col(timestamp_with_time_zone(NotificationRelayItem::DecidedAt))
+        .col(boolean(NotificationRelayItem::Held))
+        .col(uuid_null(NotificationRelayItem::DeliveryId))
+        .col(timestamp_with_time_zone_null(
+            NotificationRelayItem::KeptUntil,
+        ))
+        .primary_key(
+            Index::create()
+                .name("notification_relay_item_pkey")
+                .col(NotificationRelayItem::Id),
+        )
+        .check((
+            "notification_relay_item_assignment_check",
+            delivery
+                .clone()
+                .is_null()
+                .and(kept_until.clone().is_null())
+                .or(delivery.is_not_null().and(kept_until.is_not_null())),
+        ))
+        .to_owned()
+}
+
+fn digest_setting_table() -> TableCreateStatement {
+    Table::create()
+        .table(DigestSetting::Table)
+        .col(uuid(DigestSetting::AccountId))
+        .col(text(DigestSetting::Frequency))
+        .col(small_integer(DigestSetting::Hour))
+        .col(boolean(DigestSetting::SkipQuiet))
+        .col(timestamp_with_time_zone_null(DigestSetting::NextSlotAt))
+        .col(json_binary_null(DigestSetting::Fanout))
+        .col(json_binary_null(DigestSetting::Progress))
+        .col(timestamp_with_time_zone(DigestSetting::UpdatedAt))
+        .primary_key(
+            Index::create()
+                .name("digest_setting_pkey")
+                .col(DigestSetting::AccountId),
+        )
+        .check((
+            "digest_setting_frequency_check",
+            Expr::col(DigestSetting::Frequency).is_in(["daily", "off", "weekly"]),
+        ))
+        .check((
+            "digest_setting_hour_check",
+            integer_range_check(DigestSetting::Hour, 0, 23),
+        ))
+        .to_owned()
+}
+
+fn bounded_text_check(column: impl IntoColumnRef, max: i32, backend: DbBackend) -> Expr {
+    let value = Expr::col(column);
+    let length = Func::char_length(value.clone()).lte(max);
+    if backend == DbBackend::Sqlite {
+        // SQLite's length() stops at the first NUL in text.
+        let nul = Func::cust(Alias::new("char")).arg(0);
+        length.and(Func::cust(Alias::new("instr")).arg(value).arg(nul).eq(0))
+    } else {
+        length
+    }
+}
+
+fn dotted_key_check(column: impl IntoColumnRef) -> Expr {
+    let key = Expr::col(column);
+    key_format_check(key.clone()).and(key.like("%.%"))
+}
+
+fn integer_range_check(column: impl IntoColumnRef, min: i32, max: i32) -> Expr {
+    let value = Expr::col(column);
+    // SQLite's integer affinity also accepts fractional values and wider integers.
+    value
+        .clone()
+        .between(min, max)
+        .and(value.clone().eq(value.cast_as(Alias::new("integer"))))
+}
+
+fn code_key_check(key: Expr) -> Expr {
+    Func::char_length(key.clone())
+        .lte(64)
+        .and(key_format_check(key.clone()))
+        .and(key.not_like("%.%"))
+}
+
 fn code_length_check(column: impl IntoColumnRef) -> Expr {
     const MIN_CODE_LENGTH: i32 = 7;
     const MAX_CODE_LENGTH: i32 = 11;
@@ -237,6 +707,19 @@ fn replace_characters(input: Expr, characters: &str, replacement: &str) -> Expr 
 }
 
 #[derive(DeriveIden)]
+enum DigestSetting {
+    AccountId,
+    Fanout,
+    Frequency,
+    Hour,
+    NextSlotAt,
+    Progress,
+    SkipQuiet,
+    Table,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 enum Notification {
     AccountId,
     AgentId,
@@ -254,6 +737,18 @@ enum Notification {
     Table,
     TenantId,
     TypeKey,
+}
+
+#[derive(DeriveIden)]
+enum NotificationBatchWindow {
+    AgentId,
+    Count,
+    EventId,
+    HourStartedAt,
+    Id,
+    PersonId,
+    Table,
+    TenantId,
 }
 
 #[derive(DeriveIden)]
@@ -276,6 +771,44 @@ enum NotificationCodeLength {
 }
 
 #[derive(DeriveIden)]
+enum NotificationDelivery {
+    Address,
+    AgentId,
+    Attempts,
+    BatchStartedAt,
+    Class,
+    CreatedAt,
+    DigestPeriodStartedAt,
+    DigestWindowStartedAt,
+    DueAt,
+    EventId,
+    EventKind,
+    EventSchemaVersion,
+    ExpiresAt,
+    Fields,
+    Id,
+    KeptUntil,
+    Lane,
+    NextAttemptAt,
+    ObjectRefs,
+    PersonId,
+    ProviderMessage,
+    ProviderStatus,
+    Purpose,
+    Reason,
+    RecipientId,
+    RecipientKind,
+    SlotAt,
+    SourceKey,
+    SpaceId,
+    State,
+    Table,
+    TenantId,
+    TypeKey,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
 enum NotificationPreference {
     AccountId,
     Category,
@@ -290,4 +823,19 @@ enum NotificationRead {
     NotificationId,
     ReadAt,
     Table,
+}
+
+#[derive(DeriveIden)]
+enum NotificationRelayItem {
+    AccountId,
+    DecidedAt,
+    DeliveryId,
+    EventId,
+    Held,
+    Id,
+    KeptUntil,
+    PersonId,
+    RecordId,
+    Table,
+    TenantId,
 }

@@ -1,0 +1,208 @@
+import type { InboxDecision } from "../../../../api/requests";
+import type { DecisionReview } from "../../../../api/decision-review";
+import { viewStateKey } from "../../../../shell/route-navigation";
+import type { DecisionDetails, Option } from "../../requests/request";
+import { isOtherTaskKey } from "./task-verdict-reason";
+
+export type QuestionBinding = {
+  namespace: string;
+  spaceId: string;
+  recordId: string;
+  requestId: string;
+  version: number;
+  wording: string;
+  options?: readonly Option[];
+};
+
+export type QuestionPick = { subject: QuestionBinding; optionId: string };
+
+export function questionBinding(
+  namespace: string,
+  spaceId: string,
+  recordId: string,
+  request: {
+    id: string;
+    version?: number;
+    wording: string;
+    options?: readonly Option[];
+  },
+): QuestionBinding | undefined {
+  const { id, version, wording, options } = request;
+  if (!id || !version || !Number.isSafeInteger(version) || version <= 0) return;
+  return {
+    namespace,
+    spaceId,
+    recordId,
+    requestId: id,
+    version,
+    wording,
+    options,
+  };
+}
+
+export function questionBindingKey(subject: QuestionBinding) {
+  return viewStateKey(
+    subject.namespace,
+    subject.spaceId,
+    subject.recordId,
+    subject.requestId,
+    subject.version,
+    subject.wording,
+    subject.options &&
+      viewStateKey(
+        ...subject.options.map(({ id, label, recommended }) =>
+          viewStateKey(id, label, recommended),
+        ),
+      ),
+  );
+}
+
+export function matchedQuestion(
+  current: QuestionBinding | undefined,
+  received: QuestionBinding | undefined,
+  optionId?: string,
+) {
+  return (
+    !!current &&
+    !!received &&
+    questionBindingKey(current) === questionBindingKey(received) &&
+    (optionId === undefined ||
+      !!current.options?.some(({ id }) => id === optionId))
+  );
+}
+
+export type BoundTaskResult = {
+  spaceId: string;
+  taskId: string;
+  review: Extract<DecisionReview, { kind: "result" }>;
+};
+
+export function taskResultFor(
+  result: BoundTaskResult | undefined,
+  spaceId: string,
+  taskId: string,
+  version?: number,
+) {
+  return result &&
+    result.spaceId === spaceId &&
+    result.taskId === taskId &&
+    result.review.task.result.version === version
+    ? result.review
+    : undefined;
+}
+
+export function taskDeclineDetails(
+  details: DecisionDetails | undefined,
+  current: string,
+  otherTasks?: ReadonlySet<string>,
+): DecisionDetails | undefined {
+  const reasonChoice = details?.reasonChoice;
+  if (reasonChoice === "unneeded" || reasonChoice === "not_needed")
+    return { reasonChoice: "not_needed" };
+  if (reasonChoice === "approach" || reasonChoice === "wrong_approach")
+    return { reasonChoice: "wrong_approach" };
+  const reasonText = details?.reasonText?.trim().toUpperCase();
+  if (
+    reasonChoice === "duplicate" &&
+    reasonText &&
+    isOtherTaskKey(reasonText, current) &&
+    otherTasks?.has(reasonText)
+  )
+    return { reasonChoice, reasonText };
+}
+
+import type { TaskStatus } from "../tasks-list/tasks-list-model";
+
+export type Tone =
+  "wait" | "new" | "live" | "ok" | "risk" | "off" | "quiet" | "sent";
+export type CheckState = "passed" | "claimed" | "failed" | "unchecked";
+
+export interface Tested {
+  id: string;
+  title: string;
+  state: CheckState;
+  who?: string;
+  when?: string;
+  words?: string;
+  evidence?: string;
+}
+
+export interface Fact {
+  id: string;
+  label: string;
+  value: string;
+  sub?: string;
+  href?: string;
+  who?: string;
+  figure?: "off" | "on" | "versions" | "day";
+}
+
+export interface Ask {
+  taskId: string;
+  spaceId: string;
+  id: string;
+  kind: "verdict" | "answer" | "prompt" | "approval";
+  version?: number;
+  who: string;
+  /** Shown instead of `who`, whose mark it keeps. */
+  name?: string;
+  verb: string;
+  age?: string;
+  /** Set when the ask comes from another task. */
+  from?: { title: string; href: string };
+  title: string;
+  short: string;
+  act: string;
+  options?: { id: string; label: string; recommended?: boolean }[];
+  answerer?: string;
+  chatHint?: string;
+  meanwhile?: string;
+  fallback?: string;
+  approval?: {
+    decisions?: readonly InboxDecision[];
+    amount: string;
+    payee: string;
+    period: string;
+    goal: string;
+    goalHref: string;
+    gate?: string;
+    effect?: string;
+  };
+  prompt?: { text: string; button: string; hint: string };
+}
+
+export interface Scene {
+  id: string;
+  spaceId: string;
+  kind: "result" | "now" | "failed" | "delivered" | "planned" | "canceled";
+  status?: TaskStatus;
+  key: string;
+  title: string;
+  space: string;
+  viewer: string;
+  agent: string;
+  sponsor: string;
+  role?: "owner" | "admin" | "contributor" | "viewer";
+  abandonable?: boolean;
+  claimLapsed?: boolean;
+  noReviewerReason?: string;
+  answerAlready?: string;
+  relatedTask?: { title: string; href: string; relation: string };
+  headline?: string;
+  tone: Tone;
+  word: string;
+  /** A person whose face leads the status chip. */
+  face?: string;
+  why: string;
+  statusBy?: string;
+  verdictChannel?: string;
+  facts: readonly Fact[];
+  ask?: Ask;
+  comments: number;
+}
+
+export interface TaskActor {
+  initials?: string;
+  harness?: string;
+  tint?: 1 | 2 | 3;
+}
