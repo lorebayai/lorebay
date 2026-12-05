@@ -232,13 +232,27 @@ function KnowledgeLibrary(
   const [width, setWidth] = useState(0);
   const [manualCopy, setManualCopy] = useState<string>();
   const [copyStatus, setCopyStatus] = useState("");
-  const currentPath = allowedRouteHref(
-    webBase,
-    navigation,
-    knowledgeHref(baseHref, addressLevels, entry),
-    "knowledge",
-    { spaceId },
-  );
+  function addressHref(
+    targetPath: readonly string[],
+    targetLevels: typeof addressLevels,
+    record?: Entry,
+  ) {
+    const rulesFolder =
+      !record && targetPath.length === 1 && targetPath[0] === "rules";
+    return allowedRouteHref(
+      webBase,
+      navigation,
+      rulesFolder
+        ? `${baseHref}?view=rules`
+        : knowledgeHref(baseHref, targetLevels, record),
+      "knowledge",
+      { spaceId },
+    );
+  }
+  const currentPath = addressHref(location.path, addressLevels, entry);
+  const currentAddress =
+    currentPath && new URL(currentPath, "https://lorebay.example.com");
+  const copiedAddress = manualCopy && new URL(manualCopy);
   function copyLink() {
     if (!currentPath) return;
     const href = new URL(currentPath, window.location.origin).href;
@@ -372,14 +386,13 @@ function KnowledgeLibrary(
     props.entryComments?.entryId === entry.id
       ? {
           ...props.entryComments.record,
-          ...(canWrite
-            ? {}
-            : {
-                onSend: undefined,
-                onEdit: undefined,
-                onDelete: undefined,
-                onRemoveText: undefined,
-              }),
+          onSend: canWrite ? props.entryComments.record.onSend : undefined,
+          onEdit: canWrite ? props.entryComments.record.onEdit : undefined,
+          onDelete: canWrite ? props.entryComments.record.onDelete : undefined,
+          onRemoveText:
+            edge !== "offline"
+              ? props.entryComments.record.onRemoveText
+              : undefined,
         }
       : undefined;
   const linkedComment = commentRecord?.linkedCommentId;
@@ -632,17 +645,7 @@ function KnowledgeLibrary(
         )
     )
       return;
-    const rulesFolder =
-      !record && targetPath.length === 1 && targetPath[0] === "rules";
-    return allowedRouteHref(
-      webBase,
-      navigation,
-      rulesFolder
-        ? `${baseHref}?view=rules`
-        : knowledgeHref(baseHref, targetLevels, record),
-      "knowledge",
-      { spaceId },
-    );
+    return addressHref(targetPath, targetLevels, record);
   }
 
   function rowHref(folder: Folder, depth: number, item: TrailItem) {
@@ -698,9 +701,10 @@ function KnowledgeLibrary(
     >
       <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
       {manualCopy &&
-        currentPath &&
-        new URL(manualCopy).pathname ===
-          new URL(currentPath, "https://lorebay.example.com").pathname && (
+        copiedAddress &&
+        currentAddress &&
+        copiedAddress.pathname === currentAddress.pathname &&
+        copiedAddress.search === currentAddress.search && (
           <ManualCopy value={manualCopy} label="Knowledge link" />
         )}
       {banner ? (
@@ -791,7 +795,7 @@ function KnowledgeLibrary(
                     ? props.emptyPrompt
                     : undefined
                 }
-                connect={props.connectStep}
+                connect={canWrite ? props.connectStep : undefined}
               />
             </>
           ) : (
@@ -810,7 +814,7 @@ function KnowledgeLibrary(
                       ? props.emptyPrompt
                       : undefined
                   }
-                  connect={props.connectStep}
+                  connect={canWrite ? props.connectStep : undefined}
                 />
               </div>
             </>

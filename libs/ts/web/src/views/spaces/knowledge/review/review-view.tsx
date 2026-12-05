@@ -408,6 +408,7 @@ function KnowledgeReview({
         <h1>Review</h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
+      {outcome?.message && <p role="status">{outcome.message}</p>}
       <div className={css.split} data-single={!current || undefined}>
         <div className={css.queue}>
           {!hasWaiting && !current && (
@@ -467,7 +468,6 @@ function KnowledgeReview({
             </p>
           )}
         </div>
-        {outcome?.message && <p role="status">{outcome.message}</p>}
         {current && revision && (
           <FocusedReview
             key={viewStateKey(current.id, Boolean(current.erasure))}

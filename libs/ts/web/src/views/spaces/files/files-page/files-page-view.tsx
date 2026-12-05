@@ -4,6 +4,7 @@ import { isReleased } from "../../../../release";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  routeIsVisible,
   sceneRouteHref,
   sceneScopeKey,
   viewStateKey,
@@ -160,6 +161,20 @@ export function FilesPageView(props: FilesPageViewProps) {
     navigation: props.navigation,
     webBase: props.webBase ?? frameBase,
   };
+  const unknown = (
+    <AddressStateView
+      state="unknown"
+      phone={props.phone}
+      backLabel="Back to Spaces"
+      onBack={props.onBack}
+    />
+  );
+  if (
+    !scope.namespace ||
+    scope.navigation.namespace !== scope.namespace ||
+    !routeIsVisible(scope.navigation, "files")
+  )
+    return unknown;
   if (props.state === "loading") return <Loading />;
   if (props.state === "offline")
     return (
@@ -169,15 +184,7 @@ export function FilesPageView(props: FilesPageViewProps) {
         onRetry={props.onRetry}
       />
     );
-  if (props.state !== "ready" || !filesAddress(scope, "files"))
-    return (
-      <AddressStateView
-        state="unknown"
-        phone={props.phone}
-        backLabel="Back to Spaces"
-        onBack={props.onBack}
-      />
-    );
+  if (props.state !== "ready" || !filesAddress(scope, "files")) return unknown;
   return (
     <FileOperations.Provider value={operations}>
       <FilesPage
@@ -236,9 +243,11 @@ function FilesPage(
       ? props.library
       : undefined;
   const file = libraryAvailable ? props.file : undefined;
-  const review = props.review;
   const reviewHref =
-    review && sceneRouteHref(webBase, scope, "task", review.key);
+    libraryAvailable &&
+    props.review &&
+    sceneRouteHref(webBase, scope, "task", props.review.key);
+  const review = reviewHref ? props.review : undefined;
   const verdictKey =
     review &&
     viewStateKey("result", namespace, spaceId, review.key, review.version);
@@ -365,7 +374,6 @@ function FilesPage(
   const footer =
     !file &&
     review?.onVerdict &&
-    reviewHref &&
     canWrite &&
     verdictAction &&
     !verdictAction.pending ? (

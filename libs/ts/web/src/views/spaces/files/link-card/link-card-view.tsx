@@ -118,16 +118,15 @@ export function LinkCardView(props: LinkCardViewProps) {
     record.version,
     viewer,
   );
-  const admitted =
-    !!record.id &&
-    navigation.namespace === namespace &&
+  const routeAdmitted =
     isReleased("space_pages", navigation.released) &&
     Boolean(fileSource(scope, record.recordHref));
+  const admitted = routeAdmitted && !!record.id;
   useLayoutEffect(() => {
     if (admitted && !props.offline) observeReport(reportKey, reported);
   }, [admitted, observeReport, props.offline, reportKey, reported]);
   if (!admitted)
-    return props.offline ? (
+    return routeAdmitted && props.offline ? (
       <AddressStateView
         state="offline"
         phone={props.phone}
@@ -170,8 +169,10 @@ function LinkCard({
   const onNavigate = navigation.onNavigate ?? navigate;
   const canWrite =
     navigation.permissions?.has("write_content") === true && !offline;
+  const canLead =
+    navigation.spaces?.some(({ id, lead }) => id === spaceId && lead) === true;
   const pin =
-    canWrite && isReleased("pins", navigation.released)
+    canWrite && canLead && isReleased("pins", navigation.released)
       ? offeredPin
       : undefined;
   const taskHref = allowedRouteHref(
@@ -195,17 +196,9 @@ function LinkCard({
     ["goal", "goal_link"],
     { spaceId },
   );
-  const candidate = allowedSourceHref(
-    webBase,
-    navigation,
-    record.href,
-    undefined,
-    { spaceId },
-  );
-  const href =
-    candidate && URL.parse(candidate)?.protocol === "https:"
-      ? candidate
-      : undefined;
+  const href = allowedSourceHref(webBase, navigation, record.href, undefined, {
+    spaceId,
+  });
   const asLink = (target: string | undefined, title: string) =>
     target ? (
       <Link

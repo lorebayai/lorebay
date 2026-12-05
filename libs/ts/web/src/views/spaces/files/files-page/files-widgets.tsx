@@ -150,7 +150,7 @@ export function LatestFileResults({
             },
             author: <AgentMark {...result.agent} nested />,
             state: result.review === "to-review" ? "To review" : undefined,
-            href: onOpenResult ? undefined : result.href,
+            href: result.href,
             onOpen:
               onOpenResult &&
               (() => {

@@ -6,6 +6,7 @@ import {
   allowedRouteHref,
   allowedSourceHref,
   followRouteLink,
+  routeIsVisible,
   sceneScopeKey,
   viewStateKey,
   type SceneNavigation,
@@ -569,6 +570,22 @@ export function FileView(props: FileViewProps) {
   }, [offerKey, matches, retireOffer]);
   const dialog =
     offerKey && matches && !retiredOffers.has(offerKey) ? offer : undefined;
+  const unknown = (
+    <AddressStateView
+      state="unknown"
+      phone={phone}
+      backLabel="Back to Spaces"
+      onBack={onBack}
+    />
+  );
+  const routeAdmitted =
+    scope.namespace &&
+    navigation.namespace === scope.namespace &&
+    isReleased("space_pages", navigation.released) &&
+    (record?.href
+      ? Boolean(href)
+      : fileRoutes.some((route) => routeIsVisible(navigation, route)));
+  if (!routeAdmitted) return unknown;
   if (state === "loading")
     return <SpacePageLoading page="file-view" release={1} phone={phone} />;
   if (state === "offline-empty")
@@ -585,8 +602,6 @@ export function FileView(props: FileViewProps) {
   if (
     !href ||
     !address.record ||
-    navigation.namespace !== props.namespace ||
-    !isReleased("space_pages", navigation.released) ||
     state === "unknown" ||
     state === "no-access"
   ) {
@@ -594,14 +609,7 @@ export function FileView(props: FileViewProps) {
       return (
         <AddressStateView state="offline" phone={phone} onRetry={onRetry} />
       );
-    return (
-      <AddressStateView
-        state="unknown"
-        phone={phone}
-        backLabel="Back to Spaces"
-        onBack={onBack}
-      />
-    );
+    return unknown;
   }
   return (
     <FileOperations.Provider value={fileOperations}>
@@ -737,6 +745,8 @@ function FileRecordView({
   const inactive = offline || !!blockedReason || !canWrite;
   const canLead =
     navigation.spaces?.some(({ id, lead }) => id === spaceId && lead) === true;
+  const canDelete =
+    opening && !offline && canWrite && canLead && permissions.delete;
   const newest = versions[0];
   const liveHref = liveView
     ? routeHref(file?.live?.href, ["goal_live", "task_live"])
@@ -745,23 +755,21 @@ function FileRecordView({
     dialog &&
     (dialog.kind === "chapter"
       ? Boolean(liveHref)
-      : file &&
-        copy &&
-        opening &&
-        !inactive &&
-        ((dialog.kind === "restore" &&
-          canLead &&
-          permissions.restore &&
-          dialog.version === copy.number &&
-          copy.number !== newest?.number) ||
-          (dialog.kind === "delete" &&
+      : dialog.kind === "delete"
+        ? canDelete && dialog.version === copy?.number
+        : file &&
+          copy &&
+          opening &&
+          !inactive &&
+          ((dialog.kind === "restore" &&
             canLead &&
-            permissions.delete &&
-            dialog.version === copy.number) ||
-          (dialog.kind === "remove" && permissions.remove && file.attached) ||
-          (dialog.kind === "correct" &&
-            permissions.correct &&
-            !file.attached)));
+            permissions.restore &&
+            dialog.version === copy.number &&
+            copy.number !== newest?.number) ||
+            (dialog.kind === "remove" && permissions.remove && file.attached) ||
+            (dialog.kind === "correct" &&
+              permissions.correct &&
+              !file.attached)));
   const fileOperationKey = (kind?: FileAction["kind"]) =>
     viewStateKey(
       "file",
@@ -844,7 +852,11 @@ function FileRecordView({
         {...scope}
         key={address.record}
         record={link}
-        pin={!inactive ? pinFor?.({ kind: "link", link }) : undefined}
+        pin={
+          pinsReleased && !inactive && canLead
+            ? pinFor?.({ kind: "link", link })
+            : undefined
+        }
         hideTitle={paneHeader}
         fileContext={
           file &&
@@ -989,9 +1001,8 @@ function FileRecordView({
             : undefined,
           onEdit: canWriteComments ? attachedComments?.onEdit : undefined,
           onDelete: canWriteComments ? attachedComments?.onDelete : undefined,
-          onRemoveText: canWriteComments
-            ? attachedComments?.onRemoveText
-            : undefined,
+          onRemoveText:
+            opening && !offline ? attachedComments?.onRemoveText : undefined,
         }
       : undefined;
   const commentLink = commentRecord?.linkedCommentId;
@@ -1491,23 +1502,27 @@ function FileRecordView({
         offer({ kind: "comments" });
       },
     });
+  if (
+    opening &&
+    !inactive &&
+    canLead &&
+    permissions.restore &&
+    copy.number !== newest?.number
+  )
+    fileActions.push({
+      label: `Restore v${String(copy.number)}…`,
+      run: () => {
+        offer({ kind: "restore", version: copy.number });
+      },
+    });
+  if (canDelete)
+    fileActions.push({
+      label: `Delete v${String(copy.number)}…`,
+      run: () => {
+        offer({ kind: "delete", version: copy.number });
+      },
+    });
   if (opening && !inactive) {
-    if (canLead && permissions.restore && copy.number !== newest?.number)
-      fileActions.push({
-        label: `Restore v${String(copy.number)}…`,
-        disabled: inactive,
-        run: () => {
-          offer({ kind: "restore", version: copy.number });
-        },
-      });
-    if (canLead && permissions.delete)
-      fileActions.push({
-        label: `Delete v${String(copy.number)}…`,
-        disabled: inactive,
-        run: () => {
-          offer({ kind: "delete", version: copy.number });
-        },
-      });
     if (permissions.remove && file.attached)
       fileActions.push({
         label: "Remove attachment…",
@@ -1818,6 +1833,7 @@ function FileRecordView({
       {!retiredDialog &&
         (!dialog || dialogAllowed) &&
         ((opening && !inactive) ||
+          canDelete ||
           Boolean(liveHref && dialog?.kind === "chapter")) && (
           <ConfirmDialogPresence
             key={viewStateKey(file.id, copy.number)}
