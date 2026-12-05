@@ -790,7 +790,9 @@ export function InboxStory({
   function navigateMounted(href: string) {
     const target = sampleRouteAddress(webBase, href, routeScope);
     if (!target) return false;
-    if (!me.followPersonalLink(target.href)) navigate(target.href);
+    if (me.followPersonalLink(target.href)) return true;
+    if (!onRoutedNavigate && target.id === "goal") openRecord(target.href);
+    else navigate(target.href);
     return true;
   }
 

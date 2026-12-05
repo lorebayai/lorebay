@@ -1,3 +1,5 @@
+import { world } from "@lorebay/ui/story-data";
+import { routePath } from "../../../../routes";
 import { expect } from "storybook/test";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -614,11 +616,19 @@ export const ConfirmResearchGoal: Story = {
       await canvas.findByRole("button", { name: /Confirm achieved/i }),
     );
     await expect(await canvas.findByText(/confirmed Achieved/i)).toBeVisible();
-    await userEvent.click(
-      canvas.getByRole("link", {
-        name: /Q4 customer stories/i,
+    const goal = canvas.getByRole("link", { name: "G-2 Q4 customer stories" });
+    await expect(goal).toHaveAttribute(
+      "href",
+      routePath("goal", {
+        namespace: world.org.slug,
+        space: "research",
+        key: "G-2",
       }),
     );
+    await userEvent.click(goal);
+    await expect(
+      await canvas.findByRole("heading", { name: "Q4 customer stories" }),
+    ).toBeVisible();
     await expect(
       await canvas.findByText("Achieved", { exact: true }),
     ).toBeVisible();

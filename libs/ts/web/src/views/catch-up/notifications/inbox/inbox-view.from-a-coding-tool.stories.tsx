@@ -43,11 +43,13 @@ function OwnAgentStepUpStory({
       href: routePath("namespace", { namespace: source.namespace }),
     },
   };
+  const inboxHref = `${stepUpLinks.inbox}?${new URLSearchParams({ namespace: request.namespace }).toString()}`;
   if (inbox)
     return (
       <OwnAgentInboxStory
         kind={kind}
-        state={recorded ? "decided" : approval.state}
+        state={approval.state}
+        landed={recorded ? "elsewhere" : undefined}
         phone={phone}
       />
     );
@@ -62,7 +64,7 @@ function OwnAgentStepUpStory({
                 ...stepUpReceipt(
                   request,
                   kind === "create"
-                    ? "Launch notes prepared"
+                    ? "Launch notes created"
                     : "Launch material shared",
                 ),
                 actor: {
@@ -77,7 +79,7 @@ function OwnAgentStepUpStory({
       targetId={request.id}
       namespace={request.namespace}
       navigation={sampleNavigation(sharedFrame, (href) => {
-        if (href === stepUpLinks.inbox) setInbox(true);
+        if (href === inboxHref) setInbox(true);
       })}
       phone={phone}
       canDecide={landed !== "read-only"}
@@ -85,7 +87,7 @@ function OwnAgentStepUpStory({
       onRecovery={() => {
         setReconnected(true);
       }}
-      inboxHref={stepUpLinks.inbox}
+      inboxHref={inboxHref}
       onDecide={(decision) => {
         if (decision.requestId !== approval.id) return;
         if (decision.action === "declined")
@@ -133,12 +135,12 @@ export const OpenPhone: Story = {
   name: "Share launch material on a phone",
 };
 export const Prepare: Story = {
-  ...story("Prepare launch notes", false, "waiting", "create"),
-  name: "Prepare launch notes",
+  ...story("Create Launch notes", false, "waiting", "create"),
+  name: "Create Launch notes",
 };
 export const PreparePhone: Story = {
-  ...story("Prepare launch notes on a phone", true, "waiting", "create"),
-  name: "Prepare launch notes on a phone",
+  ...story("Create Launch notes on a phone", true, "waiting", "create"),
+  name: "Create Launch notes on a phone",
 };
 export const Three: Story = {
   ...story("Three launch items", false, "waiting", "three"),
@@ -220,8 +222,14 @@ export const RecordsDecision: Story = {
     await expect(
       await canvas.findByText("Launch material shared"),
     ).toBeVisible();
+    const inbox = canvas.getByRole("link", { name: "Back to Inbox" });
+    await expect(inbox).toHaveAttribute(
+      "href",
+      `${stepUpLinks.inbox}?namespace=rowanfield`,
+    );
+    await userEvent.click(inbox);
     await expect(
-      canvas.getByRole("link", { name: "Back to Inbox" }),
-    ).toHaveAttribute("href", stepUpLinks.inbox);
+      await canvas.findByRole("heading", { name: "Inbox" }),
+    ).toBeVisible();
   },
 };

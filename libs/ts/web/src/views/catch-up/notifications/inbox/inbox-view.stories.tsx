@@ -153,26 +153,6 @@ export const WorstCasePhone = {
   name: "Worst case · phone",
 };
 
-export const NamespaceOne = {
-  ...scenario("namespace-one"),
-  name: "Shell · one organization",
-};
-
-export const NamespaceOnePhone = {
-  ...scenario("namespace-one", true),
-  name: "Shell · one organization · phone",
-};
-
-export const NamespaceMany = {
-  ...scenario("namespace-many"),
-  name: "Shell · several organizations",
-};
-
-export const NamespaceManyPhone = {
-  ...scenario("namespace-many", true),
-  name: "Shell · several organizations · phone",
-};
-
 export const SpaceSwitcher = {
   ...scenario("space-switcher"),
   name: "Shell · space switcher",
@@ -325,11 +305,11 @@ export const ProductRequestCreate: Story = {
   name: "Your agent's product request that makes something",
 };
 export const ProductRequestCreatePhone: Story = {
-  ...productRequest("Prepare launch notes on a phone", {
+  ...productRequest("Create Launch notes on a phone", {
     kind: "create",
     phone: true,
   }),
-  name: "Prepare launch notes on a phone",
+  name: "Create Launch notes on a phone",
 };
 export const ProductRequestHeld: Story = {
   ...productRequest("Your agent's product request on hold", {
@@ -386,19 +366,19 @@ export const ProductRequestDeclinedPhone: Story = {
   name: "Product request declined on a phone",
 };
 export const ProductCreationDeclined: Story = {
-  ...productRequest("Preparation declined", {
+  ...productRequest("Launch notes creation declined", {
     kind: "create",
     state: "declined",
   }),
-  name: "Preparation declined",
+  name: "Launch notes creation declined",
 };
 export const ProductCreationDeclinedPhone: Story = {
-  ...productRequest("Preparation declined on a phone", {
+  ...productRequest("Launch notes creation declined on a phone", {
     kind: "create",
     state: "declined",
     phone: true,
   }),
-  name: "Preparation declined on a phone",
+  name: "Launch notes creation declined on a phone",
 };
 export const ProductRequestWithdrawn: Story = {
   ...productRequest("Your agent's product request withdrawn", {
@@ -416,19 +396,19 @@ export const ProductRequestWithdrawnPhone: Story = {
   name: "Product request withdrawn on a phone",
 };
 export const ProductCreationWithdrawn: Story = {
-  ...productRequest("Preparation request withdrawn", {
+  ...productRequest("Launch notes request withdrawn", {
     kind: "create",
     state: "withdrawn",
   }),
-  name: "Preparation request withdrawn",
+  name: "Launch notes request withdrawn",
 };
 export const ProductCreationWithdrawnPhone: Story = {
-  ...productRequest("Preparation request withdrawn on a phone", {
+  ...productRequest("Launch notes request withdrawn on a phone", {
     kind: "create",
     state: "withdrawn",
     phone: true,
   }),
-  name: "Preparation request withdrawn on a phone",
+  name: "Launch notes request withdrawn on a phone",
 };
 export const ProductRequestDecided: Story = {
   ...productRequest("Your agent's product request already decided", {
@@ -461,19 +441,19 @@ export const ProductRequestThreeDecidedPhone: Story = {
   name: "Three launch items shared on a phone",
 };
 export const ProductCreationDecided: Story = {
-  ...productRequest("Launch notes prepared", {
+  ...productRequest("Launch notes created", {
     kind: "create",
     state: "decided",
   }),
-  name: "Launch notes prepared",
+  name: "Launch notes created",
 };
 export const ProductCreationDecidedPhone: Story = {
-  ...productRequest("Launch notes prepared on a phone", {
+  ...productRequest("Launch notes created on a phone", {
     kind: "create",
     state: "decided",
     phone: true,
   }),
-  name: "Launch notes prepared on a phone",
+  name: "Launch notes created on a phone",
 };
 export const ProductRequestUnavailable: Story = {
   ...productRequest("Your agent's product request you can't decide here", {
