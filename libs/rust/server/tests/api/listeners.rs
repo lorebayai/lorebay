@@ -2,9 +2,11 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::net::{SocketAddr, TcpListener as PortReservation};
 
+use axum::Router;
+use axum::routing::get;
 use lorebay_config::SectionSources;
 use lorebay_jobs::ProcessRole;
-use lorebay_server::{Server, ServerConfig};
+use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -18,7 +20,12 @@ async fn health_answers_on_both_listeners() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
     let config = fixture.config.clone();
-    let serving = tokio::spawn(Server::builder(config.clone()).run());
+    let route = HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/docs")
+        .router(Router::new().route("/ping", get(|| async { "host route" })))
+        .build();
+    let serving = tokio::spawn(Server::builder(config.clone()).routes(vec![route]).run());
     for address in [
         config.listen_address,
         config.internal_listen_address.unwrap(),
@@ -42,6 +49,16 @@ async fn health_answers_on_both_listeners() {
     }
     let response = request(config.render_listen_address.unwrap(), "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    let host = request(config.listen_address, "GET", "/docs/ping", "").await;
+    assert!(host.starts_with("HTTP/1.1 200 OK"), "{host}");
+    assert!(host.ends_with("host route"), "{host}");
+    for address in [
+        config.internal_listen_address.unwrap(),
+        config.render_listen_address.unwrap(),
+    ] {
+        let response = request(address, "GET", "/docs/ping", "").await;
+        assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    }
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
@@ -122,6 +139,14 @@ async fn serve_only_process_opens_no_render_listener() {
     let serving = tokio::spawn(Server::builder(config.clone()).run());
     let response = request(config.listen_address, "GET", "/readyz", "").await;
     assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    let response = request(
+        config.internal_listen_address.unwrap(),
+        "GET",
+        "/readyz",
+        "",
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
     drop(occupied);
     assert!(
         TcpStream::connect(config.render_listen_address.unwrap())
@@ -149,11 +174,14 @@ async fn bind_failure_names_the_listener_key() {
             "internal_listen_address" => fixture.config.internal_listen_address = Some(address),
             _ => fixture.config.render_listen_address = Some(address),
         }
-        let error = Server::builder(fixture.config.clone())
-            .run()
-            .await
-            .unwrap_err();
-        assert!(format!("{error:#}").contains(key), "{error:#}");
+        let error = timeout(
+            REQUEST_TIMEOUT,
+            Server::builder(fixture.config.clone()).run(),
+        )
+        .await
+        .expect("occupied listener must refuse startup promptly")
+        .unwrap_err();
+        assert_eq!(error.to_string(), format!("cannot bind {key} to {address}"));
         assert!(!fixture.directory.path().join("signing.key").exists());
     }
     fixture.close().await;
@@ -164,39 +192,47 @@ async fn missing_listener_address_refuses_startup_naming_it() {
     let mut fixture = Fixture::new().await;
     let data = fixture.directory.path().join("not-created");
     fixture.config.data_directory = data.clone();
+    let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = occupied.local_addr().unwrap();
     for (roles, key) in [
-        (vec![ProcessRole::Serve], "internal_listen_address"),
-        (vec![ProcessRole::Work], "render_listen_address"),
-        (vec![ProcessRole::Work], "internal_listen_address"),
-        (
-            vec![ProcessRole::Serve, ProcessRole::Work],
-            "render_listen_address",
-        ),
+        (json!(["serve"]), "internal_listen_address"),
+        (json!(["work"]), "render_listen_address"),
+        (json!(["work"]), "internal_listen_address"),
+        (json!(["serve", "work"]), "render_listen_address"),
     ] {
-        configure(&mut fixture.config);
-        fixture.config.roles = roles;
-        match key {
-            "internal_listen_address" => fixture.config.internal_listen_address = None,
-            _ => fixture.config.render_listen_address = None,
-        }
-        let error = Server::builder(fixture.config.clone())
-            .run()
+        let mut settings = json!({
+            "roles": roles, "listen_address": address,
+            "internal_listen_address": address, "render_listen_address": address,
+        });
+        settings.as_object_mut().unwrap().remove(key);
+        let config = ServerConfig::load(&configuration_sources(&fixture, settings)).unwrap();
+        let error = timeout(REQUEST_TIMEOUT, Server::builder(config).run())
             .await
+            .expect("missing address must refuse startup promptly")
             .unwrap_err();
-        assert!(format!("{error:#}").contains(key), "{error:#}");
+        assert_eq!(error.to_string(), format!("missing {key}"));
         assert!(!data.exists(), "startup must refuse before opening stores");
-        assert!(PortReservation::bind(fixture.config.listen_address).is_ok());
     }
     configure(&mut fixture.config);
-    fixture.config.roles = vec![ProcessRole::Serve];
-    fixture.config.render_listen_address = None;
-    let address = fixture.config.listen_address;
-    let serving = tokio::spawn(Server::builder(fixture.config.clone()).run());
-    assert!(
-        request(address, "GET", "/readyz", "")
-            .await
-            .starts_with("HTTP/1.1 200 OK")
-    );
+    let config = ServerConfig::load(&configuration_sources(
+        &fixture,
+        json!({
+            "roles": ["serve"], "listen_address": fixture.config.listen_address,
+            "internal_listen_address": fixture.config.internal_listen_address,
+        }),
+    ))
+    .unwrap();
+    let serving = tokio::spawn(Server::builder(config.clone()).run());
+    for address in [
+        config.listen_address,
+        config.internal_listen_address.unwrap(),
+    ] {
+        assert!(
+            request(address, "GET", "/readyz", "")
+                .await
+                .starts_with("HTTP/1.1 200 OK")
+        );
+    }
     serving.abort();
     let _ = serving.await;
     fixture.close().await;

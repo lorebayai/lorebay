@@ -10,7 +10,8 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
         && entry["target"].as_str().is_some_and(|target| {
             target.starts_with("lorebay_daemon::worker::")
                 || target == "lorebay_server::bootstrap"
-                || target == "lorebay_server::builder" && entry["fields"]["message"] == "listening"
+                || target == "lorebay_server::listeners"
+                    && entry["fields"]["message"] == "listening"
         })
         && let Some(fields) = entry["fields"].as_object()
     {
