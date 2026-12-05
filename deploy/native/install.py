@@ -356,8 +356,8 @@ def install(args):
                 "users_file": "/run/credentials/lorebay.service/users",
                 "identity": {
                     "login_rate_limit": 1000,
-                "registration_rate_limit": 1000,
-                "device_rate_limit": 1000,
+                    "registration_rate_limit": 1000,
+                    "device_rate_limit": 1000,
                     "device_verification_rate_limit": 1000,
                 },
             }

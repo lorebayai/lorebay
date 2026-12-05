@@ -1,6 +1,5 @@
 use axum::Router;
 use lorebay_database::RetentionRule;
-
 use lorebay_renderer::Config;
 
 use crate::AppState;

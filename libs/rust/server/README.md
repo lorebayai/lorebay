@@ -23,7 +23,8 @@ Register a host migrator with `.migrations(HostMigrations::of::<M>())`, using
 applies every numbered migration into `lorebay_migration`. The host's
 migrator uses its own prefixed history table. One lock and transaction
 cover both sets. `OSS_TABLES` names the tables protected from Host column
-changes and incoming foreign keys. Registration refusals use `ServerError`.
+changes, drops and incoming foreign keys. Registration refusals use
+`ServerError`.
 Old history tables, earlier schemas and unknown OSS versions refuse startup.
 Refusals remain `MigrationRefusal` errors in the returned error chain, so a
 Host can supply its own recovery instructions.
@@ -44,7 +45,7 @@ cargo run -p lorebay-server --features entity-generation \
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
-| `database_url` | Required | Secret SQLite or Postgres URL |
+| `database_url` | Required | Secret file-backed SQLite or Postgres URL (TCP host or Unix socket) |
 | `data_directory` | `data` | Signing keys and local file storage |
 | `public_url` | `http://127.0.0.1:8080` | Public origin for library and file URLs |
 | `users_file` | None | Optional YAML or JSON users file |
@@ -57,7 +58,7 @@ cargo run -p lorebay-server --features entity-generation \
 | `upload_idle_timeout_seconds` | `30` | Upload read timeout |
 | `abandoned_file_lifetime_seconds` | `86400` | Abandoned file cleanup age |
 | `orphaned_file_lifetime_seconds` | `86400` | Orphaned file cleanup age |
-| `audit` | `false` | Audit setting |
+| `audit` | `false` | Parsed; no effect on `lorebayd` |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
 | `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |

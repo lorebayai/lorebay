@@ -216,8 +216,7 @@ async fn duplicate_job_fails_startup_with_its_key() {
         error.downcast_ref::<ServerError>(),
         Some(ServerError::DuplicateLeaseKey { class: 123, key: 1 })
     ));
-    assert!(error.to_string().contains("123"));
-    assert!(error.to_string().contains('1'));
+    assert!(error.to_string().contains("lease key 1 in class 123"));
     fixture.close().await;
 }
 

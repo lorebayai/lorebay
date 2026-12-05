@@ -15,6 +15,7 @@ use sea_orm::{
 use serde_json::{Value, json};
 use tokio::time::{Instant, timeout};
 use tower::ServiceExt;
+use uuid::Uuid;
 
 use crate::helpers::Fixture;
 
@@ -50,9 +51,7 @@ async fn write_held_past_the_bound_answers_timeout() {
                 Query::select()
                     .column(Alias::new("id"))
                     .from(Alias::new("space_tenant"))
-                    .and_where(
-                        Expr::col(Alias::new("id")).eq(TENANT_ID.parse::<uuid::Uuid>().unwrap()),
-                    )
+                    .and_where(Expr::col(Alias::new("id")).eq(TENANT_ID.parse::<Uuid>().unwrap()))
                     .lock(LockType::Update),
             )
             .await

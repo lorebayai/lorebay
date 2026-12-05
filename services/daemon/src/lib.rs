@@ -10,7 +10,7 @@ use crate::pages::EmbeddedConsentPages;
 
 pub use lorebay_auth::hash_password;
 
-/// Validates configuration and serves through the builder until shutdown resolves.
+/// Serves through the builder until SIGINT or SIGTERM.
 pub async fn run(config: ServerConfig) -> Result<()> {
     Server::builder(config.clone())
         .mcp_server_name("lorebayd")

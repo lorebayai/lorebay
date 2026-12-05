@@ -1,8 +1,11 @@
-use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
+use lorebay_auth::TENANT_ID;
+use lorebay_core::tenants_by_id;
 use reqwest::{Method, StatusCode};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use super::helpers::{
     Server, TEST_PASSWORD, api, assert_problem, authorize_for, call, create_space, list, list_page,
@@ -259,15 +262,7 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
         config["org"]["name"] = json!("Team Two");
     })
     .await;
-    let database = server.open_database().await;
-    let transaction = database.begin().await.unwrap();
-    let orgs = lorebay_core::tenants_by_id(&transaction, &[lorebay_auth::TENANT_ID.to_owned()])
-        .await
-        .unwrap();
-    assert_eq!(orgs[lorebay_auth::TENANT_ID].name, "Team Two");
-    assert_eq!(orgs[lorebay_auth::TENANT_ID].slug, "acme");
-    transaction.commit().await.unwrap();
-    database.close().await.unwrap();
+    assert_org(&server, "Team Two", "acme").await;
     let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let owner = server.tokens().await;
@@ -282,11 +277,11 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
 async fn assert_org(server: &Server, name: &str, slug: &str) {
     let database = server.open_database().await;
     let transaction = database.begin().await.unwrap();
-    let orgs = lorebay_core::tenants_by_id(&transaction, &[lorebay_auth::TENANT_ID.to_owned()])
+    let orgs = tenants_by_id(&transaction, &[TENANT_ID.to_owned()])
         .await
         .unwrap();
-    assert_eq!(orgs[lorebay_auth::TENANT_ID].name, name);
-    assert_eq!(orgs[lorebay_auth::TENANT_ID].slug, slug);
+    assert_eq!(orgs[TENANT_ID].name, name);
+    assert_eq!(orgs[TENANT_ID].slug, slug);
     transaction.commit().await.unwrap();
     database.close().await.unwrap();
 }

@@ -21,9 +21,10 @@ lorebayd readiness --config /path/to/lorebayd.json \
   --dotenv /path/to/lorebayd.env
 ```
 
-Startup applies the ordered OSS migrations under one lock in
-`lorebay_migration`; this Host registers no additional migrations. Earlier
-schemas refuse startup. An empty database and the users file recreate accounts.
+The second command regenerates auth's entities. Startup applies the ordered
+OSS migrations under one lock in `lorebay_migration`; this Host registers no
+additional migrations. Earlier schemas refuse startup. An empty database and
+the users file recreate accounts.
 `readiness` loads and validates the same configuration, then probes HTTP
 `/readyz` on the configured port (loopback for wildcard addresses), exiting 0
 if ready, 1 otherwise. For password hashing and the users-file format, see
@@ -40,14 +41,14 @@ changes no process environment. Relative paths use the working directory.
 
 | Key | Default | Values |
 | --- | --- | --- |
-| `database_url` | Required | Secret `sqlite:` or `postgres://` URL with a host |
+| `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
 | `public_url` | `http://127.0.0.1:8080` | HTTP(S) origin; optional trailing `/` |
 | `org.name`, `org.slug` | `Team`, `team` | Org name (1..256 bytes), nonreserved slug (3..63 ASCII bytes) |
 | `org.bootstrap` | `true` | Off refuses a users file |
-| `audit` | `false` | Audit setting |
+| `audit` | `false` | Parsed; no effect on `lorebayd` |
 | `identity.access_token_lifetime_seconds` | `900` | 1..315360000 seconds |
 | `identity.refresh_token_lifetime_seconds` | `2592000` | 1..315360000 seconds |
 | `identity.login_rate_limit`, `identity.login_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
