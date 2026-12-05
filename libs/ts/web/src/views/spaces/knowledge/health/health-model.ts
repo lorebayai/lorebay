@@ -67,11 +67,10 @@ function flagCount(
   if (flag === "waiting") return changesByEntry[entry.id] ?? 0;
   if (entry.proposed) return 0;
   if (flag === "broken") {
-    return (
-      entry.linksTo?.filter(
-        ({ entryId }) => !entryId || !existingIds.has(entryId),
-      ).length ?? 0
-    );
+    if (!entry.linksTo?.length) return Number(entry.flag === "broken-links");
+    return entry.linksTo.filter(
+      ({ entryId }) => !entryId || !existingIds.has(entryId),
+    ).length;
   }
   return Number(
     entry.reviewBy && asOf
