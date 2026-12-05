@@ -1,0 +1,42 @@
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+
+use crate::job::SandboxJob;
+use crate::{Facts, FileKind, RenditionKind, pdf};
+
+#[derive(Debug, Error)]
+pub(crate) enum ConvertError {
+    #[error("{0}")]
+    Failed(String),
+    #[error("the file is password protected")]
+    PasswordProtected,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct Converted {
+    pub(crate) pack: Vec<u8>,
+    pub(crate) facts: Facts,
+}
+
+pub(crate) fn convert(job: &SandboxJob, source: &[u8]) -> Result<Converted, ConvertError> {
+    let converted = match (job.file_kind, job.rendition_kind) {
+        (FileKind::Pdf, RenditionKind::Still) => pdf::still(source),
+        (FileKind::Pdf, RenditionKind::Pages) => pdf::pages(source, job.bound),
+        (kind, rendition) => Err(ConvertError::Failed(format!(
+            "{kind:?} takes no {rendition:?} rendition"
+        ))),
+    }?;
+    let length = u64::try_from(converted.pack.len()).map_err(failed)?;
+    if length > job.bound {
+        return Err(ConvertError::Failed(format!(
+            "the rendition's {length} bytes pass its bound of {}",
+            job.bound
+        )));
+    }
+    Ok(converted)
+}
+
+pub(crate) fn failed(error: impl ToString) -> ConvertError {
+    ConvertError::Failed(error.to_string())
+}

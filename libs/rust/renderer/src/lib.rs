@@ -1,7 +1,48 @@
-//! The preview renderer port and its default.
+//! The preview renderer client, port and sidecar.
 
+#[cfg(feature = "sidecar")]
+pub use cli::run_cli;
+pub use client::*;
 pub use config::*;
+pub use pack::*;
 pub use renderer::*;
+pub use rendition::*;
+#[cfg(feature = "sidecar")]
+pub use sidecar::serve_sidecar;
+#[cfg(feature = "sidecar")]
+pub use stdio::convert;
 
+#[cfg(feature = "sidecar")]
+mod api;
+#[cfg(feature = "sidecar")]
+mod capacity;
+#[cfg(feature = "sidecar")]
+mod cli;
+mod client;
 mod config;
+#[cfg(feature = "sidecar")]
+mod convert;
+#[cfg(feature = "sidecar")]
+mod job;
+mod pack;
+#[cfg(feature = "sidecar")]
+mod pdf;
+#[cfg(feature = "sidecar")]
+mod problems;
+#[cfg(feature = "sidecar")]
+mod raster;
 mod renderer;
+mod rendition;
+#[cfg(feature = "sidecar")]
+mod runtime;
+#[cfg(feature = "sidecar")]
+mod sandbox;
+#[cfg(feature = "sidecar")]
+mod sidecar;
+#[cfg(feature = "sidecar")]
+mod source;
+#[cfg(feature = "sidecar")]
+mod stdio;
+#[cfg(feature = "sidecar")]
+mod sweeper;
+mod wire;
