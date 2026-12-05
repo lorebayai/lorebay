@@ -252,6 +252,7 @@ export type Resolved = {
   answer: string;
   channel: string;
   minutes: number;
+  updateId?: string;
   relayedBy?: string;
   reply?: string;
   effect?: string;
@@ -263,6 +264,7 @@ export const resolvedToday: readonly Resolved[] = [
     verb: "Answered",
     answer: "Include the FAQ",
     channel: "Relayed by Lark",
+    updateId: relayedRequest.id,
     relayedBy: "Lark",
     reply: "yes, include it",
     minutes: 190,
@@ -989,9 +991,11 @@ export function resolvedActivity(resolved: readonly Resolved[]): Activity[] {
       reply,
       minutes,
       effect,
+      updateId,
     }) => ({
       ...requestActivity(request, { verb, answer }),
       minutes,
+      updateId,
       receipt: {
         verb,
         text: answer,

@@ -69,6 +69,7 @@ import { agent, world } from "@lorebay/ui/story-data";
 import {
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ComponentProps,
@@ -452,8 +453,8 @@ export function InboxStory({
               ...sourceUpdates(state)
                 .filter(({ unread }) => unread)
                 .map(({ id }) => id),
-              ...stateResolved(state).flatMap(({ request, relayedBy }) =>
-                relayedBy ? [request.id] : [],
+              ...stateResolved(state).flatMap(({ request, updateId }) =>
+                updateId ? [request.id] : [],
               ),
             ],
       ),
@@ -1257,16 +1258,16 @@ export function InboxStory({
         onLeaveOutcome={(id) => {
           setRemote((current) => (current === id ? undefined : current));
         }}
-        onReadChange={({ id, namespaceId }, read) => {
-          if (
-            namespaceId !== world.org.slug ||
-            !visibleUpdates.some(({ updateId }) => updateId === id)
-          )
-            return;
+        onReadChange={({ id, namespaceId, spaceId }, read) => {
+          if (namespaceId !== world.org.slug) return;
+          const item = visibleUpdates.find(
+            ({ updateId, space }) => updateId === id && space === spaceId,
+          );
+          if (!item) return;
           setUnread((previous) => {
             const changed = new Set(previous);
-            if (read) changed.delete(id);
-            else changed.add(id);
+            if (read) changed.delete(item.id);
+            else changed.add(item.id);
             return changed;
           });
         }}
@@ -1280,6 +1281,7 @@ export function InboxStory({
           const covered = new Set(
             [
               ...records,
+              ...resolved,
               ...updates.filter(
                 ({ earlier, space }) =>
                   earlier && fixtureHistory && visibleSpace(space),
@@ -1362,6 +1364,9 @@ const decidedElsewhere: Outcome = {
   message: `${ownAgentViewer.name} approved on the step-up page at 10:40`,
 };
 
+const creationUnavailable =
+  "Launch notes wasn’t created. The request is still open.";
+
 function secondApproval(state: OwnAgentState = "waiting"): OwnAgentApproval {
   return {
     ...ownAgentApproval("three", state),
@@ -1375,6 +1380,12 @@ export function useOwnAgentDecisionStory(
   initial: OwnAgentState,
   { refuseFirstApproval = false, channel = "in Lorebay" } = {},
 ) {
+  const { released } = useContext(SampleRouteScope);
+  const creationReleased = isReleased("personal_spaces", released);
+  const currentCreationReleased = useRef(creationReleased);
+  useLayoutEffect(() => {
+    currentCreationReleased.current = creationReleased;
+  }, [creationReleased]);
   const personal = useSpaceStorySession(
     [],
     undefined,
@@ -1439,6 +1450,10 @@ export function useOwnAgentDecisionStory(
       return;
     }
     if (kind === "create" && verb === "Approved") {
+      if (!creationReleased || !currentCreationReleased.current) {
+        reject(creationUnavailable);
+        return;
+      }
       const result = personal.createPersonalSpace(
         { name: "Launch notes", slug: "launch-notes", visibility: "Private" },
         opening,
@@ -1472,6 +1487,7 @@ export function useOwnAgentDecisionStory(
     kind,
     namespace,
     personal,
+    reject,
     request,
     recorded: approval.state !== initial || channel !== "in Lorebay",
   };
@@ -1595,6 +1611,8 @@ export function OwnAgentInbox({
   const navigation = sampleNavigation(frame, mountedFrame.onNavigate);
   const canDecide =
     landed !== "read-only" && routeIsVisible(navigation, "namespace");
+  const creationBlocked =
+    kind === "create" && !isReleased("personal_spaces", scope.released);
   if (retained)
     return (
       <SampleRouteScope.Provider value={scope}>
@@ -1675,9 +1693,11 @@ export function OwnAgentInbox({
                 },
               },
               approveBlocked:
-                landed === "held"
-                  ? "The launch items are still under review."
-                  : undefined,
+                item.id === approval.id && creationBlocked
+                  ? "Creating a personal space is unavailable here."
+                  : landed === "held"
+                    ? "The launch items are still under review."
+                    : undefined,
             },
           ];
         }),
@@ -1728,12 +1748,10 @@ export function OwnAgentInbox({
           const outcome = ownAgentOutcome(next, true);
           return outcome ? { outcome } : undefined;
         }
-        if (
-          kind === "create" &&
-          verb === "Approved" &&
-          !isReleased("personal_spaces", scope.released)
-        )
+        if (verb === "Approved" && creationBlocked) {
+          owner.reject(creationUnavailable);
           return;
+        }
         const result = owner.decide(
           subject.id,
           verb,

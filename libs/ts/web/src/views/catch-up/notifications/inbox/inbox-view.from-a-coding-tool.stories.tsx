@@ -3,7 +3,8 @@ import { Notice } from "@lorebay/ui/notice";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, within } from "storybook/test";
 import { useContext, useState } from "react";
-import { isReleased } from "../../../../release";
+import { flushSync } from "react-dom";
+import { everySurface, isReleased } from "../../../../release";
 import type { RouteId } from "../../../../routes";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { mountedStoryFrame } from "../../../../sample/frame-search";
@@ -48,7 +49,7 @@ function OwnAgentStepUpStory({
   const owner = useOwnAgentDecisionStory(
     kind,
     landed === "receipt" ? "decided" : state,
-    { channel },
+    { channel: landed === "receipt" ? channel : undefined },
   );
   const { approval, kind: boundKind, namespace, personal } = owner;
   const [visit, setVisit] = useState<{ href: string; scope: typeof scope }>();
@@ -169,6 +170,34 @@ const meta = {
 } satisfies Meta<typeof OwnAgentStepUpStory>;
 export default meta;
 type Story = StoryObj<typeof meta>;
+type PlayContext = Parameters<NonNullable<Story["play"]>>[0];
+
+async function checkReceipt(canvas: PlayContext["canvas"], decidedIn: string) {
+  await expect(await canvas.findByText("Launch material shared")).toBeVisible();
+  await expect(
+    canvas.getByText(`by Elena Ortiz ${decidedIn} ·`),
+  ).toHaveTextContent(`by Elena Ortiz ${decidedIn} · 10:42`);
+}
+
+async function checkLorebayReceipt({ canvas }: PlayContext) {
+  await checkReceipt(canvas, "in Lorebay");
+  await expect(canvas.getByText(/Approval ·.*R-60/)).toBeVisible();
+}
+
+async function checkThreeItemReceipt(context: PlayContext) {
+  await checkLorebayReceipt(context);
+  await expect(
+    context.canvas.getByRole("heading", { name: "Share 3 launch items" }),
+  ).toBeVisible();
+  await expect(
+    context.canvas.getByText("Crew FAQ, Launch email, Fleet email"),
+  ).toBeVisible();
+}
+
+async function checkCodingToolReceipt({ canvas }: PlayContext) {
+  await checkReceipt(canvas, channel);
+  await expect(canvas.getByText(/Approval ·.*R-60/)).toBeVisible();
+}
 
 function story(
   name: string,
@@ -237,26 +266,32 @@ export const WithdrawnPhone: Story = {
 export const AlreadyDecided: Story = {
   ...story("Product request", false, "decided"),
   name: "Product request",
+  play: checkLorebayReceipt,
 };
 export const AlreadyDecidedPhone: Story = {
   ...story("Product request on a phone", true, "decided"),
   name: "Product request on a phone",
+  play: checkLorebayReceipt,
 };
 export const ThreeDecided: Story = {
   ...story("3 product requests", false, "decided", "three"),
   name: "3 product requests",
+  play: checkThreeItemReceipt,
 };
 export const ThreeDecidedPhone: Story = {
   ...story("3 product requests on a phone", true, "decided", "three"),
   name: "3 product requests on a phone",
+  play: checkThreeItemReceipt,
 };
 export const Decided: Story = {
   ...story("Decided", false, "waiting", "one", "receipt"),
   name: "Decided",
+  play: checkCodingToolReceipt,
 };
 export const DecidedPhone: Story = {
   ...story("Decided on a phone", true, "waiting", "one", "receipt"),
   name: "Decided on a phone",
+  play: checkCodingToolReceipt,
 };
 export const Offline: Story = {
   ...story("Offline", false, "waiting", "one", "offline"),
@@ -275,10 +310,7 @@ export const ReadOnlyPhone: Story = {
   name: "Read only on a phone",
 };
 
-async function followInbox(
-  { canvas, userEvent }: Parameters<NonNullable<Story["play"]>>[0],
-  href: string,
-) {
+async function followInbox({ canvas, userEvent }: PlayContext, href: string) {
   const inbox = canvas.getByRole("link", { name: "Back to Inbox" });
   await expect(inbox).toHaveAttribute("href", href);
   await userEvent.click(inbox);
@@ -292,15 +324,118 @@ export const RecordsDecision: Story = {
   play: async (context) => {
     const { canvas, userEvent } = context;
     await userEvent.click(canvas.getByRole("button", { name: "Share" }));
-    await expect(
-      await canvas.findByText(/Launch material shared/),
-    ).toBeVisible();
+    await checkCodingToolReceipt(context);
     await followInbox(context, `${stepUpLinks.inbox}?namespace=rowanfield`);
     await expect(await canvas.findByText(/R-60/)).toBeVisible();
     await expect(
       canvas.getByText(
         /Launch material shared.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
       ),
+    ).toBeVisible();
+  },
+};
+
+const withoutPersonalSpaces = new Set(
+  [...everySurface].filter((surface) => surface !== "personal_spaces"),
+);
+
+export const CreationWithheld: Story = {
+  name: "Open a creation approval when personal spaces are unavailable",
+  render: () => (
+    <SampleRouteScope.Provider value={{ released: withoutPersonalSpaces }}>
+      <OwnAgentStepUpStory kind="create" state="waiting" />
+    </SampleRouteScope.Provider>
+  ),
+  play: async (context) => {
+    const { canvas, canvasElement, userEvent } = context;
+    await expect(canvas.getByText("This request is read-only.")).toBeVisible();
+    await followInbox(context, "/inbox?namespace=elena");
+    const approve = await canvas.findByRole("button", {
+      name: "Approve: Create Launch notes",
+    });
+    await expect(approve).toBeDisabled();
+    await expect(
+      canvas.getByText("Creating a personal space is unavailable here."),
+    ).toBeVisible();
+    await expect(canvas.getByText(/R-61/)).toBeVisible();
+    const decline = canvas.getByRole("button", { name: "Decline…" });
+    await expect(decline).toBeEnabled();
+    await userEvent.click(decline);
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Decline request" }),
+    );
+    await expect(
+      await canvas.findByText(
+        "Declined by Elena Ortiz · Nothing created · Harbor told",
+      ),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText(/Launch notes created/),
+    ).not.toBeInTheDocument();
+  },
+};
+
+function RevokedCreation() {
+  const [released, setReleased] = useState(everySurface);
+  return (
+    <SampleRouteScope.Provider value={{ released }}>
+      <div
+        onClick={(event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest(
+              'button[aria-label="Approve: Create Launch notes"]',
+            )
+          ) {
+            flushSync(() => {
+              setReleased(withoutPersonalSpaces);
+            });
+          }
+        }}
+      >
+        {released === withoutPersonalSpaces && (
+          <Button
+            onClick={() => {
+              setReleased(everySurface);
+            }}
+          >
+            Restore personal spaces
+          </Button>
+        )}
+        <OwnAgentStepUpStory kind="create" state="waiting" />
+      </div>
+    </SampleRouteScope.Provider>
+  );
+}
+
+export const RefusesRevokedCreation: Story = {
+  name: "Refuse a creation approval after personal spaces are withheld",
+  render: () => <RevokedCreation />,
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await followInbox(context, "/inbox?namespace=elena");
+    const approve = await canvas.findByRole("button", {
+      name: "Approve: Create Launch notes",
+    });
+    await expect(approve).toBeEnabled();
+    await userEvent.click(approve);
+    await expect(
+      await canvas.findByText(
+        "Launch notes wasn’t created. The request is still open.",
+      ),
+    ).toBeVisible();
+    await expect(approve).toBeDisabled();
+    await expect(canvas.getByText(/R-61/)).toBeVisible();
+    await expect(
+      canvas.queryByText(/Launch notes created/),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Restore personal spaces" }),
+    );
+    await userEvent.click(canvas.getByRole("link", { name: "Spaces" }));
+    await expect(
+      await canvas.findByRole("heading", { name: /no spaces yet/i }),
     ).toBeVisible();
   },
 };
@@ -322,6 +457,9 @@ export const CreatesSpace: Story = {
     const { canvas, userEvent } = context;
     await userEvent.click(canvas.getByRole("button", { name: "Create" }));
     await expect(await canvas.findByText(/Launch notes created/)).toBeVisible();
+    await expect(
+      canvas.getByText(`by Elena Ortiz ${channel} ·`),
+    ).toHaveTextContent(`by Elena Ortiz ${channel} · 10:42`);
     await followInbox(context, "/rowanfield/inbox?namespace=elena");
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
     await expect(

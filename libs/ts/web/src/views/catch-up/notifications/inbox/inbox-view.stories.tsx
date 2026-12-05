@@ -258,12 +258,12 @@ export const FiltersPhone: Story = {
   },
 };
 
-function MarkThroughInbox() {
+function MarkThroughInbox({ state = "all" }: { state?: InboxStoryState }) {
   const [boundary, setBoundary] = useState<string>();
   return (
     <>
       <InboxStory
-        state="all"
+        state={state}
         onMarkThrough={({ namespaceId, id }) => {
           setBoundary(`${namespaceId} · ${id}`);
         }}
@@ -354,6 +354,63 @@ export const MarkOlderWindowRead: Story = {
         name: /Security · .*sign-in from a new browser/i,
       }),
     ).not.toHaveAccessibleName(/Unread/);
+  },
+};
+
+export const RelayedUpdateRead: Story = {
+  ...scenario("in-your-name"),
+  name: "Read an update relayed in your name",
+  render: () => <MarkThroughInbox state="in-your-name" />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const relayed = /Question · .*Lark answered.*Launch email schedule/i;
+    const row = () => canvas.getByRole("button", { name: relayed });
+    async function filter(trigger: string, option: string) {
+      await userEvent.click(canvas.getByRole("button", { name: trigger }));
+      await userEvent.click(
+        await page.findByRole("menuitemcheckbox", { name: option }),
+      );
+      await userEvent.keyboard("{Escape}");
+    }
+    async function toggleRead(label: string) {
+      const control = readButtons(canvas, relayed).getByRole("button", {
+        name: label,
+      });
+      control.focus();
+      await expect(control).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+    }
+    await expect(row()).toHaveAccessibleName(/In your name · Unread/);
+    await expect(row().closest("li")).toHaveAttribute("data-unread", "true");
+    await filter("Read status", "Unread only");
+    await expect(row()).toHaveAccessibleName(/Unread/);
+    await toggleRead("Mark as read");
+    await expect(
+      canvas.queryByRole("button", { name: relayed }),
+    ).not.toBeInTheDocument();
+    await filter("Read status: Unread only", "Unread only");
+    await expect(row()).not.toHaveAccessibleName(/Unread/);
+    await toggleRead("Mark as unread");
+    await expect(row()).toHaveAccessibleName(/Unread/);
+
+    await filter("Kind", "Security");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Mark all read" }),
+    );
+    await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
+      /^rowanfield · security$/,
+    );
+    await filter("Kind: Security", "Security");
+    await expect(row()).toHaveAccessibleName(/Unread/);
+    await filter("Kind", "Requests");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Mark all read" }),
+    );
+    await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
+      /^rowanfield · R-29$/,
+    );
+    await expect(row()).not.toHaveAccessibleName(/Unread/);
+    await expect(row().closest("li")).not.toHaveAttribute("data-unread");
   },
 };
 
