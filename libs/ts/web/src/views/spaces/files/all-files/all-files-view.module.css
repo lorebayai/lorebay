@@ -1,0 +1,50 @@
+.library,
+.groupHeading {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.groupHeading {
+  margin-block-end: var(--space-sm);
+}
+
+.groupHeading:not(:first-child),
+.groupMore {
+  margin-block-start: var(--space-sm);
+}
+
+.groupMore {
+  display: grid;
+}
+
+.tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  align-items: start;
+}
+
+.status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  justify-content: space-between;
+}
+
+.matches li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  justify-content: space-between;
+}
+
+.matches,
+.rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}

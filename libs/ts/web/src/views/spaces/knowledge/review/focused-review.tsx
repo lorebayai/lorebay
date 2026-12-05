@@ -43,6 +43,7 @@ import {
   allowedRouteHref,
   followRouteLink,
   isPlainLinkClick,
+  viewStateKey,
 } from "../../../../shell/route-navigation";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import {
@@ -154,9 +155,10 @@ export function FocusedReview({
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
-  const comments = isReleased("comments", navigation.released)
-    ? recordComments
-    : undefined;
+  const comments =
+    !proposal.erasure && isReleased("comments", navigation.released)
+      ? recordComments
+      : undefined;
   const back = allowedRouteHref(base, navigation, backHref, "knowledge");
   const backAllowed = !!(back || (!backHref && onBack));
   function leaveReview() {
@@ -518,8 +520,8 @@ export function FocusedReview({
     setForm(null);
     const following =
       !phone && !single && pending.find(({ id }) => id !== change.id);
-    if (following) revealChange(following.id);
-    else if (commentsSheet) settleFocus.current = "sheet";
+    if (commentsSheet) settleFocus.current = "sheet";
+    else if (following && !commentsOpen) revealChange(following.id);
     else lastFocus.current = change.id;
     onDecision(change.id, { ...decision, revision: changeRevision(change) });
   }
@@ -581,8 +583,7 @@ export function FocusedReview({
       )
     )
       return;
-    if (phone) leaveComments();
-    settleFocus.current = "heading";
+    settleFocus.current = commentsSheet ? "sheet" : "heading";
     onApproveAll(
       Object.fromEntries(
         pending.map((change) => [
@@ -666,7 +667,10 @@ export function FocusedReview({
 
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
-      pending.length === 0 && stale.length === 0 && completedAction;
+      !proposal.erasure &&
+      pending.length === 0 &&
+      stale.length === 0 &&
+      completedAction;
     const pinned = (foot || completed) && (
       <>
         {foot}
@@ -728,29 +732,43 @@ export function FocusedReview({
           </div>
           {pane}
           <OverlayPresence
-            selection={
-              commentsSheet ? { record: commentsSheet, pinned } : undefined
+            selection={commentsSheet || undefined}
+            selectionKey={
+              commentsSheet
+                ? viewStateKey(
+                    commentsSheet.namespaceId,
+                    commentsSheet.recordId,
+                  )
+                : undefined
+            }
+            canShow={(record) =>
+              !proposal.erasure &&
+              record.namespaceId === comments?.namespaceId &&
+              record.recordId === comments.recordId
             }
           >
-            {(shown, lifecycle) => (
-              <CommentsPanel
-                {...lifecycle}
-                record={shown.record}
-                layout="proposal"
-                phone
-                footer={
-                  shown.pinned && (
-                    <div ref={sheetFoot} className={css.sheetFoot}>
-                      {shown.pinned}
-                    </div>
-                  )
-                }
-                onClose={() => {
-                  showComments(false);
-                }}
-                finalFocus={sheetFinalFocus}
-              />
-            )}
+            {(_, lifecycle) =>
+              comments && (
+                <CommentsPanel
+                  {...lifecycle}
+                  record={comments}
+                  layout="proposal"
+                  phone
+                  footer={
+                    lifecycle.open &&
+                    pinned && (
+                      <div ref={sheetFoot} className={css.sheetFoot}>
+                        {pinned}
+                      </div>
+                    )
+                  }
+                  onClose={() => {
+                    showComments(false);
+                  }}
+                  finalFocus={sheetFinalFocus}
+                />
+              )
+            }
           </OverlayPresence>
         </DialogContent>
       </Dialog>
@@ -767,6 +785,15 @@ export function FocusedReview({
       "knowledge",
     );
   const spaceHref = allowedRouteHref(base, navigation, crew.href, "space");
+  const survivingEntry =
+    proposal.erasure && entryHref
+      ? context.entries.find(
+          (entry) => entry.id === entryId && !entry.removed && !entry.proposed,
+        )
+      : undefined;
+  const entryTitle = proposal.erasure
+    ? survivingEntry?.name
+    : (reversalEntry?.name ?? proposal.title);
   const requestMeta = (
     <div className={css.requestMeta}>
       {rule ? <Tag icon={Eye}>Rule change</Tag> : <RequestChip kind="Review" />}
@@ -787,21 +814,25 @@ export function FocusedReview({
       ) : (
         crew.name
       )}
-      <span aria-hidden="true">·</span>
-      {entryId && entryHref ? (
-        <Link
-          href={entryHref}
-          onClick={(event) => {
-            if (onEntry && isPlainLinkClick(event)) {
-              event.preventDefault();
-              onEntry(entryId);
-            } else followRouteLink(event, entryHref, navigation.onNavigate);
-          }}
-        >
-          {reversalEntry?.name ?? proposal.title}
-        </Link>
-      ) : (
-        <span>{proposal.title}</span>
+      {entryTitle && (
+        <>
+          <span aria-hidden="true">·</span>
+          {entryId && entryHref ? (
+            <Link
+              href={entryHref}
+              onClick={(event) => {
+                if (onEntry && isPlainLinkClick(event)) {
+                  event.preventDefault();
+                  onEntry(entryId);
+                } else followRouteLink(event, entryHref, navigation.onNavigate);
+              }}
+            >
+              {entryTitle}
+            </Link>
+          ) : (
+            <span>{entryTitle}</span>
+          )}
+        </>
       )}
     </div>
   );
@@ -855,12 +886,12 @@ export function FocusedReview({
 
   if (proposal.erasure) {
     const { erasure } = proposal;
-    const recorded = changes.filter(
-      (change) => change.stale || decisions[change.id],
-    );
+    const recorded = changes.flatMap(({ id }) => {
+      const decision = decisions[id];
+      return decision ? [{ id, decision }] : [];
+    });
     return renderPane(
       <header className={css.requestHead}>
-        {requestMeta}
         {reference}
         {byline}
         <Heading {...headingProps}>
@@ -873,22 +904,13 @@ export function FocusedReview({
       </header>,
       recorded.length > 0 && (
         <div className={css.outcomes}>
-          {recorded.map((change) => {
-            const decision = decisions[change.id];
-            return decision ? (
-              <p key={change.id} className={css.outcome} role="status">
-                <span>{changeStatus(decision, true)} by</span>
-                <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
-                {decision.reason && <span>· {decision.reason}</span>}
-              </p>
-            ) : (
-              <ReviewChangeActions
-                key={change.id}
-                change={change}
-                {...actions}
-              />
-            );
-          })}
+          {recorded.map(({ id, decision }) => (
+            <p key={id} className={css.outcome} role="status">
+              <span>{changeStatus(decision, true)} by</span>
+              <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
+              {decision.reason && <span>· {decision.reason}</span>}
+            </p>
+          ))}
         </div>
       ),
     );
@@ -1128,6 +1150,16 @@ export function FocusedReview({
 
   if (decidedElsewhere) {
     const settlement = proposal.settlement;
+    const outcome = settlement ? (
+      <>
+        <Avatar size="sm" aria-hidden="true">
+          <AvatarFallback>{settlement.initials}</AvatarFallback>
+        </Avatar>
+        <span>{settlement.name} approved this</span>
+      </>
+    ) : (
+      "Already decided"
+    );
     return renderPane(
       <>
         <header className={css.requestHead}>
@@ -1135,17 +1167,9 @@ export function FocusedReview({
           {reference}
           {byline}
           <Heading {...headingProps} className={css.decisionTitle}>
-            {settlement ? (
-              <>
-                <Avatar size="sm" aria-hidden="true">
-                  <AvatarFallback>{settlement.initials}</AvatarFallback>
-                </Avatar>
-                <span>{settlement.name} approved this</span>
-              </>
-            ) : (
-              "Already decided"
-            )}
+            {phone && single ? "Review complete" : outcome}
           </Heading>
+          {phone && single && <p className={css.decisionTitle}>{outcome}</p>}
           {settlement && (
             <time className={css.meta} dateTime={settlement.isoDate}>
               {settlement.date}
@@ -1241,6 +1265,8 @@ export function FocusedReview({
     );
     const kind = changeKinds[phoneChange.kind];
     const followingChange = changes[phoneIndex + 1];
+    const reviewComplete =
+      single && Boolean(decisions[phoneChange.id]) && !phoneChange.stale;
     return renderPane(
       <>
         <header className={css.requestHead}>
@@ -1249,9 +1275,12 @@ export function FocusedReview({
             {status && ` · ${status.toLowerCase()}`}
           </p>
           <div className={css.changeHeading}>
-            <Heading {...headingProps}>{phoneChange.title}</Heading>
+            <Heading {...headingProps}>
+              {reviewComplete ? "Review complete" : phoneChange.title}
+            </Heading>
             {kind && <span className={css.kind}>{kind}</span>}
           </div>
+          {reviewComplete && <p>{phoneChange.title}</p>}
           {reference}
           <div className={css.phoneAttribution}>
             {byline}
