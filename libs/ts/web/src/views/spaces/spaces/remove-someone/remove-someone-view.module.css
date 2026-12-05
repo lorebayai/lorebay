@@ -1,0 +1,103 @@
+.access {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-sm);
+}
+
+.agentEffect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-sm);
+  min-inline-size: 0;
+  overflow-wrap: normal;
+}
+
+.preview {
+  container: removal-preview / inline-size;
+  gap: calc(var(--space-sm) + var(--space-3xs));
+}
+
+.preview,
+.consequences {
+  display: grid;
+  min-inline-size: 0;
+}
+
+.consequences {
+  gap: var(--space-sm);
+  padding-block-start: var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.consequences h3 {
+  margin: 0;
+  font: var(--type-label-md);
+}
+
+.agentEffects {
+  margin-block-start: var(--space-2xs);
+}
+
+.consequenceGroup > summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-sm);
+  min-block-size: var(--space-target-min);
+  cursor: pointer;
+  font: var(--type-label-md);
+  list-style: none;
+}
+
+.consequenceGroup > summary::-webkit-details-marker {
+  display: none;
+}
+
+.preview[data-phone] .consequenceGroup > summary {
+  min-block-size: var(--space-target-touch);
+}
+
+@media (width <= 640px), (width <= 1024px) and (height <= 640px) {
+  .consequenceGroup > summary {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@media (hover: hover) {
+  .consequenceGroup > summary:hover > :is(.show, .hide) {
+    text-decoration: underline;
+  }
+}
+
+.consequenceGroup[open] > :not(summary) {
+  margin-block-start: var(--space-xs);
+}
+
+.consequenceGroup:not([open]) .hide,
+.consequenceGroup[open] .show {
+  display: none;
+}
+
+.consequenceGroup dl,
+.consequenceGroup dd {
+  margin: 0;
+}
+
+.consequenceGroup dl > div {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
+}
+
+.list {
+  padding-inline-start: var(--space-lg);
+}
+
+@container removal-preview (width < 11rem) {
+  .consequenceGroup > summary {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2xs) var(--space-xs);
+  }
+}

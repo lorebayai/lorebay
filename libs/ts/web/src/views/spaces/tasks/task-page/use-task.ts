@@ -1,0 +1,933 @@
+"use client";
+
+import {
+  routeIsVisible,
+  viewStateKey,
+} from "../../../../shell/route-navigation";
+
+import {
+  scrollResultComments,
+  type RecordComments,
+} from "../../comments/comments-panel";
+import type { ResultVerdict as Verdict } from "../../requests/waiting-on-you/result-verdict";
+import type { Doc } from "@lorebay/ui/result-reader";
+import {
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import type { FileRecord } from "./files-model";
+import type { HistoryChapter, HistoryRequest } from "./history/history";
+import type { Ask, Scene, TaskActor, Tested } from "./model";
+import type { TaskRecord } from "./task-record";
+import type { SceneNavigation } from "../../../../shell/route-navigation";
+import { isReleased } from "../../../../release";
+import { requiresInboxHandoff } from "../../../../api/requests";
+import type { StepUpDecision } from "../../requests/step-up/model";
+import type {
+  DecisionCapture,
+  StepUpViewProps,
+} from "../../requests/step-up/step-up-view";
+import type { DecisionDetails } from "../../requests/request";
+import {
+  questionBindingKey,
+  taskDeclineDetails,
+  taskResultFor,
+  type BoundTaskResult,
+  type QuestionBinding,
+} from "./model";
+import type {
+  CanceledContent,
+  DeliveredContent,
+  FailedContent,
+  NowContent,
+  PlannedContent,
+} from "./views";
+import type { FileComment, ReviewReading } from "./work";
+
+export type { ResultVerdict as Verdict } from "../../requests/waiting-on-you/result-verdict";
+export type TabId = "result" | "files" | "tested" | "details";
+export type Mode = "ask" | "changes" | "decline" | "cancel" | "reviewers";
+export type SponsorQuestionTopic = "stop" | "quiet" | "retry" | "suggestion";
+export type SponsorQuestion = {
+  topic: SponsorQuestionTopic;
+  words: string;
+  status?: string;
+};
+
+export type Availability =
+  "ready" | "loading" | "not-found" | "no-access" | "offline" | "read-only";
+
+export type TaskApproval =
+  | { operation: "approve_request"; version: number }
+  | { operation: "decline_request"; version: number; reason?: string };
+
+export type TaskAnswer = { optionId: string; hold: true } | { text: string };
+
+export function useQuestionAcceptance(readerId?: string) {
+  const actions = useRef(new Map<string, "answered" | "undone">());
+  return {
+    answer<Result>(subject: QuestionBinding, run: () => Result) {
+      const key = viewStateKey(readerId, questionBindingKey(subject));
+      if (actions.current.get(key) === "answered") return;
+      actions.current.set(key, "answered");
+      return run();
+    },
+    undo<Result>(subject: QuestionBinding, run: () => Result) {
+      const key = viewStateKey(readerId, questionBindingKey(subject));
+      if (actions.current.get(key) === "undone") return;
+      actions.current.set(key, "undone");
+      return run();
+    },
+  };
+}
+
+export interface AnswerRecord {
+  id: string;
+  taskId: string;
+  spaceId: string;
+  requestVersion?: number;
+  optionId?: string;
+  words: string;
+  date: string;
+  due?: number;
+  channel: string;
+}
+
+export interface EarlierVerdict {
+  id?: string;
+  who: string;
+  version: number;
+  when: string;
+  words: string;
+  channel: string;
+}
+
+export type VoidedVerdict = EarlierVerdict & { mark: string };
+
+interface ReadingRequest {
+  id: string;
+  token: number;
+  place?: string;
+}
+
+export interface TaskPageViewProps extends SceneNavigation {
+  taskId: string;
+  taskKey: string;
+  result?: BoundTaskResult;
+  duplicateTaskKeys?: ReadonlySet<string>;
+  layout: "page" | "panel" | "sheet";
+  embedded?: "list" | "board";
+  returnedPrompt?: { label: string; text: string };
+  deliverable?: {
+    title: string;
+    summary: string;
+    href?: string;
+    cover?: boolean;
+  };
+  scene: Scene;
+  device: "desktop" | "phone";
+  version: number;
+  latestVersion?: number;
+  long?: boolean;
+  availability: Availability;
+  unavailableReason?: string;
+  canAccept: boolean;
+  nameVerdictVersion?: boolean;
+  canDecideResult?: boolean;
+  canRequestReview?: boolean;
+  canAct?: boolean;
+  canCancelTask?: boolean;
+  isSponsor?: boolean;
+  ownAgentWork?: boolean;
+  canAnswer?: boolean;
+  canTakeBackVerdict?: boolean;
+  waitingOnReviewer?: string;
+  stale: boolean;
+  staleFromVersion?: number;
+  taskHref?: string;
+  shortLink?: string;
+  planSheetHref?: string;
+  backHref?: string;
+  onBack?: () => void;
+  actors?: Readonly<Record<string, TaskActor>>;
+  panelList?: ReactNode;
+  panelOpen?: boolean;
+  onPanelOpenChange?: (open: boolean) => void;
+  stepUp?: boolean;
+  approvalStepUp?: StepUpViewProps;
+  onStepUpChange: (open: boolean) => void;
+  onCloseFocus?: () => void;
+  historyLocations?: Readonly<Record<string, number>>;
+  acceptanceAuthority?: string;
+  fileComments?: readonly FileComment[];
+  resultComments?: RecordComments;
+  resultVersions?: readonly number[];
+  reading?: ReviewReading;
+  confidence: { level: string; words: string };
+  earlierVerdicts: readonly EarlierVerdict[];
+  mode?: Mode;
+  onModeChange?: (mode: Mode) => void;
+  tab: TabId;
+  onTabChange: (tab: TabId) => void;
+  previewFile?: string | null;
+  onPreviewFileChange: (file: string | null) => void;
+  resultFile?: string;
+  onResultFileChange: (file: string) => void;
+  onVersionChange: (version: number) => void;
+  chapter?: number;
+  onChapterChange: (chapter: number | undefined) => void;
+  decisionOpen?: boolean;
+  onDecisionOpenChange: (open: boolean) => void;
+  dialog?: Verdict | null;
+  onDialogChange: (dialog: Verdict | null) => void;
+  initialCheck?: string;
+  initialTestedRow?: string;
+  showComments?: boolean;
+  onShowCommentsChange: (open: boolean) => void;
+  verdict?: Verdict | null;
+  verdictReason?: string;
+  decidedNow?: boolean;
+  reviewer?: string | null;
+  cancelReason?: string;
+  sponsorQuestions?: readonly SponsorQuestion[];
+  answerRecord?: AnswerRecord | null;
+  undoable?: boolean;
+  voidedVerdict?: VoidedVerdict;
+  onTakeBackVerdict?: () => void;
+  taskRecord?: TaskRecord;
+  nextAsk?: Ask;
+  reviewers: readonly string[];
+  /** Items for the selected result version. */
+  tested: readonly Tested[];
+  documents: readonly Doc[];
+  files: readonly FileRecord[];
+  planSheet: string;
+  details: {
+    next: string;
+    decisions: readonly string[];
+    deadEnd: string;
+    note: string;
+  };
+  content: {
+    now?: NowContent;
+    failed?: FailedContent;
+    canceled?: CanceledContent;
+    delivered?: DeliveredContent;
+    planned?: PlannedContent;
+    history?: readonly HistoryChapter[];
+  };
+  navigate: (href: string) => void;
+  onRetry: () => void;
+  onLatest: () => void;
+  onVerdict: (
+    verdict: Verdict,
+    version: number,
+    reason?: string,
+    details?: DecisionDetails,
+  ) => boolean;
+  onAnswer: (ask: Ask, answer: TaskAnswer, channel: string) => void;
+  onApproval?: (ask: Ask, decision: TaskApproval) => void;
+  onUndoAnswer: (ask: Ask, answer: AnswerRecord) => void;
+  onReview: (reviewer: string) => void;
+  onTest: (
+    id: string,
+    result: "passed" | "failed",
+    evidence: string,
+    version: number,
+  ) => void;
+  onCancel: (reason: string) => void;
+  onSuggest?: (words: string) => void;
+  onWithdrawSuggestion?: (id: string) => void;
+  onAskSponsor?: (topic: SponsorQuestionTopic, words: string) => void;
+}
+
+export type TaskViewProps = TaskPageViewProps;
+
+const settled: Record<Verdict, Pick<Scene, "status" | "tone" | "word">> = {
+  accepted: { status: "accepted", tone: "ok", word: "Accepted" },
+  changes: { status: "returned", tone: "risk", word: "Returned" },
+  declined: { status: "declined", tone: "quiet", word: "Declined" },
+};
+
+function verdictReceipt(verdict: Verdict | null, version: number) {
+  if (verdict === "accepted") return `You accepted version ${String(version)}`;
+  if (verdict === "changes")
+    return `You asked for changes to version ${String(version)}`;
+  if (verdict === "declined") return `You declined version ${String(version)}`;
+  return null;
+}
+
+function displayScene(
+  props: TaskPageViewProps,
+  base: Scene,
+  answer: AnswerRecord | null,
+  held: boolean,
+): Scene {
+  const { verdict, verdictReason, reviewer, cancelReason } = props;
+  if (cancelReason)
+    return {
+      ...base,
+      kind: "canceled",
+      status: "canceled",
+      tone: "quiet",
+      word: "Canceled",
+      why: "You, just now",
+      statusBy: base.viewer,
+    };
+  if (verdict)
+    return {
+      ...base,
+      ...settled[verdict],
+      why:
+        verdictReason ||
+        (verdict === "accepted" && (props.ownAgentWork ?? props.isSponsor)
+          ? `You, just now · ${base.viewer.split(" ")[0] ?? base.viewer}’s own agent’s work`
+          : "You, just now"),
+      statusBy: base.viewer,
+      verdictChannel: "on the web",
+    };
+  if (reviewer)
+    return {
+      ...base,
+      status: "to review",
+      tone: "wait",
+      word: "To review",
+      why: reviewer,
+      statusBy: reviewer,
+    };
+  if (answer && !held && answer.id === base.ask?.id)
+    return {
+      ...base,
+      status: "working",
+      word: "Working",
+      tone: "live",
+      why: base.ask.kind === "approval" ? answer.words : "Answer sent",
+    };
+  return base;
+}
+
+export function useTask(
+  props: TaskPageViewProps,
+  paymentCapture: DecisionCapture,
+) {
+  const {
+    scene: base,
+    version,
+    stale,
+    verdict = null,
+    dialog: verdictDialog = null,
+    previewFile = null,
+    tab,
+    chapter,
+    decidedNow = false,
+    answerRecord: answer = null,
+    stepUp = false,
+    showComments = false,
+    decisionOpen = false,
+  } = props;
+  const [tight, setTight] = useState(false);
+  const [draftMode, setDraftMode] = useState<Mode>("ask");
+  const [animateVerdict, setAnimateVerdict] = useState(false);
+  const [chapterToken, setChapterToken] = useState(0);
+  const [readingRequest, setReadingRequest] = useState<ReadingRequest>();
+  const resultCommentsHeading = useId();
+  const [commentJump, setCommentJump] = useState(0);
+  const handledCommentJump = useRef(0);
+  const acceptedAnswers = useRef(new Set<string>());
+  const acceptedUndo = useRef<string>(undefined);
+  const result = taskResultFor(
+    props.result,
+    props.spaceId,
+    props.taskId,
+    version,
+  );
+  const writable = !!props.navigation.permissions?.has("write_content");
+  const commentsReleased = isReleased("comments", props.navigation.released);
+  const sourceComments =
+    commentsReleased &&
+    props.resultComments?.recordId === props.taskId &&
+    (base.kind === "result" ||
+      base.kind === "delivered" ||
+      base.kind === "canceled" ||
+      props.cancelReason)
+      ? props.resultComments
+      : undefined;
+  const resultComments =
+    sourceComments &&
+    (writable
+      ? sourceComments
+      : { ...sourceComments, readOnlyReason: "Read only." });
+  const phone = props.device === "phone";
+  useLayoutEffect(() => {
+    if (!sourceComments || tab !== "result") return;
+    if (handledCommentJump.current === commentJump) return;
+    const heading = document.getElementById(resultCommentsHeading);
+    if (!heading) return;
+    scrollResultComments(heading, phone);
+    heading.focus({ preventScroll: true });
+    handledCommentJump.current = commentJump;
+  }, [commentJump, phone, sourceComments, resultCommentsHeading, tab]);
+  const latestVersion = props.latestVersion ?? (stale ? undefined : version);
+  const canAct =
+    props.availability === "ready" &&
+    writable &&
+    props.canAct === true &&
+    !props.cancelReason;
+  const isSponsor = props.isSponsor ?? false;
+  const canCancelTask = canAct && props.canCancelTask === true;
+  const currentVerdict =
+    verdict ??
+    (base.word === "Accepted"
+      ? "accepted"
+      : base.word === "Returned"
+        ? "changes"
+        : base.word === "Declined"
+          ? "declined"
+          : null);
+  const canAccept = canAct && props.canAccept && currentVerdict !== "accepted";
+  const canRequestChanges = currentVerdict !== "changes";
+  const isWorking = base.kind === "now" && base.word === "Working";
+  const quietPrompt =
+    canAct && isSponsor ? props.content.now?.quietPrompt : undefined;
+  const [authority, setAuthority] = useState(canAct);
+  if (authority !== canAct) {
+    setAuthority(canAct);
+    setDraftMode("ask");
+  }
+  const mode = canAct ? (props.mode ?? draftMode) : "ask";
+  const setMode = props.onModeChange ?? setDraftMode;
+  const openDecision = props.onDecisionOpenChange;
+  const setShowComments = props.onShowCommentsChange;
+  const setTab = props.onTabChange;
+  const waiting = verdict ? props.nextAsk : base.ask;
+  const request =
+    waiting?.spaceId === props.spaceId &&
+    waiting.taskId === props.taskId &&
+    ((waiting.kind !== "answer" && waiting.kind !== "approval") ||
+      (waiting.version !== undefined && waiting.version > 0))
+      ? waiting
+      : undefined;
+  const canAnswer = canAct && props.canAnswer === true;
+  const canDecideResult =
+    canAct &&
+    !!result &&
+    currentVerdict !== "declined" &&
+    (props.canDecideResult ??
+      (canAccept || (canAnswer && request?.kind === "verdict")));
+  const canRequestReview =
+    canAct && props.canRequestReview === true && request?.kind !== "verdict";
+  const decisionAsk =
+    canAct &&
+    canAnswer &&
+    (request?.kind !== "verdict" || canDecideResult) &&
+    (!props.canTakeBackVerdict || props.voidedVerdict)
+      ? request
+      : undefined;
+  const scopedAnswer =
+    answer &&
+    request &&
+    answer.id === request.id &&
+    answer.taskId === props.taskId &&
+    answer.spaceId === props.spaceId &&
+    answer.requestVersion === request.version
+      ? answer
+      : null;
+  const approvalAsk = request?.kind === "approval" ? request : undefined;
+  const approval = approvalAsk?.approval;
+  const approvalVersion = approvalAsk?.version;
+  const paymentIdentity = (id: string, version: number) =>
+    viewStateKey(props.namespace, props.spaceId, props.taskId, id, version);
+  const paymentKey =
+    approvalAsk && approvalVersion
+      ? paymentIdentity(approvalAsk.id, approvalVersion)
+      : undefined;
+  const paymentAccepted =
+    !!paymentKey && paymentCapture.accepted.has(paymentKey);
+  const approvalDecisions = approvalVersion
+    ? (approval?.decisions?.filter(
+        ({ bound }) => bound.version === approvalVersion,
+      ) ?? [])
+    : [];
+  const approvalFor = (
+    operation: TaskApproval["operation"],
+    focused: boolean,
+  ) =>
+    decisionAsk?.kind === "approval" &&
+    approvalDecisions.some(
+      (decision) =>
+        decision.operation === operation &&
+        requiresInboxHandoff(decision) === focused,
+    );
+  const canApprovePayment =
+    !paymentAccepted &&
+    !scopedAnswer &&
+    !!props.onApproval &&
+    approvalFor("approve_request", false);
+  const canDeclinePayment =
+    !paymentAccepted &&
+    !scopedAnswer &&
+    !!props.onApproval &&
+    approvalFor("decline_request", false);
+  const focus = props.approvalStepUp;
+  const focusState =
+    focus?.view.state === "pending" || focus?.view.state === "decided"
+      ? focus.view
+      : undefined;
+  const focusRequest = focusState?.request;
+  const terms =
+    focusRequest?.subject.kind === "gate" ? focusRequest.subject : undefined;
+  const focusVersion = terms?.authority?.version;
+  const focusIdentity =
+    focus && focusVersion
+      ? paymentIdentity(focus.requestId, focusVersion)
+      : undefined;
+  const previouslyAcceptedFocus =
+    !!focusIdentity && paymentCapture.accepted.has(focusIdentity);
+  const [focusKey, setFocusKey] = useState(
+    stepUp
+      ? (paymentKey ?? (previouslyAcceptedFocus ? focusIdentity : undefined))
+      : undefined,
+  );
+  const focusMatches =
+    !!focus &&
+    !!terms &&
+    !!focusIdentity &&
+    props.navigation.permissions?.has("read_content") &&
+    routeIsVisible(props.navigation, "step_up_link") &&
+    focus.targetId === props.taskId &&
+    focus.spaceId === props.spaceId &&
+    focus.namespace === props.namespace &&
+    focusRequest?.id === focus.requestId &&
+    focusRequest.namespace === props.namespace &&
+    focusRequest.target.section === "tasks" &&
+    focusRequest.target.spaceId === props.spaceId &&
+    focusRequest.target.objectId === props.taskId &&
+    focusRequest.target.objectKey === props.taskKey &&
+    terms.authority?.requestId === focus.requestId;
+  const currentPaymentFocus = focusMatches && paymentKey === focusIdentity;
+  const currentFocus =
+    currentPaymentFocus &&
+    approval &&
+    terms.amount === approval.amount &&
+    terms.payee === approval.payee &&
+    terms.period === approval.period &&
+    terms.gate === (approval.gate ?? "");
+  const canFocusPayment =
+    !!focus &&
+    !!currentFocus &&
+    focus.canDecide &&
+    approvalFor("approve_request", true);
+  const canAcceptFocusedPayment =
+    canFocusPayment &&
+    !paymentAccepted &&
+    !scopedAnswer &&
+    focusState?.state === "pending";
+  const decidedFocus =
+    focusMatches &&
+    focusState?.state === "decided" &&
+    (currentPaymentFocus || (!request && focusKey === focusIdentity));
+  const approvalStepUp =
+    focus &&
+    focusState &&
+    focusRequest &&
+    terms?.authority &&
+    (canFocusPayment || decidedFocus)
+      ? {
+          ...focus,
+          canDecide: canAcceptFocusedPayment,
+          focusReceipt: focus.focusReceipt || previouslyAcceptedFocus,
+          view: {
+            ...focusState,
+            request: {
+              ...focusRequest,
+              subject: {
+                ...terms,
+                authority: {
+                  ...terms.authority,
+                  decisions: approvalDecisions.filter(
+                    (decision) =>
+                      decision.operation === "approve_request" &&
+                      requiresInboxHandoff(decision),
+                  ),
+                },
+              },
+            },
+          },
+        }
+      : undefined;
+  const approvalKey =
+    approvalAsk &&
+    viewStateKey(
+      paymentKey,
+      approvalAsk.title,
+      approval?.amount,
+      approval?.payee,
+      approval?.period,
+      approval?.gate,
+      approval?.goalHref,
+      canApprovePayment,
+      canDeclinePayment,
+      canAcceptFocusedPayment,
+    );
+  if (focusKey !== undefined && request && focusKey !== paymentKey)
+    setFocusKey(undefined);
+  const setStepUp = (open: boolean) => {
+    if (open && !canAcceptFocusedPayment) return;
+    setFocusKey(open ? paymentKey : undefined);
+    props.onStepUpChange(open);
+  };
+  function acceptPayment(run: () => void) {
+    if (paymentKey && paymentCapture.claim(paymentKey)) run();
+  }
+  const answerKey = request && viewStateKey(request.id, request.version);
+  useLayoutEffect(() => {
+    if (answerKey && !scopedAnswer && acceptedUndo.current === answerKey) {
+      acceptedAnswers.current.delete(answerKey);
+      acceptedUndo.current = undefined;
+    }
+  }, [answerKey, scopedAnswer]);
+  const answerRecord = decisionAsk ? scopedAnswer : null;
+  const held = Boolean(
+    answerRecord &&
+    (decisionAsk?.kind !== "answer" ||
+      decisionAsk.options?.some(({ id }) => id === answerRecord.optionId)) &&
+    (props.undoable ?? answerRecord.due !== undefined),
+  );
+  const ask = answerRecord && !held ? undefined : decisionAsk;
+  const supplementVerdicts =
+    canDecideResult &&
+    !stale &&
+    version === latestVersion &&
+    (currentVerdict === "accepted" ||
+      currentVerdict === "changes" ||
+      base.kind === "delivered" ||
+      (base.kind === "result" && !decisionAsk));
+  const { tested } = props;
+  const canCheck = canAct && version === latestVersion && !stale;
+  const display = displayScene(props, base, scopedAnswer, held);
+  const scene =
+    !canAnswer &&
+    request?.kind === "verdict" &&
+    request.answerer &&
+    !verdict &&
+    !base.verdictChannel
+      ? {
+          ...display,
+          why:
+            props.waitingOnReviewer ??
+            `Waiting on ${request.answerer} for review`,
+        }
+      : display;
+
+  const historyRequest: HistoryRequest | undefined =
+    chapter === undefined ? undefined : { chapter, token: chapterToken };
+  const resultFile =
+    props.resultFile !== undefined && hasResultDocument(props.resultFile)
+      ? props.resultFile
+      : undefined;
+
+  function openHistory(chapter: number) {
+    setTab("result");
+    setShowComments(false);
+    openDecision(false);
+    setChapterToken((token) => token + 1);
+    props.onChapterChange(chapter);
+  }
+
+  function latest() {
+    if (latestVersion !== undefined) props.onVersionChange(latestVersion);
+    props.onLatest();
+  }
+
+  const [decisionError, setDecisionError] = useState<string>();
+  const attempted = useRef<string | undefined>(undefined);
+  const resultEditorKey = viewStateKey(
+    props.taskId,
+    version,
+    request?.id,
+    currentVerdict,
+    canDecideResult,
+  );
+  function decide(
+    next: Verdict,
+    reason?: string,
+    _pointer?: boolean,
+    details?: DecisionDetails,
+  ) {
+    const decline =
+      next === "declined"
+        ? taskDeclineDetails(details, scene.key, props.duplicateTaskKeys)
+        : undefined;
+    if (next === "declined" && !decline && canDecideResult) {
+      setDecisionError(
+        "Choose a reason and enter another task in this space for a duplicate.",
+      );
+      return;
+    }
+    if (
+      !canDecideResult ||
+      stale ||
+      version !== latestVersion ||
+      (next === "accepted" && !canAccept) ||
+      (next === "changes" && (!canRequestChanges || !reason?.trim())) ||
+      attempted.current === resultEditorKey
+    )
+      return;
+    attempted.current = resultEditorKey;
+    setDecisionError(undefined);
+    if (
+      !props.onVerdict(
+        next,
+        version,
+        next === "declined" ? undefined : reason,
+        decline ?? details,
+      )
+    ) {
+      attempted.current = undefined;
+      props.onVersionChange(latestVersion);
+      setMode("ask");
+      return;
+    }
+    setAnimateVerdict(!document.activeElement?.matches(":focus-visible"));
+    setMode("ask");
+    openDecision(false);
+    props.onDialogChange(null);
+  }
+
+  function hasResultDocument(id: string) {
+    return (
+      scene.kind === "result" && props.documents.some((doc) => doc.id === id)
+    );
+  }
+
+  function selectReadingFile(id: string, place?: string) {
+    if (!hasResultDocument(id)) return;
+    props.onResultFileChange(id);
+    setReadingRequest((prior) => ({
+      id,
+      place,
+      token: (prior?.token ?? 0) + 1,
+    }));
+  }
+
+  function openFilePreview(id: string) {
+    props.onPreviewFileChange(id);
+    setTab("files");
+  }
+
+  function openResultFile({ id, place }: FileRecord) {
+    props.onChapterChange(undefined);
+    openDecision(false);
+    setShowComments(false);
+    if (!hasResultDocument(id)) {
+      openFilePreview(id);
+      return;
+    }
+    setTab("result");
+    selectReadingFile(id, place);
+  }
+
+  return {
+    ...props,
+    result,
+    resultEditorKey,
+    decisionError,
+    phone,
+    buttonSize: phone ? ("touch" as const) : ("lg" as const),
+    tight: tight && !phone,
+    setTight,
+    latestVersion,
+    latest,
+    scene,
+    ask,
+    decisionAsk,
+    answerRecord,
+    stepUp: stepUp && !!approvalStepUp && focusKey === focusIdentity,
+    approvalStepUp,
+    canAcceptFocusedPayment,
+    decideFocusedPayment(intent: StepUpDecision) {
+      if (
+        !canAcceptFocusedPayment ||
+        intent.action !== "confirm" ||
+        intent.operation !== "approve_request" ||
+        intent.requestId !== approvalAsk.id ||
+        intent.version !== approvalVersion
+      )
+        return;
+      acceptPayment(() => {
+        focus.onDecide(intent);
+      });
+    },
+    approvalKey,
+    canApprovePayment,
+    canDeclinePayment,
+    decidePayment(operation: TaskApproval["operation"], reason?: string) {
+      if (
+        !decisionAsk ||
+        decisionAsk.kind !== "approval" ||
+        !approvalVersion ||
+        answerRecord ||
+        (operation === "approve_request"
+          ? !canApprovePayment
+          : !canDeclinePayment)
+      )
+        return;
+      acceptPayment(() => {
+        props.onApproval?.(
+          decisionAsk,
+          operation === "approve_request"
+            ? { operation, version: approvalVersion }
+            : {
+                operation,
+                version: approvalVersion,
+                reason: reason?.trim() || undefined,
+              },
+        );
+      });
+    },
+    setStepUp,
+    canTakeBackVerdict:
+      canAct && props.canTakeBackVerdict && !props.voidedVerdict,
+    takeBackVerdict: canAct ? props.onTakeBackVerdict : undefined,
+    verdict,
+    verdictDialog,
+    supplementVerdicts,
+    showVerdictDialog: (next: Verdict) => {
+      if (
+        !supplementVerdicts ||
+        (next === "accepted" && !canAccept) ||
+        (next === "changes" && !canRequestChanges)
+      )
+        return;
+      setMode(
+        next === "declined"
+          ? "decline"
+          : next === "changes"
+            ? "changes"
+            : "ask",
+      );
+      props.onDialogChange(next);
+    },
+    closeVerdictDialog: () => {
+      props.onDialogChange(null);
+      setMode("ask");
+    },
+    decidedNow,
+    animateVerdict,
+    mode,
+    setMode,
+    showDecision: decisionOpen,
+    openDecision,
+    canAct,
+    canAccept: canAccept && canDecideResult,
+    canDecideResult,
+    canRequestReview,
+    canCancelTask,
+    isSponsor,
+    isWorking,
+    quietPrompt,
+    sponsorQuestions: props.sponsorQuestions ?? [],
+    askSponsor(topic: SponsorQuestionTopic, words: string) {
+      if (canAct && !isSponsor && words.trim())
+        props.onAskSponsor?.(topic, words.trim());
+    },
+    receipt:
+      base.answerAlready ??
+      (base.kind === "result" ? verdictReceipt(verdict, version) : null),
+    decide,
+    answer(ask: Ask, input: TaskAnswer, channel = "on the web") {
+      if (
+        !decisionAsk ||
+        decisionAsk.kind !== "answer" ||
+        answerRecord ||
+        ask.id !== decisionAsk.id ||
+        ask.version !== decisionAsk.version ||
+        ask.taskId !== props.taskId ||
+        ask.spaceId !== props.spaceId
+      )
+        return;
+      if (
+        "optionId" in input &&
+        !decisionAsk.options?.some(({ id }) => id === input.optionId)
+      )
+        return;
+      if ("text" in input && !input.text.trim()) return;
+      if (!answerKey || acceptedAnswers.current.has(answerKey)) return;
+      acceptedAnswers.current.add(answerKey);
+      props.onAnswer(decisionAsk, input, channel);
+    },
+    undo: () => {
+      if (!held || !decisionAsk || !answerRecord) return;
+      if (!answerKey || acceptedUndo.current === answerKey) return;
+      acceptedUndo.current = answerKey;
+      props.onUndoAnswer(decisionAsk, answerRecord);
+    },
+    undoable: held,
+    tab,
+    setTab,
+    previewFile,
+    resultFile,
+    hasResultDocument,
+    openFilePreview,
+    closeFilePreview: () => {
+      props.onPreviewFileChange(null);
+    },
+    tested,
+    canCheck,
+    record(id: string, result: "passed" | "failed", words: string) {
+      const item = tested.find((entry) => entry.id === id);
+      const evidence = words.trim() || item?.evidence;
+      if (canCheck && item && evidence)
+        props.onTest(id, result, evidence, version);
+    },
+    headline:
+      verdict || base.word === "Returned" || base.word === "Accepted"
+        ? (base.headline ?? null)
+        : null,
+    reviewer: props.reviewer ?? null,
+    askForReview: (name: string) => {
+      if (!canRequestReview || !props.reviewers.includes(name)) return;
+      setMode("ask");
+      props.onReview(name);
+    },
+    cancel: (reason: string) => {
+      if (!canCancelTask || !reason.trim()) return;
+      props.onCancel(reason.trim());
+      setMode("ask");
+    },
+    cancelReason: props.cancelReason ?? "",
+    fileComments: commentsReleased ? props.fileComments : undefined,
+    comments: commentsReleased ? base.comments : 0,
+    resultComments,
+    resultCommentsHeading,
+    openResultComments: () => {
+      props.onTabChange("result");
+      setCommentJump((current) => current + 1);
+    },
+    showComments,
+    setShowComments,
+    historyRequest,
+    openHistory,
+    closeHistory: () => {
+      props.onChapterChange(undefined);
+    },
+    whenAppeared: (id: string) => {
+      const chapter = props.historyLocations?.[id];
+      if (chapter !== undefined) openHistory(chapter);
+    },
+    readingFileRequest:
+      readingRequest?.id === resultFile ? readingRequest : undefined,
+    openResultFile,
+    selectReadingFile,
+  };
+}
+
+export type TaskView = ReturnType<typeof useTask>;
+
+export function checkedWords(items: readonly Tested[]) {
+  const checked = items.filter(({ state }) => state === "passed").length;
+  return `${String(checked)} of ${String(items.length)} checked`;
+}

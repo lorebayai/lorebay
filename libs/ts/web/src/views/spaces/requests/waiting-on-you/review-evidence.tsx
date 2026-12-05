@@ -1,6 +1,8 @@
 "use client";
 
+import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Button } from "@lorebay/ui/button";
+import { DiffView } from "@lorebay/ui/diff-view";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
@@ -87,12 +89,25 @@ const resultReviewWords = {
   declined: "Declined",
 };
 
-function ResultReview({
+export function ResultReview({
   review,
+  verifiedStamp,
+  renderCheckpoint,
   ...context
-}: ReviewNavigation & { review: Extract<DecisionReview, { kind: "result" }> }) {
+}: ReviewNavigation & {
+  review: Extract<DecisionReview, { kind: "result" }>;
+  verifiedStamp?: (
+    state: Extract<
+      DecisionReview,
+      { kind: "result" }
+    >["task"]["result"]["verified"][number]["state"],
+  ) => ReactNode;
+  renderCheckpoint?: (checkpoint: string) => ReactNode;
+}) {
   const { task } = review;
   const { result } = task;
+  const checkpointLabel = (checkpoint: string) =>
+    renderCheckpoint?.(checkpoint) ?? <small>Checkpoint {checkpoint}</small>;
   return (
     <section aria-label="Result review" className={css.reviewEvidence}>
       <h3>Result version {result.version}</h3>
@@ -122,7 +137,7 @@ function ResultReview({
             {result.decisions.map(({ text, checkpoint }, index) => (
               <li key={index}>
                 <p>{text}</p>
-                <small>Checkpoint {checkpoint}</small>
+                {checkpointLabel(checkpoint)}
               </li>
             ))}
           </ol>
@@ -161,16 +176,19 @@ function ResultReview({
                     {item.key} · {item.what}
                   </strong>
                   <p>
-                    {item.state === "not_run"
-                      ? "Not run"
-                      : [source, item.outcome].filter(Boolean).join(" · ")}
+                    {verifiedStamp?.(item.state)}
+                    {item.state === "not_run" ? (
+                      verifiedStamp ? null : (
+                        "Not run"
+                      )
+                    ) : (
+                      <> {[source, item.outcome].filter(Boolean).join(" · ")}</>
+                    )}
                   </p>
                   {item.evidence && (
                     <Evidence {...context} fact={item.evidence} />
                   )}
-                  <p>
-                    <small>Checkpoint {item.checkpoint}</small>
-                  </p>
+                  <p>{checkpointLabel(item.checkpoint)}</p>
                   {!!outcomes.length && (
                     <ul aria-label="Outcomes">
                       {outcomes.map((outcome, index) => (
@@ -212,7 +230,7 @@ function ResultReview({
                     <Evidence {...context} fact={passage} />
                   </blockquote>
                 )}
-                <small>Checkpoint {checkpoint}</small>
+                {checkpointLabel(checkpoint)}
               </li>
             ))}
           </ol>
@@ -265,7 +283,7 @@ function LargeText({ size, budget }: { size: number; budget: number }) {
   );
 }
 
-function KnowledgeProposal({
+export function KnowledgeProposal({
   proposal,
   phone,
   approve,
@@ -415,7 +433,8 @@ function KnowledgeProposal({
 
 type GoalRead = Extract<DecisionReview, { kind: "goal-terms" }>;
 type TermText = GoalRead["terms"]["outcome"];
-function TermWords({ value }: { value: TermText | string | null }) {
+type TermValue = TermText | string | null;
+function TermWords({ value }: { value: TermValue }) {
   if (value === null) return "None stated.";
   if (typeof value === "string") return value;
   return value.parts.map((part, index) => (
@@ -432,10 +451,61 @@ function TermWords({ value }: { value: TermText | string | null }) {
   ));
 }
 
-function GoalProposal({
+function termText(value: TermValue) {
+  if (typeof value === "string" || value === null) return value ?? "";
+  return value.parts
+    .map((part) => ("quoted" in part ? part.quoted : part.inferred))
+    .join(" ");
+}
+
+function TermDifference({
+  before,
+  after,
+  redline,
+}: {
+  before: TermValue;
+  after: TermValue;
+  redline: boolean;
+}) {
+  const words = (
+    <>
+      <TermWords value={before} /> → <TermWords value={after} />
+    </>
+  );
+  if (
+    !redline ||
+    ![before, after].some(
+      (value) => value !== null && typeof value === "object",
+    )
+  )
+    return words;
+  const oldText = termText(before);
+  const newText = termText(after);
+  if (oldText === newText) return words;
+  return (
+    <DiffView
+      path=""
+      title=""
+      changes={[{ byline: null, body: { before: oldText, after: newText } }]}
+      notice={words}
+      surface="embedded"
+      context="full"
+      header="legend"
+      headingLevel={3}
+    />
+  );
+}
+
+export function GoalProposal({
   review,
+  previewPips = false,
+  showPreview = true,
+  redline = false,
 }: {
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
+  previewPips?: boolean;
+  showPreview?: boolean;
+  redline?: boolean;
 }) {
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
@@ -510,6 +580,15 @@ function GoalProposal({
   }
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
+  const checkStates: Record<
+    (typeof change.preview.checks)[number]["state"],
+    CheckPipState
+  > = {
+    passed: "passed",
+    failed: "failed",
+    claimed_pass: "says",
+    not_checked: "unchecked",
+  };
   return (
     <section aria-label="Proposed goal change" className={css.reviewEvidence}>
       <h3>
@@ -530,26 +609,37 @@ function GoalProposal({
               {field.tag && <> · {field.tag}</>}
             </dt>
             <dd>
-              <TermWords value={field.before} /> →{" "}
-              <TermWords value={field.after} />
+              <TermDifference
+                before={field.before}
+                after={field.after}
+                redline={redline}
+              />
             </dd>
           </div>
         ))}
       </dl>
       {!!change.effects.length && <TextLines lines={change.effects} />}
-      <h4>After approval</h4>
-      <p>
-        {[change.preview.health?.replaceAll("_", " "), change.preview.reason]
-          .filter(Boolean)
-          .join(" · ")}
-      </p>
-      <ul>
-        {change.preview.checks.map(({ key, state }) => (
-          <li key={key}>
-            {key} · {state.replaceAll("_", " ")}
-          </li>
-        ))}
-      </ul>
+      {showPreview && (
+        <>
+          <h4>After approval</h4>
+          <p>
+            {[
+              change.preview.health?.replaceAll("_", " "),
+              change.preview.reason,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <ul>
+            {change.preview.checks.map(({ key, state }) => (
+              <li key={key}>
+                {previewPips && <CheckPip state={checkStates[state]} />} {key} ·{" "}
+                {state.replaceAll("_", " ")}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

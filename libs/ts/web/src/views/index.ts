@@ -304,3 +304,105 @@ export type {
   PersonalLandingState,
   PersonalUpdate,
 } from "./home/personal-namespace/personal-namespace-model";
+export {
+  PeoplePanel,
+  type PeoplePanelProps,
+} from "./spaces/requests/waiting-on-people/waiting-on-people-view";
+export {
+  ActivityView,
+  type ActivityViewProps,
+} from "./spaces/spaces/activity/activity-view";
+export {
+  CreateASpaceView,
+  type CreateASpaceViewProps,
+  type SpaceDraft,
+} from "./spaces/spaces/create-a-space/create-a-space-view";
+export {
+  MembersView as SpaceMembersView,
+  type MembersViewProps as SpaceMembersViewProps,
+} from "./spaces/spaces/members/members-view";
+export {
+  OrgSpacesView,
+  type OrgSpacesViewProps,
+} from "./spaces/spaces/org-spaces/org-spaces-view";
+export {
+  RemoveSomeoneView,
+  type RemoveSomeoneViewProps,
+} from "./spaces/spaces/remove-someone/remove-someone-view";
+export {
+  SpaceOverviewView,
+  type SpaceOverviewViewProps,
+} from "./spaces/spaces/space-overview/space-overview-view";
+export {
+  SpaceSettingsView,
+  type SpaceSettingsViewProps,
+} from "./spaces/spaces/space-settings/space-settings-view";
+export {
+  GoalPageView,
+  type GoalPageViewProps,
+} from "./spaces/goals/goal-page/goal-page-view";
+export {
+  GoalHistoryView,
+  type GoalHistoryViewProps,
+} from "./spaces/goals/goal-page/goal-history-view";
+export {
+  GoalsListView,
+  type GoalsListViewProps,
+  type GoalListAddress,
+} from "./spaces/goals/goals-list/goals-list-view";
+export { type GoalListGoal } from "./spaces/goals/goals-list/goals-list-model";
+export {
+  NewGoalView,
+  type NewGoalViewProps,
+  type GoalDraft,
+} from "./spaces/goals/new-goal/new-goal-view";
+export {
+  ChangeCardView,
+  type ChangeCardViewProps,
+} from "./spaces/goals/change-card/change-card-view";
+export {
+  ConfirmAchievedView,
+  ConfirmAchievedShortLink,
+  type ConfirmAchievedViewProps,
+} from "./spaces/goals/confirm-achieved/confirm-achieved-view";
+export {
+  CheckThisView,
+  type CheckThisViewProps,
+  type CheckFinding,
+} from "./spaces/goals/check-this/check-this-view";
+export {
+  TaskPageView,
+  type TaskPageViewProps,
+} from "./spaces/tasks/task-page/task-page-view";
+export { TaskReviewSheet } from "./spaces/tasks/task-page/task-review-sheet";
+export {
+  TasksListView,
+  type TasksListViewProps,
+  type TasksListAddress,
+} from "./spaces/tasks/tasks-list/tasks-list-view";
+export { type Task } from "./spaces/tasks/tasks-list/tasks-list-model";
+export {
+  TasksBoardView,
+  type TasksBoardViewProps,
+} from "./spaces/tasks/tasks-board/tasks-board-view";
+export {
+  GoalLiveView,
+  type GoalLiveViewProps,
+  type LiveViewAddress,
+  type StandingLive,
+} from "./spaces/outlines/goal-live-view/goal-live-view";
+export { TaskLiveView } from "./spaces/outlines/task-live-view/task-live-view";
+export type {
+  TaskLiveViewProps,
+  TaskLiveAddress,
+  TaskLiveScene,
+} from "./spaces/outlines/task-live-view/model";
+export {
+  StepUpView,
+  type StepUpViewProps,
+} from "./spaces/requests/step-up/step-up-view";
+export type {
+  StepUpDecision,
+  StepUpRequest,
+  StepUpState,
+} from "./spaces/requests/step-up/model";

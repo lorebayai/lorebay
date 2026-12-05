@@ -1,0 +1,1445 @@
+"use client";
+
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  viewStateKey,
+  allowedRouteHref,
+  followRouteLink,
+  sceneRouteHref,
+  sceneScopeKey,
+} from "../../../../shell/route-navigation";
+import { isReleased } from "../../../../release";
+import {
+  projectTaskFile,
+  type FileRecord,
+} from "../../tasks/task-page/files-model";
+import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
+import {
+  canDecideKnowledge,
+  canDecideResult,
+  knowledgeBindingKey,
+  matchedKnowledgeProposal,
+} from "../../requests/step-up/model";
+import { matchedQuestion, taskResultFor } from "../../tasks/task-page/model";
+
+import { Button } from "@lorebay/ui/button";
+import { DialogClose } from "@lorebay/ui/dialog";
+import { FullScreenView } from "@lorebay/ui/full-screen-view";
+import {
+  count,
+  LiveHeader,
+  LoadingLiveStage,
+  TaskRoadCanvas,
+  type Chapter,
+} from "@lorebay/ui/goal-live-road";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Link } from "@lorebay/ui/link";
+import { Notice } from "@lorebay/ui/notice";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { ChevronRight, X } from "lucide-react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useContext,
+  useState,
+  type ReactNode,
+} from "react";
+import { OverlayPresence } from "../../../../shell/overlay-presence";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { OfflineNotice } from "../../../../shell/state-view";
+import { Pips } from "../../tasks/task-page/frame";
+import { ChapterBody } from "./chapter-body";
+import {
+  checkpointTally,
+  type TaskLiveScene,
+  type TaskLiveSelection,
+  type TaskLiveViewProps,
+  suggestionWithdrawal,
+  taskQuestionBinding,
+} from "./model";
+import { PageLink, useLiveLinkCopy } from "./panel-frame";
+import { TaskDetail } from "./task-detail";
+import { PersonLine } from "../goal-live-view/request-panel";
+import { TaskNow, TaskShelf } from "./task-now";
+import { TaskOutline } from "./task-outline";
+import { TaskRequestBar } from "./task-request-bar";
+import { TaskPanel } from "./task-panel";
+import css from "./task-live-view.module.css";
+
+type HeldPresentation = Pick<TaskLiveViewProps, "scene">;
+type Announcement = { key: string; text: string };
+type LiveTourSelection = {
+  chapterId: string;
+  target: string;
+  pendingFrom?: { key: string; live: boolean };
+};
+
+function selectionKey(selection?: TaskLiveSelection) {
+  if (!selection) return "";
+  const revision =
+    selection.kind === "file"
+      ? selection.version
+      : "revision" in selection
+        ? selection.revision
+        : undefined;
+  const id = "id" in selection ? selection.id : "";
+  return `${selection.kind}:${String(revision ?? "")}:${id}`;
+}
+
+function heldPresentation({ scene }: HeldPresentation) {
+  return { scene };
+}
+
+function arrivalItems(
+  scene: TaskLiveScene,
+): { key: string; text: string; chapter?: string }[] {
+  const linkedFiles = new Set<string>();
+  const chapters = scene.chapters.flatMap((chapter) => {
+    const notes = new Map<string, number>();
+    return [
+      { key: `chapter:${chapter.id}`, text: chapter.title },
+      ...chapter.records.map(({ id, revision, title, kind, actor, fileId }) => {
+        if (fileId) linkedFiles.add(fileId);
+        return {
+          key: `record:${id}:${String(revision)}:${kind}`,
+          text: kind === "answer" ? `${actor} answered · ${title}` : title,
+        };
+      }),
+      ...chapter.notes.map((note) => {
+        const occurrence = (notes.get(note) ?? 0) + 1;
+        notes.set(note, occurrence);
+        return {
+          key: `note:${chapter.id}:${note}:${String(occurrence)}`,
+          text: chapter.title,
+          chapter: chapter.id,
+        };
+      }),
+    ];
+  });
+  return [
+    ...chapters,
+    ...scene.files
+      .filter(
+        (file) =>
+          !linkedFiles.has(file.id) && !linkedFiles.has(file.filename ?? ""),
+      )
+      .map((file) => ({
+        key: `file:${file.id}:${String(file.versions.at(-1)?.version ?? "")}`,
+        text: file.title,
+      })),
+    ...scene.requests.map(({ id, title }) => ({
+      key: `request:${id}`,
+      text: title,
+    })),
+    ...scene.children.map(({ id, title, status }) => ({
+      key: `child:${id}:${status}`,
+      text: `${title} · ${status}`,
+    })),
+  ];
+}
+
+function ArrivalLog({
+  scene,
+  paused,
+}: {
+  scene: TaskLiveScene;
+  paused: boolean;
+}) {
+  const [log, setLog] = useState(() => ({
+    scene,
+    seen: new Set(arrivalItems(scene).map(({ key }) => key)),
+    items: [] as Announcement[],
+  }));
+  if (!paused && log.scene !== scene) {
+    const seen = new Set(log.seen);
+    const next: Announcement[] = [];
+    const notes = new Map<
+      string,
+      { text: string; count: number; key: string }
+    >();
+    for (const item of arrivalItems(scene)) {
+      if (seen.has(item.key)) continue;
+      seen.add(item.key);
+      if (item.chapter) {
+        const group = notes.get(item.chapter);
+        if (group) group.count += 1;
+        else notes.set(item.chapter, { ...item, count: 1 });
+      } else next.push(item);
+    }
+    for (const { key, text, count } of notes.values()) {
+      next.push({
+        key,
+        text: `${String(count)} new ${count === 1 ? "note" : "notes"} in ${text}`,
+      });
+    }
+    setLog({ scene, seen, items: [...log.items, ...next] });
+  }
+  return (
+    <VisuallyHidden
+      render={<div />}
+      role="log"
+      aria-label="Live task updates"
+      aria-relevant="additions"
+    >
+      {log.items.map(({ key, text }) => (
+        <div key={key}>{text}</div>
+      ))}
+    </VisuallyHidden>
+  );
+}
+
+export type {
+  TaskLiveAddress,
+  TaskLiveScene,
+  TaskLiveSelection,
+  TaskLiveViewProps,
+} from "./model";
+
+function SummaryAction({
+  children,
+  onClick,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <Link
+      className={css.summaryAction}
+      render={<button type="button" />}
+      variant="inline"
+      onClick={onClick}
+    >
+      {children} <Icon icon={ChevronRight} />
+    </Link>
+  );
+}
+
+function SoFar({
+  scene,
+  questions,
+  open,
+}: {
+  scene: TaskLiveScene;
+  questions: number;
+  open: (target: TaskLiveSelection) => void;
+}) {
+  return (
+    <div className={css.soFar} aria-label="So far">
+      <strong>So far</strong>
+      {scene.tested.length > 0 ? (
+        <SummaryAction
+          onClick={() => {
+            open({ kind: "result" });
+          }}
+        >
+          <span className={css.tested}>
+            <span>Tested</span>
+            <Pips items={scene.tested} />
+            <span>
+              {scene.tested.filter(({ state }) => state === "passed").length} of{" "}
+              {scene.tested.length} checked
+            </span>
+          </span>
+        </SummaryAction>
+      ) : (
+        <span>No items checked yet</span>
+      )}
+      {questions > 0 && (
+        <SummaryAction
+          onClick={() => {
+            open({ kind: "outstanding" });
+          }}
+        >
+          {count(questions, "question")} waiting
+        </SummaryAction>
+      )}
+      {scene.proposal && (
+        <SummaryAction
+          onClick={() => {
+            open({ kind: "proposal" });
+          }}
+        >
+          1 proposal
+        </SummaryAction>
+      )}
+    </div>
+  );
+}
+
+function CatchUp({
+  chapters,
+  count,
+  markSeen,
+  visit,
+  acceptedChapterId,
+  chapterElement,
+  finish,
+  heldChapter,
+}: {
+  chapters: TaskLiveScene["chapters"];
+  count: number;
+  markSeen: (throughChapterId?: string) => void;
+  visit: (chapterId: string) => void;
+  acceptedChapterId?: string;
+  chapterElement: (chapterId: string) => Element | null | undefined;
+  finish: (chapterId: string) => void;
+  heldChapter?: { id: string; body: ReactNode };
+}) {
+  const [tour, setTour] = useState<{
+    chapters: { id: string; title: string }[];
+    index: number;
+  }>();
+  const next = useRef<HTMLButtonElement>(null);
+  const heldBody = useRef<HTMLDivElement>(null);
+  const presentedId = useRef<string | undefined>(undefined);
+  const current = tour?.chapters[tour.index];
+  const currentId = current?.id;
+  const hasNext = tour && tour.index + 1 < tour.chapters.length;
+  const presented = currentId !== undefined && acceptedChapterId === currentId;
+  const showingHeld = presented && heldChapter?.id === currentId;
+  useLayoutEffect(() => {
+    if (presented) {
+      presentedId.current = currentId;
+      const target = showingHeld ? heldBody.current : chapterElement(currentId);
+      target?.scrollIntoView({ block: "nearest" });
+    } else if (currentId !== undefined && presentedId.current === currentId) {
+      presentedId.current = undefined;
+      setTour(undefined);
+    }
+  }, [chapterElement, currentId, presented, showingHeld]);
+  function step(items: { id: string; title: string }[], index: number) {
+    const chapter = items[index];
+    if (!chapter) return;
+    presentedId.current = undefined;
+    setTour({ chapters: items, index });
+    visit(chapter.id);
+    if (index === 0)
+      requestAnimationFrame(() => next.current?.focus({ preventScroll: true }));
+  }
+  return (
+    <>
+      <div
+        className={css.catchUp}
+        data-stepping={Boolean(current) || undefined}
+      >
+        <div>
+          <strong>Since you looked</strong> <span>{count} new</span>
+        </div>
+        <div className={css.catchUpActions}>
+          {tour && current ? (
+            <>
+              <Button
+                size="page-action"
+                density="compact"
+                disabled={!presented || tour.index === 0}
+                focusableWhenDisabled={tour.index > 0}
+                onClick={() => {
+                  if (!presented) return;
+                  step(tour.chapters, tour.index - 1);
+                }}
+              >
+                Previous
+              </Button>
+              <span role="status">
+                {tour.index + 1} of {tour.chapters.length}
+              </span>
+              <Button
+                size="page-action"
+                density="compact"
+                ref={next}
+                disabled={!presented}
+                focusableWhenDisabled
+                onClick={() => {
+                  if (!presented) return;
+                  if (hasNext) step(tour.chapters, tour.index + 1);
+                  else {
+                    setTour(undefined);
+                    finish(current.id);
+                  }
+                }}
+              >
+                {hasNext ? "Next" : "Done"}
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                size="page-action"
+                density="compact"
+                onClick={() => {
+                  const recent = chapters
+                    .slice(-count)
+                    .map(({ id, title }) => ({ id, title }));
+                  step(recent, 0);
+                }}
+              >
+                Step through
+              </Button>
+              <Button
+                size="page-action"
+                density="compact"
+                variant="ghost"
+                onClick={() => {
+                  markSeen(chapters.at(-1)?.id);
+                }}
+              >
+                Mark all seen
+              </Button>
+            </>
+          )}
+        </div>
+        {current && <p>{current.title}</p>}
+      </div>
+      {showingHeld && <div ref={heldBody}>{heldChapter.body}</div>}
+    </>
+  );
+}
+
+export function TaskLiveView(props: TaskLiveViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const questionActions = useQuestionAcceptance(props.readerId);
+  const base = props.webBase ?? frameBase;
+  const { scene, spaceId, taskId, taskKey, navigation, availability } = props;
+  const liveHref = sceneRouteHref(base, props, "task_live", taskKey);
+  const taskHref = sceneRouteHref(base, props, "task", taskKey);
+  const back = sceneRouteHref(base, props, "tasks") ? props.onBack : undefined;
+  if (
+    !liveHref ||
+    !taskId ||
+    scene.id !== taskId ||
+    scene.key !== taskKey ||
+    scene.spaceId !== spaceId
+  )
+    return (
+      <AddressStateView state="no-access" phone={props.phone} onBack={back} />
+    );
+  const writable =
+    !!navigation.permissions?.has("write_content") &&
+    !availability &&
+    !scene.notice &&
+    (props.address.version === undefined ||
+      props.address.version === scene.version);
+  const result = taskResultFor(props.result, spaceId, taskId, scene.version);
+  const reviewRequestId = scene.review?.requestId;
+  const verdictAllowed = (
+    operation: "accept_task" | "return_task" | "decline_task",
+  ) =>
+    !!result &&
+    writable &&
+    !scene.verdict &&
+    !!reviewRequestId &&
+    !!scene.version &&
+    canDecideResult(
+      props.resultAuthority,
+      reviewRequestId,
+      taskId,
+      scene.version,
+      operation,
+      false,
+    );
+  const canReview = verdictAllowed("accept_task");
+  const links = (href?: string) =>
+    allowedRouteHref(base, navigation, href, undefined, { spaceId });
+  const requests = scene.requests.filter(
+    (question) => question.spaceId === spaceId && question.taskId === taskId,
+  );
+  const candidate = scene.proposal;
+  const knowledge = candidate?.knowledge;
+  const reviewedProposal = knowledge && matchedKnowledgeProposal(knowledge);
+  const knowledgeHref = (href?: string) =>
+    allowedRouteHref(base, navigation, href, ["knowledge", "knowledge_link"], {
+      spaceId,
+    });
+  const proposalHref =
+    knowledgeHref(reviewedProposal?.entry.short_link) ??
+    knowledgeHref(candidate?.targetHref);
+  const proposal =
+    candidate?.spaceId === spaceId &&
+    candidate.taskId === taskId &&
+    proposalHref &&
+    (!knowledge ||
+      (knowledge.binding.spaceId === spaceId &&
+        reviewedProposal?.id === candidate.id))
+      ? {
+          ...candidate,
+          handoffHref: allowedRouteHref(
+            base,
+            navigation,
+            candidate.handoffHref,
+            ["request_link", "step_up_link"],
+            { spaceId },
+          ),
+        }
+      : undefined;
+  const proposalOutcome =
+    proposal?.knowledge &&
+    props.proposalOutcome &&
+    knowledgeBindingKey(proposal.knowledge.binding) ===
+      knowledgeBindingKey(props.proposalOutcome.binding)
+      ? props.proposalOutcome
+      : undefined;
+  const canDecideProposal =
+    writable &&
+    !!proposal?.knowledge &&
+    !proposalOutcome &&
+    props.canDecideProposal;
+  const subjectFor = (id: string) => {
+    const question = requests.find((record) => record.id === id);
+    return question && taskQuestionBinding(props.namespace, question);
+  };
+  const canAnswer = (id: string) =>
+    writable && !!taskHref && !!subjectFor(id) && props.canAnswer(id);
+  const answers = Object.fromEntries(
+    requests.flatMap(({ id }) => {
+      const answer = props.answers[id];
+      return answer &&
+        (answer.status !== "held" || !!answer.optionId) &&
+        matchedQuestion(subjectFor(id), answer.subject, answer.optionId)
+        ? [[id, answer] as const]
+        : [];
+    }),
+  );
+  const currentAnchors = new Map<string, number>();
+  for (const { records } of scene.chapters) {
+    for (const { id, revision } of records)
+      currentAnchors.set(
+        id,
+        Math.max(currentAnchors.get(id) ?? revision, revision),
+      );
+  }
+  const suggestion =
+    props.suggestion?.taskId === taskId &&
+    props.suggestion.spaceId === spaceId &&
+    props.suggestion.readerId === props.readerId
+      ? props.suggestion
+      : undefined;
+  const scope = { ...props, webBase: base };
+  const currentFiles = new Map(
+    scene.files
+      .filter(
+        (file) => file.id && file.spaceId === spaceId && file.taskId === taskId,
+      )
+      .map((file) => [file.id, file]),
+  );
+  const currentChapters = new Map(
+    scene.chapters.map((chapter) => [chapter.id, chapter]),
+  );
+  const currentChildren = new Map(
+    scene.children
+      .filter((child) => child.id && child.key && child.spaceId === spaceId)
+      .map((child) => [child.id, child]),
+  );
+  const noticeHref = links(scene.notice?.destination?.href);
+  const projectScene = (source: TaskLiveScene): TaskLiveScene => ({
+    ...source,
+    liveHref,
+    href: scene.href ? (taskHref ?? "") : "",
+    goalHref:
+      allowedRouteHref(base, navigation, scene.goalHref, "goal", { spaceId }) ??
+      "",
+    canReview,
+    canReturn: verdictAllowed("return_task"),
+    canDecline: verdictAllowed("decline_task"),
+    canReturnOrDecline:
+      verdictAllowed("return_task") || verdictAllowed("decline_task"),
+    canSuggest:
+      writable &&
+      scene.canSuggest &&
+      isReleased("suggestions", navigation.released),
+    requests: requests.filter(({ id }) =>
+      source.requests.some((question) => question.id === id),
+    ),
+    proposal: source.proposal?.id === proposal?.id ? proposal : undefined,
+    chapters: source.chapters.flatMap((chapter) => {
+      const current = currentChapters.get(chapter.id);
+      if (!current) return [];
+      const recordIds = new Set(current.records.map(({ id }) => id));
+      return [
+        {
+          ...chapter,
+          href: allowedRouteHref(base, navigation, current.href, "task_live", {
+            spaceId,
+            params: {
+              namespace: props.namespace,
+              space: props.spaceSlug,
+              key: taskKey,
+            },
+          }),
+          records: chapter.records.filter(
+            ({ id, fileId }) =>
+              recordIds.has(id) && (!fileId || currentFiles.has(fileId)),
+          ),
+        },
+      ];
+    }),
+    files: source.files.flatMap((file) => {
+      const current = currentFiles.get(file.id);
+      if (!current) return [];
+      const currentVersion =
+        current.version === file.version
+          ? current
+          : current.versions.find(({ version }) => version === file.version)
+              ?.record;
+      if (!currentVersion) return [];
+      const projectFile = (stored: FileRecord, readable: FileRecord) => {
+        if (
+          readable.id !== stored.id ||
+          readable.spaceId !== spaceId ||
+          readable.taskId !== taskId
+        )
+          return;
+        return projectTaskFile(
+          {
+            ...stored,
+            url: readable.url,
+            newerCopy: readable.newerCopy,
+            asset: readable.asset,
+            download:
+              readable.download && "url" in readable.download
+                ? readable.download
+                : readable.download &&
+                    stored.download &&
+                    "text" in stored.download
+                  ? stored.download
+                  : undefined,
+          },
+          scope,
+        );
+      };
+      const projected = projectFile(file, currentVersion);
+      if (!projected) return [];
+      return [
+        {
+          ...file,
+          ...projected,
+          versions: file.versions.flatMap((saved) => {
+            const latest = current.versions.find(
+              ({ version }) => version === saved.version,
+            );
+            if (!latest || !currentChapters.has(latest.chapter)) return [];
+            const record =
+              saved.record?.id === file.id && latest.record?.id === file.id
+                ? projectFile(saved.record, latest.record)
+                : undefined;
+            return [{ ...saved, chapter: latest.chapter, record }];
+          }),
+        },
+      ];
+    }),
+    children: source.children.flatMap((child) => {
+      const current = currentChildren.get(child.id);
+      if (!current || child.spaceId !== spaceId || child.key !== current.key)
+        return [];
+      return [
+        {
+          ...child,
+          href: allowedRouteHref(
+            base,
+            navigation,
+            current.href,
+            ["task_live", "task"],
+            {
+              spaceId,
+              params: {
+                namespace: props.namespace,
+                space: props.spaceSlug,
+                key: child.key,
+              },
+            },
+          ),
+        },
+      ];
+    }),
+    notice: scene.notice && {
+      ...scene.notice,
+      destination:
+        noticeHref && scene.notice.destination
+          ? { ...scene.notice.destination, href: noticeHref }
+          : undefined,
+    },
+  });
+  return (
+    <FrameWebBase.Provider value={base}>
+      <ScopedTaskLive
+        key={viewStateKey(sceneScopeKey(props, taskId), props.readerId)}
+        {...props}
+        webBase={base}
+        scene={projectScene(scene)}
+        rawScene={scene}
+        projectScene={projectScene}
+        onBack={back}
+        pin={
+          isReleased("pins", navigation.released) && writable
+            ? props.pin
+            : undefined
+        }
+        answers={answers}
+        suggestion={suggestion}
+        proposalOutcome={proposalOutcome}
+        canAnswer={canAnswer}
+        onAnswer={(subject, text, optionId) => {
+          const id = subject.requestId;
+          if (
+            !canAnswer(id) ||
+            answers[id] ||
+            !text.trim() ||
+            !matchedQuestion(subjectFor(id), subject, optionId)
+          )
+            return;
+          questionActions.answer(subject, () => {
+            props.onAnswer(subject, text, optionId);
+          });
+        }}
+        onUndo={(pick) => {
+          const id = pick.subject.requestId;
+          if (
+            canAnswer(id) &&
+            answers[id]?.status === "held" &&
+            answers[id].optionId === pick.optionId &&
+            matchedQuestion(subjectFor(id), pick.subject, pick.optionId)
+          )
+            questionActions.undo(pick.subject, () => {
+              props.onUndo(pick);
+            });
+        }}
+        canDecideProposal={canDecideProposal}
+        onProposal={(decision) => {
+          if (
+            canDecideProposal &&
+            knowledge &&
+            knowledgeBindingKey(knowledge.binding) ===
+              knowledgeBindingKey(decision.binding) &&
+            canDecideKnowledge(knowledge, decision.operation, false)
+          )
+            props.onProposal(decision);
+        }}
+        onVerdict={(version, outcome, reason, details) => {
+          const operation = {
+            accepted: "accept_task",
+            returned: "return_task",
+            declined: "decline_task",
+          } as const;
+          if (
+            reviewRequestId &&
+            version === scene.version &&
+            verdictAllowed(operation[outcome])
+          )
+            props.onVerdict(version, outcome, reason, details, {
+              requestId: reviewRequestId,
+              taskId,
+            });
+        }}
+        onSuggest={(id, revision, text) => {
+          if (
+            writable &&
+            scene.canSuggest &&
+            !scene.terminal &&
+            isReleased("suggestions", navigation.released) &&
+            currentAnchors.get(id) === revision
+          )
+            props.onSuggest(id, revision, text);
+        }}
+        onWithdraw={(candidate) => {
+          const current =
+            writable &&
+            isReleased("suggestions", navigation.released) &&
+            suggestion &&
+            suggestionWithdrawal(suggestion, props.readerId);
+          if (
+            current &&
+            candidate.id === current.id &&
+            candidate.spaceId === current.spaceId &&
+            candidate.taskId === current.taskId &&
+            candidate.readerId === current.readerId &&
+            candidate.authorId === current.authorId &&
+            candidate.anchor.id === current.anchor.id &&
+            candidate.anchor.revision === current.anchor.revision &&
+            currentAnchors.get(current.anchor.id) === current.anchor.revision
+          )
+            props.onWithdraw(current);
+        }}
+        onNavigate={(target) => {
+          const href = allowedRouteHref(base, navigation, target, undefined, {
+            spaceId,
+          });
+          if (href) (navigation.onNavigate ?? props.onNavigate)(href);
+        }}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+function ScopedTaskLive(
+  props: TaskLiveViewProps & {
+    rawScene: TaskLiveScene;
+    projectScene: (scene: TaskLiveScene) => TaskLiveScene;
+  },
+) {
+  const {
+    scene,
+    address,
+    phone,
+    navigation,
+    availability,
+    actors,
+    onAddressChange,
+    projectScene,
+  } = props;
+  const copy = useLiveLinkCopy(scene.liveHref, props.onCopyLink);
+  const [snapshot, setSnapshot] = useState<HeldPresentation | undefined>(() =>
+    props.initiallyPaused
+      ? heldPresentation({ ...props, scene: props.rawScene })
+      : undefined,
+  );
+  const write = navigation.permissions?.has("write_content");
+  const [authority, setAuthority] = useState({
+    write,
+    version: address.version,
+    availability,
+  });
+  const inScope =
+    authority.write === write &&
+    authority.version === address.version &&
+    authority.availability === availability;
+  if (!inScope) {
+    setAuthority({ write, version: address.version, availability });
+    setSnapshot(undefined);
+  }
+  const paused = Boolean(snapshot && inScope);
+  const seen = isReleased("seen_state", navigation.released);
+  const [earlier, setEarlier] = useState(false);
+  const [outlineOrder, setOutlineOrder] = useState<"newest" | "oldest">(
+    "newest",
+  );
+  const [resumedCheckpoints, setResumedCheckpoints] = useState(
+    props.initiallyResumedCheckpoints ?? 0,
+  );
+  const origin = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const outlined = phone || address.mode === "outline";
+  const [visitedCanvas, setVisitedCanvas] = useState(!outlined);
+  const [liveTourSelection, setLiveTourSelection] =
+    useState<LiveTourSelection>();
+  if (!outlined && !visitedCanvas) setVisitedCanvas(true);
+  const loading = availability === "loading";
+  const offline = availability === "offline";
+  const showResumeReceipt =
+    seen && resumedCheckpoints > 0 && !paused && !offline && !loading;
+  const displayed = useMemo(
+    () => (paused && snapshot ? projectScene(snapshot.scene) : scene),
+    [paused, snapshot, projectScene, scene],
+  );
+  const actor = (name: string) => actors[name] ?? { name };
+  const chapters = useMemo<readonly Chapter[]>(
+    () =>
+      displayed.chapters.map((chapter, index) => ({
+        id: chapter.id,
+        name: chapter.title,
+        dates: chapter.time,
+        href: chapter.href,
+        things: [],
+        notes: chapter.notes.length,
+        tasksDone: 0,
+        live: index === displayed.chapters.length - 1,
+      })),
+    [displayed.chapters],
+  );
+  const byId = useMemo(
+    () => new Map(displayed.chapters.map((chapter) => [chapter.id, chapter])),
+    [displayed.chapters],
+  );
+  const latest = displayed.chapters.at(-1);
+  const latestId = latest?.id;
+  const outlineChapter = useCallback(
+    (chapterId: string) => {
+      const outline = page.current?.querySelector("[data-live-outline]");
+      return chapterId === latestId
+        ? outline?.querySelector("[data-story-now]")?.parentElement
+        : outline?.querySelector(
+            `[data-outline-chapter="${CSS.escape(chapterId)}"]`,
+          );
+    },
+    [latestId],
+  );
+  const arrivals = seen ? (displayed.newCheckpoints ?? 0) : 0;
+  const catchUpScene = phone ? scene : displayed;
+  const catchUpCount = seen ? (catchUpScene.newCheckpoints ?? 0) : 0;
+  const heldTourChapter =
+    phone && snapshot && address.chapterId && !byId.has(address.chapterId)
+      ? scene.chapters.find(({ id }) => id === address.chapterId)
+      : undefined;
+  const selectedKey = selectionKey(address.selection);
+  const tourSelection =
+    heldTourChapter?.id === liveTourSelection?.chapterId
+      ? liveTourSelection
+      : undefined;
+  const acceptedTarget = selectedKey === tourSelection?.target;
+  const pendingAddress = selectedKey === tourSelection?.pendingFrom?.key;
+  const livePanel =
+    acceptedTarget || (pendingAddress && tourSelection.pendingFrom?.live);
+  if (liveTourSelection) {
+    if (acceptedTarget && liveTourSelection.pendingFrom) {
+      setLiveTourSelection({ ...liveTourSelection, pendingFrom: undefined });
+    } else if (!acceptedTarget && !pendingAddress) {
+      setLiveTourSelection(undefined);
+    }
+  }
+  const content = {
+    ...displayed,
+    canSuggest: scene.canSuggest && !scene.terminal,
+    proposal: props.proposalOutcome ? undefined : displayed.proposal,
+  };
+  const heldRequests =
+    snapshot && new Set(displayed.requests.map(({ id }) => id));
+  const railScene = heldRequests
+    ? {
+        ...scene,
+        requests: scene.requests.filter(({ id }) => heldRequests.has(id)),
+        review: displayed.review ? scene.review : undefined,
+      }
+    : scene;
+  const questions = displayed.requests.filter(
+    ({ id }) => props.answers[id]?.status !== "recorded",
+  ).length;
+
+  function canOpen(selection: TaskLiveSelection, fromLiveTour = false) {
+    const source = fromLiveTour ? scene : content;
+    switch (selection.kind) {
+      case "file":
+        return source.files.some(
+          (file) =>
+            (file.id === selection.id || file.filename === selection.id) &&
+            (selection.version === undefined ||
+              file.version === selection.version ||
+              (file.version === undefined &&
+                file.kind === "link" &&
+                file.url) ||
+              file.versions.some(
+                ({ version }) => version === selection.version,
+              )),
+        );
+      case "chapter":
+      case "notes":
+        return source.chapters.some(({ id }) => id === selection.id);
+      case "child":
+        return source.children.some(({ id }) => id === selection.id);
+      case "record":
+      case "suggest":
+        return (selection.kind === "suggest" ? scene : source).chapters.some(
+          ({ records }) =>
+            records.some(
+              ({ id, revision }) =>
+                id === selection.id && revision === selection.revision,
+            ),
+        );
+      case "request":
+        return scene.requests.some(({ id }) => id === selection.id);
+      case "proposal":
+        return !!scene.proposal;
+      default:
+        return true;
+    }
+  }
+
+  function open(selection: TaskLiveSelection, fromLiveTour = false) {
+    if (!canOpen(selection, fromLiveTour)) return;
+    if (!address.selection && document.activeElement instanceof HTMLElement)
+      origin.current = document.activeElement;
+    setLiveTourSelection(
+      fromLiveTour && heldTourChapter
+        ? {
+            chapterId: heldTourChapter.id,
+            target: selectionKey(selection),
+            pendingFrom: { key: selectedKey, live: Boolean(livePanel) },
+          }
+        : undefined,
+    );
+    if (
+      snapshot &&
+      !fromLiveTour &&
+      selection.kind === "file" &&
+      selection.version === undefined
+    ) {
+      const file = displayed.files.find(
+        ({ id, filename }) => id === selection.id || filename === selection.id,
+      );
+      onAddressChange({
+        ...address,
+        selection: { ...selection, version: file?.version },
+      });
+      return;
+    }
+    if (snapshot && selection.kind === "result") {
+      onAddressChange({
+        ...address,
+        selection,
+        version: address.version ?? displayed.version,
+      });
+      return;
+    }
+    onAddressChange({ ...address, selection });
+  }
+  function returnFocus() {
+    if (origin.current?.isConnected && !origin.current.closest("[inert]"))
+      return origin.current;
+    return (
+      page.current?.querySelector<HTMLElement>(
+        "[data-live-request-action]:not([inert] *)",
+      ) ??
+      page.current?.querySelector<HTMLElement>("h1") ??
+      null
+    );
+  }
+  function close() {
+    setLiveTourSelection(undefined);
+    onAddressChange({ ...address, selection: undefined });
+    if (!phone)
+      requestAnimationFrame(() =>
+        returnFocus()?.focus({ preventScroll: true }),
+      );
+  }
+  function changeChapter(chapterId?: string, closeSelection = false) {
+    if (closeSelection) setLiveTourSelection(undefined);
+    onAddressChange({
+      ...address,
+      chapterId,
+      zoom: chapterId ? 2 : address.zoom,
+      selection: closeSelection ? undefined : address.selection,
+    });
+  }
+  function finishTour(chapterId: string) {
+    markSeen(chapterId);
+    requestAnimationFrame(() => {
+      const target = outlineChapter(chapterId)?.querySelector<HTMLElement>(
+        "summary, [data-story-now] button",
+      );
+      const now = page.current?.querySelector<HTMLElement>(
+        "[data-live-outline] [data-story-now] button",
+      );
+      (target ?? now)?.focus();
+    });
+  }
+  function openChapter(chapterId?: string, closeSelection = false) {
+    changeChapter(chapterId, closeSelection);
+    if (chapterId)
+      requestAnimationFrame(() => {
+        const selector = outlined
+          ? `[data-outline-chapter="${CSS.escape(chapterId)}"] summary`
+          : "[data-open-chapter] h2";
+        page.current
+          ?.querySelector<HTMLElement>(selector)
+          ?.focus({ preventScroll: true });
+      });
+  }
+  function changeMode(outline: boolean) {
+    setEarlier(false);
+    onAddressChange({ ...address, mode: outline ? "outline" : "canvas" });
+  }
+  function togglePause(next: boolean) {
+    const previous = new Set(snapshot?.scene.chapters.map(({ id }) => id));
+    setSnapshot(
+      next ? heldPresentation({ ...props, scene: props.rawScene }) : undefined,
+    );
+    setResumedCheckpoints(
+      next || !snapshot
+        ? 0
+        : scene.chapters.filter(({ id }) => !previous.has(id)).length,
+    );
+  }
+  function markSeen(throughChapterId = latest?.id) {
+    if (!seen || availability) return;
+    if (snapshot)
+      setSnapshot({
+        ...snapshot,
+        scene: { ...snapshot.scene, newCheckpoints: 0 },
+      });
+    props.onMarkSeen(throughChapterId);
+  }
+  function toggleFull() {
+    onAddressChange({ ...address, fullScreen: !address.fullScreen });
+  }
+
+  if (availability === "unavailable")
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={phone}
+        backLabel="Back to Spaces"
+        onBack={props.onBack}
+      />
+    );
+  if (offline)
+    return (
+      <AddressStateView
+        state="offline"
+        phone={phone}
+        detail="Connect again to see the live view."
+        onRetry={props.onRetry}
+      />
+    );
+
+  const summary = <SoFar scene={content} questions={questions} open={open} />;
+  const rail = (
+    <TaskRequestBar
+      {...props}
+      scene={railScene}
+      actor={actor}
+      outlined={outlined}
+      open={open}
+    />
+  );
+  const notice = paused
+    ? {
+        text: "Live view paused.",
+        label: "Resume live view",
+        href: undefined,
+      }
+    : scene.notice
+      ? {
+          text: scene.notice.text,
+          label: scene.notice.destination?.label ?? "View history",
+          href: scene.notice.destination?.href,
+        }
+      : undefined;
+  const noticeAction = notice && (
+    <Link
+      variant={phone ? "prose" : "quiet"}
+      className={phone ? css.noticeLink : css.noticeAction}
+      href={notice.href}
+      render={notice.href ? undefined : <button type="button" />}
+      onClick={(event) => {
+        if (notice.href) followRouteLink(event, notice.href, props.onNavigate);
+        else if (paused) togglePause(false);
+        else open({ kind: "history" });
+      }}
+    >
+      {notice.label}
+    </Link>
+  );
+  const panelProps = {
+    ...props,
+    actor,
+    open: (selection: TaskLiveSelection) => {
+      open(selection, livePanel);
+    },
+    close,
+    openChapter: (id: string) => {
+      openChapter(id, true);
+    },
+    returnFocus,
+  };
+  function panelScene(target: TaskLiveSelection, fromLiveTour = livePanel) {
+    return fromLiveTour ||
+      target.kind === "request" ||
+      target.kind === "result" ||
+      target.kind === "proposal" ||
+      target.kind === "suggest" ||
+      target.kind === "outstanding"
+      ? scene
+      : content;
+  }
+  const activeSelection =
+    !loading && address.selection && canOpen(address.selection, livePanel)
+      ? address.selection
+      : undefined;
+  const panel = phone ? (
+    <OverlayPresence
+      key={viewStateKey(write, availability)}
+      selection={
+        activeSelection && {
+          target: activeSelection,
+          fromLiveTour: !!livePanel,
+        }
+      }
+      selectionKey={selectionKey(activeSelection)}
+      canShow={({ target, fromLiveTour }) =>
+        !loading && canOpen(target, fromLiveTour)
+      }
+    >
+      {({ target, fromLiveTour }, lifecycle) => (
+        <div>
+          <TaskPanel
+            {...panelProps}
+            target={target}
+            scene={panelScene(target, fromLiveTour)}
+            lifecycle={lifecycle}
+          />
+        </div>
+      )}
+    </OverlayPresence>
+  ) : (
+    activeSelection && (
+      <div className={css.overlay} data-canvas-overlay>
+        <TaskPanel
+          {...panelProps}
+          key={viewStateKey(write, selectedKey)}
+          target={activeSelection}
+          scene={panelScene(activeSelection)}
+        />
+      </div>
+    )
+  );
+  const taskDetail = (
+    <>
+      <p>
+        <PersonLine name={scene.agent} actor={actor(scene.agent)} />{" "}
+        <span>for</span>{" "}
+        <PersonLine name={scene.sponsor} actor={actor(scene.sponsor)} />
+      </p>
+      <p>
+        <PageLink href={scene.href} navigate={props.onNavigate}>
+          {scene.key}
+        </PageLink>{" "}
+        <PageLink href={scene.goalHref} navigate={props.onNavigate}>
+          {scene.goal}
+        </PageLink>{" "}
+        <span>Started {scene.started}</span>
+      </p>
+    </>
+  );
+  const taskHeader = (
+    <>
+      <LiveHeader
+        task={{
+          ...displayed,
+          detail: taskDetail,
+          presence: displayed.presence?.map(actor),
+        }}
+        phone={phone}
+        loading={loading}
+        pin={props.pin}
+        outlined={outlined}
+        setOutlined={changeMode}
+        paused={paused}
+        setPaused={
+          (!paused && scene.terminal) || scene.notice?.kind === "kept-version"
+            ? undefined
+            : togglePause
+        }
+        onHistory={() => {
+          open({ kind: "history" });
+        }}
+        onCopyLink={copy.copy}
+        onFullScreen={toggleFull}
+        summary={outlined || loading ? undefined : summary}
+        notice={
+          scene.notice?.kind === "offline" ? (
+            <OfflineNotice onRetry={props.onRetry} />
+          ) : notice && !loading ? (
+            <div className={css.notice} data-phone={phone || undefined}>
+              <Notice>
+                {notice.text}
+                {phone && <> {noticeAction}</>}
+              </Notice>
+              {!phone && noticeAction}
+            </div>
+          ) : undefined
+        }
+      />
+      {!loading && copy.manual}
+    </>
+  );
+  const resumeReceipt = showResumeReceipt ? (
+    <p className={css.announcement} role="status">
+      {resumedCheckpoints} new while paused
+    </p>
+  ) : undefined;
+  const surface = (
+    <div
+      className={css.surface}
+      data-expanded={address.fullScreen || undefined}
+    >
+      {!loading && <ArrivalLog scene={scene} paused={paused} />}
+      {loading ? (
+        <div className={css.loading}>
+          <LoadingLiveStage phone={phone} task />
+        </div>
+      ) : (
+        <div
+          className={css.body}
+          data-outlined={outlined || undefined}
+          data-task-canvas-scope=""
+        >
+          {outlined && (
+            <div className={css.reading}>
+              {rail}
+              {summary}
+              {catchUpCount > 0 && catchUpScene.chapters.length > 0 && (
+                <CatchUp
+                  chapters={catchUpScene.chapters}
+                  count={catchUpCount}
+                  markSeen={markSeen}
+                  visit={changeChapter}
+                  acceptedChapterId={
+                    address.chapterId &&
+                    (heldTourChapter || byId.has(address.chapterId))
+                      ? address.chapterId
+                      : undefined
+                  }
+                  chapterElement={outlineChapter}
+                  finish={finishTour}
+                  heldChapter={
+                    heldTourChapter && {
+                      id: heldTourChapter.id,
+                      body: (
+                        <ChapterBody
+                          key={heldTourChapter.id}
+                          chapter={heldTourChapter}
+                          childrenAtChapter={scene.children.filter(
+                            ({ chapter }) => chapter === heldTourChapter.id,
+                          )}
+                          actor={actor}
+                          open={(selection) => {
+                            open(selection, true);
+                          }}
+                        />
+                      ),
+                    }
+                  }
+                />
+              )}
+              <TaskOutline
+                scene={content}
+                chapters={chapters}
+                byId={byId}
+                actor={actor}
+                open={open}
+                phone={phone}
+                active={address.chapterId}
+                atEarlier={earlier}
+                order={props.outlineOrder ?? outlineOrder}
+                onOrderChange={(order) => {
+                  setOutlineOrder(order);
+                  props.onOutlineOrderChange?.(order);
+                }}
+                onChapter={changeChapter}
+              />
+            </div>
+          )}
+          {!phone && visitedCanvas && (
+            <div className={css.canvas} inert={outlined || undefined}>
+              <TaskRoadCanvas
+                chapters={chapters}
+                level={address.zoom}
+                fullScreen={address.fullScreen}
+                panelOpen={!outlined && Boolean(activeSelection)}
+                chapterId={address.chapterId}
+                terminal={content.terminal}
+                beforeFirst={content.beforeFirst}
+                review={content.status === "To review"}
+                childTasks={content.children}
+                onChild={(id) => {
+                  open({ kind: "child", id });
+                }}
+                onChildren={(id) => {
+                  open({ kind: "chapter", id });
+                }}
+                hasFiles={content.files.length > 0}
+                newCheckpoints={displayed.showNewCheckpoints ? arrivals : 0}
+                shortcuts={!outlined && props.shortcuts}
+                requestBar={rail}
+                updateReceipt={resumeReceipt}
+                now={(incoming, chapter) => {
+                  const record = byId.get(chapter.id);
+                  return (
+                    record && (
+                      <TaskNow
+                        scene={content}
+                        chapter={record}
+                        incoming={incoming}
+                        actor={actor}
+                        open={open}
+                        suggest
+                        onDetail={() => {
+                          openChapter(record.id);
+                        }}
+                      />
+                    )
+                  );
+                }}
+                shelf={
+                  <TaskShelf
+                    scene={content}
+                    actor={actor(scene.agent)}
+                    open={open}
+                  />
+                }
+                detail={(chapter, compact) => {
+                  const record = byId.get(chapter.id);
+                  return (
+                    record && (
+                      <TaskDetail
+                        scene={content}
+                        chapter={record}
+                        compact={compact}
+                        actor={actor}
+                        open={open}
+                        onChapter={openChapter}
+                      />
+                    )
+                  );
+                }}
+                tally={(id) => {
+                  const chapter = byId.get(id);
+                  return chapter ? checkpointTally(chapter) : "";
+                }}
+                onZoom={(zoom) => {
+                  onAddressChange({ ...address, zoom, chapterId: undefined });
+                }}
+                onChapter={openChapter}
+                onOutline={() => {
+                  setEarlier(true);
+                  onAddressChange({
+                    ...address,
+                    mode: "outline",
+                    chapterId: undefined,
+                  });
+                }}
+                onFiles={() => {
+                  open({ kind: "files" });
+                }}
+                onMarkSeen={markSeen}
+              />
+            </div>
+          )}
+          {panel}
+        </div>
+      )}
+      {outlined && resumeReceipt}
+    </div>
+  );
+  return (
+    <div className={css.page} ref={page} data-phone={phone || undefined}>
+      <div
+        className={css.headerRegion}
+        hidden={address.fullScreen || undefined}
+      >
+        {taskHeader}
+      </div>
+      <FullScreenView
+        title={scene.title}
+        active={Boolean(address.fullScreen)}
+        onDismiss={toggleFull}
+        finalFocus={() =>
+          page.current?.querySelector<HTMLElement>(
+            '[aria-label="Live view options"]',
+          ) ?? page.current?.querySelector<HTMLElement>("h1")
+        }
+        closeAction={
+          <DialogClose
+            render={
+              <IconButton size="touch" icon={X} label="Exit full screen" />
+            }
+          >
+            <Icon icon={X} />
+          </DialogClose>
+        }
+      >
+        {surface}
+      </FullScreenView>
+    </div>
+  );
+}

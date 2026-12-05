@@ -1,0 +1,301 @@
+"use client";
+
+import { viewStateKey } from "../../../../shell/route-navigation";
+import { Button } from "@lorebay/ui/button";
+import { Pip, RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
+import { StatusLabel, type StatusLabelValue } from "@lorebay/ui/status-label";
+import { useLayoutEffect, useRef, useState } from "react";
+import { ResultVerdictActions } from "../../requests/waiting-on-you/result-verdict";
+import { Notice } from "@lorebay/ui/notice";
+import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
+import { Pips } from "../../tasks/task-page/frame";
+import type { TaskPanelContext } from "./panel-context";
+import { FileRows } from "./files-panel";
+import { verdictPermissions } from "./model";
+import { PanelFrame } from "./panel-frame";
+import { PersonLine } from "../goal-live-view/request-panel";
+import css from "./task-panel.module.css";
+import type { DecisionReview } from "../../../../api/decision-review";
+import {
+  taskDeclineDetails,
+  taskResultFor,
+  type CheckState,
+} from "../../tasks/task-page/model";
+
+const verdictWords = {
+  accepted: "Accepted",
+  returned: "Changes requested",
+  declined: "Declined",
+};
+type CoreVerifiedState = Extract<
+  DecisionReview,
+  { kind: "result" }
+>["task"]["result"]["verified"][number]["state"];
+const verifiedStates = {
+  passed: "checked",
+  checked: "checked",
+  claimed: "claimed-pass",
+  claimed_pass: "claimed-pass",
+  failed: "failed",
+  unchecked: "not-run",
+  not_run: "not-run",
+} as const satisfies Record<
+  CheckState | CoreVerifiedState,
+  Extract<StatusLabelValue, { object: "verified" }>["state"]
+>;
+
+export function verifiedStamp(state: CheckState | CoreVerifiedState) {
+  return <StatusLabel object="verified" state={verifiedStates[state]} />;
+}
+
+export function ResultPanel({ view }: { view: TaskPanelContext }) {
+  const { scene, address } = view;
+  const receipt = useRef<HTMLDivElement>(null);
+  const lastVerdict = useRef(scene.verdict);
+  const version = scene.version;
+  const kept = scene.notice?.kind === "kept-version";
+  const {
+    stale,
+    accept: canAccept,
+    change: canChange,
+    return: canReturn,
+    decline: canDecline,
+  } = verdictPermissions(scene, address);
+  const full = taskResultFor(view.result, view.spaceId, view.taskId, version);
+  const files = scene.files.filter(({ group }) => group === "review");
+  const hidden = new Set(
+    full?.task.result.deliverables
+      .filter(({ hidden }) => hidden.length)
+      .map(({ id }) => id),
+  ).size;
+  const decisionKey = viewStateKey(scene.id, scene.review?.requestId, version);
+  const editorKey = viewStateKey(decisionKey, canAccept, canReturn, canDecline);
+  const [refusal, setRefusal] = useState<{ key: string; words: string }>();
+  const submitted = useRef<string>(undefined);
+  useLayoutEffect(() => {
+    if (lastVerdict.current === scene.verdict) return;
+    lastVerdict.current = scene.verdict;
+    if (scene.verdict) receipt.current?.focus({ preventScroll: true });
+  }, [scene.verdict]);
+
+  return (
+    <PanelFrame
+      view={view}
+      title={scene.title}
+      context={
+        <PersonLine name={scene.agent} actor={view.actor(scene.agent)}>
+          {(address.version ?? version) && (
+            <> · Version&nbsp;{address.version ?? version}</>
+          )}
+        </PersonLine>
+      }
+      actions={
+        stale ? (
+          <Button
+            size="page-action"
+            density="compact"
+            variant="primary"
+            onClick={() => {
+              view.onAddressChange({ ...address, version });
+            }}
+          >
+            Review version {version}
+          </Button>
+        ) : full && version && (canAccept || canChange) ? (
+          <ResultVerdictActions
+            asker={scene.agent}
+            phone={view.phone}
+            stacked
+            fill
+            stickyFooter={view.phone}
+            actionSize="page-action"
+            actionDensity="compact"
+            canAccept={canAccept}
+            acceptLabel={`Accept version ${String(version)}`}
+            canRequestChanges={canReturn}
+            canDecline={canDecline}
+            key={editorKey}
+            editorKeys={{ changes: editorKey, decline: editorKey }}
+            currentTaskKey={scene.key}
+            onDecide={(verdict, reason, _pointer, details) => {
+              if (
+                submitted.current === decisionKey ||
+                !(verdict === "accepted"
+                  ? canAccept
+                  : verdict === "changes"
+                    ? canReturn
+                    : canDecline)
+              )
+                return;
+              const decline =
+                verdict === "declined"
+                  ? taskDeclineDetails(
+                      details,
+                      scene.key,
+                      view.duplicateTaskKeys,
+                    )
+                  : undefined;
+              if (verdict === "declined" && !decline) {
+                setRefusal({
+                  key: editorKey,
+                  words:
+                    "Choose a reason and enter another task in this space for a duplicate.",
+                });
+                return;
+              }
+              submitted.current = decisionKey;
+              setRefusal(undefined);
+              view.onVerdict(
+                version,
+                verdict === "changes" ? "returned" : verdict,
+                verdict === "declined" ? undefined : reason,
+                decline ?? details,
+              );
+            }}
+          />
+        ) : undefined
+      }
+    >
+      {stale ? (
+        <p role="status">
+          Nothing was recorded. The result is at version&nbsp;{version}. The
+          answer was for version&nbsp;{address.version}.
+        </p>
+      ) : (
+        <>
+          {scene.verdict && (
+            <div
+              className={css.receipt}
+              role="status"
+              tabIndex={-1}
+              ref={receipt}
+            >
+              <strong>
+                {verdictWords[scene.verdict]} · Version&nbsp;{version}
+              </strong>
+              {scene.verdictBy && (
+                <PersonLine
+                  name={scene.verdictBy}
+                  actor={view.actor(scene.verdictBy)}
+                >
+                  {scene.verdictWhen && ` · on the web · ${scene.verdictWhen}`}
+                </PersonLine>
+              )}
+              {scene.verdictReason && <p>{scene.verdictReason}</p>}
+            </div>
+          )}
+          {refusal?.key === editorKey && (
+            <Notice tone="danger" role="alert">
+              {refusal.words}
+            </Notice>
+          )}
+          {full && (
+            <ResultReview
+              review={full}
+              navigation={view.navigation}
+              spaceId={view.spaceId}
+              verifiedStamp={verifiedStamp}
+              renderCheckpoint={(id) =>
+                scene.chapters.some((chapter) => chapter.id === id) ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      view.openChapter(id);
+                    }}
+                  >
+                    Open checkpoint
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+          {!full && scene.tested.length > 0 && (
+            <p className={css.tested}>
+              <strong>Tested</strong> <Pips items={scene.tested} />
+            </p>
+          )}
+          {scene.review && !scene.verdict && (
+            <p className={css.reviewQuote}>
+              <q>{scene.review.question}</q>
+            </p>
+          )}
+          {scene.review && <p>{scene.review.headline}</p>}
+          {files.length > 0 && <FileRows files={files} view={view} />}
+          {hidden > 0 && (
+            <p>
+              {hidden} {hidden === 1 ? "file has" : "files have"} hidden text.
+            </p>
+          )}
+          {!full && scene.tested.length > 0 && (
+            <section className={css.group} aria-label="Evidence">
+              <h3>Evidence</h3>
+              <RecordList>
+                {scene.tested.map((item) => {
+                  const proof = item.evidence && view.files.get(item.evidence);
+                  const record = view.latest.get(item.id)?.record;
+                  return (
+                    <RecordRow
+                      key={item.id}
+                      title={item.title}
+                      mark={
+                        <Pip
+                          state={item.state === "claimed" ? "says" : item.state}
+                          size={20}
+                        />
+                      }
+                      line={
+                        <span className={css.evidenceLine}>
+                          <span>
+                            {verifiedStamp(item.state)}
+                            {item.words && ` · ${item.words}`}
+                          </span>
+                          {item.who && (
+                            <PersonLine
+                              name={item.who}
+                              actor={view.actor(item.who)}
+                            >
+                              {item.when &&
+                                item.when !== "says it passes" &&
+                                ` · ${item.when}`}
+                            </PersonLine>
+                          )}
+                          {item.evidence && <span>{item.evidence}</span>}
+                        </span>
+                      }
+                      onClick={
+                        proof
+                          ? () => {
+                              view.open({ kind: "file", id: proof.id });
+                            }
+                          : record
+                            ? () => {
+                                view.open({
+                                  kind: "record",
+                                  id: record.id,
+                                  revision: record.revision,
+                                });
+                              }
+                            : undefined
+                      }
+                    />
+                  );
+                })}
+              </RecordList>
+            </section>
+          )}
+          {!scene.canReview &&
+            !scene.verdict &&
+            !kept &&
+            scene.review?.authority && <p>{scene.review.authority}</p>}
+          {canAccept && (
+            <p>
+              Accepting version&nbsp;{version} closes this review and tells{" "}
+              {scene.agent}.
+            </p>
+          )}
+        </>
+      )}
+    </PanelFrame>
+  );
+}

@@ -1,0 +1,21 @@
+.sheet {
+  inline-size: min(52rem, 100%);
+}
+
+.header {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.header[data-phone] {
+  padding-block-start: max(var(--space-sm), env(safe-area-inset-top));
+  padding-left: max(var(--space-sm), env(safe-area-inset-left));
+  padding-right: max(var(--space-sm), env(safe-area-inset-right));
+}
+
+.title:focus {
+  outline: none;
+}

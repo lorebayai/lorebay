@@ -1,0 +1,268 @@
+"use client";
+
+import type { ConfirmationPresence } from "../../../../shell/confirm-dialog-presence";
+
+import { Button } from "@lorebay/ui/button";
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { Notice } from "@lorebay/ui/notice";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectList,
+  SelectTrigger,
+  SelectValue,
+} from "@lorebay/ui/select";
+import { Agent, Face, Modal } from "@lorebay/ui/space-list";
+import { useState, type ReactNode } from "react";
+import type {
+  MemberChange,
+  RosterAgent,
+  RosterPerson,
+} from "../members/members-model";
+import css from "./remove-someone-view.module.css";
+
+type Effect = {
+  label: string;
+  records: readonly { id: string; title: string }[];
+};
+export interface MemberHandoff {
+  id: string;
+  label: string;
+  defaultId?: string;
+  defaultName?: string;
+  records?: readonly { id: string; title: string }[];
+  recipients?: readonly { id: string; name: string }[];
+}
+export interface RemovalData {
+  agents: readonly { agent: RosterAgent; effects: readonly Effect[] }[];
+  goals: readonly MemberHandoff[];
+  requests?: MemberHandoff;
+  refusal?: string;
+}
+export interface RemoveSomeoneViewProps {
+  presence: ConfirmationPresence;
+  space: string;
+  phone: boolean;
+  change: MemberChange;
+  person: RosterPerson;
+  data: RemovalData;
+  onClose: () => void;
+  onConfirm: (recipients: Readonly<Record<string, string>>) => void;
+}
+
+function ConsequenceGroup({
+  label,
+  children,
+}: {
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className={css.consequenceGroup}>
+      <summary>
+        <span>{label}</span>
+        <span className={css.show}>Show</span>
+        <span className={css.hide}>Hide</span>
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+export function RemoveSomeoneView({
+  presence,
+  space,
+  phone,
+  change,
+  person,
+  data,
+  onClose,
+  onConfirm,
+}: RemoveSomeoneViewProps) {
+  const { agents, goals, requests, refusal } = data;
+  const first = person.name.split(" ")[0] ?? person.name;
+  const leaving = change.kind === "leave";
+  const demoting = change.kind === "viewer";
+  const options = requests ? [...goals, requests] : goals;
+  const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+  const recipients = Object.fromEntries(
+    options.map(({ id, defaultId, recipients }) => {
+      const current = chosen[id];
+      return [
+        id,
+        !phone && current && recipients?.some(({ id }) => id === current)
+          ? current
+          : (defaultId ?? ""),
+      ];
+    }),
+  );
+  const title = leaving
+    ? `Leave ${space}?`
+    : demoting
+      ? `Make ${person.name} a Viewer?`
+      : `Remove ${person.name} from ${space}?`;
+  const access = leaving
+    ? "If you leave, you’ll lose access. Your work stays attributed to you."
+    : demoting
+      ? `${first} can still read everything here and loses write access.`
+      : `If you remove ${first}, they’ll lose access. Their work stays attributed to them.`;
+  const action = leaving
+    ? `Leave ${space}`
+    : demoting
+      ? `Make ${first} a Viewer`
+      : `Remove ${first}`;
+  const cancel = leaving
+    ? "Keep my membership"
+    : demoting
+      ? `Keep ${first}’s role`
+      : `Keep ${first}`;
+  if (refusal)
+    return (
+      <Modal
+        title={title}
+        phone={phone}
+        onClose={onClose}
+        action={
+          <Button size={phone ? "touch" : "lg"} onClick={onClose}>
+            Back to members
+          </Button>
+        }
+      >
+        <Notice tone="warning">{refusal}</Notice>
+      </Modal>
+    );
+  function recipient(handoff: MemberHandoff) {
+    if (!phone && handoff.recipients?.length) {
+      return (
+        <Select
+          value={recipients[handoff.id]}
+          onValueChange={(value) => {
+            if (
+              typeof value === "string" &&
+              handoff.recipients?.some(({ id }) => id === value)
+            )
+              setChosen((entries) => ({ ...entries, [handoff.id]: value }));
+          }}
+        >
+          <SelectTrigger aria-label={`Pass to · ${handoff.label}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectList>
+              {handoff.recipients.map(({ id, name }) => (
+                <SelectItem value={id} key={id}>
+                  <Face name={name} size="sm" /> {name}
+                </SelectItem>
+              ))}
+            </SelectList>
+          </SelectContent>
+        </Select>
+      );
+    }
+    const selectedId = recipients[handoff.id];
+    const name =
+      selectedId === handoff.defaultId && handoff.defaultName
+        ? handoff.defaultName
+        : (handoff.recipients?.find(({ id }) => id === selectedId)?.name ??
+          handoff.defaultName);
+    return (
+      <span>{name ? `Pass to ${name}` : "Pass to people who may decide."}</span>
+    );
+  }
+  return (
+    <ConfirmDialog
+      {...presence}
+      title={title}
+      description={
+        <span className={css.access}>
+          <Face name={person.name} />
+          <span>{access}</span>
+        </span>
+      }
+      presentation={phone ? "sheet" : "dialog"}
+      confirmLabel={action}
+      cancelLabel={cancel}
+      tone={demoting ? "default" : "danger"}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      onConfirm={() => {
+        onConfirm(recipients);
+      }}
+    >
+      {options.length + agents.length > 0 && (
+        <div
+          className={css.preview}
+          data-phone={phone || undefined}
+          role="region"
+          aria-label="Consequences"
+          tabIndex={0}
+        >
+          {agents.length > 0 && (
+            <section className={css.consequences} aria-label="Agents affected">
+              <h3>
+                {agents.length} {agents.length === 1 ? "agent" : "agents"}
+              </h3>
+              {agents.map(({ agent, effects }) => (
+                <div key={agent.id}>
+                  <div className={css.agentEffect}>
+                    <Agent {...agent} label />
+                    <span>{demoting ? "Reads only" : "Disconnects"}</span>
+                  </div>
+                  {effects.length > 0 && (
+                    <div className={css.agentEffects}>
+                      {effects.map(({ label, records }) => (
+                        <ConsequenceGroup key={label} label={label}>
+                          <ul className={css.list}>
+                            {records.map(({ id, title }) => (
+                              <li key={id}>{title}</li>
+                            ))}
+                          </ul>
+                        </ConsequenceGroup>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </section>
+          )}
+          {!!goals.length && (
+            <section className={css.consequences} aria-label="Goals passing on">
+              <ConsequenceGroup
+                label={`${String(goals.length)} ${goals.length === 1 ? "goal" : "goals"} passing on`}
+              >
+                <dl>
+                  {goals.map((goal) => (
+                    <div key={goal.id}>
+                      <dt>{goal.label}</dt>
+                      <dd>{recipient(goal)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </ConsequenceGroup>
+            </section>
+          )}
+          {requests && (
+            <section
+              className={css.consequences}
+              aria-label="Open requests passing on"
+            >
+              <ConsequenceGroup label={requests.label}>
+                <ul className={css.list}>
+                  {requests.records?.map(({ id, title }) => (
+                    <li key={id}>{title}</li>
+                  ))}
+                </ul>
+                {recipient(requests)}
+              </ConsequenceGroup>
+            </section>
+          )}
+          {phone && options.some(({ recipients }) => recipients?.length) && (
+            <p>Choose who gets their work on a computer.</p>
+          )}
+        </div>
+      )}
+    </ConfirmDialog>
+  );
+}

@@ -1,0 +1,143 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import {
+  Dialog,
+  DialogBackdrop,
+  DialogContent,
+  DialogFooter,
+  DialogTitle,
+} from "@lorebay/ui/dialog";
+import { FocusedPage } from "@lorebay/ui/focused-page";
+import { Logo } from "@lorebay/ui/logo";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { WaitingHint } from "@lorebay/ui/waiting-card";
+import { X } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import css from "./decision-shell.module.css";
+
+export interface DecisionShellProps {
+  title: ReactNode;
+  context?: ReactNode;
+  phone: boolean;
+  onClose: () => void;
+  children: ReactNode;
+  actions: ReactNode;
+  actionHint?: string;
+  focused?: boolean;
+  initialFocus?: () => HTMLElement | null;
+  returnFocus?: HTMLElement | null;
+  /** Drives the dialog; the focused page ignores it. */
+  open?: boolean;
+  onOpenChangeComplete?: (open: boolean) => void;
+}
+
+export function DecisionShell({
+  title,
+  context,
+  phone,
+  onClose,
+  children,
+  actions,
+  actionHint,
+  focused,
+  initialFocus,
+  returnFocus,
+  open = true,
+  onOpenChangeComplete,
+}: DecisionShellProps) {
+  const [origin] = useState(() =>
+    typeof document === "undefined" ? null : document.activeElement,
+  );
+  const actionBar = (
+    <div className={css.actions} data-phone={phone || undefined}>
+      {actions}
+    </div>
+  );
+  const byline = context && <div className={css.context}>{context}</div>;
+  if (focused)
+    return (
+      <FocusedPage
+        className={css.focused}
+        brand={<Logo />}
+        variant="leading"
+        title={<h1>{title}</h1>}
+      >
+        <div className={css.body}>
+          {byline}
+          {children}
+          {actionBar}
+          <WaitingHint>{actionHint}</WaitingHint>
+        </div>
+      </FocusedPage>
+    );
+  return (
+    <Dialog
+      open={open}
+      onOpenChangeComplete={onOpenChangeComplete}
+      presentation="dialog"
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
+      <DialogBackdrop />
+      <DialogContent
+        inert={!open}
+        className={css.dialog}
+        data-phone={phone || undefined}
+        initialFocus={initialFocus ?? "content"}
+        finalFocus={() => {
+          if (returnFocus?.isConnected) return returnFocus;
+          if (origin instanceof HTMLElement && origin.isConnected)
+            return origin;
+          return document.querySelector<HTMLElement>(
+            "[data-decision-dock-button]",
+          );
+        }}
+      >
+        <header className={css.header}>
+          <DialogTitle className={css.title}>{title}</DialogTitle>
+          {byline}
+          <IconButton
+            className={css.close}
+            icon={X}
+            label="Close"
+            onClick={onClose}
+          />
+        </header>
+        <div className={css.body} tabIndex={0}>
+          {children}
+        </div>
+        <footer className={css.footer}>
+          {phone ? (
+            actionBar
+          ) : (
+            <DialogFooter align="start" className={css.actions}>
+              {actions}
+            </DialogFooter>
+          )}
+          <WaitingHint>{actionHint}</WaitingHint>
+        </footer>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function Cancel({
+  onClick,
+  phone,
+}: {
+  onClick: () => void;
+  phone: boolean;
+}) {
+  return (
+    <Button
+      type="button"
+      size={phone ? "touch" : "lg"}
+      variant="ghost"
+      onClick={onClick}
+    >
+      Cancel
+    </Button>
+  );
+}

@@ -10,12 +10,19 @@ export type OverlayLifecycle = {
 export function OverlayPresence<Selection>({
   selection,
   selectionKey,
+  canShow,
   children,
 }: {
   selection?: Selection;
   selectionKey?: string;
+  canShow?: (selection: Selection) => boolean;
   children: (shown: Selection, lifecycle: OverlayLifecycle) => ReactNode;
 }) {
+  const wanted =
+    selection !== undefined && canShow?.(selection) === false
+      ? undefined
+      : selection;
+  const wantedKey = wanted === selection ? selectionKey : undefined;
   const [state, setState] = useState<{
     selection?: Selection;
     selectionKey?: string;
@@ -23,25 +30,31 @@ export function OverlayPresence<Selection>({
     shownKey?: string;
     phase: "closed" | "opening" | "open" | "closing";
   }>({
-    selection,
-    selectionKey,
-    shown: selection,
-    shownKey: selectionKey,
-    phase: selection === undefined ? "closed" : "open",
+    selection: wanted,
+    selectionKey: wantedKey,
+    shown: wanted,
+    shownKey: wantedKey,
+    phase: wanted === undefined ? "closed" : "open",
   });
-  if (state.selection !== selection || state.selectionKey !== selectionKey) {
-    const next = { ...state, selection, selectionKey };
-    if (state.phase === "closed" || state.phase === "opening") {
+  const invalidShown =
+    state.shown !== undefined && canShow?.(state.shown) === false;
+  if (
+    invalidShown ||
+    state.selection !== wanted ||
+    state.selectionKey !== wantedKey
+  ) {
+    const next = { ...state, selection: wanted, selectionKey: wantedKey };
+    if (invalidShown || state.phase === "closed" || state.phase === "opening") {
       setState({
         ...next,
-        shown: selection,
-        shownKey: selectionKey,
-        phase: selection === undefined ? "closed" : "opening",
+        shown: wanted,
+        shownKey: wantedKey,
+        phase: wanted === undefined ? "closed" : "opening",
       });
-    } else if (selection === undefined || state.shownKey !== selectionKey) {
+    } else if (wanted === undefined || state.shownKey !== wantedKey) {
       setState({ ...next, phase: "closing" });
     } else {
-      setState({ ...next, shown: selection, phase: "open" });
+      setState({ ...next, shown: wanted, phase: "open" });
     }
   }
 
@@ -51,7 +64,7 @@ export function OverlayPresence<Selection>({
     setState((current) => ({ ...current, phase: "open" }));
   }, [state.phase]);
 
-  if (state.shown === undefined) return null;
+  if (invalidShown || state.shown === undefined) return null;
   // Each keyed payload gets its own subtree, so no state crosses a replacement.
   return (
     <Fragment key={state.shownKey}>

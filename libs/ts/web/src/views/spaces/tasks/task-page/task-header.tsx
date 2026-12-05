@@ -1,0 +1,86 @@
+import { IconButton } from "@lorebay/ui/icon-button";
+import { X } from "lucide-react";
+import { TaskAvailability } from "./edges";
+import { Named, TaskStatus } from "./frame";
+import { VerdictName } from "./request-details";
+import { TitleTools } from "./title-tools";
+import type { TaskView } from "./use-task";
+import css from "./page.module.css";
+
+export function Header({ view, level = 1 }: { view: TaskView; level?: 1 | 2 }) {
+  const { scene, phone } = view;
+  const closeFocusVerdicts =
+    phone && view.onCloseFocus && view.supplementVerdicts;
+  const Title = level === 1 ? "h1" : "h2";
+  const statusName = scene.statusBy;
+  const recordedReason = view.verdict ? undefined : view.verdictReason;
+  const first = statusName?.split(" ")[0];
+  const leadingName = scene.why.startsWith("You,")
+    ? "You"
+    : statusName && scene.why.startsWith(`${statusName},`)
+      ? statusName
+      : first && scene.why.startsWith(`${first},`)
+        ? first
+        : undefined;
+  const verdict =
+    scene.verdictChannel && statusName ? (
+      <>
+        <VerdictName
+          name={statusName}
+          label={leadingName}
+          channel={scene.verdictChannel}
+          version={view.version}
+          onNotMe={view.canTakeBackVerdict ? view.takeBackVerdict : undefined}
+        />
+        {leadingName ? (
+          <>
+            <Named>{scene.why.slice(leadingName.length)}</Named>
+            {recordedReason && (
+              <>
+                {" "}
+                · <q>{recordedReason}</q>
+              </>
+            )}
+          </>
+        ) : (
+          <>
+            {" "}
+            <q>{scene.why}</q>
+          </>
+        )}
+      </>
+    ) : undefined;
+  return (
+    <header className={css.header}>
+      <div className={css.titleRow}>
+        {phone && !view.onCloseFocus && <TitleTools view={view} />}
+        {view.onCloseFocus ? (
+          <>
+            <Title>{scene.title}</Title>
+            <IconButton icon={X} label="Close" onClick={view.onCloseFocus} />
+          </>
+        ) : (
+          <Title>{scene.title}</Title>
+        )}
+        {!phone && <TitleTools view={view} />}
+      </div>
+      {closeFocusVerdicts && <TitleTools view={view} />}
+      <TaskStatus
+        scene={
+          recordedReason
+            ? { ...scene, why: `${scene.why} · ${recordedReason}` }
+            : scene
+        }
+        verdict={verdict}
+        phone={phone}
+      />
+      {(view.availability === "offline" ||
+        view.availability === "read-only") && (
+        <TaskAvailability
+          offline={view.availability === "offline"}
+          retry={view.onRetry}
+        />
+      )}
+    </header>
+  );
+}

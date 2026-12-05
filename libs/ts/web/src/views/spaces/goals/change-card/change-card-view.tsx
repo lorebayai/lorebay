@@ -1,0 +1,555 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { DiffView } from "@lorebay/ui/diff-view";
+import { Input } from "@lorebay/ui/input";
+import { Notice } from "@lorebay/ui/notice";
+import { Textarea } from "@lorebay/ui/textarea";
+import { useContext, useRef, useState, type ReactNode } from "react";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  viewStateKey,
+  sceneRouteHref,
+  sceneScopeKey,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import { ReasonDecision } from "../confirm-achieved/reason-decision";
+import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
+import type { DecisionReview } from "../../../../api/decision-review";
+import { isReleased } from "../../../../release";
+import {
+  goalChangeKey,
+  hasBoundDecision,
+  type BoundRequestAuthority,
+} from "../../requests/step-up/model";
+import {
+  useDecisionCapture,
+  type DecisionCapture,
+} from "../../requests/step-up/step-up-view";
+import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
+import { dateLabel } from "../goal-page/goal-model";
+import css from "../decision-shell/decision-shell.module.css";
+
+export interface ProposedGoalChange {
+  version: number;
+  currentDue: string;
+  due: string;
+  checkId: string;
+  checkTitle?: string;
+  currentWording: string;
+  wording: string;
+}
+
+type GoalChangeReview = Extract<DecisionReview, { kind: "goal" }>;
+type Edits = { due: string; wording: string };
+type ReviewedEdits = {
+  basedOnVersion: number;
+  edits: Edits;
+  review: GoalChangeReview;
+  authority?: BoundRequestAuthority;
+  handoffHref?: string;
+};
+
+export interface ChangeCardViewProps extends SceneNavigation {
+  goalKey: string;
+  goalId?: string;
+  requestId: string;
+  changeScope: {
+    spaceId: string;
+    goalKey: string;
+    requestId: string;
+    proposalId?: string;
+  };
+  mayDecide: boolean;
+  authority?: BoundRequestAuthority;
+  handoffHref?: string;
+  goal: string;
+  context?: ReactNode;
+  proposer: string;
+  change: ProposedGoalChange;
+  review?: GoalChangeReview;
+  onPreview?: (
+    version: number,
+    edits: Edits,
+  ) => ReviewedEdits | undefined | Promise<ReviewedEdits | undefined>;
+  rationale: string;
+  effect: string;
+  stale?: string;
+  revised?: string;
+  chatHint?: string;
+  phone: boolean;
+  onClose: () => void;
+  onApprove: (version: number, edits?: Edits) => void;
+  onDecline: (version: number, reason: string) => void;
+}
+
+function permissionsFor(
+  authority: BoundRequestAuthority | undefined,
+  requestId: string,
+  goalId: string | undefined,
+  version: number | undefined,
+) {
+  if (
+    !goalId ||
+    !version ||
+    !authority ||
+    authority.targetId !== goalId ||
+    authority.requestId !== requestId ||
+    authority.version !== version
+  )
+    return;
+  const bound = { goal: goalId, version };
+  const approve = hasBoundDecision(
+    authority.decisions,
+    "approve_goal",
+    bound,
+    false,
+  );
+  const decline = hasBoundDecision(
+    authority.decisions,
+    "decline_goal",
+    { goal: goalId },
+    false,
+  );
+  return {
+    approve,
+    decline,
+    approveWithProof:
+      !approve &&
+      hasBoundDecision(authority.decisions, "approve_goal", bound, true),
+  };
+}
+
+export function ChangeCardView(props: ChangeCardViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const capture = useDecisionCapture();
+  const { change, changeScope, spaceId, requestId, goalKey, navigation } =
+    props;
+  const base = props.webBase ?? frameBase;
+  if (
+    !sceneRouteHref(base, props, "goal", goalKey) ||
+    changeScope.spaceId !== spaceId ||
+    changeScope.goalKey !== goalKey ||
+    changeScope.requestId !== requestId
+  )
+    return null;
+  const review =
+    props.review?.change.id === changeScope.proposalId &&
+    props.review?.change.version === change.version &&
+    change.version > 0
+      ? props.review
+      : undefined;
+  const active =
+    !props.stale &&
+    !!review &&
+    props.mayDecide &&
+    navigation.permissions?.has("write_content");
+  const authority = active ? props.authority : undefined;
+  const permissions = permissionsFor(
+    authority,
+    requestId,
+    props.goalId,
+    review?.change.version,
+  );
+  const commandScope = viewStateKey(
+    sceneScopeKey(props, requestId),
+    props.goalId,
+    changeScope.proposalId,
+  );
+  const key = viewStateKey(
+    sceneScopeKey(props, requestId),
+    props.goalId,
+    permissions?.approve,
+    permissions?.decline,
+    permissions?.approveWithProof,
+    changeScope.proposalId,
+    review && goalChangeKey(review.change),
+    change.version,
+    change.currentDue,
+    change.currentWording,
+    change.due,
+    change.wording,
+  );
+  return (
+    <ScopedChangeCard
+      key={key}
+      {...props}
+      review={review}
+      authority={authority}
+      webBase={base}
+      capture={capture}
+      commandScope={commandScope}
+    />
+  );
+}
+
+function ScopedChangeCard({
+  requestId,
+  goalId,
+  spaceId,
+  navigation,
+  webBase = "",
+  authority,
+  handoffHref,
+  goal,
+  context,
+  proposer,
+  change,
+  review,
+  onPreview,
+  rationale,
+  effect,
+  stale,
+  revised,
+  chatHint,
+  phone,
+  onClose,
+  onApprove,
+  onDecline,
+  capture,
+  commandScope,
+}: ChangeCardViewProps & { capture: DecisionCapture; commandScope: string }) {
+  const [mode, setMode] = useState<"read" | "edit" | "decline">("read");
+  const [due, setDue] = useState(change.due);
+  const [wording, setWording] = useState(change.wording);
+  const [preview, setPreview] = useState(false);
+  const [reviewed, setReviewed] = useState<ReviewedEdits>();
+  const [previewError, setPreviewError] = useState(false);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const previewRequest = useRef(0);
+  const [returning, setReturning] = useState(false);
+  const [origin] = useState(() =>
+    typeof document !== "undefined" &&
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
+  const decline = useRef<HTMLButtonElement>(null);
+  const editing = mode === "edit";
+  const draft = { due, wording: wording.trim() };
+  const altered =
+    draft.due !== change.due || draft.wording !== change.wording.trim();
+  const reviewedDraft =
+    reviewed?.basedOnVersion === change.version &&
+    reviewed.edits.due === draft.due &&
+    reviewed.edits.wording === draft.wording &&
+    reviewed.review.change.id === review?.change.id &&
+    reviewed.review.change.version > 0
+      ? reviewed
+      : undefined;
+  const decisionReview = editing && altered ? reviewedDraft?.review : review;
+  const commandKey = viewStateKey(commandScope, change.version);
+  const editedCommandKey = viewStateKey(
+    commandScope,
+    decisionReview?.change.version,
+  );
+  const submitted =
+    capture.accepted.has(commandKey) || capture.accepted.has(editedCommandKey);
+  const basePermissions = permissionsFor(
+    authority,
+    requestId,
+    goalId,
+    review?.change.version,
+  );
+  const mayEdit = basePermissions?.approve || basePermissions?.approveWithProof;
+  const permissions =
+    editing && altered
+      ? permissionsFor(
+          mayEdit ? reviewedDraft?.authority : undefined,
+          requestId,
+          goalId,
+          decisionReview?.change.version,
+        )
+      : basePermissions;
+  const proofHref =
+    permissions?.approveWithProof && isReleased("step_up", navigation.released)
+      ? allowedRouteHref(
+          webBase,
+          navigation,
+          editing && altered ? reviewedDraft?.handoffHref : handoffHref,
+          ["request_link", "goal_link", "step_up_link"],
+          { spaceId },
+        )
+      : undefined;
+  const readOnly =
+    submitted ||
+    (!editing && !mayEdit && !basePermissions?.decline && !proofHref);
+  function resetPreview() {
+    previewRequest.current += 1;
+    setReviewed(undefined);
+    setPreviewError(false);
+    setLoadingPreview(false);
+    setPreview(false);
+  }
+  async function showPreview() {
+    if (submitted && editing) return;
+    if (preview) {
+      setPreview(false);
+      return;
+    }
+    if (!editing || !altered || reviewedDraft) {
+      setPreview(true);
+      return;
+    }
+    if (!onPreview || loadingPreview || !draft.due || !draft.wording) return;
+    const run = ++previewRequest.current;
+    setLoadingPreview(true);
+    setPreviewError(false);
+    let response: ReviewedEdits | undefined;
+    try {
+      response = await onPreview(change.version, draft);
+    } catch {
+      response = undefined;
+    }
+    if (run !== previewRequest.current) return;
+    setLoadingPreview(false);
+    if (
+      !response ||
+      response.basedOnVersion !== change.version ||
+      response.edits.due !== draft.due ||
+      response.edits.wording !== draft.wording ||
+      response.review.change.id !== review?.change.id ||
+      response.review.change.version <= 0
+    ) {
+      setPreviewError(true);
+      return;
+    }
+    setReviewed(response);
+    setPreview(true);
+  }
+  const buttonSize = phone ? "touch" : "lg";
+  if (!submitted && basePermissions?.decline && mode === "decline")
+    return (
+      <ReasonDecision
+        title="Decline the change"
+        context={goal}
+        label="Why decline?"
+        submit="Decline change"
+        hint={`Your reply goes back to ${proposer}.`}
+        phone={phone}
+        optional
+        onClose={onClose}
+        onCancel={() => {
+          setReturning(true);
+          setMode("read");
+        }}
+        onSend={(reason) => {
+          if (capture.claim(commandKey)) onDecline(change.version, reason);
+        }}
+      />
+    );
+  return (
+    <DecisionShell
+      title="Change to this goal"
+      context={context}
+      phone={phone}
+      onClose={onClose}
+      initialFocus={returning ? () => decline.current : undefined}
+      returnFocus={origin}
+      actionHint={!stale && !editing ? chatHint : undefined}
+      actions={
+        readOnly ? (
+          <Button size={buttonSize} onClick={onClose}>
+            Close
+          </Button>
+        ) : (
+          <>
+            {(permissions?.approve || (editing && !proofHref)) && (
+              <Button
+                size={buttonSize}
+                variant="primary"
+                disabled={
+                  !permissions?.approve ||
+                  !decisionReview ||
+                  (editing && (!draft.wording || !draft.due))
+                }
+                onClick={() => {
+                  if (
+                    !permissions?.approve ||
+                    !decisionReview ||
+                    !capture.claim(commandKey, editedCommandKey)
+                  )
+                    return;
+                  onApprove(
+                    decisionReview.change.version,
+                    editing && altered ? draft : undefined,
+                  );
+                }}
+              >
+                {editing
+                  ? "Approve with your edits"
+                  : `Approve version ${String(change.version)}`}
+              </Button>
+            )}
+            {proofHref && (
+              <Button
+                size={buttonSize}
+                variant="primary"
+                render={<a href={proofHref} />}
+                onClick={(event) => {
+                  followRouteLink(event, proofHref, navigation.onNavigate);
+                }}
+              >
+                Continue to approval
+              </Button>
+            )}
+            {mayEdit && !phone && !editing && (
+              <Button
+                size={buttonSize}
+                onClick={() => {
+                  resetPreview();
+                  setMode("edit");
+                }}
+              >
+                Edit, then approve
+              </Button>
+            )}
+            {!editing && basePermissions?.decline && (
+              <Button
+                ref={decline}
+                size={buttonSize}
+                onClick={() => {
+                  setReturning(false);
+                  setMode("decline");
+                }}
+              >
+                Decline…
+              </Button>
+            )}
+            <Cancel
+              phone={phone}
+              onClick={
+                editing
+                  ? () => {
+                      resetPreview();
+                      setMode("read");
+                      setDue(change.due);
+                      setWording(change.wording);
+                    }
+                  : onClose
+              }
+            />
+          </>
+        )
+      }
+    >
+      {stale ? (
+        <Notice tone="stale" role="status">
+          {stale}
+        </Notice>
+      ) : (
+        <>
+          {revised && (
+            <Notice tone="warning" role="status">
+              {revised}
+            </Notice>
+          )}
+          {decisionReview && (
+            <GoalProposal
+              review={decisionReview}
+              previewPips
+              redline
+              showPreview={preview}
+            />
+          )}
+          {editing ? (
+            <dl className={css.terms}>
+              <div>
+                <dt>Deadline</dt>
+                <dd>
+                  <Input
+                    type="date"
+                    aria-label="New deadline"
+                    value={due}
+                    disabled={submitted}
+                    onValueChange={(value) => {
+                      resetPreview();
+                      setDue(value);
+                    }}
+                  />
+                </dd>
+              </div>
+              <div>
+                <dt>{change.checkId}</dt>
+                <dd>
+                  <Textarea
+                    aria-label="New wording"
+                    rows={2}
+                    value={wording}
+                    disabled={submitted}
+                    onValueChange={(value) => {
+                      resetPreview();
+                      setWording(value);
+                    }}
+                  />
+                </dd>
+              </div>
+            </dl>
+          ) : !review ? (
+            <>
+              <p>
+                {proposer}’s rationale · <q>{rationale}</q>
+              </p>
+              <p>
+                Deadline · {dateLabel(change.currentDue)} →{" "}
+                {dateLabel(change.due)}
+              </p>
+              <DiffView
+                title={change.checkTitle ?? change.currentWording}
+                path={goal}
+                changes={[
+                  {
+                    byline: proposer,
+                    body: {
+                      before: change.currentWording,
+                      after: change.wording,
+                    },
+                  },
+                ]}
+                surface="embedded"
+                context="full"
+                header="legend"
+              />
+              <p>{effect}</p>
+            </>
+          ) : null}
+          {review && (
+            <div>
+              <Button
+                size={buttonSize}
+                variant="ghost"
+                aria-expanded={preview}
+                disabled={
+                  loadingPreview ||
+                  (editing &&
+                    (submitted ||
+                      (altered &&
+                        !reviewedDraft &&
+                        (!onPreview || !draft.due || !draft.wording))))
+                }
+                onClick={() => {
+                  void showPreview();
+                }}
+              >
+                {preview ? "Hide preview" : "Preview as approved"}
+              </Button>
+            </div>
+          )}
+          {previewError && (
+            <Notice tone="danger" role="alert">
+              Couldn’t load the preview. Try again.
+            </Notice>
+          )}
+          {phone && <p>Edit on a computer</p>}
+          {readOnly ? (
+            <p>This request is read-only.</p>
+          ) : (
+            <p>Nothing changes until you decide.</p>
+          )}
+        </>
+      )}
+    </DecisionShell>
+  );
+}

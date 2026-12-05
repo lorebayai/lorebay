@@ -1,0 +1,319 @@
+.board {
+  padding-block-end: var(--space-xl);
+}
+
+.board .waitingCard {
+  grid-template-rows: 1fr auto auto;
+}
+
+.question {
+  max-inline-size: 100%;
+  text-wrap: balance;
+}
+
+.date {
+  white-space: nowrap;
+}
+
+.cardFoot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.cardFoot > small,
+.checkpoint > small {
+  flex: none;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.board .reviewCard {
+  grid-template-rows: auto 1fr auto;
+}
+
+.reviewCopy {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+  font: var(--type-body-sm);
+}
+
+.reviewCopy strong {
+  font: var(--type-headline-sm);
+  text-wrap: balance;
+}
+
+.reviewAges {
+  display: grid;
+  gap: var(--space-2xs);
+  inline-size: min(100%, 22rem);
+  padding-block-end: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.reviewBuckets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+}
+
+.reviewBar {
+  display: flex;
+  gap: var(--space-3xs);
+  min-block-size: 10px;
+  border-radius: var(--radius-sm);
+}
+
+.reviewBar > span {
+  min-inline-size: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-outline-strong);
+}
+
+.faqCover {
+  display: grid;
+  justify-items: center;
+  inline-size: 100%;
+  block-size: 140px;
+  padding-block-start: 24px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-tray);
+}
+
+.faqPaper {
+  display: grid;
+  min-inline-size: min(58%, 188px);
+  max-inline-size: 100%;
+  min-block-size: 100%;
+  align-content: start;
+  gap: var(--space-2xs);
+  padding: clamp(6px, 3%, 12px);
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-2xs);
+  background: var(--color-surface-raised);
+  font: var(--type-body-sm);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.faqPaper strong {
+  margin-inline-end: var(--space-2xs);
+}
+
+.faqLines {
+  display: grid;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
+}
+
+.faqLines i {
+  block-size: 3px;
+  background: var(--color-outline);
+}
+
+.faqLines i:first-child {
+  inline-size: 56%;
+  background: var(--color-primary);
+}
+
+.faqLines i:last-child {
+  inline-size: 73%;
+}
+
+.goalRacks,
+.rackHead {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-xs);
+}
+
+.goalRacks + .goalRacks {
+  margin-block-start: var(--space-sm);
+}
+
+.goalName {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+
+.goalName a {
+  color: inherit;
+  text-underline-offset: 0.2em;
+}
+
+.goalGlyph {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+}
+
+.goalFacts,
+.goalHealth,
+.goalChecks,
+.goalBudget {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  gap: var(--space-2xs) var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.goalFacts {
+  column-gap: var(--space-sm);
+}
+
+.goalChecks {
+  column-gap: var(--space-2xs);
+}
+
+.goalSpend {
+  position: relative;
+  inline-size: 5rem;
+}
+
+.spendMeter {
+  --meter-height: 10px;
+}
+
+.goalToday {
+  position: absolute;
+  inset-block: -2px;
+  inline-size: 2px;
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface);
+}
+
+.rackHead {
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+  text-align: start;
+}
+
+.rackIdentity,
+.sponsor,
+.idle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+  min-inline-size: 0;
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.sponsor {
+  gap: var(--space-2xs);
+}
+
+.checkpoint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--space-xs);
+  min-inline-size: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.checkpoint > span {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.checkpoint > small {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  white-space: normal;
+  text-align: end;
+}
+
+.planned {
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+}
+
+.idle {
+  padding-block: var(--space-2xs);
+}
+
+.idle > span {
+  flex: 0 1 auto;
+}
+
+.idle > span:first-child {
+  color: var(--color-on-surface-muted);
+}
+
+.strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2xs);
+  inline-size: 100%;
+  min-block-size: var(--space-target-touch);
+  padding: var(--space-xs) var(--space-sm);
+  border: 1px solid var(--color-outline-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--color-on-surface);
+  background: var(--color-surface-raised);
+  font: var(--type-body-sm);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.strip[data-state="planned"] {
+  border-color: var(--color-outline);
+  background: transparent;
+}
+
+.strip[data-state="working"] {
+  background: color-mix(
+    in oklab,
+    var(--color-primary-subtle) 65%,
+    var(--color-surface-raised)
+  );
+}
+
+.strip[data-state="canceled"] .stripTitle > strong {
+  text-decoration: line-through;
+}
+
+.strip[data-active] {
+  background: var(--color-primary-subtle);
+}
+
+.strip + .strip {
+  margin-block-start: var(--space-2xs);
+}
+
+.strip:hover {
+  border-color: var(--color-primary);
+}
+
+.stripTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.stripReason {
+  color: var(--color-on-surface-muted);
+}
+
+.board [data-unseen] {
+  box-shadow:
+    0 0 0 2px var(--color-primary),
+    0 0 0 5px var(--color-primary-subtle);
+}

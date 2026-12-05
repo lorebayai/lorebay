@@ -1,0 +1,1058 @@
+"use client";
+
+import {
+  NamedOrderMotion,
+  sameFilters,
+  useNamedOrderMotion,
+} from "../../../../shell/list-motion";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  sceneRouteHref,
+  sceneScopeKey,
+  viewStateKey,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import { isReleased } from "../../../../release";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { Link } from "@lorebay/ui/link";
+import { Button } from "@lorebay/ui/button";
+import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import { Notice } from "@lorebay/ui/notice";
+import type { DragPreview, ReviewMove } from "@lorebay/ui/review-drag";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
+import {
+  Dock,
+  Group,
+  Header,
+  ListToolbar,
+  RecordLayout,
+  RecordPane,
+  Row,
+  RowGroup,
+} from "@lorebay/ui/space-list";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import {
+  PageListState,
+  NoListMatches,
+  OfflineNotice,
+} from "../../../../shell/state-view";
+import { useContext, useRef, useState, type ReactNode } from "react";
+import { keepTogether } from "../../space-words";
+import { BoardSort } from "../tasks-board/board-sort";
+import type { FoldPreference, GroupBy } from "../tasks-board/kanban-board";
+import type { ShelfGoalRecord } from "../tasks-board/shelves";
+import { TasksBoardView } from "../tasks-board/tasks-board-view";
+import {
+  oldestWait,
+  statusWord,
+  TaskAgent,
+  TaskMark,
+  taskTone,
+} from "./task-appearance";
+import { ReviewTaskFold, TaskFold } from "./task-fold";
+import {
+  groupNames,
+  order,
+  type Task,
+  type TaskGroup,
+  type TaskResultBinding,
+} from "./tasks-list-model";
+import css from "./tasks-list-view.module.css";
+
+export interface TasksListAddress {
+  mode: "list" | "board";
+  groupBy: GroupBy;
+  query: string;
+  filters: FilterSelections;
+  sort: string;
+  record?: string;
+}
+
+interface TasksListCommonProps extends SceneNavigation {
+  phone: boolean;
+  state?:
+    | "ready"
+    | "loading"
+    | "error"
+    | "offline"
+    | "offline-empty"
+    | "unknown"
+    | "no-access";
+  blockedReason?: string;
+  readOnlyNotice?: ReactNode;
+  reader: string;
+  tasks: readonly Task[];
+  sample?: readonly Task[];
+  goals?: Readonly<Record<string, ShelfGoalRecord>>;
+  address: TasksListAddress;
+  prompt?:
+    | { kind: "copy"; label: string; text: string }
+    | { kind: "connect"; onOpen: () => void };
+  connect?: ReactNode;
+  workspaceDock?: boolean;
+  receipt?: string;
+  dataChanges?: number;
+  unseen?: ReadonlySet<string>;
+  foldedResults?: readonly string[];
+  viewed?: readonly TaskResultBinding[];
+  checked?: Readonly<Record<string, readonly CheckPipState[]>>;
+  goalScoped?: boolean;
+  initialReviewExpanded?: boolean;
+  initiallyFolded?: boolean;
+  previewDrag?: DragPreview;
+  settled?: string;
+  canUseVerdicts?: boolean;
+  renderRecord?: (task: Task, close: () => void) => ReactNode;
+  renderRecordFooter?: (task: Task) => ReactNode;
+  renderRecordActions?: (task: Task) => ReactNode;
+  onAddress: (address: TasksListAddress) => void;
+  onOpen?: (id: string) => void;
+  onAcceptBatch?: (results: readonly TaskResultBinding[]) => void;
+  onChanges?: () => void;
+  onRetry: () => void;
+  onBack?: () => void;
+}
+
+interface TasksListBoardProps {
+  agentNames: readonly string[];
+  folds: FoldPreference;
+  onFolds: (folds: FoldPreference) => void;
+  onDecision: (id: string, move: ReviewMove, version: number) => void;
+}
+
+export type TasksListViewProps = TasksListCommonProps &
+  (
+    | ({ presentation?: "page" } & TasksListBoardProps)
+    | ({ presentation: "side-panel" } & Partial<TasksListBoardProps>)
+  );
+
+function TaskPromptAction({
+  prompt,
+  phone,
+  primary,
+}: {
+  prompt: NonNullable<TasksListViewProps["prompt"]>;
+  phone: boolean;
+  primary: boolean;
+}) {
+  const variant = primary ? "primary" : "secondary";
+  const size = phone ? "page-action" : "lg";
+  return prompt.kind === "copy" ? (
+    <CopyButton
+      size={size}
+      text={prompt.text}
+      label={prompt.label}
+      variant={variant}
+    />
+  ) : (
+    <Button size={size} variant={variant} onClick={prompt.onOpen}>
+      Connect your tool
+    </Button>
+  );
+}
+
+export function TaskPromptDock({
+  prompt,
+}: {
+  prompt: NonNullable<TasksListViewProps["prompt"]>;
+}) {
+  return (
+    <div className={css.workspaceDock}>
+      <Dock>
+        <TaskPromptAction prompt={prompt} phone primary />
+      </Dock>
+    </div>
+  );
+}
+
+const filterNames = {
+  agent: "Agent",
+  sponsor: "For",
+  goal: "Goal",
+  review: "Review",
+  group: "Task group",
+  status: "State",
+  vendor: "Tool",
+  origin: "Started by",
+  quiet: "Quiet",
+  blocked: "Blocked by a task",
+  incomplete: "Record incomplete",
+  age: "Age",
+} as const;
+type FilterKey = keyof typeof filterNames;
+const filterKeys = Object.keys(filterNames) as FilterKey[];
+const taskSorts = [
+  { value: "priority", label: "Priority order" },
+  { value: "newest", label: "Newest first" },
+  { value: "oldest", label: "Oldest first" },
+];
+function filterValue(task: Task, key: FilterKey) {
+  switch (key) {
+    case "agent":
+      return task.agent;
+    case "sponsor":
+      return task.sponsor;
+    case "goal":
+      return task.goal ?? task.goalLabel ?? "Unfiled";
+    case "review":
+      return ["to review", "returned", "accepted", "declined"].includes(
+        task.status,
+      )
+        ? statusWord(task)
+        : undefined;
+    case "group":
+      return groupNames[task.group];
+    case "status":
+      return statusWord(task);
+    case "vendor":
+      return task.agentInfo?.harness;
+    case "origin":
+      return task.origin;
+    case "quiet":
+      return task.status === "quiet" ? "Quiet" : undefined;
+    case "blocked":
+      return task.blocker ? "Blocked by a task" : undefined;
+    case "incomplete":
+      return task.incomplete ? "Record incomplete" : undefined;
+    case "age":
+      return task.age;
+  }
+}
+function goalFilterKey({ goal, goalLabel }: Task) {
+  return goal ?? (goalLabel ? undefined : "Unfiled");
+}
+
+function goalFilterKeys(tasks: readonly Task[]) {
+  return new Set(tasks.map(goalFilterKey).filter((key) => key !== undefined));
+}
+
+function matches(
+  task: Task,
+  filters: FilterSelections,
+  search: string,
+  goalKeys: ReadonlySet<string>,
+) {
+  const match =
+    !search ||
+    [
+      task.key,
+      task.title,
+      task.reason,
+      task.agent,
+      task.sponsor,
+      task.goalLabel,
+    ].some((text) => text?.toLocaleLowerCase().includes(search));
+  return (
+    match &&
+    filterKeys.every((key) => {
+      const values = filters[key];
+      const actual = filterValue(task, key);
+      return (
+        !values?.length ||
+        values.some((value) =>
+          key === "goal" && goalKeys.has(value)
+            ? value === goalFilterKey(task)
+            : value === actual || (key === "goal" && value === task.goalLabel),
+        )
+      );
+    })
+  );
+}
+export function orderedTasks(
+  tasks: readonly Task[],
+  address: Pick<TasksListAddress, "filters" | "query" | "sort">,
+  reader: string,
+) {
+  const search = address.query.trim().toLocaleLowerCase();
+  const goalKeys = goalFilterKeys(tasks);
+  return tasks
+    .filter((task) => matches(task, address.filters, search, goalKeys))
+    .sort((a, b) => {
+      if (address.sort === "oldest") return (b.minutes ?? 0) - (a.minutes ?? 0);
+      if (address.sort === "newest")
+        return (a.minutes ?? Infinity) - (b.minutes ?? Infinity);
+      if (a.group !== b.group)
+        return order.indexOf(a.group) - order.indexOf(b.group);
+      if (a.group === "waiting" || a.group === "review") {
+        return (
+          Number(b.waiter === reader) - Number(a.waiter === reader) ||
+          (b.minutes ?? 0) - (a.minutes ?? 0)
+        );
+      }
+      return (a.minutes ?? Infinity) - (b.minutes ?? Infinity);
+    });
+}
+function rowReason(task: Task) {
+  if (task.status === "returned" && task.reviewActor)
+    return `${String(task.reviewActor.split(" ")[0])} returned v${String(task.version ?? 1)} · ${task.reviewReason ?? task.reason}`;
+  if (task.status === "quiet") return task.checkpoint?.headline ?? task.reason;
+  return task.reason;
+}
+function RecordTitle({ task }: { task: Task }) {
+  return task.titleParts ? (
+    <>
+      {task.titleParts.map(({ text, lang }, index) => (
+        <span key={index} lang={lang}>
+          {text}
+        </span>
+      ))}
+    </>
+  ) : (
+    task.title
+  );
+}
+
+function PagedRows({
+  rows,
+  row,
+  phone,
+  reviewFold,
+}: {
+  rows: readonly Task[];
+  row: (task: Task) => ReactNode;
+  phone: boolean;
+  reviewFold?: { defaultOpen?: boolean };
+}) {
+  const [page, setPage] = useState(0);
+  const prefix = reviewFold ? 2 : 0;
+  const tail = rows.slice(prefix);
+  const current = Math.min(page, Math.max(0, Math.ceil(tail.length / 20) - 1));
+  const start = current * 20;
+  const size = phone ? "touch" : "lg";
+  const content = (
+    <>
+      {[...rows.slice(0, prefix), ...tail.slice(start, start + 20)].map(row)}
+      {tail.length > 20 && (
+        <nav className={css.pager} aria-label="Task group pages">
+          <Button
+            size={size}
+            disabled={!current}
+            onClick={() => {
+              setPage(current - 1);
+            }}
+          >
+            Previous
+          </Button>
+          <span>
+            {start + 1}–{Math.min(start + 20, tail.length)} of {tail.length}
+          </span>
+          <Button
+            size={size}
+            disabled={start + 20 >= tail.length}
+            onClick={() => {
+              setPage(current + 1);
+            }}
+          >
+            Next
+          </Button>
+        </nav>
+      )}
+    </>
+  );
+  return reviewFold ? (
+    <ReviewTaskFold defaultOpen={reviewFold.defaultOpen} more={tail.length}>
+      {content}
+    </ReviewTaskFold>
+  ) : (
+    content
+  );
+}
+
+export function TasksListView(props: TasksListViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const base = props.webBase ?? frameBase;
+  const back = sceneRouteHref(base, props, "space") ? props.onBack : undefined;
+  if (!sceneRouteHref(base, props, "tasks"))
+    return (
+      <AddressStateView
+        state="no-access"
+        phone={props.phone}
+        backLabel="Back to Spaces"
+        onBack={back}
+      />
+    );
+  const tasks = props.tasks.filter(
+    ({ id, spaceId }) => id && spaceId === props.spaceId,
+  );
+  return (
+    <ScopedTasksList
+      key={sceneScopeKey(props)}
+      {...props}
+      webBase={base}
+      tasks={tasks}
+      onBack={back}
+    />
+  );
+}
+
+function ScopedTasksList(props: TasksListViewProps) {
+  const {
+    phone,
+    webBase = "",
+    navigation,
+    state = "ready",
+    blockedReason,
+    readOnlyNotice,
+    reader,
+    tasks,
+    sample = [],
+    goals,
+    address,
+    prompt,
+    connect,
+    workspaceDock,
+    receipt,
+    dataChanges,
+    unseen,
+    foldedResults = [],
+    viewed,
+    checked,
+    goalScoped,
+    initialReviewExpanded,
+    initiallyFolded,
+    previewDrag,
+    settled,
+    canUseVerdicts,
+    renderRecord,
+    renderRecordFooter,
+    renderRecordActions,
+    onAddress,
+    onOpen,
+    onAcceptBatch,
+    onChanges,
+    onRetry,
+    onBack,
+  } = props;
+  const sidePanel = props.presentation === "side-panel";
+  const surface = {
+    className: css.page,
+    "data-phone": phone || undefined,
+    "data-presentation": props.presentation ?? "page",
+  };
+  const origin = useRef<HTMLElement>(null);
+  const acceptedBatches = useRef(new Set<string>());
+  const [submittedBatch, setSubmittedBatch] = useState<string>();
+  const {
+    list: orderList,
+    intent: orderIntent,
+    select: selectOrder,
+  } = useNamedOrderMotion(address.sort);
+  if (state === "unknown" || state === "no-access")
+    return (
+      <AddressStateView
+        state={state}
+        phone={phone}
+        backLabel="Back to Spaces"
+        onBack={onBack}
+      />
+    );
+  if (state === "offline-empty")
+    return <AddressStateView state="offline" phone={phone} onRetry={onRetry} />;
+  if (state === "loading")
+    return (
+      <section {...surface}>
+        {!sidePanel && <Header title="Tasks" />}
+        <div aria-busy="true" aria-label="Loading tasks">
+          {[1, 2, 3].map((row) => (
+            <Skeleton key={row} shape="block" />
+          ))}
+        </div>
+      </section>
+    );
+
+  const unavailable =
+    state !== "ready" ||
+    !!blockedReason ||
+    !navigation.permissions?.has("write_content");
+  const boardReleased = isReleased("board", navigation.released);
+  const canOpen = (key: string) =>
+    Boolean(sceneRouteHref(webBase, props, "task", key));
+  const size = phone ? "touch" : "lg";
+  const selected = sidePanel
+    ? undefined
+    : tasks.find(({ key }) => key === address.record && canOpen(key));
+  const board = !sidePanel && boardReleased && address.mode === "board";
+  const search = address.query.trim().toLocaleLowerCase();
+  const goalKeys = goalFilterKeys(tasks);
+  const group = address.filters.group?.at(-1);
+  const activeGroupShortcut =
+    address.filters.group?.length === 1 ? group : undefined;
+  const ordered = orderedTasks(tasks, address, reader);
+  const folded = ordered.filter(({ key }) => foldedResults.includes(key));
+  const groupCounts = order.flatMap((key) => {
+    const number = ordered.filter(({ group }) => group === key).length;
+    return number ? [{ key, number }] : [];
+  });
+  function setGroup(group: TaskGroup) {
+    const label = groupNames[group];
+    onAddress({
+      ...address,
+      filters: {
+        ...address.filters,
+        group: activeGroupShortcut === label ? [] : [label],
+      },
+    });
+  }
+  function open(key: string) {
+    if (!canOpen(key) || !tasks.some((task) => task.key === key)) return;
+    if (!sidePanel) {
+      origin.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      onAddress({ ...address, record: key });
+    }
+    onOpen?.(key);
+  }
+  function close() {
+    onAddress({ ...address, record: undefined });
+    requestAnimationFrame(() => origin.current?.focus({ preventScroll: true }));
+  }
+  function row(task: Task) {
+    return (
+      <Row
+        key={task.key}
+        leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
+        title={<RecordTitle task={task} />}
+        reason={
+          <span className={css.taskReason}>
+            {keepTogether(rowReason(task))}
+          </span>
+        }
+        wrapReason
+        status={statusWord(task, reader)}
+        age={task.age}
+        tone={taskTone(task)}
+        selected={selected?.key === task.key}
+        onOpen={
+          canOpen(task.key)
+            ? () => {
+                open(task.key);
+              }
+            : undefined
+        }
+      />
+    );
+  }
+  const promptAction = !unavailable && prompt && (
+    <TaskPromptAction
+      prompt={prompt}
+      phone={phone}
+      primary={phone && !selected}
+    />
+  );
+  const filterFields = filterKeys
+    .filter((key) => key !== "goal" || !goalScoped)
+    .map((id) => ({
+      id,
+      label: filterNames[id],
+      options: [
+        ...new Set(
+          tasks
+            .map((task) => filterValue(task, id))
+            .filter((value): value is string => !!value),
+        ),
+      ].map((value) => ({
+        value,
+        label:
+          id === "goal"
+            ? tasks.find(
+                (task) =>
+                  (goalKeys.has(value)
+                    ? goalFilterKey(task)
+                    : filterValue(task, id)) === value,
+              )?.goalLabel
+            : undefined,
+        count: tasks.filter((task) =>
+          matches(task, { [id]: [value] }, search, goalKeys),
+        ).length,
+      })),
+    }));
+  const changesAction = !!dataChanges && (
+    <div className={css.changesAction}>
+      <Button
+        variant="secondary"
+        size={phone ? "page-action" : "md"}
+        onClick={onChanges}
+      >
+        {dataChanges} {dataChanges === 1 ? "change" : "changes"}
+      </Button>
+    </div>
+  );
+  const controls = tasks.length > 0 && (
+    <>
+      <div
+        data-section-search=""
+        className={css.toolbarRow}
+        data-phone={phone || undefined}
+      >
+        <ListToolbar
+          phone={phone}
+          label="Search tasks"
+          query={address.query}
+          onQueryChange={(query) => {
+            onAddress({ ...address, query });
+          }}
+          fields={filterFields}
+          filters={address.filters}
+          onApply={({ filters, sort, grouping }) => {
+            const groupBy =
+              grouping === "status" ||
+              grouping === "agent" ||
+              grouping === "goal"
+                ? grouping
+                : address.groupBy;
+            if (!board && sort && sameFilters(filters, address.filters))
+              selectOrder(sort);
+            onAddress({
+              ...address,
+              filters,
+              sort: sort ?? address.sort,
+              groupBy,
+            });
+          }}
+          grouping={
+            board
+              ? {
+                  value: address.groupBy,
+                  options: [
+                    { value: "status", label: "Status" },
+                    { value: "agent", label: "Agent" },
+                    { value: "goal", label: "Goal" },
+                  ],
+                }
+              : undefined
+          }
+          onFiltersChange={(filters) => {
+            onAddress({ ...address, filters });
+          }}
+          sort={address.sort}
+          onSortChange={(sort) => {
+            selectOrder(sort);
+            onAddress({ ...address, sort });
+          }}
+          sortOptions={taskSorts}
+          sortControl={
+            board ? (
+              <BoardSort
+                sort={address.sort}
+                sortOptions={taskSorts}
+                groupBy={address.groupBy}
+                onSort={(sort) => {
+                  onAddress({ ...address, sort });
+                }}
+                onGroupBy={(groupBy) => {
+                  onAddress({ ...address, groupBy });
+                }}
+                phone={false}
+              />
+            ) : undefined
+          }
+          compactFilters
+          getResultCount={(filters) =>
+            tasks.filter((task) => matches(task, filters, search, goalKeys))
+              .length
+          }
+        ></ListToolbar>
+        {!phone && changesAction}
+      </div>
+      {(phone || board) && groupCounts.length > 0 && (
+        <div className={css.counts} role="group" aria-label="Task groups">
+          {groupCounts.map(({ key, number }) => (
+            <Link
+              key={key}
+              variant="inline"
+              render={<button type="button" />}
+              className={css.count}
+              aria-pressed={activeGroupShortcut === groupNames[key]}
+              onClick={() => {
+                setGroup(key);
+              }}
+            >
+              <strong>{number}</strong> {groupNames[key]}
+            </Link>
+          ))}
+        </div>
+      )}
+    </>
+  );
+  const empty = (
+    <div className={css.empty}>
+      <PageListState
+        title="No tasks yet"
+        line="Tasks your agents add as they work will appear here."
+        actionContent={
+          !sidePanel && prompt?.kind === "copy" && !unavailable ? (
+            <CopyButton
+              size={size}
+              text={prompt.text}
+              label={prompt.label}
+              variant="primary"
+            />
+          ) : undefined
+        }
+        action={
+          !sidePanel && prompt?.kind === "connect" && !unavailable
+            ? { label: "Connect your tool", onClick: prompt.onOpen }
+            : undefined
+        }
+      />
+      {sample.length > 0 && (
+        <div className={css.sample}>
+          <Group title="Sample">
+            {sample.map((task) => (
+              <Row
+                key={task.key}
+                title={task.title}
+                leading={<TaskAgent name={task.agent} {...task.agentInfo} />}
+                reason={task.reason}
+                status={statusWord(task, reader)}
+                age={task.age}
+                tone={taskTone(task)}
+              />
+            ))}
+          </Group>
+        </div>
+      )}
+    </div>
+  );
+  const viewedResult = (task: Task) =>
+    task.id && task.version !== undefined
+      ? viewed?.find(
+          ({ spaceId, taskId, taskKey, version }) =>
+            spaceId === task.spaceId &&
+            taskId === task.id &&
+            taskKey === task.key &&
+            version === task.version,
+        )
+      : undefined;
+  const batch = folded.flatMap((task) => {
+    const seen = viewedResult(task);
+    return seen &&
+      task.group === "review" &&
+      task.mayAccept &&
+      canOpen(task.key)
+      ? [{ ...seen }]
+      : [];
+  });
+  const batchKey = viewStateKey(
+    ...batch
+      .map(({ spaceId, taskId, taskKey, version }) =>
+        viewStateKey(spaceId, taskId, taskKey, version),
+      )
+      .sort(),
+  );
+  const canAcceptBatch =
+    !unavailable &&
+    batch.length === folded.length &&
+    new Set(batch.map(({ taskId }) => taskId)).size === batch.length &&
+    submittedBatch !== batchKey;
+  const [firstFolded, anotherFolded] = folded;
+  const foldedGroup = firstFolded && anotherFolded && (
+    <TaskFold
+      label={`${String(folded.length)} results from ${firstFolded.agent}`}
+      leading={
+        <TaskAgent name={firstFolded.agent} {...firstFolded.agentInfo} small />
+      }
+    >
+      <div className={css.foldResults}>
+        {folded.map((task) => {
+          const states = checked?.[task.key];
+          return (
+            <Row
+              key={task.key}
+              leading={
+                <TaskAgent name={task.agent} {...task.agentInfo} small />
+              }
+              title={task.title}
+              reason={task.reason}
+              status={
+                viewedResult(task)
+                  ? "Viewed"
+                  : `View v${String(task.version ?? 1)}`
+              }
+              onOpen={() => {
+                open(task.key);
+              }}
+              figure={
+                states && (
+                  <span className={css.foldTested}>
+                    <CheckPipsTrack states={states} variant="compact" />
+                    {
+                      states.filter((state) => state === "passed").length
+                    } of {states.length} checked
+                  </span>
+                )
+              }
+            />
+          );
+        })}
+      </div>
+      {!unavailable && onAcceptBatch && (
+        <div className={css.foldActions}>
+          <Button
+            size={size}
+            variant={selected ? "secondary" : "primary"}
+            disabled={!canAcceptBatch}
+            onClick={() => {
+              if (!canAcceptBatch || acceptedBatches.current.has(batchKey))
+                return;
+              acceptedBatches.current.add(batchKey);
+              setSubmittedBatch(batchKey);
+              onAcceptBatch(batch);
+            }}
+          >
+            Accept all
+          </Button>
+        </div>
+      )}
+    </TaskFold>
+  );
+  const groups = order.map((key) => {
+    const items = ordered.filter(
+      ({ group, key: id }) =>
+        group === key && (!foldedGroup || !foldedResults.includes(id)),
+    );
+    const [first] = items;
+    if (!first && !(key === "review" && foldedGroup)) return null;
+    if (first && key === "canceled" && group !== "Canceled" && !search)
+      return (
+        <TaskFold
+          key={key}
+          label={`${String(items.length)} canceled`}
+          leading={<TaskMark task={first} />}
+        >
+          <RowGroup>
+            <PagedRows rows={items} row={row} phone={phone} />
+          </RowGroup>
+        </TaskFold>
+      );
+    if (first && (key === "planned" || key === "done")) {
+      const burst = key === "planned" ? items.find((task) => task.burst) : null;
+      if (burst) {
+        const batch = tasks.filter(
+          (task) =>
+            task.burst &&
+            task.agent === burst.agent &&
+            task.goal === burst.goal,
+        );
+        const toStart = batch.filter((task) => task.group === "planned").length;
+        return (
+          <Group key={key} title={groupNames[key]} count={items.length}>
+            <RowGroup>
+              <TaskFold
+                label={`${burst.agent} planned ${String(batch.length)} for ${burst.goalLabel ?? "this space"}, ${String(batch.length - toStart)} started, ${String(toStart)} to start`}
+                leading={<TaskAgent name={burst.agent} {...burst.agentInfo} />}
+              >
+                <PagedRows rows={items} row={row} phone={phone} />
+              </TaskFold>
+            </RowGroup>
+          </Group>
+        );
+      }
+      return (
+        <TaskFold
+          key={key}
+          label={`${String(items.length)} ${key}`}
+          leading={<TaskMark task={first} />}
+          defaultOpen={group === groupNames[key]}
+        >
+          <RowGroup>
+            <PagedRows rows={items} row={row} phone={phone} />
+          </RowGroup>
+        </TaskFold>
+      );
+    }
+    if (key === "review") {
+      const review = foldedGroup ? [...folded, ...items] : items;
+      const full =
+        (group === groupNames.review && !initialReviewExpanded) ||
+        !!foldedGroup;
+      return (
+        <Group
+          key={key}
+          title={groupNames[key]}
+          count={review.length}
+          headingDetail={oldestWait(review)}
+        >
+          {foldedGroup}
+          {full ? (
+            items.map(row)
+          ) : (
+            <PagedRows
+              rows={items}
+              row={row}
+              phone={phone}
+              reviewFold={{ defaultOpen: initialReviewExpanded }}
+            />
+          )}
+        </Group>
+      );
+    }
+    return (
+      <Group key={key} title={groupNames[key]} count={items.length}>
+        <PagedRows rows={items} row={row} phone={phone} />
+      </Group>
+    );
+  });
+  const clearRecord = () => {
+    onAddress({ ...address, record: undefined });
+  };
+  const recordFooter =
+    !unavailable && selected && renderRecordFooter?.(selected);
+  const record = selected && renderRecord && (
+    <RecordPane
+      phone={phone}
+      compact={phone}
+      pinned
+      title={<RecordTitle task={selected} />}
+      actions={
+        <>
+          <small>{selected.key}</small>
+          {!unavailable && renderRecordActions?.(selected)}
+        </>
+      }
+      footer={
+        recordFooter && (
+          <div className={css.recordActions} data-phone={phone || undefined}>
+            {recordFooter}
+          </div>
+        )
+      }
+      onClose={close}
+      returnFocus={origin}
+    >
+      {renderRecord(selected, clearRecord)}
+    </RecordPane>
+  );
+  const list = (
+    <NamedOrderMotion
+      list={orderList}
+      intent={orderIntent}
+      order={address.sort}
+      query={address.query}
+      filters={address.filters}
+      rowSelector="[data-space-list-row]"
+    >
+      <div ref={orderList} className={css.groups}>
+        {groups}
+      </div>
+    </NamedOrderMotion>
+  );
+  const layout =
+    state === "error" ? (
+      <PageListState
+        title="Couldn’t load tasks"
+        line="Try again in a moment."
+        action={{ label: "Try again", onClick: onRetry }}
+        pose="error"
+      />
+    ) : !tasks.length ? (
+      empty
+    ) : !ordered.length ? (
+      <NoListMatches
+        message="No match"
+        onClear={() => {
+          onAddress({ ...address, filters: {}, query: "" });
+        }}
+      />
+    ) : board ? (
+      <TasksBoardView
+        namespace={props.namespace}
+        webBase={webBase}
+        navigation={navigation}
+        spaceId={props.spaceId}
+        spaceSlug={props.spaceSlug}
+        phone={phone}
+        tasks={ordered}
+        spaceTasks={tasks}
+        agentNames={props.agentNames}
+        goals={goals}
+        groupBy={address.groupBy}
+        selected={selected?.key}
+        unseen={unseen}
+        currentReader={reader}
+        dragEnabled={!!canUseVerdicts && !unavailable}
+        preview={previewDrag}
+        initiallyFolded={initiallyFolded}
+        folds={props.folds}
+        settled={settled}
+        record={record}
+        onOpen={open}
+        onFolds={props.onFolds}
+        onCanceled={() => {
+          onAddress({
+            ...address,
+            mode: "list",
+            filters: { group: ["Canceled"] },
+          });
+        }}
+        onDecision={props.onDecision}
+      />
+    ) : sidePanel ? (
+      list
+    ) : (
+      <RecordLayout list={list}>{record}</RecordLayout>
+    );
+
+  return (
+    <section {...surface}>
+      {blockedReason && state !== "offline" && readOnlyNotice && (
+        <div className={css.readOnlyBanner}>{readOnlyNotice}</div>
+      )}
+      {!sidePanel && (
+        <Header
+          title="Tasks"
+          detail={phone && changesAction}
+          reflowTitle
+          actions={
+            <>
+              {tasks.length > 0 && boardReleased && (
+                <SegmentedControl
+                  aria-label="Task view"
+                  className={css.viewSwitch}
+                  value={board ? "board" : "list"}
+                  onValueChange={(value) => {
+                    if (value === "list" || value === "board")
+                      onAddress({ ...address, mode: value });
+                  }}
+                >
+                  <SegmentedControlItem value="list">List</SegmentedControlItem>
+                  <SegmentedControlItem value="board">
+                    Board
+                  </SegmentedControlItem>
+                </SegmentedControl>
+              )}
+              {!phone && !!tasks.length && promptAction}
+            </>
+          }
+        />
+      )}
+      {state === "offline" && <OfflineNotice onRetry={onRetry} />}
+      {blockedReason && state !== "offline" && !readOnlyNotice && (
+        <p className={css.readOnlyLine} role="status">
+          {blockedReason}
+        </p>
+      )}
+      {receipt && (
+        <Notice role="status" tone="success">
+          {receipt}
+        </Notice>
+      )}
+      {controls}
+      {layout}
+      {!sidePanel &&
+        phone &&
+        !!tasks.length &&
+        !selected &&
+        !workspaceDock &&
+        promptAction && <Dock>{promptAction}</Dock>}
+      {!sidePanel && connect}
+    </section>
+  );
+}
