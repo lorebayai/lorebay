@@ -1,0 +1,555 @@
+"use client";
+
+import { isReleased } from "../../../../release";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import {
+  allowedRouteHref,
+  allowedSourceHref,
+  followRouteLink,
+  sceneScopeKey,
+  viewStateKey,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import { copyText } from "../../../../shell/copy-text";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
+import {
+  FileOperations,
+  useFileOperations,
+} from "../file-view/file-view-activity";
+import { fileSource } from "../file-view/file-record";
+import type {
+  FileActionResult,
+  FileActionSubject,
+} from "../file-view/file-view";
+import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import {
+  FileThumbnail,
+  type FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Link } from "@lorebay/ui/link";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
+import { PinMoreSheet, type RecordPinControls } from "@lorebay/ui/pin-button";
+import { Agent, Dock, Face, Header, Modal } from "@lorebay/ui/space-list";
+import { Tray, TrayHeader } from "@lorebay/ui/tray";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { usePinUndoOrigin } from "../../../../shell/pin-undo";
+import { OfflineNotice } from "../../../../shell/state-view";
+import {
+  ArrowLeft,
+  ChevronRight,
+  Copy,
+  Ellipsis,
+  ExternalLink,
+  FileText,
+} from "lucide-react";
+import { Fragment, useContext, useRef, useState } from "react";
+import { keepTogether } from "../../space-words";
+import type { FileActor } from "../file-view/file-record";
+import fileStyles from "./link-card-file-context.module.css";
+import css from "./link-card-view.module.css";
+
+export interface LinkCardRecord {
+  id: string;
+  recordHref: string;
+  version: number;
+
+  title: string;
+  href: string;
+  host: string;
+  source: string;
+  kind: string;
+  author: FileActor;
+  sponsor: string;
+  date: string;
+  summary: string;
+  live?: boolean;
+  status: string;
+  statusAge?: string;
+  access: string;
+  check?: { title: string; href: string };
+  task: { title: string; key: string; href: string };
+  sampleCopy: readonly string[];
+  reporters: readonly string[];
+  reportedOn?: string;
+}
+export interface LinkCardViewProps extends SceneNavigation {
+  record: LinkCardRecord;
+  phone: boolean;
+  pin?: RecordPinControls;
+  hideTitle?: boolean;
+  fileContext?: {
+    metadata: string;
+    preview?: FileThumbnailPreview;
+    onBack: () => void;
+    role?: string;
+    goal?: { title: string; href: string };
+    versions: readonly { number: number; label: string; onOpen: () => void }[];
+  };
+  offline?: boolean;
+  mayReport?: boolean;
+  viewer: string;
+  onReport: (
+    reported: boolean,
+    subject: FileActionSubject,
+  ) => FileActionResult | Promise<FileActionResult>;
+  onNavigate?: (href: string) => void;
+  onRetry: () => void;
+}
+
+export function LinkCardView(props: LinkCardViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const { namespace, spaceId, navigation, record, viewer } = props;
+  const scope = { ...props, webBase: props.webBase ?? frameBase };
+  const reported = record.reporters.includes(viewer);
+  const inheritedOperations = useContext(FileOperations);
+  const operations = useFileOperations();
+  const submission = (inheritedOperations ?? operations).operation(
+    viewStateKey(
+      "report-link",
+      namespace,
+      spaceId,
+      record.id,
+      record.version,
+      reported,
+    ),
+  );
+  if (
+    !record.id ||
+    navigation.namespace !== namespace ||
+    !isReleased("space_pages", navigation.released) ||
+    !fileSource(scope, record.recordHref)
+  )
+    return props.offline ? (
+      <AddressStateView
+        state="offline"
+        phone={props.phone}
+        onRetry={props.onRetry}
+      />
+    ) : (
+      <AddressStateView state="unknown" phone={props.phone} />
+    );
+  return (
+    <LinkCard
+      key={sceneScopeKey(scope, record.id) + ":" + String(record.version)}
+      {...scope}
+      submission={submission}
+    />
+  );
+}
+
+function LinkCard({
+  namespace,
+  spaceId,
+  webBase,
+  navigation,
+  submission,
+  record,
+  phone,
+  pin: offeredPin,
+  hideTitle,
+  fileContext,
+  offline,
+  mayReport,
+  viewer,
+  onReport,
+  onNavigate: navigate,
+  onRetry,
+}: LinkCardViewProps & {
+  webBase: string;
+  submission: ReturnType<ReturnType<typeof useFileOperations>["operation"]>;
+}) {
+  const check = record.check;
+  const onNavigate = navigation.onNavigate ?? navigate;
+  const canWrite =
+    navigation.permissions?.has("write_content") === true && !offline;
+  const pin =
+    canWrite && isReleased("pins", navigation.released)
+      ? offeredPin
+      : undefined;
+  const taskHref = allowedRouteHref(
+    webBase,
+    navigation,
+    record.task.href,
+    ["task", "task_link"],
+    { spaceId },
+  );
+  const goalHref = allowedRouteHref(
+    webBase,
+    navigation,
+    fileContext?.goal?.href,
+    ["goal", "goal_link"],
+    { spaceId },
+  );
+  const checkHref = allowedRouteHref(
+    webBase,
+    navigation,
+    check?.href,
+    ["goal", "goal_link"],
+    { spaceId },
+  );
+  const candidate = allowedSourceHref(
+    webBase,
+    navigation,
+    record.href,
+    undefined,
+    { spaceId },
+  );
+  const href =
+    candidate && URL.parse(candidate)?.protocol === "https:"
+      ? candidate
+      : undefined;
+  const asLink = (target: string | undefined, title: string) =>
+    target ? (
+      <Link
+        href={target}
+        onClick={(event) => {
+          followRouteLink(event, target, onNavigate);
+        }}
+      >
+        {title}
+      </Link>
+    ) : (
+      title
+    );
+  const [manualCopy, setManualCopy] = useState(false);
+  const [showCopy, setShowCopy] = useState(false);
+  const [reportStatus, setReportStatus] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
+  const reported = record.reporters.includes(viewer);
+  const size = phone ? "touch" : "lg";
+  const actionSize = phone ? "page-action" : size;
+  const pinMore = phone ? pin?.more : undefined;
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const withPinOrigin = usePinUndoOrigin(moreButton);
+  const moreTrigger = (
+    <IconButton ref={moreButton} icon={Ellipsis} label="More link actions" />
+  );
+
+  function copyLink() {
+    if (!href) return;
+    void copyText(href).then(
+      () => {
+        setManualCopy(false);
+        setCopyStatus("Link copied");
+      },
+      () => {
+        setManualCopy(true);
+        setCopyStatus("Copy the link manually");
+      },
+    );
+  }
+
+  const open = href && (
+    <Button
+      key="open"
+      size={actionSize}
+      variant="primary"
+      trailingIcon={ExternalLink}
+      render={<a href={href} target="_blank" rel="noopener noreferrer" />}
+    >
+      Open in {record.source}
+      <VisuallyHidden> (opens in a new tab)</VisuallyHidden>
+    </Button>
+  );
+  const report = mayReport && !offline && (
+    <Button
+      key="report"
+      size={actionSize}
+      variant="ghost"
+      aria-pressed={reported}
+      disabled={submission.pending}
+      onClick={() => {
+        submission.submit(async () => {
+          const result = await onReport(!reported, {
+            namespace,
+            spaceId,
+            recordId: record.id,
+            version: record.version,
+          });
+          if (result?.kind === "refused")
+            return {
+              kind: "refused",
+              message: result.message ?? "The report change was refused.",
+            };
+          if (result) return { kind: result.kind, message: result.message };
+          setReportStatus(
+            reported
+              ? "Withdrew your report."
+              : `Reported that you can’t open ${record.title}. ${String(record.sponsor.split(" ")[0])} is told.`,
+          );
+        });
+      }}
+    >
+      {reported ? "Withdraw my report" : "I can't open this"}
+    </Button>
+  );
+  return (
+    <article
+      className={[css.root, fileContext && fileStyles.record]
+        .filter(Boolean)
+        .join(" ")}
+      data-phone={phone || undefined}
+    >
+      {!hideTitle && <Header title={record.title} />}
+      {offline && <OfflineNotice onRetry={onRetry} />}
+      {fileContext && <p>{fileContext.metadata}</p>}
+      <div className={css.toolbar}>
+        {(fileContext || taskHref) && (
+          <Button
+            size={size}
+            variant="ghost"
+            leadingIcon={ArrowLeft}
+            render={
+              !fileContext && taskHref ? (
+                <a
+                  href={taskHref}
+                  onClick={(event) => {
+                    followRouteLink(event, taskHref, onNavigate);
+                  }}
+                />
+              ) : undefined
+            }
+            onClick={fileContext?.onBack}
+          >
+            {fileContext ? "Back to Files" : record.task.title}
+          </Button>
+        )}
+        <div className={css.toolbarActions}>
+          {pin?.header}
+          {pinMore ? (
+            <PinMoreSheet
+              key={record.href}
+              {...pinMore}
+              onTargetChange={(...change) =>
+                withPinOrigin(() => pinMore.onTargetChange(...change))
+              }
+              trigger={moreTrigger}
+              actions={
+                href && (
+                  <PhoneSheetAction icon={Copy} onClick={copyLink}>
+                    Copy link
+                  </PhoneSheetAction>
+                )
+              }
+            />
+          ) : href ? (
+            <Menu presentation={phone ? "sheet" : "popover"}>
+              <MenuTrigger render={moreTrigger} />
+              <MenuContent aria-label="Link actions">
+                <MenuItem value="copy" onSelect={copyLink}>
+                  Copy link
+                </MenuItem>
+              </MenuContent>
+            </Menu>
+          ) : null}
+        </div>
+      </div>
+      <VisuallyHidden role="status">{copyStatus}</VisuallyHidden>
+      {href && manualCopy && <ManualCopy value={href} label="Recorded link" />}
+      {isReleased("previews", navigation.released) && fileContext?.preview && (
+        <Card className={fileStyles.preview}>
+          <span className={fileStyles.thumbnail}>
+            <FileThumbnail fit="wide" preview={fileContext.preview} />
+          </span>
+          <strong>{record.source}</strong>
+          <span>{record.access}</span>
+          <p>Lorebay does not preview links.</p>
+        </Card>
+      )}
+      <Tray className={css.link} aria-label="Recorded link">
+        <TrayHeader
+          icon={FileText}
+          heading={
+            <div className={css.linkSource}>
+              <span>
+                {record.source}&nbsp;·&nbsp;{record.kind}
+              </span>
+              <span className={css.linkHost}>
+                {record.host.split(/(?<=\.)/u).map((part, index) => (
+                  <Fragment key={part}>
+                    {index > 0 && <wbr />}
+                    {part}
+                  </Fragment>
+                ))}
+              </span>
+            </div>
+          }
+        />
+        <Card>
+          <dl className={css.linkFacts}>
+            <div>
+              <dt>Recorded by</dt>
+              <dd className={css.recordedBy}>
+                <Agent {...record.author} small label />
+                <span className={css.identity}>
+                  <Face name={record.sponsor} size="sm" />
+                  <span>
+                    for {record.sponsor} {keepTogether(`on ${record.date}`)}
+                  </span>
+                </span>
+              </dd>
+            </div>
+            <div>
+              <dt>{record.author.name}’s summary</dt>
+              <dd>
+                <blockquote>“{record.summary}”</blockquote>
+              </dd>
+            </div>
+            {record.sampleCopy.length > 0 && (
+              <div>
+                <dt>Version</dt>
+                <dd>
+                  {record.live && (
+                    <span>Live link&nbsp;·&nbsp;follows the latest</span>
+                  )}
+                  <Link
+                    className={css.linkCopy}
+                    render={<button type="button" />}
+                    onClick={() => {
+                      setShowCopy(true);
+                    }}
+                  >
+                    Copy as of {record.date}
+                    <Icon icon={ChevronRight} />
+                  </Link>
+                </dd>
+              </div>
+            )}
+            <div>
+              <dt>Status</dt>
+              <dd>
+                {record.status}
+                {record.statusAge && (
+                  <span className={css.linkAge}> ({record.statusAge})</span>
+                )}
+              </dd>
+            </div>
+            <div>
+              <dt>Who can open it</dt>
+              <dd>{record.access}</dd>
+            </div>
+            {fileContext?.role && (
+              <div>
+                <dt>Role</dt>
+                <dd>{fileContext.role}</dd>
+              </div>
+            )}
+            {fileContext?.goal && (
+              <div>
+                <dt>Goal</dt>
+                <dd>{asLink(goalHref, fileContext.goal.title)}</dd>
+              </div>
+            )}
+            {fileContext && (
+              <div>
+                <dt>Task</dt>
+                <dd>{asLink(taskHref, record.task.title)}</dd>
+              </div>
+            )}
+            {fileContext && (
+              <div>
+                <dt>Versions</dt>
+                <dd>
+                  {fileContext.versions.map(({ number, label, onOpen }) => (
+                    <Button
+                      key={number}
+                      variant="ghost"
+                      size="page-action"
+                      onClick={onOpen}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </dd>
+              </div>
+            )}
+            {check && (
+              <div>
+                <dt>Backs</dt>
+                <dd>{asLink(checkHref, check.title)}</dd>
+              </div>
+            )}
+          </dl>
+          <VisuallyHidden role="status">{reportStatus}</VisuallyHidden>
+          {submission.outcome?.message && (
+            <p role="status">{submission.outcome.message}</p>
+          )}
+          {record.reporters.length > 0 && (
+            <div className={css.linkReports}>
+              <div className={css.reportFaces}>
+                {record.reporters.map((name) => (
+                  <Face key={name} name={name} size="sm" />
+                ))}
+              </div>
+              <p>
+                {new Intl.ListFormat("en-US").format(
+                  record.reporters.map((name) => name.split(" ")[0] ?? name),
+                )}{" "}
+                can’t open this · {record.reportedOn ?? "today"}
+              </p>
+            </div>
+          )}
+          {!fileContext?.preview && (
+            <p className={css.linkLocation}>
+              Lives in {record.source}. Lorebay does not preview it.
+            </p>
+          )}
+          {!phone && (
+            <div className={css.linkActions}>
+              {report}
+              {open}
+            </div>
+          )}
+        </Card>
+      </Tray>
+      {phone && (
+        <Dock>
+          <div className={css.linkActions}>
+            {open}
+            {report}
+          </div>
+        </Dock>
+      )}
+      {showCopy && (
+        <Modal
+          phone={phone}
+          scrollBody
+          title={record.title}
+          description={`Copy as of ${record.date}`}
+          onClose={() => {
+            setShowCopy(false);
+          }}
+          action={
+            <>
+              <CopyButton
+                size={size}
+                text={record.sampleCopy.join("\n")}
+                label="Copy text"
+              />
+              <Button
+                size={size}
+                onClick={() => {
+                  setShowCopy(false);
+                }}
+              >
+                Done
+              </Button>
+            </>
+          }
+        >
+          <ul className={css.deleteFacts}>
+            {record.sampleCopy.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </Modal>
+      )}
+    </article>
+  );
+}

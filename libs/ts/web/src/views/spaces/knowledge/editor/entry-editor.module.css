@@ -1,0 +1,145 @@
+.editor {
+  container-type: inline-size;
+  display: grid;
+  gap: var(--space-lg);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.editorIdentity {
+  display: grid;
+  align-items: start;
+  gap: var(--space-xs);
+}
+
+.editorIdentity small,
+.ruleCaption,
+.placement {
+  color: var(--color-on-surface-muted);
+}
+
+.editorChoice,
+.editField {
+  display: grid;
+  align-content: start;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+  font: var(--type-label-md);
+}
+
+.editorOptions,
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: var(--space-sm);
+}
+
+@container (inline-size < 22rem) {
+  .editorOptions,
+  .formGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.editorChoiceTrigger {
+  min-block-size: var(--space-control-lg);
+  text-align: start;
+}
+
+.titleField,
+.summaryField {
+  display: block;
+  min-inline-size: 0;
+}
+
+.ruleCaption,
+.placement {
+  margin: 0;
+  font: var(--type-body-sm);
+}
+
+.rulesMeter,
+.inlineNotice {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-sm);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-subtle);
+  color: var(--color-on-primary-subtle);
+}
+
+.rulesMeterLabel {
+  grid-column: 1 / -1;
+}
+
+.rulesMeter p,
+.inlineNotice {
+  margin: 0;
+}
+
+.conflict {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+}
+
+.conflict h2 {
+  margin: 0;
+  font: var(--type-headline-md);
+}
+
+.identity,
+.editorExtras,
+.decisionActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+.decisionActions {
+  justify-content: end;
+}
+
+.unbroken {
+  white-space: nowrap;
+}
+
+.flushGhost {
+  padding-inline: 0;
+}
+
+.editorBody {
+  min-inline-size: 0;
+}
+
+.similar h2 {
+  margin: 0 0 var(--space-2xs);
+  font: var(--type-label-md);
+}
+
+.similar ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.similar li {
+  display: grid;
+  gap: var(--space-3xs);
+  padding-block: var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.similar li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.sheetInset {
+  padding-inline: max(var(--space-gutter-phone), env(safe-area-inset-left))
+    max(var(--space-gutter-phone), env(safe-area-inset-right));
+}

@@ -1,0 +1,160 @@
+import { Column, type TrailItem } from "@lorebay/ui/column";
+import { PathBar } from "@lorebay/ui/spine";
+import type { ReactNode } from "react";
+import {
+  compareNames,
+  countsFor,
+  entryCount,
+  listedEntries,
+  totalReads,
+  type Entry,
+  type Folder,
+  type KnowledgeOrder,
+} from "./model";
+import styles from "./knowledge-view.module.css";
+
+export interface ColumnOptions {
+  canReview: boolean;
+  canSeeProposed: boolean;
+  activity: boolean;
+  asOf?: string;
+  availableEntries: ReadonlySet<string>;
+}
+
+export function trailEntry(item: Entry, options: ColumnOptions): TrailItem {
+  return {
+    kind: "entry",
+    id: item.id,
+    name: item.name,
+    proposed: item.proposed,
+    counts: countsFor(
+      item,
+      options.canReview,
+      options.activity,
+      options.asOf,
+      options.availableEntries,
+    ),
+  };
+}
+
+export function KnowledgeColumn({
+  folder,
+  depth,
+  path,
+  levels,
+  entry,
+  options,
+  tight,
+  order = "name",
+  phone,
+  onStep,
+  onOpen,
+  reading,
+  limit,
+}: {
+  folder: Folder;
+  depth: number;
+  path: readonly string[];
+  levels: readonly Folder[];
+  entry?: Entry;
+  options: ColumnOptions;
+  tight: boolean;
+  order?: KnowledgeOrder;
+  phone?: boolean;
+  onStep: (depth: number, keyboard?: boolean) => void;
+  onOpen: (
+    folder: Folder,
+    depth: number,
+    item: TrailItem,
+    keyboard: boolean,
+  ) => void;
+  reading?: ReactNode;
+  limit?: ReactNode;
+}) {
+  const children = [...folder.folders].sort(
+    (a, b) =>
+      Number(b.id === "rules") - Number(a.id === "rules") || compareNames(a, b),
+  );
+  const atEnd = depth === path.length;
+  const projectedRules =
+    depth === 0
+      ? new Set(
+          folder.folders
+            .find(({ id }) => id === "rules")
+            ?.entries.map(({ id }) => id),
+        )
+      : new Set<string>();
+  const entries = listedEntries(folder, options.canSeeProposed)
+    .filter(({ id }) => !projectedRules.has(id) || (atEnd && entry?.id === id))
+    .map((item) => trailEntry(item, options));
+  const byId = new Map(folder.entries.map((item) => [item.id, item]));
+  const date = (item: Entry) =>
+    Date.parse(item.changedAt ?? item.approver?.isoDate ?? "") || 0;
+  const attention = ({ counts }: TrailItem) =>
+    counts.review ? 3 : counts.fix ? 2 : counts.new ? 1 : 0;
+  const score = (item: TrailItem) => {
+    const record = byId.get(item.id);
+    if (!record) return 0;
+    if (order === "attention") return attention(item);
+    if (order === "recent") return date(record);
+    return order === "reads" ? totalReads(record) : 0;
+  };
+  entries.sort((a, b) => score(b) - score(a) || compareNames(a, b));
+  const folders = children.map((child): TrailItem => ({
+    kind: "folder",
+    id: child.id,
+    name: child.name,
+    hue: child.hue,
+    total: entryCount(child),
+    counts: countsFor(
+      child,
+      options.canReview,
+      options.activity,
+      options.asOf,
+      options.availableEntries,
+    ),
+  }));
+
+  return (
+    <Column
+      root={depth === 0}
+      id={folder.id}
+      name={folder.name}
+      items={[...folders, ...entries]}
+      letterHeadings={order === "name"}
+      tight={tight}
+      phone={phone}
+      chosen={path[depth] ?? (atEnd ? entry?.id : undefined)}
+      onBack={
+        depth || (atEnd && entry)
+          ? () => {
+              onStep(Math.max(0, depth - 1), true);
+            }
+          : undefined
+      }
+      onOpen={(item, keyboard) => {
+        onOpen(folder, depth, item, keyboard);
+      }}
+      reading={phone ? reading : undefined}
+      beforeRows={
+        phone && depth > 0 ? (
+          <>
+            <PathBar
+              levels={levels}
+              count={entryCount(folder)}
+              onStep={onStep}
+            />
+            {limit}
+          </>
+        ) : (
+          limit
+        )
+      }
+      afterRows={
+        phone && !entries.length && !folders.length ? (
+          <p className={styles.note}>This folder is empty.</p>
+        ) : undefined
+      }
+    />
+  );
+}

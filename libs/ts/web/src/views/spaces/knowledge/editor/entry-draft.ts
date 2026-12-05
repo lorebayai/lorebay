@@ -1,0 +1,97 @@
+import type { DatePickerProps } from "@lorebay/ui/date-picker";
+import type { Entry } from "../library/model";
+
+export type Draft = Pick<Entry, "name" | "summary" | "body" | "rule"> & {
+  folder: string;
+  reviewBy?: NonNullable<DatePickerProps["value"]>;
+  attachment?: string;
+  attachmentHref?: string;
+  attachmentFile?: File;
+  attachedBy?: { name: string; date: string };
+};
+export const newEntryDraft: Draft = {
+  name: "",
+  summary: "",
+  body: "",
+  folder: "",
+};
+const percentFormat = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 2,
+});
+const formatPercent = (percentage: number) => percentFormat.format(percentage);
+
+export function ruleImpact(
+  used: number,
+  max: number,
+  before: string,
+  after: string,
+) {
+  const difference = Array.from(after).length - Array.from(before).length;
+  const next = Math.max(0, used + difference);
+  const share = (size: number) => (max > 0 ? (size / max) * 100 : 0);
+  return {
+    next: share(next),
+    text: `Rules limit ${formatPercent(share(used))}% → ${formatPercent(share(next))}%`,
+    restriction:
+      max > 0 && next > max && difference > 0
+        ? `This change needs ${formatPercent(share(difference))}% of the Rules limit. ${formatPercent(share(Math.max(0, max - used)))}% is left.`
+        : undefined,
+  };
+}
+
+export function seedDraft(entry: Entry, folder: string): Draft {
+  return {
+    name: entry.name,
+    summary: entry.summary,
+    body: entry.body,
+    rule: entry.rule,
+    folder,
+    reviewBy: entry.reviewBy,
+    attachment: entry.attachment?.name,
+    attachmentHref: entry.attachment?.href,
+    attachedBy: entry.attachment && {
+      name: entry.attachment.by,
+      date: entry.attachment.date,
+    },
+  };
+}
+
+export function sameEntryPath(
+  first: Pick<Draft, "folder" | "name">,
+  second: Pick<Draft, "folder" | "name">,
+) {
+  const normalized = (value: string) => value.trim().toLowerCase();
+  return (
+    normalized(first.folder) === normalized(second.folder) &&
+    normalized(first.name) === normalized(second.name)
+  );
+}
+
+export function ruleNote(spaceName: string) {
+  return `Agents read this in full at the start of every session in ${spaceName}.`;
+}
+export const cleanPaste = (text: string) => {
+  let removed = 0;
+  const value = text.replace(
+    /\b(?:sk-[a-zA-Z0-9_-]{16,}|ghp_[a-zA-Z0-9_]{20,}|AKIA[A-Z0-9]{16})\b/g,
+    () => {
+      removed += 1;
+      return "";
+    },
+  );
+  return { value, removed };
+};
+
+export function hasDraftChanges(draft: Draft, original: Draft): boolean {
+  return (
+    draft.name !== original.name ||
+    draft.summary !== original.summary ||
+    draft.body !== original.body ||
+    draft.folder !== original.folder ||
+    Boolean(draft.rule) !== Boolean(original.rule) ||
+    draft.reviewBy !== original.reviewBy ||
+    draft.attachment !== original.attachment ||
+    draft.attachmentHref !== original.attachmentHref ||
+    draft.attachmentFile !== original.attachmentFile
+  );
+}

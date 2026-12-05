@@ -43,6 +43,7 @@ import {
   allowedRouteHref,
   followRouteLink,
   isPlainLinkClick,
+  viewStateKey,
 } from "../../../../shell/route-navigation";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import {
@@ -518,8 +519,8 @@ export function FocusedReview({
     setForm(null);
     const following =
       !phone && !single && pending.find(({ id }) => id !== change.id);
-    if (following) revealChange(following.id);
-    else if (commentsSheet) settleFocus.current = "sheet";
+    if (commentsSheet) settleFocus.current = "sheet";
+    else if (following && !commentsOpen) revealChange(following.id);
     else lastFocus.current = change.id;
     onDecision(change.id, { ...decision, revision: changeRevision(change) });
   }
@@ -581,8 +582,7 @@ export function FocusedReview({
       )
     )
       return;
-    if (phone) leaveComments();
-    settleFocus.current = "heading";
+    settleFocus.current = commentsSheet ? "sheet" : "heading";
     onApproveAll(
       Object.fromEntries(
         pending.map((change) => [
@@ -728,29 +728,43 @@ export function FocusedReview({
           </div>
           {pane}
           <OverlayPresence
-            selection={
-              commentsSheet ? { record: commentsSheet, pinned } : undefined
+            selection={commentsSheet || undefined}
+            selectionKey={
+              commentsSheet
+                ? viewStateKey(
+                    commentsSheet.namespaceId,
+                    commentsSheet.recordId,
+                  )
+                : undefined
+            }
+            canShow={(record) =>
+              !proposal.erasure &&
+              record.namespaceId === comments?.namespaceId &&
+              record.recordId === comments.recordId
             }
           >
-            {(shown, lifecycle) => (
-              <CommentsPanel
-                {...lifecycle}
-                record={shown.record}
-                layout="proposal"
-                phone
-                footer={
-                  shown.pinned && (
-                    <div ref={sheetFoot} className={css.sheetFoot}>
-                      {shown.pinned}
-                    </div>
-                  )
-                }
-                onClose={() => {
-                  showComments(false);
-                }}
-                finalFocus={sheetFinalFocus}
-              />
-            )}
+            {(_, lifecycle) =>
+              comments && (
+                <CommentsPanel
+                  {...lifecycle}
+                  record={comments}
+                  layout="proposal"
+                  phone
+                  footer={
+                    lifecycle.open &&
+                    pinned && (
+                      <div ref={sheetFoot} className={css.sheetFoot}>
+                        {pinned}
+                      </div>
+                    )
+                  }
+                  onClose={() => {
+                    showComments(false);
+                  }}
+                  finalFocus={sheetFinalFocus}
+                />
+              )
+            }
           </OverlayPresence>
         </DialogContent>
       </Dialog>
