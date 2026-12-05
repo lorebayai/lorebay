@@ -416,6 +416,7 @@ export type { FileWidgetData } from "./spaces/files/files-page/files-widgets";
 export {
   AllFilesView,
   type AllFilesViewProps,
+  type LibraryViewChoice,
 } from "./spaces/files/all-files/all-files-view";
 export {
   FileView,
@@ -439,6 +440,8 @@ export {
 } from "./spaces/files/link-card/link-card-view";
 export {
   KnowledgeView,
+  type KnowledgeChangedLately,
+  type KnowledgeViewChoice,
   type KnowledgeViewProps,
 } from "./spaces/knowledge/library/knowledge-view";
 export type {

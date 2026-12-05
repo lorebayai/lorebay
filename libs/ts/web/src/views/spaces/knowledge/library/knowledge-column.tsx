@@ -21,7 +21,10 @@ export interface ColumnOptions {
   availableEntries: ReadonlySet<string>;
 }
 
-export function trailEntry(item: Entry, options: ColumnOptions): TrailItem {
+export function trailEntry(
+  item: Entry,
+  options: ColumnOptions,
+): Extract<TrailItem, { kind: "entry" }> {
   return {
     kind: "entry",
     id: item.id,
@@ -35,6 +38,61 @@ export function trailEntry(item: Entry, options: ColumnOptions): TrailItem {
       options.availableEntries,
     ),
   };
+}
+
+export function knowledgeItems(
+  folder: Folder,
+  depth: number,
+  options: ColumnOptions,
+  order: KnowledgeOrder,
+  selectedEntryId?: string,
+) {
+  const children = [...folder.folders].sort(
+    (a, b) =>
+      Number(b.id === "rules") - Number(a.id === "rules") || compareNames(a, b),
+  );
+  const projectedRules =
+    depth === 0
+      ? new Set(
+          folder.folders
+            .find(({ id }) => id === "rules")
+            ?.entries.map(({ id }) => id),
+        )
+      : new Set<string>();
+  const entries = listedEntries(folder, options.canSeeProposed)
+    .filter(({ id }) => !projectedRules.has(id) || selectedEntryId === id)
+    .map((item) => trailEntry(item, options));
+  const byId = new Map(folder.entries.map((item) => [item.id, item]));
+  const date = (item: Entry) =>
+    Date.parse(item.changedAt ?? item.approver?.isoDate ?? "") || 0;
+  const attention = ({ counts }: TrailItem) =>
+    counts.review ? 3 : counts.fix ? 2 : counts.new ? 1 : 0;
+  const score = (item: TrailItem) => {
+    const record = byId.get(item.id);
+    if (!record) return 0;
+    if (order === "attention") return attention(item);
+    if (order === "recent") return date(record);
+    return order === "reads" ? totalReads(record) : 0;
+  };
+  entries.sort((a, b) => score(b) - score(a) || compareNames(a, b));
+  const folders = children.map(
+    (child): Extract<TrailItem, { kind: "folder" }> => ({
+      kind: "folder",
+      id: child.id,
+      name: child.name,
+      hue: child.hue,
+      total: entryCount(child),
+      counts: countsFor(
+        child,
+        options.canReview,
+        options.activity,
+        options.asOf,
+        options.availableEntries,
+      ),
+    }),
+  );
+
+  return { folders, entries };
 }
 
 export function KnowledgeColumn({
@@ -71,50 +129,14 @@ export function KnowledgeColumn({
   reading?: ReactNode;
   limit?: ReactNode;
 }) {
-  const children = [...folder.folders].sort(
-    (a, b) =>
-      Number(b.id === "rules") - Number(a.id === "rules") || compareNames(a, b),
-  );
   const atEnd = depth === path.length;
-  const projectedRules =
-    depth === 0
-      ? new Set(
-          folder.folders
-            .find(({ id }) => id === "rules")
-            ?.entries.map(({ id }) => id),
-        )
-      : new Set<string>();
-  const entries = listedEntries(folder, options.canSeeProposed)
-    .filter(({ id }) => !projectedRules.has(id) || (atEnd && entry?.id === id))
-    .map((item) => trailEntry(item, options));
-  const byId = new Map(folder.entries.map((item) => [item.id, item]));
-  const date = (item: Entry) =>
-    Date.parse(item.changedAt ?? item.approver?.isoDate ?? "") || 0;
-  const attention = ({ counts }: TrailItem) =>
-    counts.review ? 3 : counts.fix ? 2 : counts.new ? 1 : 0;
-  const score = (item: TrailItem) => {
-    const record = byId.get(item.id);
-    if (!record) return 0;
-    if (order === "attention") return attention(item);
-    if (order === "recent") return date(record);
-    return order === "reads" ? totalReads(record) : 0;
-  };
-  entries.sort((a, b) => score(b) - score(a) || compareNames(a, b));
-  const folders = children.map((child): TrailItem => ({
-    kind: "folder",
-    id: child.id,
-    name: child.name,
-    hue: child.hue,
-    total: entryCount(child),
-    counts: countsFor(
-      child,
-      options.canReview,
-      options.activity,
-      options.asOf,
-      options.availableEntries,
-    ),
-  }));
-
+  const { folders, entries } = knowledgeItems(
+    folder,
+    depth,
+    options,
+    order,
+    atEnd ? entry?.id : undefined,
+  );
   return (
     <Column
       root={depth === 0}

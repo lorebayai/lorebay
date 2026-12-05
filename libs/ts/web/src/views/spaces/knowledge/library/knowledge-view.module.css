@@ -359,3 +359,157 @@
   flex: 1;
   min-inline-size: 0;
 }
+
+.modeHeading,
+.recentGroupHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.modeChoice {
+  margin-inline-start: auto;
+}
+
+.decks,
+.cardGrid,
+.fanCards {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.decks,
+.cardGrid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  align-items: start;
+}
+
+.deck {
+  display: grid;
+  gap: var(--space-sm);
+  padding: var(--space-sm);
+  min-inline-size: 0;
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+  background: color-mix(
+    in oklab,
+    var(--cover) 18%,
+    var(--color-surface-raised)
+  );
+}
+
+.deckToggle {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-2xs) var(--space-xs);
+  min-block-size: var(--space-control-lg);
+  padding: 0;
+  color: inherit;
+  font: var(--type-body-md);
+  text-align: start;
+  overflow-wrap: anywhere;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.page[data-phone] .deckToggle {
+  min-block-size: var(--space-target-touch);
+}
+
+.deckToggle:hover strong {
+  text-decoration: underline;
+}
+
+.deckTop {
+  position: relative;
+}
+
+.deckTop:has(+ .fan > .fanCards)::after {
+  position: absolute;
+  z-index: -1;
+  inset: var(--space-2xs) var(--space-2xs) calc(-1 * var(--space-2xs));
+  content: "";
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.deck[data-fanned] .deckTop::after {
+  display: none;
+}
+
+.deckTop:has(+ .fan > .fanCards) {
+  isolation: isolate;
+}
+
+.fanCards {
+  gap: var(--space-2xs);
+  padding-inline-start: var(--space-xs);
+}
+
+.deckEmpty,
+.deckStates {
+  margin: 0;
+}
+
+.deckStates:not(:first-child) {
+  margin-block-start: var(--space-xs);
+}
+
+.deckLayout {
+  justify-self: end;
+}
+
+.deckToggle span,
+.deckEmpty,
+.deckStates,
+.cardSummary,
+.recentCounts,
+.recentGroupHeading span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.cardLink {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.cardTitle {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+.folderGrid,
+.changedLately {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.changedLately {
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-raised);
+  box-shadow: var(--shadow-sheet);
+}
+
+.recentGroupHeading {
+  margin-block-end: var(--space-xs);
+}

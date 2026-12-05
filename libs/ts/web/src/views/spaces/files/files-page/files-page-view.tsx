@@ -49,6 +49,7 @@ import { useMedia } from "@lorebay/ui/goal-live-road";
 import { FileWidgetBody, type FileWidgetData } from "./files-widgets";
 import {
   AllFilesView,
+  useLibraryViewChoice,
   type AllFilesViewProps,
 } from "../all-files/all-files-view";
 import { FileView, type FileViewProps } from "../file-view/file-view";
@@ -142,6 +143,12 @@ function Loading() {
 export function FilesPageView(props: FilesPageViewProps) {
   const frameBase = useContext(FrameWebBase);
   const operations = useFileOperations();
+  const library =
+    props.library?.namespace === props.namespace &&
+    props.library.spaceId === props.spaceId
+      ? props.library
+      : undefined;
+  const libraryDisplay = useLibraryViewChoice(props.namespace, library);
   const scope = {
     namespace: props.namespace,
     spaceId: props.spaceId,
@@ -169,7 +176,19 @@ export function FilesPageView(props: FilesPageViewProps) {
     );
   return (
     <FileOperations.Provider value={operations}>
-      <FilesPage key={sceneScopeKey(scope)} {...props} {...scope} />
+      <FilesPage
+        key={sceneScopeKey(scope)}
+        {...props}
+        {...scope}
+        library={
+          library && {
+            ...library,
+            viewChoice: libraryDisplay.viewChoice,
+            onViewChoice: libraryDisplay.selectView,
+            phone: props.phone,
+          }
+        }
+      />
     </FileOperations.Provider>
   );
 }

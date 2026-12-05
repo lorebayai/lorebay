@@ -13,22 +13,41 @@ import {
   useNamedOrderMotion,
 } from "../../../../shell/list-motion";
 import { NoListMatches } from "../../../../shell/state-view";
-import { CardTitle } from "@lorebay/ui/card";
+import { Card, CardTitle } from "@lorebay/ui/card";
 import { Button } from "@lorebay/ui/button";
-import { FileListRow, type FileListRowProps } from "@lorebay/ui/file-list-row";
+import {
+  FileListRow,
+  FileStatus,
+  type FileListRowProps,
+} from "@lorebay/ui/file-list-row";
+import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
 import {
   FilterBar,
   type FilterField,
   type FilterSelections,
 } from "@lorebay/ui/filter-bar";
 import { IconButton } from "@lorebay/ui/icon-button";
+import { Icon } from "@lorebay/ui/icon";
 import { Link } from "@lorebay/ui/link";
-import { Link as LinkIcon } from "lucide-react";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { ChevronRight, Ellipsis, Link as LinkIcon } from "lucide-react";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { SearchField } from "@lorebay/ui/search-field";
+import {
+  SegmentedControl,
+  SegmentedControlItem,
+} from "@lorebay/ui/segmented-control";
 import { SortControl } from "@lorebay/ui/sort-control";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@lorebay/ui/table";
 import { Tabs, TabsList, TabsTab } from "@lorebay/ui/tabs";
-import { useContext, useId, type ReactNode } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import css from "./all-files-view.module.css";
 
 type Group = {
@@ -39,28 +58,40 @@ type Group = {
   rows: readonly FileListRowProps[];
   more?: { label: string; show: () => void };
 };
-export type AllFilesViewProps = SceneNavigation & {
-  phone: boolean;
-  search: string;
-  onSearch: (search: string) => void;
-  filters: FilterSelections;
-  onFilters: (filters: FilterSelections) => void;
-  fields: readonly FilterField[];
-  filterCount: (filters: FilterSelections) => number;
-  phoneFiltersOpen?: boolean;
-  preset: string;
-  onPreset: (preset: string) => void;
-  order: string;
-  onOrder: (order: string) => void;
-  resultCount: string;
-  groups: readonly Group[];
-  matches?: readonly { id: string; title: string; count: string }[];
-  onClear: () => void;
-  heading?: boolean;
-  searchInPage?: boolean;
-  onCopy?: () => void;
-  more?: { label: string; show: () => void };
+export type LibraryViewChoice = "list" | "grid" | "table";
+
+type LibraryDisplay = {
+  /** The current person's library choice in this namespace. */
+  viewChoice?: LibraryViewChoice;
+  onViewChoice?: (
+    view: LibraryViewChoice,
+    target: { namespace: string },
+  ) => void;
 };
+
+export type AllFilesViewProps = SceneNavigation &
+  LibraryDisplay & {
+    phone: boolean;
+    search: string;
+    onSearch: (search: string) => void;
+    filters: FilterSelections;
+    onFilters: (filters: FilterSelections) => void;
+    fields: readonly FilterField[];
+    filterCount: (filters: FilterSelections) => number;
+    phoneFiltersOpen?: boolean;
+    preset: string;
+    onPreset: (preset: string) => void;
+    order: string;
+    onOrder: (order: string) => void;
+    resultCount: string;
+    groups: readonly Group[];
+    matches?: readonly { id: string; title: string; count: string }[];
+    onClear: () => void;
+    heading?: boolean;
+    searchInPage?: boolean;
+    onCopy?: () => void;
+    more?: { label: string; show: () => void };
+  };
 
 const presets = [
   ["all", "All"],
@@ -74,11 +105,184 @@ const orders = [
   { value: "goal", label: "By goal" },
   { value: "match", label: "Best match" },
 ];
+const views = [
+  ["list", "List"],
+  ["grid", "Grid"],
+  ["table", "Table"],
+] as const;
+
+export function useLibraryViewChoice(
+  namespace: string,
+  { viewChoice, onViewChoice }: LibraryDisplay = {},
+) {
+  const [local, setLocal] = useState<{
+    namespace: string;
+    view: LibraryViewChoice;
+  }>({
+    namespace,
+    view: "list",
+  });
+  if (local.namespace !== namespace) setLocal({ namespace, view: "list" });
+  const view =
+    viewChoice ?? (local.namespace === namespace ? local.view : "list");
+  return {
+    viewChoice: view,
+    selectView:
+      viewChoice !== undefined && !onViewChoice
+        ? undefined
+        : (next: LibraryViewChoice) => {
+            if (next === view) return;
+            if (viewChoice === undefined) setLocal({ namespace, view: next });
+            onViewChoice?.(next, { namespace });
+          },
+  };
+}
+
+function FilePresentation({
+  file,
+  grid,
+}: {
+  file: FileListRowProps;
+  grid: boolean;
+}) {
+  const menu = useRef<HTMLButtonElement>(null);
+  const { action, secondaryLink } = file;
+  const thumbnail = (
+    <FileThumbnail
+      preview={{ kind: "cover", file: file.cover }}
+      fit={grid ? "wide" : undefined}
+    />
+  );
+  const open = (
+    <button
+      type="button"
+      className={css.openFile}
+      data-open-file={file.id}
+      aria-keyshortcuts={action ? "Shift+F10" : undefined}
+      onClick={file.onOpen}
+      onKeyDown={(event) => {
+        if (
+          action &&
+          (event.key === "ContextMenu" ||
+            (event.shiftKey && event.key === "F10"))
+        ) {
+          event.preventDefault();
+          menu.current?.click();
+        }
+      }}
+    >
+      {grid ? (
+        <span className={css.gridThumbnail}>{thumbnail}</span>
+      ) : (
+        thumbnail
+      )}
+      <strong>{file.title}</strong>
+    </button>
+  );
+  const status = (file.reviewAge || file.mark) && (
+    <div className={css.fileStatus}>
+      {file.mark && <FileStatus warning={file.warning}>{file.mark}</FileStatus>}
+      {file.reviewAge && <small>{file.reviewAge}</small>}
+    </div>
+  );
+  const actions = (action || secondaryLink) && (
+    <div className={css.fileActions}>
+      {secondaryLink && (
+        <Button
+          variant="ghost"
+          size="sm"
+          trailingIcon={ChevronRight}
+          render={<a href={secondaryLink.href} />}
+        >
+          {secondaryLink.label}
+        </Button>
+      )}
+      {action && (
+        <Menu presentation="popover">
+          <MenuTrigger
+            render={
+              <IconButton
+                icon={Ellipsis}
+                label={`More actions for ${file.title}`}
+                ref={menu}
+              />
+            }
+          />
+          <MenuContent align="end" variant="compact">
+            <MenuItem onSelect={action.onSelect}>
+              <Icon icon={action.icon} /> {action.label}
+            </MenuItem>
+          </MenuContent>
+        </Menu>
+      )}
+    </div>
+  );
+  return grid ? (
+    <li data-file={file.id}>
+      <Card className={css.fileCard}>
+        {open}
+        <div className={css.fileDetails}>{file.description}</div>
+        {status}
+        {actions}
+      </Card>
+    </li>
+  ) : (
+    <TableRow data-file={file.id}>
+      <TableCell>{open}</TableCell>
+      <TableCell>{file.description}</TableCell>
+      <TableCell>{status}</TableCell>
+      <TableCell>{actions}</TableCell>
+    </TableRow>
+  );
+}
+
+function FileGroup({
+  title,
+  rows,
+  view,
+}: {
+  title: string;
+  rows: readonly FileListRowProps[];
+  view: "grid" | "table";
+}) {
+  if (!rows.length) return null;
+  return (
+    <li>
+      {view === "grid" ? (
+        <ul className={css.grid} role="list" aria-label={title}>
+          {rows.map((file) => (
+            <FilePresentation key={file.id} file={file} grid />
+          ))}
+        </ul>
+      ) : (
+        <Table aria-label={title}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>File</TableHead>
+              <TableHead>Details</TableHead>
+              <TableHead>Review</TableHead>
+              <TableHead>Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((file) => (
+              <FilePresentation key={file.id} file={file} grid={false} />
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </li>
+  );
+}
 
 export function AllFilesView(props: AllFilesViewProps) {
   const frameBase = useContext(FrameWebBase);
   const webBase = props.webBase ?? frameBase;
   const searchable = isReleased("file_search", props.navigation.released);
+  const libraryViews =
+    !props.phone && isReleased("library_view", props.navigation.released);
+  const display = useLibraryViewChoice(props.namespace, props);
+  const view = libraryViews ? display.viewChoice : "list";
   const id = useId();
   const {
     list: orderList,
@@ -87,6 +291,20 @@ export function AllFilesView(props: AllFilesViewProps) {
   } = useNamedOrderMotion(props.order);
   if (!filesAddress({ ...props, webBase }, "files"))
     return <AddressStateView state="unknown" phone={props.phone} />;
+  function admittedFile(file: FileListRowProps) {
+    const link = file.secondaryLink;
+    const href = allowedRouteHref(
+      webBase,
+      props.navigation,
+      link?.href,
+      undefined,
+      { spaceId: props.spaceId },
+    );
+    return {
+      ...file,
+      secondaryLink: link && href ? { ...link, href } : undefined,
+    };
+  }
   const fields = (
     <FilterBar
       fields={props.fields}
@@ -155,6 +373,22 @@ export function AllFilesView(props: AllFilesViewProps) {
       </Tabs>
       <div className={css.status}>
         <span role="status">{props.resultCount}</span>
+        {libraryViews && display.selectView && (
+          <SegmentedControl
+            aria-label="Library view"
+            value={view}
+            onValueChange={(value) => {
+              const next = views.find(([choice]) => choice === value)?.[0];
+              if (next) display.selectView?.(next);
+            }}
+          >
+            {views.map(([value, label]) => (
+              <SegmentedControlItem key={value} value={value}>
+                {label}
+              </SegmentedControlItem>
+            ))}
+          </SegmentedControl>
+        )}
         <SortControl
           label="Order files"
           options={
@@ -199,26 +433,22 @@ export function AllFilesView(props: AllFilesViewProps) {
               {group.byline}
               <p>{group.summary}</p>
             </li>,
-            ...group.rows.map((file) => (
-              <FileListRow
-                key={`file:${file.id}`}
-                {...file}
-                secondaryLink={
-                  file.secondaryLink &&
-                  (() => {
-                    const href = allowedRouteHref(
-                      webBase,
-                      props.navigation,
-                      file.secondaryLink.href,
-                      undefined,
-                      { spaceId: props.spaceId },
-                    );
-                    return href ? { ...file.secondaryLink, href } : undefined;
-                  })()
-                }
-                phone={props.phone}
-              />
-            )),
+            ...(view === "list"
+              ? group.rows.map((file) => (
+                  <FileListRow
+                    key={`file:${file.id}`}
+                    {...admittedFile(file)}
+                    phone={props.phone}
+                  />
+                ))
+              : [
+                  <FileGroup
+                    key={`files:${group.id}`}
+                    title={group.title}
+                    rows={group.rows.map(admittedFile)}
+                    view={view}
+                  />,
+                ]),
             group.more && (
               <li key={`more:${group.id}`} className={css.groupMore}>
                 <Button

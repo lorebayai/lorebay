@@ -43,8 +43,71 @@
 }
 
 .matches,
-.rows {
+.rows,
+.grid {
   list-style: none;
   margin: 0;
   padding: 0;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+  gap: var(--space-sm);
+}
+
+.fileCard {
+  display: grid;
+  align-content: start;
+  gap: var(--space-xs);
+  block-size: 100%;
+  box-sizing: border-box;
+  min-inline-size: 0;
+}
+
+.openFile {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.fileCard .openFile {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.gridThumbnail {
+  display: block;
+  aspect-ratio: 16 / 9;
+}
+
+.openFile:hover strong {
+  text-decoration: underline;
+}
+
+.openFile:focus-visible {
+  outline: var(--space-focus-ring) solid var(--color-primary);
+  outline-offset: var(--space-focus-offset);
+}
+
+.fileDetails {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.fileStatus,
+.fileActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
 }
