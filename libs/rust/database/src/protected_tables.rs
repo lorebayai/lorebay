@@ -1,6 +1,10 @@
 use std::collections::BTreeMap;
 
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, QueryResult, Statement, Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, QueryResult, Statement, Value,
+};
+#[cfg(feature = "sqlite")]
+use sea_orm::{RuntimeErr, SqlxSqliteError};
 
 use crate::MigrateError;
 
@@ -31,12 +35,15 @@ pub(crate) async fn guard(
     }
     for table in tables {
         let name = quoted(&guard_name(table));
-        let table = quoted(table);
-        // SQLite reuses root pages; a temporary trigger disappears when its table is dropped.
+        let table_name = quoted(table);
+        // SQLite reparses these references on DROP COLUMN and removes the marker on DROP TABLE.
         let sql = match action {
-            GuardAction::Install => format!(
-                "CREATE TEMP TRIGGER {name} BEFORE DELETE ON main.{table} BEGIN SELECT 1; END"
-            ),
+            GuardAction::Install => {
+                let columns = column_references(transaction, table).await?;
+                format!(
+                    "CREATE TEMP TRIGGER {name} BEFORE DELETE ON main.{table_name} BEGIN SELECT {columns}; END"
+                )
+            }
             GuardAction::Remove => format!("DROP TRIGGER temp.{name}"),
         };
         query(transaction, &sql, Vec::new()).await?;
@@ -104,6 +111,63 @@ pub(crate) async fn check(
         }
     }
     Ok(())
+}
+
+pub(crate) fn host_error(error: DbErr, before: &Columns) -> MigrateError {
+    if let Some(table) = refused_column(&error, before) {
+        return MigrateError::ChangesOssTable { table };
+    }
+    MigrateError::Failed(error.into())
+}
+
+#[cfg(feature = "sqlite")]
+const SQLITE_ERROR_CODE: &str = "1";
+
+async fn column_references(
+    transaction: &DatabaseTransaction,
+    table: &str,
+) -> anyhow::Result<String> {
+    query(
+        transaction,
+        "SELECT name FROM pragma_table_xinfo(?) ORDER BY cid",
+        vec![table.into()],
+    )
+    .await?
+    .into_iter()
+    .map(|row| {
+        row.try_get_by_index::<String>(0)
+            .map(|name| format!("old.{}", quoted(&name)))
+    })
+    .collect::<Result<Vec<_>, _>>()
+    .map(|columns| columns.join(", "))
+    .map_err(Into::into)
+}
+
+#[cfg(feature = "sqlite")]
+fn refused_column(error: &DbErr, before: &Columns) -> Option<String> {
+    let DbErr::Exec(RuntimeErr::SqlxError(error)) = error else {
+        return None;
+    };
+    let error = error.as_database_error()?;
+    error.try_downcast_ref::<SqlxSqliteError>()?;
+    if error.code().as_deref() != Some(SQLITE_ERROR_CODE) {
+        return None;
+    }
+    before.iter().find_map(|(table, columns)| {
+        let prefix = format!(
+            "error in trigger {} after drop column: no such column: old.",
+            guard_name(table)
+        );
+        columns
+            .iter()
+            .any(|column| error.message() == format!("{prefix}{}", column.name))
+            .then(|| table.clone())
+    })
+}
+
+#[cfg(not(feature = "sqlite"))]
+fn refused_column(_error: &DbErr, _before: &Columns) -> Option<String> {
+    None
 }
 
 fn guard_name(table: &str) -> String {

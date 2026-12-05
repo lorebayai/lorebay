@@ -94,17 +94,14 @@ pub async fn migrate<O: MigrationSet>(
             let tables = oss.protected_tables();
             protected_tables::guard(&transaction, tables, GuardAction::Install).await?;
             let before = protected_tables::snapshot(&transaction, tables).await?;
-            (host.run)(&transaction).await.map_err(Error::from)?;
-            protected_tables::check(
-                &transaction,
-                before,
-                tables,
-                &[
-                    oss.history_table().to_string(),
-                    (host.history)().to_string(),
-                ],
-            )
-            .await?;
+            (host.run)(&transaction)
+                .await
+                .map_err(|error| protected_tables::host_error(error, &before))?;
+            let histories = [
+                oss.history_table().to_string(),
+                (host.history)().to_string(),
+            ];
+            protected_tables::check(&transaction, before, tables, &histories).await?;
             protected_tables::guard(&transaction, tables, GuardAction::Remove).await?;
         }
         Ok(())

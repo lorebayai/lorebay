@@ -1,5 +1,5 @@
 mod helpers;
-#[cfg(feature = "postgres")]
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod migrations;
 mod options;
 mod pages;

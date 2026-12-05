@@ -1,10 +1,14 @@
 use anyhow::Result;
 use lorebay_database::{DatabaseOptions, HostMigrations, MigrateError, MigrationSet, migrate};
+#[cfg(feature = "postgres")]
 use lorebay_testkit::database::postgres;
+#[cfg(feature = "postgres")]
+use sea_orm::Statement;
 use sea_orm::sea_query::{Alias, ColumnDef, IntoIden, Order, Query, Table};
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, DynIden, Statement};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, DynIden};
 use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager, async_trait};
 
+#[cfg(feature = "postgres")]
 #[tokio::test]
 async fn migrate_refuses_replaced_postgres_column_and_preserves_data_and_history() -> Result<()> {
     let fixture = postgres().await?;
@@ -44,8 +48,10 @@ async fn migrate_refuses_replaced_postgres_column_and_preserves_data_and_history
 
 struct ProtectedSchema;
 struct OssSchema;
+#[cfg(feature = "postgres")]
 struct HostSchema;
 struct CreateRecord;
+#[cfg(feature = "postgres")]
 struct ReplaceContent;
 
 #[async_trait::async_trait]
@@ -75,6 +81,7 @@ impl MigratorTrait for OssSchema {
     }
 }
 
+#[cfg(feature = "postgres")]
 #[async_trait::async_trait]
 impl MigratorTrait for HostSchema {
     fn migration_table_name() -> DynIden {
@@ -95,24 +102,32 @@ impl MigrationName for CreateRecord {
 #[async_trait::async_trait]
 impl MigrationTrait for CreateRecord {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        let mut content = ColumnDef::new(Alias::new("content"));
+        content.text();
+        if manager.get_database_backend() == DbBackend::Postgres {
+            content.not_null();
+        }
         manager
             .create_table(
                 Table::create()
                     .table(Alias::new("oss_record"))
                     .col(ColumnDef::new(Alias::new("id")).integer().primary_key())
-                    .col(ColumnDef::new(Alias::new("content")).text().not_null())
+                    .col(content)
+                    .col(ColumnDef::new(Alias::new("tail")).text())
                     .to_owned(),
             )
             .await
     }
 }
 
+#[cfg(feature = "postgres")]
 impl MigrationName for ReplaceContent {
     fn name(&self) -> &str {
         "replace_content"
     }
 }
 
+#[cfg(feature = "postgres")]
 #[async_trait::async_trait]
 impl MigrationTrait for ReplaceContent {
     #[expect(
@@ -161,3 +176,6 @@ async fn migration_history(database: &impl ConnectionTrait) -> Result<Vec<(Strin
         .map(|row| Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
         .collect()
 }
+
+#[cfg(feature = "sqlite")]
+mod sqlite;
