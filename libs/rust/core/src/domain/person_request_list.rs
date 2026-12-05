@@ -6,7 +6,7 @@ use sea_orm::DatabaseTransaction;
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
-use crate::domain::stored::{valid_cursor_time, wire_time};
+use crate::domain::stored::{valid_wire_time, wire_time};
 use crate::operation::OperationAccess;
 use crate::repository::{
     KnowledgeRepository, PersonRequestAfter, PersonRequestListRequest, PersonRequestRepository,
@@ -69,7 +69,7 @@ pub async fn list_person_requests(
         .map(|cursor| {
             decode_cursor(&version, caller.person_id(), cursor)
                 .and_then(|value| serde_json::from_str::<PersonRequestAfter>(&value).ok())
-                .filter(|value| value.number > 0 && valid_cursor_time(value.created_at))
+                .filter(|value| value.number > 0 && valid_wire_time(value.created_at))
                 .ok_or(PersonRequestError::InvalidCursor)
         })
         .transpose()?;

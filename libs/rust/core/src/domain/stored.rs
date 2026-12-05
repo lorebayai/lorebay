@@ -19,12 +19,12 @@ pub(crate) fn stored_time(millis: i64) -> Result<DateTimeWithTimeZone, DbErr> {
         .ok_or_else(|| DbErr::Type(format!("Invalid stored Unix milliseconds: {millis}")))
 }
 
-pub(crate) fn valid_cursor_time(millis: i64) -> bool {
-    (0..=MAX_CURSOR_TIME).contains(&millis) && stored_time(millis).is_ok()
+pub(crate) fn valid_wire_time(millis: i64) -> bool {
+    (0..=MAX_WIRE_TIME).contains(&millis) && stored_time(millis).is_ok()
 }
 
 pub(crate) fn wire_time(time: DateTimeWithTimeZone) -> i64 {
     time.timestamp_millis()
 }
 
-const MAX_CURSOR_TIME: i64 = 253_402_300_799_999;
+const MAX_WIRE_TIME: i64 = 253_402_300_799_999;

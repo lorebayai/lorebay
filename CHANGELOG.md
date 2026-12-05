@@ -13,6 +13,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- Task, scratchpad and person-request list cursors with times after
+  9999-12-31 now return 400 `request.invalid_query` instead of 200 pages.
+  Person-request cursors with negative times make the same change.
 - `lorebayd` startup and shutdown log messages are now `listening`, `ready`
   and `stopped`, under the `lorebay_server` target.
 - `lorebayd` uses native ID and time columns for Core and auth data. Start
@@ -37,8 +40,6 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
-- Task, checkpoint and person-request list cursors with out-of-range times
-  return an invalid-query error instead of reaching a database error.
 - `lorebayd` waits up to 30 seconds for a pool connection and returns 503
   `server.timeout` with `Retry-After: 1` when acquisition times out.
 - `lorebay` allows 35 seconds for a server request so it can receive a pool
