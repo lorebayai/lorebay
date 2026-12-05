@@ -33,7 +33,7 @@ import {
 } from "./profile";
 import {
   SettingsStoryDestination,
-  settingsStoryFrame,
+  useMountedSettingsStoryFrame,
   useSettingsStoryNavigation,
 } from "./settings";
 import {
@@ -109,6 +109,8 @@ export default function MePage({
         openRecord,
         signedIn,
         frame: {
+          released: frame.released,
+          restrictedTo: frame.restrictedTo,
           viewer: scope.viewer,
           namespace: scope.namespace,
           spaces: scope.spaces,
@@ -345,7 +347,7 @@ export function ProfileStory({
   const [offered, setOffered] = useState<ReadonlySet<string>>(() => new Set());
   const [firstEmailConfirmed, setFirstEmailConfirmed] = useState(false);
   const needsCode = initial !== "fresh-sign-in";
-  const frame = settingsStoryFrame(
+  const { frame, mountedFrame } = useMountedSettingsStoryFrame(
     released,
     {
       onNavigate: navigate,
@@ -474,7 +476,7 @@ export function ProfileStory({
     return (
       <ProfileView
         state="deleted"
-        frame={frame}
+        frame={mountedFrame}
         webBase={sampleBases.web}
         organizations={retainedOrganizations}
         signUpHref={accountLinks.signUp}
@@ -489,7 +491,7 @@ export function ProfileStory({
         state="fresh-sign-in"
         account={account}
         deletion={pendingAction}
-        frame={frame}
+        frame={mountedFrame}
         webBase={sampleBases.web}
         reviewPhoneSignIn={reviewPhoneSignIn}
         providers={[]}
@@ -518,13 +520,17 @@ export function ProfileStory({
     );
   if (scenario === "loading")
     return (
-      <ProfileView state="loading" frame={frame} webBase={sampleBases.web} />
+      <ProfileView
+        state="loading"
+        frame={mountedFrame}
+        webBase={sampleBases.web}
+      />
     );
   if (scenario === "unknown" || scenario === "no-access")
     return (
       <ProfileView
         state={scenario}
-        frame={frame}
+        frame={mountedFrame}
         webBase={sampleBases.web}
         onBack={retry}
       />
@@ -533,7 +539,7 @@ export function ProfileStory({
     return (
       <ProfileView
         state="offline"
-        frame={frame}
+        frame={mountedFrame}
         webBase={sampleBases.web}
         onRetry={retry}
       />
@@ -560,7 +566,7 @@ export function ProfileStory({
 
   return (
     <ProfileView
-      frame={frame}
+      frame={mountedFrame}
       webBase={sampleBases.web}
       state={scenario === "offline-cached" ? "offline-cached" : "ready"}
       initialIndex={scenario === "me-index" ? "me" : undefined}
@@ -649,7 +655,7 @@ export function NotificationSettingsStory({
   );
   const { navigate, destination, onBack, scope, openRecord, recordPage } =
     useSettingsStoryNavigation(released);
-  const frame = settingsStoryFrame(
+  const { frame, mountedFrame } = useMountedSettingsStoryFrame(
     released,
     {
       onNavigate: navigate,
@@ -689,14 +695,22 @@ export function NotificationSettingsStory({
     );
 
   if (state === "loading")
-    return <NotificationSettingsView frame={frame} state="loading" />;
+    return <NotificationSettingsView frame={mountedFrame} state="loading" />;
   if (state === "offline")
     return (
-      <NotificationSettingsView frame={frame} state="offline" onRetry={retry} />
+      <NotificationSettingsView
+        frame={mountedFrame}
+        state="offline"
+        onRetry={retry}
+      />
     );
   if (state === "unknown" || state === "no-access")
     return (
-      <NotificationSettingsView frame={frame} state={state} onBack={retry} />
+      <NotificationSettingsView
+        frame={mountedFrame}
+        state={state}
+        onBack={retry}
+      />
     );
 
   const reader = scope?.signedIn;
@@ -737,7 +751,7 @@ export function NotificationSettingsStory({
       : undefined;
   return (
     <NotificationSettingsView
-      frame={frame}
+      frame={mountedFrame}
       state={state === "offline-cached" ? "offline-cached" : "ready"}
       accountId={scope?.readerId ?? world.me.person}
       preferences={preferences}

@@ -4,11 +4,13 @@ import { Notice } from "@lorebay/ui/notice";
 import { world } from "@lorebay/ui/story-data";
 import { useContext, useState } from "react";
 import { routePath, type RouteId } from "../routes";
+import { FrameWebBase } from "../shell/app-frame";
 import { OverlayPresence } from "../shell/overlay-presence";
 import { PersonalLandingView } from "../views/home/personal-namespace/personal-landing-view";
 import { CreateASpaceView } from "../views/spaces/spaces/create-a-space/create-a-space-view";
 import { FirstSpaceStory } from "./first-space-story";
 import { noSpacesFrame } from "./frame";
+import { mountedStoryFrame } from "./frame-search";
 import { personalSpaceJoinPrompt } from "./personal-space";
 import { SampleRouteScope } from "./sample-destination";
 import {
@@ -101,6 +103,7 @@ export function PersonalNamespaceStory({
   const { space, listed } = currentPersonalSpace(session);
   const namespace = session.personalNamespace.slug;
   const scope = useContext(SampleRouteScope);
+  const webBase = useContext(FrameWebBase);
   const frame = {
     ...noSpacesFrame,
     ...scope,
@@ -131,13 +134,14 @@ export function PersonalNamespaceStory({
     permissions: new Set(["read_tenant"]),
     onNavigate: navigate,
   };
+  const mountedFrame = mountedStoryFrame(frame, webBase);
   return (
     <>
       <PersonalLandingView
         state="ready"
         location={location}
-        navigation={navigation}
-        frame={frame}
+        navigation={{ ...navigation, onNavigate: mountedFrame.onNavigate }}
+        frame={mountedFrame}
         phone={phone}
         onCreateSpace={() => {
           setRefused(false);

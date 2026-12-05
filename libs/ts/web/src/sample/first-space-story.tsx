@@ -1,10 +1,11 @@
 "use client";
 
 import { Card } from "@lorebay/ui/card";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { routePath, matchRoute } from "../routes";
 import {
   AppFrame,
+  FrameWebBase,
   type AppFrameProps,
   type FrameSpace,
 } from "../shell/app-frame";
@@ -14,6 +15,7 @@ import {
   type ToolConnection,
 } from "../views/agents/join-prompt/join-view";
 import { agentServer, joinTools } from "./people";
+import { mountedStoryFrame } from "./frame-search";
 import { SpaceStoryLinks } from "./space-story-route";
 import styles from "./first-space-story.module.css";
 
@@ -102,18 +104,24 @@ export function FirstSpaceStory({
   area: "home" | "spaces";
   phone?: boolean;
 }) {
+  const webBase = useContext(FrameWebBase);
   return (
     <SpaceStoryLinks navigate={frame.onNavigate}>
       <AppFrame
-        {...frame}
+        {...mountedStoryFrame(
+          {
+            ...frame,
+            spaces: [space],
+            breadcrumb: {
+              ancestors: [{ label: space.name, href: space.href }],
+              current: "Overview",
+            },
+          },
+          webBase,
+        )}
         area={area}
-        spaces={[space]}
         spaceId={space.id}
         section="overview"
-        breadcrumb={{
-          ancestors: [{ label: space.name, href: space.href }],
-          current: "Overview",
-        }}
         scrollPhoneWorkspace
         scrollDesktopNavigation
       >

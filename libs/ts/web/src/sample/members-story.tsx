@@ -6,6 +6,7 @@ import {
 } from "./sample-destination";
 import { sampleCounts } from "./frame";
 import { matchRoute, routePath } from "../routes";
+import { routeIsVisible } from "../shell/route-navigation";
 
 import {
   useProvidedStorySession,
@@ -44,11 +45,14 @@ import type {
   MembersFilters,
   MemberTarget,
 } from "../views/people/members/model";
-import { useSettingsStoryNavigation } from "./settings";
+import {
+  useMountedSettingsStoryFrame,
+  useSettingsStoryNavigation,
+} from "./settings";
 import { Button } from "@lorebay/ui/button";
 import { SpaceLedger, type DirectorySpace } from "@lorebay/ui/space-card";
-import { AppFrame } from "../shell/app-frame";
-import { SampleAppFrame } from "./frame-search";
+import { AppFrame, FrameWebBase } from "../shell/app-frame";
+import { mountedStoryFrame, SampleAppFrame } from "./frame-search";
 import { member, person, world } from "@lorebay/ui/story-data";
 import { useContext, useRef, useState } from "react";
 import { DirectoryStory } from "./directory-story";
@@ -209,6 +213,12 @@ function MembersScenario({
   const recipientStory = state === "ownership-recipient";
   const storySession = useProvidedStorySession();
   const inheritedReader = useSpaceStoryReader();
+  const webBase = useContext(FrameWebBase);
+  const routedFrame = useRoutedSpaceFrame();
+  const routeScope = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    routedFrame ?? sharedFrame,
+  );
   const currentReader = inheritedReader?.signedIn;
   const readerId =
     access?.id ??
@@ -216,7 +226,8 @@ function MembersScenario({
   const readOnly =
     state === "read-only" ||
     access?.availability === "read-only" ||
-    inheritedReader?.namespaceHeld === true;
+    inheritedReader?.namespaceHeld === true ||
+    inheritedReader?.writable === false;
   const ownSession = useMemberSession();
   const session =
     incomingSession ??
@@ -243,9 +254,17 @@ function MembersScenario({
       : memberState.rows;
   const otherRequests = crew ? crewRequestRows(crewRequests) : [];
   const linkedFindings = session.findings;
-  const [availability, setAvailability] = useState(() =>
-    access?.availability === "offline" ? "offline" : initialState(state),
+  const [localAvailability, setAvailability] = useState(() =>
+    initialState(state),
   );
+  const availability =
+    access?.availability === "offline" ? "offline" : localAvailability;
+  const membersVisible = routeIsVisible(routeScope, "space_members");
+  const failure =
+    personalGone ||
+    !membersVisible ||
+    availability === "unknown" ||
+    availability === "no-access";
 
   function updateMembers<K extends keyof MemberState>(
     key: K,
@@ -309,7 +328,7 @@ function MembersScenario({
     "Viewer";
   const owner = readerRole === "Owner";
   const lead = owner || readerRole === "Admin";
-  const available = !readOnly && availability === "ready";
+  const available = !failure && !readOnly && availability === "ready";
   const writable = readerRole !== "Viewer" && available;
   const authority = { name: frameViewer.name, role: readerRole, writable };
   const savedGoals =
@@ -389,11 +408,6 @@ function MembersScenario({
       );
   }
 
-  const routedFrame = useRoutedSpaceFrame();
-  const routeScope = intersectSampleRouteScope(
-    useContext(SampleRouteScope),
-    routedFrame ?? base,
-  );
   const memberFrame = personal
     ? {
         namespace: personalSpaceNamespace,
@@ -421,8 +435,6 @@ function MembersScenario({
         taskWaitingDelta(originalTasks, taskRecords, frameViewer.name) +
           crewRequestDelta(readerId, crewRequests),
       ));
-  const failure =
-    personalGone || availability === "unknown" || availability === "no-access";
   const changing =
     dialog && "id" in dialog
       ? rows.find(({ id }) => id === dialog.id)
@@ -468,7 +480,8 @@ function MembersScenario({
       return;
     }
     const at = Date.now();
-    session.update((current = initialMembers) => {
+    const changed = session.update((prior) => {
+      const current = prior ?? initialMembers;
       const actor = current.rows.find(
         ({ id, left }) => id === readerId && !left,
       );
@@ -476,14 +489,14 @@ function MembersScenario({
         ({ id, left }) => id === record.id && !left,
       );
       if (!actor || (actor.role !== "Owner" && actor.role !== "Admin"))
-        return current;
+        return prior;
       if (
         subject &&
         !personRoleChoices(subject, current.rows, actor.role).some(
           (choice) => choice.role === role && !choice.disabled,
         )
       )
-        return current;
+        return prior;
       let updated = current;
       if (!subject) {
         const sponsor = current.rows.find(
@@ -494,7 +507,7 @@ function MembersScenario({
           (role !== "Contributor" && role !== "Viewer") ||
           (sponsor.role === "Viewer" && role !== "Viewer")
         )
-          return current;
+          return prior;
         const agent = sponsor.agents.find(({ id }) => id === record.id);
         if (
           agent &&
@@ -554,7 +567,7 @@ function MembersScenario({
       }
       return { ...updated, rows: nextRows, changedRoles };
     });
-    setReceipt(`${record.name} is now ${role}.`);
+    if (changed) setReceipt(`${record.name} is now ${role}.`);
   }
 
   function change(
@@ -605,7 +618,8 @@ function MembersScenario({
         [id, { lead: defaultOwner.id, offeredTo: alternate?.id }],
       ] as const;
     });
-    session.update((current = initialMembers) => {
+    const changed = session.update((prior) => {
+      const current = prior ?? initialMembers;
       const departing = current.rows.find(
         ({ id, left }) => id === person.id && !left,
       );
@@ -620,7 +634,7 @@ function MembersScenario({
           : (actor.role !== "Owner" && actor.role !== "Admin") ||
             (actor.role !== "Owner" && departing.role === "Owner"))
       )
-        return current;
+        return prior;
       const nextOwners = {
         ...Object.fromEntries(
           Object.entries(current.pendingGoals).map(([id, offer]) => [
@@ -631,7 +645,7 @@ function MembersScenario({
         ...Object.fromEntries(goalTransfers),
       };
       const owner = seniorCrewOwner(current.rows, departing.id);
-      if (departing.role === "Owner" && !owner) return current;
+      if (departing.role === "Owner" && !owner) return prior;
       const canPick =
         change.kind !== "viewer" &&
         removal.requests?.recipients?.some(
@@ -744,6 +758,7 @@ function MembersScenario({
         reason,
       );
     });
+    if (!changed) return;
     setDialog(undefined);
     if (change.kind === "leave") {
       if (storySession && currentReader?.access.id === person.id)
@@ -821,6 +836,7 @@ function MembersScenario({
     const frame = {
       ...settings,
       ...memberFrame,
+      ...routeScope,
       accountLinks: { personal: settings.personalLinks },
     };
     const directorySpace: DirectorySpace = {
@@ -839,14 +855,19 @@ function MembersScenario({
     return (
       <SpaceStoryLinks navigate={frame.onNavigate}>
         <AppFrame
-          {...frame}
+          {...mountedStoryFrame(
+            {
+              ...frame,
+              namespace: personalSpaceNamespace,
+              spaces: personalCurrent.listed ? [scope] : [],
+              breadcrumb: undefined,
+            },
+            webBase,
+          )}
           area="spaces"
-          namespace={personalSpaceNamespace}
           title="Spaces"
-          spaces={personalCurrent.listed ? [scope] : []}
           spaceId={undefined}
           section={undefined}
-          breadcrumb={undefined}
           scrollPhoneWorkspace
         >
           <SpaceLedger
@@ -1513,7 +1534,13 @@ function MembersScenario({
               personal ? { holderId: personalSpaceHolder.id } : undefined
             }
             visibility={spaceId === "research" ? "Private" : "Open"}
-            state={personalGone ? "unknown" : availability}
+            state={
+              personalGone
+                ? "unknown"
+                : !membersVisible
+                  ? "no-access"
+                  : availability
+            }
             unavailableReason={
               readOnly ? "This space is read-only." : undefined
             }
@@ -1577,28 +1604,34 @@ function MembersScenario({
                 rows.some(({ id, left }) => id === person.id && !left)
               )
                 return;
-              session.update((current = initialMembers) =>
-                current.rows.some(({ id, left }) => id === person.id && !left)
-                  ? current
-                  : {
-                      ...current,
-                      rows: [
-                        ...current.rows.filter(({ id }) => id !== person.id),
-                        {
-                          id: person.id,
-                          name: person.name,
-                          role,
-                          joined: "Nov 25",
-                          tasks: [],
-                          agents: [],
-                        },
-                      ],
-                      changedRoles: new Set(current.changedRoles).add(
-                        person.id,
-                      ),
+              const added = session.update((prior) => {
+                const current = prior ?? initialMembers;
+                const actor = current.rows.find(
+                  ({ id, left }) => id === readerId && !left,
+                );
+                if (
+                  actor?.role !== readerRole ||
+                  current.rows.some(({ id, left }) => id === person.id && !left)
+                )
+                  return prior;
+                return {
+                  ...current,
+                  rows: [
+                    ...current.rows.filter(({ id }) => id !== person.id),
+                    {
+                      id: person.id,
+                      name: person.name,
+                      role,
+                      joined: "Nov 25",
+                      tasks: [],
+                      agents: [],
                     },
-              );
-              setReceipt(`${person.name} was added to ${space.name}.`);
+                  ],
+                  changedRoles: new Set(current.changedRoles).add(person.id),
+                };
+              });
+              if (added)
+                setReceipt(`${person.name} was added to ${space.name}.`);
             }}
             onChange={change}
             onDecideJoin={(id, approve) => {
@@ -1612,12 +1645,25 @@ function MembersScenario({
                 (agent) => agent.join?.id === id,
               );
               if (!sponsor || !applicant) return;
-              session.update((current = initialMembers) => {
+              const decided = session.update((prior) => {
+                const current = prior ?? initialMembers;
                 const actor = current.rows.find(
                   (row) => row.id === readerId && !row.left,
                 );
-                if (actor?.role !== "Owner" && actor?.role !== "Admin")
-                  return current;
+                const pending = current.rows.some(
+                  (row) =>
+                    row.id === sponsor.id &&
+                    !row.left &&
+                    row.agents.some(
+                      (agent) =>
+                        agent.id === applicant.id && agent.join?.id === id,
+                    ),
+                );
+                if (
+                  !pending ||
+                  (actor?.role !== "Owner" && actor?.role !== "Admin")
+                )
+                  return prior;
                 return {
                   ...current,
                   rows: current.rows.map((row) =>
@@ -1643,6 +1689,7 @@ function MembersScenario({
                   ),
                 };
               });
+              if (!decided) return;
               if (!approve)
                 setAddress((current) => ({ ...current, record: undefined }));
               setReceipt(
@@ -1794,7 +1841,7 @@ export function OrgMembersStory({
       )
     );
   }
-  const frame = settingsStoryFrame(
+  const { mountedFrame } = useMountedSettingsStoryFrame(
     undefined,
     {
       onNavigate: follow,
@@ -1805,8 +1852,8 @@ export function OrgMembersStory({
   );
   return (
     <SettingsFrame
-      {...frame}
-      viewer={person(viewerId) ?? frame.viewer}
+      {...mountedFrame}
+      viewer={person(viewerId) ?? mountedFrame.viewer}
       title="Members"
       screen="members"
       composition="organization"
@@ -1830,7 +1877,7 @@ export function OrgMembersStory({
         page={{ number: page, size: pageSize, total: visible.length }}
         onPageChange={setPage}
         selectedUsername={selected}
-        onNavigate={follow}
+        onNavigate={mountedFrame.onNavigate}
         offline={offline}
       >
         {current && (
@@ -1841,7 +1888,7 @@ export function OrgMembersStory({
             member={current}
             canManage={canManage}
             canReadRegistry={canManage}
-            onNavigate={follow}
+            onNavigate={mountedFrame.onNavigate}
             roleChange={{
               core: (target, role) => {
                 if (!canManage || !targetRecord(target))

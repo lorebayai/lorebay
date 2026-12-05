@@ -2,14 +2,17 @@ import { matchRoute, routePath, routes } from "../routes";
 import type { Surface } from "../api/discovery";
 
 import type { SettingsFrameData } from "../shell/settings-frame";
+import { FrameWebBase } from "../shell/app-frame";
 import { Button } from "@lorebay/ui/button";
 import { FocusedPage } from "@lorebay/ui/focused-page";
 import { Logo } from "@lorebay/ui/logo";
 import { world } from "@lorebay/ui/story-data";
 import { createContext, useContext, useState } from "react";
 import { sharedFrame } from "./frame";
-import { withStorySearch } from "./frame-search";
+import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import {
+  intersectSampleRouteScope,
+  SampleRouteScope,
   useSampleDestination,
   type DestinationFrame,
 } from "./sample-destination";
@@ -60,13 +63,25 @@ export const RoutedSettingsStory = createContext<
 
 export function useSettingsStoryNavigation(released?: ReadonlySet<Surface>) {
   const scope = useContext(RoutedSettingsStory);
+  const routeScope = useContext(SampleRouteScope);
   const record = useSampleDestination();
   const [destination, setDestination] = useState<string>();
   const origin = { session: scope?.session, signedIn: scope?.signedIn };
   const openRecord =
     scope?.openRecord ??
     ((href: string) => {
-      record.open(href, { ...(scope?.frame ?? sharedFrame), released }, origin);
+      const frame = scope?.frame ?? sharedFrame;
+      record.open(
+        href,
+        {
+          ...frame,
+          ...intersectSampleRouteScope(
+            routeScope,
+            intersectSampleRouteScope(frame, { released }),
+          ),
+        },
+        origin,
+      );
     });
   function navigate(href: string) {
     if (scope?.follow(href)) return;
@@ -147,9 +162,36 @@ export function settingsStoryFrame(
   callbacks: Parameters<typeof settingsStoryData>[1],
   scope?: SettingsStoryScope,
   openRecord?: (href: string) => void,
+  routeScope?: Parameters<typeof intersectSampleRouteScope>[0],
 ): SettingsFrameData {
+  const frame = settingsStoryData(released, callbacks, scope);
   return withStorySearch(
-    settingsStoryData(released, callbacks, scope),
+    { ...frame, ...intersectSampleRouteScope(frame, routeScope) },
     openRecord,
   );
+}
+
+export function useMountedSettingsStoryFrame(
+  released: Parameters<typeof settingsStoryFrame>[0],
+  callbacks: Parameters<typeof settingsStoryFrame>[1],
+  scope?: SettingsStoryScope,
+  openRecord?: (href: string) => void,
+) {
+  const webBase = useContext(FrameWebBase);
+  const routeScope = useContext(SampleRouteScope);
+  const frame = settingsStoryFrame(
+    released,
+    callbacks,
+    scope,
+    openRecord,
+    routeScope,
+  );
+  const { accountLinks, ...mountedFrame } = mountedStoryFrame(
+    { ...frame, accountLinks: { personal: frame.personalLinks } },
+    webBase,
+  );
+  return {
+    frame,
+    mountedFrame: { ...mountedFrame, personalLinks: accountLinks.personal },
+  };
 }

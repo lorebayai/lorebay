@@ -3444,7 +3444,7 @@ function SpaceStoryRouteBody({
     view = undefined;
   } else if (settingsDestination) {
     function followSettings(target: string) {
-      const next = sampleNavigationAddress(webBase, target, routeScope);
+      const next = packageRouteAddress(target, routeScope);
       if (!next || !isSampleDestination(next.id)) return false;
       navigate(next.href);
       return true;

@@ -42,7 +42,12 @@ import {
   type SettingsFrameData,
 } from "../shell/settings-frame";
 import { useMedia } from "@lorebay/ui/goal-live-road";
-import { followSampleLink, SampleFrameReplaced } from "./sample-destination";
+import {
+  followSampleLink,
+  SampleFrameReplaced,
+  SampleRouteScope,
+  sampleRouteAddress,
+} from "./sample-destination";
 import {
   mountedStoryFrame,
   SampleAppFrame,
@@ -277,6 +282,7 @@ export function InboxStory({
   onRoutedNavigate,
 }: Scenario) {
   const webBase = useContext(FrameWebBase);
+  const routeScope = useContext(SampleRouteScope);
   const reader = linkedFrame?.viewer.name ?? world.me.name;
   const addressed = linkedQueue?.addressedActivity;
   const assignmentHistory = linkedQueue?.assignmentHistory ?? [];
@@ -731,11 +737,15 @@ export function InboxStory({
           ? "launch"
           : undefined;
 
+  function navigateMounted(href: string) {
+    const target = sampleRouteAddress(webBase, href, routeScope);
+    if (!target) return false;
+    if (!me.followPersonalLink(target.href)) navigate(target.href);
+    return true;
+  }
+
   function observeLink(event: MouseEvent<HTMLDivElement>) {
-    followSampleLink(event, (href) => {
-      if (!me.followPersonalLink(href)) navigate(href);
-      return true;
-    });
+    followSampleLink(event, navigateMounted, true);
   }
 
   function undo(id: string) {
@@ -763,6 +773,7 @@ export function InboxStory({
     requestWaits(request, outcomes, held),
   );
   const frame = {
+    ...routeScope,
     rail: sample.rail,
     namespace: linkedFrame?.namespace ?? sample.namespace,
     viewer: linkedFrame?.viewer ?? sample.viewer,
@@ -899,7 +910,7 @@ export function InboxStory({
         count={waiting.length}
         counts={me.frame.counts}
         namespaceId={world.org.slug}
-        navigation={sampleNavigation(me.frame, navigate, !offline)}
+        navigation={sampleNavigation(me.frame, navigateMounted, !offline)}
         decisions={Object.fromEntries(
           [...actionableRequests].map(([id, request]) => [
             id,
@@ -1162,6 +1173,8 @@ export function OwnAgentInboxStory({
   dailyLimit?: boolean;
   landed?: OwnAgentLanded;
 }) {
+  const webBase = useContext(FrameWebBase);
+  const routeScope = useContext(SampleRouteScope);
   const narrow = useMedia(settingsCompactViewport);
   const phone = phoneStory || narrow;
   const grouped = landed === "grouped";
@@ -1205,7 +1218,8 @@ export function OwnAgentInboxStory({
     : outcome
       ? 0
       : 1;
-  const frame: InboxFrameOptions = {
+  const frame = {
+    ...routeScope,
     rail: sharedFrame.rail,
     namespace: sharedFrame.namespace,
     viewer: ownAgentViewer,
@@ -1218,11 +1232,12 @@ export function OwnAgentInboxStory({
     onSearchSelect: ({ id }) => {
       setDestination(id);
     },
-  };
+  } satisfies InboxFrameOptions & typeof routeScope;
+  const mountedFrame = mountedStoryFrame(frame, webBase);
   const inbox = (
     <InboxView
       phone={phone}
-      frame={frame}
+      frame={mountedFrame}
       singleKeyShortcuts={shortcuts}
       onSingleKeyShortcutsChange={setShortcuts}
       requests={requests}
@@ -1261,7 +1276,7 @@ export function OwnAgentInboxStory({
       count={waiting}
       counts={sampleCounts(waiting)}
       namespaceId={world.org.slug}
-      navigation={sampleNavigation(frame, setDestination)}
+      navigation={sampleNavigation(frame, mountedFrame.onNavigate)}
       decisions={Object.fromEntries(
         [request, otherRequest].map((item) => [item.id, decisionActions(item)]),
       )}

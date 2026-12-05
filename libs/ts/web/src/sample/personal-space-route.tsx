@@ -2,7 +2,7 @@ import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
 import { routePath } from "../routes";
 import { SpaceOverviewView } from "../views/spaces/spaces/space-overview/space-overview-view";
-import { AppFrame, type FrameSpace } from "../shell/app-frame";
+import { AppFrame, FrameWebBase, type FrameSpace } from "../shell/app-frame";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { PageListState } from "../shell/state-view";
 import { PageHeader } from "@lorebay/ui/page-header";
@@ -23,6 +23,7 @@ import { contentWritable, type SpaceAccess } from "./space-access";
 import { useSpaceMenu } from "./space-menu";
 import { personalSettingsLinks, SettingsStoryDestination } from "./settings";
 import { emptyHomeWidgets } from "./space-home";
+import { mountedStoryFrame } from "./frame-search";
 import type { SpaceData } from "./space-settings-story";
 import {
   RoutedSpaceStory,
@@ -307,6 +308,7 @@ function PersonalSpacePage({
   navigate: (href: string) => void;
 }) {
   const frame = { ...sharedFrame, ...useContext(SampleRouteScope) };
+  const webBase = useContext(FrameWebBase);
   const reader = useSpaceStoryReader();
   const [shortcuts, setShortcuts] = useState(true);
   const { record, space, listed, holder, agents, code } =
@@ -344,15 +346,29 @@ function PersonalSpacePage({
   return (
     <>
       <AppFrame
-        {...frame}
-
-        namespace={session.personalNamespace}
+        {...mountedStoryFrame(
+          {
+            ...frame,
+            namespace: session.personalNamespace,
+            spaces: listed ? [space] : [],
+            breadcrumb:
+              page.kind === "namespace"
+                ? undefined
+                : page.kind === "overview"
+                  ? { ancestors: [], current: space.name }
+                  : {
+                      ancestors: [{ label: space.name, href: space.href }],
+                      current: empty?.label ?? "Knowledge",
+                    },
+            onNavigate: navigate,
+            ...spaceMenu.frame(listed ? [space] : [], navigate),
+          },
+          webBase,
+        )}
         viewer={session.personalIdentity?.viewer ?? sharedFrame.viewer}
         counts={sampleCounts(0)}
         searchGroups={[]}
-
         area={page.kind === "namespace" ? page.area : "spaces"}
-        spaces={listed ? [space] : []}
         spaceId={listed && inSpace ? space.id : undefined}
         section={
           listed && inSpace
@@ -364,28 +380,15 @@ function PersonalSpacePage({
             : undefined
         }
         title={page.kind === "namespace" ? empty?.label : undefined}
-        breadcrumb={
-          page.kind === "namespace"
-            ? undefined
-            : page.kind === "overview"
-              ? { ancestors: [], current: space.name }
-              : {
-                  ancestors: [{ label: space.name, href: space.href }],
-                  current: empty?.label ?? "Knowledge",
-                }
-        }
-
         spacePageLayout={inSpace}
         singleKeyShortcuts={shortcuts}
         onSingleKeyShortcutsChange={setShortcuts}
         onSearchSelect={({ id }) => {
           navigate(id);
         }}
-        onNavigate={navigate}
         onSignOut={() => {
           navigate(routePath("sign_in"));
         }}
-        {...spaceMenu.frame(listed ? [space] : [], navigate)}
       >
         {({ compact }) =>
           empty ? (

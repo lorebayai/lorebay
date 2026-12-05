@@ -7,7 +7,6 @@ import { FrameWebBase, type AppFrameProps } from "../shell/app-frame";
 import {
   followSampleLink,
   packageRouteAddress,
-  sampleNavigationAddress,
   sampleRouteAddress,
   useSampleDestination,
   type DestinationOrigin,
@@ -37,6 +36,7 @@ export type MeFrame = Pick<
   | "accountLinks"
   | "onNavigate"
   | "released"
+  | "restrictedTo"
   | "phoneNotificationsSummary"
   | "appearance"
 > &
@@ -142,10 +142,6 @@ export function useSampleMe<T extends MeFrame>(
   function openRecord(href: string) {
     destination.open(href, recordFrame, recordOrigin);
   }
-  function navigate(address: string) {
-    const target = sampleNavigationAddress(base, address, frame);
-    if (target) navigatePackage(target.href);
-  }
   function navigateMounted(href: string) {
     const target = sampleRouteAddress(base, href, frame);
     if (target) navigatePackage(target.href);
@@ -180,7 +176,7 @@ export function useSampleMe<T extends MeFrame>(
       personalLinks={personalLinks}
       screen={screen}
       origin={recordOrigin}
-      onNavigate={navigate}
+      onNavigate={navigatePackage}
       openRecord={openRecord}
       recordActive={active}
       record={record}
@@ -224,7 +220,6 @@ export function useSampleMe<T extends MeFrame>(
   }
   return {
     frame,
-    navigate,
     navigatePackage,
     navigateMounted,
     linksToMe,

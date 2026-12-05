@@ -81,7 +81,7 @@ import {
 } from "./account";
 
 import {
-  settingsStoryFrame,
+  useMountedSettingsStoryFrame,
   SettingsStoryDestination,
   useSettingsStoryNavigation,
 } from "./settings";
@@ -95,17 +95,19 @@ export function useAccountStory(state: string) {
   const restore = useCallback(() => {
     setReady(true);
   }, []);
+  const { frame, mountedFrame } = useMountedSettingsStoryFrame(
+    undefined,
+    {
+      onNavigate: navigate,
+      singleKeyShortcuts,
+      onSingleKeyShortcutsChange,
+    },
+    scope,
+    openRecord,
+  );
   return {
-    frame: settingsStoryFrame(
-      undefined,
-      {
-        onNavigate: navigate,
-        singleKeyShortcuts,
-        onSingleKeyShortcutsChange,
-      },
-      scope,
-      openRecord,
-    ),
+    frame,
+    mountedFrame,
     scope,
     recordPage,
     openRecord,
@@ -140,6 +142,7 @@ const previews = {
 export function AppearanceStory({ state }: Args) {
   const {
     frame,
+    mountedFrame,
     scope,
     sideState,
     restore,
@@ -255,7 +258,7 @@ export function AppearanceStory({ state }: Args) {
     >
       <AppearanceView
         frame={{
-          ...frame,
+          ...mountedFrame,
           appearance: {
             value: preferences.theme,
             onValueChange: (theme) => {
@@ -493,6 +496,7 @@ export function SecurityStory({
   const phone = useMedia(settingsCompactViewport);
   const {
     frame,
+    mountedFrame,
     scope,
     sideState,
     restore,
@@ -925,8 +929,11 @@ export function SecurityStory({
     <SecurityView
       frame={
         confirmedEmail
-          ? { ...frame, viewer: { ...frame.viewer, email: confirmedEmail } }
-          : frame
+          ? {
+              ...mountedFrame,
+              viewer: { ...mountedFrame.viewer, email: confirmedEmail },
+            }
+          : mountedFrame
       }
       state={receiptOffline ? "offline" : sideState}
       section={state.startsWith("sessions") ? "sessions" : undefined}
@@ -1043,6 +1050,7 @@ function tokenSelection(state: string) {
 export function TokensStory({ state }: Args) {
   const {
     frame,
+    mountedFrame,
     scope,
     sideState,
     restore,
@@ -1203,7 +1211,7 @@ export function TokensStory({ state }: Args) {
     );
   return (
     <TokensView
-      frame={frame}
+      frame={mountedFrame}
       state={sideState}
       onRetry={restore}
       onBack={restore}
