@@ -1,0 +1,980 @@
+"use client";
+
+import { AgentMark } from "@lorebay/ui/agent-mark";
+import { AnswerOptions } from "@lorebay/ui/answer-options";
+import { Button } from "@lorebay/ui/button";
+import { Card } from "@lorebay/ui/card";
+import { FocusedPage } from "@lorebay/ui/focused-page";
+import { Logo } from "@lorebay/ui/logo";
+import { Notice } from "@lorebay/ui/notice";
+import { Skeleton } from "@lorebay/ui/skeleton";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { ArrowLeft } from "lucide-react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  viewStateKey,
+  allowedRouteHref,
+  routeIsVisible,
+  sceneRouteHref,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import type { DecisionDetails } from "../request";
+import { requestTargetHref } from "../request-target";
+import { taskDeclineDetails } from "../../tasks/task-page/model";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { OfflineNotice } from "../../../../shell/state-view";
+import {
+  declineKnowledge,
+  ReasonForm,
+  type DecisionReason,
+} from "../waiting-on-you/decision-reason";
+import {
+  ownAgentApprovalSettled,
+  type OwnAgentApproval,
+} from "../own-agent-approval/model";
+import { OwnAgentApprovalView } from "../own-agent-approval/own-agent-approval-view";
+import { ResultVerdictActions } from "../waiting-on-you/result-verdict";
+import {
+  Evidence,
+  goalProofAccessKey,
+  PersonMark,
+  Provenance,
+  TargetLink,
+} from "./evidence";
+import {
+  claimedChecks,
+  decisionVersion,
+  goalProofKey,
+  matchedClaimPasses,
+  stepUpChannel,
+  type RelayState,
+  type StepUpDecision,
+  type StepUpForm,
+  type StepUpReceipt,
+  type StepUpRequest,
+  type StepUpState,
+} from "./model";
+import css from "./step-up.module.css";
+
+type DecisionRequest = StepUpRequest & {
+  subject: Exclude<StepUpRequest["subject"], { kind: "own-agent" }>;
+};
+
+export type StepUpViewProps = SceneNavigation & {
+  view: StepUpState;
+  requestId: string;
+  targetId: string;
+  duplicateTaskKeys?: ReadonlySet<string>;
+  phone?: boolean;
+  canDecide: boolean;
+  online: boolean;
+  initialForm?: StepUpForm;
+  focusReceipt?: boolean;
+  inboxHref?: string;
+  onBack?: () => void;
+  onRecovery?: () => void;
+  onDecide: (decision: StepUpDecision) => void;
+  onRetract: (requestId: string) => void;
+  onUndo: (requestId: string) => void;
+};
+
+function Frame({
+  title,
+  heading,
+  status,
+  wide,
+  children,
+}: {
+  title: string;
+  heading?: RefObject<HTMLHeadingElement | null>;
+  status?: string;
+  wide?: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <FocusedPage
+      fullScreen
+      appearance="decision"
+      className={css.frame}
+      width={wide ? "wide" : "standard"}
+      brand={<Logo size="lg" />}
+      title={
+        <h1 ref={heading} tabIndex={heading ? -1 : undefined}>
+          {title}
+        </h1>
+      }
+      status={status}
+    >
+      <div className={css.content}>{children}</div>
+    </FocusedPage>
+  );
+}
+
+function InboxLink({
+  href,
+  phone,
+  quiet = true,
+}: {
+  href?: string;
+  phone?: boolean;
+  quiet?: boolean;
+}) {
+  if (!href) return null;
+  return (
+    <Button
+      render={<a href={href} />}
+      variant={quiet ? "ghost" : "secondary"}
+      size={phone ? "touch" : "lg"}
+    >
+      Back to Inbox
+    </Button>
+  );
+}
+
+function Loading() {
+  return (
+    <main aria-busy className={css.loadingPage}>
+      <VisuallyHidden render={<h1 />}>Loading the request…</VisuallyHidden>
+      <VisuallyHidden role="status">Loading the request…</VisuallyHidden>
+      <Card className={css.loading} aria-hidden="true">
+        <Skeleton className={css.loadingTitle} />
+        <div className={css.loadingByline}>
+          <Skeleton shape="block" />
+          <Skeleton />
+        </div>
+        <Skeleton shape="block" />
+        <Skeleton shape="block" />
+        <Skeleton shape="block" />
+      </Card>
+    </main>
+  );
+}
+
+function Receipt({
+  receipt,
+  focusWhenOpened,
+}: {
+  receipt: StepUpReceipt;
+  focusWhenOpened?: RefObject<boolean>;
+}) {
+  const notice = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (focusWhenOpened?.current) notice.current?.focus();
+  }, [focusWhenOpened]);
+  return (
+    <div
+      className={css.receipt}
+      tabIndex={focusWhenOpened ? -1 : undefined}
+      ref={notice}
+    >
+      <Notice tone="success" title={receipt.title}>
+        <p>
+          by {receipt.actor.name} {receipt.channel} ·{" "}
+          <time dateTime={receipt.dateTime}>{receipt.time}</time>
+        </p>
+      </Notice>
+      {receipt.detail && <p>{receipt.detail}</p>}
+    </div>
+  );
+}
+
+function reasonFor(request: DecisionRequest): DecisionReason {
+  const fallback: Omit<DecisionReason, "submit"> = {
+    label: "Why decline?",
+    variant: "optional",
+    options: [],
+  };
+  switch (request.subject.kind) {
+    case "goal":
+      return {
+        label: "What remains?",
+        variant: "required",
+        options: [],
+        submit: "Keep goal open",
+      };
+    case "goal-change":
+      return { ...fallback, submit: "Decline goal change" };
+    case "rule":
+      return {
+        label: "Note",
+        variant: "optional",
+        options: declineKnowledge,
+        submit: "Decline Rule change",
+      };
+    case "gate":
+      return { ...fallback, submit: "Decline payment" };
+    case "removal":
+      return { ...fallback, submit: "Decline removal" };
+    case "result":
+      return { ...fallback, submit: "Decline result" };
+  }
+}
+
+function DecisionScreen({
+  request,
+  receipt,
+  initialForm,
+  focusReceipt,
+  phone = false,
+  navigation,
+  webBase = "",
+  duplicateTaskKeys,
+  onDecide,
+  inboxHref,
+  canDecide,
+  online,
+  onRecovery,
+}: Pick<
+  StepUpViewProps,
+  | "initialForm"
+  | "focusReceipt"
+  | "phone"
+  | "navigation"
+  | "webBase"
+  | "duplicateTaskKeys"
+  | "onDecide"
+  | "inboxHref"
+  | "canDecide"
+  | "online"
+  | "onRecovery"
+> & {
+  request: DecisionRequest;
+  receipt?: StepUpReceipt;
+}) {
+  const { subject } = request;
+  const [editor, setEditor] = useState(
+    initialForm ? { form: initialForm, focusOnOpen: false } : null,
+  );
+  const form = editor?.form ?? null;
+  const [passed, setPassed] = useState<ReadonlySet<string>>(() => new Set());
+  const decline = useRef<HTMLButtonElement>(null);
+  const decided = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const size = phone ? "touch" : "lg";
+  const disabled = !canDecide || !online;
+  const passes =
+    subject.kind === "goal" ? matchedClaimPasses(subject.preview, passed) : [];
+  const outstanding =
+    subject.kind === "goal"
+      ? claimedChecks(subject.preview).length - passes.length
+      : 0;
+  const [refusal, setRefusal] = useState<string>();
+  const title = receipt
+    ? "Already decided"
+    : form === "decline" && "declineTitle" in subject
+      ? subject.declineTitle
+      : form === "changes" && subject.kind === "result"
+        ? subject.changesTitle
+        : subject.title;
+  const consequence =
+    form === "changes"
+      ? `${request.asker.name} gets your reason. The task is Returned.`
+      : form === "decline" && subject.kind === "result"
+        ? "The task stays Done and leaves To review."
+        : form
+          ? undefined
+          : subject.consequence;
+
+  useLayoutEffect(() => {
+    if (receipt && (decided.current || focusReceipt)) heading.current?.focus();
+  }, [focusReceipt, receipt]);
+
+  function decide(
+    action: Exclude<StepUpDecision["action"], "answered">,
+    reason?: string,
+    details?: DecisionDetails,
+  ) {
+    if (
+      disabled ||
+      receipt ||
+      decided.current ||
+      (action === "confirm" && outstanding > 0)
+    )
+      return;
+    const decline =
+      subject.kind === "result" && action === "declined"
+        ? taskDeclineDetails(
+            details,
+            request.target.objectKey ?? "",
+            duplicateTaskKeys,
+          )
+        : undefined;
+    if (subject.kind === "result" && action === "declined" && !decline) {
+      setRefusal(
+        "Choose a reason and enter another task in this space for a duplicate.",
+      );
+      return;
+    }
+    decided.current = true;
+    onDecide({
+      requestId: request.id,
+      action,
+      channel: stepUpChannel(request.openedFrom),
+      version: decisionVersion(subject),
+      termsVersion:
+        subject.kind === "goal-change" ? subject.termsVersion : undefined,
+      ...(subject.kind === "goal" && action === "confirm" ? { passes } : {}),
+      reason:
+        action === "declined" && subject.kind === "result"
+          ? undefined
+          : reason || undefined,
+      details: decline ?? details,
+    });
+  }
+
+  function setForm(form: StepUpForm | null) {
+    setEditor(form ? { form, focusOnOpen: true } : null);
+  }
+
+  return (
+    <Frame title={title} heading={heading} status={receipt?.title} wide>
+      <Provenance
+        request={request}
+        showOpening={!receipt}
+        navigation={navigation}
+        showTargetKey={subject.kind !== "gate"}
+      />
+      {!online && canDecide && !receipt && (
+        <OfflineNotice onRetry={onRecovery}>
+          Reconnect to decide on this request.
+        </OfflineNotice>
+      )}
+      {request.claim && (
+        <figure className={css.claim}>
+          <figcaption>{request.asker.name}’s claim</figcaption>
+          <blockquote>
+            <q>{request.claim}</q>
+          </blockquote>
+        </figure>
+      )}
+      <section className={css.evidence} aria-label="What you’re deciding">
+        <Evidence
+          request={request}
+          base={webBase}
+          navigation={navigation}
+          passed={passed}
+          mayCheck={canDecide && !receipt}
+          disabled={!online}
+          onCheck={(id, checked) => {
+            setPassed((current) => {
+              const next = new Set(current);
+              if (checked) next.add(id);
+              else next.delete(id);
+              return next;
+            });
+          }}
+        />
+      </section>
+      {receipt ? (
+        <>
+          <Receipt receipt={receipt} />
+          <div className={css.actions}>
+            <InboxLink href={inboxHref} phone={phone} />
+          </div>
+        </>
+      ) : !canDecide ? (
+        <p className={css.next}>This request is read-only.</p>
+      ) : (
+        <>
+          {refusal && (
+            <Notice tone="danger" role="alert">
+              {refusal}
+            </Notice>
+          )}
+          {consequence && <p className={css.next}>{consequence}</p>}
+          {subject.kind === "result" ? (
+            <ResultVerdictActions
+              asker={request.asker.name}
+              phone={phone}
+              stacked
+              focused={{
+                disabled,
+                currentTaskKey: request.target.objectKey,
+                focusOnOpen: editor?.focusOnOpen,
+              }}
+              mode={form}
+              onModeChange={setForm}
+              acceptLabel={subject.confirm}
+              editorKeys={{
+                decline: String(subject.result.task.result.version),
+                changes: String(subject.result.task.result.version),
+              }}
+              currentTaskKey={request.target.objectKey}
+              onDecide={(verdict, reason, _pointer, details) => {
+                decide(
+                  verdict === "accepted" ? "confirm" : verdict,
+                  reason,
+                  details,
+                );
+              }}
+            />
+          ) : form ? (
+            <ReasonForm
+              form={reasonFor(request)}
+              phone={phone}
+              stacked
+              focused={{ disabled, focusOnOpen: editor?.focusOnOpen }}
+              send={(reason) => {
+                decide("declined", reason);
+              }}
+              cancel={() => {
+                setForm(null);
+                requestAnimationFrame(() => decline.current?.focus());
+              }}
+            />
+          ) : (
+            <div className={css.actions}>
+              <Button
+                variant="primary"
+                size={size}
+                disabled={disabled || outstanding > 0}
+                onClick={() => {
+                  decide("confirm");
+                }}
+              >
+                {subject.confirm}
+                {outstanding > 0 && ` · ${String(outstanding)} to check`}
+              </Button>
+              <Button
+                ref={decline}
+                variant="ghost"
+                size={size}
+                disabled={disabled}
+                onClick={() => {
+                  setForm("decline");
+                }}
+              >
+                {subject.kind === "goal" ? "Not yet…" : "Decline…"}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </Frame>
+  );
+}
+
+function OwnAgentScreen({
+  request,
+  approval,
+  receipt,
+  focusReceipt,
+  phone = false,
+  inboxHref,
+  canDecide,
+  online,
+  onDecide,
+  onRecovery,
+}: Pick<
+  StepUpViewProps,
+  | "focusReceipt"
+  | "phone"
+  | "inboxHref"
+  | "canDecide"
+  | "online"
+  | "onDecide"
+  | "onRecovery"
+> & {
+  request: StepUpRequest;
+  approval: OwnAgentApproval;
+  receipt?: StepUpReceipt;
+}) {
+  const page = useRef<HTMLElement>(null);
+  const channel = stepUpChannel(request.openedFrom);
+  const open = !receipt && !ownAgentApprovalSettled(approval);
+  const disabled = !canDecide || !online || !open;
+
+  useLayoutEffect(() => {
+    if (receipt && focusReceipt)
+      page.current?.querySelector<HTMLElement>("[data-pane-heading]")?.focus();
+  }, [focusReceipt, receipt]);
+
+  return (
+    <main ref={page} className={css.ownAgent} data-phone={phone || undefined}>
+      <div className={css.ownAgentColumn}>
+        <div className={css.ownAgentHead}>
+          <div className={css.ownAgentBrand}>
+            <Logo />
+          </div>
+          {!online && canDecide && open && (
+            <OfflineNotice onRetry={onRecovery}>
+              Reconnect to decide on this request.
+            </OfflineNotice>
+          )}
+        </div>
+        <OwnAgentApprovalView
+          approval={approval}
+          presentation="step-up"
+          phone={phone}
+          resolution={
+            receipt ? (
+              <Receipt receipt={receipt} />
+            ) : !canDecide ? (
+              <p className={css.next}>This request is read-only.</p>
+            ) : undefined
+          }
+          disabled={!online}
+          onApprove={() => {
+            if (!disabled)
+              onDecide({ requestId: request.id, channel, action: "confirm" });
+          }}
+          onDecline={(reason) => {
+            if (!disabled)
+              onDecide({
+                requestId: request.id,
+                channel,
+                action: "declined",
+                reason,
+              });
+          }}
+        />
+        {inboxHref && (
+          <Button
+            render={<a href={inboxHref} />}
+            variant="ghost"
+            size="page-action"
+            leadingIcon={ArrowLeft}
+          >
+            Back to Inbox
+          </Button>
+        )}
+      </div>
+    </main>
+  );
+}
+
+function RelayScreen({
+  view,
+  navigation,
+  phone,
+  inboxHref,
+  online,
+  canDecide,
+  onDecide,
+  onRetract,
+  onUndo,
+  onRecovery,
+}: Pick<
+  StepUpViewProps,
+  | "phone"
+  | "inboxHref"
+  | "online"
+  | "navigation"
+  | "canDecide"
+  | "onDecide"
+  | "onRetract"
+  | "onUndo"
+  | "onRecovery"
+> & {
+  view: RelayState;
+}) {
+  const { state, question, relay } = view;
+  const action = useRef<HTMLButtonElement>(null);
+  const acted = useRef(false);
+  const disabled = !canDecide || !online;
+  const size = phone ? "touch" : "lg";
+
+  useLayoutEffect(() => {
+    if (acted.current) action.current?.focus();
+  }, [state]);
+
+  return (
+    <Frame title={question.title} wide>
+      <Provenance request={question} navigation={navigation} />
+      {!online && canDecide && state !== "answered" && (
+        <OfflineNotice onRetry={onRecovery}>
+          Reconnect to answer this question.
+        </OfflineNotice>
+      )}
+      {view.state === "answered" ? (
+        <Receipt receipt={view.receipt} focusWhenOpened={acted} />
+      ) : (
+        <section className={css.evidence} aria-label="Answer">
+          {state === "relayed" ? (
+            <>
+              <p>
+                <strong>Answered · {relay.reading}</strong>
+              </p>
+              <p className={css.author}>
+                <span>In chat, relayed by</span>
+                <AgentMark
+                  name={relay.agent.name}
+                  harness={relay.agent.harness}
+                  tone={relay.agent.tone}
+                />
+                <span>({relay.tool}) for</span>
+                <PersonMark person={relay.actor} />
+                <span>
+                  {relay.actor.name} ·{" "}
+                  <time dateTime={relay.dateTime}>{relay.time}</time>
+                </span>
+              </p>
+              <dl className={css.facts}>
+                <div>
+                  <dt>{relay.actor.name}’s reply</dt>
+                  <dd>
+                    <q>{relay.reply}</q>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{relay.agent.name} read it as</dt>
+                  <dd>
+                    <q>{relay.reading}</q>
+                  </dd>
+                </div>
+              </dl>
+            </>
+          ) : (
+            <p role="status">
+              {state === "taken-back" ? (
+                <strong>Taken back</strong>
+              ) : (
+                "The question is waiting on you again."
+              )}
+            </p>
+          )}
+        </section>
+      )}
+      <div className={css.actions}>
+        {canDecide && state === "relayed" && (
+          <Button
+            ref={action}
+            size={size}
+            disabled={disabled}
+            onClick={() => {
+              acted.current = true;
+              onRetract(question.id);
+            }}
+          >
+            Not me
+          </Button>
+        )}
+        {canDecide && state === "taken-back" && (
+          <Button
+            ref={action}
+            size={size}
+            disabled={disabled}
+            onClick={() => {
+              acted.current = true;
+              onUndo(question.id);
+            }}
+          >
+            Undo
+          </Button>
+        )}
+        {canDecide && state === "reopened" && (
+          <OpenQuestionActions
+            question={question}
+            size={size}
+            disabled={disabled}
+            focusOnOpen={acted}
+            send={(answer) => {
+              acted.current = true;
+              onDecide({
+                requestId: question.id,
+                action: "answered",
+                answer,
+                channel: stepUpChannel(question.openedFrom),
+              });
+            }}
+          />
+        )}
+        {state !== "taken-back" && <InboxLink href={inboxHref} phone={phone} />}
+      </div>
+    </Frame>
+  );
+}
+
+function OpenQuestionActions({
+  question,
+  size,
+  disabled,
+  focusOnOpen,
+  send,
+}: {
+  question: RelayState["question"];
+  size: "lg" | "touch";
+  disabled: boolean;
+  focusOnOpen: RefObject<boolean>;
+  send: (
+    answer: Extract<StepUpDecision, { action: "answered" }>["answer"],
+  ) => void;
+}) {
+  const [selection, setSelection] = useState<string>();
+  const options = useRef<HTMLDivElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
+  const returningTo = useRef<string>(undefined);
+  const picked = question.options.find(({ id }) => id === selection);
+
+  useLayoutEffect(() => {
+    if (selection) {
+      confirm.current?.focus();
+      return;
+    }
+    const buttons = Array.from(
+      options.current?.querySelectorAll<HTMLElement>("[data-answer-option]") ??
+        [],
+    );
+    const previous = returningTo.current;
+    returningTo.current = undefined;
+    if (previous)
+      buttons
+        .find((button) => button.dataset.answerOption === previous)
+        ?.focus();
+    else if (focusOnOpen.current) buttons[0]?.focus();
+  }, [selection, focusOnOpen]);
+
+  if (picked)
+    return (
+      <div className={css.actions}>
+        <p>Send “{picked.label}”?</p>
+        <Button
+          ref={confirm}
+          size={size}
+          variant="primary"
+          disabled={disabled}
+          onClick={() => {
+            if (!disabled) send({ optionId: picked.id });
+          }}
+        >
+          Confirm answer
+        </Button>
+        <Button
+          size={size}
+          variant="ghost"
+          onClick={() => {
+            returningTo.current = picked.id;
+            setSelection(undefined);
+          }}
+        >
+          Back
+        </Button>
+      </div>
+    );
+
+  return (
+    <div ref={options} className={css.questionOptions}>
+      <AnswerOptions
+        options={[
+          ...question.options,
+          { id: "own", label: "Write my own answer" },
+        ]}
+        disabled={disabled}
+        canSendWrittenAnswer={!disabled}
+        variant="stacked"
+        shortcuts={false}
+        labels={{ ownAnswerSubmit: "Send answer" }}
+        onPick={({ option, text }) => {
+          if (disabled) return;
+          if (text !== undefined) send({ text });
+          else setSelection(option.id);
+        }}
+      />
+    </div>
+  );
+}
+
+export function useStepUpScope(props: StepUpViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const base = props.webBase ?? frameBase;
+  const { navigation, spaceId, namespace, view } = props;
+  const inboxHref = allowedRouteHref(
+    base,
+    navigation,
+    props.inboxHref,
+    "inbox",
+    { selectNamespace: true },
+  );
+  const visible =
+    namespace === navigation.namespace &&
+    routeIsVisible(navigation, "step_up_link") &&
+    navigation.permissions?.has("read_content") &&
+    navigation.spaces?.some(({ id }) => id === spaceId);
+  const request =
+    "request" in view
+      ? view.request
+      : "question" in view
+        ? view.question
+        : undefined;
+  const target =
+    request?.target ?? ("target" in view ? view.target : undefined);
+  const targetMatches =
+    !target ||
+    (target.spaceId === spaceId &&
+      target.objectId === props.targetId &&
+      (!request ||
+        (request.namespace === namespace && request.id === props.requestId)));
+  const targetAllowed =
+    !target ||
+    (target.section === "knowledge"
+      ? !!allowedRouteHref(base, navigation, target.href, "knowledge", {
+          spaceId,
+        })
+      : !!sceneRouteHref(
+          base,
+          props,
+          target.section === "goals" ? "goal" : "task",
+          target.objectKey,
+        ));
+  const resultMatches =
+    !("request" in view && view.request.subject.kind === "result") ||
+    (view.request.subject.taskId === props.targetId &&
+      view.request.subject.boundVersion ===
+        view.request.subject.result.task.result.version);
+  const canRead = visible && targetMatches && targetAllowed && resultMatches;
+  const subject = "request" in view ? view.request.subject : undefined;
+  const canDecide = !!(
+    canRead &&
+    props.canDecide &&
+    navigation.permissions?.has("write_content") &&
+    (subject?.kind !== "goal" ||
+      subject.revision === subject.preview.revision) &&
+    (subject?.kind !== "own-agent" || subject.approval.id === props.requestId)
+  );
+  return {
+    base,
+    canRead,
+    canDecide,
+    inboxHref,
+    proofAccessKey:
+      subject?.kind === "goal"
+        ? goalProofAccessKey(base, navigation, spaceId, subject.preview)
+        : undefined,
+    targetHref:
+      target && targetMatches
+        ? requestTargetHref(base, navigation, target)
+        : undefined,
+  };
+}
+
+export function StepUpView(input: StepUpViewProps) {
+  const scope = useStepUpScope(input);
+  const { view, phone, navigation } = input;
+  const { base, canDecide, inboxHref, targetHref } = scope;
+  const onBack = inboxHref ? input.onBack : undefined;
+  const props = { ...input, webBase: base, canDecide, inboxHref, onBack };
+  if (!scope.canRead)
+    return (
+      <AddressStateView
+        state="no-access"
+        outside="decision"
+        phone={phone}
+        onBack={onBack}
+      />
+    );
+
+  switch (view.state) {
+    case "loading":
+      return <Loading />;
+    case "offline":
+      return (
+        <AddressStateView
+          state="offline"
+          outside="decision"
+          onRetry={view.onRetry}
+          detail="Reconnect to load this request."
+        />
+      );
+    case "not-yours":
+    case "not-found":
+    case "no-access":
+      return (
+        <AddressStateView
+          state="unknown"
+          outside="decision"
+          phone={phone}
+          onBack={onBack}
+        />
+      );
+    case "withdrawn":
+    case "stale":
+      return (
+        <Frame
+          title={
+            view.state === "withdrawn" ? "Request withdrawn" : "Request stale"
+          }
+        >
+          <TargetLink
+            target={{ ...view.target, href: targetHref }}
+            navigation={navigation}
+          />
+          <Notice tone="stale">{view.detail}</Notice>
+          <div className={css.actions}>
+            <InboxLink href={inboxHref} phone={phone} quiet={false} />
+          </div>
+        </Frame>
+      );
+    case "pending":
+    case "decided": {
+      const { request } = view;
+      const { subject } = request;
+      const scoped = {
+        ...request,
+        target: { ...request.target, href: targetHref },
+      };
+      const key = viewStateKey(
+        input.namespace,
+        input.spaceId,
+        input.targetId,
+        request.id,
+        canDecide,
+        scope.proofAccessKey,
+        subject.kind === "goal"
+          ? goalProofKey(subject)
+          : decisionVersion(subject),
+      );
+      if (subject.kind === "own-agent")
+        return (
+          <OwnAgentScreen
+            key={key}
+            {...props}
+            request={scoped}
+            approval={subject.approval}
+            receipt={view.state === "decided" ? view.receipt : undefined}
+          />
+        );
+      return (
+        <DecisionScreen
+          key={key}
+          {...props}
+          request={{ ...scoped, subject }}
+          receipt={view.state === "decided" ? view.receipt : undefined}
+        />
+      );
+    }
+    case "relayed":
+    case "taken-back":
+    case "reopened":
+    case "answered":
+      return (
+        <RelayScreen
+          key={viewStateKey(
+            input.namespace,
+            input.spaceId,
+            input.targetId,
+            view.question.id,
+            canDecide,
+            ...view.question.options.map(({ id, label, recommended }) =>
+              viewStateKey(id, label, recommended),
+            ),
+          )}
+          {...props}
+          view={{
+            ...view,
+            question: {
+              ...view.question,
+              target: { ...view.question.target, href: targetHref },
+            },
+          }}
+        />
+      );
+  }
+}

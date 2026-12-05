@@ -1,0 +1,157 @@
+import type { SceneNavigation } from "../../../../shell/route-navigation";
+import type {
+  RoadActor,
+  RoadMotion,
+  StandingRhythm,
+} from "@lorebay/ui/goal-live-road";
+import type { RecordPinControls } from "@lorebay/ui/pin-button";
+import type { ReceiptTime, SuggestionReceipt } from "@lorebay/ui/receipt-row";
+import type { StepUpDecision } from "../../requests/step-up/model";
+import type { StepUpViewProps } from "../../requests/step-up/step-up-view";
+import type { Ask, Chapter, Decision, Scene } from "./records";
+import type { LiveViewAddress, Open } from "./address";
+
+export { useMedia } from "@lorebay/ui/goal-live-road";
+export type { Open } from "./address";
+
+export type Answer = Decision & {
+  goalId: string;
+  spaceId: string;
+  text: string;
+  actor: string;
+  channel: string;
+  time: string;
+  addressed?: string;
+  addressedHref?: string;
+};
+
+export type HeldAnswer = { answer: Answer; seconds: number };
+
+export interface Suggestion {
+  about: string;
+  text: string;
+  /** The author's correction retained on this suggestion. */
+  reply?: string;
+  receipt: Extract<
+    SuggestionReceipt,
+    { stage: "sent" | "picked-up" | "read-back" | "addressed" | "withdrawn" }
+  >;
+  revision: number;
+  author: string;
+  outdated?: boolean;
+}
+
+export type StandingLive = {
+  rhythm: StandingRhythm;
+  periodEnd: string;
+  earlierPeriods: readonly Chapter[];
+};
+
+export interface GoalLiveViewProps extends SceneNavigation {
+  goalId: string;
+  goalKey: string;
+  duplicateTaskKeys?: ReadonlySet<string>;
+  scene: Scene;
+  standing?: StandingLive;
+  pin?: RecordPinControls;
+  address: LiveViewAddress;
+  onAddressChange: (
+    update: (current: LiveViewAddress) => LiveViewAddress,
+  ) => void;
+  actors: Readonly<Record<string, RoadActor>>;
+  phone: boolean;
+  shortcuts: boolean;
+  onBack?: () => void;
+  onRetry?: () => void;
+  onNavigate: (href: string) => void;
+  onCopyLink: (href: string) => void;
+  canDecide: (requestId: string) => boolean;
+  canStepUp: (requestId: string) => boolean;
+  onStepUpDecision: (decision: StepUpDecision) => void;
+  canSuggest: boolean;
+  canAssign: boolean;
+  stopAuthority?: "direct" | "request";
+  onDecision: (
+    ask: Ask,
+    decision: Omit<Decision, "ask">,
+    message: string,
+  ) => void;
+  onUndo: (requestId: string) => void;
+  /** Correction intent attaches a reply to the current suggestion. */
+  onSuggest: (
+    id: string,
+    text: string,
+    revision: number,
+    intent?: "correction",
+  ) => void;
+  onWithdrawSuggestion: () => void;
+  answers?: readonly Answer[];
+  heldAnswers?: readonly HeldAnswer[];
+  receipt?: Answer & { stage: "Answered" | "Picked up" | "Addressed" };
+  suggestion?: Suggestion;
+  catchUp?: {
+    lastSeenAt: ReceiptTime & {
+      age: string;
+      counts: string;
+      allSeen?: boolean;
+    };
+    latestUpdate?: {
+      chapterId: string;
+      headline: string;
+      author: string;
+      statedHealth: string;
+      healthHref: string;
+    };
+    chapterDigests: readonly {
+      id: string;
+      facts: readonly { name: string; value: string }[];
+    }[];
+    exceptions: readonly { id: string; text: string }[];
+    onMarkAllSeen: (() => void) | undefined;
+  };
+  initialSuggestion?: boolean;
+  initialMode?: "canvas" | "outline";
+  playback?: RoadMotion;
+  focusedDecision?: StepUpViewProps;
+}
+
+export type LiveView = Pick<
+  GoalLiveViewProps,
+  | "scene"
+  | "navigation"
+  | "duplicateTaskKeys"
+  | "standing"
+  | "phone"
+  | "shortcuts"
+  | "canDecide"
+  | "canStepUp"
+  | "onStepUpDecision"
+  | "canSuggest"
+  | "canAssign"
+  | "stopAuthority"
+  | "initialSuggestion"
+  | "receipt"
+  | "suggestion"
+> & {
+  ask?: Ask;
+  webBase: string;
+  tasksHref?: string;
+  largeText: boolean;
+  live?: Chapter;
+  askAt: number;
+  askFor: (id: string) => Ask | undefined;
+  openRequest?: Ask;
+  held?: HeldAnswer;
+  heldFor: (id?: string) => HeldAnswer | undefined;
+  receiptFor: (id: string) => Answer | undefined;
+  confirmation: Scene["confirmation"];
+  decide: GoalLiveViewProps["onDecision"];
+  undo: GoalLiveViewProps["onUndo"];
+  send: GoalLiveViewProps["onSuggest"];
+  withdraw: GoalLiveViewProps["onWithdrawSuggestion"];
+  navigate: GoalLiveViewProps["onNavigate"];
+  task?: string;
+  turnAsk: (by: number, excluded?: string) => void;
+};
+
+export type PanelSelection = (target: Open) => void;

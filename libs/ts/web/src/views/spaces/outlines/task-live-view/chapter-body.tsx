@@ -1,0 +1,151 @@
+"use client";
+
+import {
+  count,
+  DetailRequestRow,
+  DetailSurface,
+  type RoadActor,
+} from "@lorebay/ui/goal-live-road";
+import { Button } from "@lorebay/ui/button";
+import { ChevronRight, GitBranch } from "lucide-react";
+import { Icon } from "@lorebay/ui/icon";
+import { useState } from "react";
+import {
+  laneFor,
+  lanes,
+  type TaskLiveChapter,
+  type TaskLiveChild,
+  type TaskLiveRecord,
+  type TaskLiveSelection,
+} from "./model";
+import css from "./task-live-view.module.css";
+
+export interface ChapterBodyProps {
+  chapter: TaskLiveChapter;
+  childrenAtChapter: readonly TaskLiveChild[];
+  actor: (name: string) => RoadActor;
+  open: (selection: TaskLiveSelection) => void;
+  preview?: number;
+}
+
+export function recordSelection(record: TaskLiveRecord): TaskLiveSelection {
+  return { kind: "record", id: record.id, revision: record.revision };
+}
+
+export function ChapterBody({
+  chapter,
+  childrenAtChapter,
+  actor,
+  open,
+  preview,
+}: ChapterBodyProps) {
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const events = chapter.records.filter(({ kind }) => !laneFor(kind));
+  function group(
+    name: string,
+    records: readonly TaskLiveRecord[],
+    limit: number,
+    dated = false,
+  ) {
+    const more = expanded.has(name);
+    if (!records.length) return null;
+    return (
+      <section key={name} className={css.recordGroup}>
+        <h3>{name}</h3>
+        {(more ? records : records.slice(0, limit)).map((record) => (
+          <div key={`${record.id}:${String(record.revision)}`}>
+            <DetailRequestRow
+              actor={actor(record.actor)}
+              title={record.title}
+              label={record.title}
+              taskRecord={{
+                meta: record.mark,
+                date: dated ? record.when : undefined,
+              }}
+              onClick={() => {
+                open(recordSelection(record));
+              }}
+            />
+            {record.deadEnd && (
+              <p className={css.deadEnd}>
+                <Icon icon={GitBranch} /> {record.deadEnd}
+              </p>
+            )}
+          </div>
+        ))}
+        {preview === undefined && records.length > limit && (
+          <Button
+            variant="ghost"
+            size="page-action"
+            density="compact"
+            onClick={() => {
+              const next = new Set(expanded);
+              if (more) next.delete(name);
+              else next.add(name);
+              setExpanded(next);
+            }}
+          >
+            {more
+              ? "Show fewer"
+              : `Show ${String(records.length - limit)} more`}
+          </Button>
+        )}
+      </section>
+    );
+  }
+  const groups = [];
+  let remaining = preview ?? 6;
+  for (const lane of lanes) {
+    const records = chapter.records.filter(
+      ({ kind }) => laneFor(kind) === lane,
+    );
+    const limit =
+      preview === undefined ? 6 : Math.min(remaining, records.length);
+    if (preview !== undefined) remaining -= limit;
+    if (limit > 0) groups.push(group(lane, records, limit));
+  }
+  return (
+    <DetailSurface variant="task-checkpoint" columns={{}}>
+      <div>
+        {events.length ? (
+          group("Key events", events, preview ?? 6, true)
+        ) : (
+          <p className={css.muted}>No key events in this chapter.</p>
+        )}
+      </div>
+      <div>
+        {groups}
+        {preview === undefined && chapter.notes.length > 0 && (
+          <Button
+            size="page-action"
+            density="compact"
+            variant="ghost"
+            trailingIcon={ChevronRight}
+            onClick={() => {
+              open({ kind: "notes", id: chapter.id });
+            }}
+          >
+            {count(chapter.notes.length, "note")}
+          </Button>
+        )}
+        {preview === undefined && childrenAtChapter.length > 0 && (
+          <section className={css.recordGroup}>
+            <h3>Child tasks</h3>
+            {childrenAtChapter.map((child) => (
+              <DetailRequestRow
+                key={child.id}
+                actor={actor(child.actor)}
+                title={child.title}
+                label={child.title}
+                taskRecord={{ meta: child.status }}
+                onClick={() => {
+                  open({ kind: "child", id: child.id });
+                }}
+              />
+            ))}
+          </section>
+        )}
+      </div>
+    </DetailSurface>
+  );
+}

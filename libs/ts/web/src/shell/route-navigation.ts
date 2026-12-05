@@ -16,6 +16,73 @@ export type RouteNavigation = {
   onNavigate?: (href: string) => void;
 };
 
+export type SceneScope = {
+  namespace: string;
+  spaceId: string;
+  spaceSlug: string;
+};
+
+export type SceneNavigation = SceneScope & {
+  navigation: RouteNavigation;
+  webBase?: string;
+};
+
+type SceneRoute =
+  | "space"
+  | "goals"
+  | "goal"
+  | "goal_history"
+  | "goal_live"
+  | "tasks"
+  | "task"
+  | "task_live";
+
+export function sceneRouteHref(
+  base: string,
+  { navigation, namespace, spaceId, spaceSlug }: SceneNavigation,
+  route: SceneRoute,
+  key?: string,
+) {
+  if (
+    !namespace ||
+    !spaceSlug ||
+    !spaceId ||
+    navigation.namespace !== namespace
+  )
+    return;
+  if (
+    (route === "goal" ||
+      route === "goal_history" ||
+      route === "goal_live" ||
+      route === "task" ||
+      route === "task_live") &&
+    !key
+  )
+    return;
+  const params: Params = key
+    ? { namespace, space: spaceSlug, key }
+    : { namespace, space: spaceSlug };
+  return allowedRouteHref(base, navigation, routePath(route, params), route, {
+    spaceId,
+    params,
+  });
+}
+
+export function sceneScopeKey(
+  { namespace, spaceId }: SceneScope,
+  record?: string,
+) {
+  return viewStateKey(namespace, spaceId, record);
+}
+
+export function viewStateKey(
+  ...values: readonly (string | number | boolean | null | undefined)[]
+) {
+  return values
+    .map((value) => `${typeof value}:${encodeURIComponent(String(value))}`)
+    .join("/");
+}
+
 const relativeOrigin = "https://lorebay.example.com";
 
 function isWithin(path: string, base: string) {

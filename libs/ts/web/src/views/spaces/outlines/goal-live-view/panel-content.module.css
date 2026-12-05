@@ -1,0 +1,291 @@
+.records,
+.confirmation {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+
+.records p,
+.group h3,
+.groupTitle,
+.target h3 {
+  margin: 0;
+}
+
+.records p {
+  text-wrap: pretty;
+}
+
+.periodDetail {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-md);
+}
+
+.periodDetail h2 {
+  margin: 0;
+}
+
+.context {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.person {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  vertical-align: middle;
+}
+
+.person > :first-child {
+  flex: none;
+}
+
+.group,
+.evidenceWords {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.group h3,
+.groupTitle,
+.target h3 {
+  font: var(--type-label-md);
+}
+
+.evidenceList,
+.fileRecords,
+.receiptSteps {
+  display: grid;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.evidenceList > li + li,
+.fileRecords > li + li {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.evidenceRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  inline-size: 100%;
+  min-block-size: 44px;
+  min-inline-size: 0;
+  border: 0;
+  padding: var(--space-2xs) 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.fileRecords small,
+.milestone summary span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.workByline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  white-space: nowrap;
+  font: var(--type-body-xs);
+}
+
+.workByline > :first-child {
+  flex: none;
+}
+
+.target,
+.receipt,
+.editor {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.target {
+  padding: var(--space-sm);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+}
+
+.amount {
+  font: var(--type-headline-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.fileRecords li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding-block: var(--space-2xs);
+}
+
+.fileFigure {
+  inline-size: 48px;
+}
+
+.resultTrust {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2xs) var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.resultTrust .resultPips {
+  flex: none;
+  inline-size: 60px;
+}
+
+.fileRecords li > span:not(.fileFigure),
+.editor label,
+.milestone summary {
+  display: grid;
+  gap: var(--space-3xs);
+  min-inline-size: 0;
+}
+
+.refusal {
+  margin: 0;
+  color: var(--color-danger);
+}
+
+.evidenceRow {
+  align-items: start;
+  padding-block: var(--space-xs);
+}
+
+.pass {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-block-size: 44px;
+  cursor: pointer;
+}
+
+.receipt p {
+  margin: 0;
+}
+
+.receiptSteps {
+  gap: var(--space-3xs);
+  padding-inline-start: var(--space-xs);
+  border-inline-start: var(--space-border) solid var(--color-outline-strong);
+}
+
+.milestone summary {
+  min-block-size: 44px;
+  padding-block: var(--space-xs);
+  cursor: pointer;
+}
+
+.indentedList {
+  padding-inline-start: var(--space-sm);
+}
+
+.taskPager {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2xs);
+}
+
+.confirmationVerdicts {
+  display: contents;
+}
+
+.milestoneLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding-block: var(--space-xs);
+}
+
+.questionDetails {
+  container: question-details / inline-size;
+  margin: 0;
+}
+
+.questionDetails > div {
+  display: grid;
+  grid-template-columns: minmax(0, 6.25rem) minmax(0, 1fr);
+  gap: var(--space-3xs) var(--space-sm);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  padding-block: var(--space-xs);
+}
+
+.questionDetails dt {
+  font-weight: 600;
+}
+
+.questionDetails dd {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2xs);
+  margin: 0;
+}
+
+@container question-details (max-width: 15rem) {
+  .questionDetails > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.attribution {
+  display: block;
+  margin-block-start: var(--space-3xs);
+}
+
+@media (max-height: 820px) {
+  .questionDetails:not([data-phone]) > div {
+    padding-block: var(--space-2xs);
+  }
+}
+.paragraph {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.taskPager[data-phone] {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: var(--space-xs);
+}
+
+.confirmationVerdicts[data-compact] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+}
+.evidenceDate {
+  white-space: nowrap;
+}
+
+.suggestionReceipt {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}

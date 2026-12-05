@@ -1,0 +1,233 @@
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-sm);
+  align-items: center;
+  box-sizing: border-box;
+  inline-size: calc(100% + 2 * var(--task-row-bleed, var(--space-sm)));
+  min-block-size: var(--space-2xl);
+  margin-inline: calc(-1 * var(--task-row-bleed, var(--space-sm)));
+  padding: var(--space-xs) var(--task-row-padding-inline, var(--space-sm));
+  color: inherit;
+  font: var(--type-body-md);
+  text-align: start;
+  text-decoration: none;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.row[data-disc] {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.row:hover {
+  background: var(--color-surface-hover);
+}
+
+.name {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  font: var(--type-label-button);
+}
+
+.meta {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.chevron {
+  inline-size: 16px;
+  color: var(--color-on-surface-subtle);
+}
+
+.row[aria-expanded="true"] .chevron {
+  transform: rotate(180deg);
+}
+
+.body {
+  display: grid;
+  gap: var(--space-sm);
+  justify-items: start;
+  padding: var(--space-2xs) 0 var(--space-md) calc(24px + var(--space-sm));
+  font: var(--type-body-md);
+}
+
+.body > p {
+  margin: 0;
+  max-inline-size: 64ch;
+}
+
+.body > * {
+  max-inline-size: 100%;
+}
+
+.check {
+  min-block-size: var(--space-control-lg);
+}
+
+.check[data-phone],
+.pair[data-phone] > button {
+  min-block-size: var(--space-2xl);
+}
+
+.form {
+  display: grid;
+  gap: var(--space-xs);
+  inline-size: min(100%, 440px);
+}
+
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(88px, 1fr));
+  gap: var(--space-xs);
+}
+
+.pair > button {
+  inline-size: 100%;
+}
+
+.quote {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-sm);
+  align-items: start;
+  margin-block-start: var(--space-lg);
+}
+
+.quote p {
+  margin: 0;
+  font: var(--type-body-md);
+}
+
+.quote small {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.earlier {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.earlier + .earlier {
+  margin-block-start: var(--space-xs);
+}
+
+.earlier small {
+  display: block;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+@container page (width < 520px) {
+  .row,
+  .row[data-disc] {
+    grid-auto-flow: row;
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--space-2xs);
+  }
+
+  .row[data-disc] {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .row .meta {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .row[data-disc] .meta {
+    grid-column: 2;
+  }
+
+  .row .chevron {
+    grid-row: 1 / span 2;
+    grid-column: -2;
+  }
+
+  .row[data-disc] > :first-child {
+    grid-row: 1 / span 2;
+  }
+
+  .body {
+    justify-items: stretch;
+    padding-inline-start: 0;
+  }
+
+  .form {
+    inline-size: 100%;
+  }
+}
+
+.evidence {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  justify-self: start;
+  min-block-size: var(--space-target-touch);
+  margin-block: calc(-1 * var(--space-xs));
+  padding: 0;
+  color: inherit;
+  font: var(--type-label-md);
+  text-align: start;
+  overflow-wrap: anywhere;
+  text-decoration: underline;
+  text-decoration-color: var(--color-outline-strong);
+  text-underline-offset: 3px;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.evidence:hover {
+  text-decoration-color: currentcolor;
+}
+
+.evidence svg {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--color-on-surface-muted);
+}
+
+.detailPeople {
+  padding: var(--space-sm) var(--space-md);
+  border-block-end: 1px solid var(--color-outline-subtle);
+}
+
+.detailCount {
+  font: var(--type-number-lg);
+}
+
+.pair[data-phone] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.pair[data-check-choice]:not([data-phone]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.checkEvidence {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.check[data-phone] {
+  inline-size: 100%;
+}

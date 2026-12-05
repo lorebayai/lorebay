@@ -1,0 +1,352 @@
+"use client";
+
+import { CheckPipsTrack } from "@lorebay/ui/check-pips";
+import {
+  Disclosure,
+  DisclosurePanel,
+  DisclosureTrigger,
+} from "@lorebay/ui/disclosure";
+import { FactList, FactMeter, type Fact } from "@lorebay/ui/fact-list";
+import { Link } from "@lorebay/ui/link";
+import { Agent, Face, type Tone } from "@lorebay/ui/space-list";
+import { StatusLine } from "@lorebay/ui/status-line";
+import { WaitingCard, type WaitingAction } from "@lorebay/ui/waiting-card";
+import {
+  Check,
+  Circle,
+  CircleHelp,
+  Pause,
+  TriangleAlert,
+  X,
+} from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChecksTab } from "../goal-page/checks-tab";
+import { money } from "../goal-page/goal-model";
+import { UpdatesTab } from "../goal-page/updates-tab";
+import { keepTogether } from "../../space-words";
+import {
+  checkTally,
+  goalGates,
+  type GoalListCheck,
+  type GoalListGoal,
+} from "./goals-list-model";
+import css from "./goals-list-view.module.css";
+
+const marks = {
+  "Off track": X,
+  "At risk": TriangleAlert,
+  "Update missing": CircleHelp,
+  "On track": Check,
+  Achieved: Check,
+  "Blocked goal": Pause,
+  Proposed: Circle,
+  Dropped: Circle,
+};
+export function healthTone(health?: string): Tone {
+  if (health === "At risk") return "risk";
+  if (health === "On track" || health === "Achieved") return "good";
+  return "quiet";
+}
+
+function Pips({ checks }: { checks: readonly GoalListCheck[] }) {
+  return (
+    <CheckPipsTrack
+      states={checks.map(({ state }) => (state === "claimed" ? "says" : state))}
+      variant="compact"
+      aria-hidden="true"
+    />
+  );
+}
+export function ChecksFigure({
+  checks,
+  trackOnly,
+}: {
+  checks: readonly GoalListCheck[];
+  trackOnly?: boolean;
+}) {
+  return (
+    <span
+      className={css.checkFigure}
+      data-track-only={trackOnly || undefined}
+      aria-hidden={trackOnly || undefined}
+      aria-label={trackOnly ? undefined : checkTally(checks) + " checks pass"}
+    >
+      {!trackOnly && (
+        <span className={css.checkCount}>{checkTally(checks)}</span>
+      )}
+      <Pips checks={checks} />
+    </span>
+  );
+}
+
+function GoalFacts({ goal, phone }: { goal: GoalListGoal; phone: boolean }) {
+  const { due, period, checks, budget, spend } = goal;
+  const facts: Fact[] = [
+    ...(due ? [{ label: "Due", value: keepTogether(due) }] : []),
+    ...(period ? [{ label: "Repeats", value: `Every ${period}` }] : []),
+    {
+      label: "Checks",
+      value: checkTally(checks),
+      figure: <Pips checks={checks} />,
+    },
+    ...(budget === undefined
+      ? []
+      : [
+          {
+            label: "Spend",
+            value:
+              spend === undefined
+                ? keepTogether(
+                    `${money(budget)} budget${period ? ` per ${period}` : ""} · nothing reported`,
+                  )
+                : `${money(spend)} of ${money(budget)}${period ? ` per ${period}` : ""}`,
+            figure:
+              spend === undefined ? undefined : (
+                <FactMeter share={budget ? spend / budget : 0} />
+              ),
+          },
+        ]),
+  ];
+  if (!phone) return <FactList facts={facts} phone={false} />;
+  return (
+    <dl className={css.phoneFacts}>
+      {facts.map(({ label, value, figure }) => (
+        <div
+          key={label}
+          data-full={(label === "Spend" && spend === undefined) || undefined}
+        >
+          <dt>{label}</dt>
+          <dd>
+            {value}
+            {figure}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export interface GoalListRecordProps {
+  goal: GoalListGoal;
+  phone: boolean;
+  reader: string;
+  waiting?: WaitingAction;
+  unavailable?: string;
+  requester?: ReactNode;
+  openCheck?: string;
+  openUpdates?: boolean;
+  openWork?: boolean;
+  onOpenCheck: (id: string | undefined) => void;
+  onCheck: (id: string) => void;
+}
+
+export function GoalListRecord({
+  goal,
+  phone,
+  reader,
+  waiting,
+  unavailable,
+  requester,
+  openCheck,
+  openUpdates,
+  openWork,
+  onOpenCheck,
+  onCheck,
+}: GoalListRecordProps) {
+  const [more, setMore] = useState(false);
+  const gates = goalGates(goal);
+  const status = goal.finished ?? goal.health;
+  const tone = healthTone(status);
+  const request = goal.request;
+  const noDecision = request && (unavailable || !waiting);
+  return (
+    <article className={css.record}>
+      <header>
+        <div className={css.byline}>
+          <span className={css.person}>
+            <Face name={goal.owner} />
+            <span>{goal.owner}</span>
+          </span>
+          {goal.updated && (
+            <span>{keepTogether(`Updated ${goal.updated}`)}</span>
+          )}
+          <span className={css.key}>{goal.key}</span>
+        </div>
+        {status ? (
+          <StatusLine
+            icon={marks[status]}
+            word={status}
+            tone={
+              status === "Off track"
+                ? "off"
+                : tone === "risk"
+                  ? "risk"
+                  : tone === "good"
+                    ? "on"
+                    : "quiet"
+            }
+            reason={
+              <>
+                {keepTogether(goal.reason)}
+                {goal.statedHealth && (
+                  <>
+                    {" "}
+                    <span className={css.reasonDisclosure}>
+                      ·{" "}
+                      <Link
+                        variant="ink"
+                        render={<button type="button" />}
+                        aria-expanded={more}
+                        onClick={() => {
+                          setMore(!more);
+                        }}
+                      >
+                        {more ? "Fewer reasons" : "1 more reason"}
+                      </Link>
+                    </span>
+                  </>
+                )}
+              </>
+            }
+          />
+        ) : (
+          <p className={css.recordLine}>{keepTogether(goal.reason)}</p>
+        )}
+        {more && <p className={css.extraReason}>{goal.statedHealth}</p>}
+      </header>
+      {!phone && waiting && <WaitingCard action={waiting} />}
+      {noDecision && (
+        <WaitingCard
+          action={{
+            id: request.id,
+            heading: `Waiting on ${String(request.decider === reader ? "you" : request.decider.split(" ")[0])}`,
+            lead: requester,
+            title: request.question,
+            short: request.question,
+            detail: (
+              <>
+                {keepTogether(`Asked ${request.age} ago`)}
+                {unavailable && <p>{unavailable}</p>}
+              </>
+            ),
+            openLabel: "Review",
+            actions: undefined,
+          }}
+        />
+      )}
+      <section
+        className={css.checks}
+        aria-label={goal.finished ? "Final checks" : "What’s left"}
+      >
+        <h3 className={css.subheading}>
+          {goal.finished ? "Final checks" : "What’s left"}{" "}
+          <span>
+            {goal.finished
+              ? goal.checks.length
+              : goal.checks.filter(({ state }) => state !== "passed").length}
+          </span>
+        </h3>
+        <div className={css.checkList}>
+          <ChecksTab
+            appearance="record"
+            checks={goal.checks.map((check) => ({
+              ...check,
+              canCheck:
+                check.canCheck && goal.mayCheck && !goal.finished && !phone,
+            }))}
+            phone={phone}
+            openCheck={openCheck}
+            onOpenCheck={onOpenCheck}
+            onCheck={onCheck}
+            finalStep={
+              !goal.finished && !goal.period && request?.kind !== "confirm"
+                ? goal.owner === reader
+                  ? "You, when all pass"
+                  : `${String(goal.owner.split(" ")[0])}, when all pass`
+                : undefined
+            }
+          />
+        </div>
+        {goal.checks.some(({ targetTerms }) => targetTerms) && (
+          <div className={css.recordLine}>
+            {goal.checks
+              .filter(({ targetTerms }) => targetTerms)
+              .map(({ id, title, targetTerms }) => (
+                <p key={id}>
+                  {keepTogether(`${title} · ${targetTerms ?? ""}`)}
+                </p>
+              ))}
+          </div>
+        )}
+      </section>
+      <GoalFacts goal={goal} phone={phone} />
+      {goal.agent && (
+        <p className={css.by}>
+          <Agent {...goal.agent} small label />
+          {goal.agent.sponsor && (
+            <span className={css.person}>
+              for <Face name={goal.agent.sponsor} />
+              <span>{goal.agent.sponsor}</span>
+            </span>
+          )}
+        </p>
+      )}
+      {goal.updates && (
+        <Disclosure defaultOpen={openUpdates}>
+          <DisclosureTrigger>Latest update</DisclosureTrigger>
+          <DisclosurePanel>
+            <UpdatesTab {...goal.updates} />
+          </DisclosurePanel>
+        </Disclosure>
+      )}
+      {goal.workSummary && (
+        <Disclosure defaultOpen={openWork}>
+          <DisclosureTrigger>Work and results</DisclosureTrigger>
+          <DisclosurePanel className={css.requestFacts}>
+            <p>{keepTogether(goal.workSummary)}</p>
+            {(
+              [
+                ["Waiting on people", goal.workQuestions],
+                ["Results", goal.workResults],
+              ] as const
+            ).map(([title, items]) =>
+              items?.length ? (
+                <section key={title}>
+                  <h4>
+                    {title} <small>{items.length}</small>
+                  </h4>
+                  <ul className={css.resultList}>
+                    {items.map(({ id, title, about }) => (
+                      <li key={id}>
+                        <strong>{title}</strong>
+                        <span>{keepTogether(about)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null,
+            )}
+          </DisclosurePanel>
+        </Disclosure>
+      )}
+      {(goal.outcome ||
+        goal.cadence ||
+        goal.constraints ||
+        gates.length > 0) && (
+        <Disclosure>
+          <DisclosureTrigger>Terms</DisclosureTrigger>
+          <DisclosurePanel className={css.requestFacts}>
+            {goal.outcome && <p>{goal.outcome}</p>}
+            {goal.constraints && (
+              <p>{keepTogether(`Constraints · ${goal.constraints}`)}</p>
+            )}
+            {goal.cadence && <p>{keepTogether(`Updates · ${goal.cadence}`)}</p>}
+            {gates.map((gate) => (
+              <p key={gate}>{keepTogether(`Ask before · ${gate}`)}</p>
+            ))}
+          </DisclosurePanel>
+        </Disclosure>
+      )}
+    </article>
+  );
+}

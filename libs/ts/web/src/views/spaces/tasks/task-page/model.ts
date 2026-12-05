@@ -1,0 +1,135 @@
+import type { DecisionReview } from "../../../../api/decision-review";
+import type { DecisionDetails } from "../../requests/request";
+import { isOtherTaskKey } from "./task-verdict-reason";
+
+export type BoundTaskResult = {
+  spaceId: string;
+  taskId: string;
+  review: Extract<DecisionReview, { kind: "result" }>;
+};
+
+export function taskResultFor(
+  result: BoundTaskResult | undefined,
+  spaceId: string,
+  taskId: string,
+  version?: number,
+) {
+  return result &&
+    result.spaceId === spaceId &&
+    result.taskId === taskId &&
+    result.review.task.result.version === version
+    ? result.review
+    : undefined;
+}
+
+export function taskDeclineDetails(
+  details: DecisionDetails | undefined,
+  current: string,
+  otherTasks?: ReadonlySet<string>,
+): DecisionDetails | undefined {
+  const reasonChoice = details?.reasonChoice;
+  if (reasonChoice === "not_needed" || reasonChoice === "wrong_approach")
+    return { reasonChoice };
+  const reasonText = details?.reasonText?.trim().toUpperCase();
+  if (
+    reasonChoice === "duplicate" &&
+    reasonText &&
+    isOtherTaskKey(reasonText, current) &&
+    otherTasks?.has(reasonText)
+  )
+    return { reasonChoice, reasonText };
+}
+
+import type { TaskStatus } from "../tasks-list/tasks-list-model";
+
+export type Tone =
+  "wait" | "new" | "live" | "ok" | "risk" | "off" | "quiet" | "sent";
+export type CheckState = "passed" | "claimed" | "failed" | "unchecked";
+
+export interface Tested {
+  id: string;
+  title: string;
+  state: CheckState;
+  who?: string;
+  when?: string;
+  words?: string;
+  evidence?: string;
+}
+
+export interface Fact {
+  id: string;
+  label: string;
+  value: string;
+  sub?: string;
+  href?: string;
+  who?: string;
+  figure?: "off" | "on" | "versions" | "day";
+}
+
+export interface Ask {
+  taskId: string;
+  spaceId: string;
+  id: string;
+  kind: "verdict" | "answer" | "prompt" | "approval";
+  who: string;
+  /** Shown instead of `who`, whose mark it keeps. */
+  name?: string;
+  verb: string;
+  age?: string;
+  /** Set when the ask comes from another task. */
+  from?: { title: string; href: string };
+  title: string;
+  short: string;
+  act: string;
+  options?: { id: string; label: string; recommended?: boolean }[];
+  answerer?: string;
+  chatHint?: string;
+  meanwhile?: string;
+  fallback?: string;
+  approval?: {
+    amount: string;
+    payee: string;
+    period: string;
+    goal: string;
+    goalHref: string;
+    gate?: string;
+    effect?: string;
+  };
+  prompt?: { text: string; button: string; hint: string };
+}
+
+export interface Scene {
+  id: string;
+  spaceId: string;
+  kind: "result" | "now" | "failed" | "delivered" | "planned" | "canceled";
+  status?: TaskStatus;
+  key: string;
+  title: string;
+  space: string;
+  viewer: string;
+  agent: string;
+  sponsor: string;
+  role?: "owner" | "admin" | "contributor" | "viewer";
+  abandonable?: boolean;
+  claimLapsed?: boolean;
+  noReviewerReason?: string;
+  answerAlready?: string;
+  relatedTask?: { title: string; href: string; relation: string };
+  headline?: string;
+  tone: Tone;
+  word: string;
+  /** A person whose face leads the status chip. */
+  face?: string;
+  why: string;
+  statusBy?: string;
+  verdictChannel?: string;
+  facts: readonly Fact[];
+  ask?: Ask;
+  comments: number;
+}
+
+export interface TaskActor {
+  initials?: string;
+  harness?: string;
+  tint?: 1 | 2 | 3;
+}

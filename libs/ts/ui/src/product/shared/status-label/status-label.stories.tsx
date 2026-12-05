@@ -115,6 +115,14 @@ const objects = {
     })),
     worst: [{ object: "review", state: "delivered" }],
   },
+  Verified: {
+    examples: [
+      { object: "verified", state: "checked" },
+      { object: "verified", state: "claimed-pass" },
+      { object: "verified", state: "failed" },
+      { object: "verified", state: "not-run" },
+    ],
+  },
   Flag: {
     examples: [
       { object: "flag", state: "change" },
@@ -198,6 +206,11 @@ const legendData = {
     counts: { waiting: 8 },
   },
   Review: { note: "Reviews waiting", total: 2, counts: { "to-review": 2 } },
+  Verified: {
+    note: "Verified items in the result",
+    total: 4,
+    counts: { checked: 1, "claimed-pass": 1, failed: 1, "not-run": 1 },
+  },
   Flag: { note: "Flags on Knowledge", total: 1, counts: { change: 1 } },
 } satisfies Record<
   ObjectName,
@@ -330,6 +343,9 @@ export const Request: Story = {
   render: () => <StatusSamples name="Request" />,
 };
 export const Review: Story = { render: () => <StatusSamples name="Review" /> };
+export const Verified: Story = {
+  render: () => <StatusSamples name="Verified" />,
+};
 export const Flag: Story = { render: () => <StatusSamples name="Flag" /> };
 
 export const OtherStates: Story = {

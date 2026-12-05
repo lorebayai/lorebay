@@ -1,0 +1,81 @@
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  DetailAction,
+  DetailChapterAction,
+  DetailSurface,
+  type RoadActor,
+} from "@lorebay/ui/goal-live-road";
+import { ChapterBody } from "./chapter-body";
+import type { TaskLiveChapter, TaskLiveScene } from "./model";
+import type { OpenTaskRecord } from "./task-now";
+
+export function TaskDetail({
+  scene,
+  chapter,
+  compact,
+  actor,
+  open,
+  onChapter,
+}: {
+  scene: TaskLiveScene;
+  chapter: TaskLiveChapter;
+  compact: boolean;
+  actor: (name: string) => RoadActor;
+  open: OpenTaskRecord;
+  onChapter: (id: string) => void;
+}) {
+  const index = scene.chapters.findIndex(({ id }) => id === chapter.id);
+  const previous = scene.chapters[index - 1];
+  const next = scene.chapters[index + 1];
+  return (
+    <DetailSurface
+      variant="task-checkpoint"
+      data-open-chapter={chapter.id}
+      heading={{
+        title: chapter.title,
+        context: <time>{chapter.time}</time>,
+        actions: (
+          <>
+            <DetailAction
+              variant="ghost"
+              size="page-action"
+              density="compact"
+              trailingIcon={ChevronRight}
+              onClick={() => {
+                open({ kind: "chapter", id: chapter.id });
+              }}
+            >
+              All records
+            </DetailAction>
+            <DetailChapterAction
+              size="page-action"
+              label="Previous chapter"
+              icon={ChevronLeft}
+              disabled={!previous}
+              onClick={() => {
+                if (previous) onChapter(previous.id);
+              }}
+            />
+            <DetailChapterAction
+              size="page-action"
+              label="Next chapter"
+              icon={ChevronRight}
+              disabled={!next}
+              onClick={() => {
+                if (next) onChapter(next.id);
+              }}
+            />
+          </>
+        ),
+      }}
+    >
+      <ChapterBody
+        chapter={chapter}
+        childrenAtChapter={[]}
+        actor={actor}
+        open={open}
+        preview={compact ? 1 : 2}
+      />
+    </DetailSurface>
+  );
+}

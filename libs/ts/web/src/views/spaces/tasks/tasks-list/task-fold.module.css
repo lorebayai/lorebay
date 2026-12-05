@@ -1,0 +1,28 @@
+.fold {
+  display: grid;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  text-wrap: pretty;
+  overflow-wrap: normal;
+}
+
+.count {
+  white-space: nowrap;
+}
+
+.reviewClip:is([data-collapsed], [data-moving]) {
+  overflow-y: clip;
+}
+
+.reviewClip[data-collapsed]:not([style]) > div > :nth-child(n + 3) {
+  display: none;
+}
+
+.reviewClip[data-collapsed]:not([data-moving]) > div > :nth-child(n + 3) {
+  visibility: hidden;
+}

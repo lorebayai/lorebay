@@ -1,0 +1,102 @@
+.tasks {
+  container: tasks-sheet / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.boardLayout {
+  position: relative;
+  display: grid;
+  flex: 1;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-lg);
+  min-inline-size: 0;
+}
+
+.boardLayout:not([data-phone]) {
+  flex-basis: 0;
+  align-items: stretch;
+  grid-template-rows: minmax(0, 1fr);
+  block-size: max(16rem, calc(100dvh - var(--tasks-board-top, 16rem) - 32px));
+  flex: none;
+}
+
+.boardLayout[data-open]:not([data-phone]) {
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1fr);
+  block-size: max(12.5rem, calc(100dvh - var(--tasks-board-top, 16rem) - 32px));
+}
+
+.boardLayout[data-open][data-phone] {
+  gap: 0;
+}
+
+.kanban {
+  --kanban-stage-height: 100%;
+
+  display: none;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.shelves,
+.boardPane {
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.boardLayout:not([data-phone])
+  :is(.shelves, .boardPane:not(:has(> [data-record-pinned]))) {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.boardLayout:not([data-phone]) .boardPane > [data-record-pinned] {
+  box-sizing: border-box;
+  block-size: 100%;
+}
+
+@container tasks-sheet (inline-size < 22rem) {
+  .boardLayout[data-open]:not([data-phone]) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 8rem) auto;
+    block-size: auto;
+  }
+
+  .boardLayout[data-open]:not([data-phone]) .boardPane > [data-record-pinned] {
+    block-size: max(
+      12rem,
+      calc(100dvh - var(--record-pane-top, 0px) - var(--space-sm))
+    );
+  }
+}
+
+@container tasks-sheet (inline-size >= 52.5rem) {
+  .boardLayout[data-open]:not([data-phone]) {
+    grid-template-columns: minmax(0, 1fr) min(
+        448px,
+        calc(100% - 484px - var(--space-lg))
+      );
+  }
+
+  .boardLayout:not([data-phone]) .kanban {
+    display: block;
+  }
+
+  .boardLayout:not([data-phone]) .shelves {
+    display: none;
+  }
+}
+
+.boardSort {
+  flex: none;
+  white-space: nowrap;
+}
+
+.boardSort[data-phone] {
+  min-block-size: var(--space-target-touch);
+}

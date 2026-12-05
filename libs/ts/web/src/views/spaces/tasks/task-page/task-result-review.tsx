@@ -1,0 +1,336 @@
+import { Notice } from "@lorebay/ui/notice";
+import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
+import { verifiedStamp } from "../../outlines/task-live-view/result-panel";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  ResultVerdictActions,
+  type ResultVerdict,
+} from "../../requests/waiting-on-you/result-verdict";
+import { ResultCard } from "../../requests/waiting-on-you/result-card";
+import type { ResultEvidence } from "../../requests/request";
+import { Card, CardTitle } from "@lorebay/ui/card";
+import { FileListRow, type FileListRowProps } from "@lorebay/ui/file-list-row";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { Disclosure, DisclosurePanel } from "@lorebay/ui/disclosure";
+import { Icon } from "@lorebay/ui/icon";
+import { Paper } from "@lorebay/ui/result-reader";
+import { Modal } from "@lorebay/ui/space-list";
+import { ArrowUpRight, ChevronRight, EyeOff } from "lucide-react";
+import type { FileRecord } from "./files-model";
+import { Pips } from "./frame";
+import { TestedRows } from "./tested-tab";
+import { checkedWords, type TaskView } from "./use-task";
+import decisionCss from "./decision.module.css";
+import css from "./task-result-review.module.css";
+
+export type TaskResultReviewRecord = {
+  key: string;
+  title: string;
+  request: string;
+  byline: ReactNode;
+  summary?: string;
+  tested?: ResultEvidence;
+  version: number;
+  evidence?: { title: string; href: string };
+  files: readonly FileListRowProps[];
+  count: string;
+  asker: string;
+  outcome?: string;
+  onVerdict?: (verdict: ResultVerdict, reason?: string) => void;
+  canAccept: boolean;
+  canRequestChanges: boolean;
+};
+type TaskReviewActionProps = Omit<
+  ComponentProps<typeof ResultVerdictActions>,
+  "acceptLabel"
+> & {
+  version?: number;
+};
+
+export function TaskReviewActions({
+  version,
+  ...actions
+}: TaskReviewActionProps) {
+  return (
+    <ResultVerdictActions
+      {...actions}
+      acceptLabel={
+        version !== undefined ? `Accept version ${String(version)}` : undefined
+      }
+    />
+  );
+}
+
+type TaskReviewEvidenceProps = {
+  view: TaskView;
+  onLeave?: () => void;
+  inline?: boolean;
+};
+
+export function ReviewEvidence(props: TaskReviewEvidenceProps) {
+  return <TaskResultReview presentation="task-decision" {...props} />;
+}
+
+export function TaskResultReview(
+  props:
+    | {
+        presentation?: "files-record";
+        review: TaskResultReviewRecord;
+        phone: boolean;
+      }
+    | ({ presentation: "task-decision" } & TaskReviewEvidenceProps),
+) {
+  if (props.presentation === "task-decision")
+    return <TaskReviewEvidence {...props} />;
+  const { review, phone } = props;
+  return (
+    <div className={css.review}>
+      {!phone && <PageHeader title={review.title} />}
+      <Card className={css.reviewCard}>
+        <ReviewBody
+          phone={phone}
+          request={review.request}
+          byline={review.byline}
+          summary={review.summary}
+          tested={review.tested ? { summary: review.tested } : undefined}
+          evidence={review.evidence}
+          files={{ rows: review.files, count: review.count }}
+          outcome={review.outcome}
+        />
+      </Card>
+    </div>
+  );
+}
+
+function TestedLabel({ view }: { view: TaskView }) {
+  return (
+    <span className={decisionCss.testedSummary}>
+      <span>Tested</span>
+      <span className={decisionCss.figure}>
+        <Pips items={view.tested} />
+        {checkedWords(view.tested)}
+      </span>
+    </span>
+  );
+}
+
+function CompactTested({ view }: { view: TaskView }) {
+  const [open, setOpen] = useState(false);
+  const [fileId, setFileId] = useState<string>();
+  const panelId = useId();
+  const file = view.files.find(({ id }) => id === fileId);
+
+  function openEvidence(evidence: FileRecord) {
+    if (evidence.document || evidence.tombstone) setFileId(evidence.id);
+    else view.openFilePreview(evidence.id);
+  }
+
+  return (
+    <>
+      <Disclosure open={open}>
+        <button
+          type="button"
+          className={decisionCss.evidenceRow}
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => {
+            setOpen(!open);
+          }}
+        >
+          <TestedLabel view={view} />
+          <Icon icon={ChevronRight} className={decisionCss.evidenceChevron} />
+        </button>
+        <DisclosurePanel id={panelId}>
+          <TestedRows view={view} onOpenEvidence={openEvidence} />
+        </DisclosurePanel>
+      </Disclosure>
+      {file && (
+        <Modal
+          phone={view.phone}
+          title={file.filename ?? file.title}
+          scrollBody
+          onClose={() => {
+            setFileId(undefined);
+          }}
+        >
+          {file.tombstone ? (
+            <p className={decisionCss.evidenceEmpty}>{file.tombstone}</p>
+          ) : (
+            file.document && (
+              <Paper doc={file.document} version={file.version} />
+            )
+          )}
+        </Modal>
+      )}
+    </>
+  );
+}
+
+type ReviewTested =
+  | { summary: ResultEvidence }
+  | { view: TaskView; compact: boolean; onLeave?: () => void };
+
+function ReviewBody({
+  phone,
+  request,
+  byline,
+  summary,
+  tested,
+  evidence,
+  files,
+  outcome,
+}: {
+  phone: boolean;
+  request?: string;
+  byline?: ReactNode;
+  summary?: string;
+  tested?: ReviewTested;
+  evidence?: { title: string; href: string; task?: boolean };
+  files?: { rows: readonly FileListRowProps[]; count: string };
+  outcome?: string;
+}) {
+  return (
+    <>
+      {request && <p>{request}</p>}
+      {byline}
+      {summary && <CardTitle>{summary}</CardTitle>}
+      {tested && <ReviewChecks {...tested} />}
+      {evidence && (
+        <a
+          className={evidence.task ? decisionCss.evidenceRow : undefined}
+          href={evidence.href}
+        >
+          {evidence.task ? (
+            <>
+              <span>{evidence.title}</span>
+              <span />
+              <Icon icon={ArrowUpRight} />
+            </>
+          ) : (
+            evidence.title
+          )}
+        </a>
+      )}
+      {files && (
+        <>
+          <div className={css.reviewHeading}>
+            <CardTitle>Result files</CardTitle>
+            <p>{files.count}</p>
+          </div>
+          <ul>
+            {files.rows.map((file) => (
+              <FileListRow key={file.id} {...file} phone={phone} />
+            ))}
+          </ul>
+        </>
+      )}
+      {outcome && <p role="status">{outcome}</p>}
+    </>
+  );
+}
+
+function ReviewChecks(props: ReviewTested) {
+  if ("summary" in props)
+    return <ResultCard name="Tested" presentation="pips" {...props.summary} />;
+  const { view, compact, onLeave } = props;
+  return (
+    <>
+      {view.tested.length ? (
+        compact ? (
+          <CompactTested view={view} />
+        ) : (
+          <button
+            type="button"
+            className={decisionCss.evidenceRow}
+            onClick={() => {
+              view.setTab("tested");
+              onLeave?.();
+            }}
+          >
+            <TestedLabel view={view} />
+            <Icon icon={ChevronRight} />
+          </button>
+        )
+      ) : view.embedded ? (
+        <p className={decisionCss.evidenceEmpty}>Tested · None stated</p>
+      ) : (
+        <div className={decisionCss.evidenceRow}>Tested · None stated</div>
+      )}
+    </>
+  );
+}
+
+/** What the decision rests on: the plan sheet, then what has been tested. */
+function TaskReviewEvidence({
+  view,
+  onLeave,
+  inline,
+}: {
+  view: TaskView;
+  onLeave?: () => void;
+  inline?: boolean;
+}) {
+  const hiddenIds = new Set(
+    view.result?.task.result.deliverables
+      .filter(({ hidden }) => hidden.length)
+      .map(({ id }) => id),
+  );
+  const hiddenFiles = view.files.filter(({ id }) => hiddenIds.has(id));
+  const full = view.result;
+  if (full && !view.embedded)
+    return (
+      <>
+        <ResultReview
+          review={full}
+          navigation={view.navigation}
+          spaceId={view.spaceId}
+          verifiedStamp={verifiedStamp}
+        />
+        {hiddenIds.size > 0 && (
+          <Notice>
+            {hiddenIds.size} {hiddenIds.size === 1 ? "file has" : "files have"}{" "}
+            hidden text.
+          </Notice>
+        )}
+      </>
+    );
+  const compact = Boolean(view.embedded && !onLeave);
+  return (
+    <div
+      className={decisionCss.evidence}
+      data-inline={(inline && !compact) || undefined}
+      data-compact={Boolean(view.embedded) || undefined}
+      data-phone={view.phone || undefined}
+      data-hidden-text={hiddenFiles.length > 0 || undefined}
+    >
+      <ReviewBody
+        phone={view.phone}
+        tested={{ view, compact, onLeave }}
+        evidence={
+          !view.embedded && view.planSheet && view.planSheetHref
+            ? { title: view.planSheet, href: view.planSheetHref, task: true }
+            : undefined
+        }
+      />
+      {hiddenFiles.map((file, index) => (
+        <button
+          type="button"
+          className={decisionCss.evidenceRow}
+          key={file.id}
+          onClick={() => {
+            view.openResultFile(file);
+            onLeave?.();
+          }}
+        >
+          <span>
+            {index === 0 &&
+              `${String(hiddenFiles.length)} ${hiddenFiles.length === 1 ? "file has" : "files have"} hidden text · `}
+            {file.title} · {file.hiddenRun?.label}
+          </span>
+          <Icon icon={EyeOff} />
+          <Icon icon={ChevronRight} />
+        </button>
+      ))}
+    </div>
+  );
+}

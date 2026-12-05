@@ -1,0 +1,918 @@
+"use client";
+
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { Button } from "@lorebay/ui/button";
+import {
+  count,
+  GoalAvailability,
+  GoalOutline,
+  GoalViewSurface,
+  GoalRoadCanvas,
+  LiveHeader,
+  LoadingLiveStage,
+  UnassignedNotice,
+} from "@lorebay/ui/goal-live-road";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  viewStateKey,
+  allowedRouteHref,
+  sceneRouteHref,
+  sceneScopeKey,
+} from "../../../../shell/route-navigation";
+import { isReleased } from "../../../../release";
+import { routePath } from "../../../../routes";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { OverlayPresence } from "../../../../shell/overlay-presence";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { OfflineNotice } from "../../../../shell/state-view";
+import { StepUpView } from "../../requests/step-up/step-up-view";
+import { useLiveLinkCopy } from "../task-live-view/panel-frame";
+import { LiveViewActors } from "./actors";
+import { CatchUp } from "./catch-up";
+import { DetailSheet } from "./detail";
+import { FocusedConfirmation } from "./focused-confirmation";
+import { NowCard } from "./now-card";
+import { ChapterRecords } from "./chapter-panel";
+import { Opened } from "./panels";
+import { linkedTo, liveChapter, type Ask, type Chapter } from "./records";
+import { RequestBar } from "./request-bar";
+import {
+  type Answer,
+  useMedia,
+  type GoalLiveViewProps,
+  type LiveView,
+  type Open,
+} from "./view-model";
+import local from "./layout.module.css";
+
+export type { GoalLiveViewProps, StandingLive } from "./view-model";
+export type { LiveViewAddress } from "./address";
+
+export function GoalLiveView(props: GoalLiveViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const base = props.webBase ?? frameBase;
+  const { scene, spaceId, goalId, goalKey, navigation, namespace, spaceSlug } =
+    props;
+  const liveHref = sceneRouteHref(base, props, "goal_live", goalKey);
+  const goalHref = sceneRouteHref(base, props, "goal", goalKey);
+  const spaceHref = sceneRouteHref(base, props, "space");
+  const back = spaceHref ? props.onBack : undefined;
+  if (
+    !liveHref ||
+    !goalId ||
+    scene.id !== goalId ||
+    scene.spaceId !== spaceId ||
+    scene.key !== goalKey
+  )
+    return (
+      <AddressStateView state="no-access" phone={props.phone} onBack={back} />
+    );
+  const writable =
+    !!navigation.permissions?.has("write_content") &&
+    !scene.surface &&
+    !scene.offlineWithData;
+  const link = (href?: string) =>
+    allowedRouteHref(base, navigation, href, undefined, { spaceId });
+  const projectAsks = (asks: readonly Ask[]) =>
+    asks.flatMap((ask) => {
+      const { request } = ask;
+      const { target } = request;
+      if (
+        ask.goalId !== goalId ||
+        target.spaceId !== spaceId ||
+        (target.section === "goals" && target.objectKey !== goalKey)
+      )
+        return [];
+      return [
+        {
+          ...ask,
+          request: {
+            ...request,
+            target: { ...target, href: link(target.href) },
+            stepUpHref:
+              request.stepUpScope?.spaceId === spaceId
+                ? allowedRouteHref(
+                    base,
+                    navigation,
+                    request.stepUpHref,
+                    "step_up_link",
+                    { spaceId },
+                  )
+                : undefined,
+          },
+        },
+      ];
+    });
+  const chapters = (items: readonly Chapter[]) =>
+    items.map((chapter) => ({
+      ...chapter,
+      href: allowedRouteHref(base, navigation, chapter.href, "goal_live", {
+        spaceId,
+        params: { key: goalKey },
+      }),
+      things: chapter.things.map((thing) => ({
+        ...thing,
+        href: link(thing.href),
+      })),
+    }));
+  const asks = projectAsks(scene.asks);
+  const otherAsks = projectAsks(scene.otherAsks ?? []);
+  const confirmationAsk =
+    scene.confirmation?.request && projectAsks([scene.confirmation.request])[0];
+  const confirmation =
+    scene.confirmation &&
+    confirmationAsk &&
+    isReleased("achievement_requests", navigation.released)
+      ? {
+          ...scene.confirmation,
+          request: confirmationAsk,
+          href: link(scene.confirmation.href) ?? "",
+        }
+      : undefined;
+  const currentRequests = new Map(
+    [...asks, ...otherAsks, ...(confirmationAsk ? [confirmationAsk] : [])].map(
+      (ask) => [ask.id, ask],
+    ),
+  );
+  const scopedAnswer = (answer: Answer) =>
+    answer.goalId === goalId && answer.spaceId === spaceId;
+  const canDecide = (id: string) =>
+    writable && currentRequests.has(id) && props.canDecide(id);
+  const retryHref = link(scene.availabilityAction?.href);
+  const connectHref = allowedRouteHref(
+    base,
+    navigation,
+    scene.pursuitPrompt?.connectHref,
+    undefined,
+    { selectNamespace: true },
+  );
+  const focusedDecision = props.focusedDecision;
+  const focus = focusedDecision?.view;
+  const scopedFocus =
+    focusedDecision &&
+    focus &&
+    "request" in focus &&
+    focusedDecision.targetId === goalId &&
+    focus.request.target.objectKey === goalKey &&
+    focusedDecision.spaceId === spaceId &&
+    focusedDecision.namespace === namespace &&
+    currentRequests.has(focusedDecision.requestId)
+      ? {
+          ...focusedDecision,
+          navigation,
+          webBase: base,
+          canDecide:
+            canDecide(focusedDecision.requestId) && focusedDecision.canDecide,
+        }
+      : undefined;
+  const tasksHref =
+    sceneRouteHref(base, props, "tasks") &&
+    allowedRouteHref(
+      base,
+      navigation,
+      routePath("tasks", { namespace, space: spaceSlug }) +
+        "?" +
+        new URLSearchParams({ view: "list", goal: goalKey }).toString(),
+      "tasks",
+      { spaceId },
+    );
+  return (
+    <FrameWebBase.Provider value={base}>
+      <LiveViewActors value={props.actors}>
+        <LiveSurface
+          key={sceneScopeKey(props, goalId)}
+          {...props}
+          webBase={base}
+          tasksHref={tasksHref}
+          writable={writable}
+          scene={{
+            ...scene,
+            liveHref,
+            goalHref: scene.goalHref ? (goalHref ?? "") : "",
+            canonicalHref: undefined,
+            spaceHref: spaceHref ?? "",
+            asks,
+            otherAsks,
+            confirmation,
+            chapters: chapters(scene.chapters),
+            checks: scene.checks.map((check) => {
+              const href = link(check.evidence?.href);
+              return {
+                ...check,
+                evidence:
+                  check.evidence && href
+                    ? { ...check.evidence, href }
+                    : undefined,
+              };
+            }),
+            planTasks: scene.planTasks?.map((task) => ({
+              ...task,
+              href: link(task.href),
+            })),
+            availabilityAction:
+              scene.availabilityAction && retryHref
+                ? { ...scene.availabilityAction, href: retryHref }
+                : undefined,
+            stopHref: writable ? link(scene.stopHref) : undefined,
+            pursuitPrompt:
+              scene.pursuitPrompt &&
+              (scene.pursuitPrompt.connected || connectHref)
+                ? { ...scene.pursuitPrompt, href: liveHref, connectHref }
+                : undefined,
+          }}
+          standing={
+            props.standing && {
+              ...props.standing,
+              earlierPeriods: chapters(props.standing.earlierPeriods),
+            }
+          }
+          pin={
+            writable && isReleased("pins", navigation.released)
+              ? props.pin
+              : undefined
+          }
+          catchUp={
+            props.catchUp && isReleased("seen_state", navigation.released)
+              ? {
+                  ...props.catchUp,
+                  latestUpdate: props.catchUp.latestUpdate && {
+                    ...props.catchUp.latestUpdate,
+                    healthHref:
+                      link(props.catchUp.latestUpdate.healthHref) ?? "",
+                  },
+                }
+              : undefined
+          }
+          focusedDecision={scopedFocus}
+          onBack={back}
+          answers={props.answers?.filter(scopedAnswer)}
+          heldAnswers={props.heldAnswers?.filter(({ answer }) =>
+            scopedAnswer(answer),
+          )}
+          receipt={
+            props.receipt && scopedAnswer(props.receipt)
+              ? props.receipt
+              : undefined
+          }
+          canDecide={canDecide}
+          canStepUp={(id) =>
+            canDecide(id) &&
+            Boolean(currentRequests.get(id)?.request.stepUpHref) &&
+            props.canStepUp(id)
+          }
+          canSuggest={
+            writable &&
+            isReleased("suggestions", navigation.released) &&
+            props.canSuggest
+          }
+          canAssign={writable && props.canAssign}
+          stopAuthority={writable ? props.stopAuthority : undefined}
+          onUndo={(id) => {
+            if (
+              canDecide(id) &&
+              props.heldAnswers?.some(
+                ({ answer }) => scopedAnswer(answer) && answer.ask === id,
+              )
+            )
+              props.onUndo(id);
+          }}
+          onDecision={(ask, decision, message) => {
+            const current = currentRequests.get(ask.id);
+            if (current && canDecide(ask.id))
+              props.onDecision(current, decision, message);
+          }}
+          onNavigate={(target) => {
+            const href =
+              link(target) ?? allowedRouteHref(base, navigation, target);
+            if (href) (navigation.onNavigate ?? props.onNavigate)(href);
+          }}
+        />
+      </LiveViewActors>
+    </FrameWebBase.Provider>
+  );
+}
+
+function LiveSurface({
+  tasksHref,
+  writable,
+  navigation,
+  duplicateTaskKeys,
+  webBase = "",
+  scene: incoming,
+  standing: incomingStanding,
+  address,
+  onAddressChange,
+  actors,
+  phone,
+  pin,
+  shortcuts,
+  onBack,
+  onRetry,
+  onNavigate,
+  onCopyLink,
+  canDecide,
+  canStepUp,
+  onStepUpDecision,
+  canSuggest,
+  canAssign,
+  stopAuthority,
+  onDecision,
+  onUndo,
+  onSuggest,
+  onWithdrawSuggestion,
+  answers: incomingAnswers = [],
+  heldAnswers: incomingHeld = [],
+  receipt: incomingReceipt,
+  suggestion,
+  catchUp,
+  initialSuggestion,
+  initialMode,
+  focusedDecision,
+  playback,
+}: GoalLiveViewProps & { tasksHref?: string; writable: boolean }) {
+  const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
+  const selected = address.open;
+  const [earlier, setEarlier] = useState(false);
+  const [mode, setMode] = useState(initialMode);
+  const upstream = {
+    scene: incoming,
+    standing: incomingStanding,
+    version: address.version,
+    answers: incomingAnswers,
+    heldAnswers: incomingHeld,
+    receipt: incomingReceipt,
+    catchUp,
+    writable,
+  };
+  const [heldSnapshot, hold] = useState(() =>
+    incoming.pursuit === "paused" ? upstream : undefined,
+  );
+  const [requestedMark, setRequestedMark] = useState<typeof upstream>();
+  const [arrivals, setArrivals] = useState(0);
+  const sameAddress =
+    heldSnapshot &&
+    heldSnapshot.scene.id === incoming.id &&
+    heldSnapshot.scene.goalHref === incoming.goalHref &&
+    heldSnapshot.version === address.version &&
+    heldSnapshot.writable === writable &&
+    heldSnapshot.scene.surface === incoming.surface &&
+    heldSnapshot.scene.offlineWithData === incoming.offlineWithData &&
+    incoming.surface !== "missing" &&
+    incoming.surface !== "offline";
+  const snapshot = sameAddress ? heldSnapshot : undefined;
+  const markAllSeen = incoming.offlineWithData
+    ? undefined
+    : catchUp?.onMarkAllSeen;
+  if (requestedMark) {
+    const sameRequest = snapshot === requestedMark;
+    if (!sameRequest || catchUp?.lastSeenAt.allSeen) {
+      setRequestedMark(undefined);
+      if (
+        sameRequest &&
+        catchUp?.lastSeenAt.allSeen &&
+        incoming.lastSeenChapterId === snapshot.scene.chapters.at(-1)?.id
+      ) {
+        hold({
+          ...snapshot,
+          catchUp,
+          scene: {
+            ...snapshot.scene,
+            lastSeenChapterId: incoming.lastSeenChapterId,
+          },
+        });
+      }
+    }
+  }
+  if (heldSnapshot && !snapshot) {
+    hold(undefined);
+    setArrivals(0);
+  }
+  const paused = Boolean(snapshot);
+  const { scene: snapshotScene, standing } = snapshot ?? upstream;
+  const roadScene = useMemo(
+    () =>
+      standing
+        ? { ...snapshotScene, periodEnd: standing.periodEnd }
+        : snapshotScene,
+    [snapshotScene, standing],
+  );
+  const scene = useMemo(
+    () =>
+      standing?.earlierPeriods.length
+        ? {
+            ...roadScene,
+            chapters: [...standing.earlierPeriods, ...roadScene.chapters],
+          }
+        : roadScene,
+    [roadScene, standing],
+  );
+  const catchUpData =
+    catchUp && !scene.surface && address.version == null
+      ? (snapshot ?? upstream).catchUp
+      : undefined;
+
+  function setPaused(shouldPause: boolean) {
+    if (shouldPause) {
+      hold(upstream);
+      setArrivals(0);
+      return;
+    }
+    if (snapshot) {
+      const read = new Set([
+        ...scene.chapters.flatMap(({ id, things }) => [
+          id,
+          ...things.map((thing) => thing.id),
+        ]),
+        ...snapshot.scene.asks.map(({ id }) => id),
+      ]);
+      const current = new Set([
+        ...[
+          ...(upstream.standing?.earlierPeriods ?? []),
+          ...incoming.chapters,
+        ].flatMap(({ id, things }) => [id, ...things.map((thing) => thing.id)]),
+        ...incoming.asks.map(({ id }) => id),
+      ]);
+      setArrivals([...current].filter((id) => !read.has(id)).length);
+    }
+    hold(undefined);
+  }
+  const openId = selected?.kind === "request" ? selected.id : undefined;
+  const [barChoice, setBarChoice] = useState({ id: openId, open: openId });
+  if (openId !== barChoice.open)
+    setBarChoice({ id: openId ?? barChoice.id, open: openId });
+  const [largeText, setLargeText] = useState(false);
+  const textProbe = useRef<HTMLSpanElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const returnAfterClose = useRef(false);
+  const narrow = useMedia("(max-width: 900px)");
+  const short = useMedia("(max-height: 795px)");
+  const outlined = mode ? mode === "outline" : phone || narrow || largeText;
+  const requests = incoming.asks;
+  const askAt = Math.max(
+    0,
+    requests.findIndex(({ id }) => id === barChoice.id),
+  );
+  const ask = requests[askAt];
+  const openRequest = openId
+    ? ([...requests, ...(incoming.otherAsks ?? [])].find(
+        ({ id }) => id === openId,
+      ) ??
+      (scene.confirmation?.request?.id === openId
+        ? scene.confirmation.request
+        : undefined))
+    : undefined;
+  const heldFor = (id?: string) =>
+    id && canDecide(id)
+      ? incomingHeld.find(({ answer }) => answer.ask === id)
+      : undefined;
+  const view: LiveView = {
+    scene,
+    navigation,
+    duplicateTaskKeys,
+    webBase,
+    tasksHref,
+    standing,
+    live: liveChapter(scene),
+    phone,
+    largeText,
+    shortcuts,
+    canDecide,
+    canStepUp,
+    onStepUpDecision,
+    canSuggest,
+    canAssign,
+    stopAuthority,
+    initialSuggestion,
+    receipt: incomingReceipt,
+    suggestion,
+    ask,
+    askAt,
+    askFor: (id) => requests.find(({ about }) => about.includes(id)),
+    openRequest,
+    held: heldFor(ask?.id),
+    heldFor,
+    receiptFor: (id) => incomingAnswers.find(({ ask }) => ask === id),
+    confirmation: incoming.confirmation,
+    decide: onDecision,
+    undo: onUndo,
+    send: onSuggest,
+    withdraw: onWithdrawSuggestion,
+    navigate: onNavigate,
+    task: selected?.kind === "task" ? selected.id : undefined,
+    turnAsk: (by, excluded) => {
+      const available = requests.filter(({ id }) => id !== excluded);
+      if (!available.length) return;
+      const shown =
+        ask?.id === excluded ? requests[(askAt + 1) % requests.length] : ask;
+      const index = Math.max(
+        0,
+        available.findIndex(({ id }) => id === shown?.id),
+      );
+      setBarChoice({
+        id: available[(index + by + available.length) % available.length]?.id,
+        open: openId,
+      });
+    },
+  };
+
+  useEffect(() => {
+    const element = textProbe.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setLargeText(entry.contentRect.height > 24);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [scene.surface]);
+
+  function open(target: Open, origin?: HTMLElement) {
+    if (!selected) {
+      const active = origin ?? document.activeElement;
+      if (active instanceof HTMLElement) opener.current = active;
+    }
+    onAddressChange((current) => ({
+      ...current,
+      chapterId:
+        target.kind === "chapter" &&
+        (!standing || roadScene.chapters.some(({ id }) => id === target.id))
+          ? target.id
+          : current.chapterId,
+      open: target,
+    }));
+  }
+  function returnFocus() {
+    const button = opener.current;
+    if (button?.isConnected) return button;
+    if (button?.hasAttribute("data-live-request-action")) {
+      const restored = page.current?.querySelector<HTMLElement>(
+        "[data-live-request-action]",
+      );
+      if (restored) return restored;
+    }
+    return (
+      page.current?.querySelector<HTMLElement>("[data-live-goal-status]") ??
+      null
+    );
+  }
+  function close() {
+    returnAfterClose.current = true;
+    onAddressChange((current) => ({ ...current, open: undefined }));
+  }
+  useEffect(() => {
+    if (selected || !returnAfterClose.current) return;
+    const frame = requestAnimationFrame(() => {
+      returnAfterClose.current = false;
+      returnFocus()?.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [selected]);
+  useEffect(() => {
+    if (!selected || phone) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) close();
+    };
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("keydown", escape);
+    };
+  });
+
+  if (incoming.surface === "missing") {
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={phone}
+        backLabel="Back to Spaces"
+        onBack={onBack}
+      />
+    );
+  }
+  if (incoming.surface === "offline") {
+    return (
+      <AddressStateView
+        state="offline"
+        detail="Connect again to see the live view."
+        phone={phone}
+        onRetry={
+          onRetry ??
+          (() => {
+            window.location.reload();
+          })
+        }
+      />
+    );
+  }
+  if (focusedDecision) {
+    const focused = focusedDecision.view;
+    if (
+      (focused.state === "pending" || focused.state === "decided") &&
+      focused.request.subject.kind === "goal"
+    ) {
+      return <FocusedConfirmation {...focusedDecision} view={focused} />;
+    }
+    return <StepUpView {...focusedDecision} />;
+  }
+
+  const readerScope = [
+    encodeURIComponent(scene.id),
+    encodeURIComponent(scene.goalHref),
+    writable,
+    address.version,
+  ].join(":");
+  const loading = scene.surface === "loading";
+  const handoff =
+    scene.pursuit === "unassigned" ? scene.pursuitPrompt : undefined;
+  const visibleSelection =
+    selected && "id" in selected && selected.kind !== "request"
+      ? linkedTo(scene, selected.id)
+      : undefined;
+  const bar = (
+    <RequestBar
+      view={view}
+      neutral={!!selected}
+      exclude={openId}
+      open={open}
+      layout={outlined ? "outline" : "canvas"}
+    />
+  );
+
+  return (
+    <GoalViewSurface
+      ref={page}
+      className={local.page}
+      data-large-text={largeText || undefined}
+    >
+      <span ref={textProbe} className={local.textProbe} aria-hidden="true" />
+      {outlined && phone && !handoff && !loading && (
+        <div className={local.phoneRequest}>{bar}</div>
+      )}
+      {scene.goalHref ? (
+        <LiveHeader
+          scene={scene}
+          standingRhythm={standing?.rhythm}
+          pin={pin}
+          actorByName={(name) => actors[name] ?? { name }}
+          phone={phone}
+          enlargedText={largeText}
+          onHistory={() => {
+            open({ kind: "history" });
+          }}
+          onStop={() => {
+            open({ kind: "stop" });
+          }}
+          onPlan={() => {
+            open({ kind: "plan" });
+          }}
+          onCopyLink={copy.copy}
+          notice={
+            scene.offlineWithData && (
+              <OfflineNotice onRetry={onRetry}>
+                {scene.availability}
+              </OfflineNotice>
+            )
+          }
+          outlined={outlined}
+          setOutlined={(value) => {
+            setEarlier(false);
+            setMode(value ? "outline" : "canvas");
+          }}
+          paused={paused}
+          setPaused={setPaused}
+          loading={loading}
+        />
+      ) : (
+        <PageHeader
+          title={scene.goal}
+          description={scene.status + " · " + scene.why}
+          actions={
+            !loading && (
+              <>
+                <CopyButton text={scene.liveHref} label="Copy link" />
+                <Button
+                  onClick={() => {
+                    setMode(outlined ? "canvas" : "outline");
+                  }}
+                >
+                  {outlined ? "Canvas" : "Outline"}
+                </Button>
+                <Button
+                  onClick={() => {
+                    open({ kind: "history" });
+                  }}
+                >
+                  History
+                </Button>
+              </>
+            )
+          }
+        />
+      )}
+      {!loading && copy.manual}
+      {catchUpData && (
+        <CatchUp
+          key={readerScope}
+          data={{
+            ...catchUpData,
+            onMarkAllSeen:
+              markAllSeen &&
+              (() => {
+                if (snapshot && !catchUp?.lastSeenAt.allSeen)
+                  setRequestedMark(snapshot);
+                markAllSeen();
+              }),
+          }}
+          scene={scene}
+          phone={phone}
+          openRecord={open}
+        />
+      )}
+      {loading ? (
+        <LoadingLiveStage phone={phone} />
+      ) : (
+        <>
+          {!paused && arrivals > 0 && (
+            <GoalAvailability>{arrivals} new while paused</GoalAvailability>
+          )}
+          {scene.confirmation?.reason && (
+            <GoalAvailability>{scene.confirmation.reason}</GoalAvailability>
+          )}
+          <div className={local.workArea}>
+            {handoff && canAssign ? (
+              <UnassignedNotice
+                phone={phone}
+                actor={actors[scene.reader] ?? { name: scene.reader }}
+                prompt={{
+                  ...handoff,
+                  words:
+                    handoff.words ?? `Work on ${scene.goal}: ${handoff.href}`,
+                }}
+                onNavigate={onNavigate}
+              />
+            ) : outlined ? (
+              <div
+                className={local.outlineArea}
+                data-standing-desktop={(!phone && !!standing) || undefined}
+                data-uncovered={(!phone && !!selected) || undefined}
+              >
+                {!phone && (
+                  <div className={local.outlineRequestViewport}>{bar}</div>
+                )}
+                <GoalOutline
+                  atEarlier={earlier}
+                  scene={roadScene}
+                  actor={actors[scene.agent] ?? { name: scene.agent }}
+                  actorByName={(name) => actors[name] ?? { name }}
+                  phone={phone}
+                  open={open}
+                  renderNow={(chapter) => (
+                    <NowCard
+                      view={view}
+                      chapter={chapter}
+                      open={open}
+                      rowsVisible={short ? 2 : 3}
+                      outline
+                    />
+                  )}
+                  renderChapter={(chapter) => (
+                    <ChapterRecords chapter={chapter} view={view} open={open} />
+                  )}
+                />
+              </div>
+            ) : (
+              <GoalRoadCanvas
+                key={`${scene.id}:${String(address.version ?? "live")}`}
+                scene={roadScene}
+                actor={actors[scene.agent] ?? { name: scene.agent }}
+                actors={actors}
+                level={address.zoom}
+                shortcuts={shortcuts}
+                trackVisits={isReleased("seen_state", navigation.released)}
+                chapterId={address.chapterId}
+                onLevel={(zoom) => {
+                  onAddressChange((current) => ({ ...current, zoom }));
+                }}
+                onChapter={(chapterId) => {
+                  onAddressChange((current) => ({ ...current, chapterId }));
+                }}
+                open={open}
+                openEarlier={() => {
+                  setEarlier(true);
+                  setMode("outline");
+                }}
+                selection={visibleSelection}
+                phone={phone}
+                overlay={!!selected}
+                paused={paused}
+                requestBar={bar}
+                playback={
+                  (!isReleased("seen_state", navigation.released) ||
+                    catchUpData) &&
+                  playback?.event === "catch-up"
+                    ? undefined
+                    : playback
+                }
+                renderNow={(chapter, rowsVisible, layout) => (
+                  <NowCard
+                    view={view}
+                    chapter={chapter}
+                    open={open}
+                    rowsVisible={rowsVisible}
+                    canvas={layout}
+                  />
+                )}
+                renderDetail={(chapter, availableHeight, style) => (
+                  <DetailSheet
+                    chapter={chapter}
+                    view={view}
+                    open={open}
+                    turn={(chapterId) => {
+                      if (
+                        standing &&
+                        !roadScene.chapters.some(({ id }) => id === chapterId)
+                      )
+                        open({ kind: "chapter", id: chapterId });
+                      else
+                        onAddressChange((current) => ({
+                          ...current,
+                          chapterId,
+                        }));
+                    }}
+                    style={style}
+                    availableHeight={availableHeight}
+                  />
+                )}
+              />
+            )}
+            {standing && standing.earlierPeriods.length > 0 && (
+              <div className={local.historyLink}>
+                <Button
+                  variant="ghost"
+                  size="page-action"
+                  onClick={() => {
+                    open({ kind: "history" });
+                  }}
+                >
+                  History ·{" "}
+                  {count(standing.earlierPeriods.length, "earlier period")}
+                </Button>
+              </div>
+            )}
+            {selected && !phone && (
+              <div data-canvas-overlay className={local.overlay}>
+                <Opened
+                  key={readerScope}
+                  view={view}
+                  target={selected}
+                  close={close}
+                  open={open}
+                  returnFocus={returnFocus}
+                />
+              </div>
+            )}
+            {phone && (
+              <OverlayPresence
+                key={readerScope}
+                selection={selected && { view, target: selected, actors }}
+                selectionKey={
+                  selected
+                    ? viewStateKey(
+                        selected.kind,
+                        "id" in selected ? selected.id : undefined,
+                      )
+                    : undefined
+                }
+              >
+                {(shown, lifecycle) => (
+                  <div>
+                    <LiveViewActors value={shown.actors}>
+                      <Opened
+                        view={shown.view}
+                        target={shown.target}
+                        close={close}
+                        open={open}
+                        returnFocus={returnFocus}
+                        lifecycle={lifecycle}
+                      />
+                    </LiveViewActors>
+                  </div>
+                )}
+              </OverlayPresence>
+            )}
+            {incomingReceipt && !selected && (
+              <VisuallyHidden role="status">
+                {incomingReceipt.text}
+              </VisuallyHidden>
+            )}
+          </div>
+        </>
+      )}
+    </GoalViewSurface>
+  );
+}

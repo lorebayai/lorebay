@@ -87,12 +87,25 @@ const resultReviewWords = {
   declined: "Declined",
 };
 
-function ResultReview({
+export function ResultReview({
   review,
+  verifiedStamp,
+  renderCheckpoint,
   ...context
-}: ReviewNavigation & { review: Extract<DecisionReview, { kind: "result" }> }) {
+}: ReviewNavigation & {
+  review: Extract<DecisionReview, { kind: "result" }>;
+  verifiedStamp?: (
+    state: Extract<
+      DecisionReview,
+      { kind: "result" }
+    >["task"]["result"]["verified"][number]["state"],
+  ) => ReactNode;
+  renderCheckpoint?: (checkpoint: string) => ReactNode;
+}) {
   const { task } = review;
   const { result } = task;
+  const checkpointLabel = (checkpoint: string) =>
+    renderCheckpoint?.(checkpoint) ?? <small>Checkpoint {checkpoint}</small>;
   return (
     <section aria-label="Result review" className={css.reviewEvidence}>
       <h3>Result version {result.version}</h3>
@@ -122,7 +135,7 @@ function ResultReview({
             {result.decisions.map(({ text, checkpoint }, index) => (
               <li key={index}>
                 <p>{text}</p>
-                <small>Checkpoint {checkpoint}</small>
+                {checkpointLabel(checkpoint)}
               </li>
             ))}
           </ol>
@@ -161,16 +174,19 @@ function ResultReview({
                     {item.key} · {item.what}
                   </strong>
                   <p>
-                    {item.state === "not_run"
-                      ? "Not run"
-                      : [source, item.outcome].filter(Boolean).join(" · ")}
+                    {verifiedStamp?.(item.state)}
+                    {item.state === "not_run" ? (
+                      verifiedStamp ? null : (
+                        "Not run"
+                      )
+                    ) : (
+                      <> {[source, item.outcome].filter(Boolean).join(" · ")}</>
+                    )}
                   </p>
                   {item.evidence && (
                     <Evidence {...context} fact={item.evidence} />
                   )}
-                  <p>
-                    <small>Checkpoint {item.checkpoint}</small>
-                  </p>
+                  <p>{checkpointLabel(item.checkpoint)}</p>
                   {!!outcomes.length && (
                     <ul aria-label="Outcomes">
                       {outcomes.map((outcome, index) => (
@@ -212,7 +228,7 @@ function ResultReview({
                     <Evidence {...context} fact={passage} />
                   </blockquote>
                 )}
-                <small>Checkpoint {checkpoint}</small>
+                {checkpointLabel(checkpoint)}
               </li>
             ))}
           </ol>
