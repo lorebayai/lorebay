@@ -853,6 +853,8 @@ class Suite:
             "data_directory": "/srv/other-data",
             "users_file": "/srv/inputs/users.yaml",
             "listen_address": "127.0.0.1:18080",
+            "internal_listen_address": "127.0.0.1:18081",
+            "render_listen_address": "127.0.0.1:18082",
             "public_url": "http://127.0.0.1:18080",
         }
         self.execute(name, "sh", "-c", "cat > /srv/other.json", input=json.dumps(config))
@@ -905,7 +907,12 @@ class Suite:
         )
         listeners = self.execute(name, "ss", "-ltnp").stdout
         app = [line for line in listeners.splitlines() if "lorebayd" in line]
-        require(len(app) == 1 and "127.0.0.1:8080" in app[0], "Native service is not loopback-only")
+        require(
+            len(app) == 3 and {line.split()[3] for line in app} == {
+                "127.0.0.1:8080", "127.0.0.1:8081", "127.0.0.1:8082",
+            },
+            "Native service must bind three loopback listeners",
+        )
         self.say("PASS native_install_serves_https_with_private_modes_and_loopback_listener " + base)
 
     def native_persistence(self, name):
@@ -1295,6 +1302,8 @@ class Suite:
             "data_directory": "/work/data",
             "users_file": "/work/users.yaml",
             "listen_address": "127.0.0.1:8080",
+            "internal_listen_address": "127.0.0.1:8081",
+            "render_listen_address": "127.0.0.1:8082",
             "public_url": "http://127.0.0.1:8080",
             "identity": {"login_rate_limit": 1000, "registration_rate_limit": 1000},
         }

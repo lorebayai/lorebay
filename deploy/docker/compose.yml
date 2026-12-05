@@ -9,6 +9,8 @@ services:
       LOREBAY__ORG__SLUG: ${ORG_SLUG:-team}
       LOREBAY__ORG__NAME: ${ORG_NAME:-Team}
       LOREBAY__LISTEN_ADDRESS: 0.0.0.0:8080
+      LOREBAY__INTERNAL_LISTEN_ADDRESS: 127.0.0.1:8081
+      LOREBAY__RENDER_LISTEN_ADDRESS: 127.0.0.1:8082
     volumes:
       - type: bind
         source: ${DATA_DIRECTORY:?Set DATA_DIRECTORY}

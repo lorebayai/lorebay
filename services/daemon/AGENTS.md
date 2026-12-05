@@ -54,8 +54,10 @@ worker calls `lorebay-server`'s local file store.
   only the database URL's path, never its credentials or full URL.
 - `lorebayd` departs from the shared startup and shutdown contract: its
   `main` binds no listener or shutdown future, and `run` takes neither.
-  `run` serves through the builder's `run()`, which binds `listen_address`
+  `run` serves through the builder's `run()`, which binds the role listeners
   and stops on SIGINT or SIGTERM.
+- `lorebayd`'s Internal and Render listener addresses have no default and
+  are required when the process roles open them.
 - The start helper runs the `lorebayd` binary and stops it with SIGTERM.
 - The helper's test-only forwarder retains the canonical origin across
   restarts without releasing and rebinding the port.

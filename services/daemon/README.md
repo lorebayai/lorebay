@@ -42,6 +42,9 @@ changes no process environment. Relative paths use the working directory.
 | Key | Default | Values |
 | --- | --- | --- |
 | `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health |
+| `internal_listen_address` | None | Required Internal IP and port; 0 selects a free port |
+| `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
@@ -78,6 +81,8 @@ changes no process environment. Relative paths use the working directory.
 | `unused_client_lifetime_seconds` | `2592000` | Positive unused-client cleanup age |
 | `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Greater than upload URL lifetime; orphan age also exceeds idle timeout |
 
+`LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
+Each process on a shared host needs distinct listener addresses.
 A changed org name or slug renames the same org at the next start. Set
 `public_url` to the origin clients reach, including through a TLS proxy.
 Use HTTPS outside loopback. Rate limits group IPv4 peers and IPv6 /64s;

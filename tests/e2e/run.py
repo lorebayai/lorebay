@@ -65,6 +65,7 @@ def serve(server, root, users, numbers, credentials, options):
     write_private(root / "users.json", json.dumps(users))
     write_private(root / "config.json", json.dumps({
         "listen_address": f"127.0.0.1:{port}", "public_url": origin,
+        "internal_listen_address": "127.0.0.1:0", "render_listen_address": "127.0.0.1:0",
         "data_directory": str(root / "data"), "users_file": str(root / "users.json"),
         "database_url": options.database_url or f"sqlite:{root}/data/lorebay.sqlite3",
         "org": {"name": "Team", "slug": "team"},

@@ -292,11 +292,12 @@ def install(args):
                 "Data directory must be outside the managed configuration and executable directories"
             )
     data_directory(args.data)
-    with socket.socket() as listener:
-        try:
-            listener.bind(("127.0.0.1", 8080))
-        except OSError:
-            fail("Loopback port 8080 is already in use")
+    for port in (8080, 8081, 8082):
+        with socket.socket() as listener:
+            try:
+                listener.bind(("127.0.0.1", port))
+            except OSError:
+                fail(f"Loopback port {port} is already in use")
     with tempfile.TemporaryDirectory(prefix="lorebay-install-") as temporary:
         directory = Path(temporary)
         release(args, directory)
@@ -353,6 +354,8 @@ def install(args):
                 "public_url": f"https://{args.domain}",
                 "data_directory": str(args.data),
                 "listen_address": "127.0.0.1:8080",
+                "internal_listen_address": "127.0.0.1:8081",
+                "render_listen_address": "127.0.0.1:8082",
                 "users_file": "/run/credentials/lorebay.service/users",
                 "identity": {
                     "login_rate_limit": 1000,

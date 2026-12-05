@@ -1,5 +1,6 @@
 #![cfg(test)]
 
+mod listeners;
 mod migrations;
 
 use std::time::Duration;
@@ -26,6 +27,8 @@ async fn bare_builder_serves_a_working_server() {
     let address = listener.local_addr().unwrap();
     drop(listener);
     fixture.config.listen_address = address;
+    fixture.config.internal_listen_address = Some("127.0.0.1:0".parse().unwrap());
+    fixture.config.render_listen_address = Some("127.0.0.1:0".parse().unwrap());
     let config = fixture.config.clone();
     let serving = tokio::spawn(async move { Server::builder(config).run().await });
     let response = timeout(REQUEST_TIMEOUT, async {

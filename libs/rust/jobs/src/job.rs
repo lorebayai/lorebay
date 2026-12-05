@@ -4,6 +4,7 @@ use std::time::Duration;
 use anyhow::Result;
 use futures_util::future::BoxFuture;
 use lorebay_database::{Database, LEASE_CLASS};
+use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::timeout;
 use tokio_util::sync::CancellationToken;
@@ -24,7 +25,8 @@ pub trait Job: Send + Sync {
     fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>>;
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[serde(rename_all = "snake_case")]
 pub enum ProcessRole {
     Serve,
     Work,

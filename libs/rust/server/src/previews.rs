@@ -13,3 +13,8 @@ pub(crate) fn routes() -> Router<AppState> {
     // TODO(#355): serve the preview route.
     Router::new()
 }
+
+pub(crate) fn render_routes() -> Router<AppState> {
+    // TODO(#355): serve the render source route.
+    Router::new()
+}

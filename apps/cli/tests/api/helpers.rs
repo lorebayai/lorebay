@@ -98,6 +98,8 @@ impl Server {
             drop(listener);
             let url = format!("http://{address}");
             let mut config = json!({"listen_address": address.to_string(), "public_url": url,
+                "internal_listen_address": "127.0.0.1:0",
+                "render_listen_address": "127.0.0.1:0",
                 "users_file": users, "data_directory": directory.path().join("data"),
                 "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
                 "org": {"name":"Team", "slug":"team"},

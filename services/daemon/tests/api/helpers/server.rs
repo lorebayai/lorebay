@@ -45,7 +45,7 @@ pub struct Settings {
 pub struct Server {
     pub client: Client,
     pub address: SocketAddr,
-    listener_address: SocketAddr,
+    pub listener_addresses: [SocketAddr; 3],
     pub public_url: String,
     task: ServerTask,
     pub directory: Directory,
@@ -80,6 +80,8 @@ impl Server {
             &config,
             serde_json::to_vec(&json!({
                 "listen_address":"127.0.0.1:0", "public_url":public_url,
+                "internal_listen_address":"127.0.0.1:0",
+                "render_listen_address":"127.0.0.1:0",
                 "users_file":users, "data_directory":directory.path().join("data"),
                 "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
                 "org": {"name":"Team", "slug":"team"}
@@ -87,7 +89,7 @@ impl Server {
             .unwrap(),
         )
         .unwrap();
-        let (task, listener_address) =
+        let (task, listener_addresses) =
             ServerTask::executable(&config, directory.listener(), umask).await;
         let address = directory.address();
         let mut server = Self {
@@ -97,7 +99,7 @@ impl Server {
                 .build()
                 .unwrap(),
             address,
-            listener_address,
+            listener_addresses,
             public_url,
             directory,
             task,
@@ -229,8 +231,10 @@ impl Server {
 
     pub async fn wait_for_listener_to_close(&mut self) {
         timeout(TEST_TIMEOUT, async {
-            while TcpStream::connect(self.listener_address).await.is_ok() {
-                sleep(POLL_INTERVAL).await;
+            for address in self.listener_addresses {
+                while TcpStream::connect(address).await.is_ok() {
+                    sleep(POLL_INTERVAL).await;
+                }
             }
         })
         .await
@@ -244,8 +248,8 @@ impl Server {
         self.directory
     }
 
-    pub async fn begin_upload(&self) -> TcpStream {
-        let mut stream = TcpStream::connect(self.address).await.unwrap();
+    pub async fn begin_upload(&self, address: SocketAddr) -> TcpStream {
+        let mut stream = TcpStream::connect(address).await.unwrap();
         let head = format!(
             "POST {} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n",
             api("/unknown")
@@ -273,7 +277,7 @@ impl Server {
         let public_url = config["public_url"].as_str().unwrap().to_owned();
         let config_file = directory.path().join("server.json");
         fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
-        let (task, listener_address) =
+        let (task, listener_addresses) =
             ServerTask::executable(&config_file, directory.listener(), None).await;
         let address = directory.address();
         let mut server = Self {
@@ -283,7 +287,7 @@ impl Server {
                 .build()
                 .unwrap(),
             address,
-            listener_address,
+            listener_addresses,
             public_url,
             directory,
             task,
@@ -458,7 +462,7 @@ struct ServerTask {
 struct Control {
     abort: oneshot::Receiver<()>,
     shutdown: oneshot::Receiver<()>,
-    started: oneshot::Sender<SocketAddr>,
+    started: oneshot::Sender<[SocketAddr; 3]>,
     events: mpsc::UnboundedSender<WorkerEvent>,
 }
 
@@ -467,7 +471,7 @@ impl ServerTask {
         config: &Path,
         listener: BoundListener,
         umask: Option<u32>,
-    ) -> (Self, SocketAddr) {
+    ) -> (Self, [SocketAddr; 3]) {
         let config = config.to_owned();
         let (shutdown, stopped) = oneshot::channel();
         let (abort, aborted) = oneshot::channel();
@@ -603,6 +607,8 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
     };
     json!({
         "listen_address": "127.0.0.1:0",
+        "internal_listen_address": "127.0.0.1:0",
+        "render_listen_address": "127.0.0.1:0",
         "data_directory": directory.path().join("data"),
         "users_file": users_file,
         "public_url": public_url,
@@ -627,8 +633,8 @@ async fn serve(
         .spawn()?;
     let mut lines =
         BufReader::new(child.stdout.take().context("Server stdout is missing")?).lines();
-    let address = timeout(STARTUP_TIMEOUT, read_address(&mut lines, &control.events)).await??;
-    let _ = control.started.send(address);
+    let addresses = timeout(STARTUP_TIMEOUT, read_addresses(&mut lines, &control.events)).await??;
+    let _ = control.started.send(addresses);
     let drain = async move {
         while let Ok(Some(line)) = lines.next_line().await {
             record_worker_event(&line, &control.events);
@@ -636,7 +642,7 @@ async fn serve(
     };
     let _logs = tokio::spawn(drain);
     // Readiness must accept new connections while the child drains in-flight requests.
-    let mut forwarding = tokio::spawn(forward(listener, address));
+    let mut forwarding = tokio::spawn(forward(listener, addresses[0]));
     tokio::select! {
         _ = control.abort => { child.kill().await?; }
         _ = control.shutdown => { stop(&mut child).await?; }
@@ -664,19 +670,30 @@ fn command(config: &Path, umask: Option<u32>) -> Command {
     }
 }
 
-async fn read_address(
+async fn read_addresses(
     lines: &mut Lines<BufReader<ChildStdout>>,
     events: &mpsc::UnboundedSender<WorkerEvent>,
-) -> Result<SocketAddr> {
+) -> Result<[SocketAddr; 3]> {
     let mut startup_logs = Vec::new();
     while let Some(line) = lines.next_line().await? {
         if !record_worker_event(&line, events) {
             startup_logs.push(line.clone());
         }
         if let Ok(entry) = serde_json::from_str::<Value>(&line)
-            && let Some(address) = entry["fields"]["listen_address"].as_str()
+            && entry["fields"]["message"] == "listening"
         {
-            return Ok(address.parse()?);
+            let address = |key| -> Result<SocketAddr> {
+                entry["fields"][key]
+                    .as_str()
+                    .with_context(|| format!("listening event lacks {key}"))?
+                    .parse()
+                    .with_context(|| format!("invalid {key} in listening event"))
+            };
+            return Ok([
+                address("listen_address")?,
+                address("internal_listen_address")?,
+                address("render_listen_address")?,
+            ]);
         }
     }
     anyhow::bail!(
