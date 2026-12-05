@@ -83,6 +83,7 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay-database` removes `open_database` and `DATABASE_FILE`.
   `migrate` returns `MigrateError` and refuses Host changes to protected
   tables, including same-name column replacements on Postgres and SQLite.
+  Unrelated Host migration errors retain their original causes.
   `DatabaseOptions::from_url` refuses Postgres URLs without a TCP
   host or Unix socket, with the new `DatabaseError::InvalidPostgresUrl`
   variant.

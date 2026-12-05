@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{
     ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, QueryResult, Statement, Value,
 };
@@ -9,11 +10,7 @@ use sea_orm::{RuntimeErr, SqlxSqliteError};
 use crate::MigrateError;
 
 pub(crate) type Columns = BTreeMap<String, Vec<Column>>;
-
-pub(crate) enum GuardAction {
-    Install,
-    Remove,
-}
+pub(crate) type Guards = BTreeMap<&'static str, String>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Column {
@@ -25,27 +22,35 @@ pub(crate) struct Column {
     generated: String,
 }
 
-pub(crate) async fn guard(
+pub(crate) async fn install_guards(
     transaction: &DatabaseTransaction,
     tables: &'static [&'static str],
-    action: GuardAction,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Guards> {
+    let mut guards = BTreeMap::new();
     if transaction.get_database_backend() != DbBackend::Sqlite {
-        return Ok(());
+        return Ok(guards);
     }
-    for table in tables {
-        let name = quoted(&guard_name(table));
+    for &table in tables {
+        let name = new_guard_name(transaction).await?;
+        let identifier = quoted(&name);
         let table_name = quoted(table);
+        let columns = column_references(transaction, table).await?;
         // SQLite reparses these references on DROP COLUMN and removes the marker on DROP TABLE.
-        let sql = match action {
-            GuardAction::Install => {
-                let columns = column_references(transaction, table).await?;
-                format!(
-                    "CREATE TEMP TRIGGER {name} BEFORE DELETE ON main.{table_name} BEGIN SELECT {columns}; END"
-                )
-            }
-            GuardAction::Remove => format!("DROP TRIGGER temp.{name}"),
-        };
+        let sql = format!(
+            "CREATE TEMP TRIGGER {identifier} BEFORE DELETE ON main.{table_name} BEGIN SELECT {columns}; END"
+        );
+        query(transaction, &sql, Vec::new()).await?;
+        guards.insert(table, name);
+    }
+    Ok(guards)
+}
+
+pub(crate) async fn remove_guards(
+    transaction: &DatabaseTransaction,
+    guards: &Guards,
+) -> anyhow::Result<()> {
+    for name in guards.values() {
+        let sql = format!("DROP TRIGGER temp.{}", quoted(name));
         query(transaction, &sql, Vec::new()).await?;
     }
     Ok(())
@@ -54,6 +59,7 @@ pub(crate) async fn guard(
 pub(crate) async fn snapshot(
     transaction: &DatabaseTransaction,
     tables: &'static [&'static str],
+    guards: &Guards,
 ) -> anyhow::Result<Columns> {
     let mut snapshot = BTreeMap::new();
     // SQLite's table-valued pragma takes one table per invocation.
@@ -70,7 +76,10 @@ pub(crate) async fn snapshot(
         let values = if backend == DbBackend::Postgres {
             vec![table.into()]
         } else {
-            vec![table.into(), guard_name(table).into()]
+            let name = guards
+                .get(table)
+                .ok_or_else(|| anyhow::anyhow!("missing migration guard for {table}"))?;
+            vec![table.into(), name.clone().into()]
         };
         let columns = query(transaction, sql, values)
             .await?
@@ -96,8 +105,9 @@ pub(crate) async fn check(
     before: Columns,
     tables: &'static [&'static str],
     histories: &[String],
+    guards: &Guards,
 ) -> Result<(), MigrateError> {
-    let after = snapshot(transaction, tables).await?;
+    let after = snapshot(transaction, tables, guards).await?;
     for (table, columns) in before {
         if columns.is_empty() || after.get(&table) != Some(&columns) {
             return Err(MigrateError::ChangesOssTable { table });
@@ -113,12 +123,24 @@ pub(crate) async fn check(
     Ok(())
 }
 
-pub(crate) fn host_error(error: DbErr, before: &Columns) -> MigrateError {
-    if let Some(table) = refused_column(&error, before) {
+pub(crate) async fn host_error(
+    transaction: &DatabaseTransaction,
+    error: DbErr,
+    before: &Columns,
+    guards: &Guards,
+) -> MigrateError {
+    if let Some((table, name)) = refused_column(&error, before, guards)
+        && matches!(
+            unambiguous_guard(transaction, &table, &name).await,
+            Ok(true)
+        )
+    {
         return MigrateError::ChangesOssTable { table };
     }
     MigrateError::Failed(error.into())
 }
+
+const GUARD_NONCE_BYTES: i32 = 16;
 
 #[cfg(feature = "sqlite")]
 const SQLITE_ERROR_CODE: &str = "1";
@@ -144,7 +166,7 @@ async fn column_references(
 }
 
 #[cfg(feature = "sqlite")]
-fn refused_column(error: &DbErr, before: &Columns) -> Option<String> {
+fn refused_column(error: &DbErr, before: &Columns, guards: &Guards) -> Option<(String, String)> {
     let DbErr::Exec(RuntimeErr::SqlxError(error)) = error else {
         return None;
     };
@@ -154,24 +176,61 @@ fn refused_column(error: &DbErr, before: &Columns) -> Option<String> {
         return None;
     }
     before.iter().find_map(|(table, columns)| {
-        let prefix = format!(
-            "error in trigger {} after drop column: no such column: old.",
-            guard_name(table)
-        );
+        let name = guards.get(table.as_str())?;
+        let prefix = format!("error in trigger {name} after drop column: no such column: old.");
         columns
             .iter()
             .any(|column| error.message() == format!("{prefix}{}", column.name))
-            .then(|| table.clone())
+            .then(|| (table.clone(), name.clone()))
     })
 }
 
 #[cfg(not(feature = "sqlite"))]
-fn refused_column(_error: &DbErr, _before: &Columns) -> Option<String> {
+fn refused_column(_error: &DbErr, _before: &Columns, _guards: &Guards) -> Option<(String, String)> {
     None
 }
 
-fn guard_name(table: &str) -> String {
-    format!("lorebay_protect_{table}")
+async fn new_guard_name(transaction: &DatabaseTransaction) -> anyhow::Result<String> {
+    let row = transaction
+        .query_one(
+            Query::select().expr(
+                Func::cust(Alias::new("hex"))
+                    .arg(Func::cust(Alias::new("randomblob")).arg(GUARD_NONCE_BYTES)),
+            ),
+        )
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("could not generate migration guard identity"))?;
+    let nonce: String = row.try_get_by_index(0)?;
+    Ok(format!("lorebay_protect_{}", nonce.to_ascii_lowercase()))
+}
+
+async fn unambiguous_guard(
+    transaction: &DatabaseTransaction,
+    table: &str,
+    name: &str,
+) -> anyhow::Result<bool> {
+    let schemas = query(
+        transaction,
+        "SELECT name FROM pragma_database_list",
+        Vec::new(),
+    )
+    .await?;
+    let mut installed = false;
+    // SQLite's ALTER error omits the schema; any other same-named trigger makes it ambiguous.
+    for row in schemas {
+        let schema: String = row.try_get_by_index(0)?;
+        let sql = format!(
+            "SELECT tbl_name FROM {}.sqlite_schema WHERE type = 'trigger' AND name = ?1",
+            quoted(&schema)
+        );
+        let triggers = query(transaction, &sql, vec![name.into()]).await?;
+        if schema == "temp" {
+            installed = triggers.len() == 1 && triggers[0].try_get_by_index::<String>(0)? == table;
+        } else if !triggers.is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(installed)
 }
 
 fn quoted(identifier: &str) -> String {

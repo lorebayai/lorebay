@@ -44,6 +44,14 @@ async fn migrate_refuses_replaced_sqlite_columns_and_rolls_back_both_histories()
 async fn migrate_keeps_unrelated_sqlite_errors_and_rolls_back_host_work() -> Result<()> {
     for (host, expected) in [
         (
+            HostMigrations::of::<CollisionFailureHost>(),
+            "error in trigger lorebay_protect_oss_record after drop column: no such column: old.content",
+        ),
+        (
+            HostMigrations::of::<InstalledCollisionHost>(),
+            "after drop column: no such column: old.content",
+        ),
+        (
             HostMigrations::of::<StatementFailureHost>(),
             "no such table: missing_table",
         ),
@@ -53,7 +61,7 @@ async fn migrate_keeps_unrelated_sqlite_errors_and_rolls_back_host_work() -> Res
         ),
         (
             HostMigrations::of::<CustomFailureHost>(),
-            "error in trigger lorebay_protect_oss_record after drop column: no such column: old.tail",
+            "after drop column: no such column: old.tail",
         ),
     ] {
         let file = sqlite()?;
@@ -153,6 +161,16 @@ host!(
 );
 host!(TriggerFailureHost, AllowedChanges, OtherFailure::Trigger);
 host!(CustomFailureHost, AllowedChanges, OtherFailure::Custom);
+host!(
+    CollisionFailureHost,
+    AllowedChanges,
+    OtherFailure::Collision
+);
+host!(
+    InstalledCollisionHost,
+    AllowedChanges,
+    OtherFailure::InstalledCollision
+);
 
 struct PendingSchema;
 struct PendingOssMigrations;
@@ -209,7 +227,9 @@ impl MigrationTrait for AdvanceOss {
 struct AllowedChanges;
 struct ReplaceColumn(&'static str);
 enum OtherFailure {
+    Collision,
     Custom,
+    InstalledCollision,
     Statement,
     Trigger,
 }
@@ -340,15 +360,65 @@ impl MigrationTrait for OtherFailure {
         let database = manager.get_connection();
         change_host_value(database).await?;
         match self {
-            Self::Custom => Err(DbErr::Custom("error in trigger lorebay_protect_oss_record after drop column: no such column: old.tail".into())),
+            Self::Collision => host_trigger_failure(database, "lorebay_protect_oss_record").await,
+            Self::InstalledCollision => {
+                let guard = installed_guard(database).await?;
+                host_trigger_failure(database, &guard).await
+            }
+            Self::Custom => {
+                let guard = installed_guard(database).await?;
+                Err(DbErr::Custom(format!(
+                    "error in trigger {guard} after drop column: no such column: old.tail"
+                )))
+            }
             Self::Statement => execute(database, "INSERT INTO missing_table VALUES(1)").await,
             Self::Trigger => {
                 execute(database, "CREATE TEMP TRIGGER host_guard BEFORE DELETE ON main.ref_data BEGIN SELECT old.content; END").await?;
-                manager.alter_table(Table::alter().table(Alias::new("ref_data"))
-                    .drop_column(Alias::new("content")).to_owned()).await
+                manager
+                    .alter_table(
+                        Table::alter()
+                            .table(Alias::new("ref_data"))
+                            .drop_column(Alias::new("content"))
+                            .to_owned(),
+                    )
+                    .await
             }
         }
     }
+}
+
+async fn installed_guard(database: &impl ConnectionTrait) -> Result<String, DbErr> {
+    database
+        .query_one(
+            Query::select()
+                .column(Alias::new("name"))
+                .from(Alias::new("sqlite_temp_schema"))
+                .and_where(Expr::col(Alias::new("type")).eq("trigger"))
+                .and_where(Expr::col(Alias::new("tbl_name")).eq("oss_record")),
+        )
+        .await?
+        .ok_or_else(|| DbErr::RecordNotFound("installed migration guard".into()))?
+        .try_get_by_index(0)
+}
+
+async fn host_trigger_failure(database: &impl ConnectionTrait, name: &str) -> Result<(), DbErr> {
+    let name = name.replace('"', "\"\"");
+    execute(
+        database,
+        &format!(
+            "CREATE TRIGGER main.\"{name}\" BEFORE DELETE ON ref_data BEGIN SELECT old.content; END"
+        ),
+    )
+    .await?;
+    database
+        .execute(
+            &Table::alter()
+                .table(Alias::new("ref_data"))
+                .drop_column(Alias::new("content"))
+                .to_owned(),
+        )
+        .await?;
+    Ok(())
 }
 
 async fn open(path: &str) -> Result<DatabaseConnection> {

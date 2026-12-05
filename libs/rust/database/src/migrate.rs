@@ -10,7 +10,7 @@ use sea_orm::{
 use sea_orm_migration::{MigratorTrait, MigratorTraitSelf, async_trait};
 use thiserror::Error;
 
-use crate::protected_tables::{self, GuardAction};
+use crate::protected_tables;
 
 /// Postgres transaction-scoped advisory key shared by schema migration callers.
 pub const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
@@ -91,18 +91,7 @@ pub async fn migrate<O: MigrationSet>(
         }
         oss.apply(&transaction).await?;
         if let Some(host) = host.0 {
-            let tables = oss.protected_tables();
-            protected_tables::guard(&transaction, tables, GuardAction::Install).await?;
-            let before = protected_tables::snapshot(&transaction, tables).await?;
-            (host.run)(&transaction)
-                .await
-                .map_err(|error| protected_tables::host_error(error, &before))?;
-            let histories = [
-                oss.history_table().to_string(),
-                (host.history)().to_string(),
-            ];
-            protected_tables::check(&transaction, before, tables, &histories).await?;
-            protected_tables::guard(&transaction, tables, GuardAction::Remove).await?;
+            apply_host(&transaction, &oss, host).await?;
         }
         Ok(())
     }
@@ -136,6 +125,26 @@ type MigrationRun = for<'a> fn(
 struct HostMigrator {
     history: fn() -> DynIden,
     run: MigrationRun,
+}
+
+async fn apply_host(
+    transaction: &DatabaseTransaction,
+    oss: &impl MigrationSet,
+    host: HostMigrator,
+) -> Result<(), MigrateError> {
+    let tables = oss.protected_tables();
+    let guards = protected_tables::install_guards(transaction, tables).await?;
+    let before = protected_tables::snapshot(transaction, tables, &guards).await?;
+    if let Err(error) = (host.run)(transaction).await {
+        return Err(protected_tables::host_error(transaction, error, &before, &guards).await);
+    }
+    let histories = [
+        oss.history_table().to_string(),
+        (host.history)().to_string(),
+    ];
+    protected_tables::check(transaction, before, tables, &histories, &guards).await?;
+    protected_tables::remove_guards(transaction, &guards).await?;
+    Ok(())
 }
 
 fn check_history(oss: &impl MigrationSet, host: &HostMigrations) -> Result<(), MigrateError> {
