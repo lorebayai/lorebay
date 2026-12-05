@@ -1,0 +1,51 @@
+.page {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  max-inline-size: 75rem;
+}
+
+.editor {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  padding: var(--space-md);
+}
+
+.placeholder {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.rows.rows {
+  gap: 0;
+  padding-block: 0;
+}
+
+.placeholderRow {
+  display: grid;
+  gap: var(--space-md);
+  align-items: center;
+  min-block-size: var(--space-target-touch);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: end;
+  gap: var(--space-xs);
+}
+
+.placeholderGroup {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.placeholderTitle {
+  inline-size: min(65%, 9rem);
+}
+
+.placeholderLine {
+  inline-size: min(100%, 32rem);
+}

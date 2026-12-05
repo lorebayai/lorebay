@@ -1,0 +1,51 @@
+.form {
+  container: create-space-form / inline-size;
+}
+.form,
+.visibility {
+  display: grid;
+  gap: var(--space-sm);
+  min-inline-size: 0;
+}
+
+.visibility {
+  --select-width: 100%;
+}
+
+.addressError {
+  margin: 0;
+  font: var(--type-body-sm);
+}
+
+.address {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.address p {
+  overflow-wrap: anywhere;
+  min-inline-size: 0;
+}
+.address > button {
+  flex: none;
+}
+
+@container create-space-form (width < 19rem) {
+  .address {
+    flex-direction: column;
+    align-items: start;
+    gap: 0;
+  }
+
+  .address p {
+    margin-block: 0;
+  }
+}
+
+.nameLabel,
+.form[data-phone] .label {
+  font: var(--type-label-sm);
+}

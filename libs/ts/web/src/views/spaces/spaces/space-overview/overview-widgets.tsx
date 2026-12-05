@@ -1,0 +1,1131 @@
+import { useState, type ComponentProps, type CSSProperties } from "react";
+import { AgentMark } from "@lorebay/ui/agent-mark";
+import {
+  AtWorkNow,
+  type AtWorkNowProps,
+  type AtWorkNowRecord,
+} from "@lorebay/ui/at-work-now";
+import { BarSeries, barSeriesTable } from "@lorebay/ui/bar-series";
+import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
+import { Button } from "@lorebay/ui/button";
+import { CardTitle } from "@lorebay/ui/card";
+import { Deadlines, type DeadlineRecord } from "@lorebay/ui/deadlines";
+import { CountStrip } from "@lorebay/ui/count-strip";
+import { Figure } from "@lorebay/ui/figure";
+import { HomeGoals } from "@lorebay/ui/goals";
+import { KnowledgeOverviewSummary } from "@lorebay/ui/knowledge-health";
+import {
+  LatestResults,
+  type LatestResultsProps,
+} from "@lorebay/ui/latest-results";
+import { LiveNow, type LiveNowProps } from "@lorebay/ui/live-now";
+import { Meter, MeterTrack, MeterIndicator } from "@lorebay/ui/meter";
+import { Pinned, type PinnedProps } from "@lorebay/ui/pinned";
+import {
+  ReturnedAndFailed,
+  type ReturnedAndFailedProps,
+} from "@lorebay/ui/returned-and-failed";
+import { StateChip, type StateChipTone } from "@lorebay/ui/state-chip";
+import { Count, RequestCounts, Rows } from "@lorebay/ui/widget-content";
+import { WidgetFrame, type WidgetFrameProps } from "@lorebay/ui/widget-frame";
+import { ChevronRight, type LucideIcon } from "lucide-react";
+import type { ChapterActor } from "@lorebay/ui/goal-history-list";
+import { isReleased } from "../../../../release";
+import { routePath, type RouteId } from "../../../../routes";
+import {
+  allowedRouteHref,
+  externalWebHref,
+  followRouteLink,
+  routeIsVisible,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
+import { peopleRequestHref } from "../../requests/waiting-on-people/waiting-on-people-view";
+import { requestTargetHref } from "../../requests/request-target";
+import { needsStepUp } from "../../requests/request";
+import type { Decide, Outcome, Request } from "../../requests/request";
+import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
+import css from "../space-content.module.css";
+type SummaryRow = {
+  id: string;
+  title: string;
+  note?: string;
+  actor?: ChapterActor;
+  credit?: ChapterActor;
+  status?: { label: string; tone?: StateChipTone };
+  open?: () => void;
+  href?: string;
+};
+type Waiting = {
+  type: "waiting";
+  reader: string;
+  waitCount: number;
+  ownCount: number;
+  verbCounts: readonly { count: number; label: string }[];
+  blockingCount: number;
+  oldestWait?: string;
+  question?: Request;
+  chatHint?: string;
+  reviewRequest?: Request;
+  reviewHref?: string;
+  order?: "yours-first" | "person";
+  onOrderChange?: (order: "yours-first" | "person") => void;
+  others: readonly {
+    id: string;
+    preview: boolean;
+    agent: string;
+    q: string;
+    who: string;
+    age: string;
+    minutes?: number;
+  }[];
+  actors: Readonly<Record<string, ChapterActor | undefined>>;
+  shortcuts: boolean;
+  decide?: Decide;
+  held?: Outcome;
+  undo?: () => void;
+  openQuestion?: () => void;
+  hasReceipt: boolean;
+};
+export type OverviewBody =
+  | {
+      type: "goals";
+      goals: ComponentProps<typeof HomeGoals>["goals"];
+      spaces: ComponentProps<typeof HomeGoals>["spaces"];
+      day: string;
+      create?: string;
+      onOpen?: ComponentProps<typeof HomeGoals>["onOpen"];
+      order?: "health" | "deadline";
+      onOrderChange?: (order: "health" | "deadline") => void;
+    }
+  | Waiting
+  | {
+      type: "agents";
+      data: Pick<
+        AtWorkNowProps,
+        | "records"
+        | "presence"
+        | "days"
+        | "viewer"
+        | "onOpen"
+        | "seeAll"
+        | "order"
+        | "defaultOrder"
+        | "onOrderChange"
+      >;
+    }
+  | {
+      type: "returned";
+      data: Pick<
+        ReturnedAndFailedProps,
+        "records" | "seeAll" | "order" | "defaultOrder" | "onOrderChange"
+      >;
+    }
+  | {
+      type: "live";
+      data: Pick<
+        LiveNowProps,
+        | "items"
+        | "viewer"
+        | "scopeIds"
+        | "initialNow"
+        | "onOpen"
+        | "seeAll"
+        | "order"
+        | "defaultOrder"
+        | "onOrderChange"
+      >;
+      requests?: Readonly<Record<string, Request>>;
+    }
+  | {
+      type: "results";
+      data: Pick<
+        LatestResultsProps,
+        | "results"
+        | "historicalArrivals"
+        | "today"
+        | "readerId"
+        | "spaceId"
+        | "state"
+        | "seeAll"
+        | "order"
+        | "defaultOrder"
+        | "onOrderChange"
+      >;
+    }
+  | {
+      type: "pinned";
+      data: Pick<PinnedProps, "context" | "pins" | "seeAll" | "onUnpin">;
+    }
+  | {
+      type: "knowledge";
+      summary?: ComponentProps<typeof KnowledgeOverviewSummary>;
+    }
+  | {
+      type: "deadlines";
+      today: string;
+      viewer: string;
+      records: readonly DeadlineRecord[];
+      rows: readonly SummaryRow[];
+    }
+  | {
+      type: "rows";
+      rows: readonly SummaryRow[];
+      empty: string;
+      count?: number;
+      limit?: number;
+    }
+  | {
+      type: "spend";
+      space: string;
+      amount?: number;
+      max: number;
+      usedLabel: string;
+      capLabel: string;
+    };
+export type OverviewWidget = {
+  title: string;
+  icon: LucideIcon;
+  content: OverviewBody;
+  empty: boolean;
+  open?: () => void;
+  retry?: () => void;
+  addToHome?: () => void;
+};
+
+type OverviewScope = {
+  base: string;
+  navigation: RouteNavigation;
+  params: { namespace: string; space: string };
+  spaceId: string;
+  canWrite: boolean;
+};
+
+function navigate(navigation: RouteNavigation, href: string) {
+  if (navigation.onNavigate) navigation.onNavigate(href);
+  else window.location.assign(href);
+}
+
+export function scopeOverviewWidget(
+  widget: OverviewWidget,
+  scope: OverviewScope,
+  kind: string,
+): OverviewWidget | undefined {
+  const { base, navigation, params, spaceId, canWrite } = scope;
+  const released = navigation.released;
+  const content = widget.content;
+  const data = scopedBody(content);
+  if (!data) return;
+  return {
+    ...widget,
+    content: data,
+    addToHome:
+      canWrite && routeIsVisible(navigation, "home")
+        ? widget.addToHome
+        : undefined,
+  };
+
+  function destination(
+    href?: string,
+    routes?: RouteId | readonly RouteId[],
+    extra?: Readonly<Record<string, string>>,
+  ) {
+    return allowedRouteHref(base, navigation, href, routes, {
+      spaceId,
+      params: { ...params, ...extra },
+    });
+  }
+  function forRoute(route: RouteId, extra?: Readonly<Record<string, string>>) {
+    return destination(routePath(route, { ...params, ...extra }), route, extra);
+  }
+  function seeAll(
+    target: { href?: string; onClick?: () => void } | undefined,
+    route: RouteId,
+  ) {
+    if (!target || !forRoute(route)) return;
+    if (target.onClick) return { onClick: target.onClick };
+    const href = destination(target.href, route);
+    if (href) return { href };
+  }
+  function scopedRows(rows: readonly SummaryRow[]) {
+    return rows.map(({ href, open, ...row }) => {
+      const current = href && destination(href);
+      return {
+        ...row,
+        open: href
+          ? current
+            ? () => {
+                if (open) open();
+                else navigate(navigation, current);
+              }
+            : undefined
+          : open,
+      };
+    });
+  }
+  function scopedBody(body: OverviewBody): OverviewBody | undefined {
+    switch (body.type) {
+      case "goals": {
+        if (!isReleased("space_pages", released)) return;
+        const create =
+          canWrite && body.create && routeIsVisible(navigation, "goals")
+            ? allowedRouteHref(
+                base,
+                navigation,
+                routePath("namespace", { namespace: params.namespace }),
+                "namespace",
+                { params: { namespace: params.namespace } },
+              )
+            : undefined;
+        const goalsCanOpen = routeIsVisible(navigation, "goal");
+        return {
+          ...body,
+          create,
+          goals: body.goals
+            .filter((goal) => goal.space === spaceId)
+            .map((goal) => ({
+              ...goal,
+              joinPrompt: canWrite ? goal.joinPrompt : undefined,
+            })),
+          spaces: body.spaces
+            .filter(({ id }) => id === spaceId)
+            .flatMap((space) => {
+              const href = forRoute("space");
+              return href ? [{ ...space, href }] : [];
+            }),
+          onOpen: goalsCanOpen
+            ? (title, detail, href, label) => {
+                const target = destination(href, "goal");
+                if (!target) return;
+                if (body.onOpen) body.onOpen(title, detail, target, label);
+                else navigate(navigation, target);
+              }
+            : undefined,
+        };
+      }
+      case "waiting": {
+        const { question, reviewRequest } = body;
+        const currentQuestion =
+          question?.target.spaceId === spaceId ? question : undefined;
+        const canAnswer =
+          canWrite &&
+          currentQuestion &&
+          !needsStepUp(currentQuestion) &&
+          requestTargetHref(base, navigation, currentQuestion.target);
+        const reviewHref =
+          canWrite && reviewRequest?.target.spaceId === spaceId
+            ? peopleRequestHref(base, navigation, reviewRequest)
+            : undefined;
+        return {
+          ...body,
+          question: currentQuestion,
+          reviewHref,
+          reviewRequest:
+            reviewRequest?.target.spaceId === spaceId
+              ? reviewRequest
+              : undefined,
+          decide: canAnswer ? body.decide : undefined,
+          openQuestion: canAnswer ? body.openQuestion : undefined,
+          undo: canWrite ? body.undo : undefined,
+        };
+      }
+      case "agents": {
+        const { records, presence, days, onOpen } = body.data;
+        return {
+          ...body,
+          data: {
+            ...body.data,
+            records: records.filter(({ space }) => space.id === spaceId),
+            presence: presence?.filter(({ space }) => space.id === spaceId),
+            days: days?.filter((day) => day.spaceId === spaceId),
+            onOpen: routeIsVisible(navigation, "task")
+              ? (record: AtWorkNowRecord) => {
+                  const href =
+                    record.space.id === spaceId &&
+                    forRoute("task", { key: record.id });
+                  if (!href) return;
+                  if (onOpen) onOpen(record);
+                  else navigate(navigation, href);
+                }
+              : undefined,
+            seeAll: seeAll(body.data.seeAll, "tasks"),
+          },
+        };
+      }
+      case "returned":
+        return isReleased("returned_failed", released)
+          ? {
+              ...body,
+              data: {
+                ...body.data,
+                records: body.data.records.filter(
+                  (row) => row.spaceId === spaceId,
+                ),
+                seeAll: seeAll(body.data.seeAll, "tasks"),
+              },
+            }
+          : undefined;
+      case "live": {
+        if (!isReleased("live_view", released)) return;
+        function target(id: string) {
+          const request =
+            body.type === "live" ? body.requests?.[id] : undefined;
+          return request?.target.spaceId === spaceId &&
+            (request.targetRequestId ?? request.id) === id
+            ? peopleRequestHref(base, navigation, request)
+            : undefined;
+        }
+        return {
+          ...body,
+          data: {
+            ...body.data,
+            scopeIds: [spaceId],
+            items: body.data.items
+              .filter((item) => item.spaceId === spaceId)
+              .map((item) => ({
+                ...item,
+                request: item.request && {
+                  ...item.request,
+                  canOpen: Boolean(
+                    canWrite &&
+                    item.request.canOpen !== false &&
+                    target(item.request.id),
+                  ),
+                },
+              })),
+            onOpen: (item, request) => {
+              const href =
+                canWrite &&
+                item.spaceId === spaceId &&
+                request.canOpen &&
+                target(request.id);
+              if (!href) return;
+              if (body.data.onOpen) body.data.onOpen(item, request);
+              else navigate(navigation, href);
+            },
+            seeAll: seeAll(body.data.seeAll, "space"),
+          },
+        };
+      }
+      case "results":
+        return {
+          ...body,
+          data: {
+            ...body.data,
+            spaceId,
+            results: body.data.results.flatMap((result) => {
+              if (result.space.id !== spaceId) return [];
+              const href =
+                destination(result.href, "task", { key: result.taskKey }) ??
+                destination(result.href, ["file", "file_link"]);
+              return href ? [{ ...result, href }] : [];
+            }),
+            historicalArrivals: body.data.historicalArrivals?.filter(
+              (arrival) => arrival.spaceId === spaceId,
+            ),
+            seeAll: seeAll(body.data.seeAll, "files"),
+          },
+        };
+      case "pinned":
+        return isReleased("pins", released)
+          ? {
+              ...body,
+              data: {
+                ...body.data,
+                context: { page: "space", spaceId, view: "overview" },
+                pins: body.data.pins.flatMap((pin): PinnedProps["pins"] => {
+                  if (pin.space && pin.space.id !== spaceId) return [];
+                  if (pin.access !== "open") return [pin];
+                  const routes = {
+                    goal: ["goal"],
+                    entry: ["knowledge"],
+                    "live-view": ["task_live", "goal_live"],
+                    file: ["file"],
+                    link: ["file"],
+                  } as const;
+                  const href =
+                    destination(pin.href, routes[pin.kind]) ??
+                    (pin.kind === "link"
+                      ? externalWebHref(base, pin.href)
+                      : undefined);
+                  if (!href)
+                    return [
+                      {
+                        id: pin.id,
+                        title: pin.title,
+                        space: pin.space,
+                        kind: pin.kind,
+                        access: "unavailable",
+                      },
+                    ];
+                  if (pin.kind !== "file" || !pin.version?.newer)
+                    return [{ ...pin, href }];
+                  const { newer } = pin.version;
+                  const newerHref = destination(newer.href, "file");
+                  return [
+                    {
+                      ...pin,
+                      href,
+                      version: {
+                        ...pin.version,
+                        newer: newerHref
+                          ? { label: newer.label, href: newerHref }
+                          : undefined,
+                      },
+                    },
+                  ];
+                }),
+                onUnpin: canWrite ? body.data.onUnpin : undefined,
+                seeAll: seeAll(body.data.seeAll, "space"),
+              },
+            }
+          : undefined;
+      case "deadlines":
+        return {
+          ...body,
+          records: body.records.filter((record) => record.spaceId === spaceId),
+          rows: scopedRows(body.rows),
+        };
+      case "rows":
+        if (
+          (kind === "feed" && !routeIsVisible(navigation, "space_feed")) ||
+          (kind === "changes" && !isReleased("seen_state", released))
+        )
+          return;
+        return { ...body, rows: scopedRows(body.rows) };
+      case "spend":
+        return isReleased("figures", released) ? body : undefined;
+      case "knowledge":
+        return isReleased("space_pages", released) ? body : undefined;
+    }
+  }
+}
+
+function resultsState(
+  data: Extract<OverviewBody, { type: "results" }>["data"],
+  size: WidgetFrameProps["size"],
+) {
+  const state = data.state;
+  return size === "L" &&
+    data.historicalArrivals?.length &&
+    state?.kind === "empty" &&
+    state.illustration === null &&
+    state.message === undefined &&
+    state.content === undefined
+    ? undefined
+    : state;
+}
+
+function PersonFace({ name }: { name: string }) {
+  return (
+    <span className={css.actor} role="img" aria-label={name}>
+      <Avatar size="sm" aria-hidden="true">
+        <AvatarFallback>{name[0]}</AvatarFallback>
+      </Avatar>
+    </span>
+  );
+}
+function Identity({ actor, name }: { actor?: ChapterActor; name: string }) {
+  return actor?.kind === "agent" ? (
+    <AgentMark {...actor.agent} nested />
+  ) : (
+    <span className={css.actor}>
+      <PersonFace name={name} />
+      {name}
+    </span>
+  );
+}
+function SummaryRows({ rows }: { rows: readonly SummaryRow[] }) {
+  return (
+    <Rows
+      rows={rows.map(({ id, title, note, open, actor, credit, status }) => ({
+        id,
+        note,
+        open,
+        title: actor ? <Identity actor={actor} name={title} /> : title,
+        icon: credit ? (
+          <Identity
+            actor={credit}
+            name={
+              credit.kind === "agent" ? credit.agent.name : credit.person.name
+            }
+          />
+        ) : undefined,
+        mark: status ? (
+          <StateChip tone={status.tone}>{status.label}</StateChip>
+        ) : undefined,
+      }))}
+    />
+  );
+}
+const rowLimits = { S: 3, M: 5, L: 8, phone: 1 };
+
+function GoalHealth({
+  data,
+  size,
+}: {
+  data: Extract<OverviewBody, { type: "goals" }>;
+  size: WidgetFrameProps["size"];
+}) {
+  if (size === "phone") return null;
+  const on = data.goals.filter(({ state }) => state === "on").length;
+  const risk = data.goals.filter(({ state }) => state === "risk").length;
+  const off = data.goals.filter(({ state }) => state === "off").length;
+  if (size === "S")
+    return (
+      <CountStrip
+        name="Goals by health"
+        by="state"
+        items={[
+          {
+            id: "off",
+            label: "off track",
+            tone: "danger",
+            count: off,
+            loud: off > 0,
+          },
+          { id: "risk", label: "at risk", tone: "warning", count: risk },
+          { id: "on", label: "on track", tone: "success", count: on },
+        ]}
+      />
+    );
+  const total = data.goals.length;
+  return (
+    <div className={css.goalHealth}>
+      <span
+        className={css.goalRing}
+        aria-hidden="true"
+        style={
+          {
+            "--overview-goals-on": `${String((on / total) * 100)}%`,
+          } as CSSProperties
+        }
+      />
+      <p>
+        <strong>
+          {on} of {total} on track.
+        </strong>{" "}
+        {off} off track · {risk} at risk
+      </p>
+    </div>
+  );
+}
+
+function WaitingAges({ data }: { data: Waiting }) {
+  const ageById = new Map(data.others.map(({ id, minutes }) => [id, minutes]));
+  for (const request of [data.question, data.reviewRequest]) {
+    if (request) ageById.set(request.id, request.minutes);
+  }
+  const ages = [...ageById.values()].filter(
+    (age): age is number => age !== undefined,
+  );
+  if (!data.waitCount || ages.length !== data.waitCount) return null;
+  const day = 24 * 60;
+  const points = Array.from({ length: 14 }, (_, index) => ({
+    id: String(index),
+    label:
+      index === 0
+        ? "Under 1 day"
+        : `${String(index)} ${index === 1 ? "day" : "days"}`,
+    value: ages.filter((minutes) => Math.floor(minutes / day) === index).length,
+  }));
+  const name = "Open requests by age, last 14 days";
+  return (
+    <Figure
+      name={name}
+      table={barSeriesTable(points, {
+        caption: name,
+        periodColumn: "Days waiting",
+        valueColumn: "Open requests",
+        latestLabel: "",
+        unit: "count",
+      })}
+    >
+      <BarSeries
+        name={name}
+        points={points}
+        latestLabel=""
+        unit="count"
+        values="peak"
+      />
+    </Figure>
+  );
+}
+
+function WaitingOnPeople({
+  data,
+  phone,
+  size,
+  navigation,
+}: {
+  data: Waiting;
+  phone: boolean;
+  size: WidgetFrameProps["size"];
+  navigation: RouteNavigation;
+}) {
+  const {
+    waitCount,
+    ownCount,
+    verbCounts,
+    blockingCount,
+    oldestWait,
+    reader,
+    others,
+    question,
+    reviewRequest,
+    reviewHref,
+    actors,
+    shortcuts,
+    decide,
+    held,
+    undo,
+    openQuestion,
+  } = data;
+  const people = new Map<string, number>();
+  for (const { who } of others) {
+    if (who !== reader) people.set(who, (people.get(who) ?? 0) + 1);
+  }
+  const visible = [...others]
+    .sort(
+      (a, b) =>
+        Number(b.who === reader) - Number(a.who === reader) ||
+        (data.order === "person" ? a.who.localeCompare(b.who) : 0) ||
+        (b.minutes ?? 0) - (a.minutes ?? 0) ||
+        Number(b.preview) - Number(a.preview),
+    )
+    .filter(({ id }) => id !== question?.id && id !== reviewRequest?.id)
+    .slice(
+      0,
+      Math.max(
+        0,
+        rowLimits[size ?? "M"] -
+          Number(Boolean(question)) -
+          Number(Boolean(reviewHref)),
+      ),
+    );
+  return waitCount || data.hasReceipt ? (
+    <div className={css.question}>
+      {!phone && waitCount > 0 && <RequestCounts counts={verbCounts} />}
+      {waitCount > 0 && (
+        <p className={css.actor}>
+          {phone && <span>{waitCount} waiting · </span>}
+          <span>
+            {blockingCount} blocking{oldestWait && ` · oldest ${oldestWait}`}
+          </span>
+          {!phone && size !== "S" && (
+            <>
+              {ownCount > 0 && (
+                <span className={css.actor}>
+                  <PersonFace name={reader} /> {ownCount} on you
+                </span>
+              )}
+              {Array.from(people)
+                .sort(([a], [b]) => a.localeCompare(b))
+                .slice(0, ownCount > 0 ? 4 : 5)
+                .map(([who, count]) => (
+                  <span key={who} className={css.actor}>
+                    <PersonFace name={who} /> {count} on {who}
+                  </span>
+                ))}
+            </>
+          )}
+        </p>
+      )}
+      {question && (
+        <>
+          <p className={css.spread}>
+            <span className={css.actor}>
+              <Identity actor={actors[question.asker]} name={question.asker} />{" "}
+              asks
+            </span>
+            <span>{question.age}</span>
+          </p>
+          <CardTitle level={3} variant="question">
+            {question.question}
+          </CardTitle>
+          {(decide || held) &&
+            (phone && !held ? (
+              openQuestion && (
+                <Button
+                  variant="secondary"
+                  size="page-action"
+                  onClick={openQuestion}
+                >
+                  Answer
+                </Button>
+              )
+            ) : decide ? (
+              <InlineDecision
+                navigation={navigation}
+                request={question}
+                phone={phone}
+                shortcuts={shortcuts}
+                onDecision={decide}
+                held={held}
+                onUndo={undo}
+                chatHint={data.chatHint}
+              />
+            ) : held ? (
+              <p role="status">
+                {held.message ?? `${held.verb} ${held.answer}`}
+              </p>
+            ) : null)}
+        </>
+      )}
+      {!phone && reviewRequest && reviewHref && (
+        <Button
+          variant="ghost"
+          size="page-action"
+          trailingIcon={ChevronRight}
+          render={<a href={reviewHref} />}
+          onClick={(event) => {
+            followRouteLink(event, reviewHref, navigation.onNavigate);
+          }}
+        >
+          <Identity
+            actor={actors[reviewRequest.asker]}
+            name={reviewRequest.asker}
+          />{" "}
+          Review · {reviewRequest.target.title} · {reviewRequest.age}
+        </Button>
+      )}
+      {!phone &&
+        size !== "S" &&
+        visible.map(({ id, agent, q, who, age }) => (
+          <div className={css.spread} key={id}>
+            <span className={css.actor}>
+              <Identity actor={actors[agent]} name={agent} /> {q} · for {who}
+            </span>
+            <span>{age}</span>
+          </div>
+        ))}
+      {size === "L" && <WaitingAges data={data} />}
+    </div>
+  ) : (
+    <p className={css.actor}>
+      <span className={css.actor} aria-hidden="true">
+        {[1, 2, 3].map((face) => (
+          <Avatar size="sm" variant="hollow" key={face} />
+        ))}
+      </span>
+      Nothing here waits on anyone
+    </p>
+  );
+}
+export function OverviewWidgetBody({
+  data,
+  phone,
+  full = false,
+  size = phone ? "phone" : "M",
+  navigation,
+}: {
+  data: OverviewBody;
+  phone: boolean;
+  full?: boolean;
+  size?: WidgetFrameProps["size"];
+  navigation: RouteNavigation;
+}) {
+  switch (data.type) {
+    case "goals":
+      return data.goals.length ? (
+        <div className={css.figure}>
+          <GoalHealth data={data} size={size} />
+          <HomeGoals
+            variant="check-progress"
+            detail={size === "M" || size === "L"}
+            phone={phone}
+            day={data.day}
+            limit={full ? data.goals.length : rowLimits[size]}
+            history={size === "L"}
+            spaces={data.spaces}
+            goals={[...data.goals].sort((a, b) => {
+              const rank = [
+                "off",
+                "blocked",
+                "risk",
+                "missing",
+                "on",
+                "proposed",
+              ];
+              const health = (state: string) => {
+                const index = rank.indexOf(state);
+                return index === -1 ? rank.length : index;
+              };
+              return data.order === "deadline"
+                ? (a.due ?? "9999").localeCompare(b.due ?? "9999") ||
+                    health(a.state) - health(b.state)
+                : health(a.state) - health(b.state);
+            })}
+            onOpen={data.onOpen}
+          />
+        </div>
+      ) : (
+        <div className={css.spread}>
+          No goals{" "}
+          {data.create && (
+            <Button
+              variant="ghost"
+              size="page-action"
+              trailingIcon={ChevronRight}
+              render={<a href={data.create} />}
+              onClick={(event) => {
+                if (data.create)
+                  followRouteLink(event, data.create, navigation.onNavigate);
+              }}
+            >
+              New goal
+            </Button>
+          )}
+        </div>
+      );
+    case "waiting":
+      return (
+        <WaitingOnPeople
+          data={data}
+          phone={phone}
+          size={size}
+          navigation={navigation}
+        />
+      );
+    case "agents":
+      return (
+        <AtWorkNow
+          {...data.data}
+          size={phone ? "phone" : "L"}
+          headingLevel={2}
+          aria-label="At work now details"
+        />
+      );
+    case "returned":
+      return (
+        <ReturnedAndFailed
+          {...data.data}
+          size={phone ? "phone" : "L"}
+          headingLevel={2}
+          aria-label="Returned and failed details"
+        />
+      );
+    case "live":
+      return (
+        <LiveNow {...data.data} size={phone ? "phone" : "L"} headingLevel={2} />
+      );
+    case "results":
+      return (
+        <LatestResults
+          {...data.data}
+          size={phone ? "phone" : "L"}
+          state={resultsState(data.data, phone ? "phone" : "L")}
+          headingLevel={2}
+        />
+      );
+    case "pinned":
+      return (
+        <Pinned
+          {...data.data}
+          size={phone ? "phone" : "L"}
+          headingLevel={2}
+          onUnpin={data.data.onUnpin}
+          showAll={full}
+          role={full ? "group" : undefined}
+          seeAll={full ? undefined : data.data.seeAll}
+        />
+      );
+    case "knowledge":
+      return data.summary ? (
+        <KnowledgeOverviewSummary {...data.summary} />
+      ) : (
+        <p>No Knowledge entries</p>
+      );
+    case "rows":
+      return data.rows.length || data.count !== undefined ? (
+        <>
+          {data.count !== undefined && (
+            <Count value={data.count} label="New changes" />
+          )}
+          <SummaryRows
+            rows={data.rows.slice(0, full ? undefined : data.limit)}
+          />
+        </>
+      ) : (
+        <p>{data.empty}</p>
+      );
+    case "deadlines":
+      return data.records.length ? (
+        <SummaryRows rows={data.rows} />
+      ) : (
+        <p>No deadlines in 4 weeks.</p>
+      );
+    case "spend":
+      return data.amount === undefined ? (
+        <p>No spend reported</p>
+      ) : (
+        <div className={css.figure}>
+          <p>
+            <strong>{data.usedLabel}</strong> reported for {data.space}
+          </p>
+          <Meter
+            value={data.amount}
+            max={data.max}
+            aria-label={
+              String(data.amount) +
+              " dollars reported against " +
+              String(data.max) +
+              " dollars"
+            }
+          >
+            <MeterTrack>
+              <MeterIndicator />
+            </MeterTrack>
+          </Meter>
+          <p>Against {data.capLabel} · Reported by agents</p>
+        </div>
+      );
+  }
+}
+export function OverviewWidgetFrame({
+  widget,
+  frame,
+  phone,
+  preview = false,
+  navigation,
+}: {
+  widget: OverviewWidget;
+  frame: Pick<WidgetFrameProps, "size" | "headingLevel">;
+  phone: boolean;
+  preview?: boolean;
+  navigation: RouteNavigation;
+}) {
+  const [goalOrder, setGoalOrder] = useState<"health" | "deadline">("health");
+  const [waitingOrder, setWaitingOrder] = useState<"yours-first" | "person">(
+    "yours-first",
+  );
+  const original = widget.content;
+  const data =
+    original.type === "goals"
+      ? { ...original, order: original.order ?? goalOrder }
+      : original.type === "waiting"
+        ? { ...original, order: original.order ?? waitingOrder }
+        : original;
+  const order =
+    data.type === "goals"
+      ? {
+          value: data.order,
+          options: [
+            { value: "health", label: "Worst health first" },
+            { value: "deadline", label: "Nearest deadline" },
+          ],
+          onChange: (value: string) => {
+            if (value !== "health" && value !== "deadline") return;
+            setGoalOrder(value);
+            data.onOrderChange?.(value);
+          },
+        }
+      : data.type === "waiting"
+        ? {
+            value: data.order,
+            options: [
+              { value: "yours-first", label: "Yours first" },
+              { value: "person", label: "By person" },
+            ],
+            onChange: (value: string) => {
+              if (value !== "yours-first" && value !== "person") return;
+              setWaitingOrder(value);
+              data.onOrderChange?.(value);
+            },
+          }
+        : undefined;
+  const menu =
+    widget.addToHome || order
+      ? { onAddToHome: widget.addToHome, order }
+      : undefined;
+  const title = preview ? undefined : widget.open;
+  const failed =
+    !preview && widget.retry
+      ? { kind: "failed" as const, onRetry: widget.retry }
+      : undefined;
+  if (data.type === "live")
+    return (
+      <LiveNow
+        {...frame}
+        {...data.data}
+        onTitleOpen={title}
+        state={failed}
+        menu={preview ? { disabled: true } : menu}
+        onOpen={preview ? undefined : data.data.onOpen}
+        seeAll={preview ? undefined : data.data.seeAll}
+      />
+    );
+  if (data.type === "results")
+    return (
+      <LatestResults
+        {...frame}
+        {...data.data}
+        onTitleOpen={title}
+        state={failed ?? resultsState(data.data, frame.size)}
+        menu={preview ? { disabled: true } : menu}
+        seeAll={preview ? undefined : data.data.seeAll}
+      />
+    );
+  if (data.type === "pinned")
+    return (
+      <Pinned
+        {...frame}
+        {...data.data}
+        onTitleOpen={title}
+        state={failed}
+        seeAll={preview ? undefined : data.data.seeAll}
+        onUnpin={preview ? undefined : data.data.onUnpin}
+      />
+    );
+  if (data.type === "agents")
+    return (
+      <AtWorkNow
+        {...frame}
+        {...data.data}
+        onOpen={preview ? undefined : data.data.onOpen}
+        menu={preview ? { disabled: true } : menu}
+        seeAll={preview ? undefined : data.data.seeAll}
+      />
+    );
+  if (data.type === "returned")
+    return (
+      <ReturnedAndFailed
+        {...frame}
+        {...data.data}
+        menu={preview ? { disabled: true } : menu}
+        seeAll={preview ? undefined : data.data.seeAll}
+      />
+    );
+  if (!preview && data.type === "deadlines" && data.records.length)
+    return (
+      <Deadlines
+        {...frame}
+        today={data.today}
+        viewer={data.viewer}
+        records={data.records}
+        onTitleOpen={widget.open}
+        seeAll={widget.open && { onClick: widget.open }}
+      />
+    );
+  const body = (
+    <OverviewWidgetBody
+      data={data}
+      phone={phone}
+      size={frame.size}
+      navigation={navigation}
+    />
+  );
+  return (
+    <WidgetFrame
+      {...frame}
+      title={widget.title}
+      icon={widget.icon}
+      onTitleOpen={title}
+      state={
+        failed ?? (widget.empty ? { kind: "empty", content: body } : undefined)
+      }
+      menu={preview ? undefined : menu}
+    >
+      {widget.empty ? undefined : body}
+    </WidgetFrame>
+  );
+}

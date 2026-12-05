@@ -304,3 +304,36 @@ export type {
   PersonalLandingState,
   PersonalUpdate,
 } from "./home/personal-namespace/personal-namespace-model";
+export {
+  PeoplePanel,
+  type PeoplePanelProps,
+} from "./spaces/requests/waiting-on-people/waiting-on-people-view";
+export {
+  ActivityView,
+  type ActivityViewProps,
+} from "./spaces/spaces/activity/activity-view";
+export {
+  CreateASpaceView,
+  type CreateASpaceViewProps,
+  type SpaceDraft,
+} from "./spaces/spaces/create-a-space/create-a-space-view";
+export {
+  MembersView as SpaceMembersView,
+  type MembersViewProps as SpaceMembersViewProps,
+} from "./spaces/spaces/members/members-view";
+export {
+  OrgSpacesView,
+  type OrgSpacesViewProps,
+} from "./spaces/spaces/org-spaces/org-spaces-view";
+export {
+  RemoveSomeoneView,
+  type RemoveSomeoneViewProps,
+} from "./spaces/spaces/remove-someone/remove-someone-view";
+export {
+  SpaceOverviewView,
+  type SpaceOverviewViewProps,
+} from "./spaces/spaces/space-overview/space-overview-view";
+export {
+  SpaceSettingsView,
+  type SpaceSettingsViewProps,
+} from "./spaces/spaces/space-settings/space-settings-view";
