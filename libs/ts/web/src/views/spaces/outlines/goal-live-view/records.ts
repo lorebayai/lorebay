@@ -69,6 +69,7 @@ export interface Scene extends GoalRoad {
   agents?: readonly { name: string; sponsor: string; harness: string }[];
   sponsor: string;
   reader: string;
+  readerId: string;
   owner?: string;
   role?: "owner" | "member" | "viewer";
   readerPresence?: string;

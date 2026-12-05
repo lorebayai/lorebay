@@ -256,6 +256,12 @@ export function GoalLiveView(props: GoalLiveViewProps) {
               ? props.receipt
               : undefined
           }
+          suggestion={
+            props.suggestion?.goalId === goalId &&
+            props.suggestion.spaceId === spaceId
+              ? props.suggestion
+              : undefined
+          }
           canDecide={canDecide}
           canStepUp={(id) =>
             canDecide(id) &&

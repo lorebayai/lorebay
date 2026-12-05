@@ -28,6 +28,10 @@ export type Answer = Decision & {
 export type HeldAnswer = { answer: Answer; seconds: number };
 
 export interface Suggestion {
+  goalId: string;
+  spaceId: string;
+  authorId: string;
+  resultPanel?: "plan";
   about: string;
   text: string;
   /** The author's correction retained on this suggestion. */

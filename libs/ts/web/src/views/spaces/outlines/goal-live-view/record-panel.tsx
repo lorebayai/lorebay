@@ -7,6 +7,10 @@ import { ReceiptRow } from "@lorebay/ui/receipt-row";
 import { Pip } from "@lorebay/ui/goal-live-road";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useId, useRef, useState } from "react";
+import {
+  allowedRouteHref,
+  isPlainLinkClick,
+} from "../../../../shell/route-navigation";
 import { FileRecords, PersonLine } from "./request-panel";
 import { RecordRow as Row } from "@lorebay/ui/goal-live-road";
 import { useActor } from "./actors";
@@ -138,8 +142,22 @@ export function SuggestionEditor({
   const composer = useRef<HTMLTextAreaElement>(null);
   const suggestion = view.suggestion?.about === id ? view.suggestion : null;
   const allowed = view.canSuggest;
-  const allowedToChange = allowed && suggestion?.author === view.scene.reader;
+  const allowedToChange =
+    allowed && suggestion?.authorId === view.scene.readerId;
   const receipt = suggestion?.receipt;
+  const localPlan =
+    receipt?.stage === "addressed" && suggestion?.resultPanel === "plan";
+  const resultHref =
+    receipt?.stage === "addressed" &&
+    (localPlan
+      ? view.scene.liveHref
+      : allowedRouteHref(
+          view.webBase,
+          view.navigation,
+          receipt.result.href,
+          undefined,
+          { spaceId: view.scene.spaceId },
+        ));
   const omittedReadBack = receipt?.stage === "addressed" && !receipt.readBack;
   const recipient = useActor(who);
   const missingRestatement = `${recipient.name} didn't restate it first`;
@@ -157,7 +175,10 @@ export function SuggestionEditor({
     setRejected(false);
   }
 
-  if (writing?.kind === "correct" && (!canCorrect || writing.key !== key))
+  if (
+    (writing && !allowed) ||
+    (writing?.kind === "correct" && (!canCorrect || writing.key !== key))
+  )
     closeEditor();
 
   return (
@@ -165,68 +186,73 @@ export function SuggestionEditor({
       {suggestion && receipt && (
         <div className={css.suggestionReceipt}>
           {outdated && <p className={css.context}>Outdated</p>}
-          <ReceiptRow
-            author={{
-              kind: "person",
-              name: author.name,
-              initials: author.initials,
-              src: author.avatar,
-            }}
-            recipient={{
-              name: recipient.name,
-              tone: agentTones[recipient.tint ?? 2],
-              harness: recipient.harness,
-            }}
-            suggestion={suggestion.text}
-            anchor={`${anchor} · Revision ${String(suggestion.revision)}`}
-            variant="trail"
-            expectsReadBack={!omittedReadBack}
-            receipt={
-              omittedReadBack
-                ? {
-                    ...receipt,
-                    note: receipt.note?.includes(missingRestatement)
-                      ? receipt.note
-                      : [missingRestatement, receipt.note]
-                          .filter(Boolean)
-                          .join(" · "),
-                  }
-                : receipt.stage === "read-back"
-                  ? { ...receipt, corrected: Boolean(reply) }
-                  : receipt
-            }
-            onWithdraw={
-              allowedToChange && !outdated ? view.withdraw : undefined
-            }
-            onCorrect={
-              canCorrect && !writing
-                ? () => {
-                    setWriting({ kind: "correct", key });
-                  }
-                : undefined
-            }
-            onClick={(event) => {
-              if (
-                receipt.stage !== "addressed" ||
-                event.defaultPrevented ||
-                event.button !== 0 ||
-                event.altKey ||
-                event.ctrlKey ||
-                event.metaKey ||
-                event.shiftKey ||
-                !(event.target instanceof Element)
-              )
-                return;
-              const link = event.target.closest("a");
-              if (link?.getAttribute("href") !== receipt.result.href) return;
-              const plan = new URL(view.scene.liveHref, link.baseURI);
-              plan.search = "?open=plan";
-              plan.hash = "";
-              if (link.href !== plan.href) return;
-              event.preventDefault();
-              open({ kind: "plan" });
-            }}
-          />
+          {receipt.stage === "addressed" && !resultHref ? (
+            <div>
+              <p>
+                <PersonLine name={author.name} /> · <q>{suggestion.text}</q>
+              </p>
+              <p>
+                Addressed · {receipt.time.label} · {receipt.result.label}
+              </p>
+              {receipt.note && <p>{receipt.note}</p>}
+            </div>
+          ) : (
+            <ReceiptRow
+              author={{
+                kind: "person",
+                name: author.name,
+                initials: author.initials,
+                src: author.avatar,
+              }}
+              recipient={{
+                name: recipient.name,
+                tone: agentTones[recipient.tint ?? 2],
+                harness: recipient.harness,
+              }}
+              suggestion={suggestion.text}
+              anchor={`${anchor} · Revision ${String(suggestion.revision)}`}
+              variant="trail"
+              expectsReadBack={!omittedReadBack}
+              receipt={
+                receipt.stage === "addressed" && resultHref
+                  ? {
+                      ...receipt,
+                      result: { ...receipt.result, href: resultHref },
+                      note:
+                        omittedReadBack &&
+                        !receipt.note?.includes(missingRestatement)
+                          ? [missingRestatement, receipt.note]
+                              .filter(Boolean)
+                              .join(" · ")
+                          : receipt.note,
+                    }
+                  : receipt.stage === "read-back"
+                    ? { ...receipt, corrected: Boolean(reply) }
+                    : receipt
+              }
+              onWithdraw={
+                allowedToChange && !outdated ? view.withdraw : undefined
+              }
+              onCorrect={
+                canCorrect && !writing
+                  ? () => {
+                      setWriting({ kind: "correct", key });
+                    }
+                  : undefined
+              }
+              onClick={(event) => {
+                if (
+                  !localPlan ||
+                  !isPlainLinkClick(event) ||
+                  !(event.target instanceof Element) ||
+                  event.target.closest("a")?.getAttribute("href") !== resultHref
+                )
+                  return;
+                event.preventDefault();
+                open({ kind: "plan" });
+              }}
+            />
+          )}
           {reply && (
             <p className={css.paragraph}>
               <strong>Reply suggestion</strong> <q>{reply}</q>
