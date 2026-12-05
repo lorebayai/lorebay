@@ -1172,6 +1172,7 @@ export function CapturedStepUpView({
         ...request,
         target: { ...request.target, href: targetHref },
       };
+      const subjectKey = subjectDecisionKey(subject);
       const key = viewStateKey(
         input.namespace,
         input.spaceId,
@@ -1180,7 +1181,7 @@ export function CapturedStepUpView({
         canDecide,
         scope.proofAccessKey,
         subject.kind,
-        subjectDecisionKey(subject),
+        subjectKey,
       );
       if (subject.kind === "own-agent")
         return (
@@ -1202,13 +1203,20 @@ export function CapturedStepUpView({
               knowledgeBindingKey(view.receipt.knowledge)))
           ? view.receipt
           : undefined;
+      const version = decisionVersion(subject);
+      const termsKey =
+        version === undefined &&
+        (subject.kind === "gate" || subject.kind === "removal")
+          ? subjectKey
+          : undefined;
       const commandKey = viewStateKey(
         input.namespace,
         input.spaceId,
         input.targetId,
         request.id,
         subject.kind,
-        decisionVersion(subject),
+        version,
+        termsKey,
         subject.kind === "goal-change" ? subject.proposalId : undefined,
         rule && knowledgeBindingKey(rule.knowledge.binding),
       );
