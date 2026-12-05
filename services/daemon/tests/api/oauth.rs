@@ -10,7 +10,7 @@ use crate::helpers::{Server, mcp_path, oauth};
 #[tokio::test]
 async fn get_authorization_server_metadata_returns_endpoints_under_public_url() {
     let server = Server::configured(|config| {
-        config.public_url = "https://lorebay.test:8443/".to_owned();
+        config["public_url"] = json!("https://lorebay.test:8443/".to_owned());
     })
     .await;
     let response = server
@@ -204,8 +204,8 @@ async fn register_client_fails_when_registration_metadata_exceeds_limits() {
 #[tokio::test]
 async fn register_client_fails_when_rate_limit_is_exceeded() {
     let server = Server::configured(|config| {
-        config.registration_rate_limit = 1;
-        config.registration_rate_window_seconds = 1;
+        config["identity"]["registration_rate_limit"] = json!(1);
+        config["identity"]["registration_rate_window_seconds"] = json!(1);
     })
     .await;
     let invalid = registration("Codex", "http://client.example/callback");

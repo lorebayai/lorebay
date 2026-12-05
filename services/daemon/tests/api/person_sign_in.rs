@@ -56,7 +56,7 @@ async fn log_in_fails_when_password_is_wrong() {
 #[tokio::test]
 async fn refresh_person_sign_in_returns_new_tokens() {
     let server = Server::configured(|config| {
-        config.public_url = "https://lorebay.test:8443/".to_owned();
+        config["public_url"] = json!("https://lorebay.test:8443/".to_owned());
     })
     .await;
     let mut tokens = server.tokens().await;

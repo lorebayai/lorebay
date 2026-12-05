@@ -1,12 +1,12 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lorebay_config::{ConfigError, ConfigSources, load_config};
-use lorebay_telemetry::{LoggingConfig, init_logging};
+use lorebay_config::{SectionSources, SectionsError, load_sections};
+use lorebay_telemetry::{Config as TelemetryConfig, ServiceInfo, init};
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
@@ -54,14 +54,21 @@ const CONFIG_ENV_SEPARATOR: &str = "__";
 #[tokio::main]
 async fn serve() -> Result<()> {
     let dotenv = PathBuf::from(".env");
-    let sources = ConfigSources::builder()
+    let sources = SectionSources::builder()
         .env_prefix(CONFIG_ENV_PREFIX)
         .dotenv_file(dotenv.exists().then_some(dotenv))
         .environment(configuration_environment()?)
         .build();
-    let config: SidecarConfig = load_config(&sources)?;
+    let config: SidecarConfig = load_sections(&sources)?;
     config.check()?;
-    init_logging(&LoggingConfig::default())?;
+    let _telemetry = init(
+        &ServiceInfo::builder()
+            .name(env!("CARGO_PKG_NAME"))
+            .version(env!("CARGO_PKG_VERSION"))
+            .environment("production")
+            .build(),
+        &TelemetryConfig::default(),
+    )?;
 
     let mut interrupt = signal(SignalKind::interrupt()).context("could not register SIGINT")?;
     let mut terminate = signal(SignalKind::terminate()).context("could not register SIGTERM")?;
@@ -81,7 +88,7 @@ async fn serve() -> Result<()> {
     served
 }
 
-fn configuration_environment() -> Result<HashMap<String, String>, ConfigError> {
+fn configuration_environment() -> Result<BTreeMap<String, String>, SectionsError> {
     env::vars_os()
         .filter_map(|(key, value)| {
             let key = key.to_string_lossy().into_owned();
@@ -93,7 +100,10 @@ fn configuration_environment() -> Result<HashMap<String, String>, ConfigError> {
                 value
                     .into_string()
                     .map(|value| (key.clone(), value))
-                    .map_err(|_| ConfigError::invalid(key, "value must be valid UTF-8")),
+                    .map_err(|_| SectionsError::Invalid {
+                        key,
+                        reason: "value must be valid UTF-8".into(),
+                    }),
             )
         })
         .collect()

@@ -1,7 +1,6 @@
+use lorebay_database::Database;
 use lorebay_types::{Clock, UnixMillisError, unix_millis};
-use sea_orm::{
-    DatabaseConnection, DbErr, Set, SqliteTransactionMode, TransactionOptions, TransactionTrait,
-};
+use sea_orm::{DbErr, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -28,7 +27,7 @@ pub(crate) struct NewOAuthClient {
 }
 
 pub(crate) async fn register_client(
-    database: &DatabaseConnection,
+    database: &Database,
     input: NewOAuthClient,
     clock: &dyn Clock,
 ) -> Result<String, OAuthClientError> {
@@ -41,15 +40,10 @@ pub(crate) async fn register_client(
         created_at: Set(stored_time(unix_millis(clock.now())?)?),
         first_authorized_at: Set(None),
     };
-    let transaction = database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let transaction = database.begin_write().await?;
     OAuthClientRepository::new(&transaction)
         .insert(model)
         .await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(encode_random_id(client_id))
 }

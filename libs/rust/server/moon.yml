@@ -16,6 +16,7 @@ fileGroups:
     - "/libs/rust/problem/src/**/*"
     - "/libs/rust/renderer/src/**/*"
     - "/libs/rust/storage/src/**/*"
+    - "/libs/rust/telemetry/src/**/*"
     - "/libs/rust/types/src/**/*"
     - "/libs/rust/web-api/src/**/*"
 
@@ -31,7 +32,20 @@ tasks:
   test:
     args: ["--features", "entity-generation"]
   integration:
+    env:
+      LOREBAY_TEST_DATABASE: sqlite
     inputs:
+      - "/libs/rust/testkit/src/**/*"
+    options:
+      cache: false
+  integration-postgres:
+    command: "cargo test --test api --locked"
+    env:
+      LOREBAY_TEST_DATABASE: postgres
+      RUST_TEST_THREADS: "4"
+    inputs:
+      - "@group(rust)"
+      - "@group(rust-tests)"
       - "/libs/rust/testkit/src/**/*"
     options:
       cache: false

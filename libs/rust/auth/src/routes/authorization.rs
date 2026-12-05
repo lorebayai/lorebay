@@ -115,7 +115,8 @@ pub(crate) async fn read(
     let Json(request) = body.map_err(invalid_json)?;
     let input = request.validate(&state.public_url)?;
     let details =
-        authorization::read_authorization_request(&state.database, &caller, &input).await?;
+        authorization::read_authorization_request(state.database.connection(), &caller, &input)
+            .await?;
     let body = Envelope::<AuthorizationResponse>::builder()
         .data(details)
         .build();

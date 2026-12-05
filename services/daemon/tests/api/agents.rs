@@ -285,7 +285,8 @@ async fn list_agents_fails_when_caller_is_agent() {
 
 #[tokio::test]
 async fn list_agents_omits_agent_when_agent_sign_in_has_expired() {
-    let server = Server::configured(|config| config.credential_cleanup_interval_seconds = 1).await;
+    let server =
+        Server::configured(|config| config["credential_cleanup_interval_seconds"] = json!(1)).await;
     let person = server.tokens().await;
     let agent = server.authorize_agent("Build agent").await;
     assert_eq!(

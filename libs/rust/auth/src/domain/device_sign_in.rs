@@ -2,11 +2,9 @@ use std::net::IpAddr;
 
 use anyhow::anyhow;
 use lorebay_core::person_by_id;
+use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
-};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -79,7 +77,7 @@ pub(crate) struct DeviceVerification {
 
 pub(crate) async fn request_device_code(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     address: IpAddr,
     client_id: &str,
 ) -> Result<DeviceCodes, DeviceError> {
@@ -120,7 +118,7 @@ pub(crate) async fn request_device_code(
         match inserted {
             Ok(_) => {
                 attempt.commit().await?;
-                transaction.commit().await?;
+                database.commit_write(transaction).await?;
                 return Ok(codes);
             }
             Err(error) if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) => {
@@ -151,7 +149,7 @@ pub(crate) async fn read_device_request(
     let row = DeviceSignInRequestRepository::builder()
         .connection(database)
         .build()
-        .by_user_hash(&sha256_hex(normalized.expose()))
+        .read_by_user_hash(&sha256_hex(normalized.expose()))
         .await?
         .filter(|row| {
             wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()
@@ -165,7 +163,7 @@ pub(crate) async fn read_device_request(
 
 pub(crate) async fn decide_device_request(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     caller: &VerifiedCaller,
     input: DeviceVerification,
     decision: DeviceDecision,
@@ -200,13 +198,13 @@ pub(crate) async fn decide_device_request(
     };
     model.status = Set(status.as_str().to_owned());
     repository.update(model).await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(())
 }
 
 pub(crate) async fn exchange_device_code(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     client_id: &str,
     device_code: &Secret<String>,
 ) -> Result<Tokens, DeviceError> {
@@ -238,7 +236,7 @@ pub(crate) async fn exchange_device_code(
             model.poll_interval_seconds = Set(interval.saturating_add(SLOW_DOWN_SECONDS));
         }
         repository.update(model).await?;
-        transaction.commit().await?;
+        database.commit_write(transaction).await?;
         return Err(if too_fast {
             DeviceError::SlowDown
         } else {
@@ -247,7 +245,7 @@ pub(crate) async fn exchange_device_code(
     }
     let tokens = complete_device_request(state, &transaction, &row).await?;
     repository.delete(row.id).await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(tokens)
 }
 
@@ -287,13 +285,8 @@ impl TryFrom<&str> for DeviceStatus {
     }
 }
 
-async fn begin_write(database: &DatabaseConnection) -> Result<DatabaseTransaction, DbErr> {
-    database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await
+async fn begin_write(database: &Database) -> Result<DatabaseTransaction, DbErr> {
+    database.begin_write().await
 }
 
 async fn complete_device_request(

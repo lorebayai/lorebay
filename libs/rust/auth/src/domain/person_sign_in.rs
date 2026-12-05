@@ -8,11 +8,11 @@ use uuid::Uuid;
 use anyhow::anyhow;
 use lorebay_core::Person as Account;
 use lorebay_core::{person_by_id, person_by_username};
+use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, TransactionTrait,
 };
 use thiserror::Error;
 use tokio::task::spawn_blocking;
@@ -122,7 +122,7 @@ impl From<RateLimitError> for LoginError {
 
 pub(crate) async fn log_in(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     address: IpAddr,
     username: String,
     password: Secret<String>,
@@ -148,13 +148,13 @@ pub(crate) async fn log_in(
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;
     let (_, tokens) = create_sign_in(state, &transaction, account).await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(tokens)
 }
 
 pub(crate) async fn refresh(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     token: &str,
 ) -> Result<Tokens, LoginError> {
     let transaction = begin_write(database).await?;
@@ -180,11 +180,11 @@ pub(crate) async fn refresh(
                 .delete_by_id(id)
                 .await?;
         }
-        transaction.commit().await?;
+        database.commit_write(transaction).await?;
         return Err(LoginError::Unauthorized);
     }
     let tokens = rotate_refresh(state, &transaction, &hash).await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(tokens)
 }
 
@@ -249,10 +249,7 @@ pub(crate) async fn rotate_refresh(
     Ok(tokens)
 }
 
-pub(crate) async fn log_out(
-    database: &DatabaseConnection,
-    caller: VerifiedCaller,
-) -> Result<(), LoginError> {
+pub(crate) async fn log_out(database: &Database, caller: VerifiedCaller) -> Result<(), LoginError> {
     let caller = caller.person()?;
     let transaction = begin_write(database).await?;
     let repository = PersonSignInRepository::builder()
@@ -268,7 +265,7 @@ pub(crate) async fn log_out(
     {
         return Err(LoginError::Unauthorized);
     }
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(())
 }
 
@@ -356,13 +353,8 @@ pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
     now + Duration::from_secs(state.config.refresh_token_lifetime_seconds).as_millis() as i64
 }
 
-async fn begin_write(database: &DatabaseConnection) -> Result<DatabaseTransaction, LoginError> {
-    Ok(database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?)
+async fn begin_write(database: &Database) -> Result<DatabaseTransaction, LoginError> {
+    Ok(database.begin_write().await?)
 }
 
 async fn active_username<C: ConnectionTrait>(

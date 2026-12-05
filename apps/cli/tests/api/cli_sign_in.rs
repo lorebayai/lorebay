@@ -39,7 +39,8 @@ async fn agent_list_fails_with_login_hint_when_not_logged_in() {
 
 #[tokio::test]
 async fn agent_list_refreshes_cli_sign_in_when_access_token_is_expired() {
-    let mut server = Server::configured(json!({"access_token_lifetime_seconds": 2})).await;
+    let mut server =
+        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
     server.login().await;
     let before = server.credentials();
     server.set_access_lifetime(900).await;
@@ -55,7 +56,8 @@ async fn agent_list_refreshes_cli_sign_in_when_access_token_is_expired() {
 
 #[tokio::test]
 async fn agent_list_refreshes_cli_sign_in_when_server_returns_unauthorized() {
-    let mut server = Server::configured(json!({"access_token_lifetime_seconds": 2})).await;
+    let mut server =
+        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
     server.login().await;
     let mut saved = server.credentials();
     let original = saved["refresh_token"].clone();
@@ -70,7 +72,8 @@ async fn agent_list_refreshes_cli_sign_in_when_server_returns_unauthorized() {
 
 #[tokio::test]
 async fn agent_list_keeps_cli_sign_in_when_two_commands_refresh_at_once() {
-    let mut server = Server::configured(json!({"access_token_lifetime_seconds": 2})).await;
+    let mut server =
+        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
     server.login().await;
     server.set_access_lifetime(900).await;
     sleep(Duration::from_secs(3)).await;
@@ -234,7 +237,8 @@ async fn agent_list_reports_invalid_credentials_without_printing_secrets() {
 
 #[tokio::test]
 async fn logout_refreshes_cli_sign_in_when_access_token_is_expired() {
-    let mut server = Server::configured(json!({"access_token_lifetime_seconds": 2})).await;
+    let mut server =
+        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
     server.login().await;
     server.set_access_lifetime(900).await;
     sleep(Duration::from_secs(3)).await;
@@ -278,7 +282,8 @@ async fn logout_preserves_server_error_when_caller_is_agent() {
 
 #[tokio::test]
 async fn agent_list_keeps_cli_sign_in_when_two_commands_retry_unauthorized() {
-    let mut server = Server::configured(json!({"access_token_lifetime_seconds": 2})).await;
+    let mut server =
+        Server::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
     server.login().await;
     server.set_access_lifetime(900).await;
     let mut saved = server.credentials();

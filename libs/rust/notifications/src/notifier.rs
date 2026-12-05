@@ -8,7 +8,7 @@ use sea_orm::{DeriveActiveEnum, EnumIter};
 use typed_builder::TypedBuilder;
 use url::Url;
 
-use crate::Config;
+use crate::NotifierConfig;
 
 /// Sends rendered email through the server's one configured notifier.
 pub trait Notifier: Send + Sync {
@@ -120,6 +120,6 @@ impl Notifier for NoNotifier {
 }
 
 // TODO(#355): build the notifier from the notifier section.
-pub fn default_notifier(_config: &Config) -> Arc<dyn Notifier> {
+pub fn default_notifier(_config: &NotifierConfig) -> Arc<dyn Notifier> {
     Arc::new(NoNotifier)
 }

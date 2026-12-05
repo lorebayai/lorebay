@@ -11,7 +11,7 @@ use crate::helpers::{
 
 #[tokio::test]
 async fn login_device_saves_cli_sign_in_when_person_approves() {
-    let server = Server::configured(json!({"device_poll_interval_seconds": 1})).await;
+    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     server.login().await;
     let previous = server.credentials();
     let marker = server.directory.path().join("browser-opened");
@@ -72,7 +72,7 @@ async fn login_device_saves_cli_sign_in_when_person_approves() {
 
 #[tokio::test]
 async fn login_device_fails_when_person_declines() {
-    let server = Server::configured(json!({"device_poll_interval_seconds": 1})).await;
+    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     let login = server.device_signing_in().await;
     server.decide_device(&login, "decline").await;
     assert_failure(&login.finish().await, "access_denied", "declined");
@@ -81,8 +81,8 @@ async fn login_device_fails_when_person_declines() {
 
 #[tokio::test]
 async fn login_device_fails_when_request_expires() {
-    let server = Server::configured(json!({"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 2}))
+    let server = Server::configured(json!({"identity": {"device_poll_interval_seconds": 1,
+        "device_request_lifetime_seconds": 2}}))
     .await;
     let login = server.device_signing_in().await;
     assert_failure(&login.finish().await, "expired_token", "expired");

@@ -1,11 +1,9 @@
 use std::net::IpAddr;
 use uuid::Uuid;
 
+use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, Set, SqliteTransactionMode, TransactionOptions,
-    TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseConnection, Set};
 use serde::Deserialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -81,19 +79,14 @@ pub(crate) async fn read_authorization_request(
 }
 
 pub(crate) async fn decide_authorization(
-    database: &DatabaseConnection,
+    database: &Database,
     caller: &VerifiedCaller,
     input: AuthorizationInput,
     decision: AuthorizationDecision,
     public_url: &str,
 ) -> Result<Secret<String>, AuthorizationError> {
     let caller = caller.person()?;
-    let transaction = database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let transaction = database.begin_write().await?;
     if input.client_id != CLI_CLIENT_ID {
         OAuthClientRepository::new(&transaction)
             .lock_client_id(&input.client_id)
@@ -120,7 +113,7 @@ pub(crate) async fn decide_authorization(
         AuthorizationDecision::Decline => ("error", Secret::from("access_denied".to_owned())),
     };
     let redirect = redirect_url(&input, public_url, response)?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(redirect)
 }
 

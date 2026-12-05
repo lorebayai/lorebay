@@ -20,6 +20,7 @@ axum = { workspace = true, features = ["http1", "tokio"] }
 futures-util.workspace = true
 lorebay-audit.workspace = true
 lorebay-auth.workspace = true
+lorebay-config.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-http.workspace = true
@@ -30,6 +31,7 @@ lorebay-notifications.workspace = true
 lorebay-problem.workspace = true
 lorebay-renderer.workspace = true
 lorebay-storage.workspace = true
+lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
 lorebay-web-api.workspace = true
 rustix.workspace = true
@@ -41,6 +43,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "net", "rt", "signal", "sync", "time"] }
 tracing.workspace = true
+tracing-subscriber.workspace = true
 typed-builder.workspace = true
 url.workspace = true
 uuid.workspace = true

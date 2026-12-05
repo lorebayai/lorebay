@@ -7,9 +7,11 @@ pub type WorkerEvent = HashMap<String, String>;
 
 pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEvent>) -> bool {
     if let Ok(entry) = serde_json::from_str::<Value>(line)
-        && entry["target"]
-            .as_str()
-            .is_some_and(|target| target.starts_with("lorebay_daemon::worker::"))
+        && entry["target"].as_str().is_some_and(|target| {
+            target.starts_with("lorebay_daemon::worker::")
+                || target == "lorebay_server::bootstrap"
+                || target == "lorebay_server::builder" && entry["fields"]["message"] == "listening"
+        })
         && let Some(fields) = entry["fields"].as_object()
     {
         let fields = fields

@@ -5,7 +5,7 @@ use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
 use sea_orm::DatabaseTransaction;
 
-use crate::Config;
+use crate::OrgConfig;
 
 /// Creates the server's first org at its first start.
 pub trait OrgDirectory: Send + Sync {
@@ -21,6 +21,6 @@ impl OrgDirectory for NoBootstrapOrg {
     }
 }
 
-pub fn default_org_directory(_config: &Config) -> Arc<dyn OrgDirectory> {
+pub fn default_org_directory(_config: &OrgConfig) -> Arc<dyn OrgDirectory> {
     Arc::new(NoBootstrapOrg)
 }
