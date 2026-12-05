@@ -1,12 +1,18 @@
+use std::slice::from_ref;
+
 use lorebay_core::{
-    Caller, TenantError, read_space, tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    Caller, CallerError, NewTenant, Tenant, TenantDetails, TenantError, TenantInputError,
+    TenantSlug, Write, WriteOperation, create_tenant, read_space, rename_tenant,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug,
 };
+use lorebay_types::RESERVED_WORDS;
 use sea_orm::TransactionTrait;
 use tokio::sync::mpsc;
+use uuid::Uuid;
 
 use super::helpers::{
-    FIRST_TENANT_ID, Gates, Pause, SECOND_TENANT_ID, new_space, next_pid, spawn_tenant,
-    with_postgres,
+    FIRST_TENANT_ID, Fixture, Gates, OTHER_TENANT_ID, PERSON_ID, Pause, SECOND_TENANT_ID,
+    TENANT_ID, new_space, next_pid, spawn_tenant, with_postgres, with_sqlite,
 };
 
 #[tokio::test]
@@ -26,20 +32,15 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
         };
         let creating = spawn_tenant(first, winner.clone());
         held.reached().await;
-        let (report_pid, mut pid) = mpsc::unbounded_channel();
-        let second = fixture.state_with(
-            Gates {
-                report_pid: Some(report_pid),
-                ..Gates::default()
-            },
-            false,
-        );
+        let (second, mut pid) = fixture.state_reporting_pid();
         let loser = Caller {
             tenant_id: SECOND_TENANT_ID.to_owned(),
             ..fixture.person.clone()
         };
         let duplicate = spawn_tenant(second, loser);
-        fixture.wait_for_lock(next_pid(&mut pid).await).await;
+        fixture
+            .wait_for_slug_lock(next_pid(&mut pid).await, "acme")
+            .await;
         held.release();
         let tenant = creating.await.unwrap().unwrap();
         let TenantError::SlugTaken { suggestion } = duplicate.await.unwrap().unwrap_err() else {
@@ -67,6 +68,68 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
             .unwrap();
         assert!(availability.available);
         assert!(availability.suggestion.is_none());
+        transaction.commit().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rename_tenant_refuses_competing_claim_of_a_retained_slug() {
+    with_postgres(async |fixture| {
+        let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
+            .await
+            .unwrap();
+        rename(fixture, FIRST_TENANT_ID, "acme-hq").await.unwrap();
+        let other = create(fixture, SECOND_TENANT_ID, "Other", "other-org")
+            .await
+            .unwrap();
+        let held = Pause::default();
+        let first = fixture.state_with(
+            Gates {
+                before_commit: Some(held.gate()),
+                ..Gates::default()
+            },
+            false,
+        );
+        let input = details("Acme", "acme").unwrap();
+        let reclaiming = tokio::spawn(async move {
+            first
+                .run_write(async |write| rename_tenant(write, None, FIRST_TENANT_ID, input).await)
+                .await
+        });
+        held.reached().await;
+        let (second, mut pid) = fixture.state_reporting_pid();
+        let input = details("Steal", "acme").unwrap();
+        let competing = tokio::spawn(async move {
+            second
+                .run_write(async |write| rename_tenant(write, None, SECOND_TENANT_ID, input).await)
+                .await
+        });
+        fixture
+            .wait_for_slug_lock(next_pid(&mut pid).await, "acme")
+            .await;
+        held.release();
+        let reclaimed = reclaiming.await.unwrap().unwrap();
+        assert_eq!(reclaimed.id, created.id);
+        assert_eq!(reclaimed.slug, "acme");
+        assert_eq!(reclaimed.created_at, created.created_at);
+        let TenantError::SlugTaken { suggestion } = competing.await.unwrap().unwrap_err() else {
+            panic!("expected a refused slug with a suggestion");
+        };
+        assert_tenant_readback(fixture, &reclaimed).await.unwrap();
+        assert_tenant_readback(fixture, &other).await.unwrap();
+        let transaction = fixture.database.begin().await.unwrap();
+        let aliases = tenants_by_slug(&transaction, &["acme".to_owned(), "acme-hq".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(aliases["acme"].id, created.id);
+        assert_eq!(aliases["acme-hq"].id, created.id);
+        assert!(
+            tenant_slug_availability(&transaction, &suggestion.try_into().unwrap())
+                .await
+                .unwrap()
+                .available
+        );
         transaction.commit().await.unwrap();
     })
     .await;
@@ -122,4 +185,409 @@ async fn create_space_assigns_distinct_numbers_when_creates_race_in_tenant() {
         }
     })
     .await;
+}
+
+#[test]
+fn reserved_list_pinned() {
+    let expected = "home inbox feed agents settings login pricing account account-deleted
+        invitations notifications sign-in sign-up forgot-password auth privacy terms
+        healthz readyz api mcp web previews oauth files new docs help status about blog
+        admin www search explore join orgs spaces support security legal billing checkout
+        download install static assets public sign-out logout signup signin register users
+        teams changelog contact lorebay";
+    assert_eq!(
+        RESERVED_WORDS,
+        expected.split_whitespace().collect::<Vec<_>>()
+    );
+    for &slug in RESERVED_WORDS.iter().chain(["a", "ab"].iter()) {
+        assert!(
+            matches!(
+                TenantSlug::try_from(slug.to_owned()),
+                Err(TenantInputError::ReservedSlug)
+            ),
+            "{slug}"
+        );
+    }
+    for slug in [
+        "".to_owned(),
+        "Acme".to_owned(),
+        "-acme".to_owned(),
+        "acme-".to_owned(),
+        "ac_me".to_owned(),
+        "a".repeat(64),
+    ] {
+        assert!(
+            matches!(
+                TenantSlug::try_from(slug.clone()),
+                Err(TenantInputError::InvalidSlug)
+            ),
+            "{slug}"
+        );
+    }
+    assert!(TenantSlug::try_from("a".repeat(63)).is_ok());
+}
+
+#[tokio::test]
+async fn tenant_name_takes_100_characters() {
+    let scenario = async |fixture: &Fixture| {
+        let name = "界".repeat(100);
+        let created = create(fixture, FIRST_TENANT_ID, &name, "acme")
+            .await
+            .unwrap();
+        assert_eq!(created.name, name);
+        let transaction = fixture.database.begin().await.unwrap();
+        let read = tenants_by_id(&transaction, &[created.id]).await.unwrap();
+        assert_eq!(read[FIRST_TENANT_ID].name, name);
+        transaction.commit().await.unwrap();
+        assert!(matches!(
+            TenantDetails::new("界".repeat(101), "acme".to_owned().try_into().unwrap()),
+            Err(TenantInputError::NameTooLong)
+        ));
+        assert!(matches!(
+            TenantDetails::new(" \t\n".to_owned(), "acme".to_owned().try_into().unwrap()),
+            Err(TenantInputError::EmptyName)
+        ));
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn tenant_takes_back_a_slug_it_retains() {
+    let scenario = async |fixture: &Fixture| {
+        let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
+            .await
+            .unwrap();
+        rename(fixture, &created.id, "acme-hq").await.unwrap();
+        let transaction = fixture.database.begin().await.unwrap();
+        let read = tenants_by_slug(&transaction, &["acme".to_owned(), "acme-hq".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(read["acme"].id, created.id);
+        assert_eq!(read["acme"].slug, "acme-hq");
+        assert_eq!(read["acme-hq"].id, created.id);
+        let availability =
+            tenant_slug_availability(&transaction, &"acme".to_owned().try_into().unwrap())
+                .await
+                .unwrap();
+        assert!(!availability.available);
+        transaction.commit().await.unwrap();
+        refuse_other_tenant_claim(fixture).await.unwrap();
+        let reclaimed = fixture
+            .state
+            .run_write(async |write| {
+                rename_tenant(
+                    write,
+                    Some(&fixture.person),
+                    &created.id,
+                    details("Acme", "acme").unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap();
+        assert_eq!(reclaimed.slug, "acme");
+        assert_eq!(reclaimed.id, created.id);
+        assert_eq!(reclaimed.created_at, created.created_at);
+        let transaction = fixture.database.begin().await.unwrap();
+        let read = tenants_by_slug(&transaction, &["acme".to_owned(), "acme-hq".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(read["acme"].slug, "acme");
+        assert_eq!(read["acme-hq"].id, created.id);
+        transaction.commit().await.unwrap();
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn create_and_rename_refuse_a_taken_id_and_a_missing_tenant() {
+    let scenario = async |fixture: &Fixture| {
+        let error = create(fixture, TENANT_ID, "Duplicate", "duplicate")
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TenantError::IdTaken));
+        let error = fixture
+            .state
+            .run_write(async |write| {
+                rename_tenant(
+                    write,
+                    None,
+                    FIRST_TENANT_ID,
+                    details("Missing", "missing").unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(error, TenantError::NotFound));
+        let transaction = fixture.database.begin().await.unwrap();
+        let read = tenants_by_id(
+            &transaction,
+            &[TENANT_ID.to_owned(), FIRST_TENANT_ID.to_owned()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[TENANT_ID].slug, "team");
+        assert!(
+            tenant_slug_availability(&transaction, &"duplicate".to_owned().try_into().unwrap())
+                .await
+                .unwrap()
+                .available
+        );
+        transaction.commit().await.unwrap();
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn tenant_operations_keep_explicit_ids_and_actor_attribution() {
+    let scenario = async |fixture: &Fixture| {
+        let creator = Uuid::now_v7().to_string();
+        assert_ne!(creator, fixture.person.person_id);
+        assert_ne!(FIRST_TENANT_ID, fixture.person.tenant_id);
+        for (operation, slug) in [
+            (WriteOperation::CreateTenant, "acme"),
+            (WriteOperation::RenameTenant, "acme-hq"),
+        ] {
+            let input = NewTenant::builder()
+                .id(FIRST_TENANT_ID)
+                .creator_person_id(creator.clone())
+                .details(details("Acme", slug).unwrap())
+                .build();
+            let transaction = fixture.database.begin().await.unwrap();
+            let outcome = fixture
+                .state
+                .run_write_in_transaction(&transaction, async |write| {
+                    apply_tenant_operation(write, &fixture.person, input, operation).await
+                })
+                .await
+                .unwrap();
+            assert_eq!(outcome.value.id, FIRST_TENANT_ID);
+            assert_eq!(outcome.value.creator_person_id, creator);
+            assert_eq!(outcome.value.slug, slug);
+            assert_eq!(outcome.records.len(), 1);
+            let record = &outcome.records[0];
+            assert_eq!(record.operation, operation);
+            assert!(record.space_id.is_none());
+            let actor = record.caller.as_ref().unwrap();
+            assert_eq!(actor.person_id, fixture.person.person_id);
+            assert_eq!(actor.tenant_id, fixture.person.tenant_id);
+            assert_eq!(actor.agent_name, fixture.person.agent_name);
+            transaction.commit().await.unwrap();
+            assert_tenant_readback(fixture, &outcome.value)
+                .await
+                .unwrap();
+        }
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn tenant_operations_refuse_agent_callers_without_changing_tenants() {
+    let scenario = async |fixture: &Fixture| {
+        let original = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
+            .await
+            .unwrap();
+        let error = fixture
+            .state
+            .run_write(async |write| {
+                create_tenant(
+                    write,
+                    Some(&fixture.agent),
+                    new_tenant(SECOND_TENANT_ID, "Forbidden", "forbidden").unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            TenantError::Caller(CallerError::PersonRequired)
+        ));
+        let error = fixture
+            .state
+            .run_write(async |write| {
+                rename_tenant(
+                    write,
+                    Some(&fixture.agent),
+                    FIRST_TENANT_ID,
+                    details("Forbidden", "forbidden").unwrap(),
+                )
+                .await
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            TenantError::Caller(CallerError::PersonRequired)
+        ));
+        assert_tenant_readback(fixture, &original).await.unwrap();
+        let transaction = fixture.database.begin().await.unwrap();
+        assert!(
+            tenants_by_id(&transaction, &[SECOND_TENANT_ID.to_owned()])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            tenant_slug_availability(&transaction, &"forbidden".to_owned().try_into().unwrap())
+                .await
+                .unwrap()
+                .available
+        );
+        transaction.commit().await.unwrap();
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+#[tokio::test]
+async fn stored_ids_accept_only_the_canonical_form() {
+    let scenario = async |fixture: &Fixture| {
+        let canonical = Uuid::parse_str(FIRST_TENANT_ID).unwrap();
+        let created = create(fixture, FIRST_TENANT_ID, "Acme", "acme")
+            .await
+            .unwrap();
+        assert_eq!(created.id, FIRST_TENANT_ID);
+        for id in [
+            FIRST_TENANT_ID.to_uppercase(),
+            canonical.braced().to_string(),
+            canonical.simple().to_string(),
+            canonical.urn().to_string(),
+        ] {
+            let error = create(fixture, &id, "Invalid", "invalid")
+                .await
+                .unwrap_err();
+            assert!(matches!(error, TenantError::Database(_)), "{id}: {error}");
+            let transaction = fixture.database.begin().await.unwrap();
+            assert!(
+                tenants_by_id(&transaction, from_ref(&id))
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "{id}"
+            );
+            assert_eq!(
+                tenants_by_id(&transaction, &[FIRST_TENANT_ID.to_owned()])
+                    .await
+                    .unwrap()[FIRST_TENANT_ID]
+                    .slug,
+                "acme"
+            );
+            transaction.commit().await.unwrap();
+        }
+    };
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
+}
+
+fn details(name: &str, slug: &str) -> Result<TenantDetails, TenantInputError> {
+    TenantDetails::new(name.to_owned(), slug.to_owned().try_into()?)
+}
+
+fn new_tenant(id: &str, name: &str, slug: &str) -> Result<NewTenant, TenantInputError> {
+    Ok(NewTenant::builder()
+        .id(id)
+        .details(details(name, slug)?)
+        .creator_person_id(PERSON_ID)
+        .build())
+}
+
+async fn create(
+    fixture: &Fixture,
+    id: &str,
+    name: &str,
+    slug: &str,
+) -> Result<Tenant, TenantError> {
+    fixture
+        .state
+        .run_write(async |write| create_tenant(write, None, new_tenant(id, name, slug)?).await)
+        .await
+}
+
+async fn rename(fixture: &Fixture, id: &str, slug: &str) -> Result<Tenant, TenantError> {
+    fixture
+        .state
+        .run_write(async |write| rename_tenant(write, None, id, details("Acme", slug)?).await)
+        .await
+}
+
+async fn refuse_other_tenant_claim(fixture: &Fixture) -> anyhow::Result<()> {
+    let Err(TenantError::SlugTaken { suggestion }) =
+        create(fixture, SECOND_TENANT_ID, "Other", "acme").await
+    else {
+        anyhow::bail!("expected a held slug");
+    };
+    assert_eq!(suggestion, "acme-2");
+    let transaction = fixture.database.begin().await?;
+    assert!(
+        tenants_by_id(&transaction, &[SECOND_TENANT_ID.to_owned()])
+            .await?
+            .is_empty()
+    );
+    assert!(
+        tenant_slug_availability(&transaction, &suggestion.clone().try_into()?)
+            .await?
+            .available
+    );
+    transaction.commit().await?;
+    create(fixture, SECOND_TENANT_ID, "Other", &suggestion).await?;
+    rename(fixture, SECOND_TENANT_ID, "other-org").await?;
+    assert!(matches!(rename(fixture, SECOND_TENANT_ID, "acme").await,
+        Err(TenantError::SlugTaken { suggestion }) if suggestion == "acme-3"));
+    assert_long_slug_suggestion(fixture).await?;
+    Ok(())
+}
+
+async fn assert_long_slug_suggestion(fixture: &Fixture) -> anyhow::Result<()> {
+    let stem = "a".repeat(60);
+    let slug = format!("{stem}-aa");
+    assert_eq!(slug.len(), 63);
+    create(fixture, OTHER_TENANT_ID, "Long slug", &slug).await?;
+    let transaction = fixture.database.begin().await?;
+    let taken = tenant_slug_availability(&transaction, &slug.try_into()?).await?;
+    assert!(!taken.available);
+    assert_eq!(
+        taken.suggestion.as_deref(),
+        Some(format!("{stem}-2").as_str())
+    );
+    let suggestion = taken
+        .suggestion
+        .ok_or_else(|| anyhow::anyhow!("expected a suggestion"))?;
+    let valid = TenantSlug::try_from(suggestion)?;
+    let free = tenant_slug_availability(&transaction, &valid).await?;
+    assert!(free.available);
+    assert!(free.suggestion.is_none());
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn assert_tenant_readback(fixture: &Fixture, expected: &Tenant) -> anyhow::Result<()> {
+    let transaction = fixture.database.begin().await?;
+    let tenants = tenants_by_id(&transaction, from_ref(&expected.id)).await?;
+    let actual = &tenants[&expected.id];
+    assert_eq!(actual.id, expected.id);
+    assert_eq!(actual.name, expected.name);
+    assert_eq!(actual.slug, expected.slug);
+    assert_eq!(actual.creator_person_id, expected.creator_person_id);
+    assert_eq!(actual.created_at, expected.created_at);
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn apply_tenant_operation(
+    write: &mut Write<'_>,
+    caller: &Caller,
+    input: NewTenant,
+    operation: WriteOperation,
+) -> Result<Tenant, TenantError> {
+    if operation == WriteOperation::CreateTenant {
+        return create_tenant(write, Some(caller), input).await;
+    }
+    rename_tenant(write, Some(caller), &input.id, input.details).await
 }

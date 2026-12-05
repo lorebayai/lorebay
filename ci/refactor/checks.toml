@@ -13,7 +13,7 @@ checks = [
   { id = "C6", fixed_by = 349, state = "pending", run = "test -f contracts/openapi.json && cargo test --locked openapi_document_matches_contract" },
   { id = "C7", fixed_by = 357, state = "pending", run = '''absent -F device/verify && git grep -qF 'reaches MCP at a namespace address' -- 'tests/e2e/*.ts' ''' },
   { id = "C8", fixed_by = 351, state = "pending", run = '''absent -F '"/mcp"' -- tests/skill && git grep -qF /v1/discovery -- tests/skill''' },
-  { id = "C9", fixed_by = 348, state = "pending", run = "cargo test --locked reserved_list_pinned" },
+  { id = "C9", fixed_by = 348, state = "enforced", run = "cargo test --locked reserved_list_pinned" },
   { id = "C10", fixed_by = 348, state = "pending", run = '''! grep -Pzq 'non_exhaustive\]\s*\n\s*pub enum WriteOperation' $(git ls-files '*.rs') && git grep -qw DeleteTenant -- '*.rs' ''' },
   { id = "C11", fixed_by = 356, state = "pending", run = "cargo test --locked isolation_sweep_user_only" },
   { id = "C12", fixed_by = 349, state = "pending", run = "cargo test --locked -p lorebay-web-api write_to_a_task_by_key" },

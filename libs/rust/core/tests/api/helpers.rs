@@ -13,7 +13,7 @@ use lorebay_core::{
     AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
     AgentFileRegistration, Caller, CallerResolver, CheckpointAdded, CreatedTask,
     DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage, LibraryInterfaces,
-    LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace,
+    LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace, NewTenant,
     OperationHandle, PageOptions, PersonDetails, Space, SpaceError, SpaceReference, SpaceRole,
     SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget, TaskTitle, Tenant,
     TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteOperation, WriteRecord,
@@ -98,6 +98,74 @@ impl Fixture {
             gates,
             short_abandonment,
         )
+    }
+
+    pub fn state_reporting_pid(&self) -> (LibraryState, mpsc::UnboundedReceiver<i32>) {
+        let (report_pid, pid) = mpsc::unbounded_channel();
+        let state = self.state_with(
+            Gates {
+                report_pid: Some(report_pid),
+                ..Gates::default()
+            },
+            false,
+        );
+        (state, pid)
+    }
+
+    pub async fn wait_for_slug_lock(&self, pid: i32, slug: &str) {
+        let hash = self
+            .database
+            .query_one(
+                Query::select().expr(
+                    Func::cust(Alias::new("hashtextextended"))
+                        .args([Expr::val(slug), Expr::val(0_i64)]),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap()
+            .try_get_by_index::<i64>(0)
+            .unwrap();
+        let [a, b, c, d, e, f, g, h] = hash.to_be_bytes();
+        let class = i64::from(u32::from_be_bytes([a, b, c, d]));
+        let object = i64::from(u32::from_be_bytes([e, f, g, h]));
+        timeout(TIMEOUT, async {
+            loop {
+                let mut query = Query::select();
+                query.columns([Alias::new("locktype"), Alias::new("mode")]);
+                for column in ["classid", "objid", "objsubid"] {
+                    query.expr(Expr::col(Alias::new(column)).cast_as(Alias::new("bigint")));
+                }
+                let row = self
+                    .database
+                    .query_one(
+                        query
+                            .from(Alias::new("pg_locks"))
+                            .and_where(Expr::col(Alias::new("pid")).eq(pid))
+                            .and_where(Expr::col(Alias::new("granted")).eq(false)),
+                    )
+                    .await
+                    .unwrap();
+                if let Some(row) = row {
+                    assert_eq!(
+                        row.try_get_by_index::<String>(0).unwrap(),
+                        "advisory",
+                        "expected the slug advisory lock for {slug}"
+                    );
+                    assert_eq!(row.try_get_by_index::<String>(1).unwrap(), "ExclusiveLock");
+                    assert_eq!(row.try_get_by_index::<Option<i64>>(2).unwrap(), Some(class));
+                    assert_eq!(
+                        row.try_get_by_index::<Option<i64>>(3).unwrap(),
+                        Some(object)
+                    );
+                    assert_eq!(row.try_get_by_index::<Option<i64>>(4).unwrap(), Some(1));
+                    break;
+                }
+                yield_now().await;
+            }
+        })
+        .await
+        .expect("expected the competing claim to wait for its slug advisory lock");
     }
 
     pub async fn wait_for_lock(&self, pid: i32) {
@@ -210,8 +278,13 @@ pub fn spawn_tenant(
     tokio::spawn(async move {
         let input =
             TenantDetails::new("Acme".to_owned(), "acme".to_owned().try_into().unwrap()).unwrap();
+        let input = NewTenant::builder()
+            .id(caller.tenant_id.clone())
+            .details(input)
+            .creator_person_id(caller.person_id.clone())
+            .build();
         state
-            .run_write(async |write| create_tenant(write, &caller, input).await)
+            .run_write(async |write| create_tenant(write, Some(&caller), input).await)
             .await
     })
 }
@@ -230,7 +303,16 @@ async fn initialize_tenant(fixture: &Fixture) {
     fixture
         .state
         .run_write_in_transaction(&transaction, async |write| {
-            create_tenant(write, &fixture.person, input).await?;
+            create_tenant(
+                write,
+                Some(&fixture.person),
+                NewTenant::builder()
+                    .id(fixture.person.tenant_id.clone())
+                    .details(input)
+                    .creator_person_id(fixture.person.person_id.clone())
+                    .build(),
+            )
+            .await?;
             add_person(
                 write,
                 &fixture.person.tenant_id,
