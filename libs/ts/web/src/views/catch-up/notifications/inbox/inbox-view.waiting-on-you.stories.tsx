@@ -653,19 +653,13 @@ async function openQuestion({
 }
 
 export const OpenQuestion: Story = {
-  ...scenario(
-    "default",
-    false,
-    "Waiting on you, questions and results, then open the question",
-  ),
+  ...scenario("default"),
+  name: "Waiting on you, questions and results, then open the question",
   play: openQuestion,
 };
 
 export const OpenQuestionPhone: Story = {
-  ...scenario(
-    "default",
-    true,
-    "Waiting on you on a phone, questions and results, then open the question",
-  ),
+  ...scenario("default", true),
+  name: "Waiting on you on a phone, questions and results, then open the question",
   play: openQuestion,
 };
