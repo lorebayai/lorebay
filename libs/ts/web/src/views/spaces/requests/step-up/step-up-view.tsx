@@ -24,6 +24,7 @@ import {
   allowedRouteHref,
   routeIsVisible,
   followRouteLink,
+  sceneRouteHref,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import {
@@ -1137,7 +1138,18 @@ export function useStepUpScope(props: StepUpViewProps): StepUpScope {
       ...(key && routes !== "knowledge" ? { key } : {}),
     },
   });
-  if (!targetHref) return unresolved;
+  const canReadWithoutLink =
+    target.href === undefined &&
+    target.spaceId === spaceId &&
+    !!target.objectId &&
+    (routes === "goal" || routes === "task") &&
+    !!sceneRouteHref(
+      base,
+      { navigation, namespace, spaceId, spaceSlug },
+      routes,
+      key,
+    );
+  if (!targetHref && !canReadWithoutLink) return unresolved;
 
   return {
     ...unresolved,
