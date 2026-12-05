@@ -172,11 +172,16 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 type PlayContext = Parameters<NonNullable<Story["play"]>>[0];
 
-async function checkReceipt(canvas: PlayContext["canvas"], decidedIn: string) {
-  await expect(await canvas.findByText("Launch material shared")).toBeVisible();
-  await expect(
-    canvas.getByText(`by Elena Ortiz ${decidedIn} ·`),
-  ).toHaveTextContent(`by Elena Ortiz ${decidedIn} · 10:42`);
+async function checkReceipt(
+  canvas: PlayContext["canvas"],
+  decidedIn: string,
+  outcome = "Launch material shared",
+) {
+  const receipt = await canvas.findByRole("status");
+  await expect(receipt).toBeVisible();
+  await expect(receipt).toHaveTextContent(
+    `${outcome} · Approved by Elena Ortiz ${decidedIn} · 10:42`,
+  );
 }
 
 async function checkLorebayReceipt({ canvas }: PlayContext) {
@@ -420,8 +425,11 @@ export const RefusesRevokedCreation: Story = {
     });
     await expect(approve).toBeEnabled();
     await userEvent.click(approve);
+    const pane = within(
+      canvas.getByRole("region", { name: "Selected record" }),
+    );
     await expect(
-      await canvas.findByText(
+      await pane.findByText(
         "Launch notes wasn’t created. The request is still open.",
       ),
     ).toBeVisible();
@@ -456,10 +464,7 @@ export const CreatesSpace: Story = {
   play: async (context) => {
     const { canvas, userEvent } = context;
     await userEvent.click(canvas.getByRole("button", { name: "Create" }));
-    await expect(await canvas.findByText(/Launch notes created/)).toBeVisible();
-    await expect(
-      canvas.getByText(`by Elena Ortiz ${channel} ·`),
-    ).toHaveTextContent(`by Elena Ortiz ${channel} · 10:42`);
+    await checkReceipt(canvas, channel, "Launch notes created");
     await followInbox(context, "/rowanfield/inbox?namespace=elena");
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
     await expect(

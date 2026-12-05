@@ -382,13 +382,16 @@ export const RelayedUpdateRead: Story = {
     }
     await expect(row()).toHaveAccessibleName(/In your name · Unread/);
     await expect(row().closest("li")).toHaveAttribute("data-unread", "true");
-    await filter("Read status", "Unread only");
+    const unreadOnly = canvas.getByRole("button", { name: "Unread" });
+    await userEvent.click(unreadOnly);
+    await expect(unreadOnly).toHaveAttribute("aria-pressed", "true");
     await expect(row()).toHaveAccessibleName(/Unread/);
     await toggleRead("Mark as read");
     await expect(
       canvas.queryByRole("button", { name: relayed }),
     ).not.toBeInTheDocument();
-    await filter("Read status: Unread only", "Unread only");
+    await userEvent.click(unreadOnly);
+    await expect(unreadOnly).toHaveAttribute("aria-pressed", "false");
     await expect(row()).not.toHaveAccessibleName(/Unread/);
     await toggleRead("Mark as unread");
     await expect(row()).toHaveAccessibleName(/Unread/);
