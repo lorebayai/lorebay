@@ -81,17 +81,27 @@ async fn unknown_release_surface_starts_and_names_it() {
         .with_ansi(false)
         .with_writer(File::create(&log_path).unwrap())
         .finish();
-    let sources =
-        configuration_sources(&fixture, json!({"unknown_surface": true, "web_api": false}));
+    let overrides = json!({
+        "unknown_surface": true, "web_api": false,
+        "webhooks": true, "track_record": true, "lenses": true,
+        "layout_versions": true, "quick_cards": true, "canvas": true,
+        "nudges": true, "system_sources": true, "recent_files": true,
+    });
+    let sources = configuration_sources(&fixture, overrides.clone());
     let actual = reported(ServerConfig::load(&sources).unwrap(), &[])
         .with_subscriber(subscriber)
         .await;
-    assert!(!actual["unknown_surface"]);
+    for name in overrides.as_object().unwrap().keys() {
+        assert!(!actual[name], "{name} must remain off");
+    }
     assert!(!actual["personal_spaces"]);
-    assert!(!actual["web_api"]);
     assert!(actual["mcp"]);
     let output = fs::read_to_string(log_path).unwrap();
     assert!(output.contains("release.unknown_surface"), "{output}");
+    assert!(
+        output.contains("release.webhooks is ignored: unknown surface"),
+        "{output}"
+    );
     assert!(output.contains("ignored: unknown surface"), "{output}");
     fixture.close().await;
 }
@@ -103,6 +113,8 @@ async fn non_boolean_release_override_refuses_loading_with_its_key() {
         json!(1),
         json!(0.5),
         json!("yes"),
+        json!("true"),
+        json!("false"),
         json!(null),
         json!([]),
         json!({}),

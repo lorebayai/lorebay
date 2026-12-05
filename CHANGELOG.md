@@ -111,6 +111,8 @@ that depends on a crate under `libs/rust/` can observe.
   `ReleaseGatesCapabilities`, `AllReleased` and `default_release_gates`.
   `lorebay-types::Released` in `Parts` and route state replaces them;
   `.release()` adds host surfaces, on by default, beside Core's table.
+  The `&'static [Surface]` entry in `Parts` is removed; hosts read effective
+  release state with `Parts::get::<Released>()`.
 - **Breaking:** `create_tenant` takes a `NewTenant` with the tenant ID and
   the creator, and an optional caller; `rename_tenant` takes the tenant
   ID and an optional caller. The creator is optional, and so is

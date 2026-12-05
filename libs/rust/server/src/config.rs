@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::fs;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -127,6 +128,7 @@ impl Default for ServerConfig {
 impl ServerConfig {
     /// Loads defaults, JSON, dotenv and environment, then validates the resulting configuration.
     pub fn load(sources: &SectionSources) -> Result<Self, SectionsError> {
+        validate_json_release(sources)?;
         let config: Self = load_sections(sources)?;
         config.validate()?;
         Ok(config)
@@ -497,4 +499,30 @@ fn release_overrides<'de, D: Deserializer<'de>>(
             .map(|(name, on)| (name, on.0))
             .collect()
     })
+}
+
+fn validate_json_release(sources: &SectionSources) -> Result<(), SectionsError> {
+    let Some(path) = &sources.json_file else {
+        return Ok(());
+    };
+    let text = fs::read_to_string(path).map_err(|error| SectionsError::Read {
+        path: path.clone(),
+        kind: error.kind(),
+    })?;
+    let values: Value = serde_json::from_str(&text).map_err(|error| SectionsError::JsonSyntax {
+        path: path.clone(),
+        line: error.line(),
+        column: error.column(),
+    })?;
+    if let Some(release) = values.get("release").and_then(Value::as_object) {
+        for (name, value) in release {
+            if !value.is_boolean() {
+                return Err(invalid(
+                    format!("release.{name}"),
+                    "expected a JSON boolean",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
