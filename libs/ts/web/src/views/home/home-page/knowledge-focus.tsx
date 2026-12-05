@@ -2,6 +2,7 @@
 
 import { FocusedReview } from "../../spaces/knowledge/review/focused-review";
 import {
+  changeRevision,
   decisionFor,
   type Decisions,
   type ReviewContext,
@@ -49,6 +50,15 @@ export function KnowledgeFocus({
   onComplete: (title: string, decisions: Decisions) => void;
 }) {
   function settle(updates: Decisions) {
+    if (
+      Object.entries(updates).some(([id, decision]) => {
+        const current = proposal.changes.find(
+          (change) => change.id === id && !change.stale,
+        );
+        return !current || decision?.revision !== changeRevision(current);
+      })
+    )
+      return;
     const next = { ...decisions, ...updates };
     onDecisions(next);
     if (
@@ -61,6 +71,7 @@ export function KnowledgeFocus({
 
   const focus = (
     <FocusedReview
+      key={proposal.id}
       proposal={proposal}
       decisions={decisions}
       opening={opening}

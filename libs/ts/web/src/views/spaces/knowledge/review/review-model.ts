@@ -197,6 +197,12 @@ export function changeRevision(change: ReviewChange) {
   );
 }
 
+export function reviewChangeKey(proposalId: string, change: ReviewChange) {
+  return [proposalId, change.id, changeRevision(change)]
+    .map((value) => `${String(value.length)}:${value}`)
+    .join("");
+}
+
 export function decisionFor(change: ReviewChange, decisions: Decisions) {
   const decision = decisions[change.id];
   if (!decision) return undefined;

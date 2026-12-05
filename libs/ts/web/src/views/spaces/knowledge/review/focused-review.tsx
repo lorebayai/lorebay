@@ -71,6 +71,7 @@ import {
   proposalDecisions,
   reversalApplies,
   reviewAfter,
+  reviewChangeKey,
   type ReviewChange as Change,
   type Decision,
   type Decisions,
@@ -165,6 +166,13 @@ export function FocusedReview({
     } else if (!backHref) onBack?.();
   }
   const { changes } = proposal;
+  const revisions = new Map(
+    changes.flatMap((change) =>
+      change.stale
+        ? []
+        : [[change.id, reviewChangeKey(proposal.id, change)] as const],
+    ),
+  );
   const reversing = proposal.condition === "reversing";
   const decisions = proposalDecisions(proposal, allDecisions);
   const ruleChanges = changes.filter((change) => isRuleChange(change, context));
@@ -182,9 +190,19 @@ export function FocusedReview({
       !reversalApplies(reversalEntry.body, first));
   const { reviewer, space: crew } = context;
   const headingId = useId();
-  const [viewed, setViewed] = useState(() => [...opening.viewed]);
-  const latestViewed = useRef(viewed);
-  const reportViewed = useRef(onViewedChange);
+  const [viewed, setViewed] = useState(
+    () =>
+      new Map(
+        opening.viewed.flatMap((id) => {
+          const revision = revisions.get(id);
+          return revision === undefined ? [] : [[id, revision] as const];
+        }),
+      ),
+  );
+  const seen = new Map(
+    [...viewed].filter(([id, revision]) => revisions.get(id) === revision),
+  );
+  if (seen.size !== viewed.size) setViewed(seen);
   const [phoneEnd, setPhoneEnd] = useState(!!opening.end);
   const [open, setOpen] = useState(
     !phone && opening.collapsed ? "" : (changes[0]?.id ?? ""),
@@ -192,9 +210,29 @@ export function FocusedReview({
   const [layout, setLayout] = useState<DiffLayout>("inline");
   const [showResult, setShowResult] = useState(!!opening.preview);
   const [confirmation, setConfirmation] = useState<string | null>(
-    opening.confirmation && first && ruleIds.has(first.id) ? first.id : null,
+    opening.confirmation && first && ruleIds.has(first.id)
+      ? (revisions.get(first.id) ?? null)
+      : null,
   );
-  const [ruleDrafts, setRuleDrafts] = useState<ReviewDrafts>({});
+  const availableKeys = new Set(revisions.values());
+  if (confirmation !== null && !availableKeys.has(confirmation))
+    setConfirmation(null);
+  const [ruleDraftsByRevision, setRuleDrafts] = useState(
+    () => new Map<string, ReviewEdits>(),
+  );
+  const currentDrafts = new Map(
+    [...ruleDraftsByRevision].filter(([revision]) =>
+      availableKeys.has(revision),
+    ),
+  );
+  if (currentDrafts.size !== ruleDraftsByRevision.size)
+    setRuleDrafts(currentDrafts);
+  const ruleDrafts: ReviewDrafts = Object.fromEntries(
+    [...revisions].flatMap(([id, revision]) => {
+      const draft = currentDrafts.get(revision);
+      return draft === undefined ? [] : [[id, draft]];
+    }),
+  );
   const preview = context.preview(
     proposal,
     reversalBlocked
@@ -207,7 +245,15 @@ export function FocusedReview({
     undefined,
     { base, navigation },
   );
-  const [form, setForm] = useState<FormMode | null>(opening.form ?? null);
+  const [formState, setForm] = useState<{
+    mode: FormMode;
+    revision: string;
+  } | null>(() => {
+    const revision = revisions.get(open);
+    return opening.form && revision !== undefined
+      ? { mode: opening.form, revision }
+      : null;
+  });
   const [formDraft, setFormDraft] = useState<FormDraft>({ focus: true });
   const activeHeading = useRef<HTMLHeadingElement>(null);
   const paneBody = useRef<HTMLDivElement>(null);
@@ -234,6 +280,13 @@ export function FocusedReview({
     changes.findIndex(({ id }) => id === open),
   );
   const phoneChange = changes[phoneIndex];
+  const formChange = phone
+    ? phoneChange
+    : changes.find(({ id }) => id === open);
+  const formRevision = formChange && revisions.get(formChange.id);
+  const form =
+    formState?.revision === formRevision ? (formState?.mode ?? null) : null;
+  if (formState && !form) setForm(null);
   const actionSize = phone ? "touch" : "lg";
   const ownParty = proposal.condition === "own-party";
   const decidedElsewhere = proposal.condition === "decided";
@@ -249,8 +302,7 @@ export function FocusedReview({
   const approved = changes.filter(
     ({ id }) => decisions[id]?.kind === "approved",
   ).length;
-  const isViewed = (id: string) =>
-    viewed.includes(id) || Boolean(decisions[id]);
+  const isViewed = (id: string) => seen.has(id) || Boolean(decisions[id]);
   const viewedCount = reviewable.filter(({ id }) => isViewed(id)).length;
   const hasPendingRule = pending.some(({ id }) => ruleIds.has(id));
   const batchReady =
@@ -262,7 +314,9 @@ export function FocusedReview({
     !hasPendingRule;
   const confirmationRule =
     !ownParty && !viewer && !reversalBlocked
-      ? pending.find(({ id }) => id === confirmation && ruleIds.has(id))
+      ? pending.find(
+          ({ id }) => revisions.get(id) === confirmation && ruleIds.has(id),
+        )
       : undefined;
   const confirmationDraft =
     confirmationRule && !confirmationRule.stepUp
@@ -315,9 +369,36 @@ export function FocusedReview({
     receipt
   );
 
+  const latest = useRef<{
+    revisions: ReadonlyMap<string, string>;
+    viewed: Map<string, string>;
+    onViewedChange: typeof onViewedChange;
+    batchReady: boolean;
+    pending: readonly Change[];
+    approvalAllowed: boolean;
+    decisionAllowed: boolean;
+  } | null>(null);
   useLayoutEffect(() => {
-    reportViewed.current = onViewedChange;
-  }, [onViewedChange]);
+    const lostViewed =
+      latest.current &&
+      [...latest.current.viewed.keys()].some((id) => !seen.has(id));
+    latest.current = {
+      revisions,
+      viewed: seen,
+      onViewedChange,
+      batchReady,
+      pending,
+      approvalAllowed: !ownParty && !reversalBlocked,
+      decisionAllowed: !viewer && !decidedElsewhere,
+    };
+    if (lostViewed) onViewedChange?.([...seen.keys()]);
+  });
+  useLayoutEffect(
+    () => () => {
+      latest.current = null;
+    },
+    [],
+  );
 
   useLayoutEffect(() => {
     if (!focusNext.current) return;
@@ -373,12 +454,18 @@ export function FocusedReview({
     [],
   );
 
-  const markViewed = useCallback((id: string) => {
-    if (latestViewed.current.includes(id)) return;
-    const next = [...latestViewed.current, id];
-    latestViewed.current = next;
+  const markViewed = useCallback((id: string, revision: string) => {
+    const active = latest.current;
+    if (
+      !active ||
+      active.revisions.get(id) !== revision ||
+      active.viewed.has(id)
+    )
+      return;
+    const next = new Map(active.viewed).set(id, revision);
+    active.viewed = next;
     setViewed(next);
-    reportViewed.current?.(next);
+    active.onViewedChange?.([...next.keys()]);
   }, []);
 
   function showComments(open: boolean) {
@@ -393,8 +480,9 @@ export function FocusedReview({
   }
 
   function openForm(mode: FormMode) {
+    if (formRevision === undefined) return;
     setFormDraft({ focus: true });
-    setForm(mode);
+    setForm({ mode, revision: formRevision });
   }
 
   function revealChange(id: string) {
@@ -414,15 +502,19 @@ export function FocusedReview({
   }
 
   function finish(change: Change, decision: Decision) {
-    if (
-      change.stale ||
-      decisions[change.id] ||
-      decidedElsewhere ||
-      viewer ||
-      (decision.kind === "approved" && (ownParty || reversalBlocked))
-    )
-      return;
-    markViewed(change.id);
+    const revision = reviewChangeKey(proposal.id, change);
+    const currentAllows = () => {
+      const active = latest.current;
+      return (
+        active?.decisionAllowed &&
+        active.revisions.get(change.id) === revision &&
+        active.pending.some(({ id }) => id === change.id) &&
+        (decision.kind === "declined" || active.approvalAllowed)
+      );
+    };
+    if (!currentAllows()) return;
+    markViewed(change.id, revision);
+    if (!currentAllows()) return;
     setForm(null);
     const following =
       !phone && !single && pending.find(({ id }) => id !== change.id);
@@ -443,10 +535,12 @@ export function FocusedReview({
   }
 
   function openStepUp(change: Change) {
+    const revision = reviewChangeKey(proposal.id, change);
+    if (latest.current?.revisions.get(change.id) !== revision) return;
     leaveComments();
     focusNext.current = true;
     setForm(null);
-    setConfirmation(change.id);
+    setConfirmation(revision);
   }
 
   function closeStepUp() {
@@ -472,7 +566,21 @@ export function FocusedReview({
   }
 
   function submitBatch() {
-    if (!batchReady) return;
+    const active = latest.current;
+    if (
+      !batchReady ||
+      !active?.batchReady ||
+      active.pending.length !== pending.length ||
+      pending.some(
+        (change) =>
+          active.revisions.get(change.id) !==
+          reviewChangeKey(proposal.id, change),
+      ) ||
+      active.pending.some(
+        (change) => !pending.some(({ id }) => id === change.id),
+      )
+    )
+      return;
     if (phone) leaveComments();
     settleFocus.current = "heading";
     onApproveAll(
@@ -512,16 +620,20 @@ export function FocusedReview({
       setForm(null);
     },
     onConfirm: (change: Change, edits?: ReviewEdits) => {
+      const revision = reviewChangeKey(proposal.id, change);
+      if (latest.current?.revisions.get(change.id) !== revision) return;
       if (edits !== undefined) {
         if (change.stepUp) return;
-        setRuleDrafts((previous) => ({ ...previous, [change.id]: edits }));
+        setRuleDrafts((previous) => new Map(previous).set(revision, edits));
       }
       openStepUp(change);
     },
     onDecision: finish,
     onMarkViewed: (id: string) => {
+      const revision = revisions.get(id);
+      if (revision === undefined) return;
       lastFocus.current = id;
-      markViewed(id);
+      markViewed(id, revision);
     },
   };
 
@@ -1319,7 +1431,7 @@ export function FocusedReview({
                 className={css.actions}
                 progressClassName={css.outcome}
                 changes={reviewable}
-                viewed={viewed}
+                viewed={[...seen.keys()]}
                 settled={settled}
                 nextChange={nextChange}
                 onReviewReady={() => focusReady.current?.focus()}

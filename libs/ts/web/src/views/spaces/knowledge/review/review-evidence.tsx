@@ -5,7 +5,7 @@ import {
   MarkdownView,
   type MarkdownEntryLink,
 } from "@lorebay/ui/markdown-view";
-import { useContext, useEffect, useRef } from "react";
+import { useContext, useLayoutEffect, useRef } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { entriesIn, entryAddress, knowledgeLinks } from "../library/model";
 import {
@@ -14,6 +14,7 @@ import {
   isRuleChange,
   previewApprovals,
   reviewAfter,
+  reviewChangeKey,
   type Decisions,
   type ReviewContext,
   type ReviewDrafts,
@@ -116,28 +117,40 @@ export function ChangeEvidence({
   decisions: Decisions;
   drafts: ReviewDrafts;
   links: Readonly<Record<string, MarkdownEntryLink>>;
-  onViewed: (id: string) => void;
+  onViewed: (id: string, revision: string) => void;
   /** Level of the heading that titles this change; the change's Markdown headings rank below it. */
   titleLevel?: 2 | 3;
 }) {
   const start = useRef<HTMLSpanElement>(null);
   const end = useRef<HTMLSpanElement>(null);
   const { id } = change;
+  const subject = proposal.changes.find((item) => item.id === id);
+  const revision = subject && reviewChangeKey(proposal.id, subject);
   const edits = decisions[id] ?? drafts[id];
   const after = reviewAfter(change, edits, context);
 
-  useEffect(() => {
-    if (result || change.stale || !start.current || !end.current) return;
+  useLayoutEffect(() => {
+    if (
+      result ||
+      change.stale ||
+      revision === undefined ||
+      !start.current ||
+      !end.current
+    )
+      return;
+    let active = true;
     const seen = new Set<Element>();
     const observer = new IntersectionObserver(
       (entries) => {
+        if (!active) return;
         for (const entry of entries) {
           if (entry.isIntersecting && entry.intersectionRatio === 1) {
             seen.add(entry.target);
           }
         }
         if (seen.size === 2) {
-          onViewed(id);
+          active = false;
+          onViewed(id, revision);
           observer.disconnect();
         }
       },
@@ -146,9 +159,10 @@ export function ChangeEvidence({
     observer.observe(start.current);
     observer.observe(end.current);
     return () => {
+      active = false;
       observer.disconnect();
     };
-  }, [change.stale, id, layout, onViewed, result]);
+  }, [change.stale, id, layout, onViewed, result, revision]);
 
   const full =
     isRuleChange(change, context) ||

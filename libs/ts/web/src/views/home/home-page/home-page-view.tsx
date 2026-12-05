@@ -565,7 +565,9 @@ function HomePageContent({
   if (waitingReady && lastReadyQueue !== projectedQueue)
     setLastReadyQueue(projectedQueue);
   const queue = waitingReady ? projectedQueue : lastReadyQueue;
-  const allowedSpace = (id: string) => spaces.some((space) => space.id === id);
+  const allowedSpace = (id: string) =>
+    spaces.some((space) => space.id === id) &&
+    (navigation.spaces?.some((space) => space.id === id) ?? true);
   const goals = projectedGoals.filter(({ space }) => allowedSpace(space));
   const currentGoals = projectedCurrentGoals.filter(({ space }) =>
     allowedSpace(space),
@@ -590,7 +592,8 @@ function HomePageContent({
     onPreferencesChange?.(id, value);
   }
   const [localRead, setLocalRead] = useState(initialFocus);
-  const read = (focused === undefined ? localRead : focused) ?? undefined;
+  const selectedRead =
+    (focused === undefined ? localRead : focused) ?? undefined;
   function setRead(next: View | undefined) {
     if (focused === undefined) setLocalRead(next);
     onFocusedChange?.(next ?? null);
@@ -602,10 +605,6 @@ function HomePageContent({
     if (focusedReview === undefined) setLocalReview(next);
     onFocusedReviewChange?.(next ?? null);
   }
-  const review =
-    canDecide && selectedReview && allowedSpace(selectedReview.target.spaceId)
-      ? selectedReview
-      : undefined;
   const [sheetRequest, setSheetRequest] = useState<Request>();
   const [actionError, setActionError] = useState<string>();
   const [layoutAttempts, setLayoutAttempts] = useState<
@@ -789,6 +788,29 @@ function HomePageContent({
         b.minutes - a.minutes,
     );
   const stillWaiting = ({ id }: Request) => queue.pending?.has(id) ?? true;
+  function currentRequest(selected: Request) {
+    return open.find(
+      ({ id, target }) =>
+        id === selected.id &&
+        target.spaceId === selected.target.spaceId &&
+        target.section === selected.target.section &&
+        target.objectKey === selected.target.objectKey,
+    );
+  }
+  function currentQuestion(selected: Request) {
+    const request = waitingReady ? currentRequest(selected) : undefined;
+    if (
+      request?.options &&
+      (stillWaiting(request) || queue.receipts?.[request.id])
+    )
+      return request;
+  }
+  const selectedReviewRow =
+    canDecide && selectedReview && currentRequest(selectedReview);
+  const review =
+    selectedReviewRow && stillWaiting(selectedReviewRow)
+      ? selectedReviewRow
+      : undefined;
   const widgetRequests = linkedRequests(open);
   const first = open[0];
   const firstId = first?.id;
@@ -906,7 +928,17 @@ function HomePageContent({
     optionId?: string,
   ) {
     const callback = queue.onAnswer;
-    if (!canDecide || !callback || !stillWaiting(request)) return;
+    if (
+      !canDecide ||
+      !callback ||
+      currentQuestion(request) !== request ||
+      !stillWaiting(request) ||
+      (optionId !== undefined &&
+        !request.options?.some(
+          (option) => option.id === optionId && option.label === label,
+        ))
+    )
+      return;
     const target = { ...request, target: { ...request.target } };
     const scope = actionScope();
     if (
@@ -969,7 +1001,13 @@ function HomePageContent({
     label: string,
     details?: DecisionDetails,
   ) {
-    if (!canDecide || !onReview) return;
+    if (
+      !canDecide ||
+      !onReview ||
+      currentRequest(request) !== request ||
+      !stillWaiting(request)
+    )
+      return;
     const target = { ...request, target: { ...request.target } };
     const scope = actionScope();
     if (
@@ -1545,8 +1583,6 @@ function HomePageContent({
 
   function renderView(view: View) {
     if ("request" in view) {
-      if (!allowedSpace(view.request.target.spaceId))
-        return <p>You can’t open this request.</p>;
       const receipt = receiptFor(view.request);
       return (
         <>
@@ -1567,8 +1603,12 @@ function HomePageContent({
           {view.trail ??
             (receipt ? (
               <DecisionReceiptView receipt={receipt} />
-            ) : canDecide && queue.onAnswer ? (
+            ) : canDecide && stillWaiting(view.request) && queue.onAnswer ? (
               <HomeAnswer
+                key={view.request.options
+                  ?.flatMap(({ id, label }) => [id, label])
+                  .map((value) => `${String(value.length)}:${value}`)
+                  .join("")}
                 request={view.request}
                 actor={contributors[view.request.asker]}
                 phone={phone}
@@ -1801,6 +1841,21 @@ function HomePageContent({
     }
   }
 
+  function currentView(view: View | undefined): View | undefined {
+    if (!view || unavailable || failed || loading || mode === "personal")
+      return;
+    if ("request" in view) {
+      const request = currentQuestion(view.request);
+      if (request) return request === view.request ? view : { request };
+      return;
+    }
+    if ("title" in view)
+      return !view.href || permitted(view.href) ? view : undefined;
+    const { allowed, subject } = detailAccess(view);
+    if (allowed && (subject === undefined || allowedSpace(subject)))
+      return view;
+  }
+  const read = currentView(selectedRead);
   const readGoalSpace =
     read && "kind" in read && read.kind === "changes"
       ? currentGoalSpace(read.subjectSpaceId, read.scopes ?? [])
@@ -1815,12 +1870,7 @@ function HomePageContent({
           : catalog[read.kind].title
     : "";
   const activeQuestion =
-    phone &&
-    canDecide &&
-    sheetRequest &&
-    open.find(
-      (request) => request.id === sheetRequest.id && stillWaiting(request),
-    );
+    phone && canDecide && sheetRequest && currentQuestion(sheetRequest);
 
   const modal = Boolean(review || read || activeQuestion);
   const knowledgeReview = review && knowledgeReviews?.[review.id];
@@ -2274,46 +2324,49 @@ function HomePageContent({
           </DrawerContent>
         </Drawer>
       )}
-      <OverlayPresence
-        selection={
-          activeQuestion
-            ? {
-                request: activeQuestion,
-                actor: contributors[activeQuestion.asker],
-                space: spaceFor(activeQuestion.target.spaceId),
-                held: receiptFor(activeQuestion),
-                href: permitted(
-                  requestHref(activeQuestion),
-                  undefined,
-                  activeQuestion.target.spaceId,
-                ),
+      {!unavailable && (!sheetRequest || activeQuestion) && (
+        <OverlayPresence
+          selection={
+            activeQuestion
+              ? {
+                  request: activeQuestion,
+                  actor: contributors[activeQuestion.asker],
+                  space: spaceFor(activeQuestion.target.spaceId),
+                  held: receiptFor(activeQuestion),
+                  href: permitted(
+                    requestHref(activeQuestion),
+                    undefined,
+                    activeQuestion.target.spaceId,
+                  ),
+                }
+              : undefined
+          }
+        >
+          {(question, lifecycle) => (
+            <QuestionSheet
+              {...question}
+              lifecycle={lifecycle}
+              shortcuts={singleKeyShortcuts}
+              navigation={navigation}
+              onNavigate={navigation.onNavigate}
+              onClose={() => {
+                setSheetRequest(undefined);
+              }}
+              onAnswer={
+                queue.onAnswer
+                  ? (...args) => {
+                      if (lifecycle.open) answer(...args);
+                    }
+                  : undefined
               }
-            : undefined
-        }
-      >
-        {(question, lifecycle) => (
-          <QuestionSheet
-            {...question}
-            lifecycle={lifecycle}
-            shortcuts={singleKeyShortcuts}
-            navigation={navigation}
-            onNavigate={navigation.onNavigate}
-            onClose={() => {
-              setSheetRequest(undefined);
-            }}
-            onAnswer={
-              queue.onAnswer
-                ? (...args) => {
-                    if (lifecycle.open) answer(...args);
-                  }
-                : undefined
-            }
-          />
-        )}
-      </OverlayPresence>
+            />
+          )}
+        </OverlayPresence>
+      )}
       {review &&
         (knowledgeReview ? (
           <KnowledgeFocus
+            key={review.id}
             review={knowledgeReview}
             phone={phone}
             onClose={closeReview}
