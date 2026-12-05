@@ -1,3 +1,4 @@
+import { sampleStoryWebBase } from "../../../../sample/sample-destination";
 import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
 import { world } from "@lorebay/ui/story-data";
@@ -651,7 +652,7 @@ export const TaskLiveLinkCopyRefused: Story = {
       space: "crew",
       key: "T-19",
     });
-    const expected = new URL(href, canvasElement.ownerDocument.baseURI).href;
+    const expected = new URL(href, sampleStoryWebBase("")).href;
     await userEvent.click(
       await page.findByRole("button", { name: "Live view options" }),
     );

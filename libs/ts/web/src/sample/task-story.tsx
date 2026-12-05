@@ -1,4 +1,6 @@
 "use client";
+
+import { SampleRouteScope } from "./sample-destination";
 import { sampleNavigation } from "./frame";
 import { routePath } from "../routes";
 
@@ -51,7 +53,7 @@ import { Icon } from "@lorebay/ui/icon";
 import { world } from "@lorebay/ui/story-data";
 import { Tile } from "@lorebay/ui/tile";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { sharedFrame } from "./frame";
 import {
   addressedTask,
@@ -77,6 +79,7 @@ import styles from "./task-story.module.css";
 interface TaskStoryProps {
   state: string;
   phone?: boolean;
+  draftAddress?: string;
 }
 
 const responseDelay = 10_000;
@@ -262,13 +265,20 @@ function TaskList({
   );
 }
 
-export function TaskStory({ state, phone = false }: TaskStoryProps) {
+export function TaskStory({
+  state,
+  phone = false,
+  draftAddress,
+}: TaskStoryProps) {
   return (
-    <TaskScenario key={`${state}-${String(phone)}`} {...{ state, phone }} />
+    <TaskScenario
+      key={`${state}-${String(phone)}`}
+      {...{ state, phone, draftAddress }}
+    />
   );
 }
 
-function TaskScenario({ state, phone = false }: TaskStoryProps) {
+function TaskScenario({ state, phone = false, draftAddress }: TaskStoryProps) {
   const [active, setActive] = useState(state);
   const [started, setStarted] = useState<readonly string[]>([state]);
   const [shortcuts, setShortcuts] = useState(true);
@@ -301,7 +311,7 @@ function TaskScenario({ state, phone = false }: TaskStoryProps) {
     <TaskState
       key={active}
       state={active}
-      {...{ phone, started, shortcuts, setShortcuts, navigate }}
+      {...{ phone, started, shortcuts, setShortcuts, navigate, draftAddress }}
       onCloseFocus={() => {
         setFocusedOpen(false);
       }}
@@ -539,6 +549,7 @@ export function addressedSample(
 
 function TaskState({
   state,
+  draftAddress,
   phone,
 
   started,
@@ -549,6 +560,7 @@ function TaskState({
   record,
 }: {
   state: string;
+  draftAddress?: string;
   phone: boolean;
 
   started: readonly string[];
@@ -836,7 +848,12 @@ function TaskState({
   const addressUnavailable =
     availability === "no-access" || availability === "not-found";
   const baseFrame = sharedFrame;
-  const frame = { ...baseFrame, ...record?.readerFrame };
+  const routeScope = useContext(SampleRouteScope);
+  const frame = {
+    ...baseFrame,
+    ...record?.readerFrame,
+    ...routeScope,
+  };
   const selected = frame.spaces.find(({ id }) => id === scene.space);
   const person = [world.me, ...world.people].find(
     ({ name }) => name === scene.viewer,
@@ -963,7 +980,17 @@ function TaskState({
       canDecideResult={record?.canReview ?? sample.canAct}
       content={{
         ...sample.content,
-        now: sample.content.now && { ...sample.content.now, suggestions },
+        now: sample.content.now && {
+          ...sample.content.now,
+          drafts:
+            draftAddress === undefined
+              ? sample.content.now.drafts
+              : sample.content.now.drafts?.map((draft) => ({
+                  ...draft,
+                  href: draftAddress,
+                })),
+          suggestions,
+        },
       }}
       onSuggest={(words) => {
         setSuggestions((prior) => [

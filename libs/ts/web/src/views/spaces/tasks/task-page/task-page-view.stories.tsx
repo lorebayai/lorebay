@@ -1,3 +1,4 @@
+import { requiredFixture } from "../../../../sample/required-fixture";
 import { TasksListStory } from "../../../../sample/tasks-list-story";
 import { expect, userEvent, within } from "storybook/test";
 import { refuseClipboard } from "../../../../sample/story-clipboard";
@@ -792,7 +793,12 @@ export const ReturnedTaskPromptCopyRefused: Story = {
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
     const task = within(
-      await page.findByRole("article", { name: "Webinar follow-up draft" }),
+      requiredFixture(
+        (
+          await page.findByRole("heading", { name: "Webinar follow-up draft" })
+        ).closest("article") ?? undefined,
+        "Selected task record",
+      ),
     );
     await userEvent.click(
       task.getByRole("button", { name: /Copy a prompt for/u }),

@@ -3,6 +3,8 @@
 import { FrameWebBase } from "../shell/app-frame";
 import {
   followSampleLink,
+  intersectSampleRouteScope,
+  SampleRouteScope,
   sampleNavigationAddress,
   sampleRouteAddress,
   sampleStoryWebBase,
@@ -505,6 +507,10 @@ function suggestionFor(scene: Scene, state: string): Suggestion | undefined {
           scene.plan?.number ??
           1),
     outdated: state === "outdated",
+    resultPanel:
+      state === "addressed" || state === "addressed-without-read-back"
+        ? "plan"
+        : undefined,
   };
 }
 
@@ -623,9 +629,38 @@ function GoalOutlineStory({
   const [online, setOnline] = useState(false);
   const [back, setBack] = useState(false);
   const start = useMemo(() => {
-    const scene =
+    const sample =
       addressedScene ??
       goalLiveSample(readOnly ? "read-only" : online ? "after" : state);
+    const evidence = sample.confirmation;
+    const revision = evidence?.revision;
+    const existing = evidence?.request;
+    const active =
+      sample.asks.find(({ id }) => id === existing?.id) ?? existing;
+    const bound =
+      !addressedScene && evidence && active && revision !== undefined
+        ? {
+            ...active,
+            request: {
+              ...active.request,
+              submittedVersion: revision,
+              stepUpHref: evidence.href,
+            },
+          }
+        : undefined;
+    const scene =
+      bound && evidence && revision !== undefined
+        ? {
+            ...sample,
+            asks: sample.asks.map((ask) => (ask.id === bound.id ? bound : ask)),
+            confirmation: {
+              ...evidence,
+              request: bound,
+              preview:
+                evidence.preview ?? confirmationPreview(evidence, revision),
+            },
+          }
+        : sample;
     if (!linked) return scene;
     return {
       ...scene,
@@ -877,7 +912,12 @@ function GoalOutlineStory({
 
   const routedFrame = useRoutedSpaceFrame();
   const baseFrame = sharedFrame;
-  const frame = { ...baseFrame, ...routedFrame };
+  const routeScope = useContext(SampleRouteScope);
+  const frame = {
+    ...baseFrame,
+    ...routedFrame,
+    ...intersectSampleRouteScope(routeScope, routedFrame),
+  };
   const routedSpaceHref = addressedScene?.spaceHref;
   const spaceId = routedSpaceHref
     ? routedSpaceHref.split("/")[2]
@@ -1032,6 +1072,15 @@ function GoalOutlineStory({
     ? routedPinReader.access.role === "Owner" ||
       routedPinReader.access.role === "Admin"
     : scene.role === "owner";
+  const writable =
+    (routedPinReader?.writable ?? (!readOnly && scene.role !== "viewer")) &&
+    !scene.surface &&
+    !scene.offlineWithData;
+  const navigation = sampleNavigation(
+    frame,
+    linked?.navigate ?? navigateLocation,
+    writable,
+  );
   const pin = useStoryRecordPin(
     goalLivePin(scene, routedPinReader?.spaceId),
     pinReader,
@@ -1041,10 +1090,7 @@ function GoalOutlineStory({
         (!scene.surface ||
           scene.surface === "read-only" ||
           Boolean(scene.offlineWithData)),
-      writable:
-        (routedPinReader?.writable ?? !readOnly) &&
-        !scene.surface &&
-        !scene.offlineWithData,
+      writable,
       lead,
     },
     phone,
@@ -1060,10 +1106,7 @@ function GoalOutlineStory({
     >
       <GoalLiveView
         webBase={webBase}
-        navigation={sampleNavigation(
-          frame,
-          linked?.navigate ?? navigateLocation,
-        )}
+        navigation={navigation}
         namespace={world.org.slug}
         spaceId={scene.spaceId}
         spaceSlug={scene.spaceId}
@@ -1223,11 +1266,8 @@ function GoalOutlineStory({
           focused && {
             view: focusedState,
             namespace: world.org.slug,
-            navigation: sampleNavigation(
-              frame,
-              linked?.navigate ?? navigateLocation,
-            ),
-            requestId: focused.id,
+            navigation,
+            requestId: focusedAsk?.id ?? focused.id,
             targetId: scene.id,
             spaceId: scene.spaceId,
             spaceSlug: scene.spaceId,

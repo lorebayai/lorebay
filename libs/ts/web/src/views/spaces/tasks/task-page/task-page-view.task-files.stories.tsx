@@ -1,5 +1,10 @@
+import { everySurface } from "../../../../release";
+import {
+  intersectSampleRouteScope,
+  SampleRouteScope,
+} from "../../../../sample/sample-destination";
 import { expect, userEvent, within } from "storybook/test";
-import { useState } from "react";
+import { useContext, useState, type ReactNode } from "react";
 import { world } from "@lorebay/ui/story-data";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import {
@@ -7,6 +12,8 @@ import {
   restoreCatalogCopy,
 } from "../../../../sample/space-file-catalog";
 import { routePath } from "../../../../routes";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import { basedRouteHref } from "../../../../shell/route-navigation";
 import {
   SpaceStoryDestination,
   useSpaceStoryNavigation,
@@ -186,14 +193,17 @@ function openTaskFiles(
   label: string,
   key: string,
   space: string,
+  base = "",
 ): NonNullable<Story["play"]> {
   return async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
-    const link = await page.findByRole("link", { name: label });
-    const address = routePath("files", {
-      namespace: world.org.slug,
-      space,
+    const link = await page.findByRole("link", {
+      name: new RegExp(label, "u"),
     });
+    const address = requiredFixture(
+      basedRouteHref(base, "files", { namespace: world.org.slug, space }),
+      "Scoped Files address",
+    );
     await expect(link).toHaveAttribute("href", address + `?task=${key}`);
     await userEvent.click(link);
     await expect(
@@ -211,7 +221,19 @@ function openTaskFiles(
 export const InterviewDraftFiles: Story = {
   name: "Interview task files stay scoped to the task",
   args: { state: "working" },
-  play: openTaskFiles("Interview follow-ups", "T-47", "research"),
+  decorators: [
+    (View) => (
+      <FrameWebBase.Provider value="/product/team">
+        <View />
+      </FrameWebBase.Provider>
+    ),
+  ],
+  play: openTaskFiles(
+    "Interview follow-ups",
+    "T-47",
+    "research",
+    "/product/team",
+  ),
 };
 
 export const OrderDraftFiles: Story = {
@@ -225,3 +247,114 @@ export const SupportDraftFiles: Story = {
   args: { state: "working-quiet" },
   play: openTaskFiles("Support replies", "T-46", "ops"),
 };
+
+const interviewFiles = routePath("files", {
+  namespace: world.org.slug,
+  space: "research",
+});
+
+async function hasNoDraftLink({
+  canvasElement,
+}: {
+  canvasElement: HTMLElement;
+}) {
+  const page = within(canvasElement.ownerDocument.body);
+  await expect(
+    await page.findByRole("heading", { name: "Interview follow-up emails" }),
+  ).toBeVisible();
+  await expect(
+    page.queryByRole("link", { name: /Interview follow-ups/u }),
+  ).not.toBeInTheDocument();
+  await expect(
+    page.queryByRole("heading", { name: "Result so far" }),
+  ).not.toBeInTheDocument();
+}
+
+export const DifferentTaskFiles: Story = {
+  name: "Draft link for a different task is withheld",
+  args: { state: "working", draftAddress: interviewFiles + "?task=T-41" },
+  play: hasNoDraftLink,
+};
+
+export const UnfilteredDraftFiles: Story = {
+  name: "Unfiltered draft link is withheld",
+  args: { state: "working", draftAddress: interviewFiles },
+  play: hasNoDraftLink,
+};
+
+export const RepeatedTaskFiles: Story = {
+  name: "Draft link with a repeated task filter is withheld",
+  args: {
+    state: "working",
+    draftAddress: interviewFiles + "?task=T-47&task=T-47",
+  },
+  play: hasNoDraftLink,
+};
+
+export const OtherSpaceDraftFiles: Story = {
+  name: "Draft link to another space is withheld",
+  args: {
+    state: "working",
+    draftAddress:
+      routePath("files", { namespace: world.org.slug, space: "ops" }) +
+      "?task=T-47",
+  },
+  play: hasNoDraftLink,
+};
+
+export const OtherNamespaceDraftFiles: Story = {
+  name: "Draft link to another namespace is withheld",
+  args: {
+    state: "working",
+    draftAddress:
+      routePath("files", { namespace: world.me.personal, space: "research" }) +
+      "?task=T-47",
+  },
+  play: hasNoDraftLink,
+};
+
+const withoutFiles = new Set(
+  [...everySurface].filter((surface) => surface !== "files_page"),
+);
+
+export const WithheldDraftFiles: Story = {
+  name: "Draft link is withheld when Files is unavailable",
+  args: { state: "working" },
+  decorators: [
+    (View) => (
+      <TaskFileScope released={withoutFiles}>
+        <View />
+      </TaskFileScope>
+    ),
+  ],
+  play: hasNoDraftLink,
+};
+
+export const RestrictedDraftFiles: Story = {
+  name: "Draft link is withheld when the route is restricted",
+  args: { state: "working" },
+  decorators: [
+    (View) => (
+      <TaskFileScope restrictedTo={["task", "tasks", "space"]}>
+        <View />
+      </TaskFileScope>
+    ),
+  ],
+  play: hasNoDraftLink,
+};
+
+function TaskFileScope({
+  children,
+  ...scope
+}: TaskFileRestrictions & { children: ReactNode }) {
+  const inherited = useContext(SampleRouteScope);
+  return (
+    <SampleRouteScope.Provider
+      value={intersectSampleRouteScope(inherited, scope)}
+    >
+      {children}
+    </SampleRouteScope.Provider>
+  );
+}
+
+type TaskFileRestrictions = Parameters<typeof intersectSampleRouteScope>[0];

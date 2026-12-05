@@ -306,8 +306,11 @@ export const RoutedReadOnlyOwner: Story = {
       await page.findByRole("button", { name: /Miles Carter/u }),
     );
     await expect(
-      await page.findByRole("heading", { name: "Miles Carter" }),
+      await page.findByText("Joined", { exact: true }),
     ).toBeVisible();
+    await expect(
+      page.getAllByText("Miles Carter", { exact: true }),
+    ).toHaveLength(2);
     await expect(
       page.queryByRole("combobox", { name: "Role for Miles Carter" }),
     ).not.toBeInTheDocument();

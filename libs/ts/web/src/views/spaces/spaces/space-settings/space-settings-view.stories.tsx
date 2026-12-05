@@ -326,7 +326,7 @@ export const RoutedNamespace: Story = {
       await page.findByRole("heading", { name: "Space settings" }),
     ).toBeVisible();
     await expect(
-      await page.findByRole("button", { name: /Rowanfield/u }),
+      await page.findByText("Rowanfield", { exact: true }),
     ).toBeVisible();
     const areas = within(page.getByRole("navigation", { name: "Areas" }));
     await expect(areas.getByRole("link", { name: "Home" })).toHaveAttribute(
@@ -372,7 +372,9 @@ export const RoutedDelete: Story = {
     await archiveCrew(canvasElement);
     await userEvent.click(page.getByRole("button", { name: "Delete…" }));
     const confirmation = within(
-      await page.findByRole("dialog", { name: "Delete Crew launch for good?" }),
+      await page.findByRole("alertdialog", {
+        name: "Delete Crew launch for good?",
+      }),
     );
     await userEvent.type(
       confirmation.getByRole("textbox", { name: "Space name" }),

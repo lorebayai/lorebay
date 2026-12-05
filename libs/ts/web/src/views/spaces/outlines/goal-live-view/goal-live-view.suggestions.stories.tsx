@@ -52,7 +52,7 @@ function addressedRoundTrip(phone = false): Story {
       }
       await checkReceipt();
       await userEvent.click(await page.findByRole("link", result));
-      await page.findByRole("heading", { name: /^Plan revision/u });
+      await page.findByRole("heading", { name: "Plan" });
       await userEvent.click(
         await page.findByRole("button", { name: /^Check plan limits again/u }),
       );

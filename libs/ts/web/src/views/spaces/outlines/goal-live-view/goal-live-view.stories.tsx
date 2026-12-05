@@ -1,3 +1,4 @@
+import { sampleStoryWebBase } from "../../../../sample/sample-destination";
 import { routePath } from "../../../../routes";
 import { sharedFrame } from "../../../../sample/frame";
 import { framePerson } from "../../../../sample/space-access";
@@ -890,9 +891,10 @@ export const GoalLiveLinkCopyRefused: Story = {
   ],
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);
-    const mounted = basedRouteHref("/rowanfield", "goal_live", rootGoal);
-    const expected = new URL(mounted ?? "", canvasElement.ownerDocument.baseURI)
-      .href;
+    const expected = requiredFixture(
+      basedRouteHref(sampleStoryWebBase("/rowanfield"), "goal_live", rootGoal),
+      "Mounted Goal Live address",
+    );
     await userEvent.click(
       await page.findByRole("button", { name: "More for this live view" }),
     );

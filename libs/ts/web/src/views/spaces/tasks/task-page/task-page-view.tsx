@@ -124,7 +124,30 @@ export function TaskPageView(props: TaskPageViewProps) {
                       ["file", "file_link", "goal_check_file"],
                       { spaceId },
                     );
-                    return address ? [{ ...draft, href: address }] : [];
+                    if (address) return [{ ...draft, href: address }];
+                    const files = allowedRouteHref(
+                      base,
+                      navigation,
+                      draft.href,
+                      "files",
+                      {
+                        spaceId,
+                        params: {
+                          namespace: scope.namespace,
+                          space: scope.spaceSlug,
+                        },
+                      },
+                    );
+                    if (!files) return [];
+                    const pathAndQuery = files.split("#", 1)[0] ?? "";
+                    const queryStart = pathAndQuery.indexOf("?");
+                    if (queryStart < 0) return [];
+                    const keys = new URLSearchParams(
+                      pathAndQuery.slice(queryStart + 1),
+                    ).getAll("task");
+                    return keys.length === 1 && keys[0] === taskKey
+                      ? [{ ...draft, href: files }]
+                      : [];
                   }),
                 },
               },

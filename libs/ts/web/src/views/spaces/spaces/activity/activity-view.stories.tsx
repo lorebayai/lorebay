@@ -183,7 +183,7 @@ export const CachedActivityRetry: Story = {
     await expect(
       await page.findByText("You’re offline. This is the last saved copy."),
     ).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Retry" }));
+    await userEvent.click(page.getByRole("button", { name: "Try again" }));
     await expect(
       page.queryByText("You’re offline. This is the last saved copy."),
     ).not.toBeInTheDocument();

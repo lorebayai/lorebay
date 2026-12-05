@@ -1,6 +1,6 @@
 import { world } from "@lorebay/ui/story-data";
 import { useContext, useState } from "react";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
 import { SampleRouteScope } from "../../../../sample/sample-destination";
 import {
@@ -98,9 +98,11 @@ export const DraftNeedsFutureDueDate: Story = {
     const page = within(canvasElement.ownerDocument.body);
     const save = await page.findByRole("button", { name: "Save changes" });
     await userEvent.click(save);
-    await expect(
-      await page.findByText("Choose a due date after today."),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(
+        page.getByText("Choose a due date after today."),
+      ).toBeVisible();
+    });
     await expect(
       page.queryByText(/^Created Verify launch assets/u),
     ).not.toBeInTheDocument();

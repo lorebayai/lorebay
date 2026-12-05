@@ -4,6 +4,7 @@ import { FrameWebBase } from "../shell/app-frame";
 import {
   sampleNavigationAddress,
   sampleStoryWebBase,
+  SampleRouteScope,
 } from "./sample-destination";
 
 import { sampleCounts, sampleNavigation } from "./frame";
@@ -499,6 +500,11 @@ function StoryView({
         answerer === scene.viewer && answers[id]?.status !== "recorded",
     ).length + Number(scene.canReview);
   const routedReader = useSpaceStoryReader();
+  const routeScope = useContext(SampleRouteScope);
+  const writable =
+    (routedReader?.writable ??
+      (!readOnly && (scene.canSuggest || scene.canReview))) &&
+    !unavailable;
   const pinReader = storyPinReader(routedReader?.access.id, scene.viewer);
   const shareRole =
     routedReader?.access.role ??
@@ -516,6 +522,7 @@ function StoryView({
   const frame = {
     ...sharedFrame,
     ...recordFrame,
+    ...routeScope,
   };
   const readerId =
     routedReader?.access.id ?? person(scene.viewer)?.id ?? scene.viewer;
@@ -523,7 +530,7 @@ function StoryView({
     <>
       <TaskLiveView
         webBase={webBase}
-        navigation={sampleNavigation(frame, navigate)}
+        navigation={sampleNavigation(frame, navigate, writable)}
         namespace={world.org.slug}
         spaceId={scene.spaceId}
         spaceSlug={matchRoute(scene.href)?.params.space ?? scene.spaceId}
