@@ -231,14 +231,29 @@ export const FiltersPhone: Story = {
       canvas.getByRole("button", { name: "Mark all read" }),
     ).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
-    const sheet = await within(canvasElement.ownerDocument.body).findByRole(
-      "dialog",
-      { name: "Filters" },
-    );
-    await expect(sheet).toBeVisible();
+    const page = within(canvasElement.ownerDocument.body);
+    const sheet = within(await page.findByRole("dialog", { name: "Filters" }));
     await expect(
-      within(sheet).getByRole("button", { name: "Apply filters" }),
-    ).toBeEnabled();
+      sheet.queryByRole("button", { name: "Miles Carter" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      sheet.queryByRole("button", { name: /Field Operations/ }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(sheet.getByRole("button", { name: "Security" }));
+    await userEvent.click(sheet.getByRole("button", { name: "Apply filters" }));
+    await expect(
+      await canvas.findByText("Sign-in from a new browser"),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText("Crew FAQ and emails"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    const current = within(
+      await page.findByRole("dialog", { name: "Filters" }),
+    );
+    await expect(
+      current.getByRole("button", { name: "Security" }),
+    ).toHaveAttribute("aria-pressed", "true");
   },
 };
 

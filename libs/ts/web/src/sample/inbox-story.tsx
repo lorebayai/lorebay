@@ -855,21 +855,26 @@ export function InboxStory({
       order === "oldest" ? b.minutes - a.minutes : a.minutes - b.minutes,
     );
   const markThrough = activities.find(({ id }) => unread.has(id))?.id;
-  const filterAgents = new Set([
-    ...source.flatMap((request) => [
-      request.asker,
-      ...(request.fold?.map(({ asker }) => asker) ?? []),
-    ]),
-    ...records.flatMap(({ by }) => (by ? [by] : [])),
-  ]);
+  const filterAgents = new Set(
+    [
+      ...source.flatMap((request) => [
+        request.asker,
+        ...(request.fold?.map(({ asker }) => asker) ?? []),
+      ]),
+      ...records.flatMap(({ by }) => (by ? [by] : [])),
+    ].filter((name) => actors[name]?.type === "agent"),
+  );
+  const filterSpaces =
+    state === "worst-case"
+      ? Object.entries(currentSpaces).map(([id, { name }]) => ({ id, name }))
+      : (linkedFrame?.spaces ?? sample.spaces);
   const filterChoices = [
     {
       id: "space",
       label: "Space",
-      options: Object.entries(currentSpaces).map(([value, { name }]) => ({
-        value,
-        label: name,
-      })),
+      options: filterSpaces
+        .filter(({ id }) => state !== "lost-space" || id !== "research")
+        .map(({ id, name }) => ({ value: id, label: name })),
     },
     {
       id: "kind",
