@@ -13,13 +13,22 @@ export type FileActionResult =
 
 type FileSubmission = () => FileActionResult | Promise<FileActionResult>;
 
-type RepeatOffer = { id: string; projection: string };
-type CompletedOffers = { ids: ReadonlySet<string>; projection: string };
+type OperationReceipt = {
+  outcome?: FileActionResult;
+  generation: number;
+  offers?: ReadonlyMap<string, number | null>;
+};
 
-function waitsForFreshOffer(done?: CompletedOffers, offer?: RepeatOffer) {
+function isOperationLocked(receipt?: OperationReceipt) {
+  const outcome = receipt?.outcome;
+  return !!outcome && outcome.kind !== "refused";
+}
+
+function canSubmitOperation(receipt?: OperationReceipt, offerId?: string) {
   return (
-    !!done &&
-    (!offer || done.ids.has(offer.id) || done.projection === offer.projection)
+    !isOperationLocked(receipt) &&
+    (offerId === undefined ||
+      receipt?.offers?.get(offerId) === (receipt?.generation ?? 0))
   );
 }
 
@@ -36,8 +45,7 @@ function reportIsLocked(receipt?: ReportReceipt) {
 }
 
 export function useFileOperations() {
-  const claimed = useRef(new Set<string>());
-  const completed = useRef(new Map<string, CompletedOffers>());
+  const operationClaims = useRef(new Map<string, OperationReceipt>());
   const commentReceipts = useRef(new Map<string, Promise<undefined>>());
   const [unresolvedComments, setUnresolvedComments] = useState<
     ReadonlyMap<string, "pending" | "unknown">
@@ -74,58 +82,69 @@ export function useFileOperations() {
       previous.has(key) ? previous : new Set(previous).add(key),
     );
   }, []);
-  const [results, setResults] = useState<
-    ReadonlyMap<string, { outcome?: FileActionResult; done?: CompletedOffers }>
-  >(new Map());
+  const [results, setResults] = useState<ReadonlyMap<string, OperationReceipt>>(
+    new Map(),
+  );
 
-  function record(key: string, outcome?: FileActionResult) {
-    const done = completed.current.get(key);
-    setResults((current) => new Map(current).set(key, { outcome, done }));
-  }
+  const recordOperation = useCallback(
+    (key: string, change: Partial<OperationReceipt>) => {
+      const receipt = {
+        generation: 0,
+        ...operationClaims.current.get(key),
+        ...change,
+      };
+      operationClaims.current.set(key, receipt);
+      setResults((current) => new Map(current).set(key, receipt));
+    },
+    [],
+  );
 
-  function submit(key: string, send: FileSubmission, offer?: RepeatOffer) {
-    if (
-      claimed.current.has(key) ||
-      waitsForFreshOffer(completed.current.get(key), offer)
-    )
-      return;
-    claimed.current.add(key);
-    record(key, { kind: "pending" });
+  const admitRepeatOffer = useCallback(
+    (key: string, offerId: string) => {
+      const current = operationClaims.current.get(key);
+      if (current?.offers?.has(offerId)) return;
+      const generation = isOperationLocked(current)
+        ? null
+        : (current?.generation ?? 0);
+      recordOperation(key, {
+        offers: new Map(current?.offers).set(offerId, generation),
+      });
+    },
+    [recordOperation],
+  );
+
+  function submit(key: string, send: FileSubmission, offerId?: string) {
+    const current = operationClaims.current.get(key);
+    if (!canSubmitOperation(current, offerId)) return;
+    recordOperation(key, { outcome: { kind: "pending" } });
     async function run() {
       try {
         const outcome = await send();
-        if (!outcome) {
-          if (offer) {
-            completed.current.set(key, {
-              ids: new Set(completed.current.get(key)?.ids).add(offer.id),
-              projection: offer.projection,
-            });
-            claimed.current.delete(key);
-            record(key);
-          }
-          return;
-        }
-        if (outcome.kind === "refused") claimed.current.delete(key);
-        record(key, outcome);
+        if (outcome) recordOperation(key, { outcome });
+        else if (offerId !== undefined)
+          recordOperation(key, {
+            outcome: undefined,
+            generation: (current?.generation ?? 0) + 1,
+          });
       } catch {
-        record(key, {
-          kind: "unknown",
-          message: "The outcome of this change is unknown.",
+        recordOperation(key, {
+          outcome: {
+            kind: "unknown",
+            message: "The outcome of this change is unknown.",
+          },
         });
       }
     }
     void run();
   }
 
-  function operation(key: string, offer?: RepeatOffer) {
-    const { outcome, done } = results.get(key) ?? {};
+  function operation(key: string, offerId?: string) {
+    const receipt = results.get(key);
     return {
-      outcome,
-      pending:
-        (!!outcome && outcome.kind !== "refused") ||
-        waitsForFreshOffer(done, offer),
+      outcome: receipt?.outcome,
+      pending: !canSubmitOperation(receipt, offerId),
       submit: (send: FileSubmission) => {
-        submit(key, send, offer);
+        submit(key, send, offerId);
       },
     };
   }
@@ -200,6 +219,7 @@ export function useFileOperations() {
 
   return {
     operation,
+    admitRepeatOffer,
     observeReport,
     reportOperation,
     sendComment,

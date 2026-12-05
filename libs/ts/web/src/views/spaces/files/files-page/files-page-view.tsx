@@ -4,7 +4,6 @@ import { isReleased } from "../../../../release";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
-  isPlainLinkClick,
   sceneRouteHref,
   sceneScopeKey,
   viewStateKey,
@@ -38,7 +37,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage } from "@lorebay/ui/widget-grid";
 import { ChevronRight, type LucideIcon } from "lucide-react";
-import { useContext, useState, type MouseEvent } from "react";
+import { useContext, useState } from "react";
 import {
   useSpaceLayout,
   type SpaceLayout,
@@ -273,18 +272,7 @@ function FilesPage(
       deniedReviewCards.add(card.id);
       return { ...card, href: undefined, onOpen: undefined };
     }
-    const { onOpen } = card;
-    return {
-      ...card,
-      href,
-      onOpen:
-        onOpen &&
-        ((event?: MouseEvent) => {
-          if (event && !isPlainLinkClick(event)) return;
-          event?.preventDefault();
-          onOpen();
-        }),
-    };
+    return { ...card, href };
   });
   const projectRow = <
     T extends { secondaryLink?: { label: string; href: string } },

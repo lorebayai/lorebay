@@ -169,6 +169,10 @@ type FileDialog = Readonly<{
   subject: FileActionSubject;
 }>;
 
+function repeatsFileAction(kind: FileAction["kind"] | undefined) {
+  return kind === "correct" || kind === "restore";
+}
+
 const verdictWords = {
   "to review": "To review",
   delivered: "Delivered",
@@ -733,6 +737,50 @@ function FileRecordView({
   const inactive = offline || !!blockedReason || !canWrite;
   const canLead =
     navigation.spaces?.some(({ id, lead }) => id === spaceId && lead) === true;
+  const newest = versions[0];
+  const liveHref = liveView
+    ? routeHref(file?.live?.href, ["goal_live", "task_live"])
+    : undefined;
+  const dialogAllowed =
+    dialog &&
+    (dialog.kind === "chapter"
+      ? Boolean(liveHref)
+      : file &&
+        copy &&
+        opening &&
+        !inactive &&
+        ((dialog.kind === "restore" &&
+          canLead &&
+          permissions.restore &&
+          dialog.version === copy.number &&
+          copy.number !== newest?.number) ||
+          (dialog.kind === "delete" &&
+            canLead &&
+            permissions.delete &&
+            dialog.version === copy.number) ||
+          (dialog.kind === "remove" && permissions.remove && file.attached) ||
+          (dialog.kind === "correct" &&
+            permissions.correct &&
+            !file.attached)));
+  const fileOperationKey = (kind?: FileAction["kind"]) =>
+    viewStateKey(
+      "file",
+      namespace,
+      spaceId,
+      address.record,
+      copy?.number,
+      kind,
+    );
+  const operationKey = fileOperationKey(dialog?.kind);
+  const repeatOfferId =
+    dialogAllowed && !link && repeatsFileAction(dialog.kind)
+      ? offeredDialog.offerId
+      : undefined;
+  const { admitRepeatOffer } = operations;
+  useLayoutEffect(() => {
+    if (repeatOfferId !== undefined)
+      admitRepeatOffer(operationKey, repeatOfferId);
+  }, [admitRepeatOffer, operationKey, repeatOfferId]);
   const reviewing =
     !inactive &&
     (copy?.verdict === "to review" || copy?.verdict === "delivered") &&
@@ -847,41 +895,18 @@ function FileRecordView({
   const taskHref = routeHref(task?.href, ["task", "task_link"]);
   const goalHref = routeHref(goal?.href, ["goal", "goal_link"]);
   const relatedHref = routeHref(related?.href);
-  const liveHref = liveView
-    ? routeHref(file.live?.href, ["goal_live", "task_live"])
-    : undefined;
   const subject = {
     namespace,
     spaceId,
     recordId: file.id,
     version: copy.number,
   };
-  const newest = versions[0];
-  const repeatOffer =
-    offeredDialog && (dialog?.kind === "correct" || dialog?.kind === "restore")
-      ? {
-          id: offeredDialog.offerId,
-          projection:
-            dialog.kind === "correct"
-              ? viewStateKey(
-                  file.correctedDescription?.text ?? file.description,
-                )
-              : viewStateKey(newest?.number),
-        }
-      : undefined;
-  const submission = operations.operation(
-    viewStateKey(
-      "file",
-      namespace,
-      spaceId,
-      file.id,
-      copy.number,
-      dialog?.kind,
-    ),
-    repeatOffer,
-  );
+  const submission = operations.operation(operationKey, repeatOfferId);
   function offer(action: FileAction) {
-    onDialog({ offerId: crypto.randomUUID(), action, subject });
+    const offerId = crypto.randomUUID();
+    if (repeatsFileAction(action.kind))
+      admitRepeatOffer(fileOperationKey(action.kind), offerId);
+    onDialog({ offerId, action, subject });
   }
   const asLink = (href: string | undefined, title: string) =>
     href ? (
@@ -1500,25 +1525,6 @@ function FileRecordView({
         },
       });
   }
-  const dialogAllowed =
-    dialog &&
-    (dialog.kind === "chapter"
-      ? Boolean(liveHref)
-      : opening &&
-        !inactive &&
-        ((dialog.kind === "restore" &&
-          canLead &&
-          permissions.restore &&
-          dialog.version === copy.number &&
-          copy.number !== newest?.number) ||
-          (dialog.kind === "delete" &&
-            canLead &&
-            permissions.delete &&
-            dialog.version === copy.number) ||
-          (dialog.kind === "remove" && permissions.remove && file.attached) ||
-          (dialog.kind === "correct" &&
-            permissions.correct &&
-            !file.attached)));
   const scanNotice = file.scanReason && opening && (
     <ScanNotice
       variant="header"

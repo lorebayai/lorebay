@@ -134,7 +134,22 @@ export function FileShelf({
                     <a
                       href={href}
                       className={css.open}
-                      onClick={onOpen}
+                      onClick={
+                        onOpen &&
+                        ((event) => {
+                          if (
+                            event.defaultPrevented ||
+                            event.button !== 0 ||
+                            event.altKey ||
+                            event.ctrlKey ||
+                            event.metaKey ||
+                            event.shiftKey
+                          )
+                            return;
+                          event.preventDefault();
+                          onOpen();
+                        })
+                      }
                       aria-labelledby={words}
                       data-open-file-tile=""
                     />
