@@ -1,9 +1,13 @@
 use std::collections::BTreeSet;
+
 use std::time::Duration;
 
-use lorebay_database::{HostMigrations, MIGRATION_LOCK, migrate};
-use lorebay_server::{MigrationRefusal, OssMigrator, Server, ServerConfig};
+use lorebay_database::{HostMigrations, MIGRATION_LOCK, MigrateError, migrate};
+use lorebay_server::{
+    MigrationRefusal, OSS_TABLES, OrgConfig, OssMigrator, Server, ServerConfig, ServerError,
+};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
+use sea_orm::sea_query::ForeignKey as ForeignKeyBuilder;
 use sea_orm::sea_query::{Alias, ColumnDef, Expr, ExprTrait, Func, IntoIden, Query, Table};
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, DbErr, DynIden,
@@ -12,6 +16,8 @@ use sea_orm::{
 use sea_orm_migration::{MigrationName, MigrationTrait, MigratorTrait, SchemaManager, async_trait};
 use tempfile::TempDir;
 use tokio::time::{sleep, timeout};
+
+use crate::helpers::Fixture as ServerFixture;
 
 const WAIT: Duration = Duration::from_secs(10);
 
@@ -174,6 +180,16 @@ async fn builder_applies_host_migrations_before_serving() {
     let directory = TempDir::new().unwrap();
     let config = ServerConfig::builder()
         .data_directory(directory.path())
+        .database_url(Some(lorebay_types::Secret::from(format!(
+            "sqlite:{}",
+            directory.path().join("lorebay.sqlite3").display()
+        ))))
+        .org(
+            OrgConfig::builder()
+                .name(Some("Team".to_owned()))
+                .slug(Some("team".to_owned()))
+                .build(),
+        )
         .build();
     let router = Server::builder(config)
         .migrations(HostMigrations::of::<Host>())
@@ -230,7 +246,13 @@ async fn migration_refusal_preserves_schema_and_typed_reason() {
             let error = migrate(&fixture.database, OssMigrator, HostMigrations::default())
                 .await
                 .unwrap_err();
-            assert_eq!(error.downcast_ref::<MigrationRefusal>(), Some(&expected));
+            assert_eq!(
+                match &error {
+                    MigrateError::Failed(error) => error.downcast_ref::<MigrationRefusal>(),
+                    _ => None,
+                },
+                Some(&expected)
+            );
             assert_eq!(tables(&fixture.database).await, before);
             assert_eq!(
                 versions(&fixture.database, history).await,
@@ -479,4 +501,160 @@ async fn versions_on_transaction(connection: &impl ConnectionTrait) -> Result<Ve
         .into_iter()
         .map(|row| row.try_get_by_index(0))
         .collect()
+}
+
+#[tokio::test]
+async fn oss_migrations_create_exactly_the_listed_tables() {
+    let fixture = ServerFixture::new().await;
+    let options =
+        lorebay_database::DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap())
+            .unwrap();
+    let database = options.connect_for_migrations().await.unwrap();
+    migrate(&database, OssMigrator, HostMigrations::default())
+        .await
+        .unwrap();
+    let mut actual = tables(&database).await;
+    actual.remove("lorebay_migration");
+    actual.remove("sqlite_sequence");
+    assert_eq!(
+        actual,
+        OSS_TABLES.iter().map(|table| (*table).to_owned()).collect()
+    );
+    database.close().await.unwrap();
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn host_migration_changing_an_oss_table_fails_startup_with_its_name() {
+    for host in [
+        HostMigrations::of::<ChangingHost>(),
+        HostMigrations::of::<DroppingHost>(),
+    ] {
+        let fixture = ServerFixture::new().await;
+        let error = Server::builder(fixture.config.clone())
+            .migrations(host)
+            .build()
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error.downcast_ref::<ServerError>(), Some(ServerError::HostMigrationChangesOssTable { table }) if table == "space_tenant")
+        );
+        assert!(error.to_string().contains("space_tenant"));
+        assert_rolled_back(&fixture).await;
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
+async fn host_foreign_key_into_an_oss_table_fails_startup_with_its_name() {
+    let fixture = ServerFixture::new().await;
+    let error = Server::builder(fixture.config.clone())
+        .migrations(HostMigrations::of::<ReferencingHost>())
+        .build()
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<ServerError>(), Some(ServerError::HostForeignKeyIntoOssTable { table, oss_table }) if table == "ref_child" && oss_table == "space_tenant")
+    );
+    for table in ["ref_child", "space_tenant"] {
+        assert!(error.to_string().contains(table));
+    }
+    assert_rolled_back(&fixture).await;
+    fixture.close().await;
+}
+
+async fn assert_rolled_back(fixture: &ServerFixture) {
+    let options =
+        lorebay_database::DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap())
+            .unwrap();
+    let database = options.connect_for_migrations().await.unwrap();
+    assert!(tables(&database).await.is_empty());
+    database.close().await.unwrap();
+}
+
+struct ChangingHost;
+struct DroppingHost;
+struct ReferencingHost;
+
+macro_rules! host_migrator {
+    ($host:ty, $migration:ty) => {
+        #[async_trait::async_trait]
+        impl MigratorTrait for $host {
+            fn migration_table_name() -> DynIden {
+                Alias::new("ref_migration").into_iden()
+            }
+            fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+                vec![Box::new(<$migration>::default())]
+            }
+        }
+    };
+}
+
+host_migrator!(ChangingHost, AddColumn);
+host_migrator!(DroppingHost, DropTable);
+host_migrator!(ReferencingHost, ForeignKey);
+
+#[derive(Default)]
+struct AddColumn;
+impl MigrationName for AddColumn {
+    fn name(&self) -> &str {
+        "ref_addcolumn"
+    }
+}
+#[derive(Default)]
+struct DropTable;
+impl MigrationName for DropTable {
+    fn name(&self) -> &str {
+        "ref_droptable"
+    }
+}
+#[derive(Default)]
+struct ForeignKey;
+impl MigrationName for ForeignKey {
+    fn name(&self) -> &str {
+        "ref_foreignkey"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for AddColumn {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .alter_table(
+                Table::alter()
+                    .table(Alias::new("space_tenant"))
+                    .add_column(ColumnDef::new(Alias::new("ref_value")).text())
+                    .to_owned(),
+            )
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for DropTable {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .drop_table(Table::drop().table(Alias::new("space_tenant")).to_owned())
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for ForeignKey {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager
+            .create_table(
+                Table::create()
+                    .table(Alias::new("ref_child"))
+                    .col(ColumnDef::new(Alias::new("tenant_id")).uuid())
+                    .foreign_key(
+                        ForeignKeyBuilder::create()
+                            .name("ref_child_tenant_fkey")
+                            .from(Alias::new("ref_child"), Alias::new("tenant_id"))
+                            .to(Alias::new("space_tenant"), Alias::new("id")),
+                    )
+                    .to_owned(),
+            )
+            .await
+    }
 }

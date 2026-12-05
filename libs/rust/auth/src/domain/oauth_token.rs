@@ -3,11 +3,9 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::Person as Account;
 use lorebay_core::person_by_id;
+use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
-use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr,
-    SqliteTransactionMode, TransactionOptions, TransactionTrait,
-};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
@@ -86,7 +84,7 @@ impl From<LoginError> for TokenError {
 
 pub(crate) async fn grant_tokens(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     grant: TokenGrant,
 ) -> Result<Tokens, TokenError> {
     match grant {
@@ -101,7 +99,7 @@ pub(crate) async fn grant_tokens(
 
 async fn exchange_code(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     input: CodeExchange,
 ) -> Result<Tokens, TokenError> {
     let transaction = begin_write(database).await?;
@@ -125,7 +123,7 @@ async fn exchange_code(
     }
     if code.exchanged_at.is_some() {
         end_code_sign_in(&transaction, &code).await?;
-        transaction.commit().await?;
+        database.commit_write(transaction).await?;
         return Err(TokenError::InvalidGrant);
     }
     let account = active_account(&transaction, &code.account_id.to_string()).await?;
@@ -154,7 +152,7 @@ async fn exchange_code(
         model.agent_sign_in_id = Set(Some(id));
     }
     repository.update(model).await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(tokens)
 }
 
@@ -259,7 +257,7 @@ async fn refresh_agent(
 
 async fn refresh_tokens(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     input: TokenRefresh,
 ) -> Result<Tokens, TokenError> {
     let transaction = begin_write(database).await?;
@@ -286,7 +284,7 @@ async fn refresh_tokens(
                 .delete_by_id(id)
                 .await?;
         }
-        transaction.commit().await?;
+        database.commit_write(transaction).await?;
         return Err(TokenError::InvalidGrant);
     }
     let tokens = if input.client_id == CLI_CLIENT_ID {
@@ -294,7 +292,7 @@ async fn refresh_tokens(
     } else {
         refresh_agent(state, &transaction, input, &hash).await?
     };
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(tokens)
 }
 
@@ -308,13 +306,8 @@ async fn active_account<C: ConnectionTrait>(
         .ok_or(TokenError::InvalidGrant)
 }
 
-async fn begin_write(database: &DatabaseConnection) -> Result<DatabaseTransaction, TokenError> {
-    Ok(database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?)
+async fn begin_write(database: &Database) -> Result<DatabaseTransaction, TokenError> {
+    Ok(database.begin_write().await?)
 }
 
 async fn end_code_sign_in(

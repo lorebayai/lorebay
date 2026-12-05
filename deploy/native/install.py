@@ -86,6 +86,8 @@ def inputs(args):
     return {
         "version": args.version,
         "domain": args.domain,
+        "org_name": args.org_name,
+        "org_slug": args.org_slug,
         "data": str(args.data),
         "files": {str(p): digest(p) for p in (args.users, args.certificate, args.key)},
     }
@@ -347,14 +349,18 @@ def install(args):
             if any(args.data.iterdir()):
                 fail("Data directory is not empty; refusing an existing database")
             config = {
+                "org": {"slug": args.org_slug, "name": args.org_name},
+                "database_url": f"sqlite:{args.data}/lorebay.sqlite3",
                 "public_url": f"https://{args.domain}",
                 "data_directory": str(args.data),
                 "listen_address": "127.0.0.1:8080",
                 "users_file": "/run/credentials/lorebay.service/users",
-                "login_rate_limit": 1000,
+                "identity": {
+                    "login_rate_limit": 1000,
                 "registration_rate_limit": 1000,
                 "device_rate_limit": 1000,
-                "device_verification_rate_limit": 1000,
+                    "device_verification_rate_limit": 1000,
+                },
             }
             # The TCP peer is nginx, so application budgets cover the whole team.
             atomic_write(CONFIG / "lorebayd.json", json.dumps(config, indent=2) + "\n")
@@ -461,6 +467,8 @@ def main():
     add = commands.add_parser("install")
     add.add_argument("--version", default="v0.1.4")
     add.add_argument("--domain", type=domain_name, required=True)
+    add.add_argument("--org-slug", required=True)
+    add.add_argument("--org-name", required=True)
     add.add_argument("--users", type=input_path, required=True)
     add.add_argument("--certificate", type=input_path, required=True)
     add.add_argument("--key", type=input_path, required=True)

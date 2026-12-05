@@ -10,14 +10,17 @@ backend. A timeout rolls back the write. A commit that starts within the
 bound can run past it. On SQLite, the write-lock wait has its own 1-second
 timeout. `WriteError<E>` exposes its operation or database cause through
 `std::error::Error::source` when `E` implements `Error + 'static`.
+`begin_write` and `commit_write` bound work in a caller-managed transaction
+on the database side, without a client-side timeout or slow-write timer.
 Migration code opens a separate read-write connection through
 `DatabaseOptions::connect_for_migrations`. `RetentionRule` specifies a
-table, its age column, and its retention window. `open_database` selects
-a configured URL or a SQLite file in the data directory. `migrate`
+table, its age column, and its retention window. `migrate`
 runs the supplied OSS migrator, then `HostMigrations::of::<M>()`, in one
 transaction under `MIGRATION_LOCK`, with awaited rollback on failure. The
 host's migrator names its own prefixed history table; the default descriptor
-runs no host set. OSS and host histories must differ. Implement
+runs no host set. OSS and host histories must differ.
+`MigrationSet::protected_tables` names the OSS tables a Host must not drop,
+change columns on, or reference with foreign keys; refusals use `MigrateError`. Implement
 `MigrationSet` to preserve typed refusal errors; SeaORM migrators are
 adapted automatically. Custom migration messages are returned without
 SeaORM's `Custom Error:` prefix. `begin_read` uses repeatable-read isolation

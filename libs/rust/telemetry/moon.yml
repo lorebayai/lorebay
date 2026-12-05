@@ -1,10 +1,6 @@
 language: "rust"
 layer: "library"
 
-fileGroups:
-  rust:
-    - "/libs/rust/config/src/**/*"
-
 tasks:
   integration:
     env:

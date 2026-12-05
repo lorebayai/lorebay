@@ -1,15 +1,20 @@
+use anyhow::Context;
 use lorebay_auth::TENANT_ID;
 use lorebay_core::{
     Caller, LibraryState, TenantDetails, TenantError, create_tenant, rename_tenant, tenants_by_id,
 };
 use sea_orm::{DatabaseConnection, TransactionTrait};
 
+use crate::OrgConfig;
+
 pub(crate) async fn initialize_tenant(
     state: &LibraryState,
     database: &DatabaseConnection,
-    slug: &str,
+    org: &OrgConfig,
     creator: &str,
 ) -> anyhow::Result<()> {
+    let slug = org.slug.as_deref().context("missing org.slug")?;
+    let name = org.name.as_deref().context("missing org.name")?;
     let transaction = database.begin().await?;
     let mut existing = tenants_by_id(&transaction, &[TENANT_ID.to_owned()]).await?;
     transaction.commit().await?;
@@ -18,9 +23,9 @@ pub(crate) async fn initialize_tenant(
         agent_name: None,
         tenant_id: TENANT_ID.to_owned(),
     };
-    let input = TenantDetails::new("Lorebay".to_owned(), slug.to_owned().try_into()?)?;
+    let input = TenantDetails::new(name.to_owned(), slug.to_owned().try_into()?)?;
     if let Some(tenant) = existing.remove(TENANT_ID) {
-        if tenant.slug != slug {
+        if tenant.slug != slug || tenant.name != name {
             state
                 .run_write(async |write| rename_tenant(write, &caller, input).await)
                 .await?;

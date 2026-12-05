@@ -8,8 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use chrono::{DateTime, TimeDelta, Timelike, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_audit::{
-    AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, Config, list_audit_entries,
-    retention_rules,
+    AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, list_audit_entries, retention_rules,
 };
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
@@ -344,11 +343,7 @@ async fn audit_retention_deletes_entries_past_occurrence_window() -> Result<()> 
     );
 
     let survivors = &expected[..expected.len() - 1];
-    let runner = JobRunner::start(
-        fixture.runner_settings(),
-        jobs(retention_rules(&Config::default())),
-    )
-    .await?;
+    let runner = JobRunner::start(fixture.runner_settings(), jobs(retention_rules())).await?;
     let swept = eventually(WAIT, async || {
         list_audit_entries(connection, tenant, u64::MAX)
             .await

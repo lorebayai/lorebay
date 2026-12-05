@@ -66,7 +66,8 @@ async fn path_arguments_fail_without_request_when_segment_is_empty_or_dot() {
 
 #[tokio::test]
 async fn space_create_repeats_json_body_when_sign_in_refreshes_after_unauthorized() {
-    let mut proxy = Proxy::configured(json!({"access_token_lifetime_seconds": 2})).await;
+    let mut proxy =
+        Proxy::configured(json!({"identity": {"access_token_lifetime_seconds": 2}})).await;
     proxy.login().await;
     proxy.server.set_access_lifetime(900).await;
     let mut saved = proxy.server.credentials();
@@ -236,8 +237,8 @@ async fn login_refuses_metadata_endpoint_on_another_server() {
 
 #[tokio::test]
 async fn login_device_waits_at_slower_pace_when_server_requests_slow_down() {
-    let proxy = Proxy::configured(json!({"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 25}))
+    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1,
+        "device_request_lifetime_seconds": 25}}))
     .await;
     proxy.fault.store(DEVICE_SLOW_DOWN, Ordering::SeqCst);
     let login = proxy.device_login().await;
@@ -262,7 +263,7 @@ async fn login_device_waits_at_slower_pace_when_server_requests_slow_down() {
 
 #[tokio::test]
 async fn login_device_retries_when_connection_is_interrupted() {
-    let proxy = Proxy::configured(json!({"device_poll_interval_seconds": 2})).await;
+    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 2}})).await;
     proxy.fault.store(DEVICE_DISCONNECT, Ordering::SeqCst);
     let login = proxy.device_login().await;
     proxy.wait_for_polls(3).await;
@@ -279,8 +280,8 @@ async fn login_device_retries_when_connection_is_interrupted() {
 
 #[tokio::test]
 async fn login_device_retries_when_server_returns_errors() {
-    let proxy = Proxy::configured(json!({"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 20}))
+    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1,
+        "device_request_lifetime_seconds": 20}}))
     .await;
     proxy.fault.store(DEVICE_UNAVAILABLE, Ordering::SeqCst);
     let login = proxy.device_login().await;
@@ -297,8 +298,8 @@ async fn login_device_retries_when_server_returns_errors() {
 
 #[tokio::test]
 async fn login_device_restores_slower_pace_when_server_recovers() {
-    let proxy = Proxy::configured(json!({"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 45}))
+    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1,
+        "device_request_lifetime_seconds": 45}}))
     .await;
     proxy.fault.store(DEVICE_SLOW_DOWN_OUTAGE, Ordering::SeqCst);
     let login = proxy.device_login().await;
@@ -322,7 +323,7 @@ async fn login_device_restores_slower_pace_when_server_recovers() {
 
 #[tokio::test]
 async fn login_device_retries_at_server_pace_when_rate_limited() {
-    let proxy = Proxy::configured(json!({"device_poll_interval_seconds": 1})).await;
+    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     proxy.fault.store(DEVICE_RATE_LIMIT, Ordering::SeqCst);
     let login = proxy.device_login().await;
     proxy.wait_for_polls(3).await;
@@ -337,7 +338,7 @@ async fn login_device_retries_at_server_pace_when_rate_limited() {
 
 #[tokio::test]
 async fn login_device_waits_until_date_when_rate_limited() {
-    let proxy = Proxy::configured(json!({"device_poll_interval_seconds": 1})).await;
+    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1}})).await;
     proxy.fault.store(DEVICE_RATE_LIMIT_DATE, Ordering::SeqCst);
     let login = proxy.device_login().await;
     proxy.wait_for_polls(3).await;
@@ -352,8 +353,8 @@ async fn login_device_waits_until_date_when_rate_limited() {
 
 #[tokio::test]
 async fn login_device_stops_at_expiry_when_token_request_does_not_return() {
-    let proxy = Proxy::configured(json!({"device_poll_interval_seconds": 1,
-        "device_request_lifetime_seconds": 3}))
+    let proxy = Proxy::configured(json!({"identity": {"device_poll_interval_seconds": 1,
+        "device_request_lifetime_seconds": 3}}))
     .await;
     proxy.fault.store(DEVICE_STALL, Ordering::SeqCst);
     let started = Instant::now();

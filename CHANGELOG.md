@@ -13,6 +13,25 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- **Breaking:** `lorebayd` groups identity, storage, jobs, telemetry, org
+  and HTTP configuration into sections. `logging.level` is replaced by
+  `telemetry.log_filter`; environment variables use `LOREBAY__`.
+- **Breaking:** `database_url` is required and selects SQLite or Postgres.
+  Invalid or missing values refuse startup naming the key. `readiness`
+  loads and validates the same full configuration.
+- **Breaking:** The native installer requires `--org-slug` and `--org-name`;
+  Docker deployment requires `ORG_SLUG` and `ORG_NAME`.
+- **Breaking:** `lorebayd` writes logs to stdout instead of stderr.
+- Unknown keys inside known config sections refuse startup naming the key.
+  `users_file` is optional; without it accounts stay in the database.
+- Startup refuses duplicate routes, jobs, lease keys or purge functions,
+  invalid notification declarations, host routes outside reserved roots or
+  colliding with server routes, and host migrations changing server table
+  columns or referencing those tables with foreign keys, naming each item.
+- Server and identity writes use the database's one-second write bound on
+  SQLite and Postgres. A commit started within the bound can finish.
+- SQLite earlier-release refusal messages identify `database_url` without
+  exposing its value or a data-directory path.
 - Task, scratchpad and person-request list cursors with times after
   9999-12-31 now return 400 `request.invalid_query` instead of 200 pages.
   Person-request cursors with negative times make the same change.
@@ -30,9 +49,12 @@ that depends on a crate under `libs/rust/` can observe.
   table. Username remains the name; removal retains historical attribution,
   and a re-added username retains its person ID without old credentials or
   memberships. Existing databases must be recreated; there is no upgrade step.
-- `tenant_slug` defaults to `lorebay` and renames the same tenant on restart;
-  reserved slugs refuse startup. An empty users file also refuses startup
-  with a configuration error naming `users_file`.
+- **Breaking:** `org.name` and `org.slug` are required without defaults;
+  missing keys and reserved slugs refuse startup naming the key. A changed
+  name or slug renames the same org at the next start. `org.bootstrap`, on
+  by default, can turn bootstrap off; then the name and slug are optional
+  and a users file refuses startup naming `users_file`. An empty users
+  file also refuses startup naming `users_file`.
 - Image smokes for x86_64 and aarch64 run by hand in the `Image Smoke`
   workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and
@@ -52,6 +74,40 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `lorebay-config` removes `load_config`, `ConfigSources` and
+  `ConfigError`; use `load_sections` and `SectionsError`.
+- **Breaking:** `lorebay-telemetry` removes `LoggingConfig`, `LoggingError`
+  and `init_logging`; use `init`.
+- **Breaking:** `lorebay-database` removes `open_database` and `DATABASE_FILE`.
+  `migrate` returns `MigrateError` and refuses Host changes to protected
+  tables. `DatabaseOptions::from_url` refuses Postgres URLs without a host.
+- **Breaking:** `lorebay-server` removes `Config`; `ServerConfig.auth`,
+  `renderer`, `server.bind` and `tenant_slug` are replaced by `identity`,
+  `previews`, `listen_address` and `org.slug`. It adds telemetry, notifier,
+  org name and bootstrap settings, and worker settings; `audit` is a boolean.
+  `default_org_directory` takes `OrgConfig`, and `default_release_gates`
+  takes `ServerConfig`. Startup registration refusals return `ServerError`.
+- **Breaking:** `ServerBuilder` removes the `blob_store`, `bot_check`,
+  `live_bus`, `notifier`, `org_directory`, `preview_renderer`,
+  `rate_limit_store`, `sign_in_methods`, `sign_up_policy` and `token_verifier`
+  setters; configuration selects their adapters.
+- **Breaking:** `AuthState.database` holds `Database`, and
+  `remove_expired_credentials` takes `&Database`. Auth's configuration
+  errors use `SectionsError`.
+- **Breaking:** `lorebay-audit` removes its empty `Config`; `consumers` and
+  `retention_rules` take no argument.
+- **Breaking:** `default_notifier` takes `&NotifierConfig`.
+- `lorebay-types` exports `RESERVED_WORDS` and `is_reserved` for reserved
+  first path segments.
+- `Database::begin_write` and `Database::commit_write` bound caller-managed
+  writes on the database side. `MigrationSet::protected_tables` names
+  tables a later set must not change; `MigrateError` identifies refusals.
+- `lorebay-jobs` exports `check_jobs`; the runner also rejects duplicate
+  job keys with `RunnerError::DuplicateJob`.
+- `lorebay-server` exports `ServerConfig::load`, `OrgConfig`, `ServerError`
+  and `OSS_TABLES`; `ServerBuilder::purge_functions` registers Host purges.
+- Auth, storage (including `S3Config`) and renderer configuration support
+  `Deserialize`. Notifications adds the `NotifierConfig` section.
 - **Breaking:** Core and auth create migrations use UUID columns for IDs,
   references and `*_by` values, and `timestamptz` columns for times on
   Postgres. Recreate existing databases.
@@ -70,7 +126,7 @@ that depends on a crate under `libs/rust/` can observe.
   `/.well-known/oauth-protected-resource/mcp`. The `router` and
   `router_with_display_name` functions are removed.
 - **Breaking:** `MCP_PATH` moves from `lorebay-auth` to `lorebay-mcp`.
-- **Breaking:** `ServerConfig` gains `tenant_slug`, defaulting to `lorebay`.
+- **Breaking:** `ServerConfig` gains `org` for the bootstrap org.
 - **Breaking:** `ServerBuilder::build()` adds `/healthz`, `/readyz` and 404
   and 405 problem fallbacks. With a users file it creates or renames the
   tenant and syncs its people.
@@ -323,10 +379,11 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `ServerBuilder::run()` serves through
   `lorebay_http::serve`, as `lorebayd` does: every route gets the peer
   `SocketAddr` extension, and connections are HTTP/1.1 without upgrades.
-- **Breaking:** `ServerConfig` gains `database_url`, `data_directory`,
-  `public_url`, `users_file: Option<PathBuf>`, upload settings and file
-  cleanup ages. Use its builder or defaults for the new keys. Auth's
-  `Config` gains token lifetimes and rate limits.
+- **Breaking:** `ServerConfig` holds persistence, public origin, users-file,
+  upload and cleanup settings alongside the `identity`, `storage`, `http`,
+  `jobs`, `telemetry`, `org`, `notifier`, `notifications`, `previews` and
+  `live` sections. `database_url` is a required `Option<Secret<String>>`.
+  Auth's `Config` holds token lifetimes and rate limits.
 - **Breaking:** `lorebay_auth::routes()` serves the sign-in, user and
   agent API routes instead of an empty router, and `oauth_routes()` serves
   the root OAuth routes. Both answer a database pool or write timeout with

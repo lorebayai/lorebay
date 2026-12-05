@@ -19,8 +19,9 @@ def managed_server(options, origin, authority):
     configuration = json.loads(options.start_server.resolve(strict=True).read_text())
     if configuration.get("public_url", "").rstrip("/") != origin.rstrip("/"):
         raise ValueError("Managed server public_url must match the suite origin")
-    configuration["database_url"] = options.database_url
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("LOREBAYD__")}
+    if options.database_url is not None:
+        configuration["database_url"] = options.database_url
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("LOREBAY__")}
     with tempfile.TemporaryDirectory(prefix="lorebay-skill-server-") as temporary:
         path = Path(temporary) / "server.json"
         with open(path, "x", opener=lambda name, flags: os.open(name, flags, 0o600)) as output:

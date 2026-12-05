@@ -1,44 +1,38 @@
 //! The Lorebay server.
 
-use std::future::Future;
 use std::sync::Arc;
 
 use anyhow::{Error, Result};
-use lorebay_server::{MigrationRefusal, Server};
-use tokio::net::TcpListener;
+use lorebay_server::{MigrationRefusal, Server, ServerConfig};
 use url::Url;
 
 use crate::pages::EmbeddedConsentPages;
 
-pub use config::Config;
 pub use lorebay_auth::hash_password;
 
 /// Validates configuration and serves through the builder until shutdown resolves.
-pub async fn run(
-    config: Config,
-    listener: TcpListener,
-    shutdown: impl Future<Output = ()> + Send,
-) -> Result<()> {
-    config.validate()?;
-    Server::builder(config.server_config())
+pub async fn run(config: ServerConfig) -> Result<()> {
+    Server::builder(config.clone())
         .mcp_server_name("lorebayd")
         .consent_pages(Arc::new(EmbeddedConsentPages))
         .workers(worker::starts(&config))
-        .serve(listener, shutdown)
+        .run()
         .await
         .map_err(|error| migration_failure(&config, error))
 }
 
-fn migration_failure(config: &Config, error: Error) -> Error {
+fn migration_failure(config: &ServerConfig, error: Error) -> Error {
     match error.downcast_ref::<MigrationRefusal>() {
         Some(MigrationRefusal::EarlierSchema) => Error::msg(earlier_schema_message(config)),
         _ => error,
     }
 }
 
-fn earlier_schema_message(config: &Config) -> String {
-    if let Some(raw) = &config.database_url {
-        let database = Url::parse(raw)
+fn earlier_schema_message(config: &ServerConfig) -> String {
+    if let Some(raw) = &config.database_url
+        && !raw.expose().starts_with("sqlite:")
+    {
+        let database = Url::parse(raw.expose())
             .ok()
             .map(|url| url.path().trim_start_matches('/').to_owned())
             .filter(|name| !name.is_empty());
@@ -47,12 +41,8 @@ fn earlier_schema_message(config: &Config) -> String {
             |name| format!("Postgres database {name} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."),
         );
     }
-    format!(
-        "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
-        config.data_directory.display()
-    )
+    "The SQLite database selected by database_url was written by an earlier release. Start with an empty SQLite database; the users file recreates the accounts.".to_owned()
 }
 
-mod config;
 mod pages;
 mod worker;

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use lorebay_types::Surface;
 use typed_builder::TypedBuilder;
 
-use crate::Config;
+use crate::ServerConfig;
 
 /// Says which surfaces are on.
 pub trait ReleaseGates: Send + Sync {
@@ -39,7 +39,7 @@ impl ReleaseGates for AllReleased {
     }
 }
 
-pub fn default_release_gates(_config: &Config) -> Arc<dyn ReleaseGates> {
+pub fn default_release_gates(_config: &ServerConfig) -> Arc<dyn ReleaseGates> {
     // TODO(#347): return Core's release table with config overrides.
     Arc::new(AllReleased)
 }

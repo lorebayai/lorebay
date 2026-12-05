@@ -9,20 +9,22 @@ use axum::Router;
 use axum::extract::FromRef;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountStore, AuthState, BotCheck, ConsentPages, FileUserStore, Identity, MCP_SURFACE,
-    SignInMethod, SignUpPolicy, TokenVerifier, UserStore, caller_resolver, default_account_store,
-    default_bot_check, default_consent_pages, default_sign_in_methods, default_sign_up_policy,
-    default_token_verifier, sync_people,
+    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, UserStore,
+    caller_resolver, default_account_store, default_bot_check, default_consent_pages,
+    default_sign_in_methods, default_sign_up_policy, default_token_verifier, sync_people,
 };
-use lorebay_core::{ChangeConsumer, Entitlements, LiveBus, default_entitlements};
-use lorebay_database::{DATABASE_FILE, HostMigrations, migrate};
+use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
+use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
 use lorebay_http::{RateLimitStore, default_rate_limit_store, serve};
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
-use lorebay_notifications::{NotificationType, Notifier, default_notifier};
-use lorebay_renderer::{PreviewRenderer, default_preview_renderer};
-use lorebay_storage::{BlobStore, KeyProvider, default_blob_store, default_key_provider};
+use lorebay_notifications::{NotificationType, TypeRegistry, core_types, default_notifier};
+use lorebay_renderer::default_preview_renderer;
+use lorebay_storage::{
+    ErasureRegistry, KeyProvider, PurgeFunction, StorageError, default_blob_store,
+    default_key_provider, purge_functions,
+};
 use lorebay_types::{Clock, Parts, PublicUrl, Surface, SystemClock};
 use sea_orm::DatabaseConnection;
 use tokio::net::TcpListener;
@@ -36,10 +38,11 @@ use crate::consumers::oss_consumers;
 use crate::data_directory::create_data_directory;
 use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
+use crate::refusals::{check_routes, check_server_jobs};
 use crate::router::router;
 use crate::{
-    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator, ReleaseGates,
-    ServerConfig, default_org_directory, default_release_gates, fallback, health,
+    AppState, HostRoute, LocalDirectory, MigrationRefusal, OssMigrator, ReleaseGates, ServerConfig,
+    ServerError, default_org_directory, default_release_gates, fallback, health,
 };
 
 // TODO(#347): replace host worker loops with registered jobs.
@@ -61,28 +64,32 @@ pub struct ServerBuilder {
     workers: Vec<WorkerStart>,
     migrations: HostMigrations,
     notification_types: Vec<NotificationType>,
+    purge_functions: Vec<Arc<dyn PurgeFunction>>,
     routes: Vec<HostRoute>,
     surfaces: &'static [Surface],
 }
 
 impl Server {
-    pub fn builder(config: ServerConfig) -> ServerBuilder {
+    pub fn builder(mut config: ServerConfig) -> ServerBuilder {
+        if config.storage.key_file.is_none() {
+            config.storage.key_file = Some(config.data_directory.join("keys"));
+        }
         let mut parts = Parts::default();
-        parts.insert(default_account_store(&config.auth));
+        parts.insert(default_account_store(&config.identity));
         parts.insert(default_blob_store(&config.storage));
-        parts.insert(default_bot_check(&config.auth));
+        parts.insert(default_bot_check(&config.identity));
         parts.insert(default_entitlements(&config.core));
         parts.insert(default_job_leases(&config.jobs));
         parts.insert(default_key_provider(&config.storage));
         parts.insert(default_live_bus(&config.live));
-        parts.insert(default_notifier(&config.notifications));
-        parts.insert(default_org_directory(&config.server));
-        parts.insert(default_preview_renderer(&config.renderer));
+        parts.insert(default_notifier(&config.notifier));
+        parts.insert(default_org_directory(&config.org));
+        parts.insert(default_preview_renderer(&config.previews));
         parts.insert(default_rate_limit_store(&config.http));
-        parts.insert(default_release_gates(&config.server));
-        parts.insert(default_sign_in_methods(&config.auth));
-        parts.insert(default_sign_up_policy(&config.auth));
-        parts.insert(default_token_verifier(&config.auth));
+        parts.insert(default_release_gates(&config));
+        parts.insert(default_sign_in_methods(&config.identity));
+        parts.insert(default_sign_up_policy(&config.identity));
+        parts.insert(default_token_verifier(&config.identity));
         parts.insert::<Arc<dyn Clock>>(Arc::new(SystemClock));
         insert_sections(&mut parts, &config);
         ServerBuilder {
@@ -95,6 +102,7 @@ impl Server {
             workers: Vec::new(),
             migrations: HostMigrations::default(),
             notification_types: Vec::new(),
+            purge_functions: Vec::new(),
             routes: Vec::new(),
             surfaces: &[],
         }
@@ -104,16 +112,6 @@ impl Server {
 impl ServerBuilder {
     pub fn account_store(mut self, account_store: Arc<dyn AccountStore>) -> Self {
         self.parts.insert(account_store);
-        self
-    }
-
-    pub fn blob_store(mut self, blob_store: Arc<dyn BlobStore>) -> Self {
-        self.parts.insert(blob_store);
-        self
-    }
-
-    pub fn bot_check(mut self, bot_check: Arc<dyn BotCheck>) -> Self {
-        self.parts.insert(bot_check);
         self
     }
 
@@ -155,11 +153,6 @@ impl ServerBuilder {
         self
     }
 
-    pub fn live_bus(mut self, live_bus: Arc<dyn LiveBus>) -> Self {
-        self.parts.insert(live_bus);
-        self
-    }
-
     /// Names the server in MCP's serverInfo; Lorebay unless set.
     pub fn mcp_server_name(mut self, name: impl Into<String>) -> Self {
         self.mcp_server_name = name.into();
@@ -184,29 +177,15 @@ impl ServerBuilder {
         self
     }
 
-    pub fn notifier(mut self, notifier: Arc<dyn Notifier>) -> Self {
-        self.parts.insert(notifier);
-        self
-    }
-
     /// Adds the host's own change consumers to the OSS crates' consumers.
     pub fn on_change(mut self, consumers: Vec<Arc<dyn ChangeConsumer>>) -> Self {
         self.consumers = consumers;
         self
     }
 
-    pub fn org_directory(mut self, org_directory: Arc<dyn OrgDirectory>) -> Self {
-        self.parts.insert(org_directory);
-        self
-    }
-
-    pub fn preview_renderer(mut self, preview_renderer: Arc<dyn PreviewRenderer>) -> Self {
-        self.parts.insert(preview_renderer);
-        self
-    }
-
-    pub fn rate_limit_store(mut self, rate_limit_store: Arc<dyn RateLimitStore>) -> Self {
-        self.parts.insert(rate_limit_store);
+    /// Adds the host's purge functions; duplicate names within a scope kind and cause refuse startup.
+    pub fn purge_functions(mut self, functions: Vec<Arc<dyn PurgeFunction>>) -> Self {
+        self.purge_functions = functions;
         self
     }
 
@@ -227,9 +206,10 @@ impl ServerBuilder {
         self
     }
 
-    /// Serves on `server.bind` until SIGINT or SIGTERM, then drains and closes the database.
+    /// Serves on `listen_address` until SIGINT or SIGTERM, then drains and closes the database.
     pub async fn run(self) -> Result<()> {
-        let bind = self.config.server.bind;
+        self.config.validate()?;
+        let bind = self.config.listen_address;
         let listener = TcpListener::bind(bind)
             .await
             .with_context(|| format!("cannot bind the public listener to {bind}"))?;
@@ -281,21 +261,6 @@ impl ServerBuilder {
         }
     }
 
-    pub fn sign_in_methods(mut self, sign_in_methods: Vec<Arc<dyn SignInMethod>>) -> Self {
-        self.parts.insert(sign_in_methods);
-        self
-    }
-
-    pub fn sign_up_policy(mut self, sign_up_policy: Arc<dyn SignUpPolicy>) -> Self {
-        self.parts.insert(sign_up_policy);
-        self
-    }
-
-    pub fn token_verifier(mut self, token_verifier: Arc<dyn TokenVerifier>) -> Self {
-        self.parts.insert(token_verifier);
-        self
-    }
-
     // TODO(#347): replace host worker loops with registered jobs.
     /// Registers host loops started by `serve` and `run` and stopped during
     /// shutdown.
@@ -305,12 +270,23 @@ impl ServerBuilder {
     }
 
     async fn assemble(&mut self) -> Result<(Router, Arc<AtomicBool>, DatabaseConnection)> {
+        self.config.validate()?;
+        check_routes(&self.routes)?;
+        let jobs = [oss_jobs(&self.config), take(&mut self.jobs)].concat();
+        check_server_jobs(&jobs)?;
+        let types = TypeRegistry::new([core_types(), take(&mut self.notification_types)].concat())
+            .map_err(ServerError::NotificationType)?;
+        let erasure = ErasureRegistry::new(
+            [purge_functions(), take(&mut self.purge_functions)].concat(),
+            Vec::new(),
+        )
+        .map_err(purge_failure)?;
+        self.parts.insert(Arc::new(types));
+        self.parts.insert(erasure);
         self.parts
             .insert([oss_consumers(&self.config), take(&mut self.consumers)].concat());
-        self.parts
-            .insert([oss_jobs(&self.config), take(&mut self.jobs)].concat());
+        self.parts.insert(jobs);
         self.parts.insert(take(&mut self.mcp_tools));
-        self.parts.insert(take(&mut self.notification_types));
         self.parts.insert(self.surfaces);
         // TODO(#347): insert the surface bases.
         let (state, database) = self.open_parts().await?;
@@ -329,45 +305,71 @@ impl ServerBuilder {
                 self.config.data_directory.display()
             )
         })?;
-        let database = lorebay_database::open_database(
-            self.config.database_url.as_deref(),
-            &self.config.data_directory,
-        )
-        .await?;
+        let options = self.migrate().await?;
+        let database = Database::connect(&options).await?;
         self.parts.insert(database.clone());
+        self.parts.insert(database.connection().clone());
         let result = async {
-            migrate(&database, OssMigrator, take(&mut self.migrations))
-                .await
-                .map_err(|error| migration_failure(&self.config, error))?;
             self.open_library(&database).await?;
             let state = AppState::new(&self.parts)?;
-            if self.config.users_file.is_some() {
-                let auth = AuthState::from_ref(&state);
-                let users = self
-                    .parts
-                    .get::<Arc<dyn UserStore>>()
-                    .context("missing UserStore")?;
-                sync_people(&auth, users.as_ref(), async |creator| {
-                    initialize_tenant(&auth.library, &database, &self.config.tenant_slug, creator)
-                        .await
-                })
-                .await?;
-            }
+            self.sync_users(&state, &database).await?;
             Ok(state)
         }
         .await;
         match result {
-            Ok(state) => Ok((state, database)),
+            Ok(state) => Ok((state, database.connection().clone())),
             Err(error) => {
-                database.close().await.with_context(|| {
-                    format!("could not close database after startup failure: {error:#}")
-                })?;
+                database
+                    .connection()
+                    .clone()
+                    .close()
+                    .await
+                    .with_context(|| {
+                        format!("could not close database after startup failure: {error:#}")
+                    })?;
                 Err(error)
             }
         }
     }
 
-    async fn open_library(&mut self, database: &DatabaseConnection) -> Result<()> {
+    async fn sync_users(&mut self, state: &AppState, database: &Database) -> Result<()> {
+        if self.config.users_file.is_some() {
+            let auth = AuthState::from_ref(state);
+            let users = self
+                .parts
+                .get::<Arc<dyn UserStore>>()
+                .context("missing UserStore")?;
+            let bootstrap_database = database.connection().clone();
+            let org = self.config.org.clone();
+            sync_people(&auth, users.as_ref(), async |creator| {
+                initialize_tenant(&auth.library, &bootstrap_database, &org, creator).await
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    async fn migrate(&mut self) -> Result<DatabaseOptions> {
+        let url = self
+            .config
+            .database_url
+            .clone()
+            .context("missing database_url")?;
+        let options = DatabaseOptions::from_url(url)?;
+        let migrations = options
+            .connect_for_migrations()
+            .await
+            .context("could not open database selected by database_url")?;
+        let migrated = migrate(&migrations, OssMigrator, take(&mut self.migrations)).await;
+        migrations
+            .close()
+            .await
+            .context("could not close migration connection")?;
+        migrated.map_err(migration_failure)?;
+        Ok(options)
+    }
+
+    async fn open_library(&mut self, database: &Database) -> Result<()> {
         let users: Arc<dyn UserStore> = if let Some(path) = &self.config.users_file {
             Arc::new(FileUserStore::load(path).await?)
         } else {
@@ -378,7 +380,7 @@ impl ServerBuilder {
             .get::<Arc<dyn RateLimitStore>>()
             .context("missing RateLimitStore")?;
         let identity = Arc::new(Identity::new(
-            &self.config.auth,
+            &self.config.identity,
             &self.config.public_url,
             &self.config.data_directory,
             users.clone(),
@@ -413,16 +415,16 @@ impl ServerBuilder {
 }
 
 fn insert_sections(parts: &mut Parts, config: &ServerConfig) {
-    parts.insert(config.audit.clone());
-    parts.insert(config.auth.clone());
+    parts.insert(config.identity.clone());
     parts.insert(PublicUrl(config.public_url.clone()));
     parts.insert(config.core.clone());
     parts.insert(config.http.clone());
     parts.insert(config.jobs.clone());
     parts.insert(config.live.clone());
     parts.insert(config.notifications.clone());
-    parts.insert(config.renderer.clone());
-    parts.insert(config.server.clone());
+    parts.insert(config.previews.clone());
+    parts.insert(config.org.clone());
+    parts.insert(config.notifier.clone());
     parts.insert(config.storage.clone());
 }
 
@@ -498,18 +500,35 @@ async fn finish_workers(workers: &mut JoinSet<()>) {
     }
 }
 
-fn migration_failure(config: &ServerConfig, error: Error) -> Error {
-    if error.downcast_ref::<MigrationRefusal>().is_some() {
-        return error;
+fn migration_failure(error: MigrateError) -> Error {
+    match error {
+        MigrateError::ChangesOssTable { table } => {
+            ServerError::HostMigrationChangesOssTable { table }.into()
+        }
+        MigrateError::ForeignKeyIntoOssTable { table, oss_table } => {
+            ServerError::HostForeignKeyIntoOssTable { table, oss_table }.into()
+        }
+        MigrateError::Failed(error) if error.downcast_ref::<MigrationRefusal>().is_some() => error,
+        MigrateError::Failed(error) => {
+            error.context("could not migrate database selected by database_url")
+        }
     }
-    error.context(if config.database_url.is_some() {
-        "could not migrate database selected by database_url".to_owned()
-    } else {
-        format!(
-            "could not migrate database {}",
-            config.data_directory.join(DATABASE_FILE).display()
-        )
-    })
+}
+
+fn purge_failure(error: StorageError) -> Error {
+    match error {
+        StorageError::DuplicatePurgeFunction {
+            scope_kind,
+            cause,
+            name,
+        } => ServerError::DuplicatePurgeFunction {
+            scope_kind,
+            cause,
+            name,
+        }
+        .into(),
+        error => error.into(),
+    }
 }
 
 /// Readiness remains observable for one second before connections stop being accepted.

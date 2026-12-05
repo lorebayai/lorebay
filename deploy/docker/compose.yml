@@ -5,8 +5,10 @@ services:
     image: ghcr.io/lorebayai/lorebayd:0.1.4
     restart: unless-stopped
     environment:
-      LOREBAYD__PUBLIC_URL: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
-      LOREBAYD__LISTEN_ADDRESS: 0.0.0.0:8080
+      LOREBAY__PUBLIC_URL: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
+      LOREBAY__ORG__SLUG: ${ORG_SLUG:?Set ORG_SLUG}
+      LOREBAY__ORG__NAME: ${ORG_NAME:?Set ORG_NAME}
+      LOREBAY__LISTEN_ADDRESS: 0.0.0.0:8080
     volumes:
       - type: bind
         source: ${DATA_DIRECTORY:?Set DATA_DIRECTORY}

@@ -1,5 +1,6 @@
 use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 use reqwest::{Method, StatusCode};
+use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -200,15 +201,16 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
 }
 
 #[tokio::test]
-async fn startup_keeps_spaces_when_tenant_slug_changes() {
+async fn startup_keeps_spaces_when_org_slug_changes() {
     let server = Server::start().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team", "Shared work").await;
     let mut directory = server.stop().await;
-    for slug in ["abc", "login-team", "lorebay"] {
-        let server =
-            Server::restart_configured(directory, |config| config.tenant_slug = slug.to_owned())
-                .await;
+    for slug in ["abc", "login-team", "acme"] {
+        let server = Server::restart_configured(directory, |config| {
+            config["org"]["slug"] = json!(slug.to_owned())
+        })
+        .await;
         let owner = server.tokens().await;
         assert_eq!(
             list(&server, &owner, &api("/spaces")).await[0]["name"],
@@ -216,6 +218,21 @@ async fn startup_keeps_spaces_when_tenant_slug_changes() {
         );
         directory = server.stop().await;
     }
+    let server = Server::restart_configured(directory, |config| {
+        config["org"]["slug"] = json!("acme");
+        config["org"]["name"] = json!("Team Two");
+    })
+    .await;
+    let database = server.open_database().await;
+    let transaction = database.begin().await.unwrap();
+    let orgs = lorebay_core::tenants_by_id(&transaction, &[lorebay_auth::TENANT_ID.to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(orgs[lorebay_auth::TENANT_ID].name, "Team Two");
+    assert_eq!(orgs[lorebay_auth::TENANT_ID].slug, "acme");
+    transaction.commit().await.unwrap();
+    database.close().await.unwrap();
+    let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Next", "Next space").await;

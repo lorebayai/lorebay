@@ -38,6 +38,7 @@ use tokio::fs;
 use tracing::Dispatch;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use tracing::instrument::WithSubscriber;
+use url::Url;
 
 #[cfg(feature = "sqlite")]
 use crate::WRITE_BOUND;
@@ -64,6 +65,8 @@ pub struct DatabaseOptions {
 pub enum DatabaseError {
     #[error(transparent)]
     Connect(#[from] DbErr),
+    #[error("database_url must be a Postgres connection URL with a host")]
+    InvalidPostgresUrl,
     #[error("database_url must start with postgres://, postgresql:// or sqlite:, not {scheme}")]
     UnknownScheme { scheme: String },
 }
@@ -73,6 +76,11 @@ impl DatabaseOptions {
     pub fn from_url(url: Secret<String>) -> Result<Self, DatabaseError> {
         let value = url.expose();
         let backend = if value.starts_with("postgres://") || value.starts_with("postgresql://") {
+            if !Url::parse(value)
+                .is_ok_and(|url| url.host_str().is_some_and(|host| !host.is_empty()))
+            {
+                return Err(DatabaseError::InvalidPostgresUrl);
+            }
             Backend::Postgres
         } else if value.starts_with("sqlite:") {
             Backend::Sqlite
@@ -323,11 +331,11 @@ async fn prepare_native_sqlite_file(
     let mut adjusted = false;
     let mut immutable = None;
     let mut vfs = SqliteVfs::Unix;
-    let mut parameters = uri
+    let parameters: Vec<_> = uri
         .query()
-        .into_iter()
-        .flat_map(|query| query.split('&'))
-        .peekable();
+        .map(|query| query.split('&').collect())
+        .unwrap_or_default();
+    let mut parameters = parameters.into_iter().peekable();
     while let Some(&parameter) = parameters.peek() {
         let (key, value) = parameter
             .split_once('=')

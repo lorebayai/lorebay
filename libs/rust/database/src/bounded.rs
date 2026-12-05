@@ -146,26 +146,60 @@ impl Database {
         Ok(value)
     }
 
+    /// Starts a database-bounded write without a client-side timeout or slow-write timer.
+    pub async fn begin_write(&self) -> Result<DatabaseTransaction, DbErr> {
+        let transaction = self.begin().await?;
+        if self.backend == Backend::Postgres
+            && let Err(error) = set_postgres_timeout(&transaction, WRITE_BOUND).await
+        {
+            let _ = transaction.rollback().await;
+            return Err(error);
+        }
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            self.sqlite_deadline.set(Some(Instant::now() + WRITE_BOUND));
+        }
+        Ok(transaction)
+    }
+
+    /// Ends database-bounded work with an unbounded commit; no client timeout or slow-write timer.
+    pub async fn commit_write(&self, transaction: DatabaseTransaction) -> Result<(), DbErr> {
+        if let Err(error) = self.prepare_unbounded_commit(&transaction).await {
+            let _ = transaction.rollback().await;
+            return Err(error);
+        }
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            self.sqlite_deadline.set(None);
+        }
+        transaction.commit().await
+    }
+
+    async fn prepare_unbounded_commit(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), DbErr> {
+        match self.backend {
+            Backend::Postgres => {
+                // Deferred triggers run before Postgres disables its transaction timer.
+                set_postgres_timeout(transaction, Duration::ZERO).await
+            }
+            Backend::Sqlite => {
+                // A dropped query future can leave its statement running on SQLite's worker.
+                transaction
+                    .execute(&Query::select().expr(Expr::val(1)).to_owned())
+                    .await?;
+                Ok(())
+            }
+        }
+    }
+
     async fn prepare_commit<E>(
         &self,
         transaction: &DatabaseTransaction,
         deadline: Instant,
     ) -> Result<(), WriteError<E>> {
-        let prepare = async {
-            match self.backend {
-                Backend::Postgres => {
-                    // Deferred triggers run before Postgres disables its transaction timer.
-                    set_postgres_timeout(transaction, Duration::ZERO).await
-                }
-                Backend::Sqlite => {
-                    // A dropped query future can leave its statement running on SQLite's worker.
-                    transaction
-                        .execute(&Query::select().expr(Expr::val(1)).to_owned())
-                        .await?;
-                    Ok(())
-                }
-            }
-        };
+        let prepare = self.prepare_unbounded_commit(transaction);
         match timeout_at(deadline.into(), prepare).await {
             Ok(Ok(())) if Instant::now() < deadline => Ok(()),
             Ok(Err(error)) => Err(self.database_failure(error)),

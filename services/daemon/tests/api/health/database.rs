@@ -26,7 +26,7 @@ async fn startup_refuses_unreachable_postgres_and_names_setting() {
     );
     let config = executable_config(directory.path(), &directory.path().join("data"), None).await;
     let dotenv = directory.path().join("server.env");
-    fs::write(&dotenv, format!("LOREBAYD__DATABASE_URL={url}\n")).unwrap();
+    fs::write(&dotenv, format!("LOREBAY__DATABASE_URL={url}\n")).unwrap();
     let output = timeout(
         TEST_TIMEOUT,
         Command::new(env!("CARGO_BIN_EXE_lorebayd"))
@@ -58,7 +58,7 @@ async fn startup_refuses_invalid_database_setting_without_disclosing_value() {
     let data = directory.path().join("data");
     let config = executable_config(directory.path(), &data, None).await;
     for url in [
-        "sqlite://private-password",
+        "mysql://private-password",
         "postgres://",
         "invalid-private-password",
     ] {

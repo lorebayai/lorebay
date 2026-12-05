@@ -307,7 +307,7 @@ async fn exchange_code_fails_when_replacement_target_was_already_replaced() {
 #[tokio::test]
 async fn exchange_code_succeeds_when_replaced_agent_sign_in_was_removed() {
     let server = Server::configured(|config| {
-        config.credential_cleanup_interval_seconds = 1;
+        config["credential_cleanup_interval_seconds"] = json!(1);
     })
     .await;
     let old = server.authorize_agent(AGENT_NAME).await;

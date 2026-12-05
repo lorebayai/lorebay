@@ -13,8 +13,8 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
         return;
     }
     let server = Server::configured(|config| {
-        config.credential_cleanup_interval_seconds = 1;
-        config.unused_client_lifetime_seconds = 5;
+        config["credential_cleanup_interval_seconds"] = json!(1);
+        config["unused_client_lifetime_seconds"] = json!(5);
     })
     .await;
     let gate = Gate::authorization(&server).await;

@@ -3,8 +3,8 @@ use std::time::Duration;
 
 use anyhow::Result;
 use lorebay_core::{CallerResolver, LibraryInterfaces, LibrarySettings, LibraryState};
+use lorebay_database::Database;
 use lorebay_mcp::MCP_PATH;
-use sea_orm::DatabaseConnection;
 
 use crate::{LocalDirectory, ServerConfig};
 
@@ -29,7 +29,7 @@ pub(crate) fn library_settings(config: &ServerConfig, server_name: &str) -> Libr
 /// Validates file cleanup ages and builds Core state with the supplied adapters.
 pub(crate) fn library_state(
     settings: LibrarySettings,
-    database: &DatabaseConnection,
+    database: &Database,
     caller: Arc<dyn CallerResolver>,
     storage: Arc<LocalDirectory>,
 ) -> Result<LibraryState> {

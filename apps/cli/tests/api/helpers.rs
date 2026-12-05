@@ -99,11 +99,10 @@ impl Server {
             let url = format!("http://{address}");
             let mut config = json!({"listen_address": address.to_string(), "public_url": url,
                 "users_file": users, "data_directory": directory.path().join("data"),
-                "login_rate_limit": 1000, "registration_rate_limit": 1000});
-            config
-                .as_object_mut()
-                .unwrap()
-                .extend(settings.as_object().unwrap().clone());
+                "database_url": format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display()),
+                "org": {"name":"Team", "slug":"team"},
+                "identity": {"login_rate_limit": 1000, "registration_rate_limit": 1000}});
+            merge_settings(&mut config, &settings);
             let path = directory.path().join("server.json");
             fs::write(&path, config.to_string()).unwrap();
             let mut process = Daemon(
@@ -112,8 +111,8 @@ impl Server {
                     .arg(path)
                     .env_clear()
                     .stdin(Stdio::null())
-                    .stdout(Stdio::null())
-                    .stderr(File::create(directory.path().join("server.log")).unwrap())
+                    .stdout(File::create(directory.path().join("server.log")).unwrap())
+                    .stderr(Stdio::inherit())
                     .spawn()
                     .unwrap(),
             );
@@ -375,7 +374,7 @@ impl Server {
         self.stop();
         let path = self.directory.path().join("server.json");
         let mut config: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        config["access_token_lifetime_seconds"] = json!(seconds);
+        config["identity"]["access_token_lifetime_seconds"] = json!(seconds);
         fs::write(&path, config.to_string()).unwrap();
         self.process = Daemon(
             ServerCommand::new(server_binary())
@@ -603,5 +602,16 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.0.kill();
         let _ = self.0.wait();
+    }
+}
+
+fn merge_settings(config: &mut Value, settings: &Value) {
+    for (key, value) in settings.as_object().unwrap() {
+        if let (Some(existing), Some(overrides)) = (config[key].as_object_mut(), value.as_object())
+        {
+            existing.extend(overrides.clone());
+        } else {
+            config[key] = value.clone();
+        }
     }
 }

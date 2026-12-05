@@ -1,16 +1,13 @@
 use futures_util::future::BoxFuture;
 use lorebay_core::{DatabaseTransactions, WriteRecord};
-use lorebay_database::begin_read;
-use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, SqliteTransactionMode, TransactionOptions,
-    TransactionTrait,
-};
+use lorebay_database::{Database, begin_read};
+use sea_orm::DatabaseTransaction;
 
-pub(super) struct Transactions(pub DatabaseConnection);
+pub(super) struct Transactions(pub Database);
 
 impl DatabaseTransactions for Transactions {
     fn begin_read(&self) -> BoxFuture<'_, anyhow::Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(begin_read(&self.0).await?) })
+        Box::pin(async { Ok(begin_read(self.0.connection()).await?) })
     }
 
     fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, anyhow::Result<()>> {
@@ -18,15 +15,7 @@ impl DatabaseTransactions for Transactions {
     }
 
     fn begin_write(&self) -> BoxFuture<'_, anyhow::Result<DatabaseTransaction>> {
-        Box::pin(async {
-            Ok(self
-                .0
-                .begin_with_options(TransactionOptions {
-                    sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-                    ..Default::default()
-                })
-                .await?)
-        })
+        Box::pin(async { Ok(self.0.begin_write().await?) })
     }
 
     fn commit_write<'a>(
@@ -34,7 +23,7 @@ impl DatabaseTransactions for Transactions {
         transaction: DatabaseTransaction,
         _record: Option<WriteRecord<'a>>,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
-        Box::pin(async move { Ok(transaction.commit().await?) })
+        Box::pin(async move { Ok(self.0.commit_write(transaction).await?) })
     }
 
     fn abandon_write(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, anyhow::Result<()>> {

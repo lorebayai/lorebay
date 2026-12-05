@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use anyhow::Result;
-use lorebay_config::{ConfigError, ConfigSources, load_config};
+use lorebay_config::{SectionSources, SectionsError, load_sections};
 use lorebay_renderer::{SandboxConfig, SandboxRuntime, SidecarConfig, SidecarError};
 use reqwest::{Client, StatusCode};
 use wiremock::MockServer;
@@ -61,8 +61,8 @@ async fn sidecar_refuses_invalid_sandbox_configuration() -> Result<()> {
 }
 
 #[test]
-fn load_config_rejects_misspelled_renderer_keys() -> Result<()> {
-    let mut sources = ConfigSources::builder()
+fn load_sections_rejects_misspelled_renderer_keys() -> Result<()> {
+    let mut sources = SectionSources::builder()
         .env_prefix("LOREBAY_RENDERER")
         .environment(
             [
@@ -71,10 +71,10 @@ fn load_config_rejects_misspelled_renderer_keys() -> Result<()> {
             ]
             .map(|(key, value)| (key.to_owned(), value.to_owned()))
             .into_iter()
-            .collect::<HashMap<_, _>>(),
+            .collect::<BTreeMap<_, _>>(),
         )
         .build();
-    let valid: SidecarConfig = load_config(&sources)?;
+    let valid: SidecarConfig = load_sections(&sources)?;
     assert_eq!(
         valid.listen_address,
         "127.0.0.1:8110".parse()?,
@@ -91,8 +91,8 @@ fn load_config_rejects_misspelled_renderer_keys() -> Result<()> {
         sources.environment.insert(key.to_owned(), "2".to_owned());
         assert!(
             matches!(
-                load_config::<SidecarConfig>(&sources),
-                Err(ConfigError::Unknown { .. })
+                load_sections::<SidecarConfig>(&sources),
+                Err(SectionsError::Invalid { .. })
             ),
             "misspelled variables cannot silently leave the default in force"
         );

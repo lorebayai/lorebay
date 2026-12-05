@@ -4,11 +4,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use lorebay_config::ConfigError;
+use lorebay_config::SectionsError;
 use lorebay_core::LibraryState;
+use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
 use lorebay_types::{Clock, Parts, PublicUrl};
-use sea_orm::DatabaseConnection;
 use typed_builder::TypedBuilder;
 
 use crate::rate_limit::FixedRateLimit;
@@ -18,7 +18,7 @@ use crate::{Config, ConsentPages, Identity};
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AuthState {
-    pub database: DatabaseConnection,
+    pub database: Database,
     pub library: LibraryState,
     pub identity: Arc<Identity>,
     pub consent_pages: Arc<dyn ConsentPages>,
@@ -44,11 +44,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
         "registration_rate_limit",
     )?;
     Ok(AuthState::builder()
-        .database(
-            parts
-                .get::<DatabaseConnection>()
-                .context("missing DatabaseConnection")?,
-        )
+        .database(parts.get::<Database>().context("missing Database")?)
         .library(
             parts
                 .get::<LibraryState>()
@@ -72,7 +68,9 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
 }
 
 pub(crate) fn rate_window(limit: u32, seconds: u64, key: &'static str) -> Result<FixedRateLimit> {
-    let limit =
-        NonZeroU32::new(limit).ok_or_else(|| ConfigError::invalid(key, "must be positive"))?;
+    let limit = NonZeroU32::new(limit).ok_or_else(|| SectionsError::Invalid {
+        key: key.into(),
+        reason: "must be positive".into(),
+    })?;
     Ok(FixedRateLimit::new(Duration::from_secs(seconds), limit))
 }

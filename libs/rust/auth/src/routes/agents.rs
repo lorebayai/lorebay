@@ -54,7 +54,7 @@ pub(crate) async fn list(
     query: Result<Query<ListQuery>, QueryRejection>,
 ) -> Result<Envelope<Vec<AgentResponse>>, AuthError> {
     let Query(query) = query.map_err(|_| invalid_query("query"))?;
-    let page = agents::list(&state.database, &caller, list_options(query)?).await?;
+    let page = agents::list(state.database.connection(), &caller, list_options(query)?).await?;
     Ok(Envelope::builder()
         .data(
             page.items

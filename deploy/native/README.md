@@ -32,7 +32,7 @@ Remove the password input. Obtain the domain's certificate and unencrypted key:
 
 ```bash
 python3 -B deploy/native/install.py install --version "$VERSION" \
-  --domain lorebay.example.com --users /srv/inputs/users.yaml \
+  --domain lorebay.example.com --org-slug team --org-name Team --users /srv/inputs/users.yaml \
   --certificate /srv/inputs/certificate.pem --key /srv/inputs/key.pem \
   --data /srv/lorebay-data
 systemctl status lorebay nginx
@@ -88,7 +88,8 @@ Run `moon run deploy:check` from the repo root with Docker, OpenSSL and Python 3
 ## Configuration
 
 Paths must be absolute, using letters, digits, `/`, `.`, `_` and `-`. Required:
-`--domain` (lowercase DNS name), `--users`, `--certificate`, `--key` and `--data`.
+`--domain` (lowercase DNS name), `--org-slug`, `--org-name`, `--users`,
+`--certificate`, `--key` and `--data`.
 Select the release explicitly with `--version`. Service keys are in
 `/etc/lorebay/lorebayd.json`; see [the reference](../../services/daemon/README.md#configuration).
 The four application budgets are 1000; per-caller rate and connection limits are

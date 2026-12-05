@@ -3032,13 +3032,11 @@ dependencies = [
  "lorebay-http",
  "lorebay-jobs",
  "lorebay-server",
- "lorebay-storage",
  "lorebay-telemetry",
  "lorebay-testkit",
  "lorebay-types",
  "reqwest",
  "sea-orm",
- "serde",
  "serde_json",
  "sqlx",
  "tempfile",
@@ -3066,6 +3064,7 @@ dependencies = [
  "tokio",
  "tracing",
  "typed-builder",
+ "url",
  "uuid",
 ]
 
@@ -3265,6 +3264,7 @@ dependencies = [
  "futures-util",
  "lorebay-audit",
  "lorebay-auth",
+ "lorebay-config",
  "lorebay-core",
  "lorebay-database",
  "lorebay-http",
@@ -3276,6 +3276,7 @@ dependencies = [
  "lorebay-renderer",
  "lorebay-server",
  "lorebay-storage",
+ "lorebay-telemetry",
  "lorebay-testkit",
  "lorebay-types",
  "lorebay-web-api",
@@ -3289,6 +3290,7 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "typed-builder",
  "url",
  "uuid",
@@ -3334,7 +3336,6 @@ dependencies = [
 name = "lorebay-telemetry"
 version = "0.1.4"
 dependencies = [
- "lorebay-config",
  "opentelemetry",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
