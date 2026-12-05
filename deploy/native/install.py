@@ -349,7 +349,6 @@ def install(args):
             if any(args.data.iterdir()):
                 fail("Data directory is not empty; refusing an existing database")
             config = {
-                "org": {"slug": args.org_slug, "name": args.org_name},
                 "database_url": f"sqlite:{args.data}/lorebay.sqlite3",
                 "public_url": f"https://{args.domain}",
                 "data_directory": str(args.data),
@@ -362,6 +361,13 @@ def install(args):
                     "device_verification_rate_limit": 1000,
                 },
             }
+            org = {
+                key: value
+                for key, value in (("slug", args.org_slug), ("name", args.org_name))
+                if value is not None
+            }
+            if org:
+                config["org"] = org
             # The TCP peer is nginx, so application budgets cover the whole team.
             atomic_write(CONFIG / "lorebayd.json", json.dumps(config, indent=2) + "\n")
             CONFIG.chmod(0o755)
@@ -467,8 +473,8 @@ def main():
     add = commands.add_parser("install")
     add.add_argument("--version", default="v0.1.4")
     add.add_argument("--domain", type=domain_name, required=True)
-    add.add_argument("--org-slug", required=True)
-    add.add_argument("--org-name", required=True)
+    add.add_argument("--org-slug")
+    add.add_argument("--org-name")
     add.add_argument("--users", type=input_path, required=True)
     add.add_argument("--certificate", type=input_path, required=True)
     add.add_argument("--key", type=input_path, required=True)

@@ -19,8 +19,8 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `database_url` is required and selects SQLite or Postgres.
   Invalid or missing values refuse startup naming the key. `readiness`
   loads and validates the same full configuration.
-- **Breaking:** The native installer requires `--org-slug` and `--org-name`;
-  Docker deployment requires `ORG_SLUG` and `ORG_NAME`.
+- The native installer takes optional `--org-slug` and `--org-name`, and
+  the Docker deployment optional `ORG_SLUG` and `ORG_NAME`.
 - **Breaking:** `lorebayd` writes logs to stdout instead of stderr.
 - Unknown keys inside known config sections refuse startup naming the key.
   `users_file` is optional; without it accounts stay in the database.
@@ -49,12 +49,13 @@ that depends on a crate under `libs/rust/` can observe.
   table. Username remains the name; removal retains historical attribution,
   and a re-added username retains its person ID without old credentials or
   memberships. Existing databases must be recreated; there is no upgrade step.
-- **Breaking:** `org.name` and `org.slug` are required without defaults;
-  missing keys and reserved slugs refuse startup naming the key. A changed
+- **Breaking:** `tenant_slug` becomes `org.slug`, beside `org.name`; they
+  default to `team` and `Team`, and a start that uses a default says so in
+  its output. A reserved slug refuses startup naming the key. A changed
   name or slug renames the same org at the next start. `org.bootstrap`, on
-  by default, can turn bootstrap off; then the name and slug are optional
-  and a users file refuses startup naming `users_file`. An empty users
-  file also refuses startup naming `users_file`.
+  by default, can turn bootstrap off; then a users file refuses startup
+  naming `users_file`. An empty users file also refuses startup naming
+  `users_file`.
 - Image smokes for x86_64 and aarch64 run by hand in the `Image Smoke`
   workflow instead of on pull requests; releases still smoke both images.
 - The native installer supports x86_64 Debian 12 and Ubuntu 26.04, and
@@ -85,6 +86,7 @@ that depends on a crate under `libs/rust/` can observe.
   `renderer`, `server.bind` and `tenant_slug` are replaced by `identity`,
   `previews`, `listen_address` and `org.slug`. It adds telemetry, notifier,
   org name and bootstrap settings, and worker settings; `audit` is a boolean.
+  `org.name` and `org.slug` default to `Team` and `team`.
   `default_org_directory` takes `OrgConfig`, and `default_release_gates`
   takes `ServerConfig`. Startup registration refusals return `ServerError`.
 - **Breaking:** `ServerBuilder` removes the `blob_store`, `bot_check`,

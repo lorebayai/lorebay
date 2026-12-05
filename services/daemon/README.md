@@ -45,8 +45,8 @@ changes no process environment. Relative paths use the working directory.
 | `data_directory` | `data` | Nonempty directory for signing keys and local files |
 | `users_file` | Unset | Optional nonempty YAML or JSON users file |
 | `public_url` | `http://127.0.0.1:8080` | HTTP(S) origin; optional trailing `/` |
-| `org.name`, `org.slug` | Required while bootstrap is on | Org name (1..256 bytes), nonreserved slug (3..63 ASCII bytes) |
-| `org.bootstrap` | `true` | Off requires no org name or slug and refuses a users file |
+| `org.name`, `org.slug` | `Team`, `team` | Org name (1..256 bytes), nonreserved slug (3..63 ASCII bytes) |
+| `org.bootstrap` | `true` | Off refuses a users file |
 | `audit` | `false` | Audit setting |
 | `identity.access_token_lifetime_seconds` | `900` | 1..315360000 seconds |
 | `identity.refresh_token_lifetime_seconds` | `2592000` | 1..315360000 seconds |

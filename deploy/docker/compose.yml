@@ -6,8 +6,8 @@ services:
     restart: unless-stopped
     environment:
       LOREBAY__PUBLIC_URL: https://${DOMAIN:?Set DOMAIN}${HTTPS_SUFFIX:-}
-      LOREBAY__ORG__SLUG: ${ORG_SLUG:?Set ORG_SLUG}
-      LOREBAY__ORG__NAME: ${ORG_NAME:?Set ORG_NAME}
+      LOREBAY__ORG__SLUG: ${ORG_SLUG:-team}
+      LOREBAY__ORG__NAME: ${ORG_NAME:-Team}
       LOREBAY__LISTEN_ADDRESS: 0.0.0.0:8080
     volumes:
       - type: bind

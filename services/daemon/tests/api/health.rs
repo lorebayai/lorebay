@@ -778,17 +778,10 @@ async fn startup_refuses_missing_required_key_naming_it() {
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("data");
     let config = executable_config(directory.path(), &data, None).await;
-    let original: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    for key in ["database_url", "org.slug", "org.name"] {
-        let mut settings = original.clone();
-        if let Some(field) = key.strip_prefix("org.") {
-            settings["org"].as_object_mut().unwrap().remove(field);
-        } else {
-            settings.as_object_mut().unwrap().remove(key);
-        }
-        let output = refused_config(&config, &settings).await;
-        assert!(String::from_utf8_lossy(&output.stderr).contains(key));
-    }
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings.as_object_mut().unwrap().remove("database_url");
+    let output = refused_config(&config, &settings).await;
+    assert!(String::from_utf8_lossy(&output.stderr).contains("database_url"));
     assert!(!data.exists());
 }
 

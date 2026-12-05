@@ -88,8 +88,8 @@ Run `moon run deploy:check` from the repo root with Docker, OpenSSL and Python 3
 ## Configuration
 
 Paths must be absolute, using letters, digits, `/`, `.`, `_` and `-`. Required:
-`--domain` (lowercase DNS name), `--org-slug`, `--org-name`, `--users`,
-`--certificate`, `--key` and `--data`.
+`--domain` (lowercase DNS name), `--users`, `--certificate`, `--key`, `--data`.
+Optional `--org-slug`/`--org-name` default to `team`/`Team`.
 Select the release explicitly with `--version`. Service keys are in
 `/etc/lorebay/lorebayd.json`; see [the reference](../../services/daemon/README.md#configuration).
 The four application budgets are 1000; per-caller rate and connection limits are

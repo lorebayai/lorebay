@@ -1,6 +1,6 @@
 use std::env;
 
-use lorebay_server::{OrgConfig, ServerConfig};
+use lorebay_server::ServerConfig;
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use tempfile::TempDir;
@@ -28,12 +28,6 @@ impl Fixture {
         let config = ServerConfig::builder()
             .database_url(Some(Secret::from(url)))
             .data_directory(directory.path())
-            .org(
-                OrgConfig::builder()
-                    .name(Some("Team".to_owned()))
-                    .slug(Some("team".to_owned()))
-                    .build(),
-            )
             .build();
         Self {
             config,

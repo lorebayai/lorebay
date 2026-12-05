@@ -48,8 +48,8 @@ cargo run -p lorebay-server --features entity-generation \
 | `data_directory` | `data` | Signing keys and local file storage |
 | `public_url` | `http://127.0.0.1:8080` | Public origin for library and file URLs |
 | `users_file` | None | Optional YAML or JSON users file |
-| `org.name`, `org.slug` | Required while bootstrap is on | Name and slug of the users-file org |
-| `org.bootstrap` | `true` | Off allows no users file and requires no org name or slug |
+| `org.name`, `org.slug` | `Team`, `team` | Name and slug of the users-file org |
+| `org.bootstrap` | `true` | Off refuses a users file |
 | `identity` | 900s access tokens, 2592000s refresh tokens | Token lifetimes, sign-in and registration limits |
 | `upload_url_lifetime_seconds` | `900` | Upload and download URL lifetime |
 | `upload_size_limit_bytes` | `5000000000` | Maximum upload size |

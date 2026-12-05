@@ -1,4 +1,3 @@
-use anyhow::Context;
 use lorebay_auth::TENANT_ID;
 use lorebay_core::{
     Caller, LibraryState, TenantDetails, TenantError, create_tenant, rename_tenant, tenants_by_id,
@@ -13,8 +12,14 @@ pub(crate) async fn initialize_tenant(
     org: &OrgConfig,
     creator: &str,
 ) -> anyhow::Result<()> {
-    let slug = org.slug.as_deref().context("missing org.slug")?;
-    let name = org.name.as_deref().context("missing org.name")?;
+    let slug = org.slug_or_default();
+    let name = org.name_or_default();
+    if org.slug.is_none() {
+        tracing::info!("org.slug is not set; using the default {slug}");
+    }
+    if org.name.is_none() {
+        tracing::info!("org.name is not set; using the default {name}");
+    }
     let transaction = database.begin().await?;
     let mut existing = tenants_by_id(&transaction, &[TENANT_ID.to_owned()]).await?;
     transaction.commit().await?;

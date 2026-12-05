@@ -77,7 +77,7 @@ pub struct ServerConfig {
     pub storage: lorebay_storage::Config,
 }
 
-/// The bootstrap org; changing its name or slug renames the existing org at startup.
+/// Bootstrap org, defaulting to Team/team; changing its name or slug renames it at startup.
 #[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
@@ -92,6 +92,18 @@ pub struct OrgConfig {
 impl Default for OrgConfig {
     fn default() -> Self {
         Self::builder().build()
+    }
+}
+
+impl OrgConfig {
+    /// Configured name, or Team when absent.
+    pub fn name_or_default(&self) -> &str {
+        self.name.as_deref().unwrap_or(DEFAULT_ORG_NAME)
+    }
+
+    /// Configured slug, or team when absent.
+    pub fn slug_or_default(&self) -> &str {
+        self.slug.as_deref().unwrap_or(DEFAULT_ORG_SLUG)
     }
 }
 
@@ -199,25 +211,10 @@ impl ServerConfig {
         let slug_reason = format!(
             "use a nonreserved slug of {TENANT_SLUG_MIN_BYTES} to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
         );
-        match &self.org.slug {
-            None if self.org.bootstrap => {
-                return Err(invalid(
-                    "org.slug",
-                    format!("org.slug is required: {slug_reason}"),
-                ));
-            }
-            Some(slug) => {
-                TenantSlug::try_from(slug.clone()).map_err(|_| invalid("org.slug", slug_reason))?;
-            }
-            None => {}
+        if let Some(slug) = &self.org.slug {
+            TenantSlug::try_from(slug.clone()).map_err(|_| invalid("org.slug", slug_reason))?;
         }
         match &self.org.name {
-            None if self.org.bootstrap => {
-                return Err(invalid(
-                    "org.name",
-                    format!("org.name is required: use 1 to {TENANT_NAME_MAX_BYTES} bytes of text"),
-                ));
-            }
             Some(name) if name.trim().is_empty() => {
                 return Err(invalid("org.name", TenantInputError::EmptyName.to_string()));
             }
@@ -417,6 +414,8 @@ impl ServerConfig {
 
 const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const DEFAULT_DATA_DIRECTORY: &str = "data";
+const DEFAULT_ORG_NAME: &str = "Team";
+const DEFAULT_ORG_SLUG: &str = "team";
 const DEFAULT_PUBLIC_URL: &str = "http://127.0.0.1:8080";
 const DEFAULT_UPLOAD_URL_LIFETIME_SECONDS: u64 = 900;
 const MAX_UPLOAD_SIZE_BYTES: u64 = 5_000_000_000;

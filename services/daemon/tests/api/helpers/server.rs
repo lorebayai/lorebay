@@ -191,6 +191,21 @@ impl Server {
         self.task.wait_for_worker_event(message).await
     }
 
+    pub async fn startup_org_defaults(&mut self) -> Vec<WorkerEvent> {
+        self.task.wait_for_worker_event("listening").await;
+        self.task
+            .buffered
+            .iter()
+            .filter(|event| {
+                event.get("message").is_some_and(|message| {
+                    message.starts_with("org.")
+                        && message.contains(" is not set; using the default ")
+                })
+            })
+            .cloned()
+            .collect()
+    }
+
     pub async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
         self.task.finish_worker_round(started, finished).await
     }
