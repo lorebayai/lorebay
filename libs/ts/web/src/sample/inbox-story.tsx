@@ -1,3 +1,4 @@
+import { FrameWebBase } from "../shell/app-frame";
 import { sampleCounts, sampleNavigation } from "./frame";
 import { routePath } from "../routes";
 import {
@@ -42,7 +43,11 @@ import {
 } from "../shell/settings-frame";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { followSampleLink, SampleFrameReplaced } from "./sample-destination";
-import { SampleAppFrame, withStorySearch } from "./frame-search";
+import {
+  mountedStoryFrame,
+  SampleAppFrame,
+  withStorySearch,
+} from "./frame-search";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import type { KindActor } from "@lorebay/ui/kind-mark";
 import { PageHeader } from "@lorebay/ui/page-header";
@@ -271,6 +276,7 @@ export function InboxStory({
   linkedQueue,
   onRoutedNavigate,
 }: Scenario) {
+  const webBase = useContext(FrameWebBase);
   const reader = linkedFrame?.viewer.name ?? world.me.name;
   const addressed = linkedQueue?.addressedActivity;
   const assignmentHistory = linkedQueue?.assignmentHistory ?? [];
@@ -818,7 +824,7 @@ export function InboxStory({
         <SampleAppFrame
           {...frame}
           origin={{ session: me.session, signedIn: me.signedIn, phone }}
-          onNavigate={me.navigate}
+          onNavigate={me.navigatePackage}
 
           counts={sampleCounts(waiting.length, frame.spaces)}
           singleKeyShortcuts={singleKeyShortcuts}
@@ -843,7 +849,7 @@ export function InboxStory({
         >
           <PageHeader title={waitingOnOthers ? "Overview" : "Home"} />
           <InboxPeoplePanel
-            navigation={sampleNavigation(frame, me.navigate)}
+            navigation={sampleNavigation(frame, me.navigateMounted)}
             mode={peopleMode}
             view={{
               group: peopleGroup,
@@ -868,9 +874,12 @@ export function InboxStory({
       <InboxView
         phone={phone}
         allTab={allTab}
-        frame={withStorySearch(
-          { ...me.frame, onNavigate: me.navigate },
-          onRoutedNavigate ? me.openRecord : openRecord,
+        frame={mountedStoryFrame(
+          withStorySearch(
+            { ...me.frame, onNavigate: me.navigatePackage },
+            onRoutedNavigate ? me.openRecord : openRecord,
+          ),
+          webBase,
         )}
         singleKeyShortcuts={singleKeyShortcuts}
         onSingleKeyShortcutsChange={onSingleKeyShortcutsChange}

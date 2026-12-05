@@ -1,5 +1,9 @@
 "use client";
 
+import {
+  intersectSampleRouteScope,
+  SampleRouteScope,
+} from "./sample-destination";
 import { sampleCounts } from "./frame";
 import { matchRoute, routePath } from "../routes";
 
@@ -46,7 +50,7 @@ import { SpaceLedger, type DirectorySpace } from "@lorebay/ui/space-card";
 import { AppFrame } from "../shell/app-frame";
 import { SampleAppFrame } from "./frame-search";
 import { member, person, world } from "@lorebay/ui/story-data";
-import { useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { DirectoryStory } from "./directory-story";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import {
@@ -139,7 +143,7 @@ function initialDialog(state: string): MemberDialog | undefined {
   if (state === "last-owner" || state === "leave")
     return { kind: "leave", id: "elena" };
   if (state === "viewer") return { kind: "viewer", id: "miles" };
-  if (state === "remove-empty") return { kind: "remove", id: "noor" };
+  if (state === "remove-empty") return { kind: "remove", id: "jordan" };
   if (state === "remove-work" || state === "phone-remove")
     return { kind: "remove", id: "miles" };
 }
@@ -204,12 +208,15 @@ function MembersScenario({
   const crew = spaceId === "crew";
   const recipientStory = state === "ownership-recipient";
   const storySession = useProvidedStorySession();
-  const currentReader = useSpaceStoryReader()?.signedIn;
+  const inheritedReader = useSpaceStoryReader();
+  const currentReader = inheritedReader?.signedIn;
   const readerId =
     access?.id ??
     (recipientStory ? "priya" : state === "not-lead" ? "miles" : "elena");
   const readOnly =
-    state === "read-only" || access?.availability === "read-only";
+    state === "read-only" ||
+    access?.availability === "read-only" ||
+    inheritedReader?.namespaceHeld === true;
   const ownSession = useMemberSession();
   const session =
     incomingSession ??
@@ -383,6 +390,10 @@ function MembersScenario({
   }
 
   const routedFrame = useRoutedSpaceFrame();
+  const routeScope = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    routedFrame ?? base,
+  );
   const memberFrame = personal
     ? {
         namespace: personalSpaceNamespace,
@@ -1483,9 +1494,15 @@ function MembersScenario({
               personal ? personalSpaceNamespace.name : world.org.name
             }
             navigation={{
-              released: base.released,
+              ...routeScope,
               namespace,
-              permissions: new Set(failure ? [] : ["read_content"]),
+              permissions: new Set(
+                failure
+                  ? []
+                  : writable
+                    ? ["read_content", "write_content"]
+                    : ["read_content"],
+              ),
               spaces: memberFrame.spaces,
               onNavigate: openWork,
             }}

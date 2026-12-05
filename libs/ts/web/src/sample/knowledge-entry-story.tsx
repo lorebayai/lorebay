@@ -613,7 +613,7 @@ function KnowledgeRecordStory({
     (routeSpace && handoff?.access) ??
     currentSpaceAccess(
       {
-        id: handoff?.access.id ?? (viewerFixture ? "noor" : "elena"),
+        id: handoff?.access.id ?? (viewerFixture ? "dana" : "elena"),
         role:
           handoff?.access.role ??
           (viewerFixture
@@ -2752,7 +2752,7 @@ function KnowledgeRecordStory({
   const readerFrame =
     handoff?.frame ??
     adjustTaskWaiting(
-      access.id === "noor"
+      access.id === "dana"
         ? spaceReaderFrame(frame, {
             space: "crew",
             lead: false,

@@ -317,10 +317,10 @@ Object.assign(variants, {
   "quiet-other": quietOther,
   "cancel-lead": { ...quietOther, role: "admin" },
   "failed-other": { ...scenes.failed, viewer: "Elena Ortiz", ask: undefined },
-  "viewer-result": { ...scenes.review, viewer: "Noor Haddad", role: "viewer" },
+  "viewer-result": { ...scenes.review, viewer: "Dana Brooks", role: "viewer" },
   "viewer-working": {
     ...scenes.working,
-    viewer: "Noor Haddad",
+    viewer: "Dana Brooks",
     role: "viewer",
   },
   "suggestion-waiting": scenes.working,

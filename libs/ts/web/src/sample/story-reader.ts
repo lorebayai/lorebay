@@ -3,6 +3,7 @@ import type { SignedInStoryReader } from "./space-story-route";
 
 export type StoryReader = Pick<SignedInStoryReader, "viewer" | "access"> & {
   writable: boolean;
+  lifecycleWritable?: boolean;
   namespaceHeld: boolean;
   spaceId?: string;
   signedIn?: SignedInStoryReader;

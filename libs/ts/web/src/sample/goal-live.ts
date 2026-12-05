@@ -2664,7 +2664,7 @@ const examples: Record<string, SampleScene> = {
     ...base,
     id: "viewer",
     role: "viewer",
-    reader: "Noor Haddad",
+    reader: "Dana Brooks",
     readerPresence: undefined,
     asks: [],
     otherAsks: base.asks,

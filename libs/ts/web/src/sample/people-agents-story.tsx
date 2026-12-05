@@ -1,9 +1,10 @@
+import { FrameWebBase } from "../shell/app-frame";
 import { sampleNavigation } from "./frame";
 import { sampleCounts } from "./frame";
 import { matchRoute, routePath } from "../routes";
 import { useSampleMe } from "./me-navigation";
 import { world } from "@lorebay/ui/story-data";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 import {
   MyAgentsView,
   type MyAgentsViewProps,
@@ -23,7 +24,7 @@ import {
   type AgentAnswerSubject,
 } from "./story-session";
 import { decisionActions } from "./inbox";
-import { withStorySearch } from "./frame-search";
+import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import {
   personalAgentRoster,
   storyNamespaceCounts,
@@ -310,6 +311,7 @@ export function PeopleAgentsStory({
   phone: forcePhone = false,
   linked,
 }: StoryProps) {
+  const webBase = useContext(FrameWebBase);
   const routedFrame = useRoutedSpaceFrame();
   const storySession = useSpaceStorySession();
   const standaloneAnswers = useStandaloneAgentAnswers(mode);
@@ -841,21 +843,24 @@ export function PeopleAgentsStory({
     );
   if (me.page) return me.page;
 
+  const mountedFrame = mountedStoryFrame(
+    withStorySearch(
+      {
+        ...me.frame,
+        onNavigate: me.navigatePackage,
+        onSearchSelect: (item) => {
+          if (signedIn && item.id.startsWith("/")) me.navigatePackage(item.id);
+          else setReceipt(`That goes to ${item.title}`);
+        },
+      },
+      me.openRecord,
+    ),
+    webBase,
+  );
   const framed = me.linksToMe(
     <MyAgentsView
       key={organization}
-      frame={withStorySearch(
-        {
-          ...me.frame,
-
-          onNavigate: me.navigate,
-          onSearchSelect: (item) => {
-            if (signedIn && item.id.startsWith("/")) me.navigate(item.id);
-            else setReceipt(`That goes to ${item.title}`);
-          },
-        },
-        me.openRecord,
-      )}
+      frame={mountedFrame}
       namespace={
         ownsOrganization
           ? namespace
@@ -868,7 +873,7 @@ export function PeopleAgentsStory({
       phone={phone}
       records={activeRecords}
       sponsoredCount={activeRecords.length}
-      navigation={sampleNavigation(me.frame, me.navigate, canWrite)}
+      navigation={sampleNavigation(me.frame, mountedFrame.onNavigate, canWrite)}
       namespaceKind={ownsOrganization ? "org" : "personal"}
       username={signedIn?.personal ?? world.me.personal}
       personalAgents={
@@ -1058,5 +1063,7 @@ export function PeopleAgentsStory({
       }}
     />,
   );
-  return <SpaceStoryLinks navigate={me.navigate}>{framed}</SpaceStoryLinks>;
+  return (
+    <SpaceStoryLinks navigate={me.navigatePackage}>{framed}</SpaceStoryLinks>
+  );
 }

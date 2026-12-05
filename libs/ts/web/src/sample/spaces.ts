@@ -28,7 +28,7 @@ const about: Record<string, string> = {
   research: "Customer calls, trials and what we learn.",
 };
 export const spaceMemberFaces: Record<string, readonly string[]> = {
-  crew: ["Elena Ortiz", "Miles Carter", "Priya Nair", "Noor Haddad"],
+  crew: ["Elena Ortiz", "Miles Carter", "Priya Nair", "Dana Brooks"],
   ops: ["Elena Ortiz", "Alex Novak", "Dana Brooks"],
   research: ["Elena Ortiz", "Miles Carter", "Alex Novak"],
 };

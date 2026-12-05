@@ -397,14 +397,10 @@ export function useSampleDestination<Screen extends string = never>() {
     origin?: DestinationOrigin,
   ) {
     const activeScope = intersectSampleRouteScope(scope, frame);
-    const target = admittedSampleDestination(
-      sampleNavigationAddress(base, href, activeScope)?.href,
-      activeScope,
-      origin,
-    );
+    const target = admittedSampleDestination(href, activeScope, origin);
     if (!target) return;
     if (retain) {
-      retain(target.href, frame, origin);
+      retain(target.href, frame && { ...frame, ...activeScope }, origin);
       return;
     }
     const namespace =
@@ -415,6 +411,7 @@ export function useSampleDestination<Screen extends string = never>() {
       )?.params.namespace;
     changeStoryVisit(owner, inDestinationNamespace(target.href, namespace), {
       retain: true,
+      scope: activeScope,
     });
   }
 

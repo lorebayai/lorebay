@@ -309,7 +309,10 @@ function SpaceSettingsScenario({
     (!personal || owner) &&
     (inheritedReader?.writable ?? true);
   const mayManage =
-    owner && !offline && !namespaceHeld && (inheritedReader?.writable ?? true);
+    owner &&
+    !offline &&
+    !namespaceHeld &&
+    (inheritedReader?.lifecycleWritable ?? inheritedReader?.writable ?? true);
   const mayArchive = mayManage && !space.archived;
   const namespace = personal
     ? linkSession.personalNamespace
@@ -399,8 +402,22 @@ function SpaceSettingsScenario({
     if (update({ [key]: value })) finish(key);
   }
 
+  function ownsLifecycle() {
+    if (!mayManage) return false;
+    const current = spaceMembers.read();
+    const actorId =
+      inheritedReader?.access.id ??
+      (personal ? linkSession.personalHolder.id : world.me.personal);
+    return (
+      !current ||
+      current.rows.some(
+        ({ id, left, role }) => id === actorId && !left && role === "Owner",
+      )
+    );
+  }
+
   function restore() {
-    if (!mayManage || !setSpace(restoredSpace)) return;
+    if (!ownsLifecycle() || !setSpace(restoredSpace)) return;
     setCopied(false);
     setReceipt(
       "Space restored. Goals resume, and withdrawn requests stay withdrawn. Copy the new join prompt to bring agents back.",
@@ -801,6 +818,7 @@ function SpaceSettingsScenario({
             </>
           ),
           onConfirm: () => {
+            if (!ownsLifecycle()) return;
             const at = Date.now();
             if (
               !setSpace((current) => ({
@@ -875,7 +893,7 @@ function SpaceSettingsScenario({
             </>
           ),
           onConfirm: () => {
-            if (!update({ deleted: true })) return;
+            if (!ownsLifecycle() || !update({ deleted: true })) return;
             closeConfirmation();
             if (personal) openPersonal(namespace.href, true);
           },

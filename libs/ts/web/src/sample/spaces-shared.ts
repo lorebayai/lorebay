@@ -15,7 +15,7 @@ export const spacesAddress = routePath("namespace", {
 });
 export function spaceStoryViewer(state: string) {
   const id = state.endsWith("viewer")
-    ? "noor"
+    ? "dana"
     : state === "admin"
       ? "alex"
       : "elena";

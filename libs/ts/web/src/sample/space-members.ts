@@ -31,7 +31,7 @@ const sourceRoles: Readonly<Record<string, SpaceRole>> = {
   elena: "Owner",
   miles: "Owner",
   priya: "Admin",
-  noor: "Viewer",
+  dana: "Viewer",
   alex: "Contributor",
 };
 export const agentRoles = ["Contributor", "Viewer"] as const;
@@ -252,7 +252,7 @@ export function rosterFixtures(state: string, space = "crew"): RosterPerson[] {
   const result = Object.entries(sourceRoles).map(
     ([id, sourceRole]): RosterPerson => {
       const source = requiredFixture(
-        member(state === "invite" && id === "noor" ? "jordan" : id),
+        member(state === "invite" && id === "dana" ? "jordan" : id),
         id,
       );
       const role =
@@ -262,7 +262,7 @@ export function rosterFixtures(state: string, space = "crew"): RosterPerson[] {
             ? "Contributor"
             : state === "delegated-add" && id === "elena"
               ? "Contributor"
-              : state === "invite" && id === "noor"
+              : state === "invite" && id === "dana"
                 ? "Owner"
                 : sourceRole;
       const left = id === "alex" ? "Nov 12" : undefined;
@@ -313,7 +313,7 @@ export function rosterFixtures(state: string, space = "crew"): RosterPerson[] {
       };
     },
   );
-  if (state === "joined-reach") {
+  if (state === "joined-reach" || state === "remove-empty") {
     const owner = requiredFixture(member("jordan"), "Jordan Ellis");
     result.push({
       id: owner.id,

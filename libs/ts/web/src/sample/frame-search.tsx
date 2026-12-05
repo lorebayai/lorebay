@@ -25,7 +25,9 @@ import { isReleased } from "../release";
 import type { Surface } from "../api/discovery";
 import {
   AppFrame,
+  FrameWebBase,
   type AppFrameProps,
+  type FramePersonalLinks,
   type FrameSpace,
   type SpaceSection,
 } from "../shell/app-frame";
@@ -43,6 +45,8 @@ import {
   SampleRouteScope,
   intersectSampleRouteScope,
   type DestinationOrigin,
+  packageRouteAddress,
+  sampleRouteAddress,
 } from "./sample-destination";
 
 export type FrameSearchItem = CommandPaletteItem & {
@@ -546,6 +550,57 @@ function withPageCounts(
   });
 }
 
+type StoryFrameLinks = Pick<
+  AppFrameProps,
+  | "namespace"
+  | "spaces"
+  | "back"
+  | "breadcrumb"
+  | "accountLinks"
+  | "onNavigate"
+  | "released"
+  | "restrictedTo"
+>;
+
+export function mountedStoryFrame<T extends StoryFrameLinks>(
+  frame: T,
+  webBase: string,
+) {
+  function mount(href: string) {
+    const target = packageRouteAddress(href, {});
+    return target ? webBase.replace(/\/+$/u, "") + target.href : href;
+  }
+  const personal = frame.accountLinks?.personal;
+  const mountedPersonal: Partial<FramePersonalLinks> = {};
+  if (personal) {
+    for (const key of Object.keys(personal) as (keyof FramePersonalLinks)[]) {
+      const href = personal[key];
+      if (href !== undefined) mountedPersonal[key] = mount(href);
+    }
+  }
+  return {
+    ...frame,
+    namespace: { ...frame.namespace, href: mount(frame.namespace.href) },
+    spaces: frame.spaces.map((space) => ({
+      ...space,
+      href: mount(space.href),
+    })),
+    back: frame.back && { ...frame.back, href: mount(frame.back.href) },
+    breadcrumb: frame.breadcrumb && {
+      ...frame.breadcrumb,
+      ancestors: frame.breadcrumb.ancestors.map((crumb) => ({
+        ...crumb,
+        href: mount(crumb.href),
+      })),
+    },
+    accountLinks: personal && { personal: mountedPersonal },
+    onNavigate: (href: string) => {
+      const target = sampleRouteAddress(webBase, href, frame);
+      if (target) frame.onNavigate(target.href);
+    },
+  };
+}
+
 export function SampleAppFrame({
   signedIn,
   origin,
@@ -561,6 +616,7 @@ export function SampleAppFrame({
     retainHref?: string;
   }) {
   const scope = useContext(SignedInFrameScope);
+  const webBase = useContext(FrameWebBase);
   const activeRoutes = intersectSampleRouteScope(
     useContext(SampleRouteScope),
     props,
@@ -604,7 +660,7 @@ export function SampleAppFrame({
       me.openRecord(href);
       return;
     }
-    me.navigate(href);
+    me.navigatePackage(href);
   };
   return (
     <>
@@ -612,14 +668,17 @@ export function SampleAppFrame({
         <SampleFrameReplaced.Provider value={me.active}>
           {me.linksToMe(
             <AppFrame
-              {...withStorySearch(
-                { ...frame, onNavigate: navigate },
-                openRecord ?? me.openRecord,
-                (prompt) => {
-                  void copyText(prompt).catch(() => {
-                    setManualPrompt(prompt);
-                  });
-                },
+              {...mountedStoryFrame(
+                withStorySearch(
+                  { ...frame, onNavigate: navigate },
+                  openRecord ?? me.openRecord,
+                  (prompt) => {
+                    void copyText(prompt).catch(() => {
+                      setManualPrompt(prompt);
+                    });
+                  },
+                ),
+                webBase,
               )}
             />,
             retainLink,

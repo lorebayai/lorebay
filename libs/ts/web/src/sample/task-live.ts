@@ -756,7 +756,7 @@ const sources: Partial<Record<keyof typeof taskLiveStates, Scene>> = {
     },
     canSuggest: false,
   },
-  viewer: { ...waiting, viewer: "Noor Haddad", canSuggest: false },
+  viewer: { ...waiting, viewer: "Dana Brooks", canSuggest: false },
   "kept-version": {
     ...review,
     notice: {

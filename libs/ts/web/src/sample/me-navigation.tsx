@@ -144,8 +144,14 @@ export function useSampleMe<T extends MeFrame>(
   }
   function navigate(address: string) {
     const target = sampleNavigationAddress(base, address, frame);
-    if (!target) return;
-    const href = target.href;
+    if (target) navigatePackage(target.href);
+  }
+  function navigateMounted(href: string) {
+    const target = sampleRouteAddress(base, href, frame);
+    if (target) navigatePackage(target.href);
+  }
+  function navigatePackage(href: string) {
+    if (!packageRouteAddress(href, frame)) return;
     const next = isReleased("me_tab", frame.released)
       ? settingsScreens.find(
           (name) =>
@@ -187,7 +193,7 @@ export function useSampleMe<T extends MeFrame>(
       !settingsScreens.some((name) => personalLinks[name] === href)
     )
       return false;
-    navigate(href);
+    navigatePackage(href);
     return true;
   }
   function linksToMe(
@@ -219,6 +225,8 @@ export function useSampleMe<T extends MeFrame>(
   return {
     frame,
     navigate,
+    navigatePackage,
+    navigateMounted,
     linksToMe,
     followPersonalLink,
     openRecord,

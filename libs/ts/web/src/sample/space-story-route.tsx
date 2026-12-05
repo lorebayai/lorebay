@@ -2570,7 +2570,7 @@ function storyAccess(state: string, writable: boolean): SpaceAccess {
   return {
     id:
       (member && "id" in member ? member.id : undefined) ??
-      (state.endsWith("viewer") ? "noor" : "elena"),
+      (state.endsWith("viewer") ? "dana" : "elena"),
     role: state.endsWith("viewer")
       ? "Viewer"
       : state === "contributor"
@@ -3103,19 +3103,39 @@ function SpaceStoryRouteBody({
               (knowledgeRoot && hasSpaceKnowledgeFile(knowledgeRoot, file))),
         )
       : undefined;
+  const goalRoute = matchRoute(canonicalPath);
+  const goalRoutes: readonly RouteId[] = [
+    "goal",
+    "goal_history",
+    "goal_live",
+    "goal_check_file",
+  ];
+  const goalHref =
+    goalRoute &&
+    goalRoutes.includes(goalRoute.id) &&
+    goalRoute.params.namespace === world.org.slug &&
+    goalRoute.params.space === space &&
+    goalRoute.params.key
+      ? routePath("goal", {
+          namespace: world.org.slug,
+          space,
+          key: goalRoute.params.key,
+        })
+      : undefined;
   const goalSource =
-    (slug &&
-      scopeMembers.findings
-        .collection(
-          routePath("space", { namespace: "rowanfield", space: slug }),
-        )
-        ?.goals.find(({ key }) => key === id)) ||
-    addressedGoal(
-      canonicalAddress,
-      writable,
-      reader.name,
-      session.populationScene === "goal-achieved" ? "goal-achieved" : undefined,
-    );
+    goalHref && canOpenSpace(space)
+      ? (scopeMembers.findings
+          .collection(routePath("space", { namespace: world.org.slug, space }))
+          ?.goals.find(({ href }) => href === goalHref) ??
+        addressedGoal(
+          goalHref,
+          writable,
+          reader.name,
+          session.populationScene === "goal-achieved"
+            ? "goal-achieved"
+            : undefined,
+        ))
+      : undefined;
   const projectedGoal =
     goalSource && goalAfterMemberChange(goalSource, memberEffects, reader.name);
   const goal = linked.read(
@@ -3256,10 +3276,23 @@ function SpaceStoryRouteBody({
       spaceRequestAuthority(session, current, readerState, routedReader).canAct
     );
   }
+  const lifecycleWritable =
+    access.role === "Owner" &&
+    canOpenSpace(space) &&
+    !readOnly &&
+    !namespaceHeld &&
+    (signedIn?.access.availability ??
+      (inheritedReader?.lifecycleWritable
+        ? "ready"
+        : inheritedReader?.access.availability) ??
+      "ready") === "ready" &&
+    (inheritedReader?.spaceId !== space ||
+      (inheritedReader.lifecycleWritable ?? inheritedReader.writable));
   const routedReader = {
     viewer,
     access,
     writable,
+    lifecycleWritable,
     namespaceHeld,
     spaceId: space,
     signedIn,

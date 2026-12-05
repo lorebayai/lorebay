@@ -26,7 +26,7 @@ import type {
   DecisionDetails,
   Request,
 } from "../views/spaces/requests/request";
-import { withStorySearch } from "./frame-search";
+import { mountedStoryFrame, withStorySearch } from "./frame-search";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { world } from "@lorebay/ui/story-data";
@@ -454,9 +454,9 @@ function HomeScenario({
         : sharedFrame.namespace,
     viewer: data.viewer
       ? {
-          name: "Noor Haddad",
-          initial: "N",
-          email: "noor@rowanfield.example",
+          name: "Dana Brooks",
+          initial: "D",
+          email: "dana@rowanfield.example",
         }
       : sharedFrame.viewer,
     singleKeyShortcuts: shortcuts,
@@ -632,25 +632,26 @@ function HomeScenario({
     !linked ||
     linked.frame.namespace.href ===
       routePath("namespace", { namespace: world.org.slug });
+  const mountedFrame = mountedStoryFrame(
+    withStorySearch(
+      { ...me.frame, onNavigate: me.navigatePackage },
+      me.openRecord,
+    ),
+    webBase,
+  );
   const page = me.linksToMe(
     <HomePageView
       webBase={webBase}
       spaceWidgets={linked?.spaceWidgets}
       navigation={sampleNavigation(
         me.frame,
-        me.navigate,
+        mountedFrame.onNavigate,
         linked ? linked.writable : !data.viewer,
       )}
       namespaceId={
         matchRoute(me.frame.namespace.href)?.params.namespace ?? world.org.slug
       }
-      frame={withStorySearch(
-        {
-          ...me.frame,
-          onNavigate: me.navigate,
-        },
-        me.openRecord,
-      )}
+      frame={mountedFrame}
       phone={phone}
       mode={mode}
       canAnswer={linked ? linked.writable : !data.viewer}
@@ -740,7 +741,7 @@ function HomeScenario({
         }
         setPanel(null);
       }}
-      onOpenAddress={me.navigate}
+      onOpenAddress={mountedFrame.onNavigate}
       onRefresh={() => {
         setMode("ready");
       }}
@@ -856,5 +857,7 @@ function HomeScenario({
       widgets={linked ? linked.widgets : data.widgets}
     />,
   );
-  return <SpaceStoryLinks navigate={me.navigate}>{page}</SpaceStoryLinks>;
+  return (
+    <SpaceStoryLinks navigate={me.navigatePackage}>{page}</SpaceStoryLinks>
+  );
 }

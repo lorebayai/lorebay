@@ -704,7 +704,7 @@ const phrases: Record<
   "passed-space": {
     verb: "left:",
     after: "passed to you",
-    note: "Noor Haddad left · passed to you",
+    note: "Dana Brooks left · passed to you",
   },
   viewer: {
     verb: "became a Viewer:",
@@ -713,11 +713,6 @@ const phrases: Record<
   },
   lead: { note: "Alex Novak made you an Owner", fact: "4 people · 3 agents" },
   "join-org": { note: "Jordan Ellis added you" },
-  invitee: {
-    verb: "joined",
-    after: "on your invitation",
-    note: "Noor Haddad joined on your invitation",
-  },
   "passed-org": {
     verb: "left Rowanfield:",
     after: "passed to you",
@@ -902,7 +897,7 @@ export const updates: readonly Activity[] = [
   ),
   update(
     "passed-space",
-    "Noor Haddad",
+    "Dana Brooks",
     "passed to you",
     "Q4 customer stories and 2 requests",
     "Space",
@@ -941,16 +936,6 @@ export const updates: readonly Activity[] = [
     "Org",
     people,
     2990,
-    routePath("namespace", { namespace: "rowanfield" }),
-  ),
-  update(
-    "invitee",
-    "Noor Haddad",
-    "accepted your invitation to",
-    "Rowanfield",
-    "Org",
-    people,
-    3050,
     routePath("namespace", { namespace: "rowanfield" }),
   ),
   update(
