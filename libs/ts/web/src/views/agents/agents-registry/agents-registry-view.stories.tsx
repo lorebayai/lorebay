@@ -47,7 +47,7 @@ const items = world.agents.map((agent): RegistryAgentRecord => {
       agent.id === "tide"
         ? {
             by: null,
-            reason: "Sponsor left the org",
+            reason: "An admin disconnected this agent",
             at: "2026-11-12T16:10:00Z",
           }
         : null,
@@ -193,11 +193,13 @@ const openDisconnect: NonNullable<Story["play"]> = async ({
   await userEvent.click(canvas.getByRole("checkbox", { name: "Select Quill" }));
   await userEvent.click(canvas.getByRole("checkbox", { name: "Select Lark" }));
   await userEvent.click(canvas.getByRole("button", { name: "Disconnect" }));
-  await expect(
-    await within(canvasElement.ownerDocument.body).findByRole("alertdialog", {
-      name: /Disconnect .*Quill.*|Disconnect .*Lark.*/u,
-    }),
-  ).toBeVisible();
+  const dialog = await within(canvasElement.ownerDocument.body).findByRole(
+    "alertdialog",
+    { name: /Disconnect .*Quill.*|Disconnect .*Lark.*/u },
+  );
+  await waitFor(async () => {
+    await expect(dialog).toBeVisible();
+  });
 };
 
 export const DisconnectSelectedAgents: Story = {
@@ -243,9 +245,13 @@ export const RegistryStopPromptCopyRefused: Story = {
   play: async (context) => {
     await openDisconnect(context);
     const page = within(context.canvasElement.ownerDocument.body);
-    await context.userEvent.click(
-      await page.findByRole("button", { name: /Copy a stop prompt for/u }),
-    );
+    const copy = await page.findByRole("button", {
+      name: /Copy a stop prompt for/u,
+    });
+    await waitFor(async () => {
+      await expect(copy).toBeVisible();
+    });
+    await context.userEvent.click(copy);
     await expect(
       await page.findByLabelText("Stop prompt to copy by hand"),
     ).toHaveTextContent("Finish the work you are on in Rowanfield, then stop.");

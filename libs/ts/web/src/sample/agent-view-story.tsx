@@ -12,7 +12,7 @@ import type { AgentRecord, AgentSignIn } from "../views/agents/my-agents/model";
 import { SampleAppFrame } from "./frame-search";
 import { Breadcrumb } from "@lorebay/ui/breadcrumb";
 import { Button } from "@lorebay/ui/button";
-import { CopyButton } from "@lorebay/ui/copy-button";
+import { AgentPromptCopy } from "../views/agents/join-prompt/join-view";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import { Tile } from "@lorebay/ui/tile";
 import {
@@ -696,7 +696,7 @@ function AgentStory({
         ),
         actions: (
           <>
-            <CopyButton
+            <AgentPromptCopy
               text={flow.prompt}
               label={flow.title}
               variant="primary"
@@ -746,7 +746,7 @@ function AgentStory({
           <>
             {target && (
               <>
-                <CopyButton
+                <AgentPromptCopy
                   size="page-action"
                   variant="primary"
                   text={target.prompt}
@@ -822,7 +822,11 @@ function AgentStory({
         actions: (
           <>
             {authCode && (
-              <CopyButton label="Copy code" text={authCode} variant="primary" />
+              <AgentPromptCopy
+                label="Copy code"
+                text={authCode}
+                variant="primary"
+              />
             )}
             <Button
               onClick={() => {

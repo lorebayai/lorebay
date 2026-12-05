@@ -4,7 +4,7 @@ import { matchRoute, routePath } from "../routes";
 import type { RouteNavigation } from "../shell/route-navigation";
 import { world } from "@lorebay/ui/story-data";
 import type { AppFrameProps, FrameSpace } from "../shell/app-frame";
-import { frameSearchGroups } from "./frame-search";
+import { frameSearchGroups } from "./frame-search-data";
 import { pinnedFirst } from "./space-order";
 
 type FrameSample = Omit<

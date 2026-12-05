@@ -1,3 +1,6 @@
+import { expect, waitFor, within } from "storybook/test";
+import { moss, stopPrompt } from "../../../sample/people";
+import { refuseClipboard } from "../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
 
@@ -68,4 +71,23 @@ export const DisconnectAll: Story = {
 export const DisconnectAllPhone: Story = {
   ...story("disconnect-all", true),
   name: "Disconnect all on a phone",
+};
+
+export const StopPromptCopyRefused: Story = {
+  ...DisconnectAnAgent,
+  name: "Disconnect stop prompt copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const copy = await page.findByRole("button", {
+      name: "Copy a stop prompt",
+    });
+    await waitFor(async () => {
+      await expect(copy).toBeVisible();
+    });
+    await userEvent.click(copy);
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(stopPrompt(moss));
+  },
 };

@@ -401,3 +401,35 @@ export const UndoFreshAnswer: Story = {
     ).toBeVisible();
   },
 };
+
+export const JoinWithoutBulkPhone: Story = {
+  ...story("join-without-bulk", true),
+  name: "Join without bulk disconnect on a phone",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "More agent actions" }),
+    );
+    await expect(
+      canvas.queryByRole("button", { name: /Disconnect all/u }),
+    ).toBeNull();
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Copy the join prompt" }),
+    );
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("button", { name: "Copy a prompt for your agent" }),
+    ).toBeVisible();
+  },
+};
+
+export const HeldFixtureCanUndo: Story = {
+  ...AnsweredUndo,
+  name: "Undo the held fixture",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
+    await expect(
+      await page.findByRole("button", { name: /Lead with what’s new/u }),
+    ).toBeVisible();
+  },
+};

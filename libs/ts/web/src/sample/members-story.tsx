@@ -38,11 +38,13 @@ import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-m
 import type { AnswerRecord } from "../views/spaces/tasks/task-page/use-task";
 import type { Request } from "../views/spaces/requests/request";
 import { coreRoles } from "../host";
+import { AddressStateView } from "../shell/not-found/address-state-view";
 import { SettingsFrame } from "../shell/settings-frame";
 import { MembersView as OrgRosterView } from "../views/people/members/members-view";
 import { PersonRecordView } from "../views/people/members/person-record-view";
 import type {
   MemberRecord,
+  RemovalImpact,
   MembersFilters,
   MemberTarget,
 } from "../views/people/members/model";
@@ -1755,7 +1757,12 @@ export function OrgMembersStory({
     name: world.org.name,
   };
   const pageSize = state.startsWith("page-") ? 2 : 12;
-  const offline = state === "offline";
+  const [availability, setAvailability] = useState(state);
+  const stale = availability === "offline-cached";
+  const offline = availability === "offline";
+  const retry = () => {
+    setAvailability("default");
+  };
   const [shortcuts, setShortcuts] = useState(true);
   const [filters, setFilters] = useState<MembersFilters>({
     q:
@@ -1817,9 +1824,114 @@ export function OrgMembersStory({
       ];
     },
   );
+  if (state.startsWith("worst-case")) {
+    const wide = world.worstCase.long;
+    records.push({
+      id: wide.id,
+      username: wide.id,
+      name: wide.name,
+      role: "member",
+      added_at: "2026-11-25",
+      removed_at: null,
+      left: null,
+      agents: 0,
+      sponsoredAgents: [],
+      photo: null,
+    });
+    const firstNames = [
+      "Sana",
+      "Tobi",
+      "Val",
+      "Rosa",
+      "Sasha",
+      "Riley",
+      "Vivian",
+      "Wes",
+      "Rowan",
+      "Yara",
+      "Zee",
+    ];
+    const lastNames = [
+      "Park",
+      "Lin",
+      "Ferrer",
+      "Morgan",
+      "Patel",
+      "Hughes",
+      "Nguyen",
+      "Kwan",
+      "Ahmed",
+      "García",
+      "Hale",
+      "Singh",
+    ];
+    const total = world.worstCase.org.members;
+    for (let index = records.length; index < total; index++) {
+      const id = `person-${String(index)}`;
+      const first = firstNames[index % firstNames.length];
+      const last =
+        lastNames[Math.floor(index / firstNames.length) % lastNames.length];
+      if (!first || !last) continue;
+      const occurrence = Math.floor(
+        index / (firstNames.length * lastNames.length),
+      );
+      records.push({
+        id,
+        username: id,
+        name: `${first} ${last}${occurrence ? ` ${String(occurrence + 1)}` : ""}`,
+        role: "member",
+        added_at: "2026-11-25",
+        removed_at: null,
+        left: null,
+        agents: 0,
+        sponsoredAgents: [],
+        photo: null,
+      });
+    }
+  }
   const viewer = records.find(({ id }) => id === viewerId);
-  const canManage =
-    !offline && viewer?.role === "admin" && viewer.removed_at === null;
+  const admin = viewer?.role === "admin" && viewer.removed_at === null;
+  const canManage = admin && !offline && !stale && state !== "read-only";
+  function removalImpact(row: MemberRecord): RemovalImpact {
+    const recipient = records.find(
+      ({ id, removed_at, role }) =>
+        id === viewerId &&
+        id !== row.id &&
+        role === "admin" &&
+        removed_at === null,
+    );
+    const carriesQuill = row.sponsoredAgents.some(({ id }) => id === "quill");
+    const transfersPriyaWork = row.id === "priya" && carriesQuill && recipient;
+    return {
+      agents: row.sponsoredAgents.map((agent) => ({
+        agent,
+        ...(agent.id === "quill"
+          ? { pursuits: 1, tasks: 1, plannedTasks: 1, taskRequests: 1 }
+          : {}),
+      })),
+      goals: transfersPriyaWork
+        ? [
+            {
+              id: "priya-launch-faq",
+              name: "Launch FAQ",
+              recipient: recipient.name,
+            },
+          ]
+        : undefined,
+      requests: transfersPriyaWork
+        ? [
+            {
+              id: "priya-crew-copy-review",
+              name: "Crew copy review",
+              recipient: recipient.name,
+            },
+          ]
+        : undefined,
+      tokens: transfersPriyaWork ? 1 : undefined,
+      cliSignIns: transfersPriyaWork ? 1 : undefined,
+      webhooks: transfersPriyaWork ? 1 : undefined,
+    };
+  }
   const current = records.find(({ username }) => username === selected);
   const visible = records.filter(
     (row) =>
@@ -1883,82 +1995,94 @@ export function OrgMembersStory({
           {receipt}
         </Notice>
       )}
-      <OrgRosterView
-        namespace={namespace}
-        roles={coreRoles}
-        viewerId={viewerId}
-        members={visible.slice((page - 1) * pageSize, page * pageSize)}
-        phone={phone}
-        filters={filters}
-        onFiltersChange={(next) => {
-          setFilters(next);
-          setPage(1);
-        }}
-        page={{ number: page, size: pageSize, total: visible.length }}
-        onPageChange={setPage}
-        selectedUsername={selected}
-        onNavigate={mountedFrame.onNavigate}
-        offline={offline}
-      >
-        {current && (
-          <PersonRecordView
-            namespace={namespace}
-            viewerId={viewerId}
-            roles={coreRoles}
-            member={current}
-            phone={phone}
-            availability={offline ? "stale" : "ready"}
-            canManage={canManage}
-            canReadRegistry={canManage}
-            onNavigate={mountedFrame.onNavigate}
-            roleChange={{
-              core: (target, role) => {
-                if (!canManage || !targetRecord(target))
+      {availability === "loading" ? (
+        <AddressStateView state="loading" />
+      ) : availability === "not-found" || availability === "no-access" ? (
+        <AddressStateView
+          state={availability === "not-found" ? "unknown" : "no-access"}
+          phone={phone}
+          onBack={retry}
+        />
+      ) : offline ? (
+        <AddressStateView state="offline" phone={phone} onRetry={retry} />
+      ) : (
+        <OrgRosterView
+          namespace={namespace}
+          roles={coreRoles}
+          viewerId={viewerId}
+          members={visible.slice((page - 1) * pageSize, page * pageSize)}
+          phone={phone}
+          filters={filters}
+          onFiltersChange={(next) => {
+            setFilters(next);
+            setPage(1);
+          }}
+          page={{ number: page, size: pageSize, total: visible.length }}
+          onPageChange={setPage}
+          selectedUsername={selected}
+          onNavigate={mountedFrame.onNavigate}
+          offline={stale}
+          onRetry={retry}
+        >
+          {current && (
+            <PersonRecordView
+              namespace={namespace}
+              viewerId={viewerId}
+              roles={coreRoles}
+              member={current}
+              phone={phone}
+              availability={stale ? "stale" : "ready"}
+              onRetry={retry}
+              canManage={canManage}
+              canReadRegistry={admin}
+              onNavigate={mountedFrame.onNavigate}
+              roleChange={{
+                core: (target, role) => {
+                  if (!canManage || !targetRecord(target))
+                    return Promise.resolve({
+                      refusal:
+                        "This member’s role is no longer available to change.",
+                    });
+                  session.account.setRole(
+                    target.namespaceId,
+                    target.personId,
+                    role === "admin" ? "Admin" : "Member",
+                  );
                   return Promise.resolve({
-                    refusal:
-                      "This member’s role is no longer available to change.",
+                    outcome: "done",
+                    person: { id: target.personId, role },
                   });
-                session.account.setRole(
-                  target.namespaceId,
-                  target.personId,
-                  role === "admin" ? "Admin" : "Member",
-                );
-                return Promise.resolve({
-                  outcome: "done",
-                  person: { id: target.personId, role },
-                });
-              },
-            }}
-            removal={{
-              preview: (target) => {
-                const row = targetRecord(target);
-                return Promise.resolve(
-                  canManage && row
-                    ? {
-                        agents: row.sponsoredAgents.map((agent) => ({ agent })),
-                      }
-                    : {
-                        refusal:
-                          "This member is no longer available to remove.",
-                      },
-                );
-              },
-              confirm: (target) => {
-                if (!canManage || !targetRecord(target))
-                  return Promise.resolve({
-                    refusal: "This member is no longer available to remove.",
-                  });
-                session.account.setRole(
-                  target.namespaceId,
-                  target.personId,
-                  null,
-                );
-                return Promise.resolve({ outcome: "done" });
-              },
-            }}
-          />
-        )}
-      </OrgRosterView>
+                },
+              }}
+              removal={{
+                preview: (target) => {
+                  const row = targetRecord(target);
+                  return Promise.resolve(
+                    canManage && row
+                      ? removalImpact(row)
+                      : {
+                          refusal:
+                            "This member is no longer available to remove.",
+                        },
+                  );
+                },
+                confirm: (target) => {
+                  if (!canManage || !targetRecord(target))
+                    return Promise.resolve({
+                      refusal: "This member is no longer available to remove.",
+                    });
+                  session.account.setRole(
+                    target.namespaceId,
+                    target.personId,
+                    null,
+                  );
+                  return Promise.resolve({ outcome: "done" });
+                },
+              }}
+            />
+          )}
+        </OrgRosterView>
+      )}
     </SettingsFrame>
   );
 }

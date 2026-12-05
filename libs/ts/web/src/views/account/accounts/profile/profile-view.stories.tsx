@@ -1,3 +1,15 @@
+import { sampleBases } from "../../../../sample/ways-in";
+import { Button } from "@lorebay/ui/button";
+import { useState } from "react";
+import { expect } from "storybook/test";
+import { accountProviders } from "../../../../sample/account";
+import {
+  deletionSample,
+  profileAccount,
+  worstProfile,
+} from "../../../../sample/profile";
+import { settingsStoryFrame } from "../../../../sample/settings";
+import { ProfileView } from "./profile-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { ComponentProps } from "react";
 import { ProfileStory } from "../../../../sample/me-page";
@@ -263,4 +275,108 @@ export const DeletedPhone: Story = {
 export const MeOnAPhone: Story = {
   ...story("me-index", true),
   name: "Me on a phone",
+};
+
+function DeletionScopeStory() {
+  const [account, setAccount] = useState(profileAccount);
+  const [opening, setOpening] = useState(() =>
+    deletionSample(profileAccount, true),
+  );
+  const [refused, setRefused] = useState(false);
+  const [receipt, setReceipt] = useState("");
+  const frame = settingsStoryFrame(undefined, {
+    onNavigate: () => {},
+    singleKeyShortcuts: false,
+    onSingleKeyShortcutsChange: () => {},
+  });
+  return (
+    <>
+      <nav aria-label="Preview controls">
+        <Button
+          onClick={() => {
+            setAccount(
+              account === profileAccount ? worstProfile : profileAccount,
+            );
+          }}
+        >
+          Switch account
+        </Button>
+        <Button
+          onClick={() => {
+            setOpening(deletionSample(account, true));
+          }}
+        >
+          Open this account’s deletion
+        </Button>
+        <Button
+          onClick={() => {
+            setRefused(true);
+          }}
+        >
+          Apply the server’s deletion rule
+        </Button>
+      </nav>
+      <output aria-label="Accepted deletion subject">{receipt}</output>
+      <ProfileView
+        state="fresh-sign-in"
+        account={account}
+        deletion={opening}
+        deletionRefusal={
+          refused ? "The server’s rule holds back account deletion." : undefined
+        }
+        frame={frame}
+        webBase={sampleBases.web}
+        providers={[accountProviders.google]}
+        onCancel={() => {
+          setReceipt("Returned to Profile");
+        }}
+        onSubmit={() => {
+          setReceipt(opening.email);
+        }}
+        onProvider={() => {
+          setReceipt(opening.email);
+        }}
+      />
+    </>
+  );
+}
+
+export const DeletionScope: Story = {
+  args: { initial: "fresh-sign-in" },
+  name: "Account changes during deletion confirmation",
+  render: () => <DeletionScopeStory />,
+  play: async ({ canvas, userEvent }) => {
+    const signIn = { name: "Sign in and delete" };
+    await expect(await canvas.findByRole("button", signIn)).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Switch account" }),
+    );
+    await expect(canvas.queryByRole("button", signIn)).toBeNull();
+    await expect(
+      canvas.getByRole("button", { name: "Back to Profile" }),
+    ).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Switch account" }),
+    );
+    await expect(await canvas.findByRole("button", signIn)).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Switch account" }),
+    );
+    await expect(canvas.queryByRole("button", signIn)).toBeNull();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Open this account’s deletion" }),
+    );
+    await userEvent.type(
+      await canvas.findByLabelText("Password"),
+      "walnut-harbor-9",
+    );
+    await userEvent.click(canvas.getByRole("button", signIn));
+    await expect(
+      canvas.getByLabelText("Accepted deletion subject"),
+    ).toHaveTextContent(worstProfile.email);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Apply the server’s deletion rule" }),
+    );
+    await expect(canvas.queryByRole("button", signIn)).toBeNull();
+  },
 };

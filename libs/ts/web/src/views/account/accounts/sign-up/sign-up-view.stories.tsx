@@ -1,4 +1,4 @@
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { action } from "storybook/actions";
@@ -276,15 +276,65 @@ export const FirstSpaceForANewAccount: Story = {
       routePath("space_settings", { namespace, space }),
     );
     await userEvent.click(settings);
-    await expect(
-      await canvas.findByRole("button", {
-        name: /Archive this space|Archive space/u,
-      }),
-    ).toBeVisible();
-    const guidance = await canvas.findByRole("link", { name: "Knowledge" });
-    await expect(guidance).toHaveAttribute(
+    await waitFor(async () => {
+      await expect(
+        canvas.getByText("mira-lane", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        canvas.queryByText("Rowanfield", { exact: true }),
+      ).toBeNull();
+    });
+    await expect(canvas.getByRole("link", { name: "Home" })).toHaveAttribute(
       "href",
-      routePath("knowledge", { namespace, space }) + "?view=rules",
+      routePath("home") + "?namespace=mira-lane",
+    );
+    const archive = await canvas.findByRole("button", { name: "Archive…" });
+    await expect(archive).toBeEnabled();
+    await userEvent.click(archive);
+    const confirmation = await page.findByRole("alertdialog", {
+      name: "Archive Studio notes?",
+    });
+    await waitFor(async () => {
+      await expect(confirmation).toBeVisible();
+    });
+    await expect(
+      within(confirmation).getByRole("button", { name: "Archive the space" }),
+    ).toBeEnabled();
+    await userEvent.click(
+      within(confirmation).getByRole("button", { name: "Keep the space" }),
+    );
+    const guidanceHref =
+      routePath("knowledge", { namespace, space }) + "?view=rules";
+    const guidance = (
+      await canvas.findAllByRole("link", { name: "Knowledge" })
+    ).find((candidate) => candidate.getAttribute("href") === guidanceHref);
+    await expect(guidance).toBeVisible();
+  },
+};
+
+export const OpenSetupLinkAfterSignup: Story = {
+  ...SetupLink,
+  name: "Open the setup link after sign-up",
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Create account" }),
+    );
+    await userEvent.click(await canvas.findByText("Preview controls"));
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open the link in the email" }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Confirm" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "This address" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText("This server's web doesn't show this page."),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/setup-7k2/u)).toBeNull();
+    await expect(new URL(window.location.href).searchParams.has("code")).toBe(
+      false,
     );
   },
 };

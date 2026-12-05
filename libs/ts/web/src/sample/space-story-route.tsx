@@ -1,3 +1,4 @@
+import { currentPersonalSpace } from "./personal-space-route";
 import { decisionActions, decisionVerb } from "./inbox";
 import type { Surface } from "../api/discovery";
 import { matchRoute, routePath, type RouteId } from "../routes";
@@ -2987,7 +2988,21 @@ function SpaceStoryRouteBody({
   const personalHref = routePath("namespace", { namespace: personalId });
   const hasPersonalLanding =
     hasPersonalAccount && url.pathname === personalHref;
-  const personal = hasPersonalLanding || namespace === personalId;
+  const personalRecord = session.personalSettings;
+  const hasPersonalSpace =
+    org === personalId &&
+    session.personalNamespace.slug === personalId &&
+    session.personalHolder.id === inheritedAccess.id &&
+    hasPersonalAccount &&
+    personalRecord !== undefined &&
+    (slug === personalRecord.slug || personalRecord.formerSlugs.includes(slug));
+  const personal =
+    hasPersonalLanding || hasPersonalSpace || namespace === personalId;
+  const ownSpace =
+    personal && session.personalNamespace.slug === personalId
+      ? currentPersonalSpace(session)
+      : undefined;
+  const personalSpaces = ownSpace?.listed ? [ownSpace.space] : [];
   const namespaceScope = personal ? personalId : undefined;
   const pinNamespace = namespaceScope ?? world.org.slug;
   function navigate(href: string, replace?: boolean) {
@@ -3008,7 +3023,9 @@ function SpaceStoryRouteBody({
     navigateStory(target, replace);
   }
   const namespaceAccount = personal
-    ? { name: personalId, initial: viewer.initial, href: personalHref }
+    ? ownSpace
+      ? session.personalNamespace
+      : { name: personalId, initial: viewer.initial, href: personalHref }
     : sharedFrame.namespace;
   const namespaceQuery = namespaceScope
     ? "?namespace=" + encodeURIComponent(namespaceScope)
@@ -3053,10 +3070,14 @@ function SpaceStoryRouteBody({
     viewer,
     appearance: signedIn && storyFrameAppearance(session, signedIn),
     namespace: namespaceAccount,
-    spaces: personal ? [] : frame.spaces,
+    spaces: personal ? personalSpaces : frame.spaces,
     searchGroups: personal ? [] : (searchGroups ?? frame.searchGroups),
-    counts: personal ? sampleCounts(0) : frame.counts,
-    spaceId: personal ? undefined : restoredSpace?.id,
+    counts: personal ? sampleCounts(0, personalSpaces) : frame.counts,
+    spaceId: personal
+      ? hasPersonalSpace
+        ? ownSpace?.space.id
+        : undefined
+      : restoredSpace?.id,
     section: personal ? undefined : sectionName,
     accountLinks: { personal: personalLinks },
   };

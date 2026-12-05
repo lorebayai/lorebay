@@ -52,8 +52,28 @@ export const previewBackup = "demo-code";
 export const authenticatorCodeRule =
   "Enter the 6-digit code from your authenticator app.";
 export const accountProviders = {
-  google: { id: "google", name: "Google", logo: "google" },
-  github: { id: "github", name: "GitHub", logo: "github" },
+  google: {
+    id: "google",
+    name: "Google",
+    logo: new URL(
+      "../../../ui/src/blocks/auth/oauth-buttons/google-g.png",
+      import.meta.url,
+    ).href,
+  },
+  github: {
+    id: "github",
+    name: "GitHub",
+    logo: {
+      light: new URL(
+        "../../../ui/src/blocks/auth/oauth-buttons/github-invertocat-black.svg",
+        import.meta.url,
+      ).href,
+      dark: new URL(
+        "../../../ui/src/blocks/auth/oauth-buttons/github-invertocat-white.svg",
+        import.meta.url,
+      ).href,
+    },
+  },
 } as const;
 
 export const setupData: AuthenticatorSetup = {

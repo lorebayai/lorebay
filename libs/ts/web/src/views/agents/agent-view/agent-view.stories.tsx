@@ -1,3 +1,11 @@
+import { expect, within } from "storybook/test";
+import {
+  joinTargets,
+  larkRecord,
+  moss,
+  renamePrompt,
+} from "../../../sample/people";
+import { refuseClipboard } from "../../../sample/story-clipboard";
 import { AgentViewStory } from "../../../sample/agent-view-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
@@ -149,4 +157,73 @@ export const TheAgentView: Story = {
 export const TheAgentViewOnAPhone: Story = {
   ...story("phone", true),
   name: "The agent view on a phone",
+};
+
+export const AgentPromptCopyRefused: Story = {
+  ...TheAgentView,
+  name: "Agent prompt copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy a prompt for Lark" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Copy a rename prompt" }),
+    );
+    const dialog = within(
+      await page.findByRole("dialog", { name: "Copy a rename prompt" }),
+    );
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "Copy a rename prompt" }),
+    );
+    await expect(
+      await dialog.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(renamePrompt(larkRecord));
+  },
+};
+
+export const AgentJoinPromptCopyRefused: Story = {
+  ...AddSpace,
+  name: "Agent add-space prompt copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const dialog = within(
+      await page.findByRole("dialog", { name: "Copy the join prompt" }),
+    );
+    const prompt = joinTargets(moss.name).find(
+      ({ id }) => !moss.spaces.some((space) => space.id === id),
+    )?.prompt;
+    if (!prompt) throw new Error("Missing an eligible space join prompt.");
+    await userEvent.click(
+      await dialog.findByRole("button", { name: "Copy the join prompt" }),
+    );
+    await expect(
+      await dialog.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(prompt);
+  },
+};
+
+export const UnattendedCodeCopyRefused: Story = {
+  ...Unattended,
+  name: "Unattended run code copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /Continue as Elena Ortiz/u }),
+    );
+    const choose = page.queryByRole("button", { name: "Show one-time code" });
+    if (choose) await userEvent.click(choose);
+    const dialog = within(
+      await page.findByRole("dialog", { name: "One-time code" }),
+    );
+    const code = await dialog.findByText(/^\d{6}$/u);
+    const value = code.textContent;
+    await userEvent.click(dialog.getByRole("button", { name: "Copy code" }));
+    await expect(
+      await dialog.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(value);
+  },
 };

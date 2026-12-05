@@ -251,3 +251,72 @@ export const ConnectThreeTools: Story = {
   name: "Connect a tool, three tools",
   render: () => <ThreeTools />,
 };
+
+const claude = joinTools(agentServer).find((tool) => tool.id === "claude-app");
+
+export const AdminLinkCopyRefused: Story = {
+  ...ConnectATool,
+  name: "Admin link copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    if (claude?.kind !== "chat")
+      throw new Error("Missing the Claude connector.");
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /Claude app/u }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: /Can’t add connectors/u }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy admin link" }),
+    );
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(claude.adminHref);
+    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
+    await expect(
+      await page.findByText(/Waiting for your admin/u),
+    ).toBeVisible();
+  },
+};
+
+export const AdminLinkAgainCopyRefused: Story = {
+  ...WaitingForAdmin,
+  name: "Admin link recopy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    if (claude?.kind !== "chat")
+      throw new Error("Missing the Claude connector.");
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy link again" }),
+    );
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(claude.adminHref);
+    await expect(page.getByText(/Waiting for your admin/u)).toBeVisible();
+  },
+};
+
+export const CodingCommandCopyRefused: Story = {
+  ...ConnectATool,
+  name: "Coding command copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
+    if (tool?.kind !== "coding")
+      throw new Error("Missing the Claude Code command.");
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy the command" }),
+    );
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(tool.command);
+    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
+    await expect(
+      await page.findByRole("button", { name: "Check connection" }),
+    ).toBeVisible();
+  },
+};

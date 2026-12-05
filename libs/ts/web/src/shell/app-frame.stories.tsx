@@ -1,3 +1,9 @@
+import type { CommandPaletteItem } from "@lorebay/ui/command-palette";
+import { Tag } from "@lorebay/ui/tag";
+import type { UserMenuTheme } from "@lorebay/ui/user-menu";
+import { crewJoinPrompt } from "../sample/crew-join-prompt";
+import { isFrameSearchItem, scopedStorySearch } from "../sample/frame-search";
+import { AppFrame } from "./app-frame";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { PageHeader } from "@lorebay/ui/page-header";
@@ -45,6 +51,7 @@ type FrameStoryProps = Omit<
   phone?: boolean;
   canJoin?: boolean;
   singleKeyShortcutsRefused?: boolean;
+  hideShortcutSwitch?: boolean;
 };
 
 function FrameStory({
@@ -52,6 +59,7 @@ function FrameStory({
   phone = false,
   canJoin,
   singleKeyShortcutsRefused,
+  hideShortcutSwitch,
   ...props
 }: FrameStoryProps) {
   const session = useSpaceStorySession();
@@ -100,12 +108,16 @@ function FrameStory({
         {...menuFrame}
         onNavigate={menuFrame.onNavigate ?? setDestination}
         origin={{ phone, access, session }}
-        spaces={spaces}
+        spaces={menuFrame.spaces ?? spaces}
         singleKeyShortcuts={shortcuts}
-        onSingleKeyShortcutsChange={(next) => {
-          if (singleKeyShortcutsRefused) setRefused(true);
-          else setShortcuts(next);
-        }}
+        onSingleKeyShortcutsChange={
+          hideShortcutSwitch
+            ? undefined
+            : (next) => {
+                if (singleKeyShortcutsRefused) setRefused(true);
+                else setShortcuts(next);
+              }
+        }
         onSpaceOrderChange={session.setSpaceOrder}
         onSignOut={() => {
           setDestination(routePath("sign_in"));
@@ -251,15 +263,24 @@ export const SpaceActions: Story = {
     );
   },
 };
+
 export const CopyJoinPrompt: Story = {
   name: "Copy the join prompt",
   args: crew,
-  play: async ({ canvas, userEvent }) => {
-    await userEvent.click(
-      canvas.getByRole("button", { name: "Copy the join prompt" }),
-    );
+  play: async (context) => {
+    await openSwitcher(context);
+    await context.userEvent.keyboard("{Escape}");
+    const page = within(context.canvasElement.ownerDocument.body);
+    const copy = await page.findByRole("button", {
+      name: "Copy the join prompt",
+    });
+    await waitFor(async () => {
+      await expect(copy).toBeVisible();
+    });
+    await context.userEvent.click(copy);
   },
 };
+
 export const CopyingRefused: Story = {
   ...CopyJoinPrompt,
   name: "Copying refused",
@@ -300,9 +321,13 @@ export const SpaceMenuRowOnAPhone: Story = {
   play: async (context) => {
     await openSwitcher(context);
     const page = within(context.canvasElement.ownerDocument.body);
-    await context.userEvent.click(
-      await page.findByRole("button", { name: "Space actions" }),
-    );
+    await expect(
+      await page.findByRole("menuitem", { name: "Copy the join prompt" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("menuitem", { name: /\d+ people/u }),
+    ).toBeVisible();
+    await expect(page.getByText(/\d+ agents/u)).toBeVisible();
   },
 };
 
@@ -348,10 +373,52 @@ export const SearchByName: Story = {
   name: "Search by name",
   args: { ...SearchRecentVisits.args, initialSearch: "launch" },
 };
+function ArchivedSearch() {
+  const [picked, setPicked] = useState<ReturnType<typeof archivedRecord>>();
+  function archivedRecord(item: CommandPaletteItem) {
+    return isFrameSearchItem(item) && item.archived ? item : undefined;
+  }
+  return (
+    <AppFrame
+      {...sharedFrame}
+      {...scopedStorySearch(sharedFrame)}
+      initialPanel="search"
+      initialSearch="T-12"
+      singleKeyShortcuts={false}
+      onSearchSelect={(item) => {
+        setPicked(archivedRecord(item));
+      }}
+      onNavigate={() => {}}
+      onSignOut={() => {}}
+    >
+      {picked ? (
+        <PageHeader
+          title={picked.title}
+          recordKey={picked.key}
+          status={<Tag>Archived</Tag>}
+          metadata={picked.description}
+        />
+      ) : (
+        <PageHeader title="Customer research" />
+      )}
+    </AppFrame>
+  );
+}
+
 export const SearchArchived: Story = {
-  ...SearchRecentVisits,
   name: "Search archived records",
-  args: { ...SearchRecentVisits.args, initialSearch: "T-12" },
+  render: () => <ArchivedSearch />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const row = await page.findByRole("option", {
+      name: /Launch checklist.*Archived|Archived.*Launch checklist/u,
+    });
+    await userEvent.click(row);
+    await expect(
+      await canvas.findByRole("heading", { name: /Launch checklist/u }),
+    ).toBeVisible();
+    await expect(canvas.getByText("Archived", { exact: true })).toBeVisible();
+  },
 };
 export const SearchNonLatin: Story = {
   ...SearchRecentVisits,
@@ -375,18 +442,25 @@ export const ShortcutsSaveRefusedOnAPhone: Story = {
 
 const crewRoute = { namespace: world.org.slug, space: "crew" };
 const crewHref = routePath("space", crewRoute);
-const limited = ["home", "space"] satisfies RouteId[];
+const limited = ["home", "space", "task"] satisfies RouteId[];
 const withoutOverview = new Set(
   [...everySurface].filter((surface) => surface !== "space_pages"),
 );
 
 function RetainedNavigation({ base }: { base: string }) {
-  const [restrictions, setRestrictions] = useState<readonly RouteId[]>(limited);
+  const [restrictions, setRestrictions] = useState<readonly RouteId[]>();
   const [released, setReleased] = useState(everySurface);
   const [receipts, setReceipts] = useState<string[]>([]);
   return (
     <FrameWebBase.Provider value={base}>
       <nav aria-label="Preview controls">
+        <Button
+          onClick={() => {
+            setRestrictions(limited);
+          }}
+        >
+          Apply opening restrictions
+        </Button>
         <Button
           onClick={() => {
             setRestrictions([...limited, "tasks"]);
@@ -468,6 +542,34 @@ function retainedStory(name: string, base: string): Story {
         canvas.getByLabelText("Package navigation"),
       ).toHaveTextContent(/^\/home$/u);
 
+      const page = within(document.body);
+      await userEvent.click(canvas.getByRole("button", { name: "Search" }));
+      const query = await page.findByRole("combobox");
+      await userEvent.type(query, "T-89");
+      await userEvent.click(await page.findByRole("option", { name: /T-89/u }));
+      await expect(
+        await canvas.findByRole(
+          "heading",
+          {
+            name: /Crew Rule support example/u,
+          },
+          { timeout: 5000 },
+        ),
+      ).toBeVisible();
+      const taskHref = routePath("task", { ...crewRoute, key: "T-89" });
+      await expect(window.history.state).toMatchObject({
+        sampleSearch: { hops: [expect.objectContaining({ href: taskHref })] },
+      });
+      await userEvent.click(
+        canvas.getByRole("button", { name: "Back to the source" }),
+      );
+      await expect(
+        await canvas.findByRole("heading", { name: "Navigation source" }),
+      ).toBeVisible();
+
+      await userEvent.click(
+        canvas.getByRole("button", { name: "Apply opening restrictions" }),
+      );
       const retained = canvas.getByRole("link", { name: "Open Crew launch" });
       await expect(retained).toHaveAttribute("href", base + crewHref);
       const nativeClicks: boolean[] = [];
@@ -545,3 +647,88 @@ export const RetainedNavigationAtMountedBase = retainedStory(
   "Retained navigation at a nested base",
   "/rowanfield",
 );
+
+export const SearchJoinPromptCopyRefused: Story = {
+  name: "Search join prompt copy refused",
+  args: {
+    ...crew,
+    initialPanel: "search",
+    initialSearch: "Copy the join prompt",
+  },
+  beforeEach: refuseClipboard,
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("option", { name: /Copy the join prompt/u }),
+    );
+    const manual = await page.findByLabelText("Join prompt");
+    await expect(manual.textContent).toBe(crewJoinPrompt());
+  },
+};
+
+export const WithoutSearchOrShortcutSwitch: Story = {
+  name: "Without search or the shortcut switch",
+  args: {
+    ...inbox,
+    rail: ["inbox"],
+    searchGroups: undefined,
+    hideShortcutSwitch: true,
+    initialPanel: "shortcuts",
+  },
+  play: async ({ canvas, canvasElement }) => {
+    await expect(canvas.queryByRole("button", { name: "Search" })).toBeNull();
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      page.queryByRole("switch", { name: /Single-key shortcuts/u }),
+    ).toBeNull();
+  },
+};
+
+function PhoneTheme() {
+  const [value, onValueChange] = useState<UserMenuTheme>("system");
+  return (
+    <AppFrame
+      {...phoneFrame}
+      restrictedTo={["home", "space", "tasks", "settings_profile"]}
+      appearance={{ value, onValueChange }}
+      singleKeyShortcuts={false}
+      onNavigate={() => {}}
+      onSignOut={() => {}}
+    >
+      <PageHeader title="Tasks" />
+      <output aria-label="Theme preference">{value}</output>
+    </AppFrame>
+  );
+}
+
+export const PhoneThemePreference: Story = {
+  name: "Theme on a phone",
+  globals: phone,
+  render: () => <PhoneTheme />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: /Elena Ortiz: your account/u }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitemradio", { name: "Dark" }),
+    );
+    await expect(canvas.getByLabelText("Theme preference")).toHaveTextContent(
+      "dark",
+    );
+  },
+};
+
+export const OrganizationNamespaceRail: Story = {
+  ...InboxSelected,
+  name: "Organization namespace and Home",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByText(world.org.name, { exact: true }),
+    ).toBeVisible();
+    await expect(canvas.getByRole("link", { name: "Home" })).toHaveAttribute(
+      "href",
+      routePath("home"),
+    );
+  },
+};

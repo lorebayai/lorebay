@@ -26,6 +26,7 @@ import {
 } from "../views/spaces/knowledge/library/model";
 import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import styles from "../shell/not-found/address-state-view.module.css";
+import { LinkNoticeView } from "../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { fewerSectionsFrame, sharedFrame } from "./frame";
 import { requiredFixture } from "./required-fixture";
@@ -156,6 +157,15 @@ export function AddressHandoff({
   href: string;
   identity?: WaysInIdentity;
 }) {
+  const address = new URL(href, sampleBases.web);
+  if (
+    identity &&
+    address.origin === new URL(sampleBases.web).origin &&
+    address.pathname === routePath("setup_link")
+  ) {
+    address.searchParams.delete("code");
+    return <LinkNoticeView address={address.href} frame="standalone" />;
+  }
   if (href === taskLink) return <TaskAddressHandoff identity={identity} />;
   return (
     <AddressScenario
