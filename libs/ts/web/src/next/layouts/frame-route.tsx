@@ -73,6 +73,12 @@ const shellHints: ReadonlySet<HintKind> = new Set([
   ...shellMetadataHints,
 ]);
 
+const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
+  my_agents: ["tasks"],
+  agent: ["tasks"],
+  agent_registry: ["requests"],
+};
+
 const countsSchema = z.object({
   unread: z.number().int().nonnegative(),
   waiting: z.number().int().nonnegative(),
@@ -312,7 +318,13 @@ export default function FrameRoute({
       const pageShowsHint =
         !openingFailed &&
         entry?.hints.includes(kind) &&
-        hint.scopes.some(({ scope }) => scope !== "switcher");
+        hint.scopes.some(
+          (scope) =>
+            scope.scope !== "switcher" ||
+            (match !== null &&
+              structuralSwitcherHints[match.id]?.includes(kind) === true &&
+              switcher[scope.at] !== undefined),
+        );
       const refreshAfterCounts =
         accessChanged || pageShowsHint || shellMetadataHints.has(kind);
       if (!recheckNamespace) {

@@ -12,13 +12,16 @@ import {
 
 const startedDevice = new AsyncLocalStorage<string>();
 
+export function validDeviceId(id: string | undefined): string | null {
+  return id && /^[A-Za-z0-9_-]{43}$/.test(id) ? id : null;
+}
+
 /** Returns the device ID available to calls made by the current request. */
 export async function deviceId(): Promise<string | null> {
   const started = startedDevice.getStore();
   if (started) return started;
 
-  const id = (await cookies()).get(deviceCookie)?.value;
-  return id && /^[A-Za-z0-9_-]{43}$/.test(id) ? id : null;
+  return validDeviceId((await cookies()).get(deviceCookie)?.value);
 }
 
 /** Makes a new sign-in's device ID visible to every call in its async scope. */

@@ -1,8 +1,244 @@
-use lorebay_database::RetentionRule;
+use std::collections::BTreeSet;
+use std::fmt::{self, Debug, Formatter};
+use std::sync::Arc;
+use std::time::Duration;
 
-use crate::Config;
+use anyhow::{Context, Result};
+use chrono::{DateTime, TimeDelta, Utc};
+use futures_util::future::BoxFuture;
+use lorebay_core::LiveBus;
+use lorebay_database::{RetentionRule, WriteError};
+use lorebay_jobs::{Job, JobContext, LeaseKey, ProcessRole, RETENTION_INTERVAL, RunMode, every};
+use lorebay_types::Clock;
+use sea_orm::{DatabaseTransaction, DbErr};
+use thiserror::Error;
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::code_allocation::lock_code_accounts;
+use crate::pipeline::{BusPublish, publish};
+use crate::repository::notification::{NotificationRows, UpdateCandidate};
+use crate::repository::notification_code::{CodeCandidate, NotificationCodeRows};
+use crate::repository::notification_code_length::NotificationCodeLengthRows;
+use crate::repository::notification_read::NotificationReadRows;
+use crate::{Config, INBOX_KIND};
+
+/// The library lease for notification retention.
+pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
+/// The event-time window for updates and the minimum code hold after disappearance.
+pub const UPDATE_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
+
+/// Expires Inbox updates and the codes reserved for them.
+pub struct NotificationRetentionJob {
+    bus: Arc<dyn LiveBus>,
+    clock: Arc<dyn Clock>,
+}
+
+impl NotificationRetentionJob {
+    pub fn new(bus: Arc<dyn LiveBus>, clock: Arc<dyn Clock>) -> Self {
+        Self { bus, clock }
+    }
+}
+
+impl Debug for NotificationRetentionJob {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NotificationRetentionJob")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Job for NotificationRetentionJob {
+    fn key(&self) -> &str {
+        "notifications_retention"
+    }
+
+    fn role(&self) -> ProcessRole {
+        ProcessRole::Work
+    }
+
+    fn mode(&self) -> RunMode {
+        RunMode::Leased(NOTIFICATIONS_RETENTION_LEASE)
+    }
+
+    fn run<'a>(&'a self, context: &'a JobContext) -> BoxFuture<'a, Result<()>> {
+        let tick_context = context.clone();
+        let bus = self.bus.clone();
+        let clock = self.clock.clone();
+        Box::pin(every(context, RETENTION_INTERVAL, async move || {
+            let tick_context = tick_context.clone();
+            let bus = bus.clone();
+            let clock = clock.clone();
+            sweep(&tick_context, &*bus, &*clock).await
+        }))
+    }
+}
+
+/// Notifications use their own job so a deletion can update holds, read state and the Inbox together.
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
-    // TODO(#345): retain notification rows past their windows.
     Vec::new()
+}
+
+// A three-column update key stays below SQLite's parameter limit, with room for its cutoff.
+const BATCH: u64 = 250;
+
+#[derive(Debug, Error)]
+enum BatchError {
+    // Typed runner diagnostics need the concrete database error in the source chain.
+    #[error("{0}")]
+    Database(#[from] DbErr),
+    #[error(transparent)]
+    Publish(#[from] BusPublish),
+}
+
+async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Result<()> {
+    let window = TimeDelta::from_std(UPDATE_RETENTION)?;
+    while !context.is_stopping() {
+        if !context
+            .step(sweep_batch(context, bus, clock, window))
+            .await?
+        {
+            break;
+        }
+    }
+    Ok(())
+}
+
+async fn sweep_batch(
+    context: &JobContext,
+    bus: &dyn LiveBus,
+    clock: &dyn Clock,
+    window: TimeDelta,
+) -> Result<bool> {
+    let database = context.database();
+    let work =
+        database.write(async |transaction| delete_batch(transaction, bus, clock, window).await);
+    let more = match work.await {
+        Ok(more) => more,
+        Err(WriteError::Operation(BatchError::Publish(BusPublish(source)))) => {
+            return Err(source.context("publishing notification retention hints failed"));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    bus.drain(database, Duration::ZERO)
+        .await
+        .context("notification retention committed, but draining Inbox hints failed")?;
+    Ok(more)
+}
+
+async fn delete_batch(
+    transaction: &DatabaseTransaction,
+    bus: &dyn LiveBus,
+    clock: &dyn Clock,
+    window: TimeDelta,
+) -> Result<bool, BatchError> {
+    let now = DateTime::<Utc>::from(clock.now());
+    let cutoff = now
+        .checked_sub_signed(window)
+        .ok_or_else(|| {
+            DbErr::Custom("notification retention cutoff is outside the timestamp range".into())
+        })?
+        .fixed_offset();
+    let updates = NotificationRows::new(transaction);
+    let codes = NotificationCodeRows::new(transaction);
+    let batch = RetentionBatch::builder()
+        .updates(updates.expired_before(cutoff, BATCH).await?)
+        .expired(codes.expired_before(now.fixed_offset(), BATCH).await?)
+        .pending(codes.awaiting_disappearance(BATCH).await?)
+        .build();
+    if batch.updates.is_empty() && batch.expired.is_empty() && batch.pending.is_empty() {
+        return Ok(false);
+    }
+    lock_code_accounts(transaction, &batch.accounts(), now).await?;
+    codes.lock_codes(&batch.code_ids()).await?;
+    // Sample after locking, and only anchor rows whose absence can be observed before this deletion.
+    if !batch.pending.is_empty() {
+        let held_until = DateTime::<Utc>::from(clock.now())
+            .checked_add_signed(window)
+            .ok_or_else(|| {
+                DbErr::Custom("notification code hold is outside the timestamp range".into())
+            })?;
+        codes
+            .anchor_hold(&batch.pending, held_until.fixed_offset())
+            .await?;
+    }
+    let deleted = updates.delete_expired(cutoff, &batch.updates).await?;
+    let (ids, recipients): (BTreeSet<_>, BTreeSet<_>) = deleted.into_iter().unzip();
+    let newly_disappeared = hold_disappeared(transaction, ids).await?;
+    let pruned: BTreeSet<_> = codes
+        .delete_expired(now.fixed_offset(), &batch.expired)
+        .await?
+        .into_iter()
+        .collect();
+    if !pruned.is_empty() {
+        NotificationCodeLengthRows::new(transaction)
+            .recount(pruned, now.fixed_offset())
+            .await?;
+    }
+    publish(bus, transaction, recipients, INBOX_KIND)
+        .await
+        .map_err(BusPublish)?;
+    Ok(newly_disappeared || batch.is_full())
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RetentionBatch {
+    updates: Vec<UpdateCandidate>,
+    expired: Vec<CodeCandidate>,
+    pending: Vec<CodeCandidate>,
+}
+
+impl RetentionBatch {
+    fn account_codes(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
+        self.updates
+            .iter()
+            .map(|&(id, _, account)| (id, account))
+            .chain(self.expired.iter().copied())
+            .chain(self.pending.iter().copied())
+    }
+
+    fn accounts(&self) -> BTreeSet<Uuid> {
+        self.account_codes().map(|(_, account)| account).collect()
+    }
+
+    fn code_ids(&self) -> Vec<Uuid> {
+        self.account_codes()
+            .map(|(id, _)| id)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    fn is_full(&self) -> bool {
+        [self.updates.len(), self.expired.len(), self.pending.len()]
+            .iter()
+            .any(|&count| count as u64 == BATCH)
+    }
+}
+
+async fn hold_disappeared(
+    transaction: &DatabaseTransaction,
+    mut ids: BTreeSet<Uuid>,
+) -> Result<bool, DbErr> {
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    let deleted: Vec<_> = ids.iter().copied().collect();
+    let updates = NotificationRows::new(transaction);
+    for id in updates.surviving_ids(&deleted).await? {
+        ids.remove(&id);
+    }
+    if ids.is_empty() {
+        return Ok(false);
+    }
+    let ids: Vec<_> = ids.into_iter().collect();
+    // A fresh snapshot sees marks that committed while deletion waited for their parent locks.
+    NotificationReadRows::new(transaction)
+        .delete_disappeared(&ids)
+        .await?;
+    NotificationCodeRows::new(transaction)
+        .mark_disappeared(&ids)
+        .await?;
+    Ok(true)
 }

@@ -21,7 +21,34 @@ moon run libs/ts/web:storybook
 moon run libs/ts/web:build-storybook
 ```
 
+### Account routes
+
+A host re-exports the account pages and their `generateMetadata` from
+`@lorebay/web/next/pages/*`. These pages draw outside the app shell and do
+not subscribe to its live stream.
+
+Standalone account and consent pages use `strict-origin` to keep codes out of referrers and preserve native Server Action origin validation.
+
+| Address | Page export |
+| --- | --- |
+| `/sign-in?next=…` | `sign-in` |
+| `/sign-in/second-step` | `second-step` |
+| `/sign-in/username` | `sign-in-username` |
+| `/sign-in/code?code=…` | `cli-code` |
+| `/sign-in/setup?code=…` | `setup-link` |
+| `/sign-up` | `sign-up` |
+| `/forgot-password` | `forgot-password` |
+| `/forgot-password/new-password` | `new-password` |
+| `/auth/confirm?code=…&kind=…` | `auth-confirm` |
+| `/account-deleted` | `account-deleted` |
+| `/oauth/authorize` | `consent` |
+| `/c/<token>` | `consent-link` |
+
 ## Configuration
+
+Hosts serving the account pages must set `logging.serverFunctions` to `false`
+in their Next.js configuration because development Server Function logs can
+include private form state such as the signup receipt.
 
 | Variable | Meaning |
 | --- | --- |
@@ -32,3 +59,17 @@ moon run libs/ts/web:build-storybook
 | `WEB__API__URL` | Origin of the Internal listener, with no path, query or credentials. |
 | `WEB__PROXY__TRUSTED_HOPS` | Number of entries trusted proxies append to `X-Forwarded-For`. Set `0` to skip address forwarding, or `1` for direct local development. |
 | `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` | Key for Next.js Server Action IDs and closures, shared by every instance. |
+
+## Invariants
+
+`/auth/confirm` accepts four values for `kind`: `sign_up`, `sign_in`,
+`recovery` and `email_change`. Issuers, including host adapters that
+normalize links from an account store, supply both `code` and its purpose
+as `kind`. Only the Confirm action sends the code to the adapter. The
+account store validates the code for the stated purpose.
+
+When `handOffSignUp` runs account creation, the adapter returns Core's opaque
+`sign_up` unchanged as `signUp` on its `check_email` next-page answer. The current
+form keeps the receipt. Change it reopens the form, and the next signup passes
+the receipt unchanged as `replaces`. The adapter passes `replaces` through to
+Core and keeps the receipt out of addresses, logs, and cookies.

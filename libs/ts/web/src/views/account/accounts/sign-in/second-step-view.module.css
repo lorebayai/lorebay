@@ -1,0 +1,25 @@
+.lead {
+  margin: 0;
+  text-align: center;
+}
+
+.digits {
+  display: grid;
+  min-inline-size: 0;
+  margin-inline: auto;
+  inline-size: min(100%, 23rem);
+}
+
+.backup {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.actionShape {
+  min-block-size: var(--space-2xl);
+}

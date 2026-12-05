@@ -1,0 +1,20 @@
+.address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  font: var(--type-body-md);
+  overflow-wrap: anywhere;
+}
+
+.address > input {
+  flex: 1;
+  min-inline-size: min(100%, 12ch);
+}
+
+@media (width <= 640px) {
+  .address {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}

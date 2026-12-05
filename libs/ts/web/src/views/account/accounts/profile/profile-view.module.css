@@ -1,0 +1,222 @@
+.profile {
+  min-inline-size: 0;
+}
+
+.identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--space-md);
+  padding-block: var(--space-xs) var(--space-md);
+}
+
+.avatar {
+  grid-row: span 2;
+}
+
+.identity h3 {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: end;
+  margin: 0;
+  font: var(--type-headline-md);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.identityActions {
+  display: contents;
+}
+
+:is(.photoAction, .editName, .rowAction) {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--space-target-touch);
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+}
+
+.photoAction {
+  grid-column: 2;
+  grid-row: 2;
+  justify-self: start;
+  min-block-size: var(--space-target-min);
+}
+
+.editName {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  justify-self: end;
+}
+
+.rowAction {
+  justify-content: end;
+  text-align: end;
+}
+
+.rows,
+.record + .record {
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.editor {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-md);
+  padding-block: var(--space-xs) var(--space-lg);
+}
+
+.control {
+  inline-size: 100%;
+  min-block-size: var(--space-control-lg);
+}
+
+.zoneField {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-2xs);
+}
+
+.fieldError {
+  color: var(--color-danger);
+  font: var(--type-body-sm);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.pending {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2xs);
+}
+
+.pendingStatus {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+}
+
+.pendingStatus::before {
+  flex: none;
+  inline-size: var(--state-chip-dot-size);
+  block-size: var(--state-chip-dot-size);
+  border-radius: var(--radius-full);
+  background: var(--color-on-surface-muted);
+  content: "";
+}
+
+.pendingStatus[data-expired]::before {
+  background: var(--color-danger);
+}
+
+.zoneOffer {
+  display: grid;
+  gap: var(--space-xs);
+  padding-block: var(--space-xs);
+}
+
+.saveMessage {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.saveMessage:empty {
+  display: none;
+}
+
+.profile[data-compact] .identity {
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space-xs);
+  padding-block-start: var(--space-sm);
+}
+
+.profile[data-compact] .photoAction {
+  min-block-size: var(--space-target-touch);
+}
+
+.profile[data-compact] .identityActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-md);
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.profile[data-compact] .identity + .editor {
+  padding-block-end: var(--space-md);
+}
+
+.profile[data-compact] :is(.actions, .actions > *) {
+  inline-size: 100%;
+}
+
+.profile[data-compact] :is(.control, .actions > *) {
+  min-block-size: var(--space-2xl);
+}
+
+.profile[data-compact] .control {
+  font-size: max(16px, 1rem);
+}
+
+.cropBody:focus {
+  outline: none;
+}
+
+:is(.loadingIdentity, .loadingRow) {
+  display: grid;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.loadingIdentity {
+  grid-template-columns: var(--space-3xl) minmax(0, 1fr);
+  min-block-size: calc(var(--space-3xl) + var(--space-lg));
+}
+
+.loadingName {
+  display: grid;
+  inline-size: min(100%, 14rem);
+  gap: var(--space-xs);
+}
+
+.loadingName > :last-child {
+  inline-size: 65%;
+}
+
+.loadingAvatar {
+  --skeleton-circle-size: var(--space-3xl);
+}
+
+.loadingRow {
+  grid-template-columns: 24% minmax(0, 1fr) 8%;
+  min-block-size: calc(var(--space-2xl) + var(--space-xs));
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.loadingRow > :nth-child(2) {
+  inline-size: 65%;
+}
+
+.usernameField {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+
+.usernameField > input {
+  flex: 1;
+  min-inline-size: min(100%, 12ch);
+}
+
+.profile[data-compact] .usernameField {
+  align-items: stretch;
+  flex-direction: column;
+}

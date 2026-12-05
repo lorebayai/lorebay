@@ -1,0 +1,472 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::RangeInclusive;
+use std::slice::from_ref;
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use futures_util::future::{BoxFuture, ready};
+use futures_util::stream::BoxStream;
+use futures_util::{FutureExt, StreamExt};
+use lorebay_core::{
+    Applied, ChangeConsumer, Event, EventWake, HandlerFailure, Hint, LiveBus, LiveBusCapabilities,
+    LiveMessage, LogConsumerJob, LogHandler, Presence, Scope, UNSUPPORTED_VERSION, parked_events,
+};
+use lorebay_database::{Database, DatabaseTimeout};
+use lorebay_jobs::{JobRunner, RunningJobs};
+use lorebay_live::InProcessLiveBus;
+use lorebay_notifications::{
+    EmailPace, EmailRule, InboxQuery, NOTIFICATIONS_CONSUMER, NotificationClass,
+    NotificationConsumer, NotificationType, PipelineSettings, RecipientDirectory, SIGN_IN_SECURITY,
+    TypeRegistry, core_types, list_inbox,
+};
+use lorebay_types::{Parts, SystemClock};
+use sea_orm::DatabaseTransaction;
+use serde_json::{Map, json};
+use thiserror::Error;
+use tokio::time::timeout;
+use uuid::Uuid;
+
+use super::helpers::{
+    TestDatabase, WAIT, append_positioned, moment, released, take_hints, with_database,
+};
+
+#[tokio::test]
+async fn pipeline_resyncs_committed_recipients_when_outbox_is_empty() -> Result<()> {
+    with_database(async |db| {
+        resync_parts(db, None, &[500, 502]).await?;
+        resync_parts(db, Some(501..=1000), &[500, 1000, 1002]).await
+    })
+    .await
+}
+
+async fn resync_parts(
+    db: &TestDatabase,
+    deleting: Option<RangeInclusive<u128>>,
+    part_ends: &[u128],
+) -> Result<()> {
+    let database = &db.database;
+    let last = *part_ends.last().context("missing final account")?;
+    let (original, mut directory) = fan_out(last)?;
+    let deleting: HashSet<_> = deleting
+        .into_iter()
+        .flatten()
+        .map(Uuid::from_u128)
+        .collect();
+    directory.deleting.clone_from(&deleting);
+    let bus = Arc::new(InProcessLiveBus::default());
+    let consumer = consumer(core_types(), directory, bus.clone(), 0)?;
+    db.register(consumer.clone()).await?;
+    let events = append_positioned(database, &[original]).await?;
+    let event = &events[0];
+    let read = consumer.read(database, &events).await?;
+    let mut inbox = bus.subscribe().await?;
+    let mut after = None;
+    let mut start = 1;
+    for &end in part_ends {
+        let next = (end < last).then(|| Uuid::from_u128(end));
+        let applied = commit_part(database, &consumer, event, &read, after).await?;
+        assert_eq!(
+            applied,
+            next.map_or(Applied::Done, |last_recipient| Applied::Part {
+                last_recipient
+            }),
+            "the cursor covers the highest processed account even when it is deleting"
+        );
+        let expected = active_accounts(start..=end, &deleting);
+        assert_eq!(
+            hints_for(&mut inbox, "inbox", expected.len()).await?,
+            expected,
+            "the cursor advances over exactly the accounts in this part"
+        );
+        assert!(
+            inbox.next().now_or_never().is_none(),
+            "advancing over deleting accounts produces no Inbox hint"
+        );
+        after = next;
+        start = end + 1;
+    }
+    let mut recovered = bus.subscribe().await?;
+    let replacement = consumer_without_types(bus)?;
+    replacement.resync(database, &events).await?;
+    let expected = active_accounts(1..=last, &deleting);
+    assert_eq!(
+        hints_for(&mut recovered, "resync", expected.len()).await?,
+        expected,
+        "a retired event schema needs resync for exactly the accounts with surviving updates"
+    );
+    assert!(
+        recovered.next().now_or_never().is_none(),
+        "recovery must not resync nonrecipients or repeat a scope"
+    );
+    Ok(())
+}
+
+fn active_accounts(ids: RangeInclusive<u128>, deleting: &HashSet<Uuid>) -> BTreeSet<Uuid> {
+    ids.map(Uuid::from_u128)
+        .filter(|id| !deleting.contains(id))
+        .collect()
+}
+
+#[tokio::test]
+async fn pipeline_omits_hints_when_moment_writes_no_inbox_update() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let consumer = consumer(
+            optional_inbox_types()?,
+            Directory::default(),
+            bus.clone(),
+            0,
+        )?;
+        db.register(consumer.clone()).await?;
+        let mut unsupported = sign_in("account.signed_in", false, 904)?;
+        unsupported.schema_version = 2;
+        let events = append_positioned(
+            database,
+            &[
+                sign_in("example.gated", false, 901)?,
+                sign_in("example.email", false, 902)?,
+                sign_in("account.signed_in", true, 903)?,
+                unsupported.clone(),
+                sign_in("account.signed_in", false, 905)?,
+            ],
+        )
+        .await?;
+        let mut stream = bus.subscribe().await?;
+        let jobs = run(db, consumer.clone()).await?;
+        let projected = hints_for(&mut stream, "inbox", 1).await;
+        jobs.stop().await;
+        assert_eq!(
+            projected?,
+            BTreeSet::from([Uuid::from_u128(905)]),
+            "a known raising moment proceeds after the omitted events"
+        );
+        let parked = parked_events(database.connection(), NOTIFICATIONS_CONSUMER).await?;
+        assert!(
+            matches!(parked.as_slice(), [row] if row.event_id == unsupported.id
+                && row.error == UNSUPPORTED_VERSION && row.applied_at.is_none()),
+            "a newer schema parks without raising an update or blocking later accounts"
+        );
+        for id in 901..=904 {
+            let query = InboxQuery::builder()
+                .account_id(Uuid::from_u128(id))
+                .tenant_id(Uuid::now_v7())
+                .limit(10_u64)
+                .build();
+            assert!(
+                list_inbox(database.connection(), &query).await?.is_empty(),
+                "an omitted moment stores no Inbox update"
+            );
+        }
+        consumer.resync(database, &events[..4]).await?;
+        assert!(
+            stream.next().now_or_never().is_none(),
+            "gated, email-only, nonraising and unsupported moments have no Inbox effect to recover"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn pipeline_resync_returns_bus_failure_with_its_source() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let consumer = consumer(core_types(), Directory::default(), bus.clone(), 0)?;
+        db.register(consumer.clone()).await?;
+        let events = append_positioned(database, &[account_event(1)?]).await?;
+        let read = consumer.read(database, &events).await?;
+        commit_part(database, &consumer, &events[0], &read, None).await?;
+
+        let failing = consumer_without_types(Arc::new(FailingPublish(bus)))?;
+        let error = failing
+            .resync(database, &events)
+            .await
+            .expect_err("a failed publish must prevent acknowledgment");
+        let failure = error
+            .downcast_ref::<HandlerFailure>()
+            .context("recovery lost the Host's failure")?;
+        assert_eq!(
+            (failure.code, failure.step),
+            ("example_bus_unready", Some("publish")),
+            "the bus can identify its failed step"
+        );
+        assert!(
+            error.chain().any(|cause| cause.is::<DatabaseTimeout>()),
+            "the caller can classify the underlying database timeout"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Directory {
+    accounts: HashMap<Uuid, Uuid>,
+    deleting: HashSet<Uuid>,
+    pub personal: HashMap<Uuid, (Uuid, Uuid)>,
+    pub personal_failure: Option<HandlerFailure>,
+    pub zones: Arc<RwLock<HashMap<Uuid, String>>>,
+    pub addresses: HashMap<Uuid, String>,
+    pub memberships: HashMap<Uuid, Vec<(Uuid, Uuid)>>,
+    pub names: Arc<RwLock<HashMap<Uuid, String>>>,
+}
+
+impl RecipientDirectory for Directory {
+    fn accounts<'a>(
+        &'a self,
+        _tenant: Uuid,
+        people: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, Uuid>>> {
+        Box::pin(ready(Ok(select(&self.accounts, people))))
+    }
+
+    fn deleting<'a>(&'a self, accounts: &'a [Uuid]) -> BoxFuture<'a, Result<HashSet<Uuid>>> {
+        Box::pin(ready(Ok(accounts
+            .iter()
+            .copied()
+            .filter(|id| self.deleting.contains(id))
+            .collect())))
+    }
+
+    fn time_zones<'a>(
+        &'a self,
+        accounts: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
+        Box::pin(ready(select_locked(&self.zones, accounts)))
+    }
+
+    fn verified_addresses<'a>(
+        &'a self,
+        accounts: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, String>>> {
+        Box::pin(ready(Ok(select(&self.addresses, accounts))))
+    }
+
+    fn previous_address(&self, _event: Uuid) -> BoxFuture<'_, Result<Option<String>>> {
+        Box::pin(ready(Ok(None)))
+    }
+
+    fn personal_namespaces<'a>(
+        &'a self,
+        accounts: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, (Uuid, Uuid)>>> {
+        let namespaces = self.personal_failure.map_or_else(
+            || Ok(select(&self.personal, accounts)),
+            |error| Err(error.into()),
+        );
+        Box::pin(ready(namespaces))
+    }
+
+    fn tenants<'a>(
+        &'a self,
+        accounts: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, Vec<(Uuid, Uuid)>>>> {
+        Box::pin(ready(Ok(select(&self.memberships, accounts))))
+    }
+
+    fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+        let names = select_locked(&self.names, ids).map(|names| names.into_iter().collect());
+        Box::pin(ready(names))
+    }
+}
+
+#[derive(Debug, Error)]
+#[error(transparent)]
+struct ApplyFailure(#[from] anyhow::Error);
+
+struct FailingPublish(Arc<dyn LiveBus>);
+
+impl LiveBus for FailingPublish {
+    fn capabilities(&self) -> LiveBusCapabilities {
+        self.0.capabilities()
+    }
+
+    fn publish<'a>(
+        &'a self,
+        _transaction: &'a DatabaseTransaction,
+        _hints: &'a [Hint],
+    ) -> BoxFuture<'a, Result<()>> {
+        let failure = HandlerFailure {
+            code: "example_bus_unready",
+            step: Some("publish"),
+        };
+        Box::pin(ready(Err(
+            anyhow::Error::new(DatabaseTimeout).context(failure)
+        )))
+    }
+
+    fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>> {
+        self.0.drain(database, age)
+    }
+
+    fn announce(&self, presence: Presence) -> BoxFuture<'_, Result<()>> {
+        self.0.announce(presence)
+    }
+
+    fn wake(&self) -> BoxFuture<'_, Result<()>> {
+        self.0.wake()
+    }
+
+    fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>> {
+        self.0.subscribe()
+    }
+}
+
+fn optional_inbox_types() -> Result<Vec<NotificationType>> {
+    let types = core_types();
+    let base = types
+        .iter()
+        .find(|notice| notice.key == "account.new_browser_sign_in")
+        .context("missing sign-in declaration")?;
+    let gate = NotificationType {
+        key: "example.gated_sign_in".into(),
+        moments: BTreeMap::from([("example.gated".into(), vec![1])]),
+        surface: Some(SIGN_IN_SECURITY),
+        ..base.clone()
+    };
+    let email = NotificationType {
+        key: "example.email_sign_in".into(),
+        moments: BTreeMap::from([("example.email".into(), vec![1])]),
+        update_kind: None,
+        email: EmailRule::Always {
+            phrase: "security emails".into(),
+            pace: EmailPace::AtOnce,
+        },
+        class: NotificationClass::Security,
+        ..base.clone()
+    };
+    Ok(types.into_iter().chain([gate, email]).collect())
+}
+
+fn select_locked<T: Clone>(
+    map: &RwLock<HashMap<Uuid, T>>,
+    ids: &[Uuid],
+) -> Result<HashMap<Uuid, T>> {
+    let map = map.read().map_err(|error| anyhow::anyhow!("{error}"))?;
+    Ok(select(&map, ids))
+}
+
+fn select<T: Clone>(map: &HashMap<Uuid, T>, ids: &[Uuid]) -> HashMap<Uuid, T> {
+    ids.iter()
+        .filter_map(|id| map.get(id).cloned().map(|value| (*id, value)))
+        .collect()
+}
+
+pub(super) fn consumer(
+    types: Vec<NotificationType>,
+    directory: Directory,
+    bus: Arc<dyn LiveBus>,
+    version: i32,
+) -> Result<Arc<NotificationConsumer>> {
+    Ok(Arc::new(NotificationConsumer::new(
+        Arc::new(TypeRegistry::new(types)?),
+        PipelineSettings::builder()
+            .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
+            .bus(bus)
+            .released(released(&[]))
+            .host_handler_version(version)
+            .build(),
+    )))
+}
+
+fn consumer_without_types(bus: Arc<dyn LiveBus>) -> Result<Arc<NotificationConsumer>> {
+    consumer(Vec::new(), Directory::default(), bus, 1)
+}
+
+pub(super) fn fan_out(count: u128) -> Result<(Event, Directory)> {
+    let accounts = (1..=count)
+        .map(|id| (Uuid::from_u128(10_000 + count - id), Uuid::from_u128(id)))
+        .collect::<HashMap<_, _>>();
+    let mut event = moment("person.added", "AddPerson", Map::new())?;
+    event.tenant_id = Some(Uuid::from_u128(999));
+    event.recipients = accounts.keys().copied().collect();
+    Ok((
+        event,
+        Directory {
+            accounts,
+            ..Directory::default()
+        },
+    ))
+}
+
+pub(super) fn account_event(account: u128) -> Result<Event> {
+    let mut event = moment("account.password_changed", "ChangePassword", Map::new())?;
+    event.account_id = Some(Uuid::from_u128(account));
+    Ok(event)
+}
+
+fn sign_in(kind: &str, first: bool, account: u128) -> Result<Event> {
+    let mut event = moment(
+        kind,
+        "SignIn",
+        Map::from_iter([
+            ("first_sign_in".into(), json!(first)),
+            ("new_browser".into(), json!(true)),
+        ]),
+    )?;
+    event.account_id = Some(Uuid::from_u128(account));
+    Ok(event)
+}
+
+pub(super) async fn commit_part(
+    database: &Database,
+    consumer: &NotificationConsumer,
+    event: &Event,
+    read: &Parts,
+    after: Option<Uuid>,
+) -> Result<Applied> {
+    let applied = database
+        .write(async |tx| {
+            consumer
+                .apply(tx, event, read, after)
+                .await
+                .map_err(ApplyFailure)
+        })
+        .await?;
+    consumer.committed(database, from_ref(event)).await?;
+    Ok(applied)
+}
+
+pub(super) async fn run(
+    db: &TestDatabase,
+    consumer: Arc<dyn ChangeConsumer>,
+) -> Result<RunningJobs> {
+    let job = LogConsumerJob::new(consumer, EventWake::default(), Arc::new(SystemClock))?;
+    Ok(JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?)
+}
+
+pub(super) async fn hints_for(
+    stream: &mut (impl StreamExt<Item = LiveMessage> + Unpin),
+    kind: &str,
+    count: usize,
+) -> Result<BTreeSet<Uuid>> {
+    timeout(WAIT, async {
+        let mut accounts = BTreeSet::new();
+        while accounts.len() < count {
+            let message = stream
+                .next()
+                .await
+                .context("the subscription closed before publication")?;
+            for hint in take_hints(message)? {
+                assert_eq!(
+                    hint.kinds,
+                    BTreeSet::from([kind.to_owned()]),
+                    "each publication carries only the intended Inbox change"
+                );
+                let Scope::Account { account_id } = hint.scope else {
+                    anyhow::bail!("Inbox publication must name its recipient account");
+                };
+                assert!(
+                    accounts.insert(account_id),
+                    "a publication must name each account once"
+                );
+            }
+        }
+        Ok(accounts)
+    })
+    .await
+    .context("timed out waiting for scoped notification publication")?
+}

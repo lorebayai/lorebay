@@ -8,6 +8,6 @@ where
     LiveState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    // TODO(#345): serve the live stream.
+    // TODO(#355): serve watch_changes through Hub::open and LiveStream::into_sse.
     Router::new()
 }
