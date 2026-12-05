@@ -1,4 +1,5 @@
 import {
+  motionDuration,
   motionReduced,
   observeMotionReduction,
 } from "../../../../shell/list-motion";
@@ -76,16 +77,16 @@ export class ReceiptGapMotion extends Component<ReceiptGapMotionProps> {
       const offset = previous - (row.getBoundingClientRect().top - top);
       return Math.abs(offset) >= 1 ? [{ row, offset }] : [];
     });
-    const easing = getComputedStyle(list)
-      .getPropertyValue("--easing-out")
-      .trim();
+    const style = getComputedStyle(list);
+    const duration = motionDuration(style, "--duration-base");
+    const easing = style.getPropertyValue("--easing-out").trim();
     for (const { row, offset } of shifted) {
       const animation = row.animate(
         [
           { transform: `translateY(${String(offset)}px)` },
           { transform: "none" },
         ],
-        { duration: 160, easing },
+        { duration, easing },
       );
       this.animations.set(row, animation);
       animation.onfinish = () => {
