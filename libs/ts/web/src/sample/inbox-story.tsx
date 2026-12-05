@@ -1,6 +1,11 @@
 import { FrameWebBase } from "../shell/app-frame";
 import { sampleCounts, sampleNavigation } from "./frame";
 import { routePath } from "../routes";
+import { isReleased } from "../release";
+import {
+  routeIsVisible,
+  type RouteNavigation,
+} from "../shell/route-navigation";
 import {
   SpaceStoryLinks,
   useSpaceStoryNavigation,
@@ -21,6 +26,7 @@ import {
   type InboxOrder,
   type InboxSelection,
   type InboxStatus,
+  type InboxSubject,
   type InboxTab,
   type InboxViewProps,
   type OlderStatus,
@@ -44,6 +50,8 @@ import {
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import {
   followSampleLink,
+  intersectSampleRouteScope,
+  packageRouteAddress,
   SampleFrameReplaced,
   SampleRouteScope,
   sampleRouteAddress,
@@ -61,6 +69,7 @@ import { agent, world } from "@lorebay/ui/story-data";
 import {
   useContext,
   useEffect,
+  useRef,
   useState,
   type ComponentProps,
   type MouseEvent,
@@ -125,6 +134,7 @@ export type Scenario = {
   alsoQuestion?: boolean;
   initialRequest?: string;
   readerId?: string;
+  onMarkThrough?: (subject: InboxSubject) => void;
   onDecisionAttempt?: (
     ...input: Parameters<InboxViewProps["onDecision"]>
   ) => void;
@@ -140,7 +150,8 @@ export type Scenario = {
     | "accountLinks"
     | "appearance"
   > &
-    Pick<SettingsFrameData, "settingsNamespace"> & {
+    Pick<SettingsFrameData, "settingsNamespace"> &
+    Pick<RouteNavigation, "released" | "restrictedTo"> & {
       counts: typeof sharedFrame.counts;
       signedIn?: SignedInStoryReader;
     };
@@ -326,13 +337,17 @@ export function InboxStory({
   refuseFirstApproval,
   alsoQuestion,
   initialRequest,
+  onMarkThrough,
   onDecisionAttempt,
   linkedFrame,
   linkedQueue,
   onRoutedNavigate,
 }: Scenario) {
   const webBase = useContext(FrameWebBase);
-  const routeScope = useContext(SampleRouteScope);
+  const routeScope = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    linkedFrame,
+  );
   const reader = linkedFrame?.viewer.name ?? world.me.name;
   const addressed = linkedQueue?.addressedActivity;
   const assignmentHistory = linkedQueue?.assignmentHistory ?? [];
@@ -472,6 +487,22 @@ export function InboxStory({
   const [notes, setNotes] = useState<Readonly<Record<string, string>>>({});
   const [destination, setDestination] = useState<string>();
   const [recordHref, openRecord] = useSpaceStoryNavigation();
+  const [recordOpening, setRecordOpening] = useState<typeof routeScope>();
+  const recordScope = intersectSampleRouteScope(routeScope, recordOpening);
+  const retainedRecord =
+    !onRoutedNavigate &&
+    recordHref &&
+    packageRouteAddress(recordHref, recordScope);
+  function openDirectRecord(href?: string) {
+    if (
+      href &&
+      !packageRouteAddress(href, retainedRecord ? recordScope : routeScope)
+    )
+      return;
+    if (!href || !retainedRecord)
+      setRecordOpening(href ? routeScope : undefined);
+    openRecord(href);
+  }
   const recordSession = useSpaceStorySession(
     [],
     baseState === "goal-achieved" ? baseState : undefined,
@@ -791,7 +822,8 @@ export function InboxStory({
     const target = sampleRouteAddress(webBase, href, routeScope);
     if (!target) return false;
     if (me.followPersonalLink(target.href)) return true;
-    if (!onRoutedNavigate && target.id === "goal") openRecord(target.href);
+    if (!onRoutedNavigate && target.id === "goal")
+      openDirectRecord(target.href);
     else navigate(target.href);
     return true;
   }
@@ -854,7 +886,14 @@ export function InboxStory({
     .sort((a, b) =>
       order === "oldest" ? b.minutes - a.minutes : a.minutes - b.minutes,
     );
-  const markThrough = activities.find(({ id }) => unread.has(id))?.id;
+  const visibleUpdates = activities.filter(
+    ({ updateId }) => updateId !== undefined,
+  );
+  const markThrough =
+    order === "oldest" ? visibleUpdates.at(-1) : visibleUpdates[0];
+  const visibleUnread = new Set(
+    visibleUpdates.filter(({ id }) => unread.has(id)).map(({ id }) => id),
+  );
   const filterAgents = new Set(
     [
       ...source.flatMap((request) => [
@@ -938,22 +977,23 @@ export function InboxStory({
         signedIn: linkedFrame?.signedIn,
         phone,
       },
-      appearanceActive: !(recordHref && !onRoutedNavigate) && !peopleMode,
+      appearanceActive: !retainedRecord && !peopleMode,
     },
   );
-  if (recordHref && !onRoutedNavigate)
+  if (retainedRecord)
     return (
-      <SpaceStoryDestination
-        href={recordHref}
-        phone={phone}
-
-        session={me.session}
-        signedIn={me.signedIn}
-        navigate={openRecord}
-        onBack={() => {
-          openRecord();
-        }}
-      />
+      <SampleRouteScope.Provider value={recordScope}>
+        <SpaceStoryDestination
+          href={retainedRecord.href}
+          phone={phone}
+          session={me.session}
+          signedIn={me.signedIn}
+          navigate={openDirectRecord}
+          onBack={() => {
+            openDirectRecord();
+          }}
+        />
+      </SampleRouteScope.Provider>
     );
   if (me.page) return me.page;
   if (peopleMode) {
@@ -1016,7 +1056,7 @@ export function InboxStory({
         frame={mountedStoryFrame(
           withStorySearch(
             { ...me.frame, onNavigate: me.navigatePackage },
-            onRoutedNavigate ? me.openRecord : openRecord,
+            onRoutedNavigate ? me.openRecord : openDirectRecord,
           ),
           webBase,
         )}
@@ -1032,7 +1072,7 @@ export function InboxStory({
         resolved={resolved.filter(
           ({ request }) => !request || queueMatches(filters, request),
         )}
-        unread={unread}
+        unread={visibleUnread}
         spaces={currentSpaces}
         actors={actors}
         provenance={provenance}
@@ -1055,7 +1095,7 @@ export function InboxStory({
         tab={tab}
         filters={filters}
         filterChoices={filterChoices}
-        markThrough={markThrough}
+        markThrough={markThrough?.updateId}
         head={{
           blocking: waiting.filter(({ blocking }) => blocking).length,
           verbs: Object.entries(requestVerbs).map(([kind, verb]) => ({
@@ -1217,7 +1257,12 @@ export function InboxStory({
         onLeaveOutcome={(id) => {
           setRemote((current) => (current === id ? undefined : current));
         }}
-        onReadChange={({ id }, read) => {
+        onReadChange={({ id, namespaceId }, read) => {
+          if (
+            namespaceId !== world.org.slug ||
+            !visibleUpdates.some(({ updateId }) => updateId === id)
+          )
+            return;
           setUnread((previous) => {
             const changed = new Set(previous);
             if (read) changed.delete(id);
@@ -1225,9 +1270,32 @@ export function InboxStory({
             return changed;
           });
         }}
-        onMarkAllRead={({ namespaceId, id }) => {
-          if (namespaceId === world.org.slug && id === markThrough)
-            setUnread(new Set());
+        onMarkAllRead={(subject) => {
+          if (
+            !markThrough ||
+            subject.namespaceId !== world.org.slug ||
+            subject.id !== markThrough.updateId
+          )
+            return;
+          const covered = new Set(
+            [
+              ...records,
+              ...updates.filter(
+                ({ earlier, space }) =>
+                  earlier && fixtureHistory && visibleSpace(space),
+              ),
+            ]
+              .filter(
+                ({ minutes, updateId }) =>
+                  updateId && minutes >= markThrough.minutes,
+              )
+              .map(({ id }) => id),
+          );
+          setUnread(
+            (previous) =>
+              new Set([...previous].filter((id) => !covered.has(id))),
+          );
+          onMarkThrough?.(subject);
         }}
         onLoadOlder={() => {
           setOlder("loading");
@@ -1302,34 +1370,142 @@ function secondApproval(state: OwnAgentState = "waiting"): OwnAgentApproval {
   };
 }
 
-export function OwnAgentInboxStory({
-  kind,
-  state = "waiting",
-  phone: phoneStory = false,
-  refuseFirstApproval = false,
-  landed,
-}: {
+export function useOwnAgentDecisionStory(
+  kind: OwnAgentCase,
+  initial: OwnAgentState,
+  { refuseFirstApproval = false, channel = "in Lorebay" } = {},
+) {
+  const personal = useSpaceStorySession(
+    [],
+    undefined,
+    kind === "create" && initial === "decided" ? "first-space" : "no-space",
+  );
+  const namespace =
+    kind === "create" ? personal.personalNamespace.slug : world.org.slug;
+  const [opening] = useState(() => ({
+    actorId: personal.personalHolder.id,
+    namespace: personal.personalNamespace.slug,
+    revision: personal.personalRevision,
+  }));
+  const [approval, setApproval] = useState(() =>
+    ownAgentApproval(
+      kind,
+      kind === "create" && initial === "decided" && !personal.personalSettings
+        ? "waiting"
+        : initial,
+      namespace,
+      channel,
+    ),
+  );
+  const latest = useRef(approval);
+  const [refuse, setRefuse] = useState(refuseFirstApproval);
+  const [error, setError] = useState<{ words: string; attempt: number }>();
+  const request = ownAgentRequest(approval, namespace);
+  const [created, setCreated] = useState(() =>
+    kind === "create" && initial === "decided"
+      ? personal.personalSettings
+      : undefined,
+  );
+  const [declineReason, setDeclineReason] = useState<string>();
+
+  function reject(words: string) {
+    setError((previous) => ({ words, attempt: (previous?.attempt ?? 0) + 1 }));
+  }
+
+  function decide(
+    requestId: string,
+    verb: "Approved" | "Declined",
+    decidedIn: string,
+    reason?: string,
+  ) {
+    const current = latest.current;
+    if (requestId !== current.id || ownAgentApprovalSettled(current)) return;
+    if (verb === "Approved" && refuse) {
+      setRefuse(false);
+      reject(
+        "Sharing is temporarily unavailable. This request is still open. Try again later.",
+      );
+      return;
+    }
+    if (kind === "create" && verb === "Approved") {
+      const result = personal.createPersonalSpace(
+        { name: "Launch notes", slug: "launch-notes", visibility: "Private" },
+        opening,
+      );
+      if (!result) {
+        reject("This space changed. The request is still open.");
+        return;
+      }
+      setCreated(result);
+    }
+    if (verb === "Declined") setDeclineReason(reason);
+    const next = ownAgentApproval(
+      kind,
+      verb === "Declined" ? "declined" : "decided",
+      namespace,
+      decidedIn,
+    );
+    latest.current = next;
+    setApproval(next);
+    setError(undefined);
+    const outcome = ownAgentOutcome(next, true);
+    return outcome ? { outcome } : undefined;
+  }
+
+  return {
+    approval,
+    created,
+    decide,
+    declineReason,
+    error,
+    namespace,
+    personal,
+    request,
+    recorded: approval.state !== initial || channel !== "in Lorebay",
+  };
+}
+
+type OwnAgentDecisionStory = ReturnType<typeof useOwnAgentDecisionStory>;
+type OwnAgentStoryProps = {
   kind: OwnAgentCase;
   state?: OwnAgentState;
   phone?: boolean;
   refuseFirstApproval?: boolean;
   landed?: OwnAgentLanded;
+};
+
+export function OwnAgentInboxStory({
+  kind,
+  state = "waiting",
+  refuseFirstApproval,
+  ...rest
+}: OwnAgentStoryProps) {
+  const owner = useOwnAgentDecisionStory(kind, state, { refuseFirstApproval });
+  return <OwnAgentInbox kind={kind} owner={owner} {...rest} />;
+}
+
+export function OwnAgentInbox({
+  kind,
+  phone: phoneStory = false,
+  landed,
+  owner,
+}: Pick<OwnAgentStoryProps, "kind" | "phone" | "landed"> & {
+  owner: OwnAgentDecisionStory;
 }) {
   const webBase = useContext(FrameWebBase);
   const routeScope = useContext(SampleRouteScope);
   const narrow = useMedia(settingsCompactViewport);
   const phone = phoneStory || narrow;
   const grouped = landed === "grouped";
-  const personal = useSpaceStorySession([], undefined, "no-space");
-  const [created, setCreated] = useState(false);
-  const [approval, setApproval] = useState(() => ownAgentApproval(kind, state));
+  const { approval, request, personal, namespace, recorded } = owner;
+  const [visit, setVisit] = useState<{
+    href: string;
+    scope: typeof routeScope;
+  }>();
+  const retainedScope = intersectSampleRouteScope(routeScope, visit?.scope);
+  const retained = visit && packageRouteAddress(visit.href, retainedScope);
+  const scope = retained ? retainedScope : routeScope;
   const [other, setOther] = useState(() => secondApproval());
-  const [error, setError] = useState(
-    landed === "error"
-      ? "Your approval wasn’t recorded. Approve again."
-      : undefined,
-  );
-  const [refuse, setRefuse] = useState(refuseFirstApproval);
   const [tab, setTab] = useState<InboxTab>("waiting");
   const [selected, setSelected] = useState<InboxSelection>(() => ({
     id: grouped ? "R-fold" : approval.id,
@@ -1340,12 +1516,13 @@ export function OwnAgentInboxStory({
   const [shortcuts, setShortcuts] = useState(true);
   const [destination, setDestination] = useState<string>();
 
-  const request = ownAgentRequest(approval);
   const otherRequest = ownAgentRequest(other);
   const outcome =
     landed === "elsewhere"
       ? decidedElsewhere
-      : ownAgentOutcome(approval, approval.state !== state);
+      : kind === "create" && approval.state === "decided" && !owner.created
+        ? undefined
+        : ownAgentOutcome(approval, recorded);
   const otherOutcome = grouped ? ownAgentOutcome(other, true) : undefined;
   const requests: Request[] = grouped
     ? [
@@ -1358,7 +1535,7 @@ export function OwnAgentInboxStory({
         },
       ]
     : [request];
-  const recorded = [
+  const history = [
     ...(outcome && landed !== "elsewhere" ? [[request, outcome] as const] : []),
     ...(otherOutcome ? [[otherRequest, otherOutcome] as const] : []),
   ];
@@ -1367,14 +1544,35 @@ export function OwnAgentInboxStory({
     : outcome
       ? 0
       : 1;
+  const personalNamespace = kind === "create";
+  function navigate(href: string) {
+    const target = packageRouteAddress(href, scope);
+    if (!target) return;
+    if (
+      target.id === "namespace" &&
+      target.params.namespace === namespace &&
+      personalNamespace
+    )
+      setVisit({ href: target.href, scope });
+    else if (target.id === "inbox") {
+      const named = new URL(target.href, location.origin).searchParams.get(
+        "namespace",
+      );
+      if (!named || named === namespace) setVisit(undefined);
+    } else setDestination(target.href);
+  }
   const frame = {
-    ...routeScope,
+    ...scope,
     rail: sharedFrame.rail,
-    namespace: sharedFrame.namespace,
-    viewer: ownAgentViewer,
+    namespace: personalNamespace
+      ? personal.personalNamespace
+      : sharedFrame.namespace,
+    viewer: personalNamespace
+      ? (personal.personalIdentity?.viewer ?? ownAgentViewer)
+      : ownAgentViewer,
     spaces: [],
     searchGroups: [],
-    onNavigate: setDestination,
+    onNavigate: navigate,
     onSignOut: () => {
       setDestination("Sign out");
     },
@@ -1383,15 +1581,18 @@ export function OwnAgentInboxStory({
     },
   } satisfies InboxFrameOptions & typeof routeScope;
   const mountedFrame = mountedStoryFrame(frame, webBase);
-  if (created)
+  const navigation = sampleNavigation(frame, mountedFrame.onNavigate);
+  const canDecide =
+    landed !== "read-only" && routeIsVisible(navigation, "namespace");
+  if (retained)
     return (
-      <PersonalNamespaceStory
-        session={personal}
-        phone={phone}
-        navigate={(href) => {
-          if (href === routePath("inbox")) setCreated(false);
-        }}
-      />
+      <SampleRouteScope.Provider value={scope}>
+        <PersonalNamespaceStory
+          session={personal}
+          phone={phone}
+          navigate={navigate}
+        />
+      </SampleRouteScope.Provider>
     );
   const inbox = (
     <InboxView
@@ -1408,7 +1609,7 @@ export function OwnAgentInboxStory({
       recentOutcomes={new Set()}
       settledChanges={{}}
       updates={[]}
-      resolved={recorded.map(([item, result]) => requestActivity(item, result))}
+      resolved={history.map(([item, result]) => requestActivity(item, result))}
       unread={new Set()}
       spaces={
         grouped
@@ -1434,8 +1635,8 @@ export function OwnAgentInboxStory({
       readTime={activityTime}
       count={waiting}
       counts={sampleCounts(waiting)}
-      namespaceId={world.org.slug}
-      navigation={sampleNavigation(frame, mountedFrame.onNavigate)}
+      namespaceId={namespace}
+      navigation={navigation}
       decisions={Object.fromEntries(
         [request, otherRequest].map((item) => {
           const actions = decisionActions(item);
@@ -1475,11 +1676,17 @@ export function OwnAgentInboxStory({
       order={order}
       selected={selected}
       initiallyOpen
-      initiallyResolved={recorded.length > 0}
+      initiallyResolved={history.length > 0}
       offline={landed === "offline"}
-      canDecide={landed === "read-only" ? () => false : undefined}
+      canDecide={() => canDecide}
       remoteOutcome={landed === "elsewhere" ? approval.id : undefined}
-      errors={error ? { [approval.id]: error } : undefined}
+      errors={
+        owner.error
+          ? { [approval.id]: owner.error.words }
+          : landed === "error" && !outcome
+            ? { [approval.id]: "Your approval wasn’t recorded. Approve again." }
+            : undefined
+      }
       unavailable={
         landed === "unavailable"
           ? {
@@ -1495,49 +1702,37 @@ export function OwnAgentInboxStory({
       onFiltersChange={setFilters}
       onOrderChange={setOrder}
       onSelect={setSelected}
-      onDecision={(subject, binding) => {
+      onDecision={(subject, binding, _answer, details) => {
         const selectedRequest =
           subject.id === other.id && grouped ? otherRequest : request;
-        const current = selectedRequest.ownAgentApproval;
-        const verb = decisionVerb(selectedRequest, subject, binding);
-        if (!current || !verb || ownAgentApprovalSettled(current)) return;
-        if (verb === "Approved" && refuse) {
-          setRefuse(false);
-          setError(
-            "Sharing is temporarily unavailable. This request is still open. Try again later.",
+        const verb = decisionVerb(selectedRequest, subject, binding, namespace);
+        if (!canDecide || (verb !== "Approved" && verb !== "Declined")) return;
+        if (selectedRequest.id === other.id) {
+          if (ownAgentApprovalSettled(other)) return;
+          const next = secondApproval(
+            verb === "Declined" ? "declined" : "decided",
           );
+          setOther(next);
+          setSelected({ id: "R-fold", section: "queue" });
+          const outcome = ownAgentOutcome(next, true);
+          return outcome ? { outcome } : undefined;
+        }
+        if (
+          kind === "create" &&
+          verb === "Approved" &&
+          !isReleased("personal_spaces", scope.released)
+        )
           return;
-        }
-        if (kind === "create" && verb === "Approved") {
-          const space = personal.createPersonalSpace(
-            {
-              name: "Launch notes",
-              slug: "launch-notes",
-              visibility: "Private",
-            },
-            {
-              actorId: personal.personalHolder.id,
-              namespace: personal.personalNamespace.slug,
-              revision: personal.personalRevision,
-            },
-          );
-          if (!space) {
-            setError("This space changed. The request is still open.");
-            return;
-          }
-          setCreated(true);
-        }
-        setError(undefined);
-        const nextState = verb === "Declined" ? "declined" : "decided";
-        const next =
-          current.id === other.id
-            ? secondApproval(nextState)
-            : ownAgentApproval(kind, nextState);
-        if (current.id === other.id) setOther(next);
-        else setApproval(next);
-        if (grouped) setSelected({ id: "R-fold", section: "queue" });
-        const outcome = ownAgentOutcome(next, true);
-        return outcome ? { outcome } : undefined;
+        const result = owner.decide(
+          subject.id,
+          verb,
+          "in Lorebay",
+          details?.reason,
+        );
+        if (result && grouped) setSelected({ id: "R-fold", section: "queue" });
+        if (result && kind === "create" && verb === "Approved")
+          navigate(personal.personalNamespace.href);
+        return result;
       }}
       onUndo={() => undefined}
       onTakeBack={() => undefined}
@@ -1551,5 +1746,5 @@ export function OwnAgentInboxStory({
       onAnswerLater={() => undefined}
     />
   );
-  return <SpaceStoryLinks navigate={setDestination}>{inbox}</SpaceStoryLinks>;
+  return <SpaceStoryLinks navigate={navigate}>{inbox}</SpaceStoryLinks>;
 }

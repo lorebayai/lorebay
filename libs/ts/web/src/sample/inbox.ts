@@ -746,6 +746,7 @@ function update(
 ): Activity {
   return {
     id,
+    updateId: id,
     actor,
     by: agent(actor)?.name,
     verb,
@@ -1408,6 +1409,10 @@ export const ownAgentViewer = {
 export function ownAgentApproval(
   scenario: OwnAgentCase,
   state: OwnAgentState = "waiting",
+  namespace: string = scenario === "create"
+    ? world.me.personal
+    : world.org.slug,
+  channel = "in Lorebay",
 ): OwnAgentApproval {
   const creates = scenario === "create";
   const count = scenario === "one" ? 1 : scenario === "three" ? 3 : 12;
@@ -1444,7 +1449,7 @@ export function ownAgentApproval(
         ? "Share the Crew FAQ"
         : `Share ${String(count)} launch items`,
     facts: creates
-      ? [{ label: "Namespace", value: world.me.personal }]
+      ? [{ label: "Namespace", value: namespace }]
       : items.length > 1
         ? [{ label: "Items", value: items.join(", ") }]
         : [],
@@ -1452,7 +1457,7 @@ export function ownAgentApproval(
     receipt: words
       ? {
           actor: ownAgentViewer.name,
-          channel: "in Lorebay",
+          channel,
           time: "10:42",
           words,
         }
@@ -1460,7 +1465,13 @@ export function ownAgentApproval(
   };
 }
 
-export function ownAgentRequest(approval: OwnAgentApproval): Request {
+export function ownAgentRequest(
+  approval: OwnAgentApproval,
+  namespace: string = approval.kind === "create_launch_space"
+    ? world.me.personal
+    : world.org.slug,
+): Request {
+  const personal = approval.kind === "create_launch_space";
   return {
     id: approval.id,
     kind: "Approval",
@@ -1469,10 +1480,12 @@ export function ownAgentRequest(approval: OwnAgentApproval): Request {
     minutes: 1,
     question: approval.title,
     target: {
-      spaceId: "crew",
+      spaceId: personal ? "" : "crew",
       section: "tasks",
-      title: "Crew launch",
-      href: routePath("tasks", { namespace: world.org.slug, space: "crew" }),
+      title: personal ? namespace : "Crew launch",
+      href: personal
+        ? routePath("namespace", { namespace })
+        : routePath("tasks", { namespace, space: "crew" }),
     },
     ownAgentApproval: approval,
   };
@@ -1480,25 +1493,31 @@ export function ownAgentRequest(approval: OwnAgentApproval): Request {
 
 export function ownAgentOutcome(
   approval: OwnAgentApproval,
-  decidedHere: boolean,
+  recorded: boolean,
 ): Outcome | undefined {
-  const answer = ownAgentRequest(approval).question;
-  const by = { answer, actor: ownAgentViewer.name };
+  const by = {
+    answer: approval.title,
+    actor: approval.receipt?.actor ?? ownAgentViewer.name,
+    channel: approval.receipt?.channel ?? "",
+  };
   switch (approval.state) {
     case "decided":
-      return decidedHere
+      return recorded
         ? {
             ...by,
             verb: "Approved",
-            channel: "In Lorebay",
             message: approval.receipt?.words ?? settledWords(approval),
           }
         : { ...by, verb: "Approved", channel: "", message: "Already decided" };
     case "declined":
-      return { ...by, verb: "Declined", channel: "", message: "Declined" };
+      return {
+        ...by,
+        verb: "Declined",
+        message: approval.receipt?.words ?? "Declined",
+      };
     case "withdrawn":
       return {
-        answer,
+        answer: approval.title,
         actor: approval.asker.name,
         verb: "Withdrawn",
         channel: "",
@@ -1544,10 +1563,11 @@ export function decisionVerb(
   request: Request,
   subject: InboxRequestSubject,
   binding: InboxDecisionBinding,
+  namespaceId: string = world.org.slug,
 ) {
   if (
-    subject.namespaceId !== world.org.slug ||
-    subject.spaceId !== request.target.spaceId ||
+    subject.namespaceId !== namespaceId ||
+    subject.spaceId !== (request.target.spaceId || undefined) ||
     subject.id !== request.id ||
     subject.targetId !== request.id ||
     binding.targetId !== request.id ||

@@ -1,103 +1,162 @@
+import { Button } from "@lorebay/ui/button";
+import { Notice } from "@lorebay/ui/notice";
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect } from "storybook/test";
-import { useState } from "react";
-import { routePath } from "../../../../routes";
+import { expect, within } from "storybook/test";
+import { useContext, useState } from "react";
+import { isReleased } from "../../../../release";
+import type { RouteId } from "../../../../routes";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { mountedStoryFrame } from "../../../../sample/frame-search";
+import type { OwnAgentCase, OwnAgentState } from "../../../../sample/inbox";
 import {
-  type OwnAgentCase,
-  type OwnAgentState,
-  ownAgentApproval,
-  ownAgentViewer,
-} from "../../../../sample/inbox";
-import { OwnAgentInboxStory } from "../../../../sample/inbox-story";
+  OwnAgentInbox,
+  useOwnAgentDecisionStory,
+} from "../../../../sample/inbox-story";
+import { ownAgentStepUp, stepUpLinks } from "../../../../sample/people-step-up";
+import { personalSpaceData } from "../../../../sample/personal-space";
 import {
-  ownAgentStepUp,
-  stepUpLinks,
-  stepUpReceipt,
-} from "../../../../sample/people-step-up";
+  intersectSampleRouteScope,
+  packageRouteAddress,
+  SampleRouteScope,
+} from "../../../../sample/sample-destination";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import { routeIsVisible } from "../../../../shell/route-navigation";
+import { stepUpChannel } from "../../../spaces/requests/step-up/model";
 import { StepUpView } from "../../../spaces/requests/step-up/step-up-view";
 
 type Landing = "receipt" | "offline" | "read-only";
+const channel = stepUpChannel("Claude Code");
 
 function OwnAgentStepUpStory({
   kind,
   state,
   phone = false,
   landed,
+  webBase: suppliedBase,
+  staleCreation,
 }: {
   kind: OwnAgentCase;
   state: OwnAgentState;
   phone?: boolean;
   landed?: Landing;
+  webBase?: string;
+  staleCreation?: boolean;
 }) {
-  const [approval, setApproval] = useState(() => ownAgentApproval(kind, state));
-  const [recorded, setRecorded] = useState(landed === "receipt");
-  const [inbox, setInbox] = useState(false);
+  const parentBase = useContext(FrameWebBase);
+  const webBase = suppliedBase ?? parentBase;
+  const scope = useContext(SampleRouteScope);
+  const owner = useOwnAgentDecisionStory(
+    kind,
+    landed === "receipt" ? "decided" : state,
+    { channel },
+  );
+  const { approval, namespace, personal } = owner;
+  const [visit, setVisit] = useState<{ href: string; scope: typeof scope }>();
   const [reconnected, setReconnected] = useState(false);
-  const source = ownAgentStepUp(approval);
-  const request = {
-    ...source,
-    openedFrom: "Claude Code",
-    target: {
-      title: sharedFrame.namespace.name,
-      href: routePath("namespace", { namespace: source.namespace }),
+  const retainedScope = intersectSampleRouteScope(scope, visit?.scope);
+  const namespaceFrame =
+    kind === "create" ? personal.personalNamespace : sharedFrame.namespace;
+  const request = ownAgentStepUp(approval, namespace, namespaceFrame.name);
+  const inboxHref = `${stepUpLinks.inbox}?${new URLSearchParams({ namespace }).toString()}`;
+  const frame = {
+    ...sharedFrame,
+    ...scope,
+    namespace: namespaceFrame,
+    spaces: kind === "create" ? [] : sharedFrame.spaces,
+    onNavigate: (href: string) => {
+      if (href === inboxHref) setVisit({ href, scope });
     },
   };
-  const inboxHref = `${stepUpLinks.inbox}?${new URLSearchParams({ namespace: request.namespace }).toString()}`;
-  if (inbox)
-    return (
-      <OwnAgentInboxStory
-        kind={kind}
-        state={approval.state}
-        landed={recorded ? "elsewhere" : undefined}
-        phone={phone}
-      />
-    );
+  const mounted = mountedStoryFrame(frame, webBase);
+  const navigation = sampleNavigation(frame, mounted.onNavigate);
+  const inbox =
+    visit && packageRouteAddress(visit.href, retainedScope)?.id === "inbox";
+  const canDecide =
+    landed !== "read-only" &&
+    (kind !== "create" || isReleased("personal_spaces", scope.released));
+  const result = approval.receipt;
+
   return (
-    <StepUpView
-      view={
-        recorded
-          ? {
-              state: "decided",
-              request,
-              receipt: {
-                ...stepUpReceipt(
-                  request,
-                  kind === "create"
-                    ? "Launch notes created"
-                    : "Launch material shared",
-                ),
-                actor: {
-                  name: ownAgentViewer.name,
-                  initials: ownAgentViewer.initial,
-                },
-              },
+    <FrameWebBase.Provider value={webBase}>
+      {inbox ? (
+        <SampleRouteScope.Provider value={retainedScope}>
+          <OwnAgentInbox kind={kind} owner={owner} phone={phone} />
+        </SampleRouteScope.Provider>
+      ) : (
+        <>
+          {staleCreation && (
+            <Button
+              onClick={() =>
+                personal.setPersonalSettings(() => ({
+                  ...personalSpaceData("Earlier draft"),
+                  deleted: true,
+                }))
+              }
+            >
+              Refresh the personal namespace
+            </Button>
+          )}
+          {owner.error && (
+            <Notice tone="danger" role="alert">
+              {owner.error.words}
+            </Notice>
+          )}
+          <StepUpView
+            key={owner.error?.attempt}
+            view={
+              result && approval.state !== "withdrawn"
+                ? {
+                    state: "decided",
+                    request,
+                    receipt: {
+                      title: result.words,
+                      actor: {
+                        name: result.actor,
+                        initials: personal.personalNamespace.initial,
+                      },
+                      channel: result.channel,
+                      time: result.time,
+                      detail: owner.declineReason,
+                    },
+                  }
+                : { state: "pending", request }
             }
-          : { state: "pending", request }
-      }
-      requestId={request.id}
-      targetId={request.id}
-      namespace={request.namespace}
-      navigation={sampleNavigation(sharedFrame, (href) => {
-        if (href === inboxHref) setInbox(true);
-      })}
-      phone={phone}
-      canDecide={landed !== "read-only"}
-      online={landed !== "offline" || reconnected}
-      onRecovery={() => {
-        setReconnected(true);
-      }}
-      inboxHref={inboxHref}
-      onDecide={(decision) => {
-        if (decision.requestId !== approval.id) return;
-        if (decision.action === "declined")
-          setApproval(ownAgentApproval(kind, "declined"));
-        if (decision.action === "confirm") setRecorded(true);
-      }}
-      onRetract={() => undefined}
-      onUndo={() => undefined}
-      focusReceipt
-    />
+            requestId={request.id}
+            targetId={request.id}
+            namespace={namespace}
+            navigation={navigation}
+            phone={phone}
+            canDecide={canDecide}
+            online={landed !== "offline" || reconnected}
+            onRecovery={() => {
+              setReconnected(true);
+            }}
+            inboxHref={inboxHref}
+            onDecide={(decision) => {
+              if (
+                !canDecide ||
+                !routeIsVisible(navigation, "step_up_link") ||
+                !routeIsVisible(navigation, "namespace")
+              )
+                return;
+              if (
+                decision.action === "declined" ||
+                decision.action === "confirm"
+              )
+                owner.decide(
+                  decision.requestId,
+                  decision.action === "confirm" ? "Approved" : "Declined",
+                  decision.channel,
+                  decision.reason,
+                );
+            }}
+            onRetract={() => undefined}
+            onUndo={() => undefined}
+            focusReceipt
+          />
+        </>
+      )}
+    </FrameWebBase.Provider>
   );
 }
 
@@ -215,21 +274,213 @@ export const ReadOnlyPhone: Story = {
   name: "Read only on a phone",
 };
 
+async function followInbox(
+  { canvas, userEvent }: Parameters<NonNullable<Story["play"]>>[0],
+  href: string,
+) {
+  const inbox = canvas.getByRole("link", { name: "Back to Inbox" });
+  await expect(inbox).toHaveAttribute("href", href);
+  await userEvent.click(inbox);
+  await expect(
+    await canvas.findByRole("heading", { name: "Inbox" }),
+  ).toBeVisible();
+}
+
 export const RecordsDecision: Story = {
   name: "Records a product decision",
-  play: async ({ canvas, userEvent }) => {
+  play: async (context) => {
+    const { canvas, userEvent } = context;
     await userEvent.click(canvas.getByRole("button", { name: "Share" }));
     await expect(
-      await canvas.findByText("Launch material shared"),
+      await canvas.findByText(/Launch material shared/),
     ).toBeVisible();
+    await followInbox(context, `${stepUpLinks.inbox}?namespace=rowanfield`);
+    await expect(await canvas.findByText(/R-60/)).toBeVisible();
+    await expect(
+      canvas.getByText(
+        /Launch material shared.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const CreatesSpace: Story = {
+  ...story(
+    "Create Launch notes from a mounted coding tool",
+    false,
+    "waiting",
+    "create",
+  ),
+  name: "Create Launch notes from a mounted coding tool",
+  render: (args) => (
+    <FrameWebBase.Provider value="/rowanfield">
+      <OwnAgentStepUpStory {...args} />
+    </FrameWebBase.Provider>
+  ),
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await userEvent.click(canvas.getByRole("button", { name: "Create" }));
+    await expect(await canvas.findByText(/Launch notes created/)).toBeVisible();
+    await followInbox(context, "/rowanfield/inbox?namespace=elena");
+    await expect(await canvas.findByText(/R-61/)).toBeVisible();
+    await expect(
+      canvas.getByText(
+        /Launch notes created.*Elena Ortiz.*on the step-up page.*Claude Code.*10:42/,
+      ),
+    ).toBeVisible();
+    const spaces = canvas.getByRole("link", { name: "Spaces" });
+    await expect(spaces).toHaveAttribute("href", "/rowanfield/elena");
+    await userEvent.click(spaces);
+    await expect(
+      await canvas.findByRole("heading", { name: "Launch notes" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByText(/Join Launch notes in your personal namespace/),
+    ).toHaveTextContent("/elena. Join code launch-notes-48q.");
+    const inbox = canvas.getByRole("link", { name: "Inbox" });
+    await userEvent.click(inbox);
+    await expect(await canvas.findByText(/R-61/)).toBeVisible();
+    await expect(
+      canvas.getByText(/Launch notes created.*Elena Ortiz/),
+    ).toBeVisible();
+  },
+};
+
+export const RefusesStaleCreation: Story = {
+  ...story(
+    "Refuse an outdated Launch notes approval",
+    false,
+    "waiting",
+    "create",
+  ),
+  name: "Refuse an outdated Launch notes approval",
+  args: { kind: "create", state: "waiting", staleCreation: true },
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Refresh the personal namespace" }),
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Create" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+      "This space changed. The request is still open.",
+    );
+    await expect(canvas.getByRole("button", { name: "Create" })).toBeEnabled();
+    await followInbox(context, "/inbox?namespace=elena");
+    await expect(
+      await canvas.findByRole("button", {
+        name: /Approve: Create Launch notes/,
+      }),
+    ).toBeEnabled();
+    await expect(canvas.getByText(/R-61/)).toBeVisible();
+    await expect(
+      canvas.queryByText(/Launch notes created/),
+    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("link", { name: "Spaces" }));
+    await expect(
+      await canvas.findByRole("heading", { name: /no spaces yet/i }),
+    ).toBeVisible();
+  },
+};
+
+export const DeclinesFromCodingTool: Story = {
+  name: "Decline from a coding tool",
+  play: async (context) => {
+    const { canvas, canvasElement, userEvent } = context;
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "Decline…" }));
+    await userEvent.type(
+      await page.findByRole("textbox"),
+      "Share this after review.",
+    );
+    await userEvent.click(
+      page.getByRole("button", { name: "Decline request" }),
+    );
+    await expect(
+      await canvas.findByText(
+        /Declined by Elena Ortiz.*Nothing sent.*Harbor told/,
+      ),
+    ).toBeVisible();
+    await followInbox(context, "/inbox?namespace=rowanfield");
+    await expect(await canvas.findByText(/R-60/)).toBeVisible();
+    await expect(
+      canvas.getByText(/Declined by Elena Ortiz.*Nothing sent.*Harbor told/),
+    ).toBeVisible();
+  },
+};
+
+function ScopedCodingTool() {
+  const [routes, setRoutes] = useState<readonly RouteId[]>([
+    "step_up_link",
+    "namespace",
+    "inbox",
+  ]);
+  return (
+    <FrameWebBase.Provider value="/rowanfield">
+      <SampleRouteScope.Provider value={{ restrictedTo: routes }}>
+        <Button
+          onClick={() => {
+            setRoutes(["step_up_link", "namespace", "inbox", "home"]);
+          }}
+        >
+          Allow Home
+        </Button>
+        <Button
+          onClick={() => {
+            setRoutes(["step_up_link", "namespace", "home"]);
+          }}
+        >
+          Withhold Inbox
+        </Button>
+        <OwnAgentStepUpStory kind="one" state="waiting" />
+      </SampleRouteScope.Provider>
+    </FrameWebBase.Provider>
+  );
+}
+
+export const ScopedReturn: Story = {
+  name: "Keep coding-tool return scope when routes change",
+  render: () => <ScopedCodingTool />,
+  play: async (context) => {
+    const { canvas, userEvent } = context;
     const inbox = canvas.getByRole("link", { name: "Back to Inbox" });
     await expect(inbox).toHaveAttribute(
       "href",
-      `${stepUpLinks.inbox}?namespace=rowanfield`,
+      "/rowanfield/inbox?namespace=rowanfield",
     );
-    await userEvent.click(inbox);
+    let intercepted = true;
+    const document = inbox.ownerDocument;
+    document.addEventListener(
+      "click",
+      (event) => {
+        intercepted = event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    inbox.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+      }),
+    );
+    await expect(intercepted).toBe(false);
     await expect(
-      await canvas.findByRole("heading", { name: "Inbox" }),
+      canvas.getByRole("heading", { name: "Share the Crew FAQ" }),
     ).toBeVisible();
+    await followInbox(context, "/rowanfield/inbox?namespace=rowanfield");
+    await userEvent.click(canvas.getByRole("button", { name: "Allow Home" }));
+    await expect(
+      canvas.queryByRole("link", { name: "Home" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Withhold Inbox" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "Share the Crew FAQ" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("link", { name: "Back to Inbox" }),
+    ).not.toBeInTheDocument();
   },
 };

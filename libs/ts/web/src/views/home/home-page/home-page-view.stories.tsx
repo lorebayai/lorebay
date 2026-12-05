@@ -1,4 +1,4 @@
-import { expect, waitFor, within } from "storybook/test";
+import { expect, fn, waitFor, within } from "storybook/test";
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { world } from "@lorebay/ui/story-data";
@@ -621,17 +621,39 @@ export const RefusedHomeAnswer: Story = {
   },
 };
 
+const recordLayoutWrite =
+  fn<(layout: HomeLayout, scope: HomeActionScope) => void>();
+
 function ThrowingHomeEdit() {
   const session = useSpaceStorySession([]);
   const [draft, setDraft] = useState<HomeLayout>(homeData.layout);
   const [editing, setEditing] = useState(true);
-  const [calls, setCalls] = useState<readonly string[]>([]);
+  const [phase, setPhase] = useState<"ready" | "stale">("ready");
+  const [callsBeforeStale, setCallsBeforeStale] = useState<number>();
   const attempt = useRef(0);
+
   return (
-    <>
+    <div
+      onClick={(event) => {
+        if (
+          attempt.current ||
+          !(event.target instanceof Element) ||
+          event.target.closest("button")?.textContent.trim() !== "Save"
+        )
+          return;
+        flushSync(() => {
+          setCallsBeforeStale(attempt.current);
+          setPhase("stale");
+        });
+      }}
+    >
       <HomePageView
         {...homeProps()}
         canEdit
+        state={phase}
+        onRefresh={() => {
+          setPhase("ready");
+        }}
         layout={session.homeLayout ?? homeData.layout}
         queue={{ requests: [] }}
         edit={
@@ -645,10 +667,7 @@ function ThrowingHomeEdit() {
                 },
                 onSave: (layout, scope) => {
                   attempt.current += 1;
-                  setCalls((current) => [
-                    ...current,
-                    `${scope.namespaceId} · ${layout.items.map(({ kind }) => kind).join(", ")}`,
-                  ]);
+                  recordLayoutWrite(layout, scope);
                   if (attempt.current === 1)
                     throw new Error("Layout save failed");
                   session.setHomeLayout(layout);
@@ -664,34 +683,50 @@ function ThrowingHomeEdit() {
             : undefined
         }
       />
-      <output aria-label="Layout writes">
-        {calls.map((call, index) => (
-          <span key={index}>{call}</span>
-        ))}
-      </output>
-    </>
+      <output aria-label="Save frame state">{phase}</output>
+      <output aria-label="Save calls before stale">{callsBeforeStale}</output>
+    </div>
   );
 }
 
 export const ThrowingEditRetry: Story = {
   ...story("edit", false, "Retry a Home edit after its callback throws"),
+  name: "Retry a Home edit after its callback throws",
   render: () => <ThrowingHomeEdit />,
+  beforeEach: () => {
+    recordLayoutWrite.mockClear();
+  },
   play: async ({ canvas, userEvent }) => {
+    const expected: HomeLayout = {
+      ...homeData.layout,
+      items: homeData.layout.items.filter(({ kind }) => kind !== "goals"),
+    };
+    const scope = { namespaceId: world.org.slug, namespace: world.org.slug };
     await userEvent.click(
       canvas.getByRole("button", { name: "Remove My goals" }),
     );
-    await userEvent.click(canvas.getByRole("button", { name: "Save" }));
+    const save = canvas.getByRole("button", { name: "Save" });
+    await expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await expect(
+      canvas.getByLabelText("Save calls before stale"),
+    ).toHaveTextContent(/^0$/);
+    await expect(canvas.getByLabelText("Save frame state")).toHaveTextContent(
+      /^stale$/,
+    );
     await expect(await canvas.findByRole("alert")).toHaveTextContent(
       "Couldn’t save this change. Try again.",
     );
-    const writes = canvas.getByLabelText("Layout writes");
-    await expect(writes.children).toHaveLength(1);
-    const accepted = writes.firstElementChild?.textContent;
-    await expect(accepted).toMatch(/^rowanfield · /);
-    await expect(accepted).not.toContain("goals");
+    await expect(recordLayoutWrite).toHaveBeenCalledTimes(1);
+    await expect(recordLayoutWrite).toHaveBeenNthCalledWith(1, expected, scope);
+    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
+    await expect(canvas.getByLabelText("Save frame state")).toHaveTextContent(
+      /^ready$/,
+    );
+    await expect(recordLayoutWrite).toHaveBeenCalledTimes(1);
     await userEvent.click(canvas.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(writes.children).toHaveLength(2));
-    await expect(writes.lastElementChild?.textContent).toEqual(accepted);
+    await waitFor(() => expect(recordLayoutWrite).toHaveBeenCalledTimes(2));
+    await expect(recordLayoutWrite).toHaveBeenNthCalledWith(2, expected, scope);
     await expect(
       canvas.queryByRole("button", { name: "Save" }),
     ).not.toBeInTheDocument();

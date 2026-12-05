@@ -572,18 +572,22 @@ export function stepUpReceipt(
   };
 }
 
-export function ownAgentStepUp(approval: OwnAgentApproval): StepUpRequest {
+export function ownAgentStepUp(
+  approval: OwnAgentApproval,
+  namespace: string,
+  namespaceTitle: string,
+): StepUpRequest {
   const { asker } = approval;
   return {
     id: approval.id,
     requestKey: approval.requestKey,
     asker: { kind: "agent", ...asker },
     age: approval.age,
-    namespace: world.org.slug,
+    openedFrom: "Claude Code",
+    namespace,
     target: {
-      title: "Crew launch",
-      href: routePath("space", { namespace: world.org.slug, space: "crew" }),
-      spaceId: "crew",
+      title: namespaceTitle,
+      href: routePath("namespace", { namespace }),
     },
     subject: { kind: "own-agent", approval },
   };

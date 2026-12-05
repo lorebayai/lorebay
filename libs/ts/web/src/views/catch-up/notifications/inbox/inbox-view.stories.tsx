@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { expect, within } from "storybook/test";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import type { InboxStoryState } from "../../../../sample/inbox";
@@ -257,13 +258,103 @@ export const FiltersPhone: Story = {
   },
 };
 
+function MarkThroughInbox() {
+  const [boundary, setBoundary] = useState<string>();
+  return (
+    <>
+      <InboxStory
+        state="all"
+        onMarkThrough={({ namespaceId, id }) => {
+          setBoundary(`${namespaceId} · ${id}`);
+        }}
+      />
+      <output aria-label="Read through">{boundary}</output>
+    </>
+  );
+}
+
+function readButtons(
+  canvas: Parameters<NonNullable<Story["play"]>>[0]["canvas"],
+  title: RegExp,
+) {
+  const row = canvas.getByRole("button", { name: title }).closest("li");
+  if (!row) throw new Error("Missing Inbox update row");
+  return within(row);
+}
+
 export const MarkAllRead: Story = {
   ...scenario("all"),
-  name: "Mark all Inbox updates read",
-  play: async ({ canvas, userEvent }) => {
-    const mark = canvas.getByRole("button", { name: "Mark all read" });
-    await userEvent.click(mark);
-    await expect(mark).not.toBeInTheDocument();
+  name: "Mark all Inbox updates read in Oldest first",
+  render: () => <MarkThroughInbox />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const latest = /Result · .*Crew FAQ and emails/i;
+    await userEvent.click(
+      readButtons(canvas, latest).getByRole("button", { name: "Mark as read" }),
+    );
+    await expect(
+      readButtons(canvas, latest).getByRole("button", {
+        name: "Mark as unread",
+      }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole("combobox", { name: "Order" }));
+    await userEvent.click(
+      await page.findByRole("option", { name: "Oldest first" }),
+    );
+    await expect(
+      canvas.getByRole("combobox", { name: "Order" }),
+    ).toHaveTextContent("Oldest first");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Mark all read" }),
+    );
+    await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
+      /^rowanfield · result$/,
+    );
+    await expect(
+      readButtons(canvas, /Security · .*sign-in from a new browser/i).getByRole(
+        "button",
+        { name: "Mark as unread" },
+      ),
+    ).toBeVisible();
+  },
+};
+
+export const MarkOlderWindowRead: Story = {
+  ...scenario("all"),
+  name: "Mark a filtered older Inbox window read",
+  render: () => <MarkThroughInbox />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: "Kind" }));
+    await userEvent.click(
+      await page.findByRole("menuitemcheckbox", { name: "Security" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Mark all read" }),
+    );
+    await expect(canvas.getByLabelText("Read through")).toHaveTextContent(
+      /^rowanfield · security$/,
+    );
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Kind: Security" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitemcheckbox", { name: "Security" }),
+    );
+    await userEvent.keyboard("{Escape}");
+    await expect(
+      readButtons(canvas, /Result · .*Crew FAQ and emails/i).getByRole(
+        "button",
+        { name: "Mark as read" },
+      ),
+    ).toBeVisible();
+    await expect(
+      readButtons(canvas, /Security · .*sign-in from a new browser/i).getByRole(
+        "button",
+        { name: "Mark as unread" },
+      ),
+    ).toBeVisible();
   },
 };
 

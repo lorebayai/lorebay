@@ -2,9 +2,9 @@ import { Button } from "@lorebay/ui/button";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { world } from "@lorebay/ui/story-data";
 import { expect, waitFor, within } from "storybook/test";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { everySurface } from "../../../release";
-import { routePath } from "../../../routes";
+import { routePath, type RouteId } from "../../../routes";
 import { FrameWebBase } from "../../../shell/app-frame";
 import { noSpacesFrame, sampleNavigation } from "../../../sample/frame";
 import { mountedStoryFrame } from "../../../sample/frame-search";
@@ -17,6 +17,11 @@ import {
   currentPersonalSpace,
   PersonalSpaceDestination,
 } from "../../../sample/personal-space-route";
+import {
+  intersectSampleRouteScope,
+  packageRouteAddress,
+  SampleRouteScope,
+} from "../../../sample/sample-destination";
 import { personalSettingsLinks } from "../../../sample/personal-settings-links";
 import { sampleReader } from "../../../sample/story-account";
 import { refuseClipboard } from "../../../sample/story-clipboard";
@@ -35,6 +40,7 @@ type Scenario =
   | "no-access"
   | "offline"
   | "offline-cached"
+  | "read-only"
   | "updates"
   | "worst-case"
   | "other-reader"
@@ -47,12 +53,18 @@ const withoutPersonalSpaces = new Set(
 function PersonalLandingStory({
   initial,
   phone = false,
-  webBase = "",
+  webBase: suppliedBase,
 }: {
   initial: Scenario;
   phone?: boolean;
   webBase?: string;
 }) {
+  const inheritedBase = useContext(FrameWebBase);
+  const webBase = suppliedBase ?? inheritedBase;
+  const inheritedScope = useContext(SampleRouteScope);
+  const sourceScope = intersectSampleRouteScope(inheritedScope, {
+    released: initial === "updates" ? withoutPersonalSpaces : undefined,
+  });
   const personalStart: PersonalStart =
     initial === "home-setup"
       ? "first-space"
@@ -68,18 +80,24 @@ function PersonalLandingStory({
   const reader = alternate && sampleReader(alternate);
   const session = useSpaceStorySession([], undefined, personalStart, reader);
   const { space } = currentPersonalSpace(session);
-  const [href, setHref] = useState(
+  const initialHref =
     initial === "personal-space"
       ? space.href
       : initial === "personal-home" || initial === "home-setup"
         ? routePath("home")
-        : session.personalNamespace.href,
-  );
-  const [visited, setVisited] = useState<string>();
+        : session.personalNamespace.href;
+  const [visit, setVisit] = useState<{
+    href: string;
+    scope: typeof sourceScope;
+  }>();
   const [state, setState] = useState(initial);
+  const retainedScope = intersectSampleRouteScope(sourceScope, visit?.scope);
+  const retained = visit && packageRouteAddress(visit.href, retainedScope);
+  const href = retained?.href ?? initialHref;
+  const scope = retained ? retainedScope : sourceScope;
   function navigate(next: string) {
-    setVisited(next);
-    setHref(next);
+    const target = packageRouteAddress(next, scope);
+    if (target) setVisit({ href: target.href, scope });
   }
   const retry = () => {
     setState("empty");
@@ -93,11 +111,14 @@ function PersonalLandingStory({
     onSignOut: () => {
       navigate(routePath("sign_in"));
     },
-    released: state === "updates" ? withoutPersonalSpaces : undefined,
+    ...scope,
     onNavigate: navigate,
   };
-  const landingState: PersonalLandingState | undefined =
-    state === "loading"
+  const directLanding =
+    href === session.personalNamespace.href || href === routePath("home");
+  const landingState: PersonalLandingState | undefined = !directLanding
+    ? undefined
+    : state === "loading"
       ? { state }
       : state === "unknown" || state === "no-access"
         ? { state, backHref: session.personalNamespace.href }
@@ -105,23 +126,26 @@ function PersonalLandingStory({
           ? { state, onRetry: retry }
           : state === "offline-cached"
             ? { state, onRetry: retry, onCreateSpace: retry }
-            : state === "updates"
-              ? {
-                  state: "ready",
-                  updates: [
-                    {
-                      id: "launch-notes",
-                      title: "Launch notes prepared",
-                      detail: "Harbor prepared the launch notes you approved.",
-                    },
-                  ],
-                }
-              : undefined;
+            : state === "read-only"
+              ? { state: "ready" }
+              : initial === "updates"
+                ? {
+                    state: "ready",
+                    updates: [
+                      {
+                        id: "launch-notes",
+                        title: "Launch notes prepared",
+                        detail:
+                          "Harbor prepared the launch notes you approved.",
+                      },
+                    ],
+                  }
+                : undefined;
   const mounted = mountedStoryFrame(
     {
       ...frame,
       onNavigate: (next) => {
-        if (landingState) retry();
+        if (state === "unknown" || state === "no-access") retry();
         navigate(next);
       },
     },
@@ -130,46 +154,51 @@ function PersonalLandingStory({
   const navigation = sampleNavigation(frame, mounted.onNavigate);
   return (
     <FrameWebBase.Provider value={webBase}>
-      {webBase && <output aria-label="Current address">{visited}</output>}
-      {state === "stale-create" && (
-        <Button
-          onClick={() => {
-            session.setPersonalSettings(() => ({
-              ...personalSpaceData("Field draft"),
-              deleted: true,
-            }));
-          }}
-        >
-          Refresh the space list
-        </Button>
-      )}
-      {landingState ? (
-        <PersonalLandingView
-          {...landingState}
-          frame={mounted}
-          navigation={navigation}
-          phone={phone}
-          location="spaces"
-        />
-      ) : href === session.personalNamespace.href ||
-        (initial === "home-setup" && href === routePath("home")) ? (
-        <PersonalNamespaceStory
-          session={session}
-          phone={phone}
-          navigate={navigate}
-          location={href === routePath("home") ? "home" : "spaces"}
-        />
-      ) : (
-        <PersonalSpaceDestination
-          href={href}
-          phone={phone}
-          session={session}
-          navigate={navigate}
-          onBack={() => {
-            navigate(session.personalNamespace.href);
-          }}
-        />
-      )}
+      <SampleRouteScope.Provider value={scope}>
+        {webBase && <output aria-label="Current address">{href}</output>}
+        {webBase && (
+          <output aria-label="Delivered address">{visit?.href}</output>
+        )}
+        {state === "stale-create" && (
+          <Button
+            onClick={() => {
+              session.setPersonalSettings(() => ({
+                ...personalSpaceData("Field draft"),
+                deleted: true,
+              }));
+            }}
+          >
+            Refresh the space list
+          </Button>
+        )}
+        {landingState ? (
+          <PersonalLandingView
+            {...landingState}
+            frame={mounted}
+            navigation={navigation}
+            phone={phone}
+            location={href === routePath("home") ? "home" : "spaces"}
+          />
+        ) : href === session.personalNamespace.href ||
+          (initial === "home-setup" && href === routePath("home")) ? (
+          <PersonalNamespaceStory
+            session={session}
+            phone={phone}
+            navigate={navigate}
+            location={href === routePath("home") ? "home" : "spaces"}
+          />
+        ) : (
+          <PersonalSpaceDestination
+            href={href}
+            phone={phone}
+            session={session}
+            navigate={navigate}
+            onBack={() => {
+              navigate(session.personalNamespace.href);
+            }}
+          />
+        )}
+      </SampleRouteScope.Provider>
     </FrameWebBase.Provider>
   );
 }
@@ -311,6 +340,133 @@ export const CreatePersonalSpace: Story = {
   },
 };
 
+async function openCreateForm(
+  {
+    canvas,
+    canvasElement,
+    userEvent,
+  }: Parameters<NonNullable<Story["play"]>>[0],
+  phone: boolean,
+) {
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(canvas.getByRole("button", { name: "Create a space" }));
+  const name = await page.findByRole("textbox", { name: "Name" });
+  await expect(name).toBeVisible();
+  if (phone)
+    await expect(name.closest("form")).toHaveAttribute("data-phone", "true");
+  else await expect(name.closest("form")).not.toHaveAttribute("data-phone");
+  await expect(
+    page.getByRole("button", { name: "Create space" }),
+  ).toBeVisible();
+}
+
+export const CreatePersonalSpaceForm: Story = {
+  ...story("empty", "Create a personal space"),
+  name: "Create a personal space",
+  play: async (context) => openCreateForm(context, false),
+};
+
+export const CreatePersonalSpaceFormPhone: Story = {
+  ...story("empty", "Create a personal space", true),
+  name: "Create a personal space on a phone",
+  play: async (context) => openCreateForm(context, true),
+};
+
+async function readOnlyLanding({
+  canvas,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  await expect(
+    canvas.getByRole("heading", { name: /no spaces yet/i }),
+  ).toBeVisible();
+  await expect(
+    canvas.queryByRole("button", { name: "Create a space" }),
+  ).not.toBeInTheDocument();
+  await expect(canvas.queryByText(/offline/i)).not.toBeInTheDocument();
+}
+
+export const ReadOnly: Story = {
+  ...story("read-only", "Read only"),
+  name: "Read only",
+  play: readOnlyLanding,
+};
+
+export const ReadOnlyPhone: Story = {
+  ...story("read-only", "Read only", true),
+  name: "Read only on a phone",
+  play: readOnlyLanding,
+};
+
+function ScopedPersonalLanding() {
+  const [routes, setRoutes] = useState<readonly RouteId[]>([
+    "namespace",
+    "home",
+  ]);
+  return (
+    <FrameWebBase.Provider value="/rowanfield">
+      <SampleRouteScope.Provider value={{ restrictedTo: routes }}>
+        <Button
+          onClick={() => {
+            setRoutes(["namespace", "home", "inbox"]);
+          }}
+        >
+          Allow Inbox
+        </Button>
+        <Button
+          onClick={() => {
+            setRoutes(["namespace", "inbox"]);
+          }}
+        >
+          Withhold Home
+        </Button>
+        <PersonalLandingStory initial="updates" />
+      </SampleRouteScope.Provider>
+    </FrameWebBase.Provider>
+  );
+}
+
+export const ScopedUpdates: Story = {
+  ...story("updates", "Keep personal landing scope when routes change"),
+  name: "Keep personal landing scope when routes change",
+  render: () => <ScopedPersonalLanding />,
+  play: async ({ canvas, userEvent }) => {
+    const home = canvas.getByRole("link", { name: "Home" });
+    await expect(home).toHaveAttribute("href", "/rowanfield/home");
+    await expect(
+      canvas.queryByRole("link", { name: "Inbox" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(home);
+    await expect(canvas.getByLabelText("Current address")).toHaveTextContent(
+      /^\/home$/,
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Allow Inbox" }));
+    await expect(
+      canvas.queryByRole("link", { name: "Inbox" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.getByRole("heading", { name: "Inbox updates" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "Create a space" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Withhold Home" }),
+    );
+    await expect(
+      canvas.queryByRole("link", { name: "Home" }),
+    ).not.toBeInTheDocument();
+    await expect(canvas.getByRole("link", { name: "Inbox" })).toHaveAttribute(
+      "href",
+      "/rowanfield/inbox",
+    );
+    await expect(
+      canvas.getByRole("heading", { name: "Inbox updates" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "Create a space" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
 export const StaleCreate: Story = {
   ...story("stale-create", "Refuse a stale create form"),
   play: async ({ canvas, canvasElement, userEvent }) => {
@@ -338,7 +494,7 @@ export const PersonalSpaceMountedHome: Story = {
     const home = await canvas.findByRole("link", { name: "Home" });
     await expect(home).toHaveAttribute("href", "/rowanfield/home");
     await userEvent.click(home);
-    await expect(canvas.getByLabelText("Current address")).toHaveTextContent(
+    await expect(canvas.getByLabelText("Delivered address")).toHaveTextContent(
       /^\/home$/,
     );
   },
@@ -351,7 +507,7 @@ export const PersonalHomeMountedHome: Story = {
     const home = await canvas.findByRole("link", { name: "Home" });
     await expect(home).toHaveAttribute("href", "/rowanfield/home");
     await userEvent.click(home);
-    await expect(canvas.getByLabelText("Current address")).toHaveTextContent(
+    await expect(canvas.getByLabelText("Delivered address")).toHaveTextContent(
       /^\/home$/,
     );
   },
@@ -463,3 +619,40 @@ export const ConnectionCommandCopyRefused = toolCopy(
   /codex mcp add lorebay/,
   { connect: true, counted: true },
 );
+
+export const ScopedOfflineRetry: Story = {
+  ...story("offline-cached", "Retry a restricted personal landing"),
+  name: "Retry a restricted personal landing",
+  render: () => (
+    <FrameWebBase.Provider value="/rowanfield">
+      <SampleRouteScope.Provider
+        value={{
+          released: withoutPersonalSpaces,
+          restrictedTo: ["namespace", "home"],
+        }}
+      >
+        <PersonalLandingStory initial="offline-cached" />
+      </SampleRouteScope.Provider>
+    </FrameWebBase.Provider>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByRole("link", { name: "Home" })).toHaveAttribute(
+      "href",
+      "/rowanfield/home",
+    );
+    await expect(
+      canvas.queryByRole("link", { name: "Inbox" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
+    await expect(
+      await canvas.findByRole("heading", { name: "Inbox updates" }),
+    ).toBeVisible();
+    await expect(canvas.queryByText(/offline/i)).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("link", { name: "Inbox" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("button", { name: "Create a space" }),
+    ).not.toBeInTheDocument();
+  },
+};
