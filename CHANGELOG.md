@@ -496,6 +496,10 @@ that depends on a crate under `libs/rust/` can observe.
   `FromRef<AppState> for RendererState` implementation. Remove the empty
   renderer router from Host composition and drop its state wiring. Use the
   `PreviewRenderer` port to supply a renderer adapter.
+- **Breaking:** `PreviewRenderer::render` takes a `RenderRequest` and streams
+  the rendition, then its facts.
+- Add the renderer sidecar (`lorebay-renderer serve`, feature `sidecar`) with
+  PDF renditions in a sandbox with no network, and its HTTP client.
 - **Breaking:** `lorebay_http::purge_expired_idempotency` is removed. Remove
   its call sites. The server drops its no-op idempotency purge job.
 - `lorebay_database::RetentionRule` names a `table` and `age_column` and

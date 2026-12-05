@@ -1,0 +1,10 @@
+**
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!libs/rust/**
+!services/daemon/**
+!apps/cli/**
+**/target
+**/.git
+**/.env*

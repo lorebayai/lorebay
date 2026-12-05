@@ -3,4 +3,42 @@ layer: "library"
 
 fileGroups:
   rust:
+    - "/libs/rust/config/src/**/*"
+    - "/libs/rust/database/src/**/*"
+    - "/libs/rust/http/src/**/*"
+    - "/libs/rust/problem/src/**/*"
+    - "/libs/rust/telemetry/src/**/*"
     - "/libs/rust/types/src/**/*"
+
+tasks:
+  build:
+    command: "cargo build --features sidecar --locked"
+    options:
+      mergeArgs: "replace"
+  image:
+    toolchains: ["system"]
+    script: "docker build --build-arg PROFILE=dev --tag lorebay-renderer:test --file Dockerfile ../../.. && docker build --tag lorebay-renderer-probe:test tests/probe"
+    inputs:
+      - "@group(rust)"
+      - "Dockerfile"
+      - "Dockerfile.dockerignore"
+      - "tests/probe/**/*"
+    options:
+      # The output is a local Docker image, which moon can neither hash nor restore.
+      cache: false
+  integration:
+    deps: ["~:image"]
+    env:
+      LOREBAY_TEST_DATABASE: sqlite
+    options:
+      cache: false
+  integration-postgres:
+    command: "cargo test --test api --locked"
+    deps: ["~:image"]
+    env:
+      LOREBAY_TEST_DATABASE: postgres
+    inputs:
+      - "@group(rust)"
+      - "@group(rust-tests)"
+    options:
+      cache: false
