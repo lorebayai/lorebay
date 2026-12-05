@@ -10,6 +10,7 @@ import { isReleased } from "../release";
 import { routes, type RouteId } from "../routes";
 import type { ConfirmationKind } from "./auth";
 import { requestAddress } from "./address";
+import { WebApiError } from "./caller";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
@@ -34,6 +35,14 @@ export function inboxNavigation(mode: ReturnType<NavMode> | undefined) {
   return {
     kind: mode && !mode.entries.includes("inbox") ? "denied" : "open",
   } as const;
+}
+
+export function isInboxScopeDenial(error: unknown): boolean {
+  return (
+    error instanceof WebApiError &&
+    error.kind === "problem" &&
+    (error.status === 403 || error.status === 404)
+  );
 }
 
 export const readInboxAccess = cache(async () => {

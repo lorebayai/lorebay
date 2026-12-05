@@ -47,10 +47,10 @@ export async function getAccessToken(): Promise<string | null> {
   return (await readSession())?.accessToken ?? null;
 }
 
-function signInAddress(
+export function signInAddress(
   bases: Bases,
   path: string,
-  entry: "sign_in" | "second_step",
+  entry: "sign_in" | "second_step" = "sign_in",
 ) {
   const address = webAddress(bases, routePath(entry));
   address.searchParams.set("next", path);

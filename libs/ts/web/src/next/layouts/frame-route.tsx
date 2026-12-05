@@ -1,5 +1,6 @@
 "use client";
 
+import { AppShell } from "@lorebay/ui/app-shell";
 import { Button } from "@lorebay/ui/button";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
@@ -110,6 +111,26 @@ function pageArea(id: RouteId | undefined, inNamespace: boolean) {
   )
     return "settings";
   return inNamespace ? "spaces" : "inbox";
+}
+
+export function UnavailableInboxFrame({
+  brand,
+  children,
+}: {
+  brand: string;
+  children: ReactNode;
+}) {
+  return (
+    <AppShell
+      areas={[]}
+      phoneTabs={[]}
+      breadcrumb={brand}
+      phoneIdentity={() => brand}
+      search={() => null}
+    >
+      {children}
+    </AppShell>
+  );
 }
 
 export default function FrameRoute({

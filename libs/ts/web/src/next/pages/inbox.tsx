@@ -1,4 +1,5 @@
 import { host } from "@host";
+import { notFound } from "next/navigation";
 
 import { routePath } from "../../routes";
 import {
@@ -8,12 +9,10 @@ import {
 } from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
-import { readInboxAccess } from "../../server/gate";
-import { pageNamespace } from "../../server/namespace";
+import { isInboxScopeDenial, readInboxAccess } from "../../server/gate";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
-  requireViewer,
 } from "../../server/session";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import { AddressStateView } from "../../shell/not-found/address-state-view";
@@ -35,8 +34,7 @@ async function inboxPage(query: Search) {
   const access = await readInboxAccess();
   if (access.kind === "notice")
     return { kind: "notice" as const, address: access.address };
-  if (access.kind === "denied")
-    return { kind: "failed" as const, detail: undefined };
+  if (access.kind === "denied") notFound();
   const { viewer, namespace } = access;
   const tab = query.view === "all" ? "all" : "waiting";
   const order =
@@ -82,16 +80,14 @@ export default async function InboxPage({
     requestAddress(),
     readInboxDocumentRestriction(),
   ]);
-  if (restriction === "denied") {
-    await requireViewer(address);
-    await pageNamespace();
+  if (restriction === "denied" || restriction === "scope-denied")
     return <ShellNotFoundPage />;
-  }
   const result =
     restriction === "unavailable"
       ? { kind: "failed" as const, detail: undefined }
       : await inboxPage(await searchParams).catch((error: unknown) => {
           endSessionOnRefusal(error, address);
+          if (isInboxScopeDenial(error)) notFound();
           if (
             !(error instanceof AccountStoreUnreachable) &&
             !(error instanceof WebApiError)
@@ -101,6 +97,7 @@ export default async function InboxPage({
             error instanceof WebApiError &&
             error.kind === "problem" &&
             error.status < 500 &&
+            error.status !== 429 &&
             error.status !== 422
           )
             throw error;

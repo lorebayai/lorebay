@@ -35,9 +35,9 @@ import {
   WebApiError,
 } from "./caller";
 import { getConfig } from "./config";
-import { inboxNavigation } from "./gate";
+import { inboxNavigation, isInboxScopeDenial } from "./gate";
 import { collectNamespaces, resolveNamespace } from "./namespace";
-import { sessionRefusalAddress } from "./session";
+import { sessionRefusalAddress, signInAddress } from "./session";
 import {
   deviceCookie,
   sessionCookie,
@@ -139,7 +139,7 @@ async function refreshChanges(
   request: NextRequest,
 ): Promise<{
   session: SessionState["kind"];
-  verified?: Extract<SessionState, { kind: "signed_in" }>;
+  verified?: Extract<SessionState, { kind: "signed_in" }> | null;
   changes?: CookieChanges;
 }> {
   const cookies = Object.fromEntries(
@@ -160,6 +160,7 @@ async function refreshChanges(
     };
   return {
     session: result.kind === "unreachable" ? "unreachable" : session.kind,
+    verified: session.expiresAt.getTime() > Date.now() ? session : null,
   };
 }
 
@@ -264,6 +265,8 @@ async function preflightInbox(
         surfaces: () => Promise.resolve(surfaces),
       },
     );
+    if (result.kind === "unknown" && result.coreDenied)
+      return { kind: "scope-denied" };
     if (result.kind !== "current") return;
     context = {
       namespace: result.namespace,
@@ -275,7 +278,10 @@ async function preflightInbox(
     if (!(error instanceof WebApiError)) throw error;
     const refusal = sessionRefusalAddress(bases, error, address);
     if (refusal) return { kind: "redirect", address: refusal };
-    if (error.kind !== "problem" || error.status >= 500)
+    if (error.kind === "problem" && error.status === 401)
+      return { kind: "redirect", address: signInAddress(bases, address) };
+    if (isInboxScopeDenial(error)) return { kind: "scope-denied" };
+    if (error.kind !== "problem" || error.status >= 500 || error.status === 429)
       return { kind: "unavailable" };
     return;
   }
@@ -325,7 +331,6 @@ export function createProxy(
       else request.cookies.set(change.name, change.value);
     }
     const preflight =
-      host.restrictedTo &&
       (request.method === "GET" || request.method === "HEAD") &&
       !request.headers.has("next-action") &&
       mountedRoute === "inbox"
@@ -337,9 +342,14 @@ export function createProxy(
               namespace,
               verified.accessToken,
             )
-          : session === "unreachable"
-            ? { kind: "unavailable" as const }
-            : undefined
+          : verified === null
+            ? {
+                kind: "redirect" as const,
+                address: signInAddress(host.bases, address),
+              }
+            : session === "unreachable"
+              ? { kind: "unavailable" as const }
+              : undefined
         : undefined;
     const document =
       nonce && accountRoute
@@ -385,7 +395,10 @@ export function createProxy(
       preflight?.kind === "redirect"
         ? NextResponse.redirect(preflight.address)
         : NextResponse.next({
-            status: preflight?.kind === "denied" ? 404 : undefined,
+            status:
+              preflight?.kind === "denied" || preflight?.kind === "scope-denied"
+                ? 404
+                : undefined,
             request: { headers },
           });
     if (changes) {

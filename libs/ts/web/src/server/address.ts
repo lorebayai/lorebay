@@ -8,13 +8,18 @@ export const addressHeader = "x-lorebay-address";
 export const namespaceHeader = "x-lorebay-namespace";
 export const inboxDocumentHeader = "x-lorebay-inbox-document";
 
-export type InboxDocumentRestriction = "denied" | "unavailable";
+export type InboxDocumentRestriction =
+  "denied" | "scope-denied" | "unavailable";
 
 export async function readInboxDocumentRestriction(): Promise<
   InboxDocumentRestriction | undefined
 > {
   const restriction = (await headers()).get(inboxDocumentHeader);
-  if (restriction === "denied" || restriction === "unavailable")
+  if (
+    restriction === "denied" ||
+    restriction === "scope-denied" ||
+    restriction === "unavailable"
+  )
     return restriction;
 }
 

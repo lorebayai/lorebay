@@ -111,7 +111,7 @@ function movedAddress(
 type NamespaceResolution =
   | { kind: "current"; namespace: PageNamespace }
   | { kind: "move"; address: string }
-  | { kind: "unknown" };
+  | { kind: "unknown"; coreDenied?: true };
 
 export async function resolveNamespace(
   {
@@ -137,10 +137,13 @@ export async function resolveNamespace(
 ): Promise<NamespaceResolution> {
   let pendingList: Promise<readonly Namespace[]> | undefined;
   const listOnce = () => (pendingList ??= list());
-  async function unknownNamespace(): Promise<NamespaceResolution> {
+  async function unknownNamespace(
+    coreDenied?: true,
+  ): Promise<NamespaceResolution> {
     const move =
       currentId &&
       (await lostAddress(await listOnce(), currentId, bases, surfaces));
+    if (!move && coreDenied) return { kind: "unknown", coreDenied };
     return move ? { kind: "move", address: move } : { kind: "unknown" };
   }
   let slug = requested;
@@ -176,7 +179,9 @@ export async function resolveNamespace(
     };
   } catch (error) {
     if (error instanceof WebApiError && error.code === "not_found.generic")
-      return unknownNamespace();
+      return unknownNamespace(
+        error.kind === "problem" && error.status === 404 ? true : undefined,
+      );
     throw error;
   }
 }
