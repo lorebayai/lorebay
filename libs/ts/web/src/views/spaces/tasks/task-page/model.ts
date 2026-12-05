@@ -1,6 +1,75 @@
+import type { InboxDecision } from "../../../../api/requests";
 import type { DecisionReview } from "../../../../api/decision-review";
-import type { DecisionDetails } from "../../requests/request";
+import { viewStateKey } from "../../../../shell/route-navigation";
+import type { DecisionDetails, Option } from "../../requests/request";
 import { isOtherTaskKey } from "./task-verdict-reason";
+
+export type QuestionBinding = {
+  namespace: string;
+  spaceId: string;
+  recordId: string;
+  requestId: string;
+  version: number;
+  wording: string;
+  options?: readonly Option[];
+};
+
+export type QuestionPick = { subject: QuestionBinding; optionId: string };
+
+export function questionBinding(
+  namespace: string,
+  spaceId: string,
+  recordId: string,
+  request: {
+    id: string;
+    version?: number;
+    wording: string;
+    options?: readonly Option[];
+  },
+): QuestionBinding | undefined {
+  const { id, version, wording, options } = request;
+  if (!id || !version || !Number.isSafeInteger(version) || version <= 0) return;
+  return {
+    namespace,
+    spaceId,
+    recordId,
+    requestId: id,
+    version,
+    wording,
+    options,
+  };
+}
+
+export function questionBindingKey(subject: QuestionBinding) {
+  return viewStateKey(
+    subject.namespace,
+    subject.spaceId,
+    subject.recordId,
+    subject.requestId,
+    subject.version,
+    subject.wording,
+    subject.options &&
+      viewStateKey(
+        ...subject.options.map(({ id, label, recommended }) =>
+          viewStateKey(id, label, recommended),
+        ),
+      ),
+  );
+}
+
+export function matchedQuestion(
+  current: QuestionBinding | undefined,
+  received: QuestionBinding | undefined,
+  optionId?: string,
+) {
+  return (
+    !!current &&
+    !!received &&
+    questionBindingKey(current) === questionBindingKey(received) &&
+    (optionId === undefined ||
+      !!current.options?.some(({ id }) => id === optionId))
+  );
+}
 
 export type BoundTaskResult = {
   spaceId: string;
@@ -90,6 +159,7 @@ export interface Ask {
   meanwhile?: string;
   fallback?: string;
   approval?: {
+    decisions?: readonly InboxDecision[];
     amount: string;
     payee: string;
     period: string;

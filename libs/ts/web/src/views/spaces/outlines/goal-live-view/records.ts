@@ -1,3 +1,9 @@
+import type { BoundResultAuthority } from "../../requests/step-up/model";
+import type { InboxOperation } from "../../../../api/requests";
+import type {
+  BoundTaskResult,
+  QuestionBinding,
+} from "../../tasks/task-page/model";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { DecisionDetails } from "../../requests/request";
 import type { Request } from "../../requests/request";
@@ -41,6 +47,9 @@ export interface Ask {
   barTitle?: string;
   answeredRecord?: { title: string; href: string };
   request: Request & { achievement?: ConfirmationEvidence };
+  targetId?: string;
+  taskResult?: BoundTaskResult;
+  resultAuthority?: BoundResultAuthority;
   waitsOn?: string;
   why?: string;
   fallback?: string;
@@ -53,6 +62,8 @@ export interface Decision {
   /** Only a picked option can be taken back. */
   picked?: boolean;
   optionId?: string;
+  question?: QuestionBinding;
+  operation?: InboxOperation;
   reason?: string;
   evidenceRevision?: string;
   details?: DecisionDetails;

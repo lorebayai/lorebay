@@ -1,6 +1,5 @@
 import { Button } from "@lorebay/ui/button";
 import { StepUpView } from "../../requests/step-up/step-up-view";
-import { routeIsVisible } from "../../../../shell/route-navigation";
 import { Field, FieldLabel } from "@lorebay/ui/field";
 import { TaskLink as Link } from "./frame";
 import { Textarea } from "@lorebay/ui/textarea";
@@ -49,9 +48,33 @@ export function ApprovalStepUp({ view }: { view: TaskView }) {
     stepUp.namespace !== view.namespace
   )
     return null;
+  const pending = stepUp.view.state === "pending" ? stepUp.view : undefined;
+  const subject = pending?.request.subject;
+  if (!pending || subject?.kind !== "gate" || !subject.authority) return null;
+  const authority = {
+    ...subject.authority,
+    decisions:
+      ask.approval?.decisions?.filter(
+        ({ operation, bound }) =>
+          operation === "approve_request" && bound.version === ask.version,
+      ) ?? [],
+  };
   return (
     <StepUpView
       {...stepUp}
+      view={{
+        ...pending,
+        request: { ...pending.request, subject: { ...subject, authority } },
+      }}
+      onDecide={(intent) => {
+        if (
+          intent.action === "confirm" &&
+          intent.operation === "approve_request" &&
+          intent.requestId === ask.id &&
+          intent.version === ask.version
+        )
+          stepUp.onDecide(intent);
+      }}
       navigation={view.navigation}
       webBase={view.webBase}
       onBack={() => {
@@ -62,22 +85,18 @@ export function ApprovalStepUp({ view }: { view: TaskView }) {
 }
 
 export function ApprovalControls({ view, ask }: { view: TaskView; ask: Ask }) {
+  return (
+    <ScopedApproval key={view.approvalKey || ask.id} view={view} ask={ask} />
+  );
+}
+
+function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   const [declining, setDeclining] = useState(false);
   const [reason, setReason] = useState("");
   const approval = ask.approval;
   if (!approval) return null;
-  const { amount, payee, gate } = approval;
-  const eligible =
-    !gate ||
-    (!!view.approvalStepUp &&
-      view.approvalStepUp.requestId === ask.id &&
-      routeIsVisible(view.navigation, "step_up_link"));
+  const eligible = view.canApprovePayment || !!view.approvalStepUp;
   const { answerRecord } = view;
-
-  function finish(words: string) {
-    view.answer(ask, { text: words });
-    setDeclining(false);
-  }
 
   return (
     <>
@@ -87,12 +106,13 @@ export function ApprovalControls({ view, ask }: { view: TaskView; ask: Ask }) {
           {answerRecord.words} · {view.scene.viewer} · {answerRecord.date} ·{" "}
           {answerRecord.channel}
         </p>
-      ) : declining ? (
+      ) : declining && view.canDeclinePayment ? (
         <form
           className={approvalCss.form}
           onSubmit={(event) => {
             event.preventDefault();
-            finish(reason.trim() ? `Declined · ${reason.trim()}` : "Declined");
+            view.decidePayment("decline_request", reason);
+            setDeclining(false);
           }}
           onKeyDown={(event) => {
             if (event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -147,23 +167,29 @@ export function ApprovalControls({ view, ask }: { view: TaskView; ask: Ask }) {
             size={view.buttonSize}
             data-approval-approve=""
             disabled={!eligible}
-            aria-haspopup={gate ? "dialog" : undefined}
+            aria-haspopup={
+              !view.canApprovePayment && view.approvalStepUp
+                ? "dialog"
+                : undefined
+            }
             onClick={() => {
               if (!eligible) return;
-              if (gate) view.setStepUp(true);
-              else finish(`Approved ${amount} to ${payee}`);
+              if (view.canApprovePayment) view.decidePayment("approve_request");
+              else view.setStepUp(true);
             }}
           >
             Approve
           </Button>
-          <Button
-            size={view.buttonSize}
-            onClick={() => {
-              setDeclining(true);
-            }}
-          >
-            Decline…
-          </Button>
+          {view.canDeclinePayment && (
+            <Button
+              size={view.buttonSize}
+              onClick={() => {
+                setDeclining(true);
+              }}
+            >
+              Decline…
+            </Button>
+          )}
         </div>
       )}
     </>

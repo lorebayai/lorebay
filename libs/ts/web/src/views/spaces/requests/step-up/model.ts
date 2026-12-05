@@ -1,6 +1,11 @@
 import { viewStateKey } from "../../../../shell/route-navigation";
 import type { AgentMarkProps } from "@lorebay/ui/agent-mark";
 import type { OwnAgentApproval } from "../own-agent-approval/model";
+import {
+  requiresInboxHandoff,
+  type InboxDecision,
+  type InboxOperation,
+} from "../../../../api/requests";
 import type { DecisionReview } from "../../../../api/decision-review";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
 import type { DecisionDetails, Option, Target } from "../request";
@@ -22,11 +27,162 @@ type Decision = {
 };
 
 type Change = { before: string; after: string; version: string };
-type CheckWording = {
-  words: string;
-  source: "owner" | "inferred";
-  state: string;
+export type KnowledgeProposalBinding = {
+  spaceId: string;
+  requestId: string;
+  batchKey: string;
+  entryId: string;
+  proposalId: string;
+  hash: string;
 };
+
+export type BoundKnowledgeReview = {
+  binding: KnowledgeProposalBinding;
+  review: Extract<DecisionReview, { kind: "knowledge" }>;
+  decisions: readonly InboxDecision[];
+};
+
+export type BoundResultAuthority = {
+  requestId: string;
+  taskId: string;
+  version: number;
+  decisions: readonly InboxDecision[];
+};
+
+type ResultOperation = "accept_task" | "return_task" | "decline_task";
+type KnowledgeOperation = "approve_knowledge" | "decline_knowledge";
+
+export function hasBoundDecision(
+  decisions: readonly InboxDecision[],
+  operation: InboxOperation,
+  bound: Readonly<Record<string, string | number>>,
+  focused: boolean,
+) {
+  return decisions.some(
+    (decision) =>
+      decision.operation === operation &&
+      Object.entries(bound).every(
+        ([key, value]) => decision.bound[key] === value,
+      ) &&
+      (focused || !requiresInboxHandoff(decision)),
+  );
+}
+
+export function canDecideResult(
+  authority: BoundResultAuthority | undefined,
+  requestId: string,
+  taskId: string,
+  version: number,
+  operation: ResultOperation,
+  focused: boolean,
+) {
+  return (
+    !!authority &&
+    authority.requestId === requestId &&
+    authority.taskId === taskId &&
+    authority.version === version &&
+    hasBoundDecision(
+      authority.decisions,
+      operation,
+      { task: taskId, version },
+      focused,
+    )
+  );
+}
+
+export function resultAuthorityKey(authority?: BoundResultAuthority) {
+  if (!authority) return;
+  const { requestId, taskId, version, decisions } = authority;
+  return viewStateKey(
+    requestId,
+    taskId,
+    version,
+    ...decisions.map((decision) =>
+      viewStateKey(
+        decision.operation,
+        typeof decision.bound.task === "string"
+          ? decision.bound.task
+          : undefined,
+        typeof decision.bound.version === "number"
+          ? decision.bound.version
+          : undefined,
+        decision.requires_step_up,
+        decision.channel_limit,
+      ),
+    ),
+  );
+}
+
+export function knowledgeBindingKey(binding: KnowledgeProposalBinding) {
+  return viewStateKey(
+    binding.spaceId,
+    binding.requestId,
+    binding.batchKey,
+    binding.entryId,
+    binding.proposalId,
+    binding.hash,
+  );
+}
+
+export function matchedKnowledgeProposal(subject: BoundKnowledgeReview) {
+  const { binding, review } = subject;
+  if (
+    !binding.requestId ||
+    !binding.batchKey ||
+    !binding.entryId ||
+    !binding.proposalId ||
+    !binding.hash
+  )
+    return;
+  const matches = review.proposals.filter(
+    ({ id }) => id === binding.proposalId,
+  );
+  if (matches.length !== 1) return;
+  const [proposal] = matches;
+  if (
+    proposal?.request.id === binding.requestId &&
+    proposal.request.key === binding.batchKey &&
+    proposal.entry.id === binding.entryId &&
+    proposal.change.hash === binding.hash
+  )
+    return proposal;
+}
+
+export function canDecideKnowledge(
+  subject: BoundKnowledgeReview,
+  operation: KnowledgeOperation,
+  focused: boolean,
+) {
+  const proposal = matchedKnowledgeProposal(subject);
+  return (
+    !!proposal &&
+    proposal.state === "open" &&
+    proposal.complete &&
+    !proposal.out_of_date &&
+    (!proposal.rule_change || focused) &&
+    Array.isArray(proposal.change.difference) &&
+    (proposal.change.entry === null ||
+      typeof proposal.change.entry.body === "string") &&
+    hasBoundDecision(
+      subject.decisions,
+      operation,
+      { proposal: proposal.id, hash: proposal.change.hash },
+      focused,
+    )
+  );
+}
+
+export function knowledgeDecisionKey(subject: BoundKnowledgeReview) {
+  const proposal = matchedKnowledgeProposal(subject);
+  return viewStateKey(
+    knowledgeBindingKey(subject.binding),
+    proposal?.state,
+    canDecideKnowledge(subject, "approve_knowledge", false),
+    canDecideKnowledge(subject, "decline_knowledge", false),
+    canDecideKnowledge(subject, "approve_knowledge", true),
+    canDecideKnowledge(subject, "decline_knowledge", true),
+  );
+}
 
 type Subject =
   | ({
@@ -35,6 +191,11 @@ type Subject =
       payee: string;
       period: string;
       gate: string;
+      authority?: {
+        requestId: string;
+        version: number;
+        decisions: readonly InboxDecision[];
+      };
     } & Decision)
   | ({
       kind: "removal";
@@ -49,12 +210,14 @@ type Subject =
       result: Extract<DecisionReview, { kind: "result" }>;
       taskId: string;
       boundVersion: number;
+      authority?: BoundResultAuthority;
       declineTitle: string;
       changesTitle: string;
     } & Decision)
   | ({
       kind: "rule";
       change: Change;
+      knowledge?: BoundKnowledgeReview;
       placement: string;
       similar?: readonly string[];
       effects: readonly string[];
@@ -62,12 +225,11 @@ type Subject =
     } & Decision)
   | ({
       kind: "goal-change";
-      version: string;
       termsVersion: number;
-      checkId: string;
-      before: CheckWording;
-      after: CheckWording;
-      effect: string;
+      proposalId: string;
+      boundVersion: number;
+      review: Extract<DecisionReview, { kind: "goal" }>;
+      decisions: readonly InboxDecision[];
       declineTitle: string;
     } & Decision)
   | ({
@@ -105,6 +267,7 @@ export type StepUpReceipt = {
   time: string;
   dateTime?: string;
   detail?: string;
+  knowledge?: KnowledgeProposalBinding;
 };
 
 export type Relay = {
@@ -151,6 +314,10 @@ export type StepUpDecision = {
       action: "confirm" | "declined" | "changes";
       version?: number | string;
       termsVersion?: number;
+      knowledge?: KnowledgeProposalBinding;
+      proposalId?: string;
+      taskId?: string;
+      operation?: InboxOperation;
       binding?: StepUpTermBinding;
       passes?: readonly string[];
       reason?: string;
@@ -162,6 +329,42 @@ export type StepUpDecision = {
       answer: { optionId: string } | { text: string };
     }
 );
+
+export function ruleReviewFor(request: StepUpRequest) {
+  if (request.subject.kind !== "rule" || request.target.section !== "knowledge")
+    return;
+  const knowledge = request.subject.knowledge;
+  const binding = knowledge?.binding;
+  if (
+    !knowledge ||
+    binding?.spaceId !== request.target.spaceId ||
+    binding.requestId !== request.id ||
+    binding.batchKey !== request.requestKey ||
+    binding.entryId !== request.target.objectId
+  )
+    return;
+  const proposal = matchedKnowledgeProposal(knowledge);
+  if (proposal?.rule_change) return { knowledge, proposal };
+}
+
+export function goalChangeFor(request: StepUpRequest) {
+  if (
+    request.subject.kind !== "goal-change" ||
+    request.target.section !== "goals" ||
+    !request.target.objectId
+  )
+    return;
+  const { review, proposalId, boundVersion, termsVersion } = request.subject;
+  if (
+    !proposalId ||
+    review.change.id !== proposalId ||
+    review.change.version !== boundVersion ||
+    termsVersion !== boundVersion ||
+    boundVersion <= 0
+  )
+    return;
+  return { review, targetId: request.target.objectId };
+}
 
 type StepUpTermBinding =
   | Pick<
@@ -195,6 +398,48 @@ export function stepUpTermBinding(
   }
 }
 
+export function goalChangeKey(
+  change: Extract<DecisionReview, { kind: "goal" }>["change"],
+) {
+  const value = (term: (typeof change.fields)[number]["after"]) =>
+    term === null || typeof term === "string"
+      ? term
+      : viewStateKey(
+          ...term.parts.map((part) =>
+            "quoted" in part
+              ? viewStateKey(part.quoted, part.by.id, part.by.name)
+              : viewStateKey(part.inferred),
+          ),
+        );
+  return viewStateKey(
+    change.id,
+    change.version,
+    change.title,
+    change.rationale,
+    change.proposed_by.agent.id,
+    change.proposed_by.for.id,
+    change.proposed_by.at,
+    viewStateKey(
+      ...change.fields.map((field) =>
+        viewStateKey(
+          field.field,
+          value(field.before),
+          value(field.after),
+          field.tag,
+        ),
+      ),
+    ),
+    viewStateKey(...change.effects),
+    change.preview.health,
+    change.preview.reason,
+    viewStateKey(
+      ...change.preview.checks.map(({ key, state }) =>
+        viewStateKey(key, state),
+      ),
+    ),
+  );
+}
+
 export function subjectDecisionKey(subject: Subject) {
   const facts = (rows: Facts) =>
     viewStateKey(
@@ -209,6 +454,10 @@ export function subjectDecisionKey(subject: Subject) {
         subject.payee,
         subject.period,
         subject.gate,
+        subject.authority?.requestId,
+        subject.authority?.version,
+        ...(subject.authority?.decisions.map(({ operation }) => operation) ??
+          []),
       );
     case "removal":
       return viewStateKey(
@@ -223,17 +472,19 @@ export function subjectDecisionKey(subject: Subject) {
         subject.taskId,
         subject.boundVersion,
         decisionVersion(subject),
+        resultAuthorityKey(subject.authority),
       );
     case "rule":
-      return subject.change.version;
+      return subject.knowledge
+        ? knowledgeDecisionKey(subject.knowledge)
+        : subject.change.version;
     case "goal-change":
       return viewStateKey(
-        subject.version,
+        subject.proposalId,
+        subject.boundVersion,
         subject.termsVersion,
-        subject.checkId,
-        subject.before.words,
-        subject.after.words,
-        subject.effect,
+        goalChangeKey(subject.review.change),
+        ...subject.decisions.map(({ operation }) => operation),
       );
     case "own-agent":
       return viewStateKey(
@@ -249,14 +500,16 @@ export function subjectDecisionKey(subject: Subject) {
 
 export function decisionVersion(subject: Subject) {
   switch (subject.kind) {
+    case "gate":
+      return subject.authority?.version;
     case "goal":
       return subject.preview.revision;
     case "result":
       return subject.result.task.result.version;
     case "rule":
-      return subject.change.version;
+      return subject.knowledge?.binding.hash ?? subject.change.version;
     case "goal-change":
-      return subject.version;
+      return subject.review.change.version;
   }
 }
 

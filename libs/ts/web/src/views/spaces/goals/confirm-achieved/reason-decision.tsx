@@ -13,6 +13,7 @@ export interface ReasonDecisionProps {
   submit: string;
   hint?: string;
   optional?: boolean;
+  disabled?: boolean;
   phone: boolean;
   focused?: boolean;
   onClose: () => void;
@@ -28,6 +29,7 @@ export function ReasonDecision({
   submit,
   hint,
   optional,
+  disabled,
   phone,
   focused,
   onClose,
@@ -63,7 +65,7 @@ export function ReasonDecision({
             size={phone ? "touch" : "lg"}
             type="submit"
             form={id}
-            disabled={!optional && !reason}
+            disabled={disabled || (!optional && !reason)}
           >
             {submit}
           </Button>
@@ -95,7 +97,7 @@ export function ReasonDecision({
         }}
         onSubmit={(event) => {
           event.preventDefault();
-          if (optional || reason) onSend(reason);
+          if (!disabled && (optional || reason)) onSend(reason);
         }}
       >
         <ReasonField

@@ -14,7 +14,14 @@ import {
   projectTaskFile,
   type FileRecord,
 } from "../../tasks/task-page/files-model";
-import { taskResultFor } from "../../tasks/task-page/model";
+import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
+import {
+  canDecideKnowledge,
+  canDecideResult,
+  knowledgeBindingKey,
+  matchedKnowledgeProposal,
+} from "../../requests/step-up/model";
+import { matchedQuestion, taskResultFor } from "../../tasks/task-page/model";
 
 import { Button } from "@lorebay/ui/button";
 import { DialogClose } from "@lorebay/ui/dialog";
@@ -51,6 +58,8 @@ import {
   type TaskLiveScene,
   type TaskLiveSelection,
   type TaskLiveViewProps,
+  suggestionWithdrawal,
+  taskQuestionBinding,
 } from "./model";
 import { PageLink, useLiveLinkCopy } from "./panel-frame";
 import { TaskDetail } from "./task-detail";
@@ -61,10 +70,7 @@ import { TaskRequestBar } from "./task-request-bar";
 import { TaskPanel } from "./task-panel";
 import css from "./task-live-view.module.css";
 
-type HeldPresentation = Pick<
-  TaskLiveViewProps,
-  "scene" | "answers" | "proposalOutcome"
->;
+type HeldPresentation = Pick<TaskLiveViewProps, "scene">;
 type Announcement = { key: string; text: string };
 type LiveTourSelection = {
   chapterId: string;
@@ -84,12 +90,8 @@ function selectionKey(selection?: TaskLiveSelection) {
   return `${selection.kind}:${String(revision ?? "")}:${id}`;
 }
 
-function heldPresentation({
-  scene,
-  answers,
-  proposalOutcome,
-}: HeldPresentation) {
-  return { scene, answers, proposalOutcome };
+function heldPresentation({ scene }: HeldPresentation) {
+  return { scene };
 }
 
 function arrivalItems(
@@ -399,6 +401,7 @@ function CatchUp({
 
 export function TaskLiveView(props: TaskLiveViewProps) {
   const frameBase = useContext(FrameWebBase);
+  const questionActions = useQuestionAcceptance(props.readerId);
   const base = props.webBase ?? frameBase;
   const { scene, spaceId, taskId, taskKey, navigation, availability } = props;
   const liveHref = sceneRouteHref(base, props, "task_live", taskKey);
@@ -417,22 +420,103 @@ export function TaskLiveView(props: TaskLiveViewProps) {
   const writable =
     !!navigation.permissions?.has("write_content") &&
     !availability &&
-    scene.notice?.kind !== "read-only";
+    !scene.notice &&
+    (props.address.version === undefined ||
+      props.address.version === scene.version);
   const result = taskResultFor(props.result, spaceId, taskId, scene.version);
-  const canReview = writable && !!result && scene.canReview;
+  const reviewRequestId = scene.review?.requestId;
+  const verdictAllowed = (
+    operation: "accept_task" | "return_task" | "decline_task",
+  ) =>
+    !!result &&
+    writable &&
+    !scene.verdict &&
+    !!reviewRequestId &&
+    !!scene.version &&
+    canDecideResult(
+      props.resultAuthority,
+      reviewRequestId,
+      taskId,
+      scene.version,
+      operation,
+      false,
+    );
+  const canReview = verdictAllowed("accept_task");
   const links = (href?: string) =>
     allowedRouteHref(base, navigation, href, undefined, { spaceId });
   const requests = scene.requests.filter(
     (question) => question.spaceId === spaceId && question.taskId === taskId,
   );
+  const candidate = scene.proposal;
+  const knowledge = candidate?.knowledge;
+  const reviewedProposal = knowledge && matchedKnowledgeProposal(knowledge);
+  const knowledgeHref = (href?: string) =>
+    allowedRouteHref(base, navigation, href, ["knowledge", "knowledge_link"], {
+      spaceId,
+    });
+  const proposalHref =
+    knowledgeHref(reviewedProposal?.entry.short_link) ??
+    knowledgeHref(candidate?.targetHref);
   const proposal =
-    scene.proposal?.spaceId === spaceId && scene.proposal.taskId === taskId
-      ? scene.proposal
+    candidate?.spaceId === spaceId &&
+    candidate.taskId === taskId &&
+    proposalHref &&
+    (!knowledge ||
+      (knowledge.binding.spaceId === spaceId &&
+        reviewedProposal?.id === candidate.id))
+      ? {
+          ...candidate,
+          handoffHref: allowedRouteHref(
+            base,
+            navigation,
+            candidate.handoffHref,
+            ["request_link", "step_up_link"],
+            { spaceId },
+          ),
+        }
       : undefined;
-  const canAnswer = (id: string) =>
+  const proposalOutcome =
+    proposal?.knowledge &&
+    props.proposalOutcome &&
+    knowledgeBindingKey(proposal.knowledge.binding) ===
+      knowledgeBindingKey(props.proposalOutcome.binding)
+      ? props.proposalOutcome
+      : undefined;
+  const canDecideProposal =
     writable &&
-    requests.some((question) => question.id === id) &&
-    props.canAnswer(id);
+    !!proposal?.knowledge &&
+    !proposalOutcome &&
+    props.canDecideProposal;
+  const subjectFor = (id: string) => {
+    const question = requests.find((record) => record.id === id);
+    return question && taskQuestionBinding(props.namespace, question);
+  };
+  const canAnswer = (id: string) =>
+    writable && !!taskHref && !!subjectFor(id) && props.canAnswer(id);
+  const answers = Object.fromEntries(
+    requests.flatMap(({ id }) => {
+      const answer = props.answers[id];
+      return answer &&
+        (answer.status !== "held" || !!answer.optionId) &&
+        matchedQuestion(subjectFor(id), answer.subject, answer.optionId)
+        ? [[id, answer] as const]
+        : [];
+    }),
+  );
+  const currentAnchors = new Map<string, number>();
+  for (const { records } of scene.chapters) {
+    for (const { id, revision } of records)
+      currentAnchors.set(
+        id,
+        Math.max(currentAnchors.get(id) ?? revision, revision),
+      );
+  }
+  const suggestion =
+    props.suggestion?.taskId === taskId &&
+    props.suggestion.spaceId === spaceId &&
+    props.suggestion.readerId === props.readerId
+      ? props.suggestion
+      : undefined;
   const scope = { ...props, webBase: base };
   const currentFiles = new Map(
     scene.files
@@ -458,8 +542,10 @@ export function TaskLiveView(props: TaskLiveViewProps) {
       allowedRouteHref(base, navigation, scene.goalHref, "goal", { spaceId }) ??
       "",
     canReview,
+    canReturn: verdictAllowed("return_task"),
+    canDecline: verdictAllowed("decline_task"),
     canReturnOrDecline:
-      writable && !!result && (scene.canReturnOrDecline ?? scene.canReview),
+      verdictAllowed("return_task") || verdictAllowed("decline_task"),
     canSuggest:
       writable &&
       scene.canSuggest &&
@@ -568,10 +654,10 @@ export function TaskLiveView(props: TaskLiveViewProps) {
         },
       ];
     }),
-    notice: source.notice && {
-      ...source.notice,
+    notice: scene.notice && {
+      ...scene.notice,
       destination:
-        noticeHref && scene.notice?.destination
+        noticeHref && scene.notice.destination
           ? { ...scene.notice.destination, href: noticeHref }
           : undefined,
     },
@@ -579,7 +665,7 @@ export function TaskLiveView(props: TaskLiveViewProps) {
   return (
     <FrameWebBase.Provider value={base}>
       <ScopedTaskLive
-        key={sceneScopeKey(props, taskId)}
+        key={viewStateKey(sceneScopeKey(props, taskId), props.readerId)}
         {...props}
         webBase={base}
         scene={projectScene(scene)}
@@ -591,12 +677,91 @@ export function TaskLiveView(props: TaskLiveViewProps) {
             ? props.pin
             : undefined
         }
+        answers={answers}
+        suggestion={suggestion}
+        proposalOutcome={proposalOutcome}
         canAnswer={canAnswer}
-        onUndo={(id) => {
-          if (canAnswer(id) && props.answers[id]?.status === "held")
-            props.onUndo(id);
+        onAnswer={(subject, text, optionId) => {
+          const id = subject.requestId;
+          if (
+            !canAnswer(id) ||
+            answers[id] ||
+            !text.trim() ||
+            !matchedQuestion(subjectFor(id), subject, optionId)
+          )
+            return;
+          questionActions.answer(subject, () => {
+            props.onAnswer(subject, text, optionId);
+          });
         }}
-        canDecideProposal={writable && !!proposal && props.canDecideProposal}
+        onUndo={(pick) => {
+          const id = pick.subject.requestId;
+          if (
+            canAnswer(id) &&
+            answers[id]?.status === "held" &&
+            answers[id].optionId === pick.optionId &&
+            matchedQuestion(subjectFor(id), pick.subject, pick.optionId)
+          )
+            questionActions.undo(pick.subject, () => {
+              props.onUndo(pick);
+            });
+        }}
+        canDecideProposal={canDecideProposal}
+        onProposal={(decision) => {
+          if (
+            canDecideProposal &&
+            knowledge &&
+            knowledgeBindingKey(knowledge.binding) ===
+              knowledgeBindingKey(decision.binding) &&
+            canDecideKnowledge(knowledge, decision.operation, false)
+          )
+            props.onProposal(decision);
+        }}
+        onVerdict={(version, outcome, reason, details) => {
+          const operation = {
+            accepted: "accept_task",
+            returned: "return_task",
+            declined: "decline_task",
+          } as const;
+          if (
+            reviewRequestId &&
+            version === scene.version &&
+            verdictAllowed(operation[outcome])
+          )
+            props.onVerdict(version, outcome, reason, details, {
+              requestId: reviewRequestId,
+              taskId,
+            });
+        }}
+        onSuggest={(id, revision, text) => {
+          if (
+            writable &&
+            scene.canSuggest &&
+            !scene.terminal &&
+            isReleased("suggestions", navigation.released) &&
+            currentAnchors.get(id) === revision
+          )
+            props.onSuggest(id, revision, text);
+        }}
+        onWithdraw={(candidate) => {
+          const current =
+            writable &&
+            isReleased("suggestions", navigation.released) &&
+            suggestion &&
+            suggestionWithdrawal(suggestion, props.readerId);
+          if (
+            current &&
+            candidate.id === current.id &&
+            candidate.spaceId === current.spaceId &&
+            candidate.taskId === current.taskId &&
+            candidate.readerId === current.readerId &&
+            candidate.authorId === current.authorId &&
+            candidate.anchor.id === current.anchor.id &&
+            candidate.anchor.revision === current.anchor.revision &&
+            currentAnchors.get(current.anchor.id) === current.anchor.revision
+          )
+            props.onWithdraw(current);
+        }}
         onNavigate={(target) => {
           const href = allowedSourceHref(base, navigation, target, undefined, {
             spaceId,
@@ -726,9 +891,7 @@ function ScopedTaskLive(
   const content = {
     ...displayed,
     canSuggest: scene.canSuggest && !scene.terminal,
-    proposal: (snapshot ?? props).proposalOutcome
-      ? undefined
-      : displayed.proposal,
+    proposal: props.proposalOutcome ? undefined : displayed.proposal,
   };
   const heldRequests =
     snapshot && new Set(displayed.requests.map(({ id }) => id));
@@ -740,7 +903,7 @@ function ScopedTaskLive(
       }
     : scene;
   const questions = displayed.requests.filter(
-    ({ id }) => (snapshot ?? props).answers[id]?.status !== "recorded",
+    ({ id }) => props.answers[id]?.status !== "recorded",
   ).length;
 
   function canOpen(selection: TaskLiveSelection, fromLiveTour = false) {

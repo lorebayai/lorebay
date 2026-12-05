@@ -26,6 +26,11 @@ import {
   sceneRouteHref,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
+import {
+  GoalDecisionNotice,
+  useGoalDecisionSubmission,
+  type GoalDecisionResult,
+} from "../../goals/confirm-achieved/confirm-achieved-view";
 import type { DecisionDetails } from "../request";
 import { requestTargetHref } from "../request-target";
 import { taskDeclineDetails } from "../../tasks/task-page/model";
@@ -51,6 +56,13 @@ import {
 } from "./evidence";
 import {
   claimedChecks,
+  canDecideKnowledge,
+  canDecideResult,
+  goalChangeFor,
+  hasBoundDecision,
+  knowledgeBindingKey,
+  goalProofKey,
+  ruleReviewFor,
   decisionVersion,
   stepUpTermBinding,
   subjectDecisionKey,
@@ -84,6 +96,9 @@ export type StepUpViewProps = SceneNavigation & {
   onBack?: () => void;
   onRecovery?: () => void;
   onDecide: (decision: StepUpDecision) => void;
+  onGoalDecision?: (
+    decision: StepUpDecision,
+  ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onRetract: (operation: RelayReversal) => void;
   onUndo: (operation: RelayReversal) => void;
 };
@@ -230,6 +245,8 @@ function DecisionScreen({
   webBase = "",
   duplicateTaskKeys,
   onDecide,
+  onGoalDecision,
+  goalSubmission,
   inboxHref,
   canDecide,
   online,
@@ -243,25 +260,94 @@ function DecisionScreen({
   | "webBase"
   | "duplicateTaskKeys"
   | "onDecide"
+  | "onGoalDecision"
   | "inboxHref"
   | "canDecide"
   | "online"
   | "onRecovery"
 > & {
   request: DecisionRequest;
+  goalSubmission?: ReturnType<typeof useGoalDecisionSubmission>;
   receipt?: StepUpReceipt;
 }) {
   const { subject } = request;
+  const rule = ruleReviewFor(request);
+  const goalChange = goalChangeFor(request);
+  function permits(action: "confirm" | "declined" | "changes") {
+    switch (subject.kind) {
+      case "result": {
+        const operation = {
+          confirm: "accept_task",
+          changes: "return_task",
+          declined: "decline_task",
+        } as const;
+        return canDecideResult(
+          subject.authority,
+          request.id,
+          subject.taskId,
+          subject.boundVersion,
+          operation[action],
+          true,
+        );
+      }
+      case "rule":
+        return (
+          !!rule &&
+          action !== "changes" &&
+          canDecideKnowledge(
+            rule.knowledge,
+            action === "confirm" ? "approve_knowledge" : "decline_knowledge",
+            true,
+          )
+        );
+      case "goal-change":
+        if (!goalChange || action === "changes") return false;
+        return action === "confirm"
+          ? hasBoundDecision(
+              subject.decisions,
+              "approve_goal",
+              { goal: goalChange.targetId, version: subject.boundVersion },
+              true,
+            )
+          : hasBoundDecision(
+              subject.decisions,
+              "decline_goal",
+              { goal: goalChange.targetId },
+              true,
+            );
+      case "gate":
+        return (
+          action !== "changes" &&
+          (!subject.authority ||
+            (subject.authority.requestId === request.id &&
+              hasBoundDecision(
+                subject.authority.decisions,
+                action === "confirm" ? "approve_request" : "decline_request",
+                { version: subject.authority.version },
+                true,
+              )))
+        );
+      default:
+        return action !== "changes";
+    }
+  }
+  const mayConfirm = permits("confirm");
+  const mayReturn = permits("changes");
+  const mayDecline = permits("declined");
   const [editor, setEditor] = useState(
     initialForm ? { form: initialForm, focusOnOpen: false } : null,
   );
-  const form = editor?.form ?? null;
+  const form =
+    (editor?.form === "changes" && mayReturn) ||
+    (editor?.form === "decline" && mayDecline)
+      ? editor.form
+      : null;
   const [passed, setPassed] = useState<ReadonlySet<string>>(() => new Set());
   const decline = useRef<HTMLButtonElement>(null);
   const decided = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const size = phone ? "touch" : "lg";
-  const disabled = !canDecide || !online;
+  const disabled = !canDecide || !online || !!goalSubmission?.pending;
   const passes =
     subject.kind === "goal" ? matchedClaimPasses(subject.preview, passed) : [];
   const outstanding =
@@ -297,7 +383,8 @@ function DecisionScreen({
     if (
       disabled ||
       receipt ||
-      decided.current ||
+      (subject.kind !== "goal" && decided.current) ||
+      !permits(action) ||
       (action === "confirm" && outstanding > 0)
     )
       return;
@@ -316,11 +403,39 @@ function DecisionScreen({
       return;
     }
     decided.current = true;
-    onDecide({
+    const intent: StepUpDecision = {
       requestId: request.id,
       action,
       channel: stepUpChannel(request.openedFrom),
       version: decisionVersion(subject),
+      knowledge: rule?.knowledge.binding,
+      taskId: subject.kind === "result" ? subject.taskId : undefined,
+      proposalId:
+        subject.kind === "goal-change" ? subject.proposalId : undefined,
+      operation:
+        subject.kind === "rule"
+          ? action === "confirm"
+            ? "approve_knowledge"
+            : "decline_knowledge"
+          : subject.kind === "result"
+            ? action === "confirm"
+              ? "accept_task"
+              : action === "changes"
+                ? "return_task"
+                : "decline_task"
+            : subject.kind === "goal-change"
+              ? action === "confirm"
+                ? "approve_goal"
+                : "decline_goal"
+              : subject.kind === "gate"
+                ? action === "confirm"
+                  ? "approve_request"
+                  : "decline_request"
+                : subject.kind === "goal"
+                  ? action === "confirm"
+                    ? "confirm_goal"
+                    : "not_yet_goal"
+                  : undefined,
       binding: stepUpTermBinding(subject),
       termsVersion:
         subject.kind === "goal-change" ? subject.termsVersion : undefined,
@@ -330,7 +445,15 @@ function DecisionScreen({
           ? undefined
           : reason || undefined,
       details: decline ?? details,
-    });
+    };
+    if (goalSubmission) {
+      goalSubmission.submit(() => {
+        if (onGoalDecision) return onGoalDecision(intent);
+        onDecide(intent);
+      });
+    } else {
+      onDecide(intent);
+    }
   }
 
   function setForm(form: StepUpForm | null) {
@@ -365,7 +488,7 @@ function DecisionScreen({
           navigation={navigation}
           passed={passed}
           mayCheck={canDecide && !receipt}
-          disabled={!online}
+          disabled={disabled}
           onCheck={(id, checked) => {
             setPassed((current) => {
               const next = new Set(current);
@@ -383,10 +506,11 @@ function DecisionScreen({
             <InboxLink href={inboxHref} phone={phone} />
           </div>
         </>
-      ) : !canDecide ? (
+      ) : !(canDecide && (mayConfirm || mayReturn || mayDecline)) ? (
         <p className={css.next}>This request is read-only.</p>
       ) : (
         <>
+          <GoalDecisionNotice outcome={goalSubmission?.outcome} />
           {refusal && (
             <Notice tone="danger" role="alert">
               {refusal}
@@ -406,6 +530,9 @@ function DecisionScreen({
               mode={form}
               onModeChange={setForm}
               acceptLabel={subject.confirm}
+              canAccept={mayConfirm}
+              canRequestChanges={mayReturn}
+              canDecline={mayDecline}
               editorKeys={{
                 decline: String(subject.result.task.result.version),
                 changes: String(subject.result.task.result.version),
@@ -425,8 +552,17 @@ function DecisionScreen({
               phone={phone}
               stacked
               focused={{ disabled, focusOnOpen: editor?.focusOnOpen }}
-              send={(reason) => {
-                decide("declined", reason);
+              send={(reason, choice) => {
+                decide(
+                  "declined",
+                  reason,
+                  subject.kind === "rule"
+                    ? {
+                        reasonChoice: choice.selectedId,
+                        reasonText: choice.text,
+                      }
+                    : undefined,
+                );
               }}
               cancel={() => {
                 setForm(null);
@@ -435,28 +571,32 @@ function DecisionScreen({
             />
           ) : (
             <div className={css.actions}>
-              <Button
-                variant="primary"
-                size={size}
-                disabled={disabled || outstanding > 0}
-                onClick={() => {
-                  decide("confirm");
-                }}
-              >
-                {subject.confirm}
-                {outstanding > 0 && ` · ${String(outstanding)} to check`}
-              </Button>
-              <Button
-                ref={decline}
-                variant="ghost"
-                size={size}
-                disabled={disabled}
-                onClick={() => {
-                  setForm("decline");
-                }}
-              >
-                {subject.kind === "goal" ? "Not yet…" : "Decline…"}
-              </Button>
+              {mayConfirm && (
+                <Button
+                  variant="primary"
+                  size={size}
+                  disabled={disabled || outstanding > 0}
+                  onClick={() => {
+                    decide("confirm");
+                  }}
+                >
+                  {subject.confirm}
+                  {outstanding > 0 && ` · ${String(outstanding)} to check`}
+                </Button>
+              )}
+              {mayDecline && (
+                <Button
+                  ref={decline}
+                  variant="ghost"
+                  size={size}
+                  disabled={disabled}
+                  onClick={() => {
+                    setForm("decline");
+                  }}
+                >
+                  {subject.kind === "goal" ? "Not yet…" : "Decline…"}
+                </Button>
+              )}
             </div>
           )}
         </>
@@ -861,7 +1001,6 @@ export function useStepUpScope(props: StepUpViewProps) {
     navigation.permissions?.has("write_content") &&
     (subject?.kind !== "goal" ||
       subject.revision === subject.preview.revision) &&
-    subject?.kind !== "rule" &&
     (subject?.kind !== "own-agent" || subject.approval.id === props.requestId)
   );
   return {
@@ -884,6 +1023,16 @@ export function StepUpView(input: StepUpViewProps) {
   const scope = useStepUpScope(input);
   const { view, phone, navigation } = input;
   const { base, inboxHref, targetHref } = scope;
+  const subject = "request" in view ? view.request.subject : undefined;
+  const goalSubmission = useGoalDecisionSubmission(
+    viewStateKey(
+      input.namespace,
+      input.spaceId,
+      input.targetId,
+      input.requestId,
+      subject?.kind === "goal" ? goalProofKey(subject) : undefined,
+    ),
+  );
   const relay =
     "question" in view &&
     Number.isInteger(view.question.version) &&
@@ -1015,12 +1164,24 @@ export function StepUpView(input: StepUpViewProps) {
             receipt={view.state === "decided" ? view.receipt : undefined}
           />
         );
+      const rule = ruleReviewFor(request);
+      const receipt =
+        view.state === "decided" &&
+        (subject.kind !== "rule" ||
+          (rule &&
+            view.receipt.knowledge &&
+            knowledgeBindingKey(rule.knowledge.binding) ===
+              knowledgeBindingKey(view.receipt.knowledge)))
+          ? view.receipt
+          : undefined;
       return (
         <DecisionScreen
           key={key}
           {...props}
           request={{ ...scoped, subject }}
-          receipt={view.state === "decided" ? view.receipt : undefined}
+          goalSubmission={subject.kind === "goal" ? goalSubmission : undefined}
+          canDecide={props.canDecide && (view.state !== "decided" || !!receipt)}
+          receipt={receipt}
         />
       );
     }

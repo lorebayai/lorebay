@@ -15,7 +15,10 @@ import {
 } from "../../../../shell/route-navigation";
 import { ReasonDecision } from "../confirm-achieved/reason-decision";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
-import { dateLabel, elapsedDays } from "../goal-page/goal-model";
+import type { DecisionReview } from "../../../../api/decision-review";
+import { goalChangeKey } from "../../requests/step-up/model";
+import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
+import { dateLabel } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
 
 export interface ProposedGoalChange {
@@ -28,15 +31,33 @@ export interface ProposedGoalChange {
   wording: string;
 }
 
+type GoalChangeReview = Extract<DecisionReview, { kind: "goal" }>;
+type Edits = { due: string; wording: string };
+type ReviewedEdits = {
+  basedOnVersion: number;
+  edits: Edits;
+  review: GoalChangeReview;
+};
+
 export interface ChangeCardViewProps extends SceneNavigation {
   goalKey: string;
   requestId: string;
-  changeScope: { spaceId: string; goalKey: string; requestId: string };
+  changeScope: {
+    spaceId: string;
+    goalKey: string;
+    requestId: string;
+    proposalId?: string;
+  };
   mayDecide: boolean;
   goal: string;
   context?: ReactNode;
   proposer: string;
   change: ProposedGoalChange;
+  review?: GoalChangeReview;
+  onPreview?: (
+    version: number,
+    edits: Edits,
+  ) => ReviewedEdits | undefined | Promise<ReviewedEdits | undefined>;
   rationale: string;
   effect: string;
   stale?: string;
@@ -44,10 +65,7 @@ export interface ChangeCardViewProps extends SceneNavigation {
   chatHint?: string;
   phone: boolean;
   onClose: () => void;
-  onApprove: (
-    version: number,
-    edits?: { due: string; wording: string },
-  ) => void;
+  onApprove: (version: number, edits?: Edits) => void;
   onDecline: (version: number, reason: string) => void;
 }
 
@@ -62,13 +80,22 @@ export function ChangeCardView(props: ChangeCardViewProps) {
     changeScope.requestId !== requestId
   )
     return null;
+  const review =
+    props.review?.change.id === changeScope.proposalId &&
+    props.review?.change.version === change.version &&
+    change.version > 0
+      ? props.review
+      : undefined;
   const active =
     !props.stale &&
+    !!review &&
     props.mayDecide &&
     navigation.permissions?.has("write_content");
   const key = viewStateKey(
     sceneScopeKey(props, requestId),
     active,
+    changeScope.proposalId,
+    review && goalChangeKey(review.change),
     change.version,
     change.currentDue,
     change.currentWording,
@@ -79,6 +106,7 @@ export function ChangeCardView(props: ChangeCardViewProps) {
     <ScopedChangeCard
       key={key}
       {...props}
+      review={review}
       stale={active ? undefined : props.stale}
       readOnly={!active}
     />
@@ -90,6 +118,8 @@ function ScopedChangeCard({
   context,
   proposer,
   change,
+  review,
+  onPreview,
   rationale,
   effect,
   stale,
@@ -102,10 +132,13 @@ function ScopedChangeCard({
   readOnly,
 }: ChangeCardViewProps & { readOnly: boolean }) {
   const [mode, setMode] = useState<"read" | "edit" | "decline">("read");
-  const [version, setVersion] = useState(change.version);
   const [due, setDue] = useState(change.due);
   const [wording, setWording] = useState(change.wording);
   const [preview, setPreview] = useState(false);
+  const [reviewed, setReviewed] = useState<ReviewedEdits>();
+  const [previewError, setPreviewError] = useState(false);
+  const [loadingPreview, setLoadingPreview] = useState(false);
+  const previewRequest = useRef(0);
   const [returning, setReturning] = useState(false);
   const [origin] = useState(() =>
     typeof document !== "undefined" &&
@@ -115,13 +148,60 @@ function ScopedChangeCard({
   );
   const decline = useRef<HTMLButtonElement>(null);
   const submitted = useRef(false);
-  if (version !== change.version) {
-    setVersion(change.version);
-    setDue(change.due);
-    setWording(change.wording);
-    setMode("read");
+  const editing = mode === "edit";
+  const draft = { due, wording: wording.trim() };
+  const altered =
+    draft.due !== change.due || draft.wording !== change.wording.trim();
+  const reviewedDraft =
+    reviewed?.basedOnVersion === change.version &&
+    reviewed.edits.due === draft.due &&
+    reviewed.edits.wording === draft.wording &&
+    reviewed.review.change.id === review?.change.id &&
+    reviewed.review.change.version > 0
+      ? reviewed.review
+      : undefined;
+  const decisionReview = editing && altered ? reviewedDraft : review;
+  function resetPreview() {
+    previewRequest.current += 1;
+    setReviewed(undefined);
+    setPreviewError(false);
+    setLoadingPreview(false);
     setPreview(false);
-    setReturning(false);
+  }
+  async function showPreview() {
+    if (preview) {
+      setPreview(false);
+      return;
+    }
+    if (!editing || !altered || reviewedDraft) {
+      setPreview(true);
+      return;
+    }
+    if (!onPreview || loadingPreview || !draft.due || !draft.wording) return;
+    const run = ++previewRequest.current;
+    setLoadingPreview(true);
+    setPreviewError(false);
+    let response: ReviewedEdits | undefined;
+    try {
+      response = await onPreview(change.version, draft);
+    } catch {
+      response = undefined;
+    }
+    if (run !== previewRequest.current) return;
+    setLoadingPreview(false);
+    if (
+      !response ||
+      response.basedOnVersion !== change.version ||
+      response.edits.due !== draft.due ||
+      response.edits.wording !== draft.wording ||
+      response.review.change.id !== review?.change.id ||
+      response.review.change.version <= 0
+    ) {
+      setPreviewError(true);
+      return;
+    }
+    setReviewed(response);
+    setPreview(true);
   }
   const buttonSize = phone ? "touch" : "lg";
   if (!readOnly && mode === "decline")
@@ -146,8 +226,6 @@ function ScopedChangeCard({
         }}
       />
     );
-  const editing = mode === "edit";
-  const dateChange = elapsedDays(change.currentDue, due);
   return (
     <DecisionShell
       title="Change to this goal"
@@ -167,13 +245,15 @@ function ScopedChangeCard({
             <Button
               size={buttonSize}
               variant="primary"
-              disabled={!wording.trim() || !due}
+              disabled={
+                !decisionReview || (editing && (!draft.wording || !draft.due))
+              }
               onClick={() => {
-                if (submitted.current) return;
+                if (submitted.current || !decisionReview) return;
                 submitted.current = true;
                 onApprove(
-                  change.version,
-                  editing ? { due, wording: wording.trim() } : undefined,
+                  decisionReview.change.version,
+                  editing && altered ? draft : undefined,
                 );
               }}
             >
@@ -185,6 +265,7 @@ function ScopedChangeCard({
               <Button
                 size={buttonSize}
                 onClick={() => {
+                  resetPreview();
                   setMode("edit");
                 }}
               >
@@ -208,6 +289,7 @@ function ScopedChangeCard({
               onClick={
                 editing
                   ? () => {
+                      resetPreview();
                       setMode("read");
                       setDue(change.due);
                       setWording(change.wording);
@@ -230,73 +312,96 @@ function ScopedChangeCard({
               {revised}
             </Notice>
           )}
-          <p>
-            {proposer}’s rationale · <q>{rationale}</q>
-          </p>
-          <dl className={css.terms}>
-            <div>
-              <dt>
-                Deadline
-                {dateChange < 0 && " · Makes it harder"}
-                {dateChange > 0 && " · Makes it easier"}
-              </dt>
-              <dd>
-                {editing ? (
+          {decisionReview && (
+            <GoalProposal
+              review={decisionReview}
+              previewPips
+              showPreview={preview}
+            />
+          )}
+          {editing ? (
+            <dl className={css.terms}>
+              <div>
+                <dt>Deadline</dt>
+                <dd>
                   <Input
                     type="date"
                     aria-label="New deadline"
                     value={due}
-                    onValueChange={setDue}
+                    onValueChange={(value) => {
+                      resetPreview();
+                      setDue(value);
+                    }}
                   />
-                ) : (
-                  `${dateLabel(change.currentDue)} → ${dateLabel(due)}`
-                )}
-              </dd>
-            </div>
-            <div>
-              <dt>{change.checkId} · reworded · Makes it easier</dt>
-              <dd>
-                {editing ? (
+                </dd>
+              </div>
+              <div>
+                <dt>{change.checkId}</dt>
+                <dd>
                   <Textarea
                     aria-label="New wording"
                     rows={2}
                     value={wording}
-                    onValueChange={setWording}
+                    onValueChange={(value) => {
+                      resetPreview();
+                      setWording(value);
+                    }}
                   />
-                ) : (
-                  <DiffView
-                    title={change.checkTitle ?? change.currentWording}
-                    path={goal}
-                    changes={[
-                      {
-                        byline: proposer,
-                        body: { before: change.currentWording, after: wording },
-                      },
-                    ]}
-                    surface="embedded"
-                    context="full"
-                    header="legend"
-                  />
-                )}
-              </dd>
+                </dd>
+              </div>
+            </dl>
+          ) : !review ? (
+            <>
+              <p>
+                {proposer}’s rationale · <q>{rationale}</q>
+              </p>
+              <p>
+                Deadline · {dateLabel(change.currentDue)} →{" "}
+                {dateLabel(change.due)}
+              </p>
+              <DiffView
+                title={change.checkTitle ?? change.currentWording}
+                path={goal}
+                changes={[
+                  {
+                    byline: proposer,
+                    body: {
+                      before: change.currentWording,
+                      after: change.wording,
+                    },
+                  },
+                ]}
+                surface="embedded"
+                context="full"
+                header="legend"
+              />
+              <p>{effect}</p>
+            </>
+          ) : null}
+          {review && (
+            <div>
+              <Button
+                size={buttonSize}
+                variant="ghost"
+                aria-expanded={preview}
+                disabled={
+                  loadingPreview ||
+                  (editing &&
+                    altered &&
+                    !reviewedDraft &&
+                    (!onPreview || !draft.due || !draft.wording))
+                }
+                onClick={() => {
+                  void showPreview();
+                }}
+              >
+                {preview ? "Hide preview" : "Preview as approved"}
+              </Button>
             </div>
-          </dl>
-          <p>{effect}</p>
-          <div>
-            <Button
-              size={buttonSize}
-              variant="ghost"
-              aria-expanded={preview}
-              onClick={() => {
-                setPreview(!preview);
-              }}
-            >
-              {preview ? "Hide preview" : "Preview as approved"}
-            </Button>
-          </div>
-          {preview && due && (
-            <Notice>
-              Due {dateLabel(due)}. <q>{wording}</q> will be unchecked.
+          )}
+          {previewError && (
+            <Notice tone="danger" role="alert">
+              Couldn’t load the preview. Try again.
             </Notice>
           )}
           {phone && <p>Edit on a computer</p>}

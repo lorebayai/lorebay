@@ -3,7 +3,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { ChevronRight, Target } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { within } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { Icon } from "../../../icon";
 import { Card } from "../../../primitives/card";
 import { SlotPlaceholder } from "../../../primitives/slot-placeholder";
@@ -284,4 +284,47 @@ export const CompactSteps: Story = {
       </Card>
     </main>
   ),
+};
+
+export const MissingSetupDestination: Story = {
+  parameters: { controls: { disable: true } },
+  render: () => (
+    <main className={styles.scene}>
+      <Card aria-label="Connect a tool">
+        <SetupSteps
+          data={sample}
+          step="optional"
+          goalHref=""
+          connectHref="#connect-tool"
+          defaultBringYourOwnOpen
+        />
+      </Card>
+      <Card aria-label="Set a goal">
+        <SetupSteps
+          data={sample}
+          step="optional"
+          goalHref="#new-goal"
+          connectHref=""
+          defaultBringYourOwnOpen
+        />
+      </Card>
+    </main>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const connection = within(canvas.getByLabelText("Connect a tool"));
+    const goal = within(canvas.getByLabelText("Set a goal"));
+    await expect(
+      connection.getByRole("link", { name: "Connect your tool" }),
+    ).toHaveAttribute("href", "#connect-tool");
+    await expect(
+      connection.queryByRole("link", { name: "Set a goal" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      goal.getByRole("link", { name: "Set a goal" }),
+    ).toHaveAttribute("href", "#new-goal");
+    await expect(
+      goal.queryByRole("link", { name: "Connect your tool" }),
+    ).not.toBeInTheDocument();
+  },
 };

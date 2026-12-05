@@ -13,6 +13,10 @@ import {
   viewStateKey,
   followRouteLink,
 } from "../../../../shell/route-navigation";
+import {
+  GoalDecisionNotice,
+  useGoalDecisionSubmission,
+} from "../../goals/confirm-achieved/confirm-achieved-view";
 import { ProofCheck } from "../../requests/step-up/evidence";
 import { ReasonForm } from "../../requests/waiting-on-you/decision-reason";
 import {
@@ -53,21 +57,22 @@ type FocusedProps = Omit<StepUpViewProps, "view"> & {
 export function FocusedConfirmation(props: FocusedProps) {
   const scope = useStepUpScope(props);
   const subject = props.view.request.subject;
+  const binding = viewStateKey(
+    props.namespace,
+    props.spaceId,
+    props.requestId,
+    props.targetId,
+    subject.kind === "goal" ? goalProofKey(subject) : undefined,
+  );
+  const submission = useGoalDecisionSubmission(binding);
   if (!scope.canRead || subject.kind !== "goal")
     return <StepUpView {...props} />;
   return (
     <ScopedConfirmation
-      key={viewStateKey(
-        props.namespace,
-        props.spaceId,
-        props.requestId,
-        props.targetId,
-        goalProofKey(subject),
-        scope.canDecide,
-        scope.proofAccessKey,
-      )}
+      key={viewStateKey(binding, scope.canDecide, scope.proofAccessKey)}
       {...props}
       scope={scope}
+      submission={submission}
     />
   );
 }
@@ -75,14 +80,19 @@ export function FocusedConfirmation(props: FocusedProps) {
 function ScopedConfirmation({
   view,
   scope,
+  submission,
   ...props
-}: FocusedProps & { scope: ReturnType<typeof useStepUpScope> }) {
+}: FocusedProps & {
+  scope: ReturnType<typeof useStepUpScope>;
+  submission: ReturnType<typeof useGoalDecisionSubmission>;
+}) {
   const { request } = view;
   const { subject } = request;
   const {
     online,
     onRecovery,
     onDecide,
+    onGoalDecision,
     onBack,
     phone = false,
     initialForm,
@@ -92,7 +102,6 @@ function ScopedConfirmation({
     initialForm ? { focusOnOpen: false } : undefined,
   );
   const [passes, setPasses] = useState<ReadonlySet<string>>(() => new Set());
-  const submitted = useRef(false);
   const [submittedHere, setSubmittedHere] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const decline = useRef<HTMLButtonElement>(null);
@@ -113,26 +122,24 @@ function ScopedConfirmation({
   const required = claimedChecks(preview);
   const checked = matchedClaimPasses(preview, passes);
   const left = required.length - checked.length;
-  const disabled = !online;
+  const disabled = !online || submission.pending;
   const density = phone && required.length ? undefined : "compact";
   const asker = actorOf(request.asker);
   function submit(action: "confirm" | "declined", words?: string) {
-    if (
-      !canDecide ||
-      disabled ||
-      submitted.current ||
-      (action === "confirm" && left > 0)
-    )
-      return;
-    submitted.current = true;
-    setSubmittedHere(true);
-    onDecide({
-      requestId: request.id,
-      action,
-      version: preview.revision,
-      channel: stepUpChannel(request.openedFrom),
-      ...(action === "confirm" ? { passes: checked } : {}),
-      reason: words || undefined,
+    if (!canDecide || disabled || (action === "confirm" && left > 0)) return;
+    submission.submit(() => {
+      setSubmittedHere(true);
+      const intent = {
+        requestId: request.id,
+        action,
+        operation: action === "confirm" ? "confirm_goal" : "not_yet_goal",
+        version: preview.revision,
+        channel: stepUpChannel(request.openedFrom),
+        ...(action === "confirm" ? { passes: checked } : {}),
+        reason: words || undefined,
+      } as const;
+      if (onGoalDecision) return onGoalDecision(intent);
+      onDecide(intent);
     });
   }
 
@@ -233,6 +240,7 @@ function ScopedConfirmation({
       }
     >
       <div className={styles.confirmationBody}>
+        <GoalDecisionNotice outcome={submission.outcome} />
         {!online && canDecide && (
           <OfflineNotice onRetry={onRecovery}>
             Reconnect to decide on this request.

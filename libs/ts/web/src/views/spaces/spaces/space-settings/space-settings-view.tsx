@@ -54,6 +54,7 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
   routeIsVisible,
+  viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import css from "./space-settings-view.module.css";
@@ -419,9 +420,13 @@ function editorKey(
 ) {
   const constraints =
     field.kind === "text"
-      ? [field.maxLength, field.optional]
-      : field.choices.map(({ value, disabled }) => [value, Boolean(disabled)]);
-  return JSON.stringify([id, field.kind, verb, field.initial, constraints]);
+      ? viewStateKey(field.maxLength, field.optional)
+      : viewStateKey(
+          ...field.choices.map(({ value, disabled }) =>
+            viewStateKey(value, Boolean(disabled)),
+          ),
+        );
+  return viewStateKey(id, field.kind, verb, field.initial, constraints);
 }
 
 function Section({
@@ -582,7 +587,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   ];
   return (
     <SettingsLayout
-      key={JSON.stringify([namespace, spaceId])}
+      key={viewStateKey(namespace, spaceId)}
       composition="shell"
       title="Space settings"
       compact={props.phone}

@@ -2,12 +2,9 @@
 
 import { ActionDialog } from "../../../../shell/dialog-parts";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
-import {
-  needsStepUp,
-  type Decide,
-  type Outcome,
-  type Request,
-} from "../../requests/request";
+import { needsStepUp, type Request } from "../../requests/request";
+import { matchedQuestion } from "../../tasks/task-page/model";
+import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { requestTargetHref } from "../../requests/request-target";
 import { isReleased } from "../../../../release";
 import { routePath, type RouteId } from "../../../../routes";
@@ -21,6 +18,7 @@ import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
+  viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { PeoplePanel } from "../../requests/waiting-on-people/waiting-on-people-view";
@@ -64,6 +62,10 @@ import {
   OverviewWidgetFrame,
   scopeOverviewWidget,
   overviewAnswerKey,
+  overviewQuestionSubject,
+  type OverviewAnswer,
+  type OverviewQuestionReceipt,
+  type OverviewUndo,
   type OverviewWidget,
 } from "./overview-widgets";
 export type { OverviewWidget } from "./overview-widgets";
@@ -86,7 +88,7 @@ export type SpaceOverviewViewProps = {
   setup?: Omit<
     SetupCardProps,
     "focusAfterExit" | "setupCardLine" | "goalHref" | "connectHref"
-  >;
+  > & { goalHref?: string };
   setupInvite?: { href: string; showInPeopleCount: boolean };
   onDismissSetup?: () => void;
   sample?: {
@@ -103,9 +105,9 @@ export type SpaceOverviewViewProps = {
     inLayout: boolean;
     open: boolean;
     onOpenChange: (open: boolean) => void;
-    decide: Decide;
-    outcome?: Outcome;
-    onUndo?: () => void;
+    decide: OverviewAnswer;
+    outcome?: OverviewQuestionReceipt;
+    onUndo?: OverviewUndo;
   };
   record?: {
     title: string;
@@ -167,12 +169,14 @@ function OverviewSetup({
   setup,
   goalHref,
   connectHref,
+  goalAction,
   invite,
   focusAfterExit,
 }: {
   setup: NonNullable<SpaceOverviewViewProps["setup"]>;
   goalHref: string;
   connectHref: string;
+  goalAction?: ReactNode;
   invite?: ReactNode;
   focusAfterExit: RefObject<HTMLElement | null>;
 }) {
@@ -224,6 +228,7 @@ function OverviewSetup({
           setup.onHiddenChange?.(hidden);
         }}
       />
+      {!hidden && !complete && goalAction}
       {!hidden && !complete && invite}
     </div>
   );
@@ -268,7 +273,7 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
     return <LoadingOverview title={props.title} phone={props.phone} />;
   return (
     <ReadyOverview
-      key={JSON.stringify([namespace, spaceId])}
+      key={viewStateKey(namespace, spaceId)}
       {...props}
       webBase={base}
     />
@@ -276,6 +281,7 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
 }
 
 function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
+  const questionActions = useQuestionAcceptance();
   const { navigation, namespace, spaceId, spaceSlug, webBase: base } = props;
   const params = { namespace, space: spaceSlug };
   const lead = navigation.spaces?.some(
@@ -289,6 +295,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
     params,
     base,
     canWrite: Boolean(canWrite),
+    questionActions,
   };
   const widgets = Object.fromEntries(
     Object.entries(props.widgets).map(([kind, widget]) => [
@@ -320,15 +327,29 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
   );
   const [waitingVisible, setWaitingVisible] = useState(true);
   const candidate = props.waiting;
+  const subject =
+    candidate && overviewQuestionSubject(namespace, spaceId, candidate.request);
+  const outcome =
+    candidate?.outcome &&
+    matchedQuestion(
+      subject,
+      candidate.outcome.subject,
+      candidate.outcome.optionId,
+    )
+      ? candidate.outcome
+      : undefined;
   const waiting =
     canWrite &&
     candidate &&
+    subject &&
     candidate.request.kind === "Question" &&
     candidate.request.target.spaceId === spaceId &&
     !needsStepUp(candidate.request) &&
     requestTargetHref(base, navigation, candidate.request.target)
       ? {
           ...candidate,
+          subject,
+          outcome,
           inLayout:
             candidate.inLayout &&
             Boolean(widgets.waiting) &&
@@ -357,9 +378,18 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       spaceId: targetId,
       selectNamespace: route === "my_agents",
     });
-  const goalHref = routeIsVisible(navigation, "goals")
-    ? visibleRoute("namespace", { namespace })
-    : undefined;
+  const goals =
+    widgets.goals?.content.type === "goals" ? widgets.goals.content : undefined;
+  const goalHref =
+    allowedRouteHref(base, navigation, props.setup?.goalHref, "goals", {
+      spaceId,
+      params,
+    }) ?? goals?.create;
+  const goalAction = !goalHref && goals?.onCreate && (
+    <Link render={<button type="button" />} onClick={goals.onCreate}>
+      Set a goal
+    </Link>
+  );
   const connectHref = visibleRoute("my_agents");
   const setupInvite = props.setupInvite;
   const inviteHref =
@@ -382,11 +412,12 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
       Invite your team
     </Link>
   );
-  const setup = canWrite && props.setup && goalHref && connectHref && (
+  const setup = canWrite && props.setup && (
     <OverviewSetup
       setup={props.setup}
-      goalHref={goalHref}
-      connectHref={connectHref}
+      goalHref={goalHref ?? ""}
+      goalAction={goalAction}
+      connectHref={connectHref ?? ""}
       invite={!setupInvite?.showInPeopleCount && invite}
       focusAfterExit={next}
     />
@@ -655,9 +686,46 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
                   request={shown.request}
                   phone={props.phone}
                   shortcuts={false}
-                  onDecision={shown.decide}
-                  held={shown.outcome}
-                  onUndo={shown.onUndo}
+                  onDecision={(_verb, text, _pointer, details) => {
+                    const optionId = details?.pickedOptionId;
+                    if (
+                      !lifecycle.open ||
+                      shown.outcome ||
+                      !text.trim() ||
+                      !matchedQuestion(waiting.subject, shown.subject, optionId)
+                    )
+                      return;
+                    return questionActions.answer(shown.subject, () =>
+                      shown.decide(shown.subject, text, optionId),
+                    );
+                  }}
+                  held={shown.outcome?.outcome}
+                  onUndo={
+                    shown.outcome &&
+                    shown.outcome.state !== "settled" &&
+                    shown.onUndo
+                      ? () => {
+                          const pick = shown.outcome;
+                          const undo = shown.onUndo;
+                          if (
+                            lifecycle.open &&
+                            pick &&
+                            pick.state !== "settled" &&
+                            undo &&
+                            waiting.outcome?.state !== "settled" &&
+                            pick.optionId === waiting.outcome?.optionId &&
+                            matchedQuestion(
+                              waiting.subject,
+                              pick.subject,
+                              pick.optionId,
+                            )
+                          )
+                            void questionActions.undo(pick.subject, () =>
+                              undo(pick),
+                            );
+                        }
+                      : undefined
+                  }
                   chatHint={shown.chatHint}
                 />
               </Card>

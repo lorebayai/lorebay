@@ -48,16 +48,10 @@
   min-block-size: 0;
 }
 
-.boardLayout:not([data-phone])
-  :is(.shelves, .boardPane:not(:has(> [data-record-pinned]))) {
+.boardLayout:not([data-phone]) :is(.shelves, .boardPane) {
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-}
-
-.boardLayout:not([data-phone]) .boardPane > [data-record-pinned] {
-  box-sizing: border-box;
-  block-size: 100%;
 }
 
 @container tasks-sheet (inline-size < 22rem) {
@@ -65,13 +59,6 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 8rem) auto;
     block-size: auto;
-  }
-
-  .boardLayout[data-open]:not([data-phone]) .boardPane > [data-record-pinned] {
-    block-size: max(
-      12rem,
-      calc(100dvh - var(--record-pane-top, 0px) - var(--space-sm))
-    );
   }
 }
 

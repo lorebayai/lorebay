@@ -17,11 +17,20 @@ import { RequestTarget } from "../../requests/request-target";
 import { needsStepUp } from "../../requests/request";
 import { ProofCheck } from "../../requests/step-up/evidence";
 import {
+  canDecideResult,
   claimedChecks,
   goalConfirmationKey,
+  resultAuthorityKey,
 } from "../../requests/step-up/model";
 import { ResultReview } from "../../requests/waiting-on-you/review-evidence";
-import { taskDeclineDetails } from "../../tasks/task-page/model";
+import {
+  questionBinding,
+  questionBindingKey,
+  taskDeclineDetails,
+  taskResultFor,
+  type QuestionBinding,
+  type QuestionPick,
+} from "../../tasks/task-page/model";
 import { verifiedStamp } from "../task-live-view/result-panel";
 import { Notice } from "@lorebay/ui/notice";
 
@@ -195,14 +204,15 @@ function HeldAnswer({
 }: {
   view: LiveView;
   ask: Ask;
-  onUndo: (answer: { label: string; optionId?: string }) => void;
+  onUndo: (pick: QuestionPick) => void;
 }) {
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     undo.current?.focus({ preventScroll: true });
   }, []);
   const held = view.heldFor(ask.id);
-  if (!held) return null;
+  if (!held?.answer.optionId || !held.answer.question) return null;
+  const { question: subject, optionId } = held.answer;
   return (
     <div className={css.receipt}>
       <p role="status">
@@ -213,7 +223,7 @@ function HeldAnswer({
         ref={undo}
         size="page-action"
         onClick={() => {
-          onUndo({ label: held.answer.answer, optionId: held.answer.optionId });
+          onUndo({ subject, optionId });
         }}
       >
         Undo
@@ -226,27 +236,28 @@ function QuestionOptions({
   view,
   ask,
   restore,
+  subject,
   compact,
 }: {
   view: LiveView;
   ask: Ask;
-  restore?: { label: string; optionId?: string };
+  restore?: QuestionPick;
+  subject: QuestionBinding;
   compact: boolean;
 }) {
   const actor = useActor(ask.who);
   const options = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!restore) return;
-    const option = [
-      ...(options.current?.querySelectorAll("button") ?? []),
-    ].find((button) =>
-      restore.optionId
-        ? button.dataset.answerOption === restore.optionId
-        : button.dataset.answerOption &&
-          button.textContent.includes(restore.label),
+    if (
+      !restore ||
+      questionBindingKey(restore.subject) !== questionBindingKey(subject)
+    )
+      return;
+    const option = options.current?.querySelector<HTMLElement>(
+      `[data-answer-option="${CSS.escape(restore.optionId)}"]`,
     );
     option?.focus({ preventScroll: true });
-  }, [restore]);
+  }, [restore, subject]);
   return (
     <div ref={options}>
       <InlineDecision
@@ -260,7 +271,13 @@ function QuestionOptions({
         onDecision={(verb, answer, picked, details) => {
           view.decide(
             ask,
-            { verb, answer, picked, optionId: details?.pickedOptionId },
+            {
+              verb,
+              answer,
+              picked,
+              optionId: details?.pickedOptionId,
+              question: subject,
+            },
             `${verb} · ${answer}`,
           );
         }}
@@ -320,17 +337,21 @@ export function RequestPanel({
   ) => ReactNode;
 }) {
   const [notYet, setNotYet] = useState(false);
-  const [restore, setRestore] = useState<{
-    label: string;
-    optionId?: string;
-  }>();
+  const [restore, setRestore] = useState<QuestionPick>();
   const { request } = ask;
   const question = request.kind === "Question";
+  const subject =
+    question &&
+    questionBinding(view.namespace, view.scene.spaceId, view.scene.id, {
+      id: request.id,
+      version: request.submittedVersion,
+      wording: request.question,
+      options: request.options,
+    });
   const confirmation = request.goalAction === "confirm";
   const providing = request.goalAction === "provide";
   const providedEffect = providing ? (request.effect ?? ask.why) : undefined;
-  const review =
-    request.kind === "Review" && !confirmation && Boolean(request.result);
+  const review = request.kind === "Review" && !request.goalAction;
   const result = review
     ? ask.about
         .map((id) => findThing(view.scene, id))
@@ -353,12 +374,30 @@ export function RequestPanel({
     info?.revision === revision &&
     claims.length === 0 &&
     !needsStepUp(request);
+  const taskId = ask.targetId;
   const full =
-    request.review?.kind === "result" &&
-    request.target.section === "tasks" &&
-    request.submittedVersion === request.review.task.result.version
-      ? request.review
+    request.target.section === "tasks" && taskId
+      ? taskResultFor(
+          ask.taskResult,
+          view.scene.spaceId,
+          taskId,
+          request.submittedVersion,
+        )
       : undefined;
+  const permitsResult = (
+    operation: "accept_task" | "return_task" | "decline_task",
+  ) =>
+    !!full &&
+    !!taskId &&
+    canDecideResult(
+      ask.resultAuthority,
+      request.id,
+      taskId,
+      full.task.result.version,
+      operation,
+      false,
+    );
+  const handoff = !!request.stepUpHref && view.canStepUp(ask.id);
   const decisionKey = viewStateKey(
     ask.id,
     request.kind,
@@ -366,6 +405,9 @@ export function RequestPanel({
     info?.revision,
     preview && goalConfirmationKey(preview),
     canDecide,
+    resultAuthorityKey(ask.resultAuthority),
+    request.stepUpHref,
+    needsStepUp(request),
   );
   const attempted = useRef<string | undefined>(undefined);
   const [refusal, setRefusal] = useState<{ key: string; words: string }>();
@@ -495,18 +537,34 @@ export function RequestPanel({
       ask={ask}
       onUndo={(label) => {
         setRestore(label);
-        view.undo(ask.id);
+        view.undo(label);
       }}
     />
+  ) : question && handoff ? (
+    decision
   ) : question ? (
-    <QuestionOptions
-      view={view}
-      ask={ask}
-      restore={restore}
-      compact={compactFoot}
-    />
+    subject &&
+    !needsStepUp(request) && (
+      <QuestionOptions
+        key={questionBindingKey(subject)}
+        view={view}
+        ask={ask}
+        subject={subject}
+        restore={restore}
+        compact={compactFoot}
+      />
+    )
   ) : review && full ? (
     <div data-result-verdicts="">
+      {handoff && (
+        <DecisionActions
+          request={{ ...request, stepUpScope: undefined }}
+          phone={view.phone}
+          navigation={view.navigation}
+          presentation="record"
+          decide={() => {}}
+        />
+      )}
       <ResultVerdictActions
         asker={ask.who}
         currentTaskKey={
@@ -523,11 +581,20 @@ export function RequestPanel({
         acceptLabel={`Accept version ${String(full.task.result.version)}`}
         key={decisionKey}
         editorKeys={{ changes: decisionKey, decline: decisionKey }}
-        canAccept={!!full}
-        canRequestChanges={!!full}
-        canDecline={!!full}
+        canAccept={permitsResult("accept_task")}
+        canRequestChanges={permitsResult("return_task")}
+        canDecline={permitsResult("decline_task")}
         onDecide={(decision, reason, _pointer, details) => {
-          if (attempted.current === decisionKey) return;
+          const operation = {
+            accepted: "accept_task",
+            changes: "return_task",
+            declined: "decline_task",
+          } as const;
+          if (
+            !permitsResult(operation[decision]) ||
+            attempted.current === decisionKey
+          )
+            return;
           const decline =
             decision === "declined"
               ? taskDeclineDetails(
@@ -557,6 +624,7 @@ export function RequestPanel({
             {
               verb,
               answer,
+              operation: operation[decision],
               reason: decision === "declined" ? undefined : reason,
               details: {
                 ...(decline ?? details),
@@ -568,7 +636,17 @@ export function RequestPanel({
         }}
       />
     </div>
-  ) : review ? undefined : request.stepUpHref && view.canStepUp(request.id) ? (
+  ) : review ? (
+    handoff && (
+      <DecisionActions
+        request={{ ...request, stepUpScope: undefined }}
+        phone={view.phone}
+        navigation={view.navigation}
+        presentation="record"
+        decide={() => {}}
+      />
+    )
+  ) : handoff ? (
     decision
   ) : confirmation && notYet ? (
     <ReasonForm

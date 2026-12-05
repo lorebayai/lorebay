@@ -3,7 +3,7 @@
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useId, useState } from "react";
-import type { TaskLiveRecord } from "./model";
+import { suggestionWithdrawal, type TaskLiveRecord } from "./model";
 import { recordAddress, type TaskPanelContext } from "./panel-context";
 import { PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
@@ -30,15 +30,23 @@ export function SuggestPanel({
     receipt?.status === "Outdated" ||
     Boolean(latest && latest.revision > anchor.revision);
   const canSend = scene.canSuggest && !scene.terminal && !stale;
+  const withdrawal = receipt && suggestionWithdrawal(receipt, view.readerId);
+  const canWithdraw =
+    !stale &&
+    !view.availability &&
+    !scene.notice &&
+    view.navigation.permissions?.has("write_content") &&
+    (view.address.version === undefined ||
+      view.address.version === scene.version);
   const text = draft.trim();
   const tooLong = Array.from(text).length > 2000;
   const actions = receipt ? (
-    receipt.status === "Sent" && canSend ? (
+    canWithdraw && withdrawal ? (
       <Button
         size="page-action"
         density="compact"
         onClick={() => {
-          view.onWithdraw();
+          view.onWithdraw(withdrawal);
           view.close();
         }}
       >
@@ -80,7 +88,10 @@ export function SuggestPanel({
       {receipt ? (
         <div className={css.suggestReceipt} role="status">
           <span className={css.suggestionPerson}>
-            <PersonLine name={scene.viewer} actor={view.actor(scene.viewer)} />
+            <PersonLine
+              name={receipt.author.name}
+              actor={view.actor(receipt.author.name)}
+            />
           </span>
           <p>
             <q>{receipt.text}</q>

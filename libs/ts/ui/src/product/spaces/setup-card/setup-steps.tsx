@@ -102,16 +102,22 @@ function OptionalSteps({
           <CollapsiblePanel>
             <ol role="list" className={styles.substeps}>
               <Step number={1}>
-                <NextLink href={connectHref}>Connect your tool</NextLink>
+                {connectHref ? (
+                  <NextLink href={connectHref}>Connect your tool</NextLink>
+                ) : (
+                  "Connect your tool"
+                )}
               </Step>
               <Step number={2}>Paste the join prompt</Step>
             </ol>
           </CollapsiblePanel>
         </Collapsible>
       </li>
-      <li>
-        <NextLink href={goalHref}>Set a goal</NextLink>
-      </li>
+      {goalHref && (
+        <li>
+          <NextLink href={goalHref}>Set a goal</NextLink>
+        </li>
+      )}
     </ul>
   );
 }
@@ -255,7 +261,7 @@ export function SetupStepsContent({
           </Step>
         )}
       </ol>
-      {!joining && !size && (
+      {!joining && !size && goalHref && (
         <p className={styles.alternative}>
           <NextLink href={goalHref}>Or set a goal first</NextLink>
         </p>

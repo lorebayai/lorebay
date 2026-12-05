@@ -1,11 +1,22 @@
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import type { DecisionDetails } from "../../requests/request";
-import type { BoundTaskResult } from "../../tasks/task-page/model";
+import {
+  questionBinding,
+  type BoundTaskResult,
+  type QuestionBinding,
+  type QuestionPick,
+} from "../../tasks/task-page/model";
 import type { RoadActor } from "@lorebay/ui/goal-live-road";
 import type { RecordPinControls } from "@lorebay/ui/pin-button";
 import type { Doc } from "@lorebay/ui/result-reader";
 import type { FileRecord } from "../../tasks/task-page/files-model";
 import type { Tested } from "../../tasks/task-page/model";
+
+import type {
+  BoundKnowledgeReview,
+  BoundResultAuthority,
+  KnowledgeProposalBinding,
+} from "../../requests/step-up/model";
 
 export type RecordKind =
   | "event"
@@ -53,6 +64,7 @@ export interface TaskLiveFile extends FileRecord {
 
 export interface TaskLiveQuestion {
   id: string;
+  version?: number;
   taskId: string;
   spaceId: string;
   title: string;
@@ -71,7 +83,9 @@ export interface TaskLiveQuestion {
 
 export interface TaskLiveProposal {
   id: string;
-  version: number;
+  knowledge?: BoundKnowledgeReview;
+  targetHref?: string;
+  handoffHref?: string;
   taskId: string;
   spaceId: string;
   title: string;
@@ -95,9 +109,31 @@ export interface TaskLiveChild {
 }
 
 export type TaskLiveVerdict = "accepted" | "returned" | "declined";
-export type ProposalOutcome = "approved" | "declined";
+export type ProposalOutcome = {
+  binding: KnowledgeProposalBinding;
+  outcome: "approved" | "declined";
+  actor?: string;
+  when?: string;
+};
+type ProposalDecision = {
+  operation: "approve_knowledge" | "decline_knowledge";
+  binding: KnowledgeProposalBinding;
+  details?: DecisionDetails;
+};
+
+type SuggestionIdentity = {
+  id: string;
+  taskId: string;
+  spaceId: string;
+  readerId: string;
+  anchor: { id: string; revision: number };
+};
+
+export type SuggestionWithdrawal = SuggestionIdentity & { authorId: string };
 
 export interface TaskLiveAnswer {
+  subject: QuestionBinding;
+  optionId?: string;
   text: string;
   status: "held" | "recorded";
   when: string;
@@ -105,9 +141,15 @@ export interface TaskLiveAnswer {
   channel?: string;
 }
 
-export interface TaskLiveSuggestion {
+export interface TaskLiveSuggestion extends SuggestionIdentity {
   text: string;
-  anchor: { id: string; revision: number };
+  author: {
+    id: string;
+    name: string;
+    kind: "person" | "agent";
+    ownerId?: string;
+  };
+  canWithdraw: boolean;
   status: "Sent" | "Picked up" | "Addressed" | "Declined" | "Outdated";
   note?: string;
   receipts: readonly {
@@ -166,6 +208,8 @@ export interface TaskLiveScene {
   canSuggest: boolean;
   canReview: boolean;
   canReturnOrDecline?: boolean;
+  canReturn?: boolean;
+  canDecline?: boolean;
   proposal?: TaskLiveProposal;
   verdict?: TaskLiveVerdict;
   verdictReason?: string;
@@ -179,6 +223,7 @@ export interface TaskLiveScene {
   presence?: readonly string[];
   beforeFirst?: boolean;
   review?: {
+    requestId?: string;
     title: string;
     question: string;
     headline: string;
@@ -204,6 +249,8 @@ export interface TaskLiveAddress {
 export interface TaskLiveViewProps extends SceneNavigation {
   taskId: string;
   taskKey: string;
+  readerId: string;
+  resultAuthority?: BoundResultAuthority;
   result?: BoundTaskResult;
   duplicateTaskKeys?: ReadonlySet<string>;
   scene: TaskLiveScene;
@@ -227,17 +274,18 @@ export interface TaskLiveViewProps extends SceneNavigation {
   onCopyLink: (href: string) => void;
   canAnswer: (id: string) => boolean;
   canDecideProposal: boolean;
-  onAnswer: (id: string, text: string, optionId?: string) => void;
-  onUndo: (id: string) => void;
-  onProposal: (outcome: ProposalOutcome, id: string, version: number) => void;
+  onAnswer: (subject: QuestionBinding, text: string, optionId?: string) => void;
+  onUndo: (pick: QuestionPick) => void;
+  onProposal: (decision: ProposalDecision) => void;
   onVerdict: (
     version: number,
     outcome: TaskLiveVerdict,
     reason?: string,
     details?: DecisionDetails,
+    binding?: { requestId: string; taskId: string },
   ) => void;
   onSuggest: (id: string, revision: number, text: string) => void;
-  onWithdraw: () => void;
+  onWithdraw: (suggestion: SuggestionWithdrawal) => void;
   onMarkSeen: (throughChapterId?: string) => void;
 }
 
@@ -256,17 +304,47 @@ export function verdictPermissions(
     address.version !== undefined &&
     address.version !== scene.version;
   const current = Boolean(
-    scene.version &&
-    !stale &&
-    !scene.verdict &&
-    scene.notice?.kind !== "kept-version" &&
-    scene.notice?.kind !== "read-only",
+    scene.version && !stale && !scene.verdict && !scene.notice,
   );
   return {
     stale,
     accept: current && scene.canReview,
-    change: current && (scene.canReturnOrDecline ?? scene.canReview),
+    change: current && !!(scene.canReturn || scene.canDecline),
+    return: current && !!scene.canReturn,
+    decline: current && !!scene.canDecline,
   };
+}
+
+export function taskQuestionBinding(
+  namespace: string,
+  question: TaskLiveQuestion,
+) {
+  return questionBinding(namespace, question.spaceId, question.taskId, {
+    id: question.id,
+    version: question.version,
+    wording: question.title,
+    options: question.options,
+  });
+}
+
+export function suggestionWithdrawal(
+  suggestion: TaskLiveSuggestion,
+  readerId: string,
+) {
+  const { id, taskId, spaceId, anchor, author } = suggestion;
+  if (
+    !id ||
+    !readerId ||
+    !author.id ||
+    suggestion.readerId !== readerId ||
+    suggestion.status !== "Sent" ||
+    !suggestion.canWithdraw ||
+    (author.kind === "person"
+      ? author.id !== readerId
+      : author.ownerId !== readerId)
+  )
+    return;
+  return { id, taskId, spaceId, readerId, authorId: author.id, anchor };
 }
 
 export function laneFor(kind: RecordKind) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
@@ -281,7 +282,7 @@ function LargeText({ size, budget }: { size: number; budget: number }) {
   );
 }
 
-function KnowledgeProposal({
+export function KnowledgeProposal({
   proposal,
   phone,
   approve,
@@ -448,10 +449,14 @@ function TermWords({ value }: { value: TermText | string | null }) {
   ));
 }
 
-function GoalProposal({
+export function GoalProposal({
   review,
+  previewPips = false,
+  showPreview = true,
 }: {
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
+  previewPips?: boolean;
+  showPreview?: boolean;
 }) {
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
@@ -526,6 +531,15 @@ function GoalProposal({
   }
   const { change } = review;
   const { agent, for: person, at } = change.proposed_by;
+  const checkStates: Record<
+    (typeof change.preview.checks)[number]["state"],
+    CheckPipState
+  > = {
+    passed: "passed",
+    failed: "failed",
+    claimed_pass: "says",
+    not_checked: "unchecked",
+  };
   return (
     <section aria-label="Proposed goal change" className={css.reviewEvidence}>
       <h3>
@@ -553,19 +567,27 @@ function GoalProposal({
         ))}
       </dl>
       {!!change.effects.length && <TextLines lines={change.effects} />}
-      <h4>After approval</h4>
-      <p>
-        {[change.preview.health?.replaceAll("_", " "), change.preview.reason]
-          .filter(Boolean)
-          .join(" · ")}
-      </p>
-      <ul>
-        {change.preview.checks.map(({ key, state }) => (
-          <li key={key}>
-            {key} · {state.replaceAll("_", " ")}
-          </li>
-        ))}
-      </ul>
+      {showPreview && (
+        <>
+          <h4>After approval</h4>
+          <p>
+            {[
+              change.preview.health?.replaceAll("_", " "),
+              change.preview.reason,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          <ul>
+            {change.preview.checks.map(({ key, state }) => (
+              <li key={key}>
+                {previewPips && <CheckPip state={checkStates[state]} />} {key} ·{" "}
+                {state.replaceAll("_", " ")}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </section>
   );
 }

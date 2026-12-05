@@ -1,12 +1,17 @@
 "use client";
 
+import { questionBindingKey } from "../../tasks/task-page/model";
 import { viewStateKey } from "../../../../shell/route-navigation";
 
 import { Button } from "@lorebay/ui/button";
 import { useLayoutEffect, useRef, useState } from "react";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import type { Request } from "../../requests/request";
-import type { TaskLiveQuestion, TaskLiveScene } from "./model";
+import {
+  taskQuestionBinding,
+  type TaskLiveQuestion,
+  type TaskLiveScene,
+} from "./model";
 import type { TaskPanelContext } from "./panel-context";
 import { PageLink, PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
@@ -22,7 +27,20 @@ export function targetOf(scene: TaskLiveScene): Request["target"] {
   };
 }
 
-export function QuestionPanel({
+export function QuestionPanel(props: {
+  view: TaskPanelContext;
+  question: TaskLiveQuestion;
+}) {
+  const subject = taskQuestionBinding(props.view.namespace, props.question);
+  return (
+    <ScopedQuestion
+      key={subject ? questionBindingKey(subject) : props.question.id}
+      {...props}
+    />
+  );
+}
+
+function ScopedQuestion({
   view,
   question,
 }: {
@@ -30,6 +48,7 @@ export function QuestionPanel({
   question: TaskLiveQuestion;
 }) {
   const answer = view.answers[question.id];
+  const subject = taskQuestionBinding(view.namespace, question);
   const own = question.answerer === view.scene.viewer;
   const canAnswer = view.canAnswer(question.id);
   const options = useRef<HTMLDivElement>(null);
@@ -44,8 +63,7 @@ export function QuestionPanel({
     else if (answer?.status === "recorded")
       receipt.current?.focus({ preventScroll: true });
     else if (restore) {
-      const id =
-        question.options.find(({ label }) => label === restore)?.id ?? "own";
+      const id = restore;
       options.current
         ?.querySelector<HTMLElement>(`[data-answer-option="${CSS.escape(id)}"]`)
         ?.focus({ preventScroll: true });
@@ -54,6 +72,7 @@ export function QuestionPanel({
 
   const request: Request = {
     id: question.id,
+    submittedVersion: question.version,
     kind: "Question",
     asker: question.asker,
     age: question.age,
@@ -63,7 +82,7 @@ export function QuestionPanel({
     options: question.options,
   };
   const actions =
-    canAnswer && answer?.status === "held" ? (
+    canAnswer && subject && answer?.optionId && answer.status === "held" ? (
       <div className={css.hold}>
         <strong role="status">Answered {answer.text}</strong>
         <div>
@@ -74,15 +93,16 @@ export function QuestionPanel({
             variant="ghost"
             ref={undo}
             onClick={() => {
-              setRestore(answer.text);
-              view.onUndo(question.id);
+              if (!answer.optionId) return;
+              setRestore(answer.optionId);
+              view.onUndo({ subject, optionId: answer.optionId });
             }}
           >
             Undo
           </Button>
         </div>
       </div>
-    ) : canAnswer && !answer ? (
+    ) : canAnswer && subject && !answer ? (
       <div ref={options}>
         <InlineDecision
           request={request}
@@ -103,7 +123,7 @@ export function QuestionPanel({
             canAnswer,
           )}
           onDecision={(_verb, text, _pointer, details) => {
-            view.onAnswer(question.id, text, details?.pickedOptionId);
+            view.onAnswer(subject, text, details?.pickedOptionId);
           }}
         />
       </div>

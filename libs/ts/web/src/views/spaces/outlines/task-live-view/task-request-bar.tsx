@@ -35,9 +35,7 @@ export function TaskRequestBar({
   const verdict = verdictPermissions(scene, address);
   const review =
     !scene.verdict &&
-    (verdict.accept ||
-      verdict.change ||
-      (verdict.stale && (scene.canReview || scene.canReturnOrDecline))) &&
+    (verdict.accept || verdict.change || verdict.stale) &&
     address.selection?.kind !== "result"
       ? scene.review
       : undefined;
@@ -102,7 +100,8 @@ export function TaskRequestBar({
         setOffset((position + 1) % Math.max(1, total));
       }}
       onOpen={() => {
-        if (held && question) onUndo(question.id);
+        if (held?.optionId)
+          onUndo({ subject: held.subject, optionId: held.optionId });
         else if (result) open({ kind: "result" });
         else if (selectedQuestion)
           open({ kind: "request", id: selectedQuestion.id });

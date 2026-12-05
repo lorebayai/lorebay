@@ -1,3 +1,4 @@
+import type { QuestionPick } from "../../tasks/task-page/model";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import type {
   RoadActor,
@@ -80,7 +81,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
     decision: Omit<Decision, "ask">,
     message: string,
   ) => void;
-  onUndo: (requestId: string) => void;
+  onUndo: (pick: QuestionPick) => void;
   /** Correction intent attaches a reply to the current suggestion. */
   onSuggest: (
     id: string,
@@ -122,6 +123,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
 export type LiveView = Pick<
   GoalLiveViewProps,
   | "scene"
+  | "namespace"
   | "navigation"
   | "duplicateTaskKeys"
   | "standing"

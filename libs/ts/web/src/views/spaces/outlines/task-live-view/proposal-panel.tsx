@@ -1,17 +1,61 @@
-import { DecisionActions } from "../../requests/waiting-on-you/decision-view";
-import { targetOf } from "./question-panel";
+import { Button } from "@lorebay/ui/button";
+import { useRef } from "react";
+import { followRouteLink } from "../../../../shell/route-navigation";
+import {
+  canDecideKnowledge,
+  knowledgeDecisionKey,
+  matchedKnowledgeProposal,
+} from "../../requests/step-up/model";
+import type { DecisionDetails } from "../../requests/request";
+import { KnowledgeProposal } from "../../requests/waiting-on-you/review-evidence";
 import type { TaskPanelContext } from "./panel-context";
 import { PanelFrame } from "./panel-frame";
 import { PersonLine } from "../goal-live-view/request-panel";
 import css from "./task-panel.module.css";
 
 export function ProposalPanel({ view }: { view: TaskPanelContext }) {
+  const subject = view.scene.proposal?.knowledge;
+  return (
+    <ScopedProposal
+      key={subject ? knowledgeDecisionKey(subject) : view.scene.proposal?.id}
+      view={view}
+    />
+  );
+}
+
+function ScopedProposal({ view }: { view: TaskPanelContext }) {
   const { scene, proposalOutcome } = view;
   const proposal = scene.proposal;
+  const accepted = useRef(false);
   if (!proposal) return null;
-  const decision = scene.chapters
-    .find(({ id }) => id === proposal.chapter)
-    ?.records.find(({ kind }) => kind === "proposal");
+  const subject = proposal.knowledge;
+  const review = subject && matchedKnowledgeProposal(subject);
+  const writable = !!subject && view.canDecideProposal && !proposalOutcome;
+  const approve =
+    writable && canDecideKnowledge(subject, "approve_knowledge", false);
+  const decline =
+    writable && canDecideKnowledge(subject, "decline_knowledge", false);
+  const handoff =
+    writable &&
+    ((!approve && canDecideKnowledge(subject, "approve_knowledge", true)) ||
+      (!decline && canDecideKnowledge(subject, "decline_knowledge", true))) &&
+    proposal.handoffHref;
+
+  function decide(
+    operation: "approve_knowledge" | "decline_knowledge",
+    details?: DecisionDetails,
+  ) {
+    if (
+      !subject ||
+      !writable ||
+      accepted.current ||
+      !canDecideKnowledge(subject, operation, false)
+    )
+      return;
+    accepted.current = true;
+    view.onProposal({ operation, binding: { ...subject.binding }, details });
+  }
+
   return (
     <PanelFrame
       view={view}
@@ -23,43 +67,50 @@ export function ProposalPanel({ view }: { view: TaskPanelContext }) {
         </PersonLine>
       }
       actions={
-        view.canDecideProposal &&
-        !proposalOutcome && (
-          <DecisionActions
-            navigation={view.navigation}
-            request={{
-              id: proposal.id,
-              kind: "Approval",
-              asker: scene.agent,
-              age: "",
-              minutes: 0,
-              question: proposal.title,
-              target: { ...targetOf(scene), title: proposal.target },
+        handoff && (
+          <Button
+            size="page-action"
+            render={<a href={handoff} />}
+            onClick={(event) => {
+              followRouteLink(event, handoff, view.navigation.onNavigate);
             }}
-            phone={view.phone}
-            stacked
-            presentation="proposal"
-            decide={(verb) => {
-              view.onProposal(
-                verb === "Approved" ? "approved" : "declined",
-                proposal.id,
-                proposal.version,
-              );
-            }}
-          />
+          >
+            Continue to approval
+          </Button>
         )
       }
     >
-      <dl className={css.facts}>
-        <div>
-          <dt>Where</dt>
-          <dd>{proposal.target}</dd>
-        </div>
-        <div>
-          <dt>What changes</dt>
-          <dd>{proposal.effect}</dd>
-        </div>
-        {!proposalOutcome && (
+      {review ? (
+        <KnowledgeProposal
+          proposal={review}
+          navigation={view.navigation}
+          spaceId={scene.spaceId}
+          phone={view.phone}
+          approve={
+            approve
+              ? () => {
+                  decide("approve_knowledge");
+                }
+              : undefined
+          }
+          decline={
+            decline
+              ? (reason, fields) => {
+                  decide("decline_knowledge", { ...fields, reason });
+                }
+              : undefined
+          }
+        />
+      ) : (
+        <dl className={css.facts}>
+          <div>
+            <dt>Where</dt>
+            <dd>{proposal.target}</dd>
+          </div>
+          <div>
+            <dt>What changes</dt>
+            <dd>{proposal.effect}</dd>
+          </div>
           <div>
             <dt>Who may decide</dt>
             <dd>
@@ -69,19 +120,21 @@ export function ProposalPanel({ view }: { view: TaskPanelContext }) {
               />
             </dd>
           </div>
-        )}
-      </dl>
+        </dl>
+      )}
       {proposalOutcome && (
         <div className={css.receipt} role="status">
           <strong>
-            {proposalOutcome === "approved" ? "Approved" : "Declined"}
+            {proposalOutcome.outcome === "approved" ? "Approved" : "Declined"}
           </strong>
-          <PersonLine
-            name={decision?.actor ?? proposal.approver}
-            actor={view.actor(decision?.actor ?? proposal.approver)}
-          >
-            {decision?.when && ` · ${decision.when}`}
-          </PersonLine>
+          {proposalOutcome.actor && (
+            <PersonLine
+              name={proposalOutcome.actor}
+              actor={view.actor(proposalOutcome.actor)}
+            >
+              {proposalOutcome.when && ` · ${proposalOutcome.when}`}
+            </PersonLine>
+          )}
         </div>
       )}
     </PanelFrame>

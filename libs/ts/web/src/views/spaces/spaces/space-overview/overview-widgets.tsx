@@ -34,7 +34,8 @@ import { isReleased } from "../../../../release";
 import { routePath, type RouteId } from "../../../../routes";
 import {
   allowedRouteHref,
-  externalWebHref,
+  allowedSourceHref,
+  viewStateKey,
   followRouteLink,
   routeIsVisible,
   type RouteNavigation,
@@ -42,7 +43,14 @@ import {
 import { peopleRequestHref } from "../../requests/waiting-on-people/waiting-on-people-view";
 import { requestTargetHref } from "../../requests/request-target";
 import { needsStepUp } from "../../requests/request";
-import type { Decide, Outcome, Request } from "../../requests/request";
+import {
+  matchedQuestion,
+  questionBinding,
+  type QuestionBinding,
+  type QuestionPick,
+} from "../../tasks/task-page/model";
+import type { useQuestionAcceptance } from "../../tasks/task-page/use-task";
+import type { Outcome, Request } from "../../requests/request";
 import { InlineDecision } from "../../requests/waiting-on-you/inline-decision";
 import css from "../space-content.module.css";
 type SummaryRow = {
@@ -55,6 +63,34 @@ type SummaryRow = {
   open?: () => void;
   href?: string;
 };
+export type OverviewQuestionReceipt = {
+  subject: QuestionBinding;
+  outcome: Outcome;
+} & (
+  { state?: "held"; optionId: string } | { state: "settled"; optionId?: string }
+);
+export type OverviewAnswer = (
+  subject: QuestionBinding,
+  text: string,
+  optionId?: string,
+) => void | Promise<void>;
+export type OverviewUndo = (pick: QuestionPick) => void | Promise<void>;
+
+export function overviewQuestionSubject(
+  namespace: string,
+  spaceId: string,
+  request: Request,
+) {
+  return request.kind === "Question"
+    ? questionBinding(namespace, spaceId, spaceId, {
+        id: request.id,
+        version: request.submittedVersion,
+        wording: request.question,
+        options: request.options,
+      })
+    : undefined;
+}
+
 type Waiting = {
   type: "waiting";
   reader: string;
@@ -80,9 +116,10 @@ type Waiting = {
   }[];
   actors: Readonly<Record<string, ChapterActor | undefined>>;
   shortcuts: boolean;
-  decide?: Decide;
-  held?: Outcome;
-  undo?: () => void;
+  subject?: QuestionBinding;
+  decide?: OverviewAnswer;
+  held?: OverviewQuestionReceipt;
+  undo?: OverviewUndo;
   openQuestion?: () => void;
   hasReceipt: boolean;
 };
@@ -93,6 +130,7 @@ export type OverviewBody =
       spaces: ComponentProps<typeof HomeGoals>["spaces"];
       day: string;
       create?: string;
+      onCreate?: () => void;
       onOpen?: ComponentProps<typeof HomeGoals>["onOpen"];
       order?: "health" | "deadline";
       onOrderChange?: (order: "health" | "deadline") => void;
@@ -198,6 +236,7 @@ type OverviewScope = {
   params: { namespace: string; space: string };
   spaceId: string;
   canWrite: boolean;
+  questionActions: ReturnType<typeof useQuestionAcceptance>;
 };
 
 function navigate(navigation: RouteNavigation, href: string) {
@@ -266,20 +305,15 @@ export function scopeOverviewWidget(
     switch (body.type) {
       case "goals": {
         if (!isReleased("space_pages", released)) return;
-        const create =
-          canWrite && body.create && routeIsVisible(navigation, "goals")
-            ? allowedRouteHref(
-                base,
-                navigation,
-                routePath("namespace", { namespace: params.namespace }),
-                "namespace",
-                { params: { namespace: params.namespace } },
-              )
-            : undefined;
+        const creationAllowed = canWrite && Boolean(forRoute("goals"));
+        const create = creationAllowed
+          ? destination(body.create, "goals")
+          : undefined;
         const goalsCanOpen = routeIsVisible(navigation, "goal");
         return {
           ...body,
           create,
+          onCreate: creationAllowed ? body.onCreate : undefined,
           goals: body.goals
             .filter((goal) => goal.space === spaceId)
             .map((goal) => ({
@@ -305,12 +339,23 @@ export function scopeOverviewWidget(
       case "waiting": {
         const { question, reviewRequest } = body;
         const currentQuestion =
-          question?.target.spaceId === spaceId ? question : undefined;
+          question?.target.spaceId === spaceId &&
+          requestTargetHref(base, navigation, question.target)
+            ? question
+            : undefined;
+        const subject =
+          currentQuestion &&
+          overviewQuestionSubject(params.namespace, spaceId, currentQuestion);
+        const held =
+          body.held &&
+          matchedQuestion(subject, body.held.subject, body.held.optionId)
+            ? body.held
+            : undefined;
         const canAnswer =
           canWrite &&
           currentQuestion &&
-          !needsStepUp(currentQuestion) &&
-          requestTargetHref(base, navigation, currentQuestion.target);
+          subject &&
+          !needsStepUp(currentQuestion);
         const reviewHref =
           canWrite && reviewRequest?.target.spaceId === spaceId
             ? peopleRequestHref(base, navigation, reviewRequest)
@@ -318,14 +363,42 @@ export function scopeOverviewWidget(
         return {
           ...body,
           question: currentQuestion,
+          subject,
+          held,
+          hasReceipt: !!held,
           reviewHref,
           reviewRequest:
             reviewRequest?.target.spaceId === spaceId
               ? reviewRequest
               : undefined,
-          decide: canAnswer ? body.decide : undefined,
+          decide:
+            canAnswer && body.decide
+              ? (given, text, optionId) => {
+                  if (
+                    held ||
+                    !text.trim() ||
+                    !matchedQuestion(subject, given, optionId)
+                  )
+                    return;
+                  return scope.questionActions.answer(given, () =>
+                    body.decide?.(given, text, optionId),
+                  );
+                }
+              : undefined,
           openQuestion: canAnswer ? body.openQuestion : undefined,
-          undo: canWrite ? body.undo : undefined,
+          undo:
+            canAnswer && held && held.state !== "settled" && body.undo
+              ? (pick) => {
+                  if (
+                    pick.optionId !== held.optionId ||
+                    !matchedQuestion(subject, pick.subject, pick.optionId)
+                  )
+                    return;
+                  return scope.questionActions.undo(pick.subject, () =>
+                    body.undo?.(pick),
+                  );
+                }
+              : undefined,
         };
       }
       case "agents": {
@@ -416,7 +489,10 @@ export function scopeOverviewWidget(
               if (result.space.id !== spaceId) return [];
               const href =
                 destination(result.href, "task", { key: result.taskKey }) ??
-                destination(result.href, ["file", "file_link"]);
+                destination(result.href, "file") ??
+                allowedRouteHref(base, navigation, result.href, "file_link", {
+                  spaceId,
+                });
               return href ? [{ ...result, href }] : [];
             }),
             historicalArrivals: body.data.historicalArrivals?.filter(
@@ -443,10 +519,28 @@ export function scopeOverviewWidget(
                     link: ["file"],
                   } as const;
                   const href =
-                    destination(pin.href, routes[pin.kind]) ??
-                    (pin.kind === "link"
-                      ? externalWebHref(base, pin.href)
-                      : undefined);
+                    pin.kind === "link"
+                      ? (allowedSourceHref(base, navigation, pin.href, "file", {
+                          spaceId,
+                          params,
+                        }) ??
+                        allowedRouteHref(
+                          base,
+                          navigation,
+                          pin.href,
+                          "file_link",
+                          { spaceId },
+                        ))
+                      : (destination(pin.href, routes[pin.kind]) ??
+                        (pin.kind === "file"
+                          ? allowedRouteHref(
+                              base,
+                              navigation,
+                              pin.href,
+                              "file_link",
+                              { spaceId },
+                            )
+                          : undefined));
                   if (!href)
                     return [
                       {
@@ -460,7 +554,15 @@ export function scopeOverviewWidget(
                   if (pin.kind !== "file" || !pin.version?.newer)
                     return [{ ...pin, href }];
                   const { newer } = pin.version;
-                  const newerHref = destination(newer.href, "file");
+                  const newerHref =
+                    destination(newer.href, "file") ??
+                    allowedRouteHref(
+                      base,
+                      navigation,
+                      newer.href,
+                      "file_link",
+                      { spaceId },
+                    );
                   return [
                     {
                       ...pin,
@@ -661,7 +763,7 @@ function overviewAnswerKey({
   target,
   options,
 }: Request) {
-  return JSON.stringify([
+  return viewStateKey(
     id,
     targetRequestId,
     assignedTo,
@@ -672,8 +774,13 @@ function overviewAnswerKey({
     target.objectKey,
     target.href,
     question,
-    options?.map(({ id, label }) => [id, label]),
-  ]);
+    options &&
+      viewStateKey(
+        ...options.map(({ id, label, recommended }) =>
+          viewStateKey(id, label, recommended),
+        ),
+      ),
+  );
 }
 
 export { overviewAnswerKey };
@@ -703,6 +810,7 @@ function WaitingOnPeople({
     actors,
     shortcuts,
     decide,
+    subject,
     held,
     undo,
     openQuestion,
@@ -780,21 +888,30 @@ function WaitingOnPeople({
                   Answer
                 </Button>
               )
-            ) : decide ? (
+            ) : decide && subject ? (
               <InlineDecision
                 key={overviewAnswerKey(question)}
                 navigation={navigation}
                 request={question}
                 phone={phone}
                 shortcuts={shortcuts}
-                onDecision={decide}
-                held={held}
-                onUndo={undo}
+                onDecision={(_verb, text, _pointer, details) =>
+                  decide(subject, text, details?.pickedOptionId)
+                }
+                held={held?.outcome}
+                onUndo={
+                  held && held.state !== "settled" && undo
+                    ? () => {
+                        void undo(held);
+                      }
+                    : undefined
+                }
                 chatHint={data.chatHint}
               />
             ) : held ? (
               <p role="status">
-                {held.message ?? `${held.verb} ${held.answer}`}
+                {held.outcome.message ??
+                  `${held.outcome.verb} ${held.outcome.answer}`}
               </p>
             ) : null)}
         </>
@@ -889,15 +1006,17 @@ export function OverviewWidgetBody({
       ) : (
         <div className={css.spread}>
           No goals{" "}
-          {data.create && (
+          {(data.create || data.onCreate) && (
             <Button
               variant="ghost"
               size="page-action"
               trailingIcon={ChevronRight}
-              render={<a href={data.create} />}
+              render={data.create ? <a href={data.create} /> : undefined}
               onClick={(event) => {
-                if (data.create)
-                  followRouteLink(event, data.create, navigation.onNavigate);
+                if (!data.create) data.onCreate?.();
+                else if (data.onCreate)
+                  followRouteLink(event, data.create, data.onCreate);
+                else followRouteLink(event, data.create, navigation.onNavigate);
               }}
             >
               New goal

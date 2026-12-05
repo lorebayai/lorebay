@@ -27,6 +27,19 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { needsStepUp } from "../../requests/request";
+import { requestTargetHref } from "../../requests/request-target";
+import {
+  canDecideResult,
+  goalConfirmationKey,
+  goalChangeKey,
+} from "../../requests/step-up/model";
+import {
+  matchedQuestion,
+  questionBinding,
+  taskResultFor,
+} from "../../tasks/task-page/model";
+import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
 import { StepUpView } from "../../requests/step-up/step-up-view";
 import { useLiveLinkCopy } from "../task-live-view/panel-frame";
 import { LiveViewActors } from "./actors";
@@ -60,6 +73,7 @@ export type { LiveViewAddress } from "./address";
 
 export function GoalLiveView(props: GoalLiveViewProps) {
   const frameBase = useContext(FrameWebBase);
+  const questionActions = useQuestionAcceptance(props.scene.readerId);
   const base = props.webBase ?? frameBase;
   const { scene, spaceId, goalId, goalKey, navigation, namespace, spaceSlug } =
     props;
@@ -87,7 +101,9 @@ export function GoalLiveView(props: GoalLiveViewProps) {
     asks.flatMap((ask) => {
       const { request } = ask;
       const { target } = request;
+      const targetHref = requestTargetHref(base, navigation, target);
       if (
+        !targetHref ||
         ask.goalId !== goalId ||
         target.spaceId !== spaceId ||
         (target.section === "goals" && target.objectKey !== goalKey)
@@ -98,14 +114,15 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           ...ask,
           request: {
             ...request,
-            target: { ...target, href: link(target.href) },
+            target: { ...target, href: targetHref },
+            requiresStepUp: needsStepUp(request),
             stepUpHref:
-              request.stepUpScope?.spaceId === spaceId
+              !request.stepUpScope || request.stepUpScope.spaceId === spaceId
                 ? allowedRouteHref(
                     base,
                     navigation,
                     request.stepUpHref,
-                    "step_up_link",
+                    ["request_link", "goal_link", "step_up_link"],
                     { spaceId },
                   )
                 : undefined,
@@ -192,10 +209,38 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       (ask) => [ask.id, ask],
     ),
   );
-  const scopedAnswer = (answer: Answer) =>
-    answer.goalId === goalId && answer.spaceId === spaceId;
-  const canDecide = (id: string) =>
-    writable && currentRequests.has(id) && props.canDecide(id);
+  const subjectFor = (ask: Ask) =>
+    ask.request.kind === "Question"
+      ? questionBinding(namespace, spaceId, goalId, {
+          id: ask.request.id,
+          version: ask.request.submittedVersion,
+          wording: ask.request.question,
+          options: ask.request.options,
+        })
+      : undefined;
+  const scopedAnswer = (answer: Answer) => {
+    const current = currentRequests.get(answer.ask);
+    return (
+      !!current &&
+      answer.goalId === goalId &&
+      answer.spaceId === spaceId &&
+      (current.request.kind !== "Question" ||
+        matchedQuestion(subjectFor(current), answer.question, answer.optionId))
+    );
+  };
+  const settled = props.answers?.filter(scopedAnswer);
+  const held = props.heldAnswers?.filter(
+    ({ answer }) => !!answer.optionId && scopedAnswer(answer),
+  );
+  const canDecide = (id: string) => {
+    const current = currentRequests.get(id);
+    return (
+      writable &&
+      !!current &&
+      props.canDecide(id) &&
+      (current.request.kind !== "Question" || !!subjectFor(current))
+    );
+  };
   const retryHref = link(scene.availabilityAction?.href);
   const connectHref = allowedRouteHref(
     base,
@@ -206,23 +251,111 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   );
   const focusedDecision = props.focusedDecision;
   const focus = focusedDecision?.view;
-  const scopedFocus =
-    focusedDecision &&
-    focus &&
-    "request" in focus &&
-    focusedDecision.targetId === goalId &&
-    focus.request.target.objectKey === goalKey &&
-    focusedDecision.spaceId === spaceId &&
-    focusedDecision.namespace === namespace &&
-    currentRequests.has(focusedDecision.requestId)
-      ? {
-          ...focusedDecision,
-          navigation,
-          webBase: base,
-          canDecide:
-            canDecide(focusedDecision.requestId) && focusedDecision.canDecide,
-        }
-      : undefined;
+  const focusedAsk =
+    focusedDecision && currentRequests.get(focusedDecision.requestId);
+  const scopedFocus = (() => {
+    if (
+      !focusedDecision ||
+      !focus ||
+      !("request" in focus) ||
+      !focusedAsk ||
+      focusedDecision.namespace !== namespace ||
+      focusedDecision.spaceId !== spaceId ||
+      !props.canStepUp(focusedAsk.id) ||
+      !focusedAsk.request.stepUpHref
+    )
+      return;
+    const { request } = focusedAsk;
+    const targetId =
+      request.target.section === "goals" ? goalId : focusedAsk.targetId;
+    const focused = focus.request;
+    if (
+      !targetId ||
+      focusedDecision.targetId !== targetId ||
+      focused.target.objectId !== targetId ||
+      focused.id !== request.id ||
+      focused.target.section !== request.target.section ||
+      focused.target.objectKey !== request.target.objectKey ||
+      focused.target.spaceId !== spaceId
+    )
+      return;
+    let { subject } = focused;
+    switch (subject.kind) {
+      case "goal": {
+        const info =
+          confirmation?.request.id === focusedAsk.id
+            ? confirmation
+            : request.achievement;
+        if (
+          request.goalAction !== "confirm" ||
+          info?.revision !== subject.revision ||
+          (request.submittedVersion !== undefined &&
+            request.submittedVersion !== subject.revision) ||
+          !info.preview ||
+          goalConfirmationKey(info.preview) !==
+            goalConfirmationKey(subject.preview)
+        )
+          return;
+        break;
+      }
+      case "result": {
+        const full = taskResultFor(
+          focusedAsk.taskResult,
+          spaceId,
+          targetId,
+          request.submittedVersion,
+        );
+        if (
+          request.kind !== "Review" ||
+          request.goalAction ||
+          request.target.section !== "tasks" ||
+          subject.taskId !== targetId ||
+          !full ||
+          request.submittedVersion !== subject.boundVersion ||
+          subject.result.task.result.version !== subject.boundVersion
+        )
+          return;
+        subject = {
+          ...subject,
+          result: full,
+          authority: focusedAsk.resultAuthority,
+        };
+        break;
+      }
+      case "goal-change":
+        if (
+          request.goalAction !== "proposal" ||
+          request.review?.kind !== "goal" ||
+          request.submittedVersion !== subject.boundVersion ||
+          goalChangeKey(request.review.change) !==
+            goalChangeKey(subject.review.change)
+        )
+          return;
+        break;
+      case "gate":
+        if (
+          request.kind !== "Approval" ||
+          !subject.authority ||
+          request.submittedVersion !== subject.authority.version ||
+          subject.authority.requestId !== request.id ||
+          subject.amount !== request.amount ||
+          subject.payee !== request.payee ||
+          subject.period !== request.approvalPeriod ||
+          subject.gate !== (request.approval?.gate ?? request.askBefore)
+        )
+          return;
+        break;
+      default:
+        return;
+    }
+    return {
+      ...focusedDecision,
+      view: { ...focus, request: { ...focused, subject } },
+      navigation,
+      webBase: base,
+      canDecide: canDecide(focusedAsk.id) && focusedDecision.canDecide,
+    };
+  })();
   const tasksHref =
     sceneRouteHref(base, props, "tasks") &&
     allowedRouteHref(
@@ -334,10 +467,8 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           }
           focusedDecision={scopedFocus}
           onBack={back}
-          answers={props.answers?.filter(scopedAnswer)}
-          heldAnswers={props.heldAnswers?.filter(({ answer }) =>
-            scopedAnswer(answer),
-          )}
+          answers={settled}
+          heldAnswers={held}
           receipt={
             props.receipt && scopedAnswer(props.receipt)
               ? props.receipt
@@ -362,19 +493,87 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           }
           canAssign={writable && props.canAssign}
           stopAuthority={writable ? props.stopAuthority : undefined}
-          onUndo={(id) => {
+          onUndo={(pick) => {
+            const current = [...currentRequests.values()].find(
+              (ask) => ask.request.id === pick.subject.requestId,
+            );
             if (
-              canDecide(id) &&
-              props.heldAnswers?.some(
-                ({ answer }) => scopedAnswer(answer) && answer.ask === id,
+              current &&
+              canDecide(current.id) &&
+              !needsStepUp(current.request) &&
+              matchedQuestion(
+                subjectFor(current),
+                pick.subject,
+                pick.optionId,
+              ) &&
+              held?.some(
+                ({ answer }) =>
+                  answer.ask === current.id &&
+                  answer.optionId === pick.optionId,
               )
-            )
-              props.onUndo(id);
+            ) {
+              questionActions.undo(pick.subject, () => {
+                props.onUndo(pick);
+              });
+            }
           }}
           onDecision={(ask, decision, message) => {
             const current = currentRequests.get(ask.id);
-            if (current && canDecide(ask.id))
-              props.onDecision(current, decision, message);
+            if (!current || !canDecide(current.id)) return;
+            if (current.request.kind === "Question") {
+              const subject = subjectFor(current);
+              if (
+                !subject ||
+                needsStepUp(current.request) ||
+                !decision.answer.trim() ||
+                !matchedQuestion(
+                  subject,
+                  decision.question,
+                  decision.optionId,
+                ) ||
+                settled?.some(({ ask }) => ask === current.id) ||
+                held?.some(({ answer }) => answer.ask === current.id)
+              )
+                return;
+              questionActions.answer(subject, () => {
+                props.onDecision(
+                  current,
+                  { ...decision, question: subject },
+                  message,
+                );
+              });
+              return;
+            }
+            if (
+              current.request.kind === "Review" &&
+              !current.request.goalAction
+            ) {
+              const { operation } = decision;
+              if (
+                operation !== "accept_task" &&
+                operation !== "return_task" &&
+                operation !== "decline_task"
+              )
+                return;
+              const version = current.request.submittedVersion;
+              const taskId = current.targetId;
+              if (
+                !version ||
+                !taskId ||
+                decision.details?.version !== version ||
+                !taskResultFor(current.taskResult, spaceId, taskId, version) ||
+                !canDecideResult(
+                  current.resultAuthority,
+                  current.request.id,
+                  taskId,
+                  version,
+                  operation,
+                  false,
+                )
+              )
+                return;
+            }
+            props.onDecision(current, decision, message);
           }}
           onNavigate={(target) => {
             const href =
@@ -394,6 +593,7 @@ function LiveSurface({
   navigation,
   duplicateTaskKeys,
   webBase = "",
+  namespace,
   scene: incoming,
   standing: incomingStanding,
   rawScene,
@@ -607,6 +807,7 @@ function LiveSurface({
       : undefined;
   const view: LiveView = {
     scene,
+    namespace,
     navigation,
     duplicateTaskKeys,
     webBase,

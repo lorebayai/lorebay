@@ -1012,7 +1012,7 @@ function ScopedTasksList(props: TasksListViewProps) {
           reflowTitle
           actions={
             <>
-              {tasks.length > 0 && (
+              {tasks.length > 0 && boardReleased && (
                 <SegmentedControl
                   aria-label="Task view"
                   className={css.viewSwitch}

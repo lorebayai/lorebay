@@ -9,16 +9,27 @@ import { Link } from "@lorebay/ui/link";
 import { useId } from "react";
 import { PaymentEvidence } from "../waiting-on-you/decision-view";
 import { FrameWebBase } from "../../../../shell/app-frame";
-import { ResultReview } from "../waiting-on-you/review-evidence";
+import {
+  GoalProposal,
+  KnowledgeProposal,
+  ResultReview,
+} from "../waiting-on-you/review-evidence";
 import { verifiedStamp } from "../../outlines/task-live-view/result-panel";
 import {
   allowedRouteHref,
+  allowedSourceHref,
   followRouteLink,
   viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import type { GoalConfirmation } from "../../../../api/goal-confirmation";
-import type { Person, StepUpQuestion, StepUpRequest } from "./model";
+import {
+  goalChangeFor,
+  ruleReviewFor,
+  type Person,
+  type StepUpQuestion,
+  type StepUpRequest,
+} from "./model";
 import css from "./step-up.module.css";
 
 export function PersonMark({ person }: { person: Person }) {
@@ -128,6 +139,31 @@ function ChangeWords({ before, after }: { before: string; after: string }) {
   );
 }
 
+function proofSource(
+  base: string,
+  navigation: RouteNavigation,
+  spaceId: string,
+  address: string | null,
+) {
+  const local = allowedRouteHref(
+    base,
+    navigation,
+    address ?? undefined,
+    undefined,
+    { spaceId },
+  );
+  if (local) return { href: local, local: true };
+  const href = allowedSourceHref(
+    base,
+    navigation,
+    address ?? undefined,
+    undefined,
+    { spaceId },
+  );
+  if (href && URL.parse(href)?.protocol === "https:")
+    return { href, local: false };
+}
+
 export function ProofCheck({
   check,
   checked,
@@ -148,7 +184,14 @@ export function ProofCheck({
   onCheck: (checked: boolean) => void;
 }) {
   const label = useId();
-  const passed = check.state === "passed" || checked;
+  const evidence = check.evidence.map((item) => ({
+    ...item,
+    link: proofSource(base, navigation, spaceId, item.href),
+  }));
+  const eligible = evidence.some(
+    ({ href, attached, link }) => !href || !!attached || !!link,
+  );
+  const passed = check.state === "passed" || (eligible && checked);
 
   return (
     <li>
@@ -166,22 +209,26 @@ export function ProofCheck({
           {"corroboration" in check && check.corroboration && (
             <p>{check.corroboration}</p>
           )}
-          {check.evidence.map(({ label, href: address, attached }, index) => {
-            const href = allowedRouteHref(
-              base,
-              navigation,
-              address ?? undefined,
-              undefined,
-              { spaceId },
-            );
+          {check.state === "passed" && !evidence.length && (
+            <div>no evidence linked</div>
+          )}
+          {evidence.map(({ label, link, attached }, index) => {
             return (
               <div key={index}>
-                {href ? (
+                {link ? (
                   <Link
-                    href={href}
-                    onClick={(event) => {
-                      followRouteLink(event, href, navigation.onNavigate);
-                    }}
+                    href={link.href}
+                    onClick={
+                      link.local
+                        ? (event) => {
+                            followRouteLink(
+                              event,
+                              link.href,
+                              navigation.onNavigate,
+                            );
+                          }
+                        : undefined
+                    }
                   >
                     {label}
                   </Link>
@@ -201,16 +248,7 @@ export function ProofCheck({
                 onCheck(value === true);
               }}
               aria-labelledby={label}
-              disabled={
-                disabled ||
-                !check.evidence.some(
-                  ({ href }) =>
-                    !href ||
-                    allowedRouteHref(base, navigation, href, undefined, {
-                      spaceId,
-                    }),
-                )
-              }
+              disabled={disabled || !eligible}
             >
               <CheckboxIndicator />
             </Checkbox>
@@ -342,37 +380,25 @@ export function Evidence({
           />
         </FrameWebBase.Provider>
       );
-    case "goal-change":
-      return (
-        <>
-          <h2>Check {subject.checkId}</h2>
-          <p>
-            Goal terms version {subject.termsVersion} · Proposal version{" "}
-            {subject.version}
-          </p>
-          <p>Reworded · review it as making it easier</p>
-          <Facts
-            rows={[
-              {
-                id: "before",
-                label: "Current check",
-                value: `${subject.before.source === "owner" ? "Owner’s words" : "Inferred"} · ${subject.before.state}`,
-              },
-              {
-                id: "after",
-                label: "Proposed check",
-                value: `${subject.after.source === "owner" ? "Owner’s words" : "Inferred"} · ${subject.after.state}`,
-              },
-            ]}
-          />
-          <ChangeWords
-            before={subject.before.words}
-            after={subject.after.words}
-          />
-          <p>{subject.effect}</p>
-        </>
-      );
-    case "rule":
+    case "goal-change": {
+      const current = goalChangeFor(request);
+      return current ? (
+        <GoalProposal review={current.review} previewPips />
+      ) : null;
+    }
+    case "rule": {
+      const current = ruleReviewFor(request);
+      if (current)
+        return (
+          <FrameWebBase.Provider value={base}>
+            <KnowledgeProposal
+              navigation={navigation}
+              spaceId={target.spaceId}
+              phone={false}
+              proposal={current.proposal}
+            />
+          </FrameWebBase.Provider>
+        );
       return (
         <>
           <Facts
@@ -403,6 +429,7 @@ export function Evidence({
           </ul>
         </>
       );
+    }
   }
 }
 
@@ -414,10 +441,11 @@ export function goalProofAccessKey(
 ) {
   return viewStateKey(
     ...preview.checks.flatMap(({ evidence }) =>
-      evidence.map(({ href }) =>
-        allowedRouteHref(base, navigation, href ?? undefined, undefined, {
-          spaceId,
-        }),
+      evidence.map(({ href, attached }) =>
+        viewStateKey(
+          proofSource(base, navigation, spaceId, href)?.href,
+          !href || !!attached,
+        ),
       ),
     ),
   );

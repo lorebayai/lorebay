@@ -66,6 +66,7 @@ import {
   allowedRouteHref,
   followRouteLink,
   routeIsVisible,
+  viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
 import { needsStepUp, requestHref, type Decide } from "../../requests/request";
@@ -296,7 +297,7 @@ export function MembersView(props: MembersViewProps) {
     );
   return (
     <Roster
-      key={JSON.stringify([namespace, spaceId, props.personal?.holderId])}
+      key={viewStateKey(namespace, spaceId, props.personal?.holderId)}
       {...props}
       webBase={base}
     />
@@ -911,7 +912,7 @@ function Roster({
       : undefined;
   const answerKey =
     waiting &&
-    JSON.stringify([
+    viewStateKey(
       waiting.id,
       waiting.targetRequestId,
       waiting.assignedTo,
@@ -922,8 +923,11 @@ function Roster({
       waitingTarget,
       mayAnswer,
       waiting.question,
-      waiting.options?.map(({ id, label }) => [id, label]),
-    ]);
+      waiting.options &&
+        viewStateKey(
+          ...waiting.options.map(({ id, label }) => viewStateKey(id, label)),
+        ),
+    );
   const receiptForAnswer = currentAnswer?.receipt && {
     ...currentAnswer.receipt,
     onUndo: mayAnswer ? currentAnswer.receipt.onUndo : undefined,
@@ -1240,7 +1244,7 @@ function Roster({
       )}
       {!personal && dialog?.kind === "add" && add && canWrite && (
         <AddPeople
-          key={JSON.stringify([add.initialId, add.initialName])}
+          key={viewStateKey(add.initialId, add.initialName)}
           {...add}
           current={current}
           phone={phone}

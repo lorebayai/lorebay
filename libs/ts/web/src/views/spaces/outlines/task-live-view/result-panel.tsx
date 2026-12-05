@@ -1,5 +1,6 @@
 "use client";
 
+import { viewStateKey } from "../../../../shell/route-navigation";
 import { Button } from "@lorebay/ui/button";
 import { Pip, RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
 import { StatusLabel, type StatusLabelValue } from "@lorebay/ui/status-label";
@@ -57,6 +58,8 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
     stale,
     accept: canAccept,
     change: canChange,
+    return: canReturn,
+    decline: canDecline,
   } = verdictPermissions(scene, address);
   const full = taskResultFor(view.result, view.spaceId, view.taskId, version);
   const files = scene.files.filter(({ group }) => group === "review");
@@ -65,8 +68,10 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
       .filter(({ hidden }) => hidden.length)
       .map(({ id }) => id),
   ).size;
-  const [refusal, setRefusal] = useState<string>();
-  const submitted = useRef<number | undefined>(undefined);
+  const decisionKey = viewStateKey(scene.id, scene.review?.requestId, version);
+  const editorKey = viewStateKey(decisionKey, canAccept, canReturn, canDecline);
+  const [refusal, setRefusal] = useState<{ key: string; words: string }>();
+  const submitted = useRef<string>(undefined);
   useLayoutEffect(() => {
     if (lastVerdict.current === scene.verdict) return;
     lastVerdict.current = scene.verdict;
@@ -107,13 +112,21 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
             actionDensity="compact"
             canAccept={canAccept}
             acceptLabel={`Accept version ${String(version)}`}
-            canRequestChanges={canChange}
-            canDecline={canChange}
-            key={version}
-            editorKeys={{ changes: String(version), decline: String(version) }}
+            canRequestChanges={canReturn}
+            canDecline={canDecline}
+            key={editorKey}
+            editorKeys={{ changes: editorKey, decline: editorKey }}
             currentTaskKey={scene.key}
             onDecide={(verdict, reason, _pointer, details) => {
-              if (submitted.current === version) return;
+              if (
+                submitted.current === decisionKey ||
+                !(verdict === "accepted"
+                  ? canAccept
+                  : verdict === "changes"
+                    ? canReturn
+                    : canDecline)
+              )
+                return;
               const decline =
                 verdict === "declined"
                   ? taskDeclineDetails(
@@ -123,12 +136,14 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
                     )
                   : undefined;
               if (verdict === "declined" && !decline) {
-                setRefusal(
-                  "Choose a reason and enter another task in this space for a duplicate.",
-                );
+                setRefusal({
+                  key: editorKey,
+                  words:
+                    "Choose a reason and enter another task in this space for a duplicate.",
+                });
                 return;
               }
-              submitted.current = version;
+              submitted.current = decisionKey;
               setRefusal(undefined);
               view.onVerdict(
                 version,
@@ -169,9 +184,9 @@ export function ResultPanel({ view }: { view: TaskPanelContext }) {
               {scene.verdictReason && <p>{scene.verdictReason}</p>}
             </div>
           )}
-          {refusal && (
+          {refusal?.key === editorKey && (
             <Notice tone="danger" role="alert">
-              {refusal}
+              {refusal.words}
             </Notice>
           )}
           {full && (

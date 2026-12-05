@@ -1,6 +1,9 @@
 "use client";
 
-import { viewStateKey } from "../../../../shell/route-navigation";
+import {
+  routeIsVisible,
+  viewStateKey,
+} from "../../../../shell/route-navigation";
 
 import {
   scrollResultComments,
@@ -21,12 +24,15 @@ import type { Ask, Scene, TaskActor, Tested } from "./model";
 import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../release";
+import { requiresInboxHandoff } from "../../../../api/requests";
 import type { StepUpViewProps } from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
+  questionBindingKey,
   taskDeclineDetails,
   taskResultFor,
   type BoundTaskResult,
+  type QuestionBinding,
 } from "./model";
 import type {
   CanceledContent,
@@ -50,7 +56,29 @@ export type SponsorQuestion = {
 export type Availability =
   "ready" | "loading" | "not-found" | "no-access" | "offline" | "read-only";
 
+export type TaskApproval =
+  | { operation: "approve_request"; version: number }
+  | { operation: "decline_request"; version: number; reason?: string };
+
 export type TaskAnswer = { optionId: string; hold: true } | { text: string };
+
+export function useQuestionAcceptance(readerId?: string) {
+  const actions = useRef(new Map<string, "answered" | "undone">());
+  return {
+    answer<Result>(subject: QuestionBinding, run: () => Result) {
+      const key = viewStateKey(readerId, questionBindingKey(subject));
+      if (actions.current.get(key) === "answered") return;
+      actions.current.set(key, "answered");
+      return run();
+    },
+    undo<Result>(subject: QuestionBinding, run: () => Result) {
+      const key = viewStateKey(readerId, questionBindingKey(subject));
+      if (actions.current.get(key) === "undone") return;
+      actions.current.set(key, "undone");
+      return run();
+    },
+  };
+}
 
 export interface AnswerRecord {
   id: string;
@@ -197,6 +225,7 @@ export interface TaskPageViewProps extends SceneNavigation {
     details?: DecisionDetails,
   ) => boolean;
   onAnswer: (ask: Ask, answer: TaskAnswer, channel: string) => void;
+  onApproval?: (ask: Ask, decision: TaskApproval) => void;
   onUndoAnswer: (ask: Ask, answer: AnswerRecord) => void;
   onReview: (reviewer: string) => void;
   onTest: (
@@ -365,13 +394,12 @@ export function useTask(props: TaskPageViewProps) {
   const setMode = props.onModeChange ?? setDraftMode;
   const openDecision = props.onDecisionOpenChange;
   const setShowComments = props.onShowCommentsChange;
-  const setStepUp = props.onStepUpChange;
   const setTab = props.onTabChange;
   const waiting = verdict ? props.nextAsk : base.ask;
   const request =
     waiting?.spaceId === props.spaceId &&
     waiting.taskId === props.taskId &&
-    (waiting.kind !== "answer" ||
+    ((waiting.kind !== "answer" && waiting.kind !== "approval") ||
       (waiting.version !== undefined && waiting.version > 0))
       ? waiting
       : undefined;
@@ -391,6 +419,75 @@ export function useTask(props: TaskPageViewProps) {
     (!props.canTakeBackVerdict || props.voidedVerdict)
       ? request
       : undefined;
+  const approval =
+    decisionAsk?.kind === "approval" ? decisionAsk.approval : undefined;
+  const approvalVersion = approval ? decisionAsk?.version : undefined;
+  const approvalDecisions = approvalVersion
+    ? (approval?.decisions?.filter(
+        ({ bound }) => bound.version === approvalVersion,
+      ) ?? [])
+    : [];
+  const approvalFor = (
+    operation: TaskApproval["operation"],
+    focused: boolean,
+  ) =>
+    approvalDecisions.some(
+      (decision) =>
+        decision.operation === operation &&
+        requiresInboxHandoff(decision) === focused,
+    );
+  const canApprovePayment =
+    !!props.onApproval && approvalFor("approve_request", false);
+  const canDeclinePayment =
+    !!props.onApproval && approvalFor("decline_request", false);
+  const focus = props.approvalStepUp;
+  const focusRequest =
+    focus?.view.state === "pending" ? focus.view.request : undefined;
+  const terms =
+    focusRequest?.subject.kind === "gate" ? focusRequest.subject : undefined;
+  const approvalStepUp =
+    approval &&
+    approvalVersion &&
+    approvalFor("approve_request", true) &&
+    routeIsVisible(props.navigation, "step_up_link") &&
+    focus?.requestId === decisionAsk?.id &&
+    focus?.targetId === props.taskId &&
+    focus.spaceId === props.spaceId &&
+    focus.namespace === props.namespace &&
+    focusRequest?.id === focus.requestId &&
+    focusRequest.target.objectId === props.taskId &&
+    terms?.authority?.requestId === focus.requestId &&
+    terms.authority.version === approvalVersion &&
+    terms.amount === approval.amount &&
+    terms.payee === approval.payee &&
+    terms.period === approval.period &&
+    terms.gate === (approval.gate ?? "") &&
+    focus.canDecide
+      ? focus
+      : undefined;
+  const approvalKey =
+    decisionAsk?.kind === "approval" &&
+    viewStateKey(
+      decisionAsk.id,
+      approvalVersion,
+      decisionAsk.title,
+      approval?.amount,
+      approval?.payee,
+      approval?.period,
+      approval?.gate,
+      approval?.goalHref,
+      canApprovePayment,
+      canDeclinePayment,
+      !!approvalStepUp,
+    );
+  const [focusKey, setFocusKey] = useState(stepUp ? approvalKey : undefined);
+  if (focusKey !== undefined && focusKey !== approvalKey)
+    setFocusKey(undefined);
+  const setStepUp = (open: boolean) => {
+    if (open && !approvalStepUp) return;
+    setFocusKey(open ? approvalKey : undefined);
+    props.onStepUpChange(open);
+  };
   const scopedAnswer =
     answer &&
     request &&
@@ -563,7 +660,35 @@ export function useTask(props: TaskPageViewProps) {
     ask,
     decisionAsk,
     answerRecord,
-    stepUp: stepUp && !!decisionAsk,
+    stepUp: stepUp && !!approvalStepUp && focusKey === approvalKey,
+    approvalStepUp,
+    approvalKey,
+    canApprovePayment,
+    canDeclinePayment,
+    decidePayment(operation: TaskApproval["operation"], reason?: string) {
+      if (
+        !decisionAsk ||
+        decisionAsk.kind !== "approval" ||
+        !approvalVersion ||
+        answerRecord ||
+        (operation === "approve_request"
+          ? !canApprovePayment
+          : !canDeclinePayment)
+      )
+        return;
+      if (!answerKey || acceptedAnswers.current.has(answerKey)) return;
+      acceptedAnswers.current.add(answerKey);
+      props.onApproval?.(
+        decisionAsk,
+        operation === "approve_request"
+          ? { operation, version: approvalVersion }
+          : {
+              operation,
+              version: approvalVersion,
+              reason: reason?.trim() || undefined,
+            },
+      );
+    },
     setStepUp,
     canTakeBackVerdict:
       canAct && props.canTakeBackVerdict && !props.voidedVerdict,
@@ -617,6 +742,7 @@ export function useTask(props: TaskPageViewProps) {
     answer(ask: Ask, input: TaskAnswer, channel = "on the web") {
       if (
         !decisionAsk ||
+        decisionAsk.kind !== "answer" ||
         answerRecord ||
         ask.id !== decisionAsk.id ||
         ask.version !== decisionAsk.version ||
@@ -626,8 +752,7 @@ export function useTask(props: TaskPageViewProps) {
         return;
       if (
         "optionId" in input &&
-        (decisionAsk.kind !== "answer" ||
-          !decisionAsk.options?.some(({ id }) => id === input.optionId))
+        !decisionAsk.options?.some(({ id }) => id === input.optionId)
       )
         return;
       if ("text" in input && !input.text.trim()) return;

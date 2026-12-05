@@ -73,7 +73,10 @@ import {
   type GoalListGoal,
   type GoalListRequest,
 } from "./goals-list-model";
-import { ConfirmAchievedView } from "../confirm-achieved/confirm-achieved-view";
+import {
+  ConfirmAchievedView,
+  type GoalDecisionResult,
+} from "../confirm-achieved/confirm-achieved-view";
 import { needsStepUp } from "../../requests/request";
 import { SelectedReview } from "../../requests/waiting-on-you/review-evidence";
 import { PaymentReview } from "./payment-review";
@@ -126,13 +129,17 @@ export interface GoalsListViewProps extends SceneNavigation {
   onOpenGoal: (goal: GoalListGoal) => void;
   onCreate: (draft: GoalSetupDraft) => void;
   onCheck: (goal: GoalListGoal, finding: CheckFinding) => void;
-  onDecide: (goal: GoalListGoal, verb: string, reason?: string) => void;
+  onDecide: (
+    goal: GoalListGoal,
+    verb: string,
+    reason?: string,
+  ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onConfirm?: (
     goal: GoalListGoal,
     requestId: string,
     revision: number,
     passes: readonly string[],
-  ) => void;
+  ) => GoalDecisionResult | Promise<GoalDecisionResult>;
   onRetry: () => void;
   onBack?: () => void;
 }
@@ -468,7 +475,8 @@ function ScopedGoalsList({
         );
         return {
           ...check,
-          canCheck: mayCheck && !!check.canCheck,
+          canCheck:
+            mayCheck && !!check.canCheck && Boolean(check.wordingVersion),
           proof: href && check.proof ? { ...check.proof, href } : undefined,
         };
       }),
@@ -530,7 +538,9 @@ function ScopedGoalsList({
     const check = goal?.checks.find(
       ({ id, canCheck }) => id === checkId && canCheck,
     );
-    return goal && check ? { goal, check } : undefined;
+    return goal && check?.wordingVersion
+      ? { goal, check, wordingVersion: check.wordingVersion }
+      : undefined;
   }
   const canCheckId = (id: string) =>
     selected?.checks.some((check) => check.id === id && check.canCheck);
@@ -1024,7 +1034,7 @@ function ScopedGoalsList({
               phone={phone}
               check={check}
               goal={goal.title}
-              wordingVersion={check.wordingVersion ?? "1"}
+              wordingVersion={record.wordingVersion}
               canDecide={check.mayDecide}
               decider={check.decider}
               onClose={() => {
@@ -1046,8 +1056,10 @@ function ScopedGoalsList({
             {...scope}
             webBase={webBase}
             goalKey={selected.key}
-            requestId={request.id}
+            goalId={selected.id}
             subject={{
+              kind: "request",
+              goalId: selected.id,
               spaceId,
               goalKey: selected.key,
               requestId: request.id,
@@ -1057,16 +1069,20 @@ function ScopedGoalsList({
             context={selected.title}
             agent={request.asker}
             phone={phone}
-            mayDecide={mayDecide}
+            authority={{ confirm: mayDecide, notYet: mayDecide }}
             onClose={() => {
               onDialog();
             }}
-            onConfirm={(id, revision, passes) => {
-              onConfirm(selected, id, revision, passes);
+            onConfirm={({ subject, passes }) => {
+              if (subject.kind === "request")
+                return onConfirm(
+                  selected,
+                  subject.requestId,
+                  subject.revision,
+                  passes,
+                );
             }}
-            onNotYet={(reason) => {
-              onDecide(selected, "Not yet", reason);
-            }}
+            onNotYet={({ reason }) => onDecide(selected, "Not yet", reason)}
           />
         ) : request.approval ? (
           <PaymentReview
@@ -1080,7 +1096,7 @@ function ScopedGoalsList({
               onDialog();
             }}
             onDecide={(verb, reason) => {
-              onDecide(selected, verb, reason);
+              void onDecide(selected, verb, reason);
             }}
           />
         ) : (
@@ -1095,7 +1111,7 @@ function ScopedGoalsList({
               onDialog();
             }}
             onDecide={(verb, reason) => {
-              onDecide(selected, verb, reason);
+              void onDecide(selected, verb, reason);
             }}
           />
         ))}
