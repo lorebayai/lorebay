@@ -57,6 +57,7 @@ import {
 } from "./folder-pane";
 import {
   KnowledgeColumn,
+  KnowledgeRowLink,
   knowledgeItems,
   trailEntry,
 } from "./knowledge-column";
@@ -351,8 +352,9 @@ function KnowledgeLibrary(
     const columns = trail.querySelectorAll<HTMLElement>("[data-column]");
     const current = columns[columns.length - 1];
     const rows = Array.from(
-      current?.querySelectorAll<HTMLButtonElement>("button[data-trail-row]") ??
-        [],
+      current?.querySelectorAll<HTMLElement>(
+        "a[data-trail-row], button[data-trail-row]",
+      ) ?? [],
     );
     (
       rows.find(({ dataset }) => dataset.rowId === request.id) ??
@@ -688,7 +690,21 @@ function KnowledgeLibrary(
     !entry &&
     !props.entryEditor &&
     !props.entryHistory;
-  const recentOpen = rootModes && (props.changedLatelyOpen ?? recentLocal);
+  const recentHref =
+    decksReleased && props.changedLately
+      ? allowedRouteHref(
+          webBase,
+          navigation,
+          `${baseHref}?view=recent`,
+          "knowledge",
+          { spaceId },
+        )
+      : undefined;
+  if (recentLocal && !recentHref) setRecentLocal(false);
+  const recentOpen =
+    rootModes &&
+    Boolean(recentHref) &&
+    (props.changedLatelyOpen ?? recentLocal);
   const decks = rootModes && !recentOpen && props.viewChoice === "decks";
   const folderGrid =
     decksReleased &&
@@ -711,12 +727,30 @@ function KnowledgeLibrary(
         )
     )
       return;
+    const rulesFolder =
+      !record && target.path.length === 1 && target.path[0] === "rules";
     return allowedRouteHref(
       webBase,
       navigation,
-      knowledgeHref(baseHref, targetLevels, record),
+      rulesFolder
+        ? `${baseHref}?view=rules`
+        : knowledgeHref(baseHref, targetLevels, record),
       "knowledge",
       { spaceId },
+    );
+  }
+
+  function rowHref(folder: Folder, depth: number, item: TrailItem) {
+    const parentPath = path.slice(0, depth);
+    if (item.kind === "folder")
+      return cardHref({ path: [...parentPath, item.id] });
+    const record = folder.entries.find(({ id }) => id === item.id);
+    return (
+      record &&
+      cardHref(
+        { path: record.canonicalPath ?? parentPath, entryId: record.id },
+        record,
+      )
     );
   }
 
@@ -728,6 +762,7 @@ function KnowledgeLibrary(
     return {
       item,
       summary: record.summary,
+      rule: record.rule,
       href: cardHref(target, record),
       onOpen: () => {
         focus.current = { id: record.id };
@@ -775,16 +810,6 @@ function KnowledgeLibrary(
     return { folderCards, entryCards };
   }
 
-  const recentHref =
-    rootModes && props.changedLately
-      ? allowedRouteHref(
-          webBase,
-          navigation,
-          recentOpen ? baseHref : `${baseHref}?view=recent`,
-          "knowledge",
-          { spaceId },
-        )
-      : undefined;
   const recentEntries = recentOpen
     ? new Map(all.map((record) => [record.id, record]))
     : undefined;
@@ -792,7 +817,7 @@ function KnowledgeLibrary(
     <ChangedLately
       facts={props.changedLately}
       open={recentOpen}
-      href={recentHref}
+      href={recentOpen ? baseHref : recentHref}
       onOpen={
         props.changedLatelyOpen !== undefined
           ? navigation.onNavigate
@@ -821,6 +846,7 @@ function KnowledgeLibrary(
     : undefined;
   const rules = rootFolders?.get("rules");
   const rulesHref = rules && cardHref({ path: [rules.id] });
+  const ordinaryFolders = rootItems?.folders.filter(({ id }) => id !== "rules");
   const deckLanding = rootFolders && rootItems && (
     <>
       {!phone && (
@@ -828,46 +854,51 @@ function KnowledgeLibrary(
           {numbers(root)}
         </Cover>
       )}
-      <ul className={styles.decks} role="list" aria-label="Folders">
-        {rootItems.folders.map((folder) => {
-          const record = rootFolders.get(folder.id);
-          if (!record) return null;
-          const folderPath = [folder.id];
-          const { folderCards, entryCards } = cardsIn(
-            record,
-            folderPath,
-            "reads",
-          );
-          return (
-            <KnowledgeDeck
-              key={folder.id}
-              folder={folder}
-              cards={[...folderCards, ...entryCards].slice(0, 5)}
-              phone={phone}
-              onLayout={
-                cardHref({ path: folderPath })
-                  ? () => {
-                      focus.current = {};
-                      setLaidOutFolder(folder.id);
-                      onLocation({ path: folderPath });
-                    }
-                  : undefined
-              }
-            />
-          );
-        })}
-      </ul>
+      {ordinaryFolders && ordinaryFolders.length > 0 && (
+        <ul className={styles.decks} role="list" aria-label="Folders">
+          {ordinaryFolders.map((folder) => {
+            const record = rootFolders.get(folder.id);
+            if (!record) return null;
+            const folderPath = [folder.id];
+            const { folderCards, entryCards } = cardsIn(
+              record,
+              folderPath,
+              "reads",
+            );
+            return (
+              <KnowledgeDeck
+                key={folder.id}
+                folder={folder}
+                cover={entryCards[0]}
+                cards={[...folderCards, ...entryCards].slice(0, 5)}
+                phone={phone}
+                onLayout={
+                  cardHref({ path: folderPath })
+                    ? () => {
+                        focus.current = {};
+                        setLaidOutFolder(folder.id);
+                        onLocation({ path: folderPath });
+                      }
+                    : undefined
+                }
+              />
+            );
+          })}
+        </ul>
+      )}
       {rootItems.entries.length > 0 && (
         <ul
           className={styles.resultRows}
           role="list"
           aria-label="Top-level entries"
+          data-phone={phone || undefined}
         >
           {rootItems.entries.map((item) => (
             <li key={item.id}>
-              <TrailRow
+              <KnowledgeRowLink
                 item={item}
                 phone={phone}
+                href={rowHref(root, 0, item)}
                 onOpen={(keyboard) => {
                   openColumn(root, 0, item, keyboard);
                 }}
@@ -984,7 +1015,9 @@ function KnowledgeLibrary(
       )}
       {rootModes && !recentOpen && !props.empty && (
         <div className={styles.modeHeading}>
-          {decks && root.folders.length > 0 && <CardTitle>Folders</CardTitle>}
+          {decks && ordinaryFolders && ordinaryFolders.length > 0 && (
+            <CardTitle>Folders</CardTitle>
+          )}
           {props.onViewChoice && edge !== "offline" && (
             <SegmentedControl
               aria-label="Knowledge view"
@@ -1174,6 +1207,7 @@ function KnowledgeLibrary(
                 order={order}
                 depth={path.length}
                 {...{ path, levels, entry, reading, limit }}
+                rowHref={decksReleased ? rowHref : undefined}
                 options={columnOptions}
                 phone
                 tight={false}
@@ -1205,6 +1239,7 @@ function KnowledgeLibrary(
                   order={folder === at ? order : undefined}
                   depth={index + folded}
                   {...{ path, levels, entry }}
+                  rowHref={decksReleased ? rowHref : undefined}
                   limit={folder === at ? limit : undefined}
                   options={columnOptions}
                   tight={columnWidth === 224}

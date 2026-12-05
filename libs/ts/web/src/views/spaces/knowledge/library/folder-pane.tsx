@@ -9,12 +9,14 @@ import { RowMark } from "@lorebay/ui/row-mark";
 import { FileText } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { followRouteLink } from "../../../../shell/route-navigation";
+import { KnowledgePaper } from "./knowledge-column";
 import { mostRead, type Entry, type Folder } from "./model";
 import styles from "./knowledge-view.module.css";
 
 export type KnowledgeCardItem = {
   item: TrailItem;
   summary?: string;
+  rule?: boolean;
   href?: string;
   onOpen: () => void;
 };
@@ -23,13 +25,25 @@ function itemTotal(total: number) {
   return `${total.toLocaleString("en-US")} ${total === 1 ? "entry" : "entries"}`;
 }
 
-function KnowledgeCard({ item, summary, href, onOpen }: KnowledgeCardItem) {
+function KnowledgeCard({
+  item,
+  summary,
+  rule,
+  href,
+  onOpen,
+}: KnowledgeCardItem) {
   const description = item.kind === "folder" ? itemTotal(item.total) : summary;
   const contents = (
     <>
       <span className={styles.cardTitle}>
-        <strong>{item.name}</strong>
-        <RowMark counts={item.counts} />
+        <span className={styles.cardName}>
+          {item.kind === "entry" && <KnowledgePaper proposed={item.proposed} />}
+          <strong>{item.name}</strong>
+        </span>
+        <span className={styles.cardCues}>
+          {rule && <span className={styles.ruleCue}>Rule</span>}
+          <RowMark counts={item.counts} />
+        </span>
       </span>
       {description && <span className={styles.cardSummary}>{description}</span>}
     </>
@@ -74,11 +88,13 @@ export function KnowledgeCards({
 
 export function KnowledgeDeck({
   folder,
+  cover,
   cards,
   onLayout,
   phone,
 }: {
   folder: Extract<TrailItem, { kind: "folder" }>;
+  cover?: KnowledgeCardItem;
   cards: readonly KnowledgeCardItem[];
   onLayout?: () => void;
   phone: boolean;
@@ -90,7 +106,6 @@ export function KnowledgeDeck({
   const [focused, setFocused] = useState(false);
   const [pinned, setPinned] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const [top, ...fan] = cards;
   const counts = folder.counts;
   const states = [
     counts.review > 0 && `${counts.review.toLocaleString("en-US")} to review`,
@@ -99,14 +114,23 @@ export function KnowledgeDeck({
   ]
     .filter(Boolean)
     .join(" · ");
-  const open = !dismissed && (hovered || focused || pinned);
+  const canFan = Boolean(
+    states || cards.length > 1 || (cards.length && !cover),
+  );
+  const open = canFan && !dismissed && (hovered || focused || pinned);
+  const heading = (
+    <>
+      <strong>{folder.name}</strong>
+      <span id={countId}>{itemTotal(folder.total)}</span>
+    </>
+  );
   return (
     <li
       className={[styles.deck, coverColors(folder.hue)].join(" ")}
       data-knowledge-deck=""
       data-fanned={open || undefined}
       onPointerEnter={(event) => {
-        if (event.pointerType === "touch") return;
+        if (!canFan || event.pointerType === "touch") return;
         setHovered(true);
         setDismissed(false);
       }}
@@ -114,7 +138,12 @@ export function KnowledgeDeck({
         setHovered(false);
       }}
       onFocus={(event) => {
-        if (!event.target.matches(":focus-visible")) return;
+        if (
+          !canFan ||
+          (!open && !trigger.current?.isSameNode(event.target)) ||
+          !event.target.matches(":focus-visible")
+        )
+          return;
         setFocused(true);
         if (!event.currentTarget.contains(event.relatedTarget))
           setDismissed(false);
@@ -131,41 +160,60 @@ export function KnowledgeDeck({
         setDismissed(true);
       }}
     >
-      <button
-        ref={trigger}
-        className={styles.deckToggle}
-        type="button"
-        aria-label={folder.name}
-        aria-describedby={countId}
-        aria-expanded={open}
-        aria-controls={fanId}
-        onClick={() => {
-          setDismissed(pinned);
-          setPinned(!pinned);
-        }}
-      >
-        <strong>{folder.name}</strong>
-        <span id={countId}>{itemTotal(folder.total)}</span>
-      </button>
-      {top ? (
-        <div className={styles.deckTop}>
-          <KnowledgeCard {...top} />
-        </div>
+      {canFan ? (
+        <button
+          ref={trigger}
+          className={styles.deckToggle}
+          type="button"
+          aria-label={folder.name}
+          aria-describedby={countId}
+          aria-expanded={open}
+          aria-controls={fanId}
+          onClick={() => {
+            setDismissed(pinned);
+            setPinned(!pinned);
+          }}
+        >
+          {heading}
+        </button>
       ) : (
-        <p className={styles.deckEmpty}>This folder is empty.</p>
+        <div className={styles.deckHeading}>{heading}</div>
       )}
-      <div id={fanId} hidden={!open} className={styles.fan}>
-        {fan.length > 0 && (
-          <ul className={styles.fanCards} role="list">
-            {fan.map((card) => (
-              <li key={`${card.item.kind}:${card.item.id}`}>
-                <KnowledgeCard {...card} />
-              </li>
-            ))}
-          </ul>
-        )}
-        {states && <p className={styles.deckStates}>{states}</p>}
-      </div>
+      {!open && (
+        <div
+          className={styles.deckTop}
+          data-deck-cover=""
+          data-stacked={(cover !== undefined && cards.length > 1) || undefined}
+        >
+          {cover ? (
+            <KnowledgeCard {...cover} />
+          ) : (
+            <p className={styles.deckEmpty}>
+              {cards.length > 0
+                ? "No entries at this level."
+                : "This folder is empty."}
+            </p>
+          )}
+        </div>
+      )}
+      {canFan && (
+        <div id={fanId} hidden={!open}>
+          {open && (
+            <>
+              {cards.length > 0 && (
+                <ul className={styles.fanCards} data-deck-fan="" role="list">
+                  {cards.map((card) => (
+                    <li key={`${card.item.kind}:${card.item.id}`}>
+                      <KnowledgeCard {...card} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {states && <p className={styles.deckStates}>{states}</p>}
+            </>
+          )}
+        </div>
+      )}
       {onLayout && (
         <Button
           className={styles.deckLayout}
