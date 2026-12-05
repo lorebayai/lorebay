@@ -1,4 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, within } from "storybook/test";
+import { trackClipboardRefusal } from "../../sample/story-clipboard";
+import { sampleBases, waysInAddresses } from "../../sample/ways-in";
 import {
   AddressStory,
   type AddressState,
@@ -115,3 +118,49 @@ export const WorstCasePhone: Story = {
   ...story("worst-case", true),
   name: "WorstCase on a phone",
 };
+
+function shareCopyRefused(
+  state: "moved" | "removed" | "version",
+  name: string,
+): Story {
+  const { beforeEach, writes } = trackClipboardRefusal();
+  const removed = state === "removed";
+  return {
+    ...story(state, removed),
+    name,
+    beforeEach,
+    play: async ({ canvasElement, userEvent }) => {
+      const page = within(canvasElement.ownerDocument.body);
+      await userEvent.click(
+        await page.findByRole("button", {
+          name: removed ? "More for Knowledge" : "More for Refund policy",
+        }),
+      );
+      await userEvent.click(
+        await page.findByRole("menuitem", { name: "Copy link" }),
+      );
+      const dialog = within(
+        await page.findByRole("dialog", { name: "Copy this text" }),
+      );
+      const address = new URL(waysInAddresses.link, sampleBases.web).href;
+      await expect(dialog.getByLabelText("Text to copy")).toHaveTextContent(
+        address,
+      );
+      await expect(page.queryByText("Link copied.")).toBeNull();
+      await expect(writes).toEqual([address]);
+    },
+  };
+}
+
+export const MovedShareCopyRefused = shareCopyRefused(
+  "moved",
+  "Moved entry share link copy refused",
+);
+export const RemovedShareCopyRefused = shareCopyRefused(
+  "removed",
+  "Removed entry share link copy refused",
+);
+export const VersionShareCopyRefused = shareCopyRefused(
+  "version",
+  "Version not kept share link copy refused",
+);

@@ -17,6 +17,7 @@ import { withStoryPins } from "./story-pin-controls";
 import { tasksWithFileReviews } from "./space-files-data";
 
 import { crewJoinPrompt } from "./crew-join-prompt";
+import { stepUpRecords } from "./people-step-up";
 import { requiredFixture } from "./required-fixture";
 
 import {
@@ -1893,15 +1894,14 @@ export function OrgMembersStory({
   const admin = viewer?.role === "admin" && viewer.removed_at === null;
   const canManage = admin && !offline && !stale && state !== "read-only";
   function removalImpact(row: MemberRecord): RemovalImpact {
+    const successor = stepUpRecords.removal.subject.successor;
     const recipient = records.find(
-      ({ id, removed_at, role }) =>
-        id === viewerId &&
-        id !== row.id &&
-        role === "admin" &&
-        removed_at === null,
+      ({ id, name, removed_at }) =>
+        name === successor.name && id !== row.id && removed_at === null,
     );
     const carriesQuill = row.sponsoredAgents.some(({ id }) => id === "quill");
-    const transfersPriyaWork = row.id === "priya" && carriesQuill && recipient;
+    const removesPriya = row.id === "priya" && carriesQuill;
+    const transfersPriyaWork = removesPriya && recipient;
     return {
       agents: row.sponsoredAgents.map((agent) => ({
         agent,
@@ -1927,9 +1927,9 @@ export function OrgMembersStory({
             },
           ]
         : undefined,
-      tokens: transfersPriyaWork ? 1 : undefined,
-      cliSignIns: transfersPriyaWork ? 1 : undefined,
-      webhooks: transfersPriyaWork ? 1 : undefined,
+      tokens: removesPriya ? 1 : undefined,
+      cliSignIns: removesPriya ? 1 : undefined,
+      webhooks: removesPriya ? 1 : undefined,
     };
   }
   const current = records.find(({ username }) => username === selected);

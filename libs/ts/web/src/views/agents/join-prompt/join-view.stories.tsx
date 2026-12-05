@@ -7,7 +7,10 @@ import {
   joinTargets,
   joinTools,
 } from "../../../sample/people";
-import { refuseClipboard } from "../../../sample/story-clipboard";
+import {
+  refuseClipboard,
+  trackClipboardRefusal,
+} from "../../../sample/story-clipboard";
 import { JoinFlow, type ToolConnection } from "./join-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
@@ -205,7 +208,7 @@ export const ConnectionCopyRefused: Story = {
   },
 };
 
-function ThreeTools() {
+function ThreeTools({ view = "connect" }: { view?: "prompt" | "connect" }) {
   const tools = joinTools(agentServer).slice(0, 3);
   const target = joinTargets()[0];
   const [tool, setTool] = useState(tools[1]);
@@ -214,7 +217,7 @@ function ThreeTools() {
   if (!target) throw new Error("Missing the Crew join target.");
   return (
     <JoinFlow
-      view="connect"
+      view={view}
       target={target}
       targets={[target]}
       namespace={world.org.name}
@@ -318,5 +321,60 @@ export const CodingCommandCopyRefused: Story = {
     await expect(
       await page.findByRole("button", { name: "Check connection" }),
     ).toBeVisible();
+  },
+};
+
+const otherCopy = trackClipboardRefusal();
+
+export const OtherToolAddressCopyRefused: Story = {
+  ...ConnectATool,
+  name: "Other tool address copy refused",
+  beforeEach: otherCopy.beforeEach,
+  play: async ({ canvasElement, userEvent }) => {
+    const tool = joinTools(agentServer).find(({ id }) => id === "other");
+    if (tool?.kind !== "other") throw new Error("Missing the other tool.");
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: tool.label }),
+    );
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy the address" }),
+    );
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(tool.address);
+    const waiting = `Waiting for ${tool.label}…`;
+    await expect(page.queryByText(waiting)).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
+    await expect(await page.findByText(waiting)).toBeVisible();
+    await expect(otherCopy.writes).toEqual([tool.address]);
+  },
+};
+
+const instructionCopy = trackClipboardRefusal();
+
+export const CodingInstructionCopyRefused: Story = {
+  name: "Coding instruction copy refused",
+  render: () => <ThreeTools view="prompt" />,
+  beforeEach: instructionCopy.beforeEach,
+  play: async ({ canvasElement, userEvent }) => {
+    const tool = joinTools(agentServer).find(({ id }) => id === "claude-code");
+    if (tool?.kind !== "coding")
+      throw new Error("Missing the Claude Code command.");
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      page.getByText("Copy the join prompt", { exact: true }),
+    ).toBeVisible();
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy the command" }),
+    );
+    await expect(
+      await page.findByLabelText("Text to copy by hand"),
+    ).toHaveTextContent(tool.command);
+    const waiting = `Waiting for ${tool.label}…`;
+    await expect(page.queryByText(waiting)).toBeNull();
+    await userEvent.click(page.getByRole("button", { name: "I copied it" }));
+    await expect(await page.findByText(waiting)).toBeVisible();
+    await expect(instructionCopy.writes).toEqual([tool.command]);
   },
 };

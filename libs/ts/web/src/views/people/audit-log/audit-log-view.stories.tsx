@@ -44,7 +44,7 @@ const events = [
   },
   {
     event_id: "join",
-    occurred_at: "2026-11-30T09:40:00Z",
+    occurred_at: "2026-11-06T09:40:00Z",
     kind: "space",
     actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
     action: "Joined a space",
@@ -103,7 +103,7 @@ const privateEvents: readonly Pick<
 >[] = [
   {
     actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
-    occurred_at: "2026-11-25T10:00:00Z",
+    occurred_at: "2026-11-10T10:00:00Z",
     kind: "space",
   },
   {
@@ -125,7 +125,7 @@ const privateEvents: readonly Pick<
 const recentAgentEvents: AuditEvent[] = [
   {
     event_id: "agent-join-ops",
-    occurred_at: "2026-11-21T14:05:00Z",
+    occurred_at: "2026-11-09T14:05:00Z",
     kind: "space",
     actor: { kind: "agent", agent: { ...quill, sponsor: priya } },
     action: "Joined a space",

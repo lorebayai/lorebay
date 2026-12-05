@@ -105,7 +105,14 @@ export const RemoveMember: Story = {
     await expect(
       dialog.getAllByText("Jordan Ellis", { exact: true }),
     ).toHaveLength(2);
+    await expect(dialog.queryByText("Alex Novak", { exact: true })).toBeNull();
   },
+};
+
+export const RemoveMemberAsAlex: Story = {
+  ...RemoveMember,
+  name: "Alex removes a member",
+  args: { ...RemoveMember.args, actorId: "alex" },
 };
 
 export const RemoveMemberNoWork: Story = {
