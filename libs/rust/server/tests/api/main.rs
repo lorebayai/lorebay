@@ -16,6 +16,7 @@ use helpers::Fixture;
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
+mod auth_boundary;
 mod helpers;
 mod org_directory;
 mod refusals;

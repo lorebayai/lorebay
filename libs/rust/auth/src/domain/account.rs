@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use lorebay_core::{
     LibraryState, PersonDetails, add_person, delete_memberships_by_accounts, people_in_tenant,
     remove_person,
@@ -26,6 +26,7 @@ pub async fn sync_people(
     let database = &state.database;
     let state = &state.library;
     let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
+    ensure!(!usernames.is_empty(), "user store returned no usernames");
     let transaction = database.connection().begin().await?;
     let mut people: BTreeMap<_, _> = people_in_tenant(&transaction, org_tenant_id)
         .await?

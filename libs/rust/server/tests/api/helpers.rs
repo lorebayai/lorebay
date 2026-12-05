@@ -144,7 +144,7 @@ impl DatabaseTransactions for Transactions {
     }
 }
 
-async fn seed_library(fixture: &Fixture, database: &Database) -> Result<LibraryState> {
+pub async fn seed_library(fixture: &Fixture, database: &Database) -> Result<LibraryState> {
     let identity = Arc::new(NoIdentity);
     LibraryState::new(
         LibrarySettings::builder()

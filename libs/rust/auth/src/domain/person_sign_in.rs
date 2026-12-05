@@ -295,6 +295,7 @@ pub(crate) async fn verify(
     claims: Claims,
     org_tenant: &OrgTenant,
 ) -> Result<PersonCaller, LoginError> {
+    let tenant_id = org_tenant.get().ok_or(LoginError::Unauthorized)?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     if claims.kind != TokenKind::PersonSignIn || claims.exp <= (now / 1000) as u64 {
         return Err(LoginError::Unauthorized);
@@ -306,7 +307,6 @@ pub(crate) async fn verify(
         .by_random_id(&claims.sid)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    let tenant_id = org_tenant.get().ok_or(LoginError::Unauthorized)?;
     let username = active_username(&transaction, tenant_id, &sign_in, now).await?;
     if username != claims.sub {
         return Err(LoginError::Unauthorized);
