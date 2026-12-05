@@ -181,15 +181,14 @@ export async function resolveNamespace(
   }
 }
 
-/** Resolves the page's namespace and its permissions before namespace-scoped reads. */
-export const pageNamespace = cache(async (): Promise<PageNamespace> => {
+export const readNamespaceResolution = cache(async () => {
   const [incoming, cookieStore, address] = await Promise.all([
     headers(),
     cookies(),
     requestAddress(),
   ]);
   const candidate = incoming.get(namespaceHeader);
-  const result = await resolveNamespace(
+  return resolveNamespace(
     {
       address,
       bases: host.bases,
@@ -201,10 +200,18 @@ export const pageNamespace = cache(async (): Promise<PageNamespace> => {
       read: (namespace) => call(getNamespace, { namespace }),
       surfaces: namespaceSurfaces,
     },
-  ).catch((error: unknown) => {
-    endSessionOnRefusal(error, address);
-    throw error;
-  });
+  );
+});
+
+/** Resolves the page's namespace and its permissions before namespace-scoped reads. */
+export const pageNamespace = cache(async (): Promise<PageNamespace> => {
+  const result = await readNamespaceResolution().catch(
+    async (error: unknown) => {
+      const address = await requestAddress();
+      endSessionOnRefusal(error, address);
+      throw error;
+    },
+  );
   if (result.kind === "move") redirect(result.address);
   if (result.kind === "unknown") notFound();
   return result.namespace;

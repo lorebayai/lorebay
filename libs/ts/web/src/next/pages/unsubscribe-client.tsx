@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useLayoutEffect, useRef } from "react";
+import { useActionState, useLayoutEffect, useRef, useState } from "react";
 
 import {
   UnsubscribeView,
@@ -37,8 +37,32 @@ export function UnsubscribeClient({
   const terminal =
     confirmed?.screen === "off" || confirmed?.screen === "invalid"
       ? confirmed
-      : afterKeep;
-  const result = terminal ?? kept ?? confirmed;
+      : afterKeep?.screen === "off" || afterKeep?.screen === "invalid"
+        ? afterKeep
+        : undefined;
+  const [settled, setSettled] = useState({
+    confirmed,
+    kept,
+    afterKeep,
+    latest: afterKeep ?? kept ?? confirmed,
+  });
+  if (
+    settled.confirmed !== confirmed ||
+    settled.kept !== kept ||
+    settled.afterKeep !== afterKeep
+  )
+    setSettled({
+      confirmed,
+      kept,
+      afterKeep,
+      latest:
+        settled.afterKeep !== afterKeep
+          ? afterKeep
+          : settled.kept !== kept
+            ? kept
+            : confirmed,
+    });
+  const result = terminal ?? settled.latest;
   const screen = result?.screen ?? "confirm";
   const root = useRef<HTMLDivElement>(null);
   const arrived = useRef(false);

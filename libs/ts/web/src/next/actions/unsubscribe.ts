@@ -1,7 +1,7 @@
 "use server";
 
-import { gate } from "../../server/gate";
-import { AccountStoreUnreachable } from "../../server/session";
+import { isReleased } from "../../release";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { unsubscribe, unsubscribeToken } from "../../server/unsubscribe";
 import { WebApiError } from "../../server/caller";
 
@@ -38,12 +38,11 @@ export async function unsubscribeAction(
 
 async function canUseUnsubscribe() {
   try {
-    return (await gate("unsubscribe")).kind === "open";
+    return isReleased("unsubscribe", await readReleasedSurfaces());
   } catch (error) {
     if (
-      error instanceof AccountStoreUnreachable ||
-      (error instanceof WebApiError &&
-        (error.kind !== "problem" || error.status >= 500))
+      error instanceof WebApiError &&
+      (error.kind !== "problem" || error.status >= 500)
     )
       return false;
     throw error;

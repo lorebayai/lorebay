@@ -2,10 +2,12 @@ import { host } from "@host";
 
 import { isReleased } from "../../release";
 import { routePath } from "../../routes";
+import { requestAddress } from "../../server/address";
+import { WebApiError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
 import { visibleModeEntries } from "../../server/frame-counts";
-import { gate } from "../../server/gate";
-import { pageNamespace } from "../../server/namespace";
+import { readNamespaceResolution } from "../../server/namespace";
+import { AccountStoreUnreachable, getViewer } from "../../server/session";
 import { unsubscribeToken } from "../../server/unsubscribe";
 import { LinkNoticeView } from "../../shell/link-notice/link-notice-view";
 import {
@@ -17,6 +19,20 @@ import { withAuthPageRetry } from "../auth/auth-page";
 import { UnsubscribeClient } from "./unsubscribe-client";
 
 export { generateMetadata } from "../auth/auth-page";
+
+async function settingsContext() {
+  try {
+    if (!(await getViewer())) return { namespace: null };
+    const selection = await readNamespaceResolution();
+    if (selection.kind === "current") return { namespace: selection.namespace };
+  } catch (error) {
+    if (
+      !(error instanceof AccountStoreUnreachable) &&
+      !(error instanceof WebApiError)
+    )
+      throw error;
+  }
+}
 
 function displayCategory(token: string): UnsubscribeCategory | undefined {
   const bytes = Buffer.from(token, "base64url");
@@ -36,25 +52,28 @@ export default withAuthPageRetry(async function UnsubscribePage({
 }: {
   searchParams: Promise<{ token?: string | string[] }>;
 }) {
-  const access = await gate("unsubscribe");
-  if (access.kind === "notice") {
-    const address = new URL(access.address, host.bases.web);
+  const released = await readReleasedSurfaces();
+  if (!isReleased("unsubscribe", released)) {
+    const address = new URL(await requestAddress(), host.bases.web);
     address.searchParams.delete("token");
     return <LinkNoticeView address={address.href} frame="standalone" />;
   }
 
-  const released = await readReleasedSurfaces();
-  const mode = isReleased("notifications", released)
+  const context =
+    host.restrictedTo && isReleased("notifications", released)
+      ? await settingsContext()
+      : undefined;
+  const mode = context
     ? host.restrictedTo?.({
         surfaces: released,
         capabilities: (await readDiscovery()).capabilities,
-        namespace: access.viewer ? await pageNamespace() : null,
+        namespace: context.namespace,
         space: null,
       })
     : null;
   const navigation = {
     released,
-    restrictedTo: visibleModeEntries(mode),
+    restrictedTo: host.restrictedTo && !context ? [] : visibleModeEntries(mode),
   };
   const settingsHref = routePath("settings_notifications");
   const token = unsubscribeToken.safeParse((await searchParams).token);
