@@ -11,7 +11,9 @@ fn reserved_words_match_exactly_and_leave_empty_input_to_callers() {
         ("Home", false),
         ("lorebay", true),
         ("é", true),
-        ("你", false),
+        ("你", true),
+        ("你好", true),
+        ("你好啊", false),
     ] {
         assert_eq!(is_reserved(word), expected, "{word}");
     }

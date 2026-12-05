@@ -24,6 +24,7 @@ pub struct ServerConfig {
     /// Required SQLite or Postgres connection URL; never included in diagnostic output.
     pub database_url: Option<Secret<String>>,
     #[builder(default = DEFAULT_BIND)]
+    /// Public listener address; port 0 picks a free port.
     pub listen_address: SocketAddr,
     // TODO(#347): replace the single origin with surface bases.
     /// HTTP(S) origin used for authentication metadata and library and file URLs.
@@ -198,12 +199,21 @@ impl ServerConfig {
                     "a SQLite or Postgres connection URL is required",
                 )
             })?;
-        DatabaseOptions::from_url(url.clone()).map_err(|_| {
+        let options = DatabaseOptions::from_url(url.clone()).map_err(|_| {
             invalid(
                 "database_url",
-                "expected a sqlite: or postgres:// connection URL with a host",
+                "expected a sqlite: or postgres:// connection URL with a host or Unix socket",
             )
         })?;
+        if options
+            .is_transient()
+            .map_err(|_| invalid("database_url", "invalid SQLite connection URL"))?
+        {
+            return Err(invalid(
+                "database_url",
+                "a persistent database is required; in-memory and temporary databases are unsupported",
+            ));
+        }
         Ok(())
     }
 
@@ -228,6 +238,7 @@ impl ServerConfig {
         }
         Ok(())
     }
+
     fn validate_agent_file_cleanup(&self) -> Result<(), SectionsError> {
         for (key, value) in [
             (

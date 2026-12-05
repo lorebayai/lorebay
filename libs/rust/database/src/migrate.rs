@@ -7,25 +7,13 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, DynIden,
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
+use sea_orm_migration::{MigratorTrait, MigratorTraitSelf, async_trait};
 use thiserror::Error;
 
-use sea_orm_migration::{MigratorTrait, MigratorTraitSelf, async_trait};
-
-use crate::protected_tables;
+use crate::protected_tables::{self, GuardAction};
 
 /// Postgres transaction-scoped advisory key shared by schema migration callers.
 pub const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
-
-/// A migration failure or a host's forbidden change to protected tables.
-#[derive(Debug, Error)]
-pub enum MigrateError {
-    #[error("host migration changes OSS table {table}")]
-    ChangesOssTable { table: String },
-    #[error(transparent)]
-    Failed(#[from] anyhow::Error),
-    #[error("host table {table} has a foreign key into OSS table {oss_table}")]
-    ForeignKeyIntoOssTable { table: String, oss_table: String },
-}
 
 /// A migration set that preserves typed startup refusals in the caller's transaction.
 #[async_trait::async_trait]
@@ -38,6 +26,17 @@ pub trait MigrationSet: Send + Sync {
     }
 
     async fn apply(&self, transaction: &DatabaseTransaction) -> Result<()>;
+}
+
+/// A migration failure or a host's forbidden change to protected tables.
+#[derive(Debug, Error)]
+pub enum MigrateError {
+    #[error("host migration changes OSS table {table}")]
+    ChangesOssTable { table: String },
+    #[error(transparent)]
+    Failed(#[from] anyhow::Error),
+    #[error("host table {table} has a foreign key into OSS table {oss_table}")]
+    ForeignKeyIntoOssTable { table: String, oss_table: String },
 }
 
 #[async_trait::async_trait]
@@ -93,6 +92,7 @@ pub async fn migrate<O: MigrationSet>(
         oss.apply(&transaction).await?;
         if let Some(host) = host.0 {
             let tables = oss.protected_tables();
+            protected_tables::guard(&transaction, tables, GuardAction::Install).await?;
             let before = protected_tables::snapshot(&transaction, tables).await?;
             (host.run)(&transaction).await.map_err(Error::from)?;
             protected_tables::check(
@@ -105,6 +105,7 @@ pub async fn migrate<O: MigrationSet>(
                 ],
             )
             .await?;
+            protected_tables::guard(&transaction, tables, GuardAction::Remove).await?;
         }
         Ok(())
     }

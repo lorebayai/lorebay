@@ -22,6 +22,32 @@ async fn postgres_leases_report_missing_feature() {
     );
 }
 
+#[test]
+fn postgres_urls_accept_socket_hosts_and_refuse_missing_hosts() {
+    for url in [
+        "postgresql:///lorebay?host=/run/postgresql",
+        "postgres:///?host=%2Ftmp",
+        "postgres://host/lorebay",
+    ] {
+        assert_eq!(
+            DatabaseOptions::from_url(url.to_owned().into())
+                .unwrap()
+                .backend(),
+            Backend::Postgres
+        );
+    }
+    for url in [
+        "postgres://",
+        "postgresql:///lorebay",
+        "postgresql:///lorebay?host=",
+    ] {
+        assert!(matches!(
+            DatabaseOptions::from_url(url.to_owned().into()),
+            Err(DatabaseError::InvalidPostgresUrl)
+        ));
+    }
+}
+
 #[tokio::test]
 async fn connect_refuses_url_of_other_database() {
     for (url, expected) in [

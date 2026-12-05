@@ -17,8 +17,8 @@ that depends on a crate under `libs/rust/` can observe.
   and HTTP configuration into sections. `logging.level` is replaced by
   `telemetry.log_filter`; environment variables use `LOREBAY__`.
 - **Breaking:** `database_url` is required and selects SQLite or Postgres.
-  Invalid or missing values refuse startup naming the key. `readiness`
-  loads and validates the same full configuration.
+  Invalid, missing or transient values refuse startup naming the key.
+  `readiness` loads and validates the same full configuration.
 - The native installer takes optional `--org-slug` and `--org-name`, and
   the Docker deployment optional `ORG_SLUG` and `ORG_NAME`.
 - **Breaking:** `lorebayd` writes logs to stdout instead of stderr.
@@ -27,7 +27,8 @@ that depends on a crate under `libs/rust/` can observe.
 - Startup refuses duplicate routes, jobs, lease keys or purge functions,
   invalid notification declarations, host routes outside reserved roots or
   colliding with server routes, and host migrations changing server table
-  columns or referencing those tables with foreign keys, naming each item.
+  columns, dropping those tables or referencing them with foreign keys,
+  naming each item.
 - Server and identity writes use the database's one-second write bound on
   SQLite and Postgres. A commit started within the bound can finish.
 - SQLite earlier-release refusal messages identify `database_url` without
@@ -81,7 +82,9 @@ that depends on a crate under `libs/rust/` can observe.
   and `init_logging`; use `init`.
 - **Breaking:** `lorebay-database` removes `open_database` and `DATABASE_FILE`.
   `migrate` returns `MigrateError` and refuses Host changes to protected
-  tables. `DatabaseOptions::from_url` refuses Postgres URLs without a host.
+  tables. `DatabaseOptions::from_url` refuses Postgres URLs without a TCP
+  host or Unix socket, with the new `DatabaseError::InvalidPostgresUrl`
+  variant.
 - **Breaking:** `lorebay-server` removes `Config`; `ServerConfig.auth`,
   `renderer`, `server.bind` and `tenant_slug` are replaced by `identity`,
   `previews`, `listen_address` and `org.slug`. It adds telemetry, notifier,
@@ -104,8 +107,9 @@ that depends on a crate under `libs/rust/` can observe.
 - `Database::begin_write` and `Database::commit_write` bound caller-managed
   writes on the database side. `MigrationSet::protected_tables` names
   tables a later set must not change; `MigrateError` identifies refusals.
-- `lorebay-jobs` exports `check_jobs`; the runner also rejects duplicate
-  job keys with `RunnerError::DuplicateJob`.
+  `DatabaseOptions::is_transient` identifies memory and temporary databases.
+- **Breaking:** `lorebay-jobs` exports `check_jobs`; the runner also rejects
+  duplicate job keys with `RunnerError::DuplicateJob`.
 - `lorebay-server` exports `ServerConfig::load`, `OrgConfig`, `ServerError`
   and `OSS_TABLES`; `ServerBuilder::purge_functions` registers Host purges.
 - Auth, storage (including `S3Config`) and renderer configuration support

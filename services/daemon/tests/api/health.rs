@@ -27,7 +27,7 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
     let dotenv = server.directory.path().join("probe.env");
     fs::write(
         &config,
-        json!({"database_url":"sqlite::memory:", "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0"}).to_string(),
+        json!({"database_url":format!("sqlite:{}", server.directory.path().join("probe.sqlite3").display()), "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0"}).to_string(),
     )
     .unwrap();
     fs::write(
@@ -695,6 +695,48 @@ async fn startup_refuses_empty_users_file() {
     assert_no_ready_log(&output.stdout);
     assert!(!data.join("signing.key").exists());
     assert!(!data.join("file-url-signing.key").exists());
+}
+
+#[tokio::test]
+async fn startup_refuses_invalid_org_name() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    for name in [String::new(), "   ".to_owned(), "a".repeat(257)] {
+        settings["org"]["name"] = json!(name);
+        let output = refused_config(&config, &settings).await;
+        assert!(String::from_utf8_lossy(&output.stderr).contains("org.name"));
+        assert!(!data.exists());
+    }
+}
+
+#[tokio::test]
+async fn startup_refuses_transient_database_url() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    for url in [
+        "sqlite::memory:",
+        "sqlite://:memory:",
+        "sqlite:",
+        "sqlite:file:",
+        "sqlite:transient?mode=memory",
+        "sqlite:transient?vfs=memdb",
+        "sqlite:file:transient?mode=memory",
+        "sqlite:file:transient%3Fmode=memory",
+        "sqlite:file:transient%3Fvfs=memdb",
+        "sqlite:file::memory:",
+        "sqlite:file:transient%3Fm%256Fde=mem%256Fry",
+    ] {
+        settings["database_url"] = json!(url);
+        let output = refused_config(&config, &settings).await;
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("database_url"), "{url}: {error}");
+        assert!(error.contains("persistent database"), "{url}: {error}");
+        assert!(!data.exists());
+    }
 }
 
 #[tokio::test]

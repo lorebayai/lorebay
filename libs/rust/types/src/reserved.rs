@@ -60,7 +60,7 @@ pub const RESERVED_WORDS: &[&str] = &[
     "lorebay",
 ];
 
-/// Matches one- and two-byte words and listed words exactly; the empty string is not reserved.
+/// Matches one- and two-character words and listed words exactly; the empty string is not reserved.
 pub fn is_reserved(word: &str) -> bool {
-    matches!(word.len(), 1 | 2) || RESERVED_WORDS.contains(&word)
+    matches!(word.chars().take(3).count(), 1 | 2) || RESERVED_WORDS.contains(&word)
 }

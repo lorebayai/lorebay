@@ -1,4 +1,6 @@
 use std::error::Error;
+#[cfg(feature = "sqlite")]
+use std::io;
 use std::iter::successors;
 use std::time::{Duration, Instant};
 
@@ -189,6 +191,13 @@ impl Database {
                 transaction
                     .execute(&Query::select().expr(Expr::val(1)).to_owned())
                     .await?;
+                #[cfg(feature = "sqlite")]
+                if self.sqlite_deadline.expired() {
+                    return Err(DbErr::Query(RuntimeErr::SqlxError(
+                        SqlxError::Io(io::Error::new(io::ErrorKind::TimedOut, DatabaseTimeout))
+                            .into(),
+                    )));
+                }
                 Ok(())
             }
         }
@@ -241,7 +250,7 @@ impl Database {
 pub fn is_database_timeout(error: &(dyn Error + 'static)) -> bool {
     successors(Some(error), |&error| error.source()).any(|error| {
         error.is::<DatabaseTimeout>()
-            || is_pool_timeout(error)
+            || is_runtime_timeout(error)
             || driver_error(error).is_some_and(is_write_timeout)
     })
 }
@@ -289,7 +298,7 @@ async fn set_postgres_timeout(
     Ok(())
 }
 
-fn is_pool_timeout(error: &(dyn Error + 'static)) -> bool {
+fn is_runtime_timeout(error: &(dyn Error + 'static)) -> bool {
     let sqlx = error.downcast_ref::<SqlxError>();
     #[cfg(any(feature = "postgres", feature = "sqlite"))]
     let sqlx = sqlx.or_else(|| sqlx_runtime_error(error));
@@ -300,6 +309,7 @@ fn is_pool_timeout(error: &(dyn Error + 'static)) -> bool {
         error.downcast_ref::<ConnAcquireErr>(),
         Some(ConnAcquireErr::Timeout)
     ) || matches!(sqlx, Some(SqlxError::PoolTimedOut))
+        || matches!(sqlx, Some(SqlxError::Io(error)) if error.get_ref().is_some_and(|source| source.is::<DatabaseTimeout>()))
 }
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
