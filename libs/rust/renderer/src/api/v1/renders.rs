@@ -1,0 +1,211 @@
+use axum::Json;
+use axum::body::Body;
+use axum::extract::rejection::JsonRejection;
+use axum::extract::{FromRequest, Request, State};
+use axum::http::header::{CONTENT_TYPE, TRAILER};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use futures_util::{StreamExt, stream};
+use http_body::Frame;
+use http_body_util::StreamBody;
+use lorebay_http::{
+    ProblemResponse, malformed, payload_too_large, unsupported_media_type, validation_failed,
+};
+use lorebay_problem::{InvalidField, ProblemDocument};
+use tracing::warn;
+use utoipa::openapi::{KnownFormat, ObjectBuilder, RefOr, Schema, SchemaFormat, Type};
+use utoipa::{PartialSchema, ToSchema};
+
+use crate::job::{MAX_RENDITION_SOURCE_SIZE, SandboxJob};
+use crate::problems::{UnrenderableProblem, render_problem};
+use crate::runtime::{CallBudget, JobError, RenderJob, Rendition, RenditionCut, render};
+use crate::sidecar::ServiceState;
+use crate::wire::{FACTS_TRAILER, JsonObject, OCTET_STREAM};
+use crate::{Facts, FileKind, PreviewKind, RenderRequest, RenditionKind};
+
+/// Streams a rendition followed by its facts once the sandbox exits cleanly.
+#[utoipa::path(post, path = "/v1/renders", request_body = RenderRequest, responses(
+    (status = 200, description = "The rendition's pack, then the Lorebay-Facts trailer", content_type = "application/octet-stream", body = inline(RenditionPack)),
+    (status = 400, description = "validation.malformed", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 413, description = "validation.payload_too_large", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 415, description = "validation.unsupported_media_type", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 422, description = "validation.failed or render.unrenderable", body = UnrenderableProblem, content_type = "application/problem+json"),
+    (status = 500, description = "server.internal", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 502, description = "render.source_failed", body = ProblemDocument, content_type = "application/problem+json"),
+    (status = 503, description = "render.busy", body = ProblemDocument, content_type = "application/problem+json"),
+))]
+pub(crate) async fn post_render(State(state): State<ServiceState>, request: Request) -> Response {
+    let budget = CallBudget::new(state.shutdown);
+    let request = match budget
+        .enforce(Json::<JsonObject<RenderRequest>>::from_request(
+            request,
+            &(),
+        ))
+        .await
+    {
+        Ok(Ok(Json(JsonObject(request)))) => request,
+        Ok(Err(rejection)) => return rejected_json(rejection),
+        Err(error) => return render_problem(error),
+    };
+    let errors = invalid_fields(&request);
+    if !errors.is_empty() {
+        return ProblemResponse::from(validation_failed(errors)).into_response();
+    }
+    let attempt_id = request.attempt_id;
+    match render(
+        &state.capacity,
+        &state.sandboxes,
+        &state.sources,
+        request.into(),
+        budget,
+    )
+    .await
+    {
+        Ok(rendition) => match streamed(rendition) {
+            Ok(response) => response,
+            Err(error) => render_problem(error.into()),
+        },
+        Err(error) => {
+            if !matches!(error, JobError::Busy | JobError::ShuttingDown) {
+                warn!(%attempt_id, %error, "render failed");
+            }
+            render_problem(error)
+        }
+    }
+}
+
+struct RenditionPack;
+
+impl PartialSchema for RenditionPack {
+    fn schema() -> RefOr<Schema> {
+        ObjectBuilder::new()
+            .schema_type(Type::String)
+            .format(Some(SchemaFormat::KnownFormat(KnownFormat::Binary)))
+            .into()
+    }
+}
+
+impl ToSchema for RenditionPack {}
+
+const JSON_BODY_LIMIT: usize = 2 * 1024 * 1024;
+const MAX_EXTENSION_CHARS: usize = 32;
+const MAX_HIDDEN_RUNS: usize = 10_000;
+
+fn facts_trailer(facts: &Facts) -> Result<HeaderMap, RenditionCut> {
+    let json = serde_json::to_vec(facts)
+        .map_err(|_| RenditionCut::new("could not encode the rendition's facts"))?;
+    let encoded = URL_SAFE_NO_PAD.encode(json);
+    let value = HeaderValue::try_from(encoded)
+        .map_err(|_| RenditionCut::new("the rendition's facts are not a trailer value"))?;
+    let mut trailers = HeaderMap::new();
+    trailers.insert(FACTS_TRAILER, value);
+    Ok(trailers)
+}
+
+fn invalid_fields(request: &RenderRequest) -> Vec<InvalidField> {
+    let mut errors = Vec::new();
+    if request.size > MAX_RENDITION_SOURCE_SIZE {
+        errors.push(invalid_field(
+            "size",
+            "The source can have at most 40,000,000 bytes.",
+        ));
+    }
+    if request.bound == 0 || request.bound > request.rendition_kind.bound_limit() {
+        errors.push(invalid_field(
+            "bound",
+            "The bound must be positive and within the rendition kind's limit.",
+        ));
+    }
+    if request.hidden_runs.len() > MAX_HIDDEN_RUNS
+        || request.hidden_runs.iter().any(|run| run.start >= run.end)
+    {
+        errors.push(invalid_field(
+            "hidden_runs",
+            "Use at most 10,000 hidden runs, each starting before it ends.",
+        ));
+    }
+    if request
+        .extension
+        .as_ref()
+        .is_some_and(|ext| ext.is_empty() || ext.chars().count() > MAX_EXTENSION_CHARS)
+    {
+        errors.push(invalid_field(
+            "extension",
+            "The extension must have 1 to 32 characters.",
+        ));
+    }
+    if request.kind != PreviewKind::Pdf {
+        errors.push(invalid_field("kind", "This renderer offers PDF previews."));
+    }
+    if request.file_kind != FileKind::Pdf
+        || !matches!(
+            request.rendition_kind,
+            RenditionKind::Still | RenditionKind::Pages
+        )
+    {
+        errors.push(invalid_field(
+            "rendition_kind",
+            "This renderer makes still and pages renditions for PDFs.",
+        ));
+    }
+    errors
+}
+
+fn invalid_field(field: &str, detail: &str) -> InvalidField {
+    InvalidField::builder()
+        .field(field)
+        .code("invalid")
+        .detail(detail)
+        .build()
+}
+
+fn rejected_json(rejection: JsonRejection) -> Response {
+    let problem = match rejection.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => payload_too_large(JSON_BODY_LIMIT),
+        StatusCode::UNPROCESSABLE_ENTITY => validation_failed(vec![invalid_field(
+            "body",
+            "Use the documented request fields and values.",
+        )]),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE => unsupported_media_type("this request's content type"),
+        _ => malformed(),
+    };
+    ProblemResponse::from(problem).into_response()
+}
+
+fn streamed(rendition: Rendition) -> Result<Response, RenditionCut> {
+    let trailers = facts_trailer(&rendition.facts)?;
+    let frames = stream::unfold(Some((rendition.bytes, trailers)), |state| async move {
+        let (mut bytes, trailers) = state?;
+        match bytes.next().await {
+            Some(Ok(chunk)) => Some((Ok(Frame::data(chunk)), Some((bytes, trailers)))),
+            Some(Err(error)) => Some((Err(error), None)),
+            None => Some((Ok(Frame::trailers(trailers)), None)),
+        }
+    });
+    let headers = [
+        (CONTENT_TYPE, HeaderValue::from_static(OCTET_STREAM)),
+        (TRAILER, HeaderValue::from_static(FACTS_TRAILER)),
+    ];
+    Ok((headers, Body::new(StreamBody::new(frames))).into_response())
+}
+
+impl From<RenderRequest> for RenderJob {
+    fn from(request: RenderRequest) -> Self {
+        let sandbox = SandboxJob::builder()
+            .file_kind(request.file_kind)
+            .rendition_kind(request.rendition_kind)
+            .size(request.size)
+            .bound(request.bound)
+            .hidden_runs(request.hidden_runs)
+            .extension(request.extension)
+            .build();
+        Self::builder()
+            .attempt_id(request.attempt_id)
+            .sandbox(sandbox)
+            .source(request.source)
+            .grant(request.grant)
+            .build()
+    }
+}

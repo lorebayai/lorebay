@@ -23,9 +23,11 @@ where
             .verify(token)
             .map_err(|_| AuthError::Unauthorized)?;
         match claims.kind {
-            TokenKind::AgentSignIn => Ok(Self::Agent(verify_agent(&state.database, claims).await?)),
+            TokenKind::AgentSignIn => Ok(Self::Agent(
+                verify_agent(state.database.connection(), claims).await?,
+            )),
             TokenKind::PersonSignIn => Ok(Self::Person(
-                person_sign_in::verify(&state.database, claims).await?,
+                person_sign_in::verify(state.database.connection(), claims).await?,
             )),
         }
     }

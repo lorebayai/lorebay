@@ -4,7 +4,10 @@ use sea_orm::{
     QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::domain::id::decode_task_id;
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_task::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -34,7 +37,7 @@ impl TaskListFilter<'_> {
     fn condition(&self, backend: DbBackend) -> Condition {
         let mut condition = Condition::all();
         if let Some(person_id) = self.person_id {
-            condition = condition.add(Column::PersonId.eq(person_id));
+            condition = condition.add(Column::PersonId.eq(stored_id(person_id)));
         }
         if let Some(agent) = self.agent {
             condition = condition.add(Column::AgentName.eq(agent));
@@ -55,14 +58,14 @@ impl TaskListFilter<'_> {
 impl<C: ConnectionTrait> TaskRepository<'_, C> {
     pub async fn by_random_id(&self, task_id: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::RandomId.eq(task_id))
+            .filter(Column::RandomId.eq(decode_task_id(task_id)))
             .one(self.connection)
             .await
     }
 
     pub async fn by_number(&self, space_id: &str, number: i64) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(Column::Number.eq(number))
             .one(self.connection)
             .await
@@ -76,15 +79,15 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
         let mut query = Entity::find()
-            .filter(Column::SpaceId.eq(space_id))
+            .filter(Column::SpaceId.eq(stored_id(space_id)))
             .filter(filter.condition(self.connection.get_database_backend()));
         if let Some(after) = after {
             query = query.filter(
                 Condition::any()
-                    .add(Column::LastActivityAt.lt(after.last_activity_at))
+                    .add(Column::LastActivityAt.lt(stored_time(after.last_activity_at)?))
                     .add(
                         Condition::all()
-                            .add(Column::LastActivityAt.eq(after.last_activity_at))
+                            .add(Column::LastActivityAt.eq(stored_time(after.last_activity_at)?))
                             .add(Column::Number.lt(after.number)),
                     ),
             );
@@ -98,6 +101,9 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
         let query = Entity::find_by_id(id);
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()
@@ -115,7 +121,7 @@ impl<C: ConnectionTrait> TaskRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn delete(&self, id: &str) -> Result<(), DbErr> {
+    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }

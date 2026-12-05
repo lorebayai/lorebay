@@ -1,65 +1,33 @@
+#![cfg(test)]
+
+mod migrations;
+
 use std::time::Duration;
 
-use axum::Router;
-use axum::body::{Body, to_bytes};
-use axum::extract::State;
-use axum::http::{Request, StatusCode};
-use axum::routing::get;
-use lorebay_auth::AuthState;
-use lorebay_server::{Config, HostRoute, Listener, Server, ServerConfig};
+use lorebay_server::Server;
 use serde_json::{Value, json};
-use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
-use tower::ServiceExt;
 
-const BODY_LIMIT: usize = 1024;
+use helpers::Fixture;
+
 const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[tokio::test]
-async fn builder_builds_from_empty_config() {
-    let host_router = Router::new().route(
-        "/status",
-        get(|State(_auth): State<AuthState>| async { "ready" }),
-    );
-    let host_route = HostRoute::builder()
-        .listener(Listener::Public)
-        .path("/host")
-        .router(host_router)
-        .build();
-
-    let directory = TempDir::new().unwrap();
-    let config = ServerConfig::builder()
-        .data_directory(directory.path())
-        .build();
-    let router = Server::builder(config)
-        .routes(vec![host_route])
-        .build()
-        .await
-        .unwrap();
-    let response = router
-        .oneshot(Request::get("/host/status").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), BODY_LIMIT).await.unwrap();
-    assert_eq!(&body[..], b"ready");
-}
+mod helpers;
+mod refusals;
+mod writes;
 
 #[tokio::test]
-async fn password_sign_in_rejects_unknown_user_over_public_listener() {
-    let directory = TempDir::new().unwrap();
+async fn bare_builder_serves_a_working_server() {
+    let mut fixture = Fixture::new().await;
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     drop(listener);
-    let config = ServerConfig::builder()
-        .data_directory(directory.path())
-        .server(Config::builder().bind(address).build())
-        .build();
-    let serving = tokio::spawn(Server::builder(config).run());
+    fixture.config.listen_address = address;
+    let config = fixture.config.clone();
+    let serving = tokio::spawn(async move { Server::builder(config).run().await });
     let response = timeout(REQUEST_TIMEOUT, async {
         let body = r#"{"username":"unknown","password":"incorrect"}"#;
         let request = format!(
@@ -78,8 +46,20 @@ async fn password_sign_in_rejects_unknown_user_over_public_listener() {
         response
     })
     .await;
+    let mut probe = TcpStream::connect(address).await.unwrap();
+    probe
+        .write_all(
+            format!("GET /readyz HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    let mut ready = String::new();
+    probe.read_to_string(&mut ready).await.unwrap();
+    assert!(ready.starts_with("HTTP/1.1 200 OK"), "{ready}");
     serving.abort();
     let _ = serving.await;
+    fixture.close().await;
     let response = response.unwrap();
     let (headers, body) = response.split_once("\r\n\r\n").unwrap();
     assert!(

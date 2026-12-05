@@ -1,0 +1,502 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { CheckPipsTrack } from "@lorebay/ui/check-pips";
+import { Dock } from "@lorebay/ui/dock";
+import { FactList, FactMeter, type Fact } from "@lorebay/ui/fact-list";
+import { Link } from "@lorebay/ui/link";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "@lorebay/ui/menu";
+import { PhoneSheetAction } from "@lorebay/ui/phone-sheet";
+import { PinMoreSheet, type RecordPinControls } from "@lorebay/ui/pin-button";
+import { StatusLine, type StatusLineProps } from "@lorebay/ui/status-line";
+import {
+  Tabs,
+  TabsIndicator,
+  TabsList,
+  TabsPanel,
+  TabsTab,
+} from "@lorebay/ui/tabs";
+import {
+  WaitingCard,
+  type DecisionReceipt,
+  type WaitingAction,
+} from "@lorebay/ui/waiting-card";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Ellipsis,
+  MessageSquare,
+} from "lucide-react";
+import { useContext, type ReactNode } from "react";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  allowedSourceHref,
+  followRouteLink,
+  sceneRouteHref,
+  sceneScopeKey,
+  type SceneNavigation,
+} from "../../../../shell/route-navigation";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { isReleased } from "../../../../release";
+import { ChecksTab, type ChecksTabProps } from "./checks-tab";
+import { DetailsTab, type DetailsTabProps } from "./details-tab";
+import {
+  dateLabel,
+  elapsedDays,
+  money,
+  type GoalDialog,
+  type GoalTab,
+} from "./goal-model";
+import { UpdatesTab, type UpdatesTabProps } from "./updates-tab";
+import { WorkTab, type WorkTabProps } from "./work-tab";
+import css from "./goal-page-view.module.css";
+
+type HeldGoalDecision = { requestId: string; version: number };
+
+export interface GoalPageViewProps extends SceneNavigation {
+  goalKey: string;
+  goalId: string;
+  record: { id: string; key: string; spaceId: string };
+  phone: boolean;
+  now: number;
+  title: string;
+  status: StatusLineProps;
+  due?: { date: string; started: string };
+  deadlineFact?: Fact;
+  spend?: { used?: number; limit: number; currency?: string };
+  working?: Omit<Fact, "desktopOnly"> & { liveHref?: string };
+  waiting?: WaitingAction & { spaceId: string; goalId: string };
+  waitingPosition?: {
+    index: number;
+    size: number;
+    onMove: (direction: -1 | 1) => void;
+  };
+  receipt?: DecisionReceipt & {
+    goalId: string;
+    spaceId: string;
+    held?: HeldGoalDecision;
+  };
+  heldDecision?: HeldGoalDecision & { goalId: string; spaceId: string };
+  commentCount?: number;
+  onComments?: () => void;
+  menu?: readonly { label: string; run: () => void }[];
+  pin?: RecordPinControls;
+  availability?: ReactNode;
+  tab: GoalTab;
+  onTab: (tab: GoalTab) => void;
+  dialog?: GoalDialog;
+  onDialog: (dialog?: GoalDialog) => void;
+  checkTabLabel?: string;
+  checks: Omit<ChecksTabProps, "onCheck" | "phone">;
+  updates: UpdatesTabProps;
+  work: WorkTabProps;
+  details: DetailsTabProps;
+  onNavigate?: (href: string) => void;
+}
+
+const tabLabels = {
+  checks: "What’s left",
+  updates: "Updates",
+  work: "Work",
+  details: "Details",
+};
+const tabs = ["checks", "updates", "work", "details"] as const;
+
+function goalFacts(props: GoalPageViewProps): Fact[] {
+  const { checks, due, now, spend, working } = props;
+  const states = checks.checks.map(({ state }) =>
+    state === "claimed" ? "says" : state,
+  );
+  const passed = states.filter((state) => state === "passed").length;
+  const left = due && elapsedDays(now, due.date);
+  const facts: Fact[] = [];
+  if (props.deadlineFact) facts.push(props.deadlineFact);
+  else if (due && left !== undefined)
+    facts.push({
+      label: "Due",
+      value: dateLabel(due.date),
+      detail:
+        left > 0
+          ? `${String(left)} ${left === 1 ? "day" : "days"} left`
+          : left === 0
+            ? "Today"
+            : `${String(-left)} days overdue`,
+      figure: (
+        <FactMeter
+          share={Math.max(
+            0,
+            Math.min(
+              1,
+              elapsedDays(due.started, now) /
+                Math.max(1, elapsedDays(due.started, due.date)),
+            ),
+          )}
+        />
+      ),
+    });
+  facts.push({
+    label: "Checks",
+    value: `${String(passed)} of ${String(states.length)}`,
+    figure: (
+      <CheckPipsTrack states={states} variant="compact" aria-hidden="true" />
+    ),
+  });
+  if (spend)
+    facts.push({
+      label: spend.used === undefined ? "Budget" : "Spent",
+      value: money(spend.used ?? spend.limit, spend.currency),
+      detail:
+        spend.used === undefined
+          ? undefined
+          : `of ${money(spend.limit, spend.currency)}`,
+      figure: (
+        <FactMeter
+          share={
+            spend.limit > 0
+              ? Math.min(1, (spend.used ?? 0) / spend.limit)
+              : Number((spend.used ?? 0) > 0)
+          }
+        />
+      ),
+    });
+  if (working) {
+    const { liveHref, ...fact } = working;
+    facts.push({
+      ...fact,
+      desktopOnly: true,
+      value: liveHref ? (
+        <Link variant="ink" href={liveHref} title="Open live view">
+          {fact.value}
+        </Link>
+      ) : (
+        fact.value
+      ),
+    });
+  }
+  return facts;
+}
+
+export function GoalPageView(input: GoalPageViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const base = input.webBase ?? frameBase;
+  const { spaceId, goalId, goalKey, record } = input;
+  if (
+    !goalId ||
+    record.id !== goalId ||
+    record.key !== goalKey ||
+    record.spaceId !== spaceId ||
+    !sceneRouteHref(base, input, "goal", goalKey)
+  )
+    return <AddressStateView state="no-access" phone={input.phone} />;
+  return (
+    <GoalPage key={sceneScopeKey(input, goalId)} {...input} webBase={base} />
+  );
+}
+
+function GoalPage(input: GoalPageViewProps) {
+  const { navigation, spaceId, goalKey, webBase = "" } = input;
+  const canWrite =
+    navigation.permissions?.has("write_content") && !input.availability;
+  const canCheck = isReleased("goal_check_forms", navigation.released);
+  const comments = isReleased("comments", navigation.released);
+  const scopedWaiting =
+    input.waiting?.spaceId === spaceId &&
+    input.waiting.goalId === input.goalId &&
+    canWrite
+      ? input.waiting
+      : undefined;
+  const link = (href?: string) =>
+    allowedRouteHref(webBase, navigation, href, undefined, { spaceId });
+  const source = (href?: string) =>
+    allowedSourceHref(webBase, navigation, href, undefined, { spaceId });
+  const { evidenceHref } = input.checks;
+  const { receipt: incomingReceipt, heldDecision } = input;
+  const scopedReceipt =
+    incomingReceipt?.spaceId === spaceId &&
+    incomingReceipt.goalId === input.goalId
+      ? {
+          ...incomingReceipt,
+          onUndo:
+            canWrite &&
+            incomingReceipt.held &&
+            heldDecision?.goalId === input.goalId &&
+            heldDecision.spaceId === spaceId &&
+            incomingReceipt.held.requestId === heldDecision.requestId &&
+            incomingReceipt.held.version === heldDecision.version
+              ? incomingReceipt.onUndo
+              : undefined,
+        }
+      : undefined;
+  const props: GoalPageViewProps = {
+    ...input,
+    waiting: scopedWaiting,
+    waitingPosition: scopedWaiting ? input.waitingPosition : undefined,
+    receipt: scopedReceipt,
+    menu: input.menu?.filter(
+      ({ label }) =>
+        label === "Copy link" ||
+        (label === "Copy the done condition"
+          ? isReleased("copy_done_condition", navigation.released)
+          : canWrite),
+    ),
+    pin:
+      isReleased("pins", navigation.released) && canWrite
+        ? input.pin
+        : undefined,
+    onComments: comments ? input.onComments : undefined,
+    commentCount: comments ? input.commentCount : undefined,
+    working: input.working && {
+      ...input.working,
+      liveHref: allowedRouteHref(
+        webBase,
+        navigation,
+        input.working.liveHref,
+        "goal_live",
+        { spaceId, params: { key: goalKey } },
+      ),
+    },
+    checks: {
+      ...input.checks,
+      checks: input.checks.checks.map((check) => {
+        const href = source(check.proof?.href);
+        return {
+          ...check,
+          proof: check.proof && href ? { ...check.proof, href } : undefined,
+        };
+      }),
+      evidenceHref: evidenceHref && ((check) => source(evidenceHref(check))),
+    },
+    work: {
+      ...input.work,
+      lanes: input.work.lanes.map((lane) => ({
+        ...lane,
+        liveHref: link(lane.liveHref),
+        tasks: lane.tasks.map((item) => ({ ...item, href: link(item.href) })),
+      })),
+      finished: input.work.finished?.map((item) => ({
+        ...item,
+        href: link(item.href),
+      })),
+      results: input.work.results?.map((item) => ({
+        ...item,
+        href: link(item.href),
+      })),
+    },
+    details: {
+      ...input.details,
+      addGate: canWrite ? input.details.addGate : undefined,
+      onStop: canWrite ? input.details.onStop : undefined,
+    },
+    dialog:
+      canWrite && (input.dialog?.kind !== "check" || canCheck)
+        ? input.dialog
+        : undefined,
+    onDialog: (dialog) => {
+      if (canWrite && (dialog?.kind !== "check" || canCheck))
+        input.onDialog(dialog);
+    },
+    onNavigate: navigation.onNavigate ?? input.onNavigate,
+  };
+  const {
+    phone,
+    title,
+    status,
+    waiting,
+    waitingPosition,
+    receipt,
+    commentCount,
+    onComments,
+    menu,
+    availability,
+    tab,
+    onTab,
+    dialog,
+    onDialog,
+    checks,
+    updates,
+    work,
+    details,
+    onNavigate,
+  } = props;
+  const pin = props.pin;
+  const pinMore = phone ? pin?.more : undefined;
+  const pinHeader = pin?.header;
+  const moreTrigger = (
+    <IconButton icon={Ellipsis} label="Goal actions" size="md" />
+  );
+  const copyLink = menu?.find(({ label }) => label === "Copy link");
+  const count =
+    waitingPosition && waitingPosition.size > 1
+      ? `${String(waitingPosition.index + 1)} of ${String(waitingPosition.size)}`
+      : undefined;
+  const pager = count && waitingPosition && (
+    <span className={css.pager} aria-label="Waiting requests">
+      <IconButton
+        icon={ChevronLeft}
+        label="Previous request"
+        size={phone ? "md" : "sm"}
+        onClick={() => {
+          waitingPosition.onMove(-1);
+        }}
+      />
+      <span aria-live="polite">{count}</span>
+      <IconButton
+        icon={ChevronRight}
+        label="Next request"
+        size={phone ? "md" : "sm"}
+        onClick={() => {
+          waitingPosition.onMove(1);
+        }}
+      />
+    </span>
+  );
+  const remaining = checks.checks.filter(
+    ({ state }) => state !== "passed",
+  ).length;
+  const panels = {
+    checks: (
+      <ChecksTab
+        {...checks}
+        phone={phone}
+        onCheck={
+          canWrite && canCheck
+            ? (checkId) => {
+                onDialog({ kind: "check", checkId });
+              }
+            : undefined
+        }
+      />
+    ),
+    updates: <UpdatesTab {...updates} />,
+    work: <WorkTab {...work} />,
+    details: <DetailsTab {...details} />,
+  };
+  return (
+    <article
+      className={css.page}
+      data-phone={phone || undefined}
+      onClick={(event) => {
+        if (!(event.target instanceof Element)) return;
+        const anchor = event.target.closest("a");
+        if (anchor?.target || anchor?.hasAttribute("download")) return;
+        const href = link(anchor?.getAttribute("href") ?? undefined);
+        if (href) followRouteLink(event, href, onNavigate);
+      }}
+    >
+      <div className={css.layout}>
+        <header className={css.header}>
+          <div className={css.titleRow}>
+            {(Boolean(commentCount && onComments) ||
+              Boolean(menu?.length) ||
+              pinHeader ||
+              pinMore) && (
+              <div className={css.tools}>
+                {!!commentCount && onComments && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    leadingIcon={MessageSquare}
+                    aria-label={`Open ${String(commentCount)} comments`}
+                    onClick={onComments}
+                  >
+                    {commentCount}
+                  </Button>
+                )}
+                {pinHeader}
+                {pinMore ? (
+                  <PinMoreSheet
+                    {...pinMore}
+                    trigger={moreTrigger}
+                    actions={
+                      <>
+                        {copyLink && (
+                          <PhoneSheetAction icon={Copy} onClick={copyLink.run}>
+                            {copyLink.label}
+                          </PhoneSheetAction>
+                        )}
+                        {menu?.map(({ label, run }) =>
+                          label === copyLink?.label ? null : (
+                            <PhoneSheetAction key={label} onClick={run}>
+                              {label}
+                            </PhoneSheetAction>
+                          ),
+                        )}
+                      </>
+                    }
+                  />
+                ) : (
+                  !!menu?.length && (
+                    <Menu presentation="popover">
+                      <MenuTrigger render={moreTrigger} />
+                      <MenuContent>
+                        {menu.map(({ label, run }) => (
+                          <MenuItem key={label} onClick={run}>
+                            {label}
+                          </MenuItem>
+                        ))}
+                      </MenuContent>
+                    </Menu>
+                  )
+                )}
+              </div>
+            )}
+            <h1>{title}</h1>
+          </div>
+          <StatusLine {...status} />
+          {availability}
+        </header>
+        <aside className={css.side} aria-label="Goal facts and decisions">
+          {!phone && (
+            <WaitingCard action={waiting} receipt={receipt} pager={pager} />
+          )}
+          <FactList facts={goalFacts(props)} phone={phone} />
+        </aside>
+        <div className={css.main}>
+          <Tabs
+            value={tab}
+            onValueChange={(value) => {
+              const next = tabs.find((id) => id === value);
+              if (next) onTab(next);
+            }}
+          >
+            <TabsList className={css.tabs} aria-label="Goal views">
+              {tabs.map((id) => (
+                <TabsTab
+                  key={id}
+                  value={id}
+                  className={phone ? css.phoneTab : undefined}
+                >
+                  {id === "checks"
+                    ? (props.checkTabLabel ?? tabLabels.checks)
+                    : tabLabels[id]}
+                  {id === "checks" && !props.checkTabLabel && remaining > 0 && (
+                    <span className={css.count}>{remaining}</span>
+                  )}
+                </TabsTab>
+              ))}
+              <TabsIndicator />
+            </TabsList>
+            {tabs.map((id) => (
+              <TabsPanel className={css.panel} key={id} value={id}>
+                {panels[id]}
+              </TabsPanel>
+            ))}
+          </Tabs>
+        </div>
+      </div>
+      {phone && (
+        <Dock
+          className={css.phoneDock}
+          action={waiting}
+          receipt={receipt}
+          pager={pager}
+          count={count}
+          modalOpen={Boolean(dialog)}
+        />
+      )}
+    </article>
+  );
+}

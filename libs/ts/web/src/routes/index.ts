@@ -248,7 +248,7 @@ const sharedRoutes = {
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
-    hints: ["inbox", "requests"],
+    hints: ["inbox", "requests", "tasks", "goals", "knowledge", "files"],
     searchName: "Inbox",
   },
   feed: {
@@ -266,7 +266,15 @@ const sharedRoutes = {
     audience: "signed_in",
     frame: "shell",
     nav: "rail",
-    hints: ["agents"],
+    hints: [
+      "agents",
+      "requests",
+      "figures",
+      "tasks",
+      "spaces",
+      "members",
+      "display",
+    ],
     searchName: "My agents",
   },
   agent: {
@@ -274,7 +282,7 @@ const sharedRoutes = {
     surface: "agent_view",
     audience: "signed_in",
     frame: "shell",
-    hints: ["agents"],
+    hints: ["agents", "requests", "figures", "tasks", "spaces", "members"],
   },
   settings: {
     path: "/settings",
@@ -326,7 +334,7 @@ const sharedRoutes = {
     audience: "signed_in",
     frame: "shell",
     nav: "settings",
-    hints: [],
+    hints: ["spaces"],
     searchName: "Tokens",
   },
   settings_webhooks: {
@@ -366,7 +374,7 @@ const sharedRoutes = {
     audience: { permission: "read_tenant" },
     frame: "shell",
     nav: "namespace_settings",
-    hints: ["members"],
+    hints: ["members", "agents"],
     searchName: "Members",
   },
   member: {
@@ -374,7 +382,7 @@ const sharedRoutes = {
     surface: "members",
     audience: { permission: "read_tenant" },
     frame: "shell",
-    hints: ["members"],
+    hints: ["members", "agents"],
   },
   audit_log: {
     path: "/[namespace]/settings/audit-log",
@@ -382,7 +390,7 @@ const sharedRoutes = {
     audience: { permission: "read_audit_log" },
     frame: "shell",
     nav: "namespace_settings",
-    hints: ["audit"],
+    hints: ["audit", "agents", "members", "spaces"],
     searchName: "Audit log",
   },
   agent_registry: {
@@ -391,7 +399,7 @@ const sharedRoutes = {
     audience: { permission: "manage_agents" },
     frame: "shell",
     nav: "namespace_settings",
-    hints: ["agents"],
+    hints: ["agents", "requests", "spaces", "members"],
     searchName: "Agents",
   },
   space: {

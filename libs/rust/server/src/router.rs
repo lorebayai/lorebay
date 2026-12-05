@@ -4,6 +4,29 @@ use lorebay_web_api::file_routes;
 use crate::previews;
 use crate::{AppState, HostRoute, Listener};
 
+/// Every path OSS mounts; edits to oss_routes() or health::routes() must update this list.
+pub(crate) const OSS_ROUTES: &[&str] = &[
+    "/api/v1/agents",
+    "/api/v1/users",
+    "/api/v1/device-sign-in-request",
+    "/api/v1/device-sign-in-decision",
+    "/api/v1/authorization-request",
+    "/api/v1/authorization-decision",
+    "/api/v1/sign-in",
+    "/api/v1/spaces",
+    "/oauth/authorize",
+    "/oauth/token",
+    "/oauth/device",
+    "/oauth/device/verify",
+    "/oauth/register",
+    "/.well-known/oauth-authorization-server",
+    "/mcp",
+    "/.well-known/oauth-protected-resource/mcp",
+    "/files/{location}",
+    "/healthz",
+    "/readyz",
+];
+
 pub(crate) fn router(state: AppState, host_routes: Vec<HostRoute>) -> Router {
     host_routes
         .into_iter()

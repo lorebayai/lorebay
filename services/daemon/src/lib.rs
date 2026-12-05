@@ -1,12 +1,48 @@
 //! The Lorebay server.
 
-pub use config::Config;
-pub use lorebay_auth::hash_password;
-pub use server::run;
+use std::sync::Arc;
 
-mod config;
-mod domain;
-mod fallback;
+use anyhow::{Error, Result};
+use lorebay_server::{MigrationRefusal, Server, ServerConfig};
+use url::Url;
+
+use crate::pages::EmbeddedConsentPages;
+
+pub use lorebay_auth::hash_password;
+
+/// Serves through the builder until SIGINT or SIGTERM.
+pub async fn run(config: ServerConfig) -> Result<()> {
+    Server::builder(config.clone())
+        .mcp_server_name("lorebayd")
+        .consent_pages(Arc::new(EmbeddedConsentPages))
+        .workers(worker::starts(&config))
+        .run()
+        .await
+        .map_err(|error| migration_failure(&config, error))
+}
+
+fn migration_failure(config: &ServerConfig, error: Error) -> Error {
+    match error.downcast_ref::<MigrationRefusal>() {
+        Some(MigrationRefusal::EarlierSchema) => Error::msg(earlier_schema_message(config)),
+        _ => error,
+    }
+}
+
+fn earlier_schema_message(config: &ServerConfig) -> String {
+    if let Some(raw) = &config.database_url
+        && !raw.expose().starts_with("sqlite:")
+    {
+        let database = Url::parse(raw.expose())
+            .ok()
+            .map(|url| url.path().trim_start_matches('/').to_owned())
+            .filter(|name| !name.is_empty());
+        return database.map_or_else(
+            || "The Postgres database selected by database_url was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts.".to_owned(),
+            |name| format!("Postgres database {name} was written by an earlier release. Start with an empty Postgres database; the users file recreates the accounts."),
+        );
+    }
+    "The SQLite database selected by database_url was written by an earlier release. Start with an empty SQLite database; the users file recreates the accounts.".to_owned()
+}
+
 mod pages;
-mod server;
 mod worker;

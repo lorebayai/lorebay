@@ -1,0 +1,266 @@
+use std::collections::BTreeMap;
+use std::fmt::{self, Debug, Formatter};
+use std::sync::Arc;
+
+use anyhow::Result;
+use futures_util::future::BoxFuture;
+use jiff::tz::TimeZone;
+use lorebay_core::Event;
+use lorebay_types::Surface;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use typed_builder::TypedBuilder;
+use url::Url;
+use uuid::Uuid;
+
+pub use kind::*;
+pub use registry::*;
+
+/// Releases the account's sign-in and security settings.
+pub const SIGN_IN_SECURITY: Surface = Surface("sign_in_security");
+/// Releases the account's webhooks.
+pub const WEBHOOKS: Surface = Surface("webhooks");
+
+/// Extracts stored fields from a moment and renders them for a reader.
+pub trait TypeHandler: Send + Sync {
+    /// The fields each recipient's row keeps, or `None` when the event raises nothing.
+    fn fields(&self, event: &Event) -> Option<Fields>;
+
+    /// The words of the update and its email, or `None` when the fields cannot be read.
+    /// An addressed type has no recipient Profile and omits recipient-zone time of day.
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText>;
+}
+
+/// Looks up the recipient and send state for an addressed email.
+pub trait AddressRead: Send + Sync {
+    /// The address the event's record holds, read before the consumer's write.
+    /// A missing record returns `None`. A partial or failed read returns an error.
+    /// Errors carry safe diagnostics without the address.
+    fn address<'a>(&'a self, event: &'a Event) -> BoxFuture<'a, Result<Option<String>>>;
+
+    /// Reads the record's current send state and any transient action on each attempt.
+    /// Errors carry safe diagnostics without the action or its secrets.
+    fn send<'a>(
+        &'a self,
+        record_id: Uuid,
+        context: &'a RenderContext,
+    ) -> BoxFuture<'a, Result<AddressedSend>>;
+}
+
+/// The current state of a record's email, including any action read only at send.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum AddressedSend {
+    Ended,
+    Owed { action: Option<Action> },
+}
+
+/// A kind of notification, declared in one place with its email policy, moments and words.
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct NotificationType {
+    /// Names the type for good, in dot-separated lower snake case. A Host's keys carry its prefix.
+    pub key: String,
+    pub class: NotificationClass,
+    /// How the Inbox files its update. Email-only types omit a kind.
+    #[builder(default = None)]
+    pub update_kind: Option<UpdateKind>,
+    pub email: EmailRule,
+    /// The event kinds it takes, each with the schema versions its handler reads.
+    pub moments: BTreeMap<String, Vec<i16>>,
+    /// The surface that gates its rows. With no surface, every server shows the type.
+    #[builder(default = None)]
+    pub surface: Option<Surface>,
+    /// Whether a decision recorded in a person's name gives that person a relay copy.
+    #[builder(default = RelayCopy::default())]
+    pub relay_copy: RelayCopy,
+    /// Where its rows go, in the event's own scope or in the person's Personal namespace.
+    #[builder(default = RowPlace::default())]
+    pub row: RowPlace,
+    /// For an addressed type, the read that finds the address its event's record holds.
+    #[builder(default = None, setter(strip_option))]
+    pub address: Option<Arc<dyn AddressRead>>,
+    #[builder(setter(!into))]
+    pub handler: Arc<dyn TypeHandler>,
+}
+
+/// Determines whether a notice can follow an email preference.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NotificationClass {
+    Activity { category: Option<Category> },
+    Security,
+    Transactional,
+}
+
+/// A group of activity emails a person can turn on or off together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Category {
+    Digest,
+    WaitingOnYou,
+}
+
+/// Whether a notification type emails its recipients.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EmailRule {
+    Always {
+        /// Completes "Lorebay always sends …", such as "security emails".
+        phrase: String,
+        pace: EmailPace,
+    },
+    ByCategory {
+        pace: EmailPace,
+    },
+    Never,
+}
+
+/// When the type's email is due.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EmailPace {
+    AtOnce,
+    Batched,
+    Gathered,
+}
+
+/// The scope in which the type writes its rows.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RowPlace {
+    /// An account row for an account event, else a tenant row in the event's tenant.
+    #[default]
+    EventScope,
+    PersonalNamespace,
+}
+
+/// Whether the type gives a person a copy of a decision recorded in their name.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RelayCopy {
+    #[default]
+    Off,
+    /// Prompts an email with all outstanding decisions.
+    On,
+    /// Waits until local midnight when a copy is already owed or sent that day.
+    QuestionAnswer,
+}
+
+/// The IDs, versions, enumerated values, numbers and recorded keys a type's rows may keep.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct Fields(pub BTreeMap<String, Value>);
+
+/// What rendering knows about the reader and the server.
+#[derive(Clone, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RenderContext {
+    /// The reader's profile time zone, or UTC when unknown.
+    pub zone: TimeZone,
+    /// The server's HTTPS web origin (HTTP on localhost is allowed), with an optional path prefix.
+    /// Account actions omit links when the base is absent or invalid.
+    #[builder(default = None)]
+    pub web_base: Option<Url>,
+    /// Whether each surface is released on this server.
+    #[builder(setter(!into))]
+    pub released: Arc<dyn Fn(Surface) -> bool + Send + Sync>,
+    /// Whether the server's notifier offers `email`.
+    pub offers_email: bool,
+    /// Display names of the people, agents, spaces and orgs the fields name, by ID.
+    #[builder(default = BTreeMap::new())]
+    pub names: BTreeMap<Uuid, String>,
+}
+
+/// The text and optional action of an update or email.
+#[derive(Clone, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct RenderedText {
+    pub subject: String,
+    pub lines: Vec<String>,
+    #[builder(default = None)]
+    pub action: Option<Action>,
+}
+
+/// A notice's one action, with its sentence and optional link.
+#[derive(Clone, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Action {
+    pub sentence: String,
+    #[builder(default = None)]
+    pub link: Option<Link>,
+}
+
+/// The label and destination of a notice's action link.
+#[derive(Clone, Eq, PartialEq, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub struct Link {
+    pub label: String,
+    pub url: Url,
+}
+
+impl Debug for RenderedText {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RenderedText")
+            .finish_non_exhaustive()
+    }
+}
+
+impl Debug for Action {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Action").finish_non_exhaustive()
+    }
+}
+
+impl Debug for Link {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter.debug_struct("Link").finish_non_exhaustive()
+    }
+}
+
+impl RelayCopy {
+    pub(crate) fn enabled(self) -> bool {
+        self != Self::Off
+    }
+}
+
+impl Debug for NotificationType {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("NotificationType")
+            .field("key", &self.key)
+            .field("class", &self.class)
+            .field("update_kind", &self.update_kind)
+            .field("email", &self.email)
+            .field("moments", &self.moments)
+            .field("surface", &self.surface)
+            .field("relay_copy", &self.relay_copy)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Category {
+    /// The stable key used in preferences and unsubscribe tokens.
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Digest => "digest",
+            Self::WaitingOnYou => "waiting_on_you",
+        }
+    }
+}
+
+impl Debug for RenderContext {
+    fn fmt(&self, formatter: &mut Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("RenderContext")
+            .field("zone", &self.zone)
+            .field("has_web_base", &self.web_base.is_some())
+            .field("offers_email", &self.offers_email)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Core's declarations in registration order.
+pub fn core_types() -> Vec<NotificationType> {
+    let mut types = account::types();
+    types.extend(tenancy::types());
+    types
+}
+
+mod account;
+mod kind;
+mod registry;
+mod tenancy;

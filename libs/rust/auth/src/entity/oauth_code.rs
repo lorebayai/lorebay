@@ -5,29 +5,24 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "oauth_code")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub code_hash: String,
-    #[sea_orm(column_type = "Text")]
-    pub account_id: String,
-    #[sea_orm(column_type = "Text")]
-    pub client_id: String,
+    pub account_id: Uuid,
+    pub oauth_client_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub redirect_uri: String,
     #[sea_orm(column_type = "Text")]
     pub code_challenge: String,
     #[sea_orm(column_type = "Text", nullable)]
     pub agent_name: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub replaces_sign_in_id: Option<String>,
-    pub created_at: i64,
-    pub expires_at: i64,
-    pub exchanged_at: Option<i64>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub agent_sign_in_id: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub person_sign_in_id: Option<String>,
+    pub replaces_sign_in_id: Option<Uuid>,
+    pub created_at: DateTimeWithTimeZone,
+    pub expires_at: DateTimeWithTimeZone,
+    pub exchanged_at: Option<DateTimeWithTimeZone>,
+    pub agent_sign_in_id: Option<Uuid>,
+    pub person_sign_in_id: Option<Uuid>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -49,6 +44,14 @@ pub enum Relation {
     )]
     AgentSignIn1,
     #[sea_orm(
+        belongs_to = "super::oauth_client::Entity",
+        from = "Column::OauthClientId",
+        to = "super::oauth_client::Column::Id",
+        on_update = "NoAction",
+        on_delete = "NoAction"
+    )]
+    OauthClient,
+    #[sea_orm(
         belongs_to = "super::person_sign_in::Entity",
         from = "Column::PersonSignInId",
         to = "super::person_sign_in::Column::Id",
@@ -56,6 +59,12 @@ pub enum Relation {
         on_delete = "SetNull"
     )]
     PersonSignIn,
+}
+
+impl Related<super::oauth_client::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::OauthClient.def()
+    }
 }
 
 impl Related<super::person_sign_in::Entity> for Entity {

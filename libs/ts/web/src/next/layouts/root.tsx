@@ -7,10 +7,10 @@ import { connection } from "next/server";
 import type { ReactNode } from "react";
 
 import { getAppearance } from "../../api/accounts";
-import { releasedSurfaces } from "../../api/discovery";
 import { isReleased } from "../../release";
+import { readInboxDocumentRestriction } from "../../server/address";
 import { call } from "../../server/caller";
-import { readDiscovery } from "../../server/discovery";
+import { readReleasedSurfaces } from "../../server/discovery";
 import { getViewer } from "../../server/session";
 import { AppNavigation } from "../../shell/navigation";
 
@@ -34,15 +34,19 @@ export default async function RootLayout({
   children: ReactNode;
 }) {
   await connection();
-  const appearance = await getViewer()
-    .then(async (viewer) => {
-      if (!viewer) return null;
-      const released = releasedSurfaces(await readDiscovery());
-      return isReleased("appearance", released)
-        ? call(getAppearance, {})
-        : null;
-    })
-    .catch(() => null);
+  const restriction = await readInboxDocumentRestriction();
+  const appearance =
+    restriction === "scope-denied"
+      ? null
+      : await getViewer()
+          .then(async (viewer) => {
+            if (!viewer) return null;
+            const released = await readReleasedSurfaces();
+            return isReleased("appearance", released)
+              ? call(getAppearance, {})
+              : null;
+          })
+          .catch(() => null);
   return (
     <html
       lang="en"

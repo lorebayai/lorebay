@@ -3,7 +3,9 @@ use sea_orm::{
     QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -33,6 +35,13 @@ impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn read_by_user_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::UserCodeHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
@@ -41,14 +50,14 @@ impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
         model.update(self.connection).await
     }
 
-    pub async fn delete(&self, id: &str) -> Result<(), DbErr> {
+    pub async fn delete(&self, id: Uuid) -> Result<(), DbErr> {
         Entity::delete_by_id(id).exec(self.connection).await?;
         Ok(())
     }
 
     pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
         Ok(Entity::delete_many()
-            .filter(Column::ExpiresAt.lte(now))
+            .filter(Column::ExpiresAt.lte(stored_time(now)?))
             .exec(self.connection)
             .await?
             .rows_affected)
@@ -56,7 +65,7 @@ impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
 
     pub async fn delete_by_accounts(&self, ids: &[String]) -> Result<(), DbErr> {
         Entity::delete_many()
-            .filter(Column::AccountId.is_in(ids.iter().cloned()))
+            .filter(Column::AccountId.is_in(ids.iter().filter_map(|id| stored_id(id))))
             .exec(self.connection)
             .await?;
         Ok(())

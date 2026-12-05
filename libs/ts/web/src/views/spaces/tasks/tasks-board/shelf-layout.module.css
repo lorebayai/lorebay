@@ -1,0 +1,135 @@
+.board,
+.band,
+.faceLane,
+.racks {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+}
+.board {
+  gap: var(--space-xl);
+  padding-block: var(--space-lg);
+}
+.band {
+  gap: var(--space-xs);
+}
+.band h2 {
+  margin: 0;
+  font: var(--type-headline-sm);
+}
+.band h2 small {
+  margin-inline-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+}
+.faceRail,
+.shelf,
+.racks {
+  display: grid;
+  gap: var(--space-md);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+.faceRail {
+  padding: var(--space-md);
+  background: var(--color-surface-tray);
+  border-radius: var(--radius-lg);
+  grid-auto-rows: 1fr;
+  align-items: stretch;
+}
+.faceLane {
+  grid-template-rows: 32px;
+  grid-auto-rows: 1fr;
+  gap: var(--space-xs);
+}
+.faceLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  flex-wrap: wrap;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.faceLabel small {
+  color: var(--color-on-surface-muted);
+}
+.waitingCard,
+.coverCard {
+  display: grid;
+  min-inline-size: 0;
+  gap: var(--space-sm);
+  color: var(--color-on-surface);
+  border: 0;
+  text-align: start;
+  cursor: pointer;
+  justify-items: start;
+  overflow-wrap: anywhere;
+}
+.waitingCard {
+  inline-size: 100%;
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.waitingCard:hover,
+.coverCard:hover,
+.rack[data-linked],
+.waitingCard[data-linked] {
+  outline: var(--space-border) solid var(--color-primary);
+}
+.waitingQuestion {
+  font: var(--type-headline-sm);
+}
+.shelf {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.coverCard {
+  align-content: start;
+}
+.racks {
+  align-items: start;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+.racks[data-compact] {
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+.settled {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 5rem), 1fr));
+  gap: var(--space-xs);
+}
+.settled > div {
+  border-block-start: var(--space-border) solid var(--color-outline);
+  padding-block: var(--space-xs);
+  overflow-wrap: anywhere;
+}
+.settled b {
+  display: block;
+  font: var(--type-number-lg);
+  font-variant-numeric: tabular-nums;
+}
+.settled small {
+  display: block;
+  margin-block-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+}
+@media (width < 640px) {
+  .faceRail {
+    padding: var(--space-xs);
+    gap: var(--space-sm);
+  }
+  .waitingCard {
+    min-block-size: 64px;
+  }
+}
+
+.waitingCard[data-active],
+.coverCard[data-active] {
+  background: var(--color-primary-subtle);
+}
+
+.coverCard > :first-child {
+  inline-size: 100%;
+}
+
+.board[data-phone] {
+  padding-block-start: 0;
+}

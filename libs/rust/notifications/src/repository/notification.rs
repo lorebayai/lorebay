@@ -1,0 +1,277 @@
+use std::collections::BTreeSet;
+
+use lorebay_core::{BATCH_SIZE, FAN_OUT_PART};
+use sea_orm::prelude::DateTimeWithTimeZone;
+use sea_orm::sea_query::{Condition, Expr, ExprTrait, Func, JoinType, OnConflict, Query};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, FromQueryResult, QueryFilter,
+    QueryOrder, QuerySelect, QueryTrait, Select,
+};
+use typed_builder::TypedBuilder;
+use uuid::Uuid;
+
+use crate::entity::notification::{ActiveModel, Column, Entity, Model};
+use crate::entity::notification_code::{Column as CodeColumn, Entity as CodeEntity};
+use crate::entity::notification_read::{Column as ReadColumn, Entity as ReadEntity};
+use crate::{InboxQuery, NOTIFICATIONS_GENERATION};
+
+pub(crate) type UpdateCandidate = (Uuid, i32, Uuid);
+
+pub(crate) struct NotificationRows<'a, C> {
+    connection: &'a C,
+}
+
+#[derive(Clone, Debug, FromQueryResult, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(crate) struct StoredUpdate {
+    #[sea_orm(nested)]
+    pub(crate) row: Model,
+    pub(crate) read: bool,
+}
+
+impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
+    pub(crate) fn new(connection: &'a C) -> Self {
+        Self { connection }
+    }
+
+    pub(crate) async fn expired_before(
+        &self,
+        cutoff: DateTimeWithTimeZone,
+        limit: u64,
+    ) -> Result<Vec<UpdateCandidate>, DbErr> {
+        Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Generation, Column::AccountId])
+            .filter(Column::OccurredAt.lt(cutoff))
+            .order_by_asc(Column::OccurredAt)
+            .order_by_asc(Column::Id)
+            .order_by_asc(Column::Generation)
+            .limit(limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub(crate) async fn delete_expired(
+        &self,
+        cutoff: DateTimeWithTimeZone,
+        candidates: &[UpdateCandidate],
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        if candidates.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut claimed = Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::Generation])
+            .filter(
+                Expr::tuple([Column::Id, Column::Generation, Column::AccountId].map(Expr::col))
+                    .is_in(candidates.iter().map(|&(id, generation, account)| {
+                        Expr::tuple([Expr::val(id), Expr::val(generation), Expr::val(account)])
+                    })),
+            )
+            .filter(Column::OccurredAt.lt(cutoff))
+            .order_by_asc(Column::Id)
+            .order_by_asc(Column::Generation);
+        if self.connection.get_database_backend() == DbBackend::Postgres {
+            claimed = claimed.lock_exclusive();
+        }
+        let keys = claimed
+            .into_tuple::<(Uuid, i32)>()
+            .all(self.connection)
+            .await?;
+        if keys.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut delete = Entity::delete_many()
+            .filter(
+                Expr::tuple([Column::Id, Column::Generation].map(Expr::col)).is_in(
+                    keys.into_iter().map(|(id, generation)| {
+                        Expr::tuple([Expr::val(id), Expr::val(generation)])
+                    }),
+                ),
+            )
+            .into_query();
+        delete.returning(Query::returning().columns([Column::Id, Column::AccountId]));
+        self.connection
+            .query_all(&delete)
+            .await?
+            .iter()
+            .map(|row| Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
+            .collect()
+    }
+
+    pub(crate) async fn surviving_ids(&self, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
+        Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .distinct()
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub(crate) async fn find_code(
+        &self,
+        account_id: Uuid,
+        code: &str,
+    ) -> Result<Option<StoredUpdate>, DbErr> {
+        let reservation = Query::select()
+            .column(CodeColumn::NotificationId)
+            .from(CodeEntity)
+            .and_where(CodeColumn::AccountId.eq(account_id))
+            .and_where(CodeColumn::Code.eq(code))
+            .take();
+        with_read_state(account_id)
+            .filter(Expr::col((Entity, Column::Id)).eq(Expr::from(reservation)))
+            .into_model()
+            .one(self.connection)
+            .await
+    }
+
+    pub(crate) async fn insert_many(&self, rows: &[ActiveModel]) -> Result<Vec<Uuid>, DbErr> {
+        let mut accounts = Vec::new();
+        for batch in rows.chunks(INSERT_BATCH) {
+            let mut insert = Entity::insert_many(batch.iter().cloned())
+                .on_conflict(
+                    OnConflict::columns([Column::Id, Column::Generation])
+                        .do_nothing()
+                        .to_owned(),
+                )
+                .as_query()
+                .to_owned();
+            insert.returning(Query::returning().columns([Column::AccountId]));
+            for row in self.connection.query_all(&insert).await? {
+                accounts.push(row.try_get("", "account_id")?);
+            }
+        }
+        Ok(accounts)
+    }
+
+    pub(crate) async fn list(&self, query: &InboxQuery) -> Result<Vec<StoredUpdate>, DbErr> {
+        let mut select = with_read_state(query.account_id).filter(namespace(query.tenant_id));
+        if let Some(space_id) = query.space_id {
+            select = select.filter(Column::SpaceId.eq(space_id));
+        }
+        if let Some(kind) = query.kind.as_deref() {
+            select = select.filter(Column::Kind.eq(kind));
+        }
+        if let Some(agent_id) = query.agent_id {
+            select = select.filter(Column::AgentId.eq(agent_id));
+        }
+        let mut cursor = select.cursor_by(Column::Id).into_model();
+        cursor.desc().first(query.limit);
+        if let Some(before) = query.before {
+            cursor.after(before);
+        }
+        cursor.all(self.connection).await
+    }
+
+    pub(crate) async fn unread_in_window(
+        &self,
+        scope: &DigestPage,
+        limit: u64,
+    ) -> Result<Vec<StoredUpdate>, DbErr> {
+        let mut select = with_read_state(scope.account)
+            .filter(Column::TenantId.eq(scope.tenant))
+            .filter(Column::PersonId.eq(scope.person))
+            .filter(ReadColumn::NotificationId.is_null())
+            .filter(Column::OccurredAt.gte(scope.start))
+            .filter(Column::OccurredAt.lt(scope.end));
+        if let Some((at, id)) = scope.before {
+            select = select.filter(
+                Condition::any().add(Column::OccurredAt.lt(at)).add(
+                    Condition::all()
+                        .add(Column::OccurredAt.eq(at))
+                        .add(Column::Id.lt(id)),
+                ),
+            );
+        }
+        select
+            .order_by_desc(Column::OccurredAt)
+            .order_by_desc(Column::Id)
+            .limit(limit)
+            .into_model()
+            .all(self.connection)
+            .await
+    }
+
+    pub(crate) async fn recovery_accounts(
+        &self,
+        event_ids: &[Uuid],
+        after: Option<Uuid>,
+    ) -> Result<Vec<Uuid>, DbErr> {
+        let mut accounts = BTreeSet::new();
+        for ids in event_ids.chunks(BATCH_SIZE as usize) {
+            let mut query = Entity::find()
+                .select_only()
+                .column(Column::AccountId)
+                .distinct()
+                .filter(Column::Generation.eq(NOTIFICATIONS_GENERATION))
+                .filter(Column::EventId.is_in(ids.iter().copied()))
+                .order_by_asc(Column::AccountId)
+                .limit(FAN_OUT_PART as u64);
+            if let Some(after) = after {
+                query = query.filter(Column::AccountId.gt(after));
+            }
+            for account in query.into_tuple::<Uuid>().all(self.connection).await? {
+                accounts.insert(account);
+                if accounts.len() > FAN_OUT_PART {
+                    accounts.pop_last();
+                }
+            }
+        }
+        Ok(accounts.into_iter().collect())
+    }
+    pub(crate) async fn unread_count(
+        &self,
+        account_id: Uuid,
+        tenant_id: Uuid,
+    ) -> Result<u64, DbErr> {
+        let count = with_read_state(account_id)
+            .select_only()
+            .column_as(
+                Expr::from(Func::count(Expr::col((Entity, Column::Id)))),
+                "unread",
+            )
+            .filter(namespace(tenant_id))
+            .filter(ReadColumn::NotificationId.is_null())
+            .into_tuple::<i64>()
+            .one(self.connection)
+            .await?
+            .unwrap_or_default();
+        u64::try_from(count).map_err(|error| DbErr::Type(error.to_string()))
+    }
+}
+
+pub(crate) struct DigestPage {
+    pub(crate) account: Uuid,
+    pub(crate) tenant: Uuid,
+    pub(crate) person: Uuid,
+    pub(crate) start: DateTimeWithTimeZone,
+    pub(crate) end: DateTimeWithTimeZone,
+    pub(crate) before: Option<(DateTimeWithTimeZone, Uuid)>,
+}
+
+// Fifteen values per row fit below 999 SQL parameters.
+const INSERT_BATCH: usize = 64;
+
+fn namespace(tenant_id: Uuid) -> Condition {
+    Condition::any()
+        .add(Column::TenantId.eq(tenant_id))
+        .add(Column::TenantId.is_null())
+}
+
+fn with_read_state(account_id: Uuid) -> Select<Entity> {
+    Entity::find()
+        .column_as(ReadColumn::NotificationId.is_not_null(), "read")
+        .join(
+            JoinType::LeftJoin,
+            Entity::belongs_to(ReadEntity)
+                .from((Column::Id, Column::AccountId))
+                .to((ReadColumn::NotificationId, ReadColumn::AccountId))
+                .into(),
+        )
+        .filter(Column::AccountId.eq(account_id))
+        .filter(Column::Generation.eq(NOTIFICATIONS_GENERATION))
+}

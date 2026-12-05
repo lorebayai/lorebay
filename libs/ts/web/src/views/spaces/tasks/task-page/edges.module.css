@@ -1,0 +1,135 @@
+.loadingHeading {
+  display: grid;
+  gap: var(--space-xs);
+  align-content: center;
+  min-block-size: 2.2rem;
+}
+
+.loadingTitle {
+  inline-size: min(90%, 22rem);
+  block-size: 1.5rem;
+}
+
+.loadingTitle + .loadingTitle {
+  inline-size: 60%;
+}
+
+.loadingStatus,
+.loadingToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  align-items: center;
+  min-block-size: var(--space-control-lg);
+}
+
+.loadingPill {
+  flex: 0 0 min(25%, 5rem);
+  max-inline-size: 5rem;
+}
+
+.loadingLine {
+  inline-size: min(68%, 16rem);
+}
+
+.loadingTabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 3.5rem));
+  gap: var(--space-md);
+  align-items: center;
+  min-block-size: var(--space-control-lg);
+  margin-block-end: var(--space-sm);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.loadingReader,
+.loadingDecision {
+  overflow: clip;
+  background: var(--color-surface-raised);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sheet);
+}
+
+.loadingReader {
+  min-block-size: min(34rem, 65dvh);
+}
+
+.loadingToolbar {
+  justify-content: space-between;
+  min-block-size: var(--space-2xl);
+  padding: var(--space-2xs) var(--space-md);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.loadingFile {
+  inline-size: min(44%, 12rem);
+}
+
+.loadingModes {
+  inline-size: min(48%, 10rem);
+  min-block-size: var(--space-lg);
+}
+
+.loadingPaper,
+.loadingDecision,
+.loadingDecisionText {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.loadingPaper {
+  max-inline-size: 48rem;
+  margin-inline: auto;
+  padding: var(--space-lg) var(--space-md);
+}
+
+.loadingPassage {
+  inline-size: min(78%, 19rem);
+  min-block-size: var(--space-md);
+  margin-block-start: var(--space-md);
+}
+
+.loadingDecision {
+  padding: var(--space-md);
+}
+
+.loadingAction {
+  min-block-size: var(--space-control-lg);
+}
+
+.loadingFacts > div {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  min-block-size: var(--space-2xl);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.loading[data-phone] .loadingTabs,
+.loading[data-phone] .loadingToolbar {
+  min-block-size: var(--space-2xl);
+}
+
+.loading[data-phone] .loadingRail {
+  inset-block-start: auto;
+  inset-block-end: 0;
+  margin-block-start: auto;
+}
+
+.loading[data-phone] .loadingDecision {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  align-items: center;
+  padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
+  padding-inline-start: max(var(--space-md), env(safe-area-inset-left));
+  padding-inline-end: max(var(--space-md), env(safe-area-inset-right));
+}
+
+.loading[data-phone] .loadingReader {
+  min-block-size: 90dvh;
+}
+
+.availability {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+}

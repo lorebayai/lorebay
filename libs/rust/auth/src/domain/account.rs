@@ -6,10 +6,8 @@ use lorebay_core::{
     LibraryState, PersonDetails, add_person, delete_memberships_by_accounts, people_in_tenant,
     remove_person,
 };
-use sea_orm::{
-    DatabaseConnection, DatabaseTransaction, SqliteTransactionMode, TransactionOptions,
-    TransactionTrait,
-};
+use lorebay_database::Database;
+use sea_orm::{DatabaseTransaction, TransactionTrait};
 
 use super::user_store::UserStore;
 use super::{TENANT_ID, primary_key};
@@ -28,7 +26,7 @@ pub async fn sync_people(
     let database = &state.database;
     let state = &state.library;
     let usernames: BTreeSet<_> = users.usernames()?.into_iter().collect();
-    let transaction = database.begin().await?;
+    let transaction = database.connection().begin().await?;
     let mut people: BTreeMap<_, _> = people_in_tenant(&transaction, TENANT_ID)
         .await?
         .into_iter()
@@ -40,7 +38,7 @@ pub async fn sync_people(
         .context("user store returned no usernames")?;
     let creator = people
         .get(first)
-        .map_or_else(primary_key, |person| person.id.clone());
+        .map_or_else(|| primary_key().to_string(), |person| person.id.clone());
     bootstrap(&creator).await?;
     // Each person change and its product effects require their own handed transaction.
     for username in &usernames {
@@ -56,7 +54,7 @@ pub async fn sync_people(
                 if username == first {
                     creator.clone()
                 } else {
-                    primary_key()
+                    primary_key().to_string()
                 }
             },
             |person| person.id,
@@ -75,14 +73,14 @@ pub async fn sync_people(
                 Ok::<_, anyhow::Error>(())
             })
             .await;
-        finish_change(transaction, result.map(|_| ())).await?;
+        finish_change(database, transaction, result.map(|_| ())).await?;
     }
     Ok(())
 }
 
 async fn add_user(
     state: &LibraryState,
-    database: &DatabaseConnection,
+    database: &Database,
     id: &str,
     username: &str,
 ) -> Result<()> {
@@ -93,19 +91,15 @@ async fn add_user(
             add_person(write, TENANT_ID, id, input).await
         })
         .await;
-    finish_change(transaction, result.map(|_| ())).await
+    finish_change(database, transaction, result.map(|_| ())).await
 }
 
-async fn begin_change(database: &DatabaseConnection) -> Result<DatabaseTransaction> {
-    Ok(database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?)
+async fn begin_change(database: &Database) -> Result<DatabaseTransaction> {
+    Ok(database.begin_write().await?)
 }
 
 async fn finish_change<E: Into<anyhow::Error>>(
+    database: &Database,
     transaction: DatabaseTransaction,
     result: Result<(), E>,
 ) -> Result<()> {
@@ -117,7 +111,7 @@ async fn finish_change<E: Into<anyhow::Error>>(
             .with_context(|| format!("{error:#}; could not roll back person synchronization"))?;
         return Err(error);
     }
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(())
 }
 

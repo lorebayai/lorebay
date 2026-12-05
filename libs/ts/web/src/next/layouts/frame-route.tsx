@@ -1,5 +1,6 @@
 "use client";
 
+import { AppShell } from "@lorebay/ui/app-shell";
 import { Button } from "@lorebay/ui/button";
 import { hasBasePath } from "next/dist/client/has-base-path";
 import { removeBasePath } from "next/dist/client/remove-base-path";
@@ -30,6 +31,7 @@ import type { FrameData } from "../../server/frame";
 import type { ActionResult } from "../../shell/action-result";
 import {
   AppFrame,
+  FrameSpaceScope,
   FrameWebBase,
   type SpaceSection,
 } from "../../shell/app-frame";
@@ -73,6 +75,13 @@ const shellHints: ReadonlySet<HintKind> = new Set([
   ...shellMetadataHints,
 ]);
 
+const structuralSwitcherHints: Partial<Record<RouteId, readonly HintKind[]>> = {
+  inbox: ["requests", "tasks", "goals", "knowledge", "files"],
+  my_agents: ["tasks"],
+  agent: ["tasks"],
+  agent_registry: ["requests"],
+};
+
 const countsSchema = z.object({
   unread: z.number().int().nonnegative(),
   waiting: z.number().int().nonnegative(),
@@ -102,6 +111,26 @@ function pageArea(id: RouteId | undefined, inNamespace: boolean) {
   )
     return "settings";
   return inNamespace ? "spaces" : "inbox";
+}
+
+export function UnavailableInboxFrame({
+  brand,
+  children,
+}: {
+  brand: string;
+  children: ReactNode;
+}) {
+  return (
+    <AppShell
+      areas={[]}
+      phoneTabs={[]}
+      breadcrumb={brand}
+      phoneIdentity={() => brand}
+      search={() => null}
+    >
+      {children}
+    </AppShell>
+  );
 }
 
 export default function FrameRoute({
@@ -137,8 +166,10 @@ export default function FrameRoute({
     match?.params.namespace && match.params.space
       ? new URL(base + routePath("space", match.params)).href
       : undefined;
-  const spaceId =
-    spaceAddress && frame.spaces.find(({ href }) => href === spaceAddress)?.id;
+  const currentSpace = spaceAddress
+    ? frame.spaces.find(({ href }) => href === spaceAddress)
+    : undefined;
+  const spaceId = currentSpace?.id;
   const rail = Object.keys(routes)
     .filter(isRouteId)
     .flatMap((id) => {
@@ -284,8 +315,14 @@ export default function FrameRoute({
         router.refresh();
         return;
       }
+      const openingFailed = kind === "stream_error";
+      const scopes = hint.scopes.filter(
+        (scope) =>
+          scope.scope !== "switcher" || switcher[scope.at] !== undefined,
+      );
+      if (!openingFailed && scopes.length === 0) return;
       if (kind === "feed") {
-        const changed = hint.scopes.flatMap((scope) => {
+        const changed = scopes.flatMap((scope) => {
           const id =
             scope.scope === "switcher" ? switcher[scope.at] : undefined;
           return id === undefined ? [] : [id];
@@ -303,16 +340,19 @@ export default function FrameRoute({
             ]),
           }));
       }
-      const openingFailed = kind === "stream_error";
       const accessChanged = kind === "access" || openingFailed;
       const recheckNamespace =
         accessChanged ||
-        (kind === "inbox" &&
-          hint.scopes.some(({ scope }) => scope === "person"));
+        (kind === "inbox" && scopes.some(({ scope }) => scope === "person"));
       const pageShowsHint =
         !openingFailed &&
         entry?.hints.includes(kind) &&
-        hint.scopes.some(({ scope }) => scope !== "switcher");
+        scopes.some(
+          (scope) =>
+            scope.scope !== "switcher" ||
+            (match !== null &&
+              structuralSwitcherHints[match.id]?.includes(kind) === true),
+        );
       const refreshAfterCounts =
         accessChanged || pageShowsHint || shellMetadataHints.has(kind);
       if (!recheckNamespace) {
@@ -400,7 +440,9 @@ export default function FrameRoute({
             });
           }}
         >
-          {children}
+          <FrameSpaceScope.Provider value={currentSpace}>
+            {children}
+          </FrameSpaceScope.Provider>
           <noscript>
             <form action={signOut}>
               <Button type="submit" variant="ghost">

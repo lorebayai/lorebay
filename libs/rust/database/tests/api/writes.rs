@@ -18,6 +18,42 @@ use uuid::Uuid;
 use crate::helpers::{Backend, backend, child, parent, test_database};
 
 #[tokio::test]
+async fn commit_write_rolls_back_small_write_after_idle_deadline() {
+    let test = test_database().await;
+    let id = Uuid::now_v7();
+    let transaction = test.database.begin_write().await.unwrap();
+    parent::Entity::insert(parent::ActiveModel { id: Set(id) })
+        .exec(&transaction)
+        .await
+        .unwrap();
+    sleep(WRITE_BOUND + Duration::from_millis(100)).await;
+    let error = test.database.commit_write(transaction).await.unwrap_err();
+    assert!(is_database_timeout(&error), "{error:?}");
+    assert!(
+        parent::Entity::find_by_id(id)
+            .one(&test.admin)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    test.database
+        .write(async |transaction| {
+            parent::Entity::insert(parent::ActiveModel { id: Set(id) })
+                .exec(transaction)
+                .await
+        })
+        .await
+        .unwrap();
+    assert!(
+        parent::Entity::find_by_id(id)
+            .one(&test.admin)
+            .await
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[tokio::test]
 async fn write_past_bound_answers_timeout() {
     let test = test_database().await;
     let result = match test.database.backend() {

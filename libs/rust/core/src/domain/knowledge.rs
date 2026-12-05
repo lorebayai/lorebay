@@ -5,6 +5,7 @@ use sea_orm::{DatabaseTransaction, IntoActiveModel, Set, SqlErr};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_knowledge as entry, space_knowledge_version as version};
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, KnowledgeVersionRepository, SpaceRepository};
@@ -86,7 +87,13 @@ pub async fn change_knowledge_entry(
     let entry = locked_entry(write.transaction(), &space_id, &target.target).await?;
     check_version(&entry, target.version)?;
     if let Some(name) = &changes.name {
-        ensure_name_available(write.transaction(), &space_id, name, Some(&entry.id)).await?;
+        ensure_name_available(
+            write.transaction(),
+            &space_id,
+            name,
+            Some(&entry.id.to_string()),
+        )
+        .await?;
     }
     let entry = apply_changes(write.transaction(), caller, entry, changes, None).await?;
     let version = latest(write.transaction(), &entry).await?;
@@ -108,8 +115,8 @@ pub async fn delete_knowledge_entry(
     let now = now_millis()?;
     let mut model = entry.into_active_model();
     model.latest_version = Set(next_version(*model.latest_version.as_ref())?);
-    model.deleted_at = Set(Some(now));
-    model.updated_at = Set(now);
+    model.deleted_at = Set(Some(stored_time(now)?));
+    model.updated_at = Set(stored_time(now)?);
     let entry = KnowledgeRepository::builder()
         .connection(write.transaction())
         .build()
@@ -134,7 +141,7 @@ pub async fn read_knowledge_entry(
             let entry = KnowledgeRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .target(&space.space.id, &target, false)
+                .target(&space.space.id.to_string(), &target, false)
                 .await?
                 .ok_or(KnowledgeError::NotFound)?;
             if entry.deleted_at.is_some() && caller.agent_name.is_some() {
@@ -165,7 +172,7 @@ pub async fn roll_back_knowledge_entry(
     let source = KnowledgeVersionRepository::builder()
         .connection(write.transaction())
         .build()
-        .find_by_number(&entry.id, version)
+        .find_by_number(&entry.id.to_string(), version)
         .await?
         .filter(|source| source.kind == "content")
         .ok_or(KnowledgeInputError::RollbackVersion)?;
@@ -183,9 +190,14 @@ pub(super) async fn named_entry(
     entry: entry::Model,
     version: version::Model,
 ) -> Result<KnowledgeEntry, KnowledgeError> {
-    let names = people_names(handle.transaction(), tenant, from_ref(&version.applied_by)).await?;
+    let names = people_names(
+        handle.transaction(),
+        tenant,
+        from_ref(&version.applied_by.to_string()),
+    )
+    .await?;
     let applied_by = names
-        .get(&version.applied_by)
+        .get(&version.applied_by.to_string())
         .cloned()
         .ok_or_else(|| anyhow::anyhow!("Person name is missing"))?;
     let kind = KnowledgeVersionKind::try_from(version.kind.as_str())?;
@@ -197,7 +209,7 @@ pub(super) async fn named_entry(
         summary: version.summary,
         content: version.content,
         applied_by,
-        applied_at: version.created_at,
+        applied_at: wire_time(version.created_at),
     })
 }
 
@@ -212,7 +224,7 @@ pub(super) async fn ensure_name_available(
         .build()
         .by_name(space, &name.to_lowercase())
         .await?;
-    if let Some(holder) = holder.filter(|holder| Some(holder.id.as_str()) != own_id) {
+    if let Some(holder) = holder.filter(|holder| Some(holder.id.to_string().as_str()) != own_id) {
         return Err(KnowledgeError::NameTaken {
             deleted: holder.deleted_at.is_some(),
         });
@@ -233,14 +245,14 @@ pub(super) async fn insert_entry(
     let now = now_millis()?;
     let model = entry::Model {
         id: primary_key(),
-        space_id: space_id.to_owned(),
+        space_id: require_stored_id(space_id)?,
         number,
         name: name.to_owned(),
         name_key: name.to_lowercase(),
         latest_version: 1,
         deleted_at: None,
-        created_at: now,
-        updated_at: now,
+        created_at: stored_time(now)?,
+        updated_at: stored_time(now)?,
     };
     let inserted = KnowledgeRepository::builder()
         .connection(transaction)
@@ -266,7 +278,7 @@ pub(super) async fn apply_changes(
             let previous = KnowledgeVersionRepository::builder()
                 .connection(transaction)
                 .build()
-                .last_content(&entry.id)
+                .last_content(&entry.id.to_string())
                 .await?;
             Some((
                 changes
@@ -290,7 +302,7 @@ pub(super) async fn apply_changes(
         model.latest_version = Set(next_version(*model.latest_version.as_ref())?);
         model.deleted_at = Set(None);
     }
-    model.updated_at = Set(now_millis()?);
+    model.updated_at = Set(stored_time(now_millis()?)?);
     let entry = KnowledgeRepository::builder()
         .connection(transaction)
         .build()
@@ -332,13 +344,17 @@ pub(super) async fn append_version(
         .build()
         .insert(version::ActiveModel {
             id: Set(primary_key()),
-            knowledge_id: Set(entry.id.clone()),
+            knowledge_id: Set(entry.id),
             version: Set(entry.latest_version),
             kind: Set(kind.to_owned()),
             content: Set(content),
             summary: Set(summary),
-            applied_by: Set(caller.person_id.clone()),
-            person_request_id: Set(person_request_id.map(str::to_owned)),
+            applied_by: Set(require_stored_id(&caller.person_id)?),
+            person_request_id: Set(person_request_id
+                .map(str::to_owned)
+                .as_deref()
+                .map(require_stored_id)
+                .transpose()?),
             created_at: Set(entry.updated_at),
         })
         .await?)
@@ -367,7 +383,7 @@ async fn direct_space(
     if !matches!(authorized.role, SpaceRole::Owner | SpaceRole::Admin) {
         return Err(super::SpaceAccessError::PermissionRequired.into());
     }
-    Ok(authorized.space.id)
+    Ok(authorized.space.id.to_string())
 }
 
 async fn locked_entry(
@@ -391,6 +407,6 @@ async fn latest(
     Ok(KnowledgeVersionRepository::builder()
         .connection(transaction)
         .build()
-        .by_number(&entry.id, entry.latest_version)
+        .by_number(&entry.id.to_string(), entry.latest_version)
         .await?)
 }

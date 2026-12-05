@@ -9,7 +9,6 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use argon2::password_hash::PasswordHasher;
 use argon2::{Algorithm, Argon2, Params, Version};
-use lorebay_daemon::Config;
 use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
@@ -18,7 +17,7 @@ use tokio::io::{
     AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines, copy_bidirectional,
 };
 use tokio::net::{TcpListener, TcpStream};
-use tokio::process::{Child, ChildStderr, Command};
+use tokio::process::{Child, ChildStdout, Command};
 use tokio::runtime::Builder;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
@@ -82,7 +81,8 @@ impl Server {
             serde_json::to_vec(&json!({
                 "listen_address":"127.0.0.1:0", "public_url":public_url,
                 "users_file":users, "data_directory":directory.path().join("data"),
-                "database_url": directory.database_url()
+                "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
+                "org": {"name":"Team", "slug":"team"}
             }))
             .unwrap(),
         )
@@ -114,7 +114,7 @@ impl Server {
 
     pub async fn restart_configured(
         directory: impl Into<Directory>,
-        configure: impl FnOnce(&mut Config),
+        configure: impl FnOnce(&mut Value),
     ) -> Self {
         Self::start_with(directory, &[(TEST_USERNAME, TEST_PASSWORD)], configure).await
     }
@@ -128,10 +128,10 @@ impl Server {
 
     pub async fn start_with_settings(settings: Settings) -> Self {
         Self::configured(|config| {
-            config.access_token_lifetime_seconds = settings.access_seconds;
-            config.refresh_token_lifetime_seconds = settings.refresh_seconds;
-            config.login_rate_limit = settings.rate_limit;
-            config.login_rate_window_seconds = settings.rate_window_seconds;
+            config["identity"]["access_token_lifetime_seconds"] = json!(settings.access_seconds);
+            config["identity"]["refresh_token_lifetime_seconds"] = json!(settings.refresh_seconds);
+            config["identity"]["login_rate_limit"] = json!(settings.rate_limit);
+            config["identity"]["login_rate_window_seconds"] = json!(settings.rate_window_seconds);
         })
         .await
     }
@@ -145,7 +145,7 @@ impl Server {
         Self::configured(|config| {
             let users = json!([{ "username": TEST_USERNAME, "password_hash": hash }]);
             fs::write(
-                config.users_file.as_ref().unwrap(),
+                config["users_file"].as_str().unwrap(),
                 serde_json::to_vec(&users).unwrap(),
             )
             .unwrap();
@@ -153,7 +153,7 @@ impl Server {
         .await
     }
 
-    pub async fn configured(configure: impl FnOnce(&mut Config)) -> Self {
+    pub async fn configured(configure: impl FnOnce(&mut Value)) -> Self {
         Self::start_with(
             TempDir::new().unwrap(),
             &[(TEST_USERNAME, TEST_PASSWORD)],
@@ -189,6 +189,21 @@ impl Server {
 
     pub async fn wait_for_worker_event(&mut self, message: &str) -> WorkerEvent {
         self.task.wait_for_worker_event(message).await
+    }
+
+    pub async fn startup_org_defaults(&mut self) -> Vec<WorkerEvent> {
+        self.task.wait_for_worker_event("listening").await;
+        self.task
+            .buffered
+            .iter()
+            .filter(|event| {
+                event.get("message").is_some_and(|message| {
+                    message.starts_with("org.")
+                        && message.contains(" is not set; using the default ")
+                })
+            })
+            .cloned()
+            .collect()
     }
 
     pub async fn finish_worker_round(&mut self, started: &str, finished: &str) -> WorkerEvent {
@@ -248,15 +263,14 @@ impl Server {
     async fn start_with(
         directory: impl Into<Directory>,
         users: &[(&str, &str)],
-        configure: impl FnOnce(&mut Config),
+        configure: impl FnOnce(&mut Value),
     ) -> Self {
         let directory = directory.into().prepare().await;
         let mut config = start_config(&directory, users).await;
-        config.database_url = directory.database_url();
         let public_url_file = directory.path().join("public-url");
         configure(&mut config);
-        fs::write(public_url_file, &config.public_url).unwrap();
-        let public_url = config.public_url.clone();
+        fs::write(public_url_file, config["public_url"].as_str().unwrap()).unwrap();
+        let public_url = config["public_url"].as_str().unwrap().to_owned();
         let config_file = directory.path().join("server.json");
         fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
         let (task, listener_address) =
@@ -578,7 +592,7 @@ impl Drop for ServerTask {
     }
 }
 
-async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Config {
+async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
     let users_file = directory.path().join("users.json");
     write_users(&users_file, users).await;
     let public_url_file = directory.path().join("public-url");
@@ -587,12 +601,15 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Config {
     } else {
         directory.public_url()
     };
-    Config::builder()
-        .listen_address(SocketAddr::from(([127, 0, 0, 1], 0)))
-        .data_directory(directory.path().join("data"))
-        .users_file(Some(users_file))
-        .public_url(public_url)
-        .build()
+    json!({
+        "listen_address": "127.0.0.1:0",
+        "data_directory": directory.path().join("data"),
+        "users_file": users_file,
+        "public_url": public_url,
+        "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
+        "org": {"name":"Team", "slug":"team"},
+        "identity": {}, "telemetry": {}
+    })
 }
 
 async fn serve(
@@ -604,12 +621,12 @@ async fn serve(
     let mut child = command(&config, umask)
         .env_clear()
         .env("TOKIO_WORKER_THREADS", "2")
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
         .kill_on_drop(true)
         .spawn()?;
     let mut lines =
-        BufReader::new(child.stderr.take().context("Server stderr is missing")?).lines();
+        BufReader::new(child.stdout.take().context("Server stdout is missing")?).lines();
     let address = timeout(STARTUP_TIMEOUT, read_address(&mut lines, &control.events)).await??;
     let _ = control.started.send(address);
     let drain = async move {
@@ -648,7 +665,7 @@ fn command(config: &Path, umask: Option<u32>) -> Command {
 }
 
 async fn read_address(
-    lines: &mut Lines<BufReader<ChildStderr>>,
+    lines: &mut Lines<BufReader<ChildStdout>>,
     events: &mpsc::UnboundedSender<WorkerEvent>,
 ) -> Result<SocketAddr> {
     let mut startup_logs = Vec::new();

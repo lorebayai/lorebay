@@ -4,6 +4,7 @@ use sea_orm::{DatabaseTransaction, Set};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, wire_time};
 use crate::entity::{space_task, space_task_result};
 use crate::repository::TaskResultRepository;
 use crate::{Caller, LibraryState, OperationHandle};
@@ -47,10 +48,10 @@ pub(super) async fn record_result(
         .build()
         .insert(space_task_result::ActiveModel {
             id: Set(primary_key()),
-            task_id: Set(task.id.clone()),
+            task_id: Set(task.id),
             version: Set(task.result_version),
             result: Set(task.result.clone()),
-            person_id: Set(caller.person_id.clone()),
+            person_id: Set(require_stored_id(&caller.person_id)?),
             agent_name: Set(caller.agent()?.to_owned()),
             created_at: Set(task.last_activity_at),
         })
@@ -65,7 +66,7 @@ pub(super) async fn result_page(
     options: PageOptions,
 ) -> Result<Page<TaskResultVersion>, TaskError> {
     options.validate()?;
-    let scope = format!("task-results-v1:{}", sha256_hex(&task.id));
+    let scope = format!("task-results-v1:{}", sha256_hex(&task.id.to_string()));
     let before = options
         .cursor
         .as_ref()
@@ -79,7 +80,7 @@ pub(super) async fn result_page(
     let mut rows = TaskResultRepository::builder()
         .connection(handle.transaction())
         .build()
-        .list(&task.id, before, options.page_size + 1)
+        .list(&task.id.to_string(), before, options.page_size + 1)
         .await?;
     let has_more = rows.len() > options.page_size as usize;
     rows.truncate(options.page_size as usize);
@@ -87,7 +88,7 @@ pub(super) async fn result_page(
         .last()
         .filter(|_| has_more)
         .map(|row| encode_cursor(&scope, caller.person_id(), &row.version.to_string()));
-    let mut ids: Vec<_> = rows.iter().map(|row| row.person_id.clone()).collect();
+    let mut ids: Vec<_> = rows.iter().map(|row| row.person_id.to_string()).collect();
     ids.sort_unstable();
     ids.dedup();
     let names = people_names(handle.transaction(), &caller.tenant_id, &ids).await?;
@@ -98,11 +99,11 @@ pub(super) async fn result_page(
                 version: row.version,
                 result: row.result,
                 person: names
-                    .get(&row.person_id)
+                    .get(&row.person_id.to_string())
                     .cloned()
                     .ok_or_else(|| anyhow::anyhow!("Missing result person name"))?,
                 agent_name: row.agent_name,
-                created_at: row.created_at,
+                created_at: wire_time(row.created_at),
             })
         })
         .collect::<Result<_, TaskError>>()?;

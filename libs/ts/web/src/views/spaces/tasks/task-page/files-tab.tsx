@@ -1,0 +1,299 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { FileListRow, FileStatus } from "@lorebay/ui/file-list-row";
+import { FilePreview } from "@lorebay/ui/file-preview";
+import { ArrowUpRight, ChevronDown, Download } from "lucide-react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { fileDownload } from "./file-download";
+import {
+  fileKindName,
+  fileWarning,
+  versionText,
+  type FileRecord,
+} from "./files-model";
+import css from "./files-tab.module.css";
+
+function fileAction(file: FileRecord) {
+  const url = file.url;
+  if (url) {
+    return {
+      label: "Open source",
+      icon: ArrowUpRight,
+      onSelect: () => {
+        window.open(url, "_blank", "noopener,noreferrer");
+      },
+    };
+  }
+  const onSelect = fileDownload(file);
+  return onSelect && { label: "Download", icon: Download, onSelect };
+}
+
+const groups = [
+  { id: "review", label: "For review", settledLabel: "Requested" },
+  { id: "support", label: "Supporting" },
+  { id: "links", label: "Links" },
+] as const;
+
+export function FileWarning({ file }: { file?: FileRecord }) {
+  if (!file) return null;
+  const warning = fileWarning(file);
+  if (!warning) return null;
+  return file.hiddenRun ? (
+    <details>
+      <summary>
+        <FileStatus warning>{warning}</FileStatus>
+      </summary>
+      <p>
+        <q>{file.hiddenRun.words}</q>
+      </p>
+    </details>
+  ) : (
+    <FileStatus warning>{warning}</FileStatus>
+  );
+}
+
+function fileLine(file: FileRecord, groupVersion: number | undefined) {
+  return [
+    file.host,
+    file.preview === "none" ? "No preview" : undefined,
+    file.draft || (file.version !== undefined && file.version !== groupVersion)
+      ? versionText(file)
+      : undefined,
+    file.summary,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function Group({
+  group,
+  files,
+  phone,
+  version,
+  sceneWord,
+  onOpen,
+}: {
+  group: (typeof groups)[number];
+  files: readonly FileRecord[];
+  phone: boolean;
+  version: number;
+  sceneWord: string;
+  onOpen: (file: FileRecord) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const listId = useId();
+  if (!files.length) return null;
+  const groupVersion = group.id === "review" ? version : undefined;
+  const fold = group.id === "support";
+  const visible = fold && !expanded ? files.slice(0, 5) : files;
+  const canExpand = fold && files.length > 5;
+  const label =
+    group.id === "review" && !["To review", "Waiting"].includes(sceneWord)
+      ? group.settledLabel
+      : group.label;
+  return (
+    <section className={css.group} aria-label={label} data-group={group.id}>
+      <h2 className={css.heading}>
+        <span>{label}</span>
+        <span className={css.count}>{files.length}</span>
+        {groupVersion !== undefined && (
+          <span className={css.headingVersion}>Version {groupVersion}</span>
+        )}
+      </h2>
+      <ul className={css.items} id={listId} data-size="small">
+        {visible.map((file) => (
+          <FileListRow
+            key={file.id}
+            id={file.id}
+            title={file.title}
+            description={fileLine(file, groupVersion)}
+            cover={{
+              kind: file.kind,
+              draft: file.draft,
+              preview: file.preview,
+              image: file.asset?.thumbnail,
+              monogram: file.sourceMark,
+            }}
+            mark={
+              fileWarning(file) ??
+              (file.mark === sceneWord ? undefined : file.mark)
+            }
+            warning={Boolean(fileWarning(file))}
+            phone={phone}
+            action={fileAction(file)}
+            secondaryLink={
+              file.newerCopy && {
+                label: `v${String(file.newerCopy.number)} is newer`,
+                href: file.newerCopy.href,
+              }
+            }
+            onOpen={() => {
+              onOpen(file);
+            }}
+          />
+        ))}
+      </ul>
+      {canExpand && (
+        <Button
+          variant="ghost"
+          trailingIcon={ChevronDown}
+          size={phone ? "touch" : "lg"}
+          className={css.more}
+          aria-expanded={expanded}
+          aria-controls={listId}
+          onClick={() => {
+            setExpanded(!expanded);
+          }}
+        >
+          {expanded
+            ? "Show fewer supporting files"
+            : `Show ${String(files.length - visible.length)} more supporting files`}
+        </Button>
+      )}
+    </section>
+  );
+}
+
+export interface FilesTabProps {
+  active?: boolean;
+  files: readonly FileRecord[];
+  openFileId: string | null;
+  hasResultDocument: (id: string) => boolean;
+  onOpenFile: (id: string) => void;
+  onOpenResult: (file: FileRecord) => void;
+  onCloseFile: () => void;
+  phone: boolean;
+  version: number;
+  sceneWord: string;
+}
+
+export function FilesTab({
+  active = true,
+  files,
+  openFileId,
+  hasResultDocument,
+  onOpenFile,
+  onOpenResult,
+  onCloseFile,
+  phone,
+  version,
+  sceneWord,
+}: FilesTabProps) {
+  const surface = useRef<HTMLDivElement>(null);
+  const origin = useRef<string | null>(null);
+  const file = active ? files.find(({ id }) => id === openFileId) : undefined;
+  useLayoutEffect(() => {
+    if (!active || file || !origin.current) return;
+    const row = surface.current?.querySelector<HTMLElement>(
+      `[data-open-file="${CSS.escape(origin.current)}"]`,
+    );
+    if (!row) return;
+    const frame = requestAnimationFrame(() => {
+      row.focus({ preventScroll: true });
+      origin.current = null;
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [active, file]);
+
+  function open(next: FileRecord) {
+    if (next.group === "review" && hasResultDocument(next.id))
+      onOpenResult(next);
+    else onOpenFile(next.id);
+  }
+
+  function shift(offset: number) {
+    const current = files.findIndex(({ id }) => id === openFileId);
+    const next = current >= 0 ? files[current + offset] : undefined;
+    if (next) open(next);
+  }
+
+  return (
+    <div
+      className={css.filesTab}
+      ref={surface}
+      data-files-tab=""
+      data-phone={phone || undefined}
+    >
+      {file && (
+        <FilePreview
+          presentation="task"
+          id={file.id}
+          title={file.title}
+          metadata={[
+            fileKindName(file.kind),
+            versionText(file),
+            file.filename,
+            file.host,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+          summary={file.summary}
+          notice={
+            <>
+              {file.mark && <FileStatus>{file.mark}</FileStatus>}
+              <FileWarning file={file} />
+            </>
+          }
+          sourceHref={file.url}
+          media={
+            file.asset && (file.kind === "image" || file.kind === "video")
+              ? { kind: file.kind, ...file.asset }
+              : undefined
+          }
+          document={file.document}
+          version={file.version}
+          unavailable={
+            file.tombstone
+              ? `File v${String(file.version ?? version)} deleted`
+              : file.preview === "scanning"
+                ? "Preparing preview"
+                : file.preview === "none"
+                  ? "No preview for this archive."
+                  : undefined
+          }
+          onDownload={fileDownload(file)}
+          onPrevious={() => {
+            shift(-1);
+          }}
+          onNext={() => {
+            shift(1);
+          }}
+          phone={phone}
+          onClose={() => {
+            origin.current ??= file.id;
+            onCloseFile();
+          }}
+        />
+      )}
+      <div hidden={Boolean(file)}>
+        {!files.length ? (
+          <p className={css.empty}>
+            The agent’s files and links for this task appear here.
+          </p>
+        ) : (
+          <div className={css.list}>
+            {groups.map((group) => (
+              <Group
+                key={group.id}
+                group={group}
+                files={files.filter(
+                  (candidate) => candidate.group === group.id,
+                )}
+                phone={phone}
+                version={version}
+                sceneWord={sceneWord}
+                onOpen={(next) => {
+                  origin.current = next.id;
+                  open(next);
+                }}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

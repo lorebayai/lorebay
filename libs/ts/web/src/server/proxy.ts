@@ -3,12 +3,45 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { checkHost, type Bases, type Host } from "../host";
+import { releasedSurfaces } from "../api/discovery";
+import { getNamespace, listNamespaces } from "../api/tenants";
+import { checkHost, type Bases, type Host, type HostContext } from "../host";
+import { isReleased } from "../release";
+import { matchRoute } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
-import { addressHeader, namespaceHeader, webAddress } from "./address";
-import { getConfig } from "./config";
 import {
+  accountDocumentHeaders,
+  accountDocumentRoute,
+  endedSetupLink,
+  projectAccountDiscovery,
+  projectSetupLink,
+  readSetupCode,
+  routeReleased,
+  signUpOffered,
+  writeAccountDocument,
+  type AccountDocumentRoute,
+} from "./account-document";
+import {
+  addressHeader,
+  inboxDocumentHeader,
+  namespaceHeader,
+  webAddress,
+  type InboxDocumentRestriction,
+} from "./address";
+import {
+  readProxyDiscovery,
+  readProxySetupLink,
+  readProxyWithSession,
+  WebApiError,
+} from "./caller";
+import { getConfig } from "./config";
+import { inboxNavigation, isInboxScopeDenial } from "./gate";
+import { collectNamespaces, resolveNamespace } from "./namespace";
+import { sessionRefusalAddress, signInAddress } from "./session";
+import {
+  deviceCookie,
   sessionCookie,
+  tenantCookie,
   type CookieChanges,
   type SessionCookies,
   type SessionRefresh,
@@ -31,6 +64,7 @@ function documentPolicy(
   bases: Bases,
   nonce: string,
   development: boolean,
+  provider?: string,
 ): string {
   const previewBase = bases.previews ? new URL(bases.previews) : undefined;
   const previewSource = previewBase
@@ -41,15 +75,21 @@ function documentPolicy(
     : undefined;
   const previews = previewSource ? ` ${previewSource}` : "";
   const frame = previewSource ?? webAddress(bases, "/previews/").href;
+  const hcaptcha =
+    provider === "hcaptcha"
+      ? " https://hcaptcha.com https://*.hcaptcha.com"
+      : "";
+  const check =
+    provider === "turnstile" ? " https://challenges.cloudflare.com" : hcaptcha;
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}`,
-    "style-src 'self' 'unsafe-inline'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${development ? " 'unsafe-eval'" : ""}${check}`,
+    `style-src 'self' 'unsafe-inline'${hcaptcha}`,
     `img-src 'self' data: blob:${previews}`,
     `media-src 'self'${previews}`,
     "font-src 'self'",
-    `connect-src 'self'${development ? " ws:" : ""}`,
-    `frame-src ${frame}`,
+    `connect-src 'self'${development ? " ws:" : ""}${check}`,
+    `frame-src ${frame}${check}`,
     "frame-ancestors 'none'",
     "form-action 'self'",
     "base-uri 'none'",
@@ -97,35 +137,156 @@ function refresh(
 async function refreshChanges(
   host: Host,
   request: NextRequest,
-): Promise<CookieChanges | undefined> {
+): Promise<{
+  session: SessionState["kind"];
+  verified?: Extract<SessionState, { kind: "signed_in" }> | null;
+  changes?: CookieChanges;
+}> {
   const cookies = Object.fromEntries(
     request.cookies.getAll().map(({ name, value }) => [name, value]),
   );
   const session = await host.session.read(cookies);
-  if (
-    session.kind !== "signed_in" ||
-    session.expiresAt.getTime() - Date.now() >= 90_000
-  ) {
-    return undefined;
-  }
+  if (session.kind !== "signed_in") return { session: session.kind };
+  if (session.expiresAt.getTime() - Date.now() >= 90_000)
+    return { session: session.kind, verified: session };
 
   const key = sessionIdentity(session, cookies);
   const result = await refresh(key, host.session, cookies);
-  return result.kind === "refreshed" ? result.changes : undefined;
+  if (result.kind === "refreshed")
+    return {
+      session: result.state.kind,
+      changes: result.changes,
+      verified: result.state,
+    };
+  return {
+    session: result.kind === "unreachable" ? "unreachable" : session.kind,
+    verified: session.expiresAt.getTime() > Date.now() ? session : null,
+  };
 }
 
 function pathnameAtBase(
   request: NextRequest,
-  bases: Bases,
+  prefix: string,
 ): { path: string; prefix: string } {
   const { pathname, basePath } = request.nextUrl;
   if (basePath) return { path: pathname, prefix: basePath };
 
-  const prefix = new URL(bases.web).pathname.replace(/\/+$/, "");
   if (prefix && pathname === prefix) return { path: "/", prefix };
   return prefix && pathname.startsWith(`${prefix}/`)
     ? { path: pathname.slice(prefix.length), prefix }
     : { path: pathname, prefix: "" };
+}
+
+async function authDocument(
+  route: AccountDocumentRoute,
+  query: URLSearchParams,
+  request: NextRequest,
+  session: SessionState["kind"],
+) {
+  const discovery = projectAccountDiscovery(
+    await readProxyDiscovery(request.headers),
+  );
+  const blocked = { route, discovery, challenge: false };
+  if (!routeReleased(route, discovery) || !discovery.capabilities.bot_check)
+    return blocked;
+  if (route === "sign_in")
+    return {
+      ...blocked,
+      challenge: discovery.capabilities.sign_in_methods.password,
+    };
+  if (route === "forgot_password") return { ...blocked, challenge: true };
+  if (
+    session !== "signed_out" ||
+    !signUpOffered(discovery, route === "setup_link")
+  )
+    return blocked;
+  if (route === "sign_up") return { ...blocked, challenge: true };
+
+  const code = readSetupCode(query);
+  if (!code) return blocked;
+  // A signed-out setup read needs only the already checked release and its code.
+  const setup = await readProxySetupLink(
+    {
+      headers: request.headers,
+      device: request.cookies.get(deviceCookie)?.value,
+    },
+    code,
+  ).then(projectSetupLink, (error: unknown) => {
+    const ended = endedSetupLink(error);
+    if (ended) return ended;
+    throw error;
+  });
+  return { ...blocked, setup, challenge: setup.kind === "namespace" };
+}
+
+function fetchesAccountPage(headers: Headers): boolean {
+  // Next normalizes its Flight headers in the proxy, but keeps Fetch Metadata
+  // and the Accept header, including the one forwarded by fetch actions.
+  return (
+    headers.get("sec-fetch-dest") === "empty" ||
+    headers.get("accept") === "text/x-component"
+  );
+}
+
+type InboxPreflight =
+  { kind: InboxDocumentRestriction } | { kind: "redirect"; address: URL };
+
+async function preflightInbox(
+  host: Host,
+  request: NextRequest,
+  address: string,
+  requested: string | null,
+  token: string,
+): Promise<InboxPreflight | undefined> {
+  const { bases } = host;
+  let context: HostContext;
+  try {
+    const discovery = await readProxyDiscovery(request.headers);
+    const surfaces = releasedSurfaces(discovery);
+    if (!isReleased("inbox", surfaces)) return;
+    const proxy = {
+      headers: request.headers,
+      device: request.cookies.get(deviceCookie)?.value,
+    };
+    const result = await resolveNamespace(
+      {
+        address,
+        bases,
+        currentId: request.cookies.get(tenantCookie)?.value,
+        requested,
+      },
+      {
+        list: () =>
+          collectNamespaces((input) =>
+            readProxyWithSession(listNamespaces, input, proxy, token),
+          ),
+        read: (namespace) =>
+          readProxyWithSession(getNamespace, { namespace }, proxy, token),
+        surfaces: () => Promise.resolve(surfaces),
+      },
+    );
+    if (result.kind === "unknown" && result.coreDenied)
+      return { kind: "scope-denied" };
+    if (result.kind !== "current") return;
+    context = {
+      namespace: result.namespace,
+      surfaces,
+      capabilities: discovery.capabilities,
+      space: null,
+    };
+  } catch (error) {
+    if (!(error instanceof WebApiError)) throw error;
+    const refusal = sessionRefusalAddress(bases, error, address);
+    if (refusal) return { kind: "redirect", address: refusal };
+    if (error.kind === "problem" && error.status === 401)
+      return { kind: "redirect", address: signInAddress(bases, address) };
+    if (isInboxScopeDenial(error)) return { kind: "scope-denied" };
+    if (error.kind !== "problem" || error.status >= 500 || error.status === 429)
+      return { kind: "unavailable" };
+    return;
+  }
+  if (inboxNavigation(host.restrictedTo?.(context)).kind === "denied")
+    return { kind: "denied" };
 }
 
 /** Applies request context, the document policy and any refresh cookie changes. */
@@ -133,9 +294,13 @@ export function createProxy(
   host: Host,
 ): (request: NextRequest) => Promise<NextResponse> {
   checkHost(host);
+  const configuredPrefix = new URL(host.bases.web).pathname.replace(
+    /\/+$/u,
+    "",
+  );
 
   return async (request) => {
-    const { path, prefix } = pathnameAtBase(request, host.bases);
+    const { path, prefix } = pathnameAtBase(request, configuredPrefix);
     const query = new URLSearchParams(
       Array.from(request.nextUrl.searchParams).filter(
         ([name]) => name !== "_rsc",
@@ -143,8 +308,12 @@ export function createProxy(
     );
     const namespace = namespaceCandidate(path, query);
     const search = query.toString();
+    const address = `${prefix}${path}${search ? `?${search}` : ""}`;
 
     const documentPath = path.replace(/\/$/, "");
+    const mountedRoute =
+      prefix === configuredPrefix ? matchRoute(documentPath)?.id : undefined;
+    const accountRoute = accountDocumentRoute(mountedRoute);
     const isDocument =
       !path.startsWith("/web/") &&
       documentPath !== "/web" &&
@@ -152,43 +321,95 @@ export function createProxy(
       !path.startsWith("/_next/") &&
       !staticPaths.has(documentPath) &&
       !request.headers.has("rsc") &&
-      !request.headers.has("next-action");
+      !request.headers.has("next-action") &&
+      !(accountRoute && fetchesAccountPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
-    const policy = nonce
-      ? documentPolicy(host.bases, nonce, getConfig().development)
-      : undefined;
-    const changes = await refreshChanges(host, request);
+    const { session, verified, changes } = await refreshChanges(host, request);
     for (const change of changes?.cookies ?? []) {
       if (change.maxAge === 0) request.cookies.delete(change.name);
       else request.cookies.set(change.name, change.value);
     }
-
+    const preflight =
+      (request.method === "GET" || request.method === "HEAD") &&
+      !request.headers.has("next-action") &&
+      mountedRoute === "inbox"
+        ? verified
+          ? await preflightInbox(
+              host,
+              request,
+              address,
+              namespace,
+              verified.accessToken,
+            )
+          : verified === null
+            ? {
+                kind: "redirect" as const,
+                address: signInAddress(host.bases, address),
+              }
+            : session === "unreachable"
+              ? { kind: "unavailable" as const }
+              : undefined
+        : undefined;
+    const document =
+      nonce && accountRoute
+        ? session === "unreachable"
+          ? "unavailable"
+          : await authDocument(accountRoute, query, request, session).catch(
+              (error: unknown) => {
+                if (error instanceof WebApiError) return "unavailable" as const;
+                throw error;
+              },
+            )
+        : undefined;
+    const provider =
+      document !== "unavailable" && document?.challenge
+        ? document.discovery.capabilities.bot_check?.provider
+        : undefined;
+    const policy = nonce
+      ? documentPolicy(host.bases, nonce, getConfig().development, provider)
+      : undefined;
     const headers = new Headers(request.headers);
     for (const name of [
       nonceHeader,
       cspHeader,
       namespaceHeader,
       addressHeader,
+      inboxDocumentHeader,
+      ...accountDocumentHeaders,
     ]) {
       headers.delete(name);
     }
-    headers.set(addressHeader, `${prefix}${path}${search ? `?${search}` : ""}`);
+    headers.set(addressHeader, address);
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
+    if (document) writeAccountDocument(headers, document);
+    if (preflight && preflight.kind !== "redirect")
+      headers.set(inboxDocumentHeader, preflight.kind);
     if (nonce && policy) {
       headers.set(nonceHeader, nonce);
       headers.set(cspHeader, policy);
     }
 
-    const response = NextResponse.next({ request: { headers } });
+    const response =
+      preflight?.kind === "redirect"
+        ? NextResponse.redirect(preflight.address)
+        : NextResponse.next({
+            status:
+              preflight?.kind === "denied" || preflight?.kind === "scope-denied"
+                ? 404
+                : undefined,
+            request: { headers },
+          });
     if (changes) {
       for (const [name, value] of Object.entries(changes.headers)) {
         response.headers.set(name, value);
       }
       for (const change of changes.cookies) response.cookies.set(change);
-      response.headers.set("Cache-Control", "private, no-store");
     }
+    if (preflight || changes)
+      response.headers.set("Cache-Control", "private, no-store");
+    response.headers.delete(inboxDocumentHeader);
     response.headers.delete(cspHeader);
     if (policy) response.headers.set(cspHeader, policy);
     return response;

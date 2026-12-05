@@ -1,7 +1,7 @@
 use std::error::Error;
 use std::ops::Range;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use lorebay_database::WriteError;
 
@@ -30,6 +30,8 @@ pub enum StorageError {
     InvalidRange { range: Range<u64>, plain_len: u64 },
     #[error("invalid scope chain: {0}")]
     InvalidScope(String),
+    #[error("the erasure journal mark is more than 41 days old")]
+    JournalMarkTooOld { mark: SystemTime },
     #[error("key file {}: {reason}", path.display())]
     KeyFile { path: PathBuf, reason: String },
     #[error("the key provider refused the key")]

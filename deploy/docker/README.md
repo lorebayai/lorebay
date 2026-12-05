@@ -83,6 +83,7 @@ All supplied paths are absolute. Every bind refuses a missing source.
 
 | Env key | Value |
 | --- | --- |
+| `ORG_SLUG`, `ORG_NAME` | Org slug and name; default `team` and `Team` |
 | `DOMAIN` | Public DNS name without scheme or port; also nginx's server name |
 | `DATA_DIRECTORY` | Existing private local directory, writable by UID 65532 |
 | `USERS_FILE` | Existing users file, readable by UID 65532 |

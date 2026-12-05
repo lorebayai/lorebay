@@ -6,8 +6,10 @@ use sea_orm::sea_query::{Expr, ExprTrait, OnConflict, Query, SelectStatement};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, QuerySelect, Set,
 };
+use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use super::journal::check_entry_size;
 use super::purge_rows::new_row;
 use super::{database_error, database_time, scope_kind};
 use crate::entity::{erasure_entries, erasure_tombstones as tombstones, purge_rows, scope_keys};
@@ -18,7 +20,15 @@ use crate::{
 
 const PURGE_DELAY: Duration = Duration::from_secs(3);
 
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+pub(super) struct TombstoneStamp {
+    pub(super) id: Uuid,
+    pub(super) created_at: DateTimeWithTimeZone,
+}
+
 /// Records permanent tombstones and purges in the caller's write; unregistered parts or pairs return `InvalidScope`.
+/// `TooLarge` when the journal entry's upper bound exceeds `JOURNAL_ENTRY_MAX_BYTES`; roll back on error.
 pub async fn erase<C: ConnectionTrait>(
     tx: &C,
     registry: &ErasureRegistry,
@@ -37,13 +47,23 @@ pub async fn erase<C: ConnectionTrait>(
     .exec(tx)
     .await
     .map_err(database_error)?;
+    check_entry_size(tx, entry_id, now, erasures).await?;
     let mut ordered: Vec<_> = erasures.iter().collect();
     ordered.sort_by_key(|erasure| (lock_order(erasure.scope.kind), erasure.scope.id));
     let mut ids = BTreeMap::new();
     // Erased keys lock root to leaf, matching publishers.
     for erasure in ordered {
         erase_key(tx, erasure, now).await?;
-        let id = record_tombstone(tx, erasure, entry_id, now).await?;
+        let id = record_tombstone(
+            tx,
+            erasure,
+            entry_id,
+            TombstoneStamp {
+                id: Uuid::now_v7(),
+                created_at: now,
+            },
+        )
+        .await?;
         ids.insert(
             (
                 erasure.scope.kind.as_str(),
@@ -191,22 +211,22 @@ pub(super) async fn erase_key<C: ConnectionTrait>(
     Ok(())
 }
 
-async fn record_tombstone<C: ConnectionTrait>(
+pub(super) async fn record_tombstone<C: ConnectionTrait>(
     tx: &C,
     erasure: &Erasure,
     entry_id: Uuid,
-    now: DateTimeWithTimeZone,
+    stamp: TombstoneStamp,
 ) -> Result<Uuid, StorageError> {
     use tombstones::{Column as T, Entity as Tombstones};
     Tombstones::insert(tombstones::ActiveModel {
-        id: Set(Uuid::now_v7()),
+        id: Set(stamp.id),
         entry_id: Set(entry_id),
         tenant_id: Set(erasure.tenant_id),
         scope_kind: Set(erasure.scope.kind.as_str().to_owned()),
         scope_id: Set(erasure.scope.id),
         cause: Set(erasure.cause.as_str().to_owned()),
         class: Set(erasure.class.as_str().to_owned()),
-        created_at: Set(now),
+        created_at: Set(stamp.created_at),
     })
     .on_conflict(
         OnConflict::columns([T::Cause, T::ScopeKind, T::ScopeId])
@@ -281,7 +301,7 @@ fn validate(
     Ok(())
 }
 
-fn lock_order(kind: ScopeKind) -> u8 {
+pub(super) fn lock_order(kind: ScopeKind) -> u8 {
     match kind {
         ScopeKind::Account | ScopeKind::Tenant => 0,
         ScopeKind::Space => 1,

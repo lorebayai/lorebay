@@ -2,6 +2,7 @@ use lorebay_types::now_millis;
 use sea_orm::Set;
 use uuid::Uuid;
 
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::member;
 use crate::repository::MemberRepository;
 use crate::{
@@ -24,13 +25,13 @@ pub async fn create_space_as_owner(
                 .connection(write.transaction())
                 .build()
                 .insert(member::ActiveModel {
-                    id: Set(Uuid::now_v7().to_string()),
-                    space_id: Set(reference.id),
+                    id: Set(Uuid::now_v7()),
+                    space_id: Set(require_stored_id(&reference.id)?),
                     space_number: Set(reference.number),
-                    account_id: Set(caller.person_id.clone()),
+                    account_id: Set(require_stored_id(&caller.person_id)?),
                     role: Set(role.as_str().to_owned()),
-                    created_at: Set(now),
-                    updated_at: Set(now),
+                    created_at: Set(stored_time(now)?),
+                    updated_at: Set(stored_time(now)?),
                 })
                 .await?;
             Ok(space)

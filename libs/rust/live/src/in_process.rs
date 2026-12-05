@@ -1,0 +1,162 @@
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use futures_util::StreamExt;
+use futures_util::future::{BoxFuture, ready};
+use futures_util::stream::{self, BoxStream};
+use lorebay_core::{Hint, LiveBus, LiveBusCapabilities, LiveMessage, Presence, Resync};
+use lorebay_database::Database;
+use sea_orm::{DatabaseTransaction, DbErr};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::{Mutex, broadcast};
+use tokio::time::sleep;
+
+use crate::Config;
+use crate::outbox::{drain_cutoff, has_rows, take_rows, write_hints};
+
+/// Serves one process: drained hints go to this process's subscribers.
+#[derive(Clone)]
+pub struct InProcessLiveBus {
+    sender: broadcast::Sender<LiveMessage>,
+    draining: Arc<Mutex<()>>,
+}
+
+impl Default for InProcessLiveBus {
+    fn default() -> Self {
+        Self {
+            sender: broadcast::channel(CHANNEL_CAPACITY).0,
+            draining: Arc::default(),
+        }
+    }
+}
+
+impl LiveBus for InProcessLiveBus {
+    fn capabilities(&self) -> LiveBusCapabilities {
+        LiveBusCapabilities {
+            multi_replica: false,
+        }
+    }
+
+    fn publish<'a>(
+        &'a self,
+        transaction: &'a DatabaseTransaction,
+        hints: &'a [Hint],
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            write_hints(transaction, hints, Utc::now()).await?;
+            Ok(())
+        })
+    }
+
+    fn drain<'a>(&'a self, database: &'a Database, age: Duration) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move {
+            let cutoff = drain_cutoff(age)?;
+            loop {
+                let draining = self.draining.clone().lock_owned().await;
+                let database = database.clone();
+                let sender = self.sender.clone();
+                // An in-flight commit and its broadcast retain the lock if the caller is cancelled.
+                let progress = tokio::spawn(async move {
+                    let _draining = draining;
+                    handoff_batch(&database, &sender, cutoff).await
+                })
+                .await??;
+
+                match progress {
+                    DrainProgress::Complete => return Ok(()),
+                    DrainProgress::Locked => sleep(CLAIM_RETRY).await,
+                    DrainProgress::More => {}
+                }
+            }
+        })
+    }
+
+    fn announce(&self, presence: Presence) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            let _ = self.sender.send(LiveMessage::Presence(presence));
+            Ok(())
+        })
+    }
+
+    fn wake(&self) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move {
+            let _ = self.sender.send(LiveMessage::Wake);
+            Ok(())
+        })
+    }
+
+    fn subscribe(&self) -> BoxFuture<'_, Result<BoxStream<'static, LiveMessage>>> {
+        Box::pin(ready(Ok(message_stream(self.sender.subscribe(), ()))))
+    }
+}
+
+// TODO(#355): build the configured bus.
+pub fn default_live_bus(_config: &Config) -> Arc<dyn LiveBus> {
+    Arc::new(InProcessLiveBus::default())
+}
+
+pub(crate) const CHANNEL_CAPACITY: usize = 1_024;
+
+pub(crate) fn message_stream(
+    receiver: broadcast::Receiver<LiveMessage>,
+    owner: impl Send + 'static,
+) -> BoxStream<'static, LiveMessage> {
+    stream::unfold((receiver, owner), async |(mut receiver, owner)| {
+        let message = match receiver.recv().await {
+            Ok(message) => message,
+            Err(RecvError::Lagged(_)) => LiveMessage::Resync(Resync::All),
+            Err(RecvError::Closed) => return None,
+        };
+        Some((message, (receiver, owner)))
+    })
+    .boxed()
+}
+
+const CLAIM_RETRY: Duration = Duration::from_millis(20);
+
+enum DrainBatch {
+    Complete,
+    Hints(Vec<Hint>),
+    Locked,
+}
+
+enum DrainProgress {
+    Complete,
+    Locked,
+    More,
+}
+
+async fn handoff_batch(
+    database: &Database,
+    sender: &broadcast::Sender<LiveMessage>,
+    cutoff: DateTime<Utc>,
+) -> Result<DrainProgress> {
+    let batch = database
+        .write(async |transaction| claim_batch(transaction, cutoff).await)
+        .await?;
+    Ok(match batch {
+        DrainBatch::Complete => DrainProgress::Complete,
+        DrainBatch::Hints(hints) => {
+            let _ = sender.send(LiveMessage::Hints(hints));
+            DrainProgress::More
+        }
+        DrainBatch::Locked => DrainProgress::Locked,
+    })
+}
+
+async fn claim_batch(
+    transaction: &DatabaseTransaction,
+    cutoff: DateTime<Utc>,
+) -> Result<DrainBatch, DbErr> {
+    let hints = take_rows(transaction, cutoff).await?;
+    if !hints.is_empty() {
+        return Ok(DrainBatch::Hints(hints));
+    }
+    // A row another transaction locked may still need handoff if that transaction rolls back.
+    if has_rows(transaction, cutoff).await? {
+        return Ok(DrainBatch::Locked);
+    }
+    Ok(DrainBatch::Complete)
+}

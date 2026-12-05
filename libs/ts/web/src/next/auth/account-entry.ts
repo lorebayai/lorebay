@@ -1,0 +1,68 @@
+import { host } from "@host";
+import { headers } from "next/headers";
+
+import {
+  releasedSurfaces,
+  type Capabilities,
+  type Surface,
+} from "../../api/discovery";
+import { isReleased } from "../../release";
+import { routePath, routes, type RouteId } from "../../routes";
+import {
+  readAccountDocument,
+  type AccountDiscovery,
+} from "../../server/account-document";
+import { addressHeader, webAddress } from "../../server/address";
+import { type AccountMethods } from "../../views/account/accounts/sign-up/account-parts";
+
+export async function challengeDelivery() {
+  const [request, document] = await Promise.all([
+    headers(),
+    readAccountDocument(),
+  ]);
+  const nonce = request.get("x-nonce") ?? undefined;
+  return {
+    nonce: document?.challenge ? nonce : undefined,
+    softNavigation: request.has(addressHeader) && nonce === undefined,
+  };
+}
+
+export async function documentBotCheck(fallback: Capabilities["bot_check"]) {
+  const snapshot = await readAccountDocument();
+  if (!snapshot) return fallback;
+  return snapshot.challenge ? snapshot.discovery.capabilities.bot_check : null;
+}
+
+export function entryAddress(route: RouteId, next?: string): string {
+  const address = webAddress(host.bases, routePath(route));
+  if (next !== undefined) address.searchParams.set("next", next);
+  return address.href;
+}
+
+export function releasedEntryAddress(
+  route: RouteId,
+  released: ReadonlySet<Surface>,
+  next?: string,
+) {
+  if (isReleased(routes[route].surface, released))
+    return entryAddress(route, next);
+}
+
+export function entryMethods(discovery: AccountDiscovery) {
+  const { sign_in_methods: methods } = discovery.capabilities;
+  const released = releasedSurfaces(discovery);
+
+  // TODO(#421): offer passkey sign-in once its browser ceremony is available.
+  const offered: AccountMethods = {
+    password: methods.password,
+    emailLink: methods.email_link && isReleased("sign_in", released),
+    passkey: false,
+  };
+  return {
+    methods: offered,
+    providers:
+      isReleased("sign_in", released) && isReleased("social_sign_in", released)
+        ? methods.oidc
+        : [],
+  };
+}

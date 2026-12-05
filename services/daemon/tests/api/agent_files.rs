@@ -214,7 +214,7 @@ async fn upload_file_fails_with_precondition_failed_when_file_already_uploaded()
 
 #[tokio::test]
 async fn upload_file_succeeds_on_retry_when_first_attempt_was_interrupted() {
-    let server = Server::configured(|config| config.upload_concurrency_limit = 1).await;
+    let server = Server::configured(|config| config["upload_concurrency_limit"] = json!(1)).await;
     let (_, agent, task) = prepare(&server).await;
     let registered = register(&server, &agent, &task).await;
     let mut stream = held_upload(&server, &registered).await;
@@ -246,7 +246,7 @@ async fn upload_file_succeeds_on_retry_when_first_attempt_was_interrupted() {
 
 #[tokio::test]
 async fn upload_file_fails_when_file_exceeds_size_limit() {
-    let server = Server::configured(|config| config.upload_size_limit_bytes = 4).await;
+    let server = Server::configured(|config| config["upload_size_limit_bytes"] = json!(4)).await;
     let (_, agent, task) = prepare(&server).await;
     let registered = register(&server, &agent, &task).await;
     let url = registered["upload_url"].as_str().unwrap();
@@ -297,7 +297,8 @@ async fn upload_file_fails_when_file_exceeds_size_limit() {
 
 #[tokio::test]
 async fn upload_file_fails_when_url_is_expired() {
-    let server = Server::configured(|config| config.upload_url_lifetime_seconds = 1).await;
+    let server =
+        Server::configured(|config| config["upload_url_lifetime_seconds"] = json!(1)).await;
     let (_, agent, task) = prepare(&server).await;
     let registered = register(&server, &agent, &task).await;
     let url = registered["upload_url"].as_str().unwrap();
@@ -359,7 +360,7 @@ async fn upload_file_fails_when_url_is_expired() {
 
 #[tokio::test]
 async fn upload_file_fails_when_too_many_uploads_are_in_progress() {
-    let server = Server::configured(|config| config.upload_concurrency_limit = 1).await;
+    let server = Server::configured(|config| config["upload_concurrency_limit"] = json!(1)).await;
     let (_, agent, task) = prepare(&server).await;
     let first = register(&server, &agent, &task).await;
     let second = register(&server, &agent, &task).await;
@@ -632,7 +633,8 @@ async fn assert_refusals(
 
 #[tokio::test]
 async fn complete_agent_file_fails_with_not_found_when_registration_was_abandoned() {
-    let server = Server::configured(|config| config.file_cleanup_interval_seconds = 1).await;
+    let server =
+        Server::configured(|config| config["file_cleanup_interval_seconds"] = json!(1)).await;
     let (person, agent, task) = prepare(&server).await;
     let abandoned = register(&server, &agent, &task).await;
     let completed = register(&server, &agent, &task).await;
@@ -696,8 +698,8 @@ async fn complete_agent_file_fails_with_not_found_when_registration_was_abandone
 #[tokio::test]
 async fn upload_file_releases_slot_when_upload_stalls() {
     let server = Server::configured(|config| {
-        config.upload_concurrency_limit = 1;
-        config.upload_idle_timeout_seconds = 3;
+        config["upload_concurrency_limit"] = json!(1);
+        config["upload_idle_timeout_seconds"] = json!(3);
     })
     .await;
     let (_, agent, task) = prepare(&server).await;
@@ -764,8 +766,10 @@ async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
     upload_ok(&server, &registration, "12345").await;
 
     let directory = server.stop().await;
-    let server =
-        Server::restart_configured(directory, |config| config.upload_size_limit_bytes = 4).await;
+    let server = Server::restart_configured(directory, |config| {
+        config["upload_size_limit_bytes"] = json!(4)
+    })
+    .await;
     assert_problem(
         complete(&server, &agent, &task, &file_key(1)).await,
         StatusCode::CONFLICT,
@@ -801,7 +805,8 @@ async fn complete_agent_file_fails_when_file_exceeds_size_limit() {
 #[cfg(unix)]
 #[tokio::test]
 async fn orphan_cleanup_removes_old_unreferenced_regular_files() {
-    let server = Server::configured(|config| config.file_cleanup_interval_seconds = 1).await;
+    let server =
+        Server::configured(|config| config["file_cleanup_interval_seconds"] = json!(1)).await;
     let (person, agent, task) = prepare(&server).await;
     let registration = register(&server, &agent, &task).await;
     upload_ok(&server, &registration, "Referenced").await;

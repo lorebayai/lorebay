@@ -1,3 +1,4 @@
+use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::sea_query::{
     Alias, ColumnRef, Expr, ExprTrait, Func, IntoColumnRef, JoinType, LikeExpr, OnConflict, Order,
     Query, SelectStatement,
@@ -7,8 +8,10 @@ use sea_orm::{
     EntityTrait, FromQueryResult, QueryFilter, QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::KnowledgeTarget;
+use crate::domain::stored::stored_id;
 use crate::entity::space_knowledge::{ActiveModel, Column, Entity, Model};
 use crate::entity::space_knowledge_version::{Column as VersionColumn, Entity as VersionEntity};
 
@@ -42,12 +45,15 @@ pub(crate) struct KnowledgeListRequest<'a> {
 pub(crate) struct DeletedKnowledgeRow {
     pub number: i64,
     pub name: String,
-    pub applied_by: String,
-    pub deleted_at: i64,
+    pub applied_by: Uuid,
+    pub deleted_at: DateTimeWithTimeZone,
 }
 
 impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
         let query = Entity::find_by_id(id);
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()
@@ -59,7 +65,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
 
     pub async fn by_name(&self, space: &str, name_key: &str) -> Result<Option<Model>, DbErr> {
         Entity::find()
-            .filter(Column::SpaceId.eq(space))
+            .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::NameKey.eq(name_key))
             .one(self.connection)
             .await
@@ -67,7 +73,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
 
     pub async fn by_names(&self, space: &str, names: Vec<String>) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::SpaceId.eq(space))
+            .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::NameKey.is_in(names))
             .all(self.connection)
             .await
@@ -79,7 +85,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
         target: &KnowledgeTarget,
         lock: bool,
     ) -> Result<Option<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::SpaceId.eq(space));
+        let mut query = Entity::find().filter(Column::SpaceId.eq(stored_id(space)));
         query = if let Some(name) = &target.name {
             query.filter(Column::NameKey.eq(name.to_lowercase()))
         } else if let Some(number) = target.number() {
@@ -131,7 +137,7 @@ impl<C: ConnectionTrait> KnowledgeRepository<'_, C> {
                     })
                     .into(),
             )
-            .filter(Column::SpaceId.eq(space))
+            .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::DeletedAt.is_not_null());
         if let Some(after) = after {
             query = query.filter(Column::Number.gt(after));
@@ -236,7 +242,7 @@ fn latest_rows(space: &str) -> SelectStatement {
                         .eq(Expr::col((VersionEntity, VersionColumn::Version))),
                 ),
         )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(space))
+        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space)))
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null())
         .to_owned()
 }
@@ -251,7 +257,7 @@ fn grouped_page(backend: DbBackend, request: &KnowledgeListRequest<'_>) -> Selec
             Func::min(Expr::col((Entity, Column::Number))),
             KnowledgePage::Number,
         )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(request.space))
+        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(request.space)))
         .and_where(Expr::col((Entity, Column::DeletedAt)).is_null());
     filter_page(&mut query, backend, request);
     // Postgres compares parameter identities in grouping expressions, so reuse the selected alias.

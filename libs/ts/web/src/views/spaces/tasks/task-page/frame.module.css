@@ -1,0 +1,95 @@
+.why {
+  min-inline-size: 0;
+}
+
+.why[data-clamped] {
+  display: -webkit-box;
+  overflow: clip;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.more {
+  min-block-size: 28px;
+  padding: 0;
+  color: var(--color-primary);
+  font: var(--type-label-md);
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.name {
+  display: inline-flex;
+  gap: var(--space-3xs);
+  align-items: center;
+  max-inline-size: 100%;
+}
+
+.who {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.who > span:last-child {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.tools {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-2xs);
+  align-items: center;
+}
+
+.tools[data-extra-result-actions] {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.tools[data-phone] {
+  --icon-button-size: var(--space-target-touch);
+}
+
+.commentLauncher.commentLauncher {
+  flex: none;
+  min-inline-size: max-content;
+}
+
+.version.version {
+  --select-width: auto;
+
+  min-inline-size: 105px;
+}
+
+.tools[data-phone] :is(.comments, .commentLauncher, .version) {
+  min-block-size: var(--space-target-touch);
+}
+
+.comments {
+  display: inline-flex;
+  gap: var(--space-2xs);
+  align-items: center;
+  min-block-size: 36px;
+  margin-block: -2px;
+  padding: 0 var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-md);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.comments:hover {
+  background: var(--color-surface-hover);
+}
+
+.comments svg {
+  inline-size: 16px;
+  block-size: 16px;
+}

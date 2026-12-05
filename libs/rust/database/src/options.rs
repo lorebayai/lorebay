@@ -38,6 +38,7 @@ use tokio::fs;
 use tracing::Dispatch;
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
 use tracing::instrument::WithSubscriber;
+use url::Url;
 
 #[cfg(feature = "sqlite")]
 use crate::WRITE_BOUND;
@@ -64,6 +65,8 @@ pub struct DatabaseOptions {
 pub enum DatabaseError {
     #[error(transparent)]
     Connect(#[from] DbErr),
+    #[error("database_url must be a Postgres connection URL with a host or Unix socket")]
+    InvalidPostgresUrl,
     #[error("database_url must start with postgres://, postgresql:// or sqlite:, not {scheme}")]
     UnknownScheme { scheme: String },
 }
@@ -73,6 +76,14 @@ impl DatabaseOptions {
     pub fn from_url(url: Secret<String>) -> Result<Self, DatabaseError> {
         let value = url.expose();
         let backend = if value.starts_with("postgres://") || value.starts_with("postgresql://") {
+            if !Url::parse(value).is_ok_and(|url| {
+                url.host_str().is_some_and(|host| !host.is_empty())
+                    || url
+                        .query_pairs()
+                        .any(|(key, value)| key == "host" && !value.is_empty())
+            }) {
+                return Err(DatabaseError::InvalidPostgresUrl);
+            }
             Backend::Postgres
         } else if value.starts_with("sqlite:") {
             Backend::Sqlite
@@ -90,6 +101,16 @@ impl DatabaseOptions {
 
     pub fn backend(&self) -> Backend {
         self.backend
+    }
+
+    /// Whether SQLite stores this database only in memory or a temporary file.
+    pub fn is_transient(&self) -> Result<bool, DatabaseError> {
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            return sqlite_is_transient(self.url.expose())
+                .map_err(|error| DbErr::Conn(RuntimeErr::SqlxError(error.into())).into());
+        }
+        Ok(false)
     }
 
     /// An unbounded read-write connection for migrations, requiring the backend feature.
@@ -184,6 +205,11 @@ impl SqliteWriteDeadline {
         *self.lock() = deadline;
     }
 
+    pub(crate) fn expired(&self) -> bool {
+        self.lock()
+            .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Instant>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -250,6 +276,45 @@ impl SqliteVfs {
             _ => Self::Other,
         }
     }
+}
+
+#[cfg(feature = "sqlite")]
+fn sqlite_is_transient(url: &str) -> Result<bool, sqlx::Error> {
+    let options: SqliteConnectOptions = url.parse()?;
+    if options
+        .clone()
+        .filename("")
+        .to_url_lossy()
+        .query_pairs()
+        .any(|(key, value)| {
+            (key == "mode" && value == "memory") || (key == "vfs" && value == "memdb")
+        })
+    {
+        return Ok(true);
+    }
+    let filename = options.get_filename();
+    if filename.as_os_str().is_empty() || filename.as_os_str() == ":memory:" {
+        return Ok(true);
+    }
+    let Some(filename) = filename.to_str().filter(|name| name.starts_with("file:")) else {
+        return Ok(false);
+    };
+    let uri = parse_sqlite_file_uri(filename)?;
+    let path = uri.path().decode().to_bytes();
+    if matches!(until_nul(&path), b"" | b":memory:") {
+        return Ok(true);
+    }
+    Ok(uri.query().is_some_and(|query| {
+        query.split('&').any(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, EStr::EMPTY));
+            let key = key.decode().to_bytes();
+            let value = value.decode().to_bytes();
+            matches!(
+                (until_nul(&key), until_nul(&value)),
+                (b"mode", b"memory") | (b"vfs", b"memdb")
+            )
+        })
+    }))
 }
 
 #[cfg(feature = "sqlite")]
@@ -323,11 +388,11 @@ async fn prepare_native_sqlite_file(
     let mut adjusted = false;
     let mut immutable = None;
     let mut vfs = SqliteVfs::Unix;
-    let mut parameters = uri
+    let parameters: Vec<_> = uri
         .query()
-        .into_iter()
-        .flat_map(|query| query.split('&'))
-        .peekable();
+        .map(|query| query.split('&').collect())
+        .unwrap_or_default();
+    let mut parameters = parameters.into_iter().peekable();
     while let Some(&parameter) = parameters.peek() {
         let (key, value) = parameter
             .split_once('=')

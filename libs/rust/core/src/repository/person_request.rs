@@ -6,6 +6,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{stored_id, stored_time};
 use crate::entity::space_person_request::{ActiveModel, Column, Entity, Model};
 use crate::entity::{space_knowledge as entry, space_task as task};
 
@@ -55,7 +56,7 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
 
     pub async fn locked(&self, space: &str, number: i64) -> Result<Option<Model>, DbErr> {
         let query = Entity::find()
-            .filter(Column::SpaceId.eq(space))
+            .filter(Column::SpaceId.eq(stored_id(space)))
             .filter(Column::Number.eq(number));
         let query = if self.connection.get_database_backend() == DbBackend::Postgres {
             query.lock_exclusive()
@@ -87,10 +88,13 @@ impl<C: ConnectionTrait> PersonRequestRepository<'_, C> {
         if let Some(after) = request.after {
             query.cond_where(
                 Condition::any()
-                    .add(Expr::col((Entity, Column::CreatedAt)).lt(after.created_at))
+                    .add(Expr::col((Entity, Column::CreatedAt)).lt(stored_time(after.created_at)?))
                     .add(
                         Condition::all()
-                            .add(Expr::col((Entity, Column::CreatedAt)).eq(after.created_at))
+                            .add(
+                                Expr::col((Entity, Column::CreatedAt))
+                                    .eq(stored_time(after.created_at)?),
+                            )
                             .add(Expr::col((Entity, Column::Number)).lt(after.number)),
                     ),
             );
@@ -165,7 +169,7 @@ fn rows(space: &str, content: bool) -> SelectStatement {
             task::Entity,
             Expr::col((Entity, Column::FromTaskId)).eq(Expr::col((task::Entity, task::Column::Id))),
         )
-        .and_where(Expr::col((Entity, Column::SpaceId)).eq(space));
+        .and_where(Expr::col((Entity, Column::SpaceId)).eq(stored_id(space)));
     query
 }
 

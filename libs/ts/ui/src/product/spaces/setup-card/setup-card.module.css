@@ -4,7 +4,7 @@
   transition:
     grid-template-rows var(--duration-slow) var(--easing-out),
     opacity var(--setup-card-fade-size) var(--easing-button-hover),
-    visibility var(--duration-slow);
+    visibility var(--duration-slow) var(--easing-button-hover);
 }
 
 .fold[data-collapsed] {

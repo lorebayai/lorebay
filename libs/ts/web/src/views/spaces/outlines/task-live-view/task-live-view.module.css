@@ -1,0 +1,206 @@
+.page {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+  min-inline-size: 0;
+}
+.surface[data-expanded] {
+  padding: var(--space-2xs) var(--space-sm) 0;
+}
+.body {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+.canvas {
+  display: contents;
+}
+.canvas[inert] {
+  display: block;
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  block-size: 0;
+  overflow: clip;
+  visibility: hidden;
+}
+.reading {
+  display: grid;
+  gap: var(--space-md);
+  padding: var(--space-md) var(--space-lg);
+}
+.overlay {
+  position: absolute;
+  grid-area: 1 / 1;
+  z-index: 5;
+  inset: var(--space-sm) var(--space-sm)
+    calc(var(--space-control-lg) + var(--space-sm)) auto;
+  inline-size: min(408px, 48%);
+  min-block-size: 0;
+}
+.body[data-outlined] .overlay {
+  inset-block-end: auto;
+  block-size: min(600px, 75dvh);
+}
+.soFar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-sm);
+  min-block-size: 25px;
+}
+.tested {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+}
+.summaryAction {
+  --link-touch-hit-area: "";
+  --link-touch-hit-area-size: var(--space-control-lg);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.page[data-phone] .summaryAction {
+  --link-touch-hit-area-size: var(--space-target-touch);
+  min-block-size: var(--space-target-touch);
+}
+.nowMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+}
+.muted {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+}
+.nowRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  flex-wrap: wrap;
+  border-block-start: 1px solid var(--color-outline-subtle);
+  padding-block-start: var(--space-xs);
+}
+.childFact {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+.verdict {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+.verdictByline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+.verdictLabel {
+  color: var(--color-on-surface);
+  font: var(--type-body-sm);
+}
+.verdict p,
+.catchUp p {
+  margin-block: var(--space-2xs) 0;
+}
+.suggest {
+  justify-self: start;
+  margin-inline-start: calc(-1 * var(--space-xs));
+}
+.outlineSuggest {
+  justify-self: start;
+}
+.recordGroup + .recordGroup {
+  margin-block-start: var(--space-sm);
+}
+.recordGroup h3 {
+  margin: 0;
+  padding-block-end: var(--space-2xs);
+  font: var(--type-body-sm);
+  font-weight: 650;
+}
+.deadEnd {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: start;
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+}
+.catchUp {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-xs);
+  border-block-end: 1px solid var(--color-outline-subtle);
+  padding-block-end: var(--space-xs);
+  font: var(--type-body-md);
+}
+.catchUp[data-stepping] {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  background: var(--color-surface);
+}
+.catchUpActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+.notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  border-block-start: 1px solid var(--color-outline-subtle);
+  padding-block-start: var(--space-xs);
+}
+.notice[data-phone] {
+  display: block;
+}
+.notice .noticeAction {
+  --link-target-size: var(--space-control-lg);
+  --link-target-alignment: center;
+  flex: none;
+  margin-block: -6px;
+  padding-inline: var(--space-xs);
+  font: var(--type-label-button);
+}
+.noticeLink {
+  --link-text-color: var(--color-on-surface);
+  --link-touch-hit-area: "";
+  --link-touch-hit-area-size: var(--space-2xl);
+  display: inline;
+}
+.announcement {
+  margin: var(--space-xs) var(--space-lg);
+  font: var(--type-body-sm);
+}
+.page[data-phone] {
+  padding-block: var(--space-xs) var(--space-lg);
+}
+.page[data-phone] .headerRegion,
+.page[data-phone] .surface:not([data-expanded], :has(> .loading)) {
+  margin-inline: var(--space-2xs);
+}
+.page[data-phone] .surface[data-expanded] {
+  padding: calc(var(--space-xs) + var(--space-2xs)) var(--space-md)
+    var(--space-lg);
+}
+.page[data-phone] .reading {
+  padding: var(--space-xs) 0 0;
+}
+.page[data-phone] .catchUp {
+  display: grid;
+}

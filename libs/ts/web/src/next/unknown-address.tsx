@@ -15,9 +15,8 @@ export function UnknownAddress({
     <AddressStateView
       state="unknown"
       outside={outside}
-      onBack={() => {
-        navigate(start);
-      }}
+      backHref={start}
+      onNavigate={navigate}
     />
   );
 }

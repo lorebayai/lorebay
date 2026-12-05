@@ -1,0 +1,101 @@
+.desktopPane.desktopPane {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-block-size: max(420px, calc(100dvh - 220px));
+  gap: 0;
+  padding: 0;
+}
+
+.desktopPane[data-connection] {
+  max-block-size: max(420px, calc(100dvh - 186px));
+}
+
+.head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-xs);
+  padding: 14px var(--space-md);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.title {
+  align-self: center;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  font: var(--type-headline-md);
+  overflow-wrap: anywhere;
+}
+
+.identity {
+  display: flex;
+  gap: var(--space-sm);
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-xs);
+  margin-block-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  overflow-wrap: anywhere;
+}
+
+.phoneBody {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.desktopBody {
+  min-block-size: 0;
+  padding: var(--space-md);
+  overflow: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+
+.desktopBody[data-record] {
+  padding: 0;
+}
+
+.phoneFoot {
+  background: var(--color-surface-raised);
+  max-block-size: 50dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.desktopFoot {
+  padding: var(--space-sm) var(--space-md);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface-raised);
+}
+
+.phoneHead {
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface);
+}
+
+.phonePane .head {
+  align-items: center;
+  padding-inline: max(var(--space-md), env(safe-area-inset-left))
+    max(var(--space-md), env(safe-area-inset-right));
+}
+
+.phonePane .head .title {
+  font: var(--type-headline-sm);
+}
+
+.title:focus {
+  outline: none;
+}
+
+.phonePane .identity {
+  margin-block-end: var(--space-sm);
+}

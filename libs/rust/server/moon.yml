@@ -6,7 +6,6 @@ fileGroups:
     - "/libs/rust/audit/src/**/*"
     - "/libs/rust/auth/src/**/*"
     - "/libs/rust/config/src/**/*"
-    - "/libs/rust/core-migration/src/**/*"
     - "/libs/rust/core/src/**/*"
     - "/libs/rust/database/src/**/*"
     - "/libs/rust/http/src/**/*"
@@ -17,5 +16,47 @@ fileGroups:
     - "/libs/rust/problem/src/**/*"
     - "/libs/rust/renderer/src/**/*"
     - "/libs/rust/storage/src/**/*"
+    - "/libs/rust/telemetry/src/**/*"
     - "/libs/rust/types/src/**/*"
     - "/libs/rust/web-api/src/**/*"
+
+tasks:
+  build:
+    args: ["--features", "entity-generation"]
+  lint:
+    command: "cargo clippy --all-targets --locked --features entity-generation -- -D warnings"
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
+    options:
+      mergeArgs: "replace"
+  test:
+    args: ["--features", "entity-generation"]
+  integration:
+    env:
+      LOREBAY_TEST_DATABASE: sqlite
+    inputs:
+      - "/libs/rust/testkit/src/**/*"
+    options:
+      cache: false
+  integration-postgres:
+    command: "cargo test --test api --locked"
+    env:
+      LOREBAY_TEST_DATABASE: postgres
+      RUST_TEST_THREADS: "4"
+    inputs:
+      - "@group(rust)"
+      - "@group(rust-tests)"
+      - "/libs/rust/testkit/src/**/*"
+    options:
+      cache: false
+  entity-generator:
+    script: |
+      set -euo pipefail
+      source libs/rust/server/scripts/entity-generation.sh
+      entity_generator
+    inputs:
+      - "/libs/rust/server/scripts/entity-generation.sh"
+    options:
+      cache: false
+      runInCI: false
+      runFromWorkspaceRoot: true

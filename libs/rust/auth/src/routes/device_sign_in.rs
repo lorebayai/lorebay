@@ -58,7 +58,7 @@ pub(crate) async fn read(
     let Json(input) = body.map_err(invalid_json)?;
     let details = device_sign_in::read_device_request(
         &state,
-        &state.database,
+        state.database.connection(),
         &caller,
         DeviceVerification::builder()
             .user_code(input.user_code)

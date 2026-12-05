@@ -5,15 +5,13 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "refresh_token_history")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
     #[sea_orm(column_type = "Text", unique)]
     pub token_hash: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub agent_sign_in_id: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub person_sign_in_id: Option<String>,
-    pub expires_at: i64,
+    pub agent_sign_in_id: Option<Uuid>,
+    pub person_sign_in_id: Option<Uuid>,
+    pub expires_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

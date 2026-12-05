@@ -3,15 +3,16 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use uuid::Uuid;
 
 use anyhow::anyhow;
 use lorebay_core::Person as Account;
 use lorebay_core::{person_by_id, person_by_username};
+use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, SqliteTransactionMode,
-    TransactionOptions, TransactionTrait,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, TransactionTrait,
 };
 use thiserror::Error;
 use tokio::task::spawn_blocking;
@@ -21,7 +22,8 @@ use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
 use super::user_store::UserStore;
-use super::{TENANT_ID, primary_key, random_id};
+use super::{TENANT_ID, encode_random_id, primary_key, random_id, random_uuid};
+use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
 use crate::rate_limit::{FixedRateLimit, RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
@@ -120,7 +122,7 @@ impl From<RateLimitError> for LoginError {
 
 pub(crate) async fn log_in(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     address: IpAddr,
     username: String,
     password: Secret<String>,
@@ -146,13 +148,13 @@ pub(crate) async fn log_in(
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;
     let (_, tokens) = create_sign_in(state, &transaction, account).await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(tokens)
 }
 
 pub(crate) async fn refresh(
     state: &AuthState,
-    database: &DatabaseConnection,
+    database: &Database,
     token: &str,
 ) -> Result<Tokens, LoginError> {
     let transaction = begin_write(database).await?;
@@ -168,21 +170,21 @@ pub(crate) async fn refresh(
             AgentSignInRepository::builder()
                 .connection(&transaction)
                 .build()
-                .delete_by_id(&id)
+                .delete_by_id(id)
                 .await?;
         }
         if let Some(id) = history.person_sign_in_id {
             PersonSignInRepository::builder()
                 .connection(&transaction)
                 .build()
-                .delete_by_id(&id)
+                .delete_by_id(id)
                 .await?;
         }
-        transaction.commit().await?;
+        database.commit_write(transaction).await?;
         return Err(LoginError::Unauthorized);
     }
     let tokens = rotate_refresh(state, &transaction, &hash).await?;
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(tokens)
 }
 
@@ -223,7 +225,7 @@ pub(crate) async fn rotate_refresh(
         state,
         TokenSubject::builder()
             .username(username.as_str())
-            .random_id(sign_in.random_id.as_str())
+            .random_id(encode_random_id(sign_in.random_id).as_str())
             .kind(TokenKind::PersonSignIn)
             .build(),
         refresh_token.clone(),
@@ -236,34 +238,34 @@ pub(crate) async fn rotate_refresh(
             id: Set(primary_key()),
             token_hash: Set(hash.expose().clone()),
             agent_sign_in_id: Set(None),
-            person_sign_in_id: Set(Some(sign_in.id.clone())),
+            person_sign_in_id: Set(Some(sign_in.id)),
             expires_at: Set(sign_in.expires_at),
         })
         .await?;
     let mut model: ActiveModel = sign_in.into();
     model.refresh_token_hash = Set(sha256_hex(refresh_token.expose()));
-    model.expires_at = Set(sign_in_expiry(state, now));
+    model.expires_at = Set(stored_time(sign_in_expiry(state, now))?);
     repository.update(model).await?;
     Ok(tokens)
 }
 
-pub(crate) async fn log_out(
-    database: &DatabaseConnection,
-    caller: VerifiedCaller,
-) -> Result<(), LoginError> {
+pub(crate) async fn log_out(database: &Database, caller: VerifiedCaller) -> Result<(), LoginError> {
     let caller = caller.person()?;
     let transaction = begin_write(database).await?;
     let repository = PersonSignInRepository::builder()
         .connection(&transaction)
         .build();
     if repository
-        .delete(&caller.person_sign_in_id, &caller.account_id)
+        .delete(
+            require_stored_id(&caller.person_sign_in_id)?,
+            require_stored_id(&caller.account_id)?,
+        )
         .await?
         == 0
     {
         return Err(LoginError::Unauthorized);
     }
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(())
 }
 
@@ -288,8 +290,8 @@ pub(crate) async fn verify(
     }
     transaction.commit().await?;
     Ok(PersonCaller::builder()
-        .account_id(sign_in.account_id)
-        .person_sign_in_id(sign_in.id)
+        .account_id(sign_in.account_id.to_string())
+        .person_sign_in_id(sign_in.id.to_string())
         .build())
 }
 
@@ -297,15 +299,15 @@ pub(crate) async fn create_sign_in(
     state: &AuthState,
     transaction: &DatabaseTransaction,
     account: Account,
-) -> Result<(String, Tokens), LoginError> {
+) -> Result<(Uuid, Tokens), LoginError> {
     let now = now_millis().map_err(anyhow::Error::from)?;
-    let random_id = random_id().map_err(anyhow::Error::from)?;
+    let random_id = random_uuid().map_err(anyhow::Error::from)?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
         state,
         TokenSubject::builder()
             .username(account.username.as_str())
-            .random_id(random_id.as_str())
+            .random_id(encode_random_id(random_id).as_str())
             .kind(TokenKind::PersonSignIn)
             .build(),
         refresh_token.clone(),
@@ -313,12 +315,12 @@ pub(crate) async fn create_sign_in(
     )?;
     let id = primary_key();
     let model = ActiveModel {
-        id: Set(id.clone()),
-        account_id: Set(account.id),
+        id: Set(id),
+        account_id: Set(require_stored_id(&account.id)?),
         random_id: Set(random_id),
         refresh_token_hash: Set(sha256_hex(refresh_token.expose())),
-        created_at: Set(now),
-        expires_at: Set(sign_in_expiry(state, now)),
+        created_at: Set(stored_time(now)?),
+        expires_at: Set(stored_time(sign_in_expiry(state, now))?),
     };
     PersonSignInRepository::builder()
         .connection(transaction)
@@ -351,13 +353,8 @@ pub(crate) fn sign_in_expiry(state: &AuthState, now: i64) -> i64 {
     now + Duration::from_secs(state.config.refresh_token_lifetime_seconds).as_millis() as i64
 }
 
-async fn begin_write(database: &DatabaseConnection) -> Result<DatabaseTransaction, LoginError> {
-    Ok(database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?)
+async fn begin_write(database: &Database) -> Result<DatabaseTransaction, LoginError> {
+    Ok(database.begin_write().await?)
 }
 
 async fn active_username<C: ConnectionTrait>(
@@ -365,10 +362,10 @@ async fn active_username<C: ConnectionTrait>(
     sign_in: &Model,
     now: i64,
 ) -> Result<String, LoginError> {
-    if sign_in.expires_at <= now {
+    if wire_time(sign_in.expires_at) <= now {
         return Err(LoginError::Unauthorized);
     }
-    let account = person_by_id(connection, TENANT_ID, &sign_in.account_id)
+    let account = person_by_id(connection, TENANT_ID, &sign_in.account_id.to_string())
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;

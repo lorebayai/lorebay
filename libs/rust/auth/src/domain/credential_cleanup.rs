@@ -1,9 +1,8 @@
 use std::time::Duration;
 
+use lorebay_database::Database;
 use lorebay_types::now_millis;
-use sea_orm::{
-    DatabaseConnection, DbErr, SqliteTransactionMode, TransactionOptions, TransactionTrait,
-};
+use sea_orm::DbErr;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -34,16 +33,11 @@ pub struct RemovedCredentials {
 }
 
 pub async fn remove_expired_credentials(
-    database: &DatabaseConnection,
+    database: &Database,
     unused_client_lifetime: Duration,
 ) -> Result<RemovedCredentials, CredentialCleanupError> {
     let now = now_millis().map_err(anyhow::Error::from)?;
-    let transaction = database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let transaction = database.begin_write().await?;
     let refresh_token_history = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)
         .build()
@@ -89,6 +83,6 @@ pub async fn remove_expired_credentials(
                 .await?,
         )
         .build();
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(removed)
 }

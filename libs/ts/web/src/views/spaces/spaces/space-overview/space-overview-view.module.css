@@ -1,0 +1,173 @@
+.dockCopy {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  max-block-size: 20dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.page,
+.question {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+}
+
+.intro {
+  display: grid;
+  gap: var(--space-xs);
+  min-inline-size: 0;
+  padding-block-start: var(--space-lg);
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs) var(--space-md);
+  min-inline-size: 0;
+}
+
+.identity[data-phone] {
+  align-items: start;
+  flex-direction: column;
+}
+
+.setupInvite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs) var(--space-sm);
+  min-inline-size: 0;
+}
+
+/* Keep the card mounted while its completion toast is visible. */
+.setupSlot {
+  min-inline-size: 0;
+}
+
+.setupSlot[data-complete],
+.setupSlot[data-hidden] {
+  position: absolute;
+}
+
+.waitingLine {
+  margin: 0;
+}
+
+.intro:has(.identity[data-phone]) {
+  padding-block-start: var(--space-2xs);
+}
+
+.edit {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-inline-start: auto;
+}
+
+.titleRow {
+  position: relative;
+  inline-size: 100%;
+  padding-inline-end: calc(var(--space-target-touch) + var(--space-xs));
+}
+
+.setupMenu {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-end: 0;
+}
+
+.title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  overflow-wrap: anywhere;
+}
+
+.header.header {
+  margin-block-end: 0;
+}
+
+.identity:not([data-phone]) .header {
+  container-type: normal;
+}
+
+.identity[data-phone] .header {
+  inline-size: 100%;
+}
+
+.loading {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+}
+
+.loadingGrid {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.loadingColumn {
+  display: grid;
+  gap: var(--space-md);
+  min-inline-size: 0;
+  align-content: start;
+}
+
+.loadingSummary {
+  inline-size: min(19rem, 85%);
+}
+
+.loadingTrayTitle {
+  inline-size: min(7rem, 70%);
+  margin: var(--space-xs);
+}
+
+.loadingSheet {
+  --skeleton-block-height: var(--overview-loading-height, 168px);
+}
+
+.loadingTray[data-section="goals"] {
+  --overview-loading-height: 178px;
+}
+
+.loadingTray[data-section="waiting"] {
+  --overview-loading-height: 266px;
+}
+
+.loadingTray:is([data-section="agents"], [data-section="knowledge"]) {
+  --overview-loading-height: 130px;
+}
+
+.loadingTray[data-section="results"] {
+  --overview-loading-height: 246px;
+}
+
+.loadingTray[data-section="feed"] {
+  --overview-loading-height: 182px;
+}
+
+.loadingGrid[data-phone] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.loadingGrid[data-phone]
+  .loadingTray:is([data-section="goals"], [data-section="knowledge"]) {
+  --overview-loading-height: 190px;
+}
+
+.loadingGrid[data-phone]
+  .loadingTray:is([data-section="waiting"], [data-section="feed"]) {
+  --overview-loading-height: 214px;
+}
+
+.loadingGrid[data-phone] .loadingTray[data-section="agents"] {
+  --overview-loading-height: 140px;
+}

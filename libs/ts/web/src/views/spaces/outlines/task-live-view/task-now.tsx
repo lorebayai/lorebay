@@ -1,0 +1,214 @@
+import { Button } from "@lorebay/ui/button";
+import {
+  FileThumbnail,
+  type FileThumbnailPreview,
+} from "@lorebay/ui/file-thumbnail";
+import {
+  LatestFilesShelf,
+  NowChapterCard,
+  RecordHarness,
+  RecordMark,
+  TaskRow,
+  TaskSteps,
+  count,
+  type RoadActor,
+} from "@lorebay/ui/goal-live-road";
+import { ChevronRight } from "lucide-react";
+import { recordSelection } from "./chapter-body";
+import type {
+  TaskLiveChapter,
+  TaskLiveFile,
+  TaskLiveScene,
+  TaskLiveSelection,
+} from "./model";
+import css from "./task-live-view.module.css";
+
+export type OpenTaskRecord = (selection: TaskLiveSelection) => void;
+
+export function previewOf(file: TaskLiveFile): FileThumbnailPreview {
+  return {
+    kind: "cover",
+    file: {
+      ...file,
+      image: file.asset?.thumbnail ?? file.asset?.url,
+      monogram: file.sourceMark,
+    },
+  };
+}
+
+export function TaskFileCover({ file }: { file: TaskLiveFile }) {
+  return <FileThumbnail preview={previewOf(file)} draft={file.draft} />;
+}
+
+export function TaskShelf({
+  scene,
+  actor,
+  open,
+  outline,
+}: {
+  scene: TaskLiveScene;
+  actor: RoadActor;
+  open: OpenTaskRecord;
+  outline?: boolean;
+}) {
+  const files = scene.files.filter(({ group }) => group !== "support");
+  return (
+    <LatestFilesShelf
+      files={files.map((file) => ({ ...file, preview: previewOf(file) }))}
+      supporting={scene.files.length - files.length}
+      empty={
+        <>
+          {actor.name} <RecordHarness actor={actor} />
+          ’s files will appear here.
+        </>
+      }
+      proposal={scene.proposal}
+      outline={outline}
+      onOpen={() => {
+        open({ kind: "files" });
+      }}
+      onFile={(id) => {
+        open({ kind: "file", id });
+      }}
+      onProposal={() => {
+        open({ kind: "proposal" });
+      }}
+    />
+  );
+}
+
+export function TaskNow({
+  scene,
+  chapter,
+  actor,
+  open,
+  onDetail,
+  incoming,
+  outline,
+  suggest,
+}: {
+  scene: TaskLiveScene;
+  chapter: TaskLiveChapter;
+  actor: (name: string) => RoadActor;
+  open: OpenTaskRecord;
+  onDetail: () => void;
+  incoming: boolean;
+  outline?: boolean;
+  suggest?: boolean;
+}) {
+  const waiting = scene.children.filter((child) => child.status === "Waiting");
+  const failed = scene.children.filter((child) => child.status === "Failed");
+  const waitingOn = waiting[0]?.waitingOn;
+  const visibleRecords = chapter.records.filter(
+    ({ kind }) => kind === "answer" || kind === "proposal",
+  );
+  const anchor = chapter.records[0];
+  return (
+    <NowChapterCard
+      title={chapter.title}
+      label={
+        scene.terminal
+          ? "Last checkpoint"
+          : scene.status === "To review"
+            ? "Latest checkpoint"
+            : "Now"
+      }
+      onOpen={onDetail}
+      outline={outline}
+      taskCheckpoint={{ incoming }}
+    >
+      <p className={css.nowMeta}>
+        {scene.terminal ? (
+          chapter.time
+        ) : (
+          <>
+            <span>{scene.liveAge} in</span>
+            <span>Updated {scene.updated}</span>
+          </>
+        )}
+      </p>
+      {scene.steps && !scene.terminal && (
+        <div className={css.nowRow}>
+          <span>
+            {scene.agent} <RecordHarness actor={actor(scene.agent)} />
+            ’s steps
+          </span>
+          <TaskSteps {...scene.steps} />
+        </div>
+      )}
+      {scene.status === "To review" && (
+        <div className={css.nowRow}>
+          <span>
+            {count(
+              scene.files.filter(({ group }) => group === "review").length,
+              "file",
+            )}{" "}
+            for review
+          </span>
+          <span>Version {scene.version}</span>
+        </div>
+      )}
+      {waiting.length > 0 && (
+        <div className={css.childFact}>
+          <span>
+            {count(waiting.length, "child task")} waiting{waitingOn && " on"}
+          </span>
+          {waitingOn && (
+            <>
+              <RecordMark actor={actor(waitingOn)} size="xs" />
+              <span>{waitingOn}</span>
+            </>
+          )}
+        </div>
+      )}
+      {failed.length > 0 && (
+        <div className={css.childFact}>
+          {count(failed.length, "child task")} failed
+        </div>
+      )}
+      {scene.verdict === "returned" && scene.verdictBy && (
+        <div className={css.verdict}>
+          <span className={css.verdictByline}>
+            <RecordMark actor={actor(scene.verdictBy)} size="xs" />
+            <span>{scene.verdictBy}</span>
+            <span className={css.verdictLabel}>Requested changes</span>
+          </span>
+          <p>{scene.verdictReason}</p>
+        </div>
+      )}
+      {suggest && scene.status === "Working" && scene.canSuggest && anchor && (
+        <Button
+          className={css.suggest}
+          variant="ghost"
+          size="page-action"
+          density="compact"
+          trailingIcon={ChevronRight}
+          onClick={() => {
+            open({ kind: "suggest", id: anchor.id, revision: anchor.revision });
+          }}
+        >
+          Suggest…
+        </Button>
+      )}
+      {scene.terminal && scene.reason && (
+        <p className={css.muted}>{scene.reason}</p>
+      )}
+      {visibleRecords.map((record) => (
+        <TaskRow
+          key={record.id}
+          thing={{
+            id: record.id,
+            kind: "decided",
+            title: record.title,
+            line: record.detail ?? "",
+          }}
+          detail
+          outcome={record.mark}
+          onClick={() => {
+            open(recordSelection(record));
+          }}
+        />
+      ))}
+    </NowChapterCard>
+  );
+}

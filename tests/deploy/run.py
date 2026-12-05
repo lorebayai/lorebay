@@ -733,6 +733,8 @@ class Suite:
             "key": "/srv/inputs/key.pem",
             "data": "/srv/data",
             "archives": "/srv/archives",
+            "org-slug": "team",
+            "org-name": "Team",
         } | changes
         return [
             "python3",
@@ -846,6 +848,8 @@ class Suite:
         self.execute(name, "mkdir", "-m", "0777", "/srv/open")
         self.refusal(name, "parent must be owned by root and not writable", data="/srv/open/data")
         config = {
+            "database_url": "sqlite:/srv/other-data/lorebay.sqlite3",
+            "org": {"name":"Team", "slug":"team"},
             "data_directory": "/srv/other-data",
             "users_file": "/srv/inputs/users.yaml",
             "listen_address": "127.0.0.1:18080",
@@ -1128,7 +1132,7 @@ class Suite:
         (tls / "live").symlink_to("initial")
         env = self.root / "compose.env"
         env.write_text(
-            f"DOMAIN={self.domain}\nHTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
+            f"ORG_SLUG=team\nORG_NAME=Team\nDOMAIN={self.domain}\nHTTPS_PORT=127.0.0.1:{self.port}\nHTTPS_SUFFIX=\n"
             f"DATA_DIRECTORY={data}\nUSERS_FILE={self.root}/users.yaml\n"
             f"CONFIG_FILE={self.bundle}/deploy/docker/lorebayd.json\nCERTIFICATE_DIRECTORY={tls}\n"
         )
@@ -1286,12 +1290,13 @@ class Suite:
             )
         self.execute(name, "/work/lorebayd", "hash-password", input=secrets.token_urlsafe(24) + "\n")
         config = {
+            "database_url": "sqlite:/work/data/lorebay.sqlite3",
+            "org": {"name":"Team", "slug":"team"},
             "data_directory": "/work/data",
             "users_file": "/work/users.yaml",
             "listen_address": "127.0.0.1:8080",
             "public_url": "http://127.0.0.1:8080",
-            "login_rate_limit": 1000,
-            "registration_rate_limit": 1000,
+            "identity": {"login_rate_limit": 1000, "registration_rate_limit": 1000},
         }
         self.execute(name, "sh", "-c", "cat > /work/config.json", input=json.dumps(config))
         self.execute(name, "sh", "-c", "/work/lorebayd --config /work/config.json > /work/server.log 2>&1 &")

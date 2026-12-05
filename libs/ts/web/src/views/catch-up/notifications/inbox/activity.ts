@@ -1,0 +1,125 @@
+import type { ActivityKind } from "@lorebay/ui/kind-mark";
+import type {
+  Request,
+  Outcome,
+  ResultEvidence,
+} from "../../../spaces/requests/request";
+
+export type UpdateKind =
+  "Requests" | "Results and tasks" | "Goals" | "People and spaces" | "Security";
+
+export type ActivityTime = {
+  day: string;
+  label: string;
+  clock: string;
+  dateTime: string;
+};
+export type ReadActivityTime = (minutes: number) => ActivityTime;
+
+import type { InboxDecisionBinding } from "./inbox-model";
+
+export type Activity = {
+  id: string;
+  actor?: string;
+  by?: string;
+  verb?: string;
+  object?: string;
+  /** The unmodified server sentence when structured parts are absent. */
+  text?: string;
+  /** Words after the object, when the sentence needs them. */
+  after?: string;
+  /** The second line of a two-line row: who did what. */
+  note: string;
+  title?: string;
+  /** One fact about the object, shown in the pane. */
+  fact?: string;
+  result?: ResultEvidence;
+  kind?: ActivityKind;
+  group?: UpdateKind;
+  space?: string;
+  minutes: number;
+  href?: string;
+  /** Present only on an Inbox update that can be marked. */
+  updateId?: string;
+  unread?: boolean;
+  request?: Request;
+  state?: string;
+  receiptKey?: string;
+  receipt?: {
+    verb: string;
+    text: string;
+    channel: string;
+    reply?: string;
+    takeBack?: InboxDecisionBinding;
+    undoTakeBack?: InboxDecisionBinding;
+    effect?: string;
+  };
+  records?: readonly {
+    key: string;
+    title?: string;
+    state?: string;
+    href?: string;
+  }[];
+  action?: { label: string; href: string };
+  earlier?: boolean;
+};
+
+export function isOpenRequest(item: Activity) {
+  return !!item.request && !item.receipt;
+}
+
+export function requestActivity(
+  request: Request,
+  outcome?: Outcome,
+  held = false,
+): Activity {
+  const { kind, target, asker } = request;
+  const actor = outcome ? (outcome.actor ?? "You") : (request.who ?? asker);
+  const verb = outcome
+    ? outcome.verb.toLowerCase()
+    : kind === "Question"
+      ? "asks"
+      : kind === "Approval"
+        ? "asks you to approve"
+        : kind === "Goal decision"
+          ? "asks you to decide"
+          : "asks you to review";
+  return {
+    id: request.id,
+    actor,
+    by: asker,
+    verb,
+    note: `${actor} ${verb}`,
+    object: request.fold
+      ? request.question
+      : kind === "Question"
+        ? outcome
+          ? target.title
+          : `“${request.question}”`
+        : request.amount
+          ? [request.amount, request.payee && `to ${request.payee}`]
+              .filter(Boolean)
+              .join(" ")
+          : request.changes
+            ? `${String(request.changes.length)} changes to ${target.title}`
+            : (request.result?.name ?? target.title),
+    kind: kind,
+    group: "Requests",
+    space: target.spaceId,
+    minutes: request.minutes,
+    href: target.href,
+    request,
+    state: !outcome
+      ? "Waiting on you"
+      : (outcome.message ??
+        [outcome.verb, outcome.answer].filter(Boolean).join(" · ")),
+    receipt:
+      outcome && !held
+        ? {
+            verb: outcome.verb,
+            text: outcome.answer,
+            channel: outcome.channel ?? "On the web",
+          }
+        : undefined,
+  };
+}

@@ -24,7 +24,7 @@ impl AppState {
             web_api: WebApiParts::new(parts)?,
             auth: lorebay_auth::state(parts)?,
             live: lorebay_live::state(parts),
-            mcp: lorebay_mcp::state(parts),
+            mcp: lorebay_mcp::state(parts)?,
             notifications: lorebay_notifications::state(parts),
         })
     }

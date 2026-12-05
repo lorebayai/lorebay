@@ -5,6 +5,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::member;
 use crate::repository::{MemberRecord, MemberRepository, RosterAfter};
 use crate::{
@@ -33,59 +34,12 @@ pub enum SpaceMemberError {
     UserNotFound,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum SpaceMemberKind {
-    Agent,
-    #[serde(rename = "human")]
-    Person,
-}
-
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct SpaceMember {
     pub username: String,
     pub role: SpaceRole,
     pub agent_name: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-struct RosterPosition {
-    username: String,
-    kind: SpaceMemberKind,
-    agent_name: String,
-}
-
-impl TryFrom<&str> for SpaceMemberKind {
-    type Error = DbErr;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value {
-            "agent" => Ok(Self::Agent),
-            "human" => Ok(Self::Person),
-            _ => Err(DbErr::Type("Invalid space member kind".into())),
-        }
-    }
-}
-
-impl SpaceMemberKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            Self::Agent => "agent",
-            Self::Person => "human",
-        }
-    }
-}
-
-impl From<&RosterPosition> for RosterAfter {
-    fn from(position: &RosterPosition) -> Self {
-        Self::builder()
-            .username(&position.username)
-            .kind(position.kind.as_str())
-            .agent_name(&position.agent_name)
-            .build()
-    }
 }
 
 pub async fn read_role(
@@ -104,7 +58,7 @@ pub async fn read_role(
         .transpose()
 }
 
-/// Joins `agent_sign_in`, which the Host's sign-in schema creates.
+/// Joins `agent_sign_in`, which auth's OSS migrations create.
 pub async fn list_space_members(
     state: &LibraryState,
     caller: &Caller,
@@ -189,13 +143,13 @@ pub async fn add_space_member(
         let now = now_millis().map_err(anyhow::Error::from)?;
         repository
             .insert(member::ActiveModel {
-                id: Set(Uuid::now_v7().to_string()),
-                space_id: Set(authorized.space.id),
-                account_id: Set(account.id),
+                id: Set(Uuid::now_v7()),
+                space_id: Set(require_stored_id(&authorized.space.id)?),
+                account_id: Set(require_stored_id(&account.id)?),
                 space_number: Set(authorized.space.number),
                 role: Set(role.as_str().to_owned()),
-                created_at: Set(now),
-                updated_at: Set(now),
+                created_at: Set(stored_time(now)?),
+                updated_at: Set(stored_time(now)?),
             })
             .await
             .map_err(|error| match error.sql_err() {
@@ -223,7 +177,7 @@ pub async fn change_space_member_role(
         let model = mutation_target(transaction, caller, key, username, Some(role)).await?;
         let mut model = model.into_active_model();
         model.role = Set(role.as_str().to_owned());
-        model.updated_at = Set(now_millis().map_err(anyhow::Error::from)?);
+        model.updated_at = Set(stored_time(now_millis().map_err(anyhow::Error::from)?)?);
         MemberRepository::builder()
             .connection(transaction)
             .build()
@@ -250,7 +204,7 @@ pub async fn remove_space_member(
         MemberRepository::builder()
             .connection(transaction)
             .build()
-            .delete(&model.id)
+            .delete(model.id)
             .await?;
         Ok(())
     })
@@ -391,4 +345,51 @@ async fn check_role(
         return Err(SpaceAccessError::PermissionRequired);
     }
     Ok(AuthorizedSpace { space, role })
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum SpaceMemberKind {
+    Agent,
+    #[serde(rename = "human")]
+    Person,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct RosterPosition {
+    username: String,
+    kind: SpaceMemberKind,
+    agent_name: String,
+}
+
+impl TryFrom<&str> for SpaceMemberKind {
+    type Error = DbErr;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        match value {
+            "agent" => Ok(Self::Agent),
+            "human" => Ok(Self::Person),
+            _ => Err(DbErr::Type("Invalid space member kind".into())),
+        }
+    }
+}
+
+impl SpaceMemberKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Agent => "agent",
+            Self::Person => "human",
+        }
+    }
+}
+
+impl From<&RosterPosition> for RosterAfter {
+    fn from(position: &RosterPosition) -> Self {
+        Self::builder()
+            .username(&position.username)
+            .kind(position.kind.as_str())
+            .agent_name(&position.agent_name)
+            .build()
+    }
 }

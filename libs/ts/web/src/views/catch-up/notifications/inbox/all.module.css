@@ -1,0 +1,367 @@
+.controls,
+.actions,
+.requestMeta,
+.reference,
+.outcome,
+.allTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.requestMeta {
+  justify-content: space-between;
+  min-block-size: var(--state-chip-height);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.activityList {
+  min-width: 0;
+}
+
+.day {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  margin: 0;
+  padding: var(--space-sm) var(--space-sm) var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.activityRows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activityRow {
+  position: relative;
+  display: grid;
+  align-items: center;
+  column-gap: var(--space-sm);
+  padding-inline: var(--space-sm);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.activityRow:hover {
+  background: var(--color-surface-hover);
+}
+
+.activityRow[data-selected] {
+  background: var(--color-primary-subtle);
+}
+
+.activityRow[data-unread] .activitySentence {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.activityDot {
+  grid-area: dot;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+}
+
+.activityRow[data-unread] .activityDot {
+  background: var(--color-primary);
+}
+
+.indexItem:hover,
+.activityRow:hover {
+  --row-surface: var(--color-surface-hover);
+}
+
+.indexItem[aria-pressed="true"],
+.activityRow[data-selected] {
+  --row-surface: var(--color-primary-subtle);
+}
+
+.activitySentence,
+.activitySpace,
+.activityState {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activitySentence {
+  grid-area: sentence;
+}
+
+.activitySentence strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.activityContext {
+  display: contents;
+}
+
+.activitySpace {
+  grid-area: space;
+}
+
+.activityState {
+  grid-area: state;
+}
+
+.activityState[data-waiting] {
+  display: block;
+  position: relative;
+  padding-inline-start: 10px;
+}
+
+.activityState[data-waiting]::before {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: 50%;
+  inline-size: 6px;
+  block-size: 6px;
+  translate: 0 -50%;
+  border-radius: var(--radius-full);
+  background: var(--color-accent);
+  content: "";
+}
+
+.activityWhen {
+  grid-area: time;
+  justify-self: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.activityTrigger {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+}
+
+.activityTrigger:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.activityRead {
+  grid-area: time;
+  z-index: 1;
+  justify-self: end;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.activityRow:hover .activityRead,
+.activityRow:focus-within .activityRead {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.activityRow:has(.activityRead):is(:hover, :focus-within) .activityWhen {
+  opacity: 0;
+}
+
+.activityList .activityRow {
+  grid-template-columns: 6px 28px minmax(0, 1fr) auto;
+  grid-template-areas:
+    "dot actor sentence time"
+    "dot actor context context";
+  grid-template-rows: auto auto;
+  align-content: center;
+  align-items: center;
+  column-gap: var(--space-sm);
+  row-gap: 2px;
+  block-size: max(60px, 2.5rem);
+}
+
+.activityList :is(.activityDot, .activityMark) {
+  grid-row: 1 / -1;
+  align-self: center;
+}
+
+.activityList .activitySentence strong {
+  color: var(--color-on-surface-muted);
+  font-weight: 400;
+}
+
+.activityList .activityRow:has([data-waiting]) .activitySentence strong {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.activityList .activityRow[data-unread] .activitySentence strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.activityList .activityContext {
+  grid-area: context;
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-width: 0;
+  font: var(--type-body-xs);
+}
+
+.activityList .activityState {
+  flex: none;
+  max-width: 45%;
+}
+
+.activityList .activityWhen {
+  font: var(--type-body-xs);
+}
+
+.activityList .activityRead {
+  position: absolute;
+  inset-block-start: 50%;
+  inset-inline-end: var(--space-xs);
+  grid-area: auto;
+  translate: 0 -50%;
+  background: var(--color-surface-hover);
+}
+
+.activityKind,
+.activityIdentity {
+  display: flex;
+  gap: var(--space-xs);
+  align-items: center;
+}
+
+.activityIdentity {
+  gap: var(--space-md);
+}
+
+.activityTitle {
+  margin: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-headline-sm);
+  font-weight: 400;
+  text-wrap: balance;
+}
+
+.activityTitle strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.activityTitle:focus,
+.question:focus,
+.longWords:focus {
+  outline: none;
+}
+
+.objectCard {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.objectIcon {
+  display: grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: var(--radius-md);
+  background: var(--color-surface-sunken);
+  color: var(--color-on-surface-muted);
+}
+
+.objectWords {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.objectWords strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.activityKind {
+  --icon-size: 14px;
+}
+
+.activityIdentity {
+  font: var(--type-body-sm);
+}
+
+.phonePaneBody :is(.options, .actions) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.phonePaneBody .actions > [data-progress] {
+  order: -1;
+  text-align: center;
+}
+
+.phonePaneBody .objectCard {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+[data-phone] .activityRow {
+  padding-inline: var(--space-2xs);
+}
+
+[data-phone] .activityRead {
+  display: none;
+}
+
+[data-phone] .activityRow .activityWhen {
+  opacity: 1;
+}
+
+.activityRow > .allUndo {
+  position: absolute;
+  min-inline-size: 52px;
+  inset-inline-end: var(--space-2xs);
+  inset-block-end: var(--space-2xs);
+  z-index: 1;
+}
+
+[data-phone] .activityRow > .allUndo {
+  min-block-size: var(--space-target-touch);
+}
+
+.activityRow:has(.allUndo) .activityContext {
+  padding-inline-end: 48px;
+}
+
+.activityMark {
+  grid-area: actor;
+  grid-row: 1 / -1;
+  align-self: center;
+}
+
+.activityError {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3xs);
+}
+
+.activityError > svg {
+  flex: none;
+  align-self: center;
+  color: var(--color-danger);
+  inline-size: var(--space-icon-sm);
+  block-size: var(--space-icon-sm);
+}

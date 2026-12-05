@@ -10,8 +10,8 @@ publish.workspace = true
 
 [features]
 default = []
-postgres = ["sea-orm/sqlx-postgres"]
-sqlite = ["sea-orm/sqlx-sqlite"]
+postgres = ["sea-orm/sqlx-postgres", "sea-orm-migration/sqlx-postgres"]
+sqlite = ["sea-orm/sqlx-sqlite", "sea-orm-migration/sqlx-sqlite"]
 
 [dependencies]
 anyhow.workspace = true
@@ -23,7 +23,7 @@ lorebay-database.workspace = true
 lorebay-jobs.workspace = true
 lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
-sea-orm-migration.workspace = true
+sea-orm-migration = { workspace = true, features = ["with-chrono", "with-uuid"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -33,7 +33,6 @@ typed-builder.workspace = true
 uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
-lorebay-core-migration = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 tokio = { workspace = true, features = ["rt", "sync", "time"] }

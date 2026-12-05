@@ -6,7 +6,6 @@ pub use caller_resolver::*;
 pub use config::*;
 pub use consent_pages::*;
 pub use domain::TENANT_ID;
-pub use domain::metadata::MCP_PATH;
 
 // TODO(#348): replace these sign-in contracts with the identity ports.
 pub use domain::{

@@ -16,45 +16,46 @@ Follow these playbook fragments:
   starts a server.
 - `lorebay-auth` owns sign-in, OAuth, caller verification and user and
   agent routes. The daemon implements `ConsentPages` with its embedded pages.
-- `lorebay-daemon-migration`, in `libs/rust/daemon-migration/`, owns sign-in
-  schema migrations and generates their entities in
-  `libs/rust/auth/src/entity/`. Core's migrations own spaces and members.
+- `lorebay-auth` owns sign-in migrations and entities. `lorebay-core` owns
+  tenancy, spaces, members and content migrations and entities.
 - `lorebay-web-api` owns Web API handlers and file content URLs.
-  The source keeps `pages/` for the embedded consent pages and `domain/`
-  for the tenant bootstrap. `lorebay-server` owns the library adapters and
-  the local file store.
+  The source keeps `pages/` for the embedded consent pages and `worker/`
+  for host cleanup loops. `lorebay-server` owns tenant bootstrap, the
+  library adapters and the local file store.
 
 ### Layers
 
 Transports and workers call the owning crate's rules. The local-directory
 worker calls `lorebay-server`'s local file store.
 
-- The embedded MCP router comes from `lorebay-mcp`.
-- `lorebay_auth::sync_people` calls the daemon's tenant bootstrap before
-  synchronizing people.
-- `AuthState` implements `FromRef<ServerState>`. Auth's routers extract
-  their own state. `ServerState` implements `WebApiState`.
-- Library writes use the library's write entry with Lorebay's transaction
-  adapter, including the tenant bootstrap.
+- The server builder assembles the MCP, auth and Web API routes and states.
+- The builder runs tenant bootstrap and `lorebay_auth::sync_people`.
+- Library writes use the library's write entry with the library's
+  transaction adapter, including tenant bootstrap.
 
 ### Transports
 
 - The library's MCP layer converts its own errors.
-- `fallback.rs` holds the 404, 405 and readiness answers.
+- The server builder applies health, readiness and problem fallbacks.
 
 ### Configuration
 
-- `main` also reads an optional env file, named by the `--dotenv` flag,
-  before the process environment, which wins. `Config` holds, among others,
-  the users file and the data directory.
+- `main` loads `lorebay_server::ServerConfig` from `--config`, `--dotenv`
+  and `LOREBAY__` variables, with process values taking precedence.
 
 ### Startup
 
-- Before serving, `run` refuses earlier-release data and applies both
-  migration groups ([seaorm.md](../../playbook/topics/seaorm.md#migrations)).
-  It then reads the users file, builds identity, storage and library state,
-  and syncs the tenant and people.
-- The daemon entry point is `lorebay_daemon::run`. Follow the shared
-  [startup and shutdown contract](../../playbook/topics/rust-services.md#startup-and-shutdown).
+- `run` calls `Server::builder` with `ServerConfig`, embedded consent
+  pages, host cleanup workers and MCP server name `lorebayd`.
+- The builder migrates, loads identity and storage, syncs tenant and people,
+  starts workers, serves, drains shutdown and closes the database.
+- The daemon registers no host migrations. It maps typed migration refusals
+  to operator recovery messages using `ServerConfig`; Postgres messages include
+  only the database URL's path, never its credentials or full URL.
+- `lorebayd` departs from the shared startup and shutdown contract: its
+  `main` binds no listener or shutdown future, and `run` takes neither.
+  `run` serves through the builder's `run()`, which binds `listen_address`
+  and stops on SIGINT or SIGTERM.
+- The start helper runs the `lorebayd` binary and stops it with SIGTERM.
 - The helper's test-only forwarder retains the canonical origin across
   restarts without releasing and rebinding the port.

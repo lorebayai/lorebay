@@ -1,0 +1,247 @@
+"use client";
+
+import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
+  AccordionTrigger,
+} from "@lorebay/ui/accordion";
+import type { KindActor } from "@lorebay/ui/kind-mark";
+import { QueueRow } from "@lorebay/ui/queue-row";
+import type { Receipt, Request } from "../../../spaces/requests/request";
+import type { ReactNode, RefObject } from "react";
+import type { Activity } from "./activity";
+import {
+  countLabel,
+  lowerInitial,
+  quietOutcome,
+  requestWords,
+  type InboxViewProps,
+} from "./inbox-model";
+import { ReceiptGapMotion } from "./row-motion";
+import css from "./inbox-view.module.css";
+
+export function requestActor(
+  request: Request,
+  actors: Readonly<Record<string, KindActor>>,
+) {
+  return {
+    ...actors[request.asker],
+    name: request.who ?? actors[request.asker]?.name ?? request.asker,
+  };
+}
+
+export function WaitingList({
+  rows,
+  resolved,
+  view,
+  list,
+  viewed,
+  cues,
+  selected,
+  also,
+  end,
+  undo,
+  undoTakeBack,
+  zones,
+  toggle,
+  pick,
+  receipt,
+}: {
+  rows: readonly Request[];
+  resolved: readonly Activity[];
+  view: InboxViewProps;
+  list: RefObject<HTMLDivElement | null>;
+  viewed: Readonly<Record<string, readonly string[] | undefined>>;
+  cues: ReadonlySet<string>;
+  selected?: string;
+  also: readonly Request[];
+  end?: ReactNode;
+  undo: (request: Request) => (() => void) | undefined;
+  undoTakeBack: (item: Activity) => (() => void) | undefined;
+  zones: readonly string[];
+  toggle: (value: string[]) => void;
+  pick: (id: string, section: "queue" | "resolved", keyboard: boolean) => void;
+  receipt: (activity: Activity) => Receipt;
+}) {
+  const { phone, actors, outcomes, unavailable, notes, takenBack, errors } =
+    view;
+
+  function queueRow(row: Request, otherwise: string) {
+    const outcome = outcomes[row.id];
+    const error = errors?.[row.id];
+    return (
+      <QueueRow
+        key={row.id}
+        id={row.id}
+        kind={row.kind}
+        phone={phone}
+        actor={requestActor(row, actors)}
+        when={row.age}
+        words={requestWords(row, viewed[row.id]?.length)}
+        detail={
+          error ??
+          (outcome
+            ? quietOutcome(outcome)
+            : (unavailable?.[row.id]?.words ?? otherwise))
+        }
+        detailError={!!error}
+        pressed={!phone && selected === row.id}
+        choose={(keyboard) => {
+          pick(row.id, "queue", keyboard);
+        }}
+        outcomeCue={view.recentOutcomes.has(row.id) && cues.has(row.id)}
+        onUndo={undo(row)}
+      />
+    );
+  }
+  function band(
+    id: string,
+    title: string,
+    count: ReactNode,
+    children: ReactNode,
+  ) {
+    return (
+      <AccordionItem
+        value={id}
+        className={css.resolvedItem}
+        data-also={id === "also" || undefined}
+        data-resolved={id === "resolved" || undefined}
+      >
+        <AccordionHeader>
+          <AccordionTrigger className={css.resolvedHead}>
+            {title}
+            <span className={css.headCount}>{count}</span>
+          </AccordionTrigger>
+        </AccordionHeader>
+        <AccordionPanel className={css.resolvedPanel}>
+          {children}
+        </AccordionPanel>
+      </AccordionItem>
+    );
+  }
+  const queue = (
+    <div ref={list} className={css.queueScroll}>
+      {rows.length > 0 && (
+        <div className={css.index}>
+          {[true, false].map((blocking) => {
+            const group = rows.filter(
+              (row) => Boolean(row.blocking) === blocking,
+            );
+            if (!group.length) return null;
+            return (
+              <section className={css.group} key={String(blocking)}>
+                <h2 data-queue-heading>
+                  {blocking ? "Blocking" : "Other requests"}{" "}
+                  {(blocking ? view.head?.blocking : view.head?.other) !==
+                    undefined && (
+                    <span>
+                      {countLabel(
+                        (blocking ? view.head?.blocking : view.head?.other) ??
+                          0,
+                      )}
+                    </span>
+                  )}
+                </h2>
+                <div className={css.groupRows}>
+                  {group.map((row) =>
+                    queueRow(
+                      row,
+                      [
+                        row.who ?? row.asker,
+                        row.target.title,
+                        notes?.[row.id] ?? row.note,
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
+                    ),
+                  )}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+      {end}
+      {(also.length > 0 || resolved.length > 0) && (
+        <Accordion
+          multiple
+          value={[...zones]}
+          onValueChange={toggle}
+          className={css.resolved}
+        >
+          {also.length > 0 &&
+            band(
+              "also",
+              "You can also decide",
+              view.head?.alsoDecide === undefined
+                ? undefined
+                : countLabel(view.head.alsoDecide),
+              also.map((request) =>
+                queueRow(
+                  request,
+                  [request.asker, request.note].filter(Boolean).join(" · "),
+                ),
+              ),
+            )}
+          {resolved.length > 0 &&
+            band(
+              "resolved",
+              "Resolved",
+              view.head?.resolved === undefined
+                ? undefined
+                : `${countLabel(view.head.resolved)} today`,
+              resolved.flatMap((item) => {
+                const request = item.request;
+                if (!request) return [];
+                const snapshot = receipt(item);
+                return (
+                  <QueueRow
+                    key={item.id}
+                    id={item.id}
+                    kind={request.kind}
+                    phone={phone}
+                    actor={requestActor(request, actors)}
+                    when={snapshot.when}
+                    words={requestWords(request, viewed[item.id]?.length)}
+                    detail={
+                      takenBack === item.id
+                        ? "Taken back"
+                        : [
+                            snapshot.words,
+                            item.receipt?.channel &&
+                              lowerInitial(item.receipt.channel),
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
+                    }
+                    pressed={!phone && selected === item.id}
+                    choose={(keyboard) => {
+                      pick(item.id, "resolved", keyboard);
+                    }}
+                    onUndo={
+                      takenBack === item.id ? undoTakeBack(item) : undefined
+                    }
+                  />
+                );
+              }),
+            )}
+        </Accordion>
+      )}
+    </div>
+  );
+  return (
+    <ReceiptGapMotion
+      cues={cues}
+      filters={view.filters}
+      list={list}
+      order={view.order}
+      outcomes={outcomes}
+      phone={phone}
+      recentOutcomes={view.recentOutcomes}
+    >
+      {queue}
+    </ReceiptGapMotion>
+  );
+}

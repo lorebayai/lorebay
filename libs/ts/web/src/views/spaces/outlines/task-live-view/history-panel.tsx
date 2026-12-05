@@ -1,0 +1,56 @@
+import { CopyButton } from "@lorebay/ui/copy-button";
+import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
+import { checkpointTally } from "./model";
+import type { TaskPanelContext } from "./panel-context";
+import { PanelFrame } from "./panel-frame";
+import css from "./task-panel.module.css";
+
+export function HistoryPanel({ view }: { view: TaskPanelContext }) {
+  const { scene } = view;
+  const recent = scene.chapters.slice().reverse();
+  return (
+    <PanelFrame view={view} title="History" context={scene.title}>
+      {scene.terminal && scene.reason && <p>{scene.reason}</p>}
+      {recent.length ? (
+        <div className={css.history} role="feed" aria-label="Task chapters">
+          {recent.map((chapter, index) => {
+            const href = chapter.href;
+            return (
+              <article
+                key={chapter.id}
+                className={css.historyItem}
+                aria-label={chapter.title}
+                aria-posinset={index + 1}
+                aria-setsize={recent.length}
+              >
+                <RecordList>
+                  <RecordRow
+                    title={chapter.title}
+                    line={[chapter.time, checkpointTally(chapter)]
+                      .filter(Boolean)
+                      .join(" · ")}
+                    onClick={() => {
+                      view.openChapter(chapter.id);
+                    }}
+                  />
+                </RecordList>
+                {href && (
+                  <CopyButton
+                    className={css.historyCopy}
+                    size="page-action"
+                    variant="ghost"
+                    text={href}
+                    label="Copy link"
+                    copiedLabel="Copied"
+                  />
+                )}
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <p>No checkpoints yet.</p>
+      )}
+    </PanelFrame>
+  );
+}

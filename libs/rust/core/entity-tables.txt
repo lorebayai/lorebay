@@ -1,0 +1,14 @@
+member
+space
+space_agent_file
+space_checkpoint
+space_cleanup
+space_cleanup_file
+space_knowledge
+space_knowledge_version
+space_person
+space_person_request
+space_task
+space_task_result
+space_tenant
+space_tenant_slug

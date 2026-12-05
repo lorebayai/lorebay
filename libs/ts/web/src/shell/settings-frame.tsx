@@ -23,13 +23,20 @@ import {
   type ReactNode,
 } from "react";
 import { isReleased } from "../release";
-import { routePath, routes, type RouteId } from "../routes";
+import { routes, type RouteId } from "../routes";
 import {
   AppFrame,
+  FrameWebBase,
   type AppFrameProps,
   type FramePersonalLinks,
 } from "./app-frame";
 import { CachedAccountContext, CachedAccountNotice } from "./cached-account";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  isPlainLinkClick,
+  routeIsVisible,
+} from "./route-navigation";
 import { SettingsSheet } from "./settings-sheet";
 import { OfflineNotice } from "./state-view";
 import styles from "./settings-frame.module.css";
@@ -85,27 +92,39 @@ export type SettingsFrameProps = SettingsFrameData & {
 };
 
 const personalSections = [
-  { id: "profile", route: "settings_profile", link: "profile" },
-  { id: "sign-in-and-security", route: "settings_security", link: "security" },
-  {
-    id: "notifications",
-    route: "settings_notifications",
-    link: "notifications",
-  },
-  { id: "appearance", route: "settings_appearance", link: "appearance" },
-  { id: "tokens", route: "settings_tokens", link: "tokens" },
-  { id: "webhooks", route: "settings_webhooks", link: "webhooks" },
+  { id: "profile", link: "profile" },
+  { id: "sign-in-and-security", link: "security" },
+  { id: "notifications", link: "notifications" },
+  { id: "appearance", link: "appearance" },
+  { id: "tokens", link: "tokens" },
+  { id: "webhooks", link: "webhooks" },
 ] as const satisfies readonly {
   id: SettingsNavSection;
-  route: RouteId;
   link: keyof FramePersonalLinks;
 }[];
+
+const personalRoutes: Readonly<Record<keyof FramePersonalLinks, RouteId>> = {
+  settings: "settings",
+  profile: "settings_profile",
+  notifications: "settings_notifications",
+  security: "settings_security",
+  sessions: "settings_security",
+  appearance: "settings_appearance",
+  tokens: "settings_tokens",
+  webhooks: "settings_webhooks",
+  home: "home",
+  feed: "feed",
+  agents: "my_agents",
+  inbox: "inbox",
+};
 
 const namespaceSections = [
   { id: "members", route: "members" },
   { id: "audit-log", route: "audit_log" },
   { id: "agents", route: "agent_registry" },
 ] as const satisfies readonly { id: SettingsNavSection; route: RouteId }[];
+
+const computerOnlySections = new Intl.ListFormat("en-US");
 
 const themes = { light: "Light", dark: "Dark", system: "Match my device" };
 const meLabels: UserMenuMeLabels = {
@@ -141,6 +160,7 @@ export function SettingsFrame({
   ...frame
 }: SettingsFrameProps) {
   const addressVisit = useContext(SettingsAddressVisit);
+  const webBase = useContext(FrameWebBase);
   const cachedAccount = useContext(CachedAccountContext);
   const origin = useRef<HTMLElement | null>(null);
   const {
@@ -152,6 +172,7 @@ export function SettingsFrame({
     onNavigate,
     onSignOut,
   } = frame;
+  const navigation = { released, restrictedTo };
   const activeNamespace = currentSettingsNamespace({
     namespace,
     settingsNamespace,
@@ -171,12 +192,15 @@ export function SettingsFrame({
     });
   }
   const index = phoneIndex === undefined ? visit.index : phoneIndex;
-  const allowedRoute = (id: RouteId) =>
-    isReleased(routes[id].surface, released) &&
-    (restrictedTo == null || restrictedTo.includes(id));
-  const visiblePersonal = personalSections.filter(({ route }) =>
-    allowedRoute(route),
-  );
+  const allowedRoute = (id: RouteId) => routeIsVisible(navigation, id);
+  const personal: Partial<FramePersonalLinks> = {};
+  for (const link of Object.keys(
+    personalRoutes,
+  ) as (keyof FramePersonalLinks)[]) {
+    const href = personalHref(link);
+    if (href) personal[link] = href;
+  }
+  const visiblePersonal = personalSections.filter(({ link }) => personal[link]);
   const visibleNamespace =
     activeNamespace?.kind === "org"
       ? namespaceSections.filter(({ route }) => {
@@ -220,23 +244,23 @@ export function SettingsFrame({
   }
 
   function follow(event: MouseEvent, href: string) {
-    if (
-      event.defaultPrevented ||
-      event.button !== 0 ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey
-    )
-      return;
+    if (!isPlainLinkClick(event)) return;
     event.preventDefault();
     setIndex(null);
     onNavigate(href);
   }
 
-  function personalHref(id: SettingsNavSection) {
-    const entry = visiblePersonal.find((entry) => entry.id === id);
-    return entry && (personalLinks[entry.link] ?? routePath(entry.route));
+  function personalHref(link: keyof FramePersonalLinks) {
+    const route = personalRoutes[link];
+    const supplied =
+      personalLinks[link] ??
+      (link === "sessions" ? personalLinks.security : undefined);
+    return allowedRouteHref(
+      webBase,
+      navigation,
+      supplied ?? basedRouteHref(webBase, route),
+      route,
+    );
   }
 
   function settingsNav(compact: boolean) {
@@ -251,12 +275,16 @@ export function SettingsFrame({
         current={!compact && !unavailable ? screen : undefined}
         onSelect={(id) => {
           const entry = visibleNamespace.find((entry) => entry.id === id);
-          const personal = visiblePersonal.find((entry) => entry.id === id);
+          const personalEntry = visiblePersonal.find(
+            (entry) => entry.id === id,
+          );
           const href = inNamespace
             ? entry &&
               activeNamespace &&
-              routePath(entry.route, { namespace: activeNamespace.slug })
-            : personal && personalHref(personal.id);
+              basedRouteHref(webBase, entry.route, {
+                namespace: activeNamespace.slug,
+              })
+            : personalEntry && personal[personalEntry.link];
           if (href) {
             setIndex(null);
             onNavigate(href);
@@ -266,7 +294,7 @@ export function SettingsFrame({
           if (!externals.includes(destination)) return;
           const href =
             destination === "api-reference"
-              ? routePath("api_reference")
+              ? basedRouteHref(webBase, "api_reference")
               : pluginCommandsHref;
           if (href) onNavigate(href);
         }}
@@ -274,11 +302,22 @@ export function SettingsFrame({
     );
   }
 
-  const canOpenNamespace = !unavailable && visibleNamespace.length > 0;
-  const accountLinks = {
-    personal: { ...personalLinks, profile: personalHref("profile") },
-  };
-
+  const canOpenNamespace =
+    !unavailable &&
+    allowedRoute("namespace_settings") &&
+    activeNamespace?.permissions.has("read_tenant") &&
+    visibleNamespace.length > 0;
+  const computerOnly = [
+    ...(visibleNamespace.some(({ id }) => id === "members") &&
+    allowedRoute("member") &&
+    activeNamespace?.permissions.has("manage_members")
+      ? ["role changes", "member removal"]
+      : []),
+    ...(visibleNamespace.some(({ id }) => id === "audit-log")
+      ? ["the audit log"]
+      : []),
+    ...(visibleNamespace.some(({ id }) => id === "agents") ? ["Agents"] : []),
+  ];
   return (
     <div className={styles.frame}>
       <AppFrame
@@ -294,7 +333,7 @@ export function SettingsFrame({
         breadcrumb={unavailable ? undefined : frame.breadcrumb}
         scrollPhoneWorkspace
         scrollDesktopNavigation
-        accountLinks={accountLinks}
+        accountLinks={{ personal }}
         settingsNavigation={{
           sidebar: unavailable ? undefined : settingsNav(false),
           current: unavailable ? false : "me",
@@ -341,7 +380,15 @@ export function SettingsFrame({
                   }
                 >
                   {inlineIndex ? (
-                    settingsNav(true)
+                    <>
+                      {settingsNav(true)}
+                      {computerOnly.length > 0 && (
+                        <p className={styles.computerOnly}>
+                          Use a computer for{" "}
+                          {computerOnlySections.format(computerOnly)}.
+                        </p>
+                      )}
+                    </>
                   ) : showHandoff ? (
                     <>
                       {showHandoff.offline &&
@@ -393,8 +440,8 @@ export function SettingsFrame({
                     labels={meLabels}
                     settingsIndex={{
                       profileLabel: "Profile",
-                      profileHref: personalHref("profile") ?? "",
-                      appearanceHref: personalHref("appearance"),
+                      profileHref: personal.profile ?? "",
+                      appearanceHref: personal.appearance,
                       showComputerOnly:
                         allowedRoute("settings_tokens") &&
                         allowedRoute("settings_profile") &&
@@ -403,20 +450,9 @@ export function SettingsFrame({
                     }}
                     summaries={{ notifications: phoneNotificationsSummary }}
                     actions={{
-                      agents: allowedRoute("my_agents")
-                        ? {
-                            href:
-                              personalLinks.agents ?? routePath("my_agents"),
-                          }
-                        : undefined,
-                      notifications: { href: personalHref("notifications") },
-                      sessions: allowedRoute("settings_security")
-                        ? {
-                            href:
-                              personalLinks.sessions ??
-                              personalHref("sign-in-and-security"),
-                          }
-                        : undefined,
+                      agents: { href: personal.agents },
+                      notifications: { href: personal.notifications },
+                      sessions: { href: personal.sessions },
                       help: {
                         onSelect: () => {
                           setIndex(null);

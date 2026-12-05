@@ -1,0 +1,135 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { ReasonField } from "@lorebay/ui/reason-field";
+import { Cancel, Modal } from "@lorebay/ui/space-list";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { Request } from "../../requests/request";
+import { keepTogether } from "../../space-words";
+import css from "./goals-list-view.module.css";
+
+export function PaymentReview({
+  request,
+  goalTitle,
+  byline,
+  phone,
+  initialDecline,
+  onClose,
+  onDecide,
+}: {
+  request: Request;
+  goalTitle: string;
+  byline: ReactNode;
+  phone: boolean;
+  initialDecline: boolean;
+  onClose: () => void;
+  onDecide: (verb: string, reason?: string) => void;
+}) {
+  const [declining, setDeclining] = useState(initialDecline);
+  const [reason, setReason] = useState("");
+  const reasonField = useRef<HTMLDivElement>(null);
+  const declineButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (declining) reasonField.current?.querySelector("textarea")?.focus();
+  }, [declining]);
+
+  function cancelDecline() {
+    setReason("");
+    setDeclining(false);
+    requestAnimationFrame(() => declineButton.current?.focus());
+  }
+
+  return (
+    <Modal
+      title="Review payment"
+      phone={phone}
+      onClose={onClose}
+      scrollBody
+      action={
+        declining ? (
+          <>
+            <Cancel onClick={cancelDecline} />
+            <Button
+              variant="primary"
+              onClick={() => {
+                onDecide("Declined", reason.trim());
+              }}
+            >
+              Decline payment
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button
+              ref={declineButton}
+              onClick={() => {
+                setDeclining(true);
+              }}
+            >
+              Decline…
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                onDecide("Approved");
+              }}
+            >
+              Approve {request.amount} to {request.payee}
+            </Button>
+          </>
+        )
+      }
+    >
+      <div className={css.paymentReview}>
+        <div className={css.paymentByline}>
+          {byline}
+          <small>{keepTogether(`${request.age} ago`)}</small>
+        </div>
+        <dl className={css.paymentValues}>
+          <div>
+            <dt>Amount</dt>
+            <dd>{request.amount}</dd>
+          </div>
+          <div>
+            <dt>Payee</dt>
+            <dd>{request.payee}</dd>
+          </div>
+        </dl>
+        {request.askBefore && (
+          <p className={css.paymentRule}>
+            {keepTogether(`${goalTitle} · ${request.askBefore}`)}
+          </p>
+        )}
+        <div className={css.paymentClaim}>
+          <p className={css.paymentRule}>{request.asker}’s claim</p>
+          <p>
+            <strong>{request.question}</strong>
+          </p>
+          <p>{request.meanwhile}</p>
+        </div>
+        {declining && (
+          <div
+            ref={reasonField}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape") return;
+              event.preventDefault();
+              event.stopPropagation();
+              cancelDecline();
+            }}
+          >
+            <ReasonField
+              label="Why decline?"
+              size={phone ? "phone" : "default"}
+              options={[]}
+              placeholder={`Goes back to ${request.asker}`}
+              value={{ selectedId: null, text: reason }}
+              onValueChange={({ text }) => {
+                setReason(text);
+              }}
+            />
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}

@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use lorebay_core::ChangeConsumer;
 
-use crate::Config;
-
-pub fn consumers(_config: &Config) -> Vec<Arc<dyn ChangeConsumer>> {
-    // TODO(#345): return the audit log consumer.
+pub fn consumers() -> Vec<Arc<dyn ChangeConsumer>> {
+    // TODO(#354): return the audit consumer, gated by the Entitlements answer for audit.
     Vec::new()
 }

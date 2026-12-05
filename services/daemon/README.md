@@ -12,7 +12,7 @@ Run moon and Cargo from the repo root. Cargo needs the web files that
 ```bash
 moon run services/daemon:format services/daemon:lint services/daemon:build services/daemon:test \
   services/daemon:integration services/daemon:integration-postgres
-moon run libs/rust/daemon-migration:generate-entities
+moon run libs/rust/auth:generate-entities
 cargo run -p lorebay-daemon -- hash-password < /path/to/password.txt
 cargo run -p lorebay-daemon -- --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd hash-password < /path/to/password.txt
@@ -21,70 +21,68 @@ lorebayd readiness --config /path/to/lorebayd.json \
   --dotenv /path/to/lorebayd.env
 ```
 
-The second command regenerates Lorebay's entities. Startup applies the library's
-migrations, then Lorebay's. Until the first fixed deployment, schema changes may
-require recreating the data directory; the affected artifact's CHANGELOG says
-when this is needed. The users file recreates the library person records.
-
-`readiness` uses both flags and probes HTTP `/readyz` on the configured port
-(loopback for wildcard addresses), exiting 0 if ready, 1 otherwise; it starts
-nothing.
-
-For `hash-password` and the users-file format, see the
-[deployment guide](../../deploy/README.md#usage). Both flags are optional;
-`users_file` is required in configuration.
+The second command regenerates auth's entities. Startup applies the ordered
+OSS migrations under one lock in `lorebay_migration`; this Host registers no
+additional migrations. Earlier schemas refuse startup. An empty database and
+the users file recreate accounts.
+`readiness` loads and validates the same configuration, then probes HTTP
+`/readyz` on the configured port (loopback for wildcard addresses), exiting 0
+if ready, 1 otherwise. For password hashing and the users-file format, see
+[the deployment guide](../../deploy/README.md#usage). Both flags are optional.
 
 ## Configuration
 
-Values load from defaults, the `--config` JSON file, the `--dotenv` file and the
-process environment, in that order; later values win. Only `LOREBAYD__` process
-variables are read, and nested keys use `__`. Dotenv does not change the process
-environment; its substitutions use earlier assignments, then the supplied
-configuration environment. Relative paths resolve against the working directory.
+Values load from defaults, the `--config` JSON file, the `--dotenv` file and
+`LOREBAY__` environment variables, in that order. Names are case-insensitive;
+section paths use `__`, e.g. `LOREBAY__IDENTITY__LOGIN_RATE_LIMIT`. Unknown keys
+inside a section refuse startup; unknown top-level keys are ignored. Dotenv
+substitutions use earlier assignments and supplied environment values; loading
+changes no process environment. Relative paths use the working directory.
 
-| JSON key | Environment variable | Default | Values |
-| --- | --- | --- | --- |
-| `listen_address` | `LOREBAYD__LISTEN_ADDRESS` | `127.0.0.1:8080` | IP address and port; 0 selects a free port |
-| `data_directory` | `LOREBAYD__DATA_DIRECTORY` | `data` | Nonempty directory path; created at startup |
-| `database_url` | `LOREBAYD__DATABASE_URL` | Unset (SQLite at `data_directory/lorebay.sqlite3`) | `postgres://` or `postgresql://` connection URL; data directory still holds files and signing keys |
-| `tenant_slug` | `LOREBAYD__TENANT_SLUG` | `lorebay` | Nonreserved library tenant slug; changing it renames the same tenant on restart |
-| `users_file` | `LOREBAYD__USERS_FILE` | Required | Nonempty YAML or JSON file path |
-| `public_url` | `LOREBAYD__PUBLIC_URL` | `http://127.0.0.1:8080` | Canonical HTTP(S) origin, optional trailing `/`; no credentials, path, query or fragment |
-| `access_token_lifetime_seconds` | `LOREBAYD__ACCESS_TOKEN_LIFETIME_SECONDS` | `900` | 1..315360000 seconds |
-| `refresh_token_lifetime_seconds` | `LOREBAYD__REFRESH_TOKEN_LIFETIME_SECONDS` | `2592000` | 1..315360000 seconds; renewed on refresh |
-| `login_rate_limit` | `LOREBAYD__LOGIN_RATE_LIMIT` | `10` | Positive u32 attempts per peer IP per window |
-| `login_rate_window_seconds` | `LOREBAYD__LOGIN_RATE_WINDOW_SECONDS` | `60` | 1..315360000 seconds |
-| `credential_cleanup_interval_seconds` | `LOREBAYD__CREDENTIAL_CLEANUP_INTERVAL_SECONDS` | `300` | 1..315360000 seconds |
-| `unused_client_lifetime_seconds` | `LOREBAYD__UNUSED_CLIENT_LIFETIME_SECONDS` | `2592000` | 1..315360000 seconds |
-| `registration_rate_limit` | `LOREBAYD__REGISTRATION_RATE_LIMIT` | `10` | Positive u32 attempts per peer IP per window |
-| `registration_rate_window_seconds` | `LOREBAYD__REGISTRATION_RATE_WINDOW_SECONDS` | `3600` | Positive fixed window in seconds |
-| `registration_client_name_max_bytes` | `LOREBAYD__REGISTRATION_CLIENT_NAME_MAX_BYTES` | `256` | Positive maximum UTF-8 bytes in a client name |
-| `registration_redirect_uri_limit` | `LOREBAYD__REGISTRATION_REDIRECT_URI_LIMIT` | `4` | Positive maximum redirect URI count |
-| `registration_redirect_uri_max_bytes` | `LOREBAYD__REGISTRATION_REDIRECT_URI_MAX_BYTES` | `2048` | Positive maximum UTF-8 bytes per redirect URI |
-| `registration_body_limit_bytes` | `LOREBAYD__REGISTRATION_BODY_LIMIT_BYTES` | `65536` | Positive maximum registration request bytes; excess returns OAuth JSON 413 |
-| `device_request_lifetime_seconds` | `LOREBAYD__DEVICE_REQUEST_LIFETIME_SECONDS` | `600` | 1..315360000 seconds |
-| `device_poll_interval_seconds` | `LOREBAYD__DEVICE_POLL_INTERVAL_SECONDS` | `5` | 1..315360000 seconds; shorter than `device_request_lifetime_seconds` |
-| `device_rate_limit` | `LOREBAYD__DEVICE_RATE_LIMIT` | `10` | Positive u32 device requests per peer IP per window |
-| `device_rate_window_seconds` | `LOREBAYD__DEVICE_RATE_WINDOW_SECONDS` | `60` | 1..315360000 seconds |
-| `device_verification_rate_limit` | `LOREBAYD__DEVICE_VERIFICATION_RATE_LIMIT` | `10` | Positive u32 read and decision attempts per peer IP per window |
-| `device_verification_rate_window_seconds` | `LOREBAYD__DEVICE_VERIFICATION_RATE_WINDOW_SECONDS` | `60` | 1..315360000 seconds |
-| `upload_url_lifetime_seconds` | `LOREBAYD__UPLOAD_URL_LIFETIME_SECONDS` | `900` | 1..315360000 seconds; upload and download URLs |
-| `upload_size_limit_bytes` | `LOREBAYD__UPLOAD_SIZE_LIMIT_BYTES` | `5000000000` | 1..5000000000 bytes |
-| `upload_concurrency_limit` | `LOREBAYD__UPLOAD_CONCURRENCY_LIMIT` | `4` | Positive u32 concurrent uploads |
-| `upload_idle_timeout_seconds` | `LOREBAYD__UPLOAD_IDLE_TIMEOUT_SECONDS` | `30` | 1..315360000 seconds without an upload chunk |
-| `file_cleanup_interval_seconds` | `LOREBAYD__FILE_CLEANUP_INTERVAL_SECONDS` | `3600` | 1..315360000 seconds; the three file cleanup jobs |
-| `abandoned_file_lifetime_seconds` | `LOREBAYD__ABANDONED_FILE_LIFETIME_SECONDS` | `86400` | 1..315360000 seconds; longer than `upload_url_lifetime_seconds` |
-| `orphaned_file_lifetime_seconds` | `LOREBAYD__ORPHANED_FILE_LIFETIME_SECONDS` | `86400` | 1..315360000 seconds; longer than `upload_url_lifetime_seconds` and `upload_idle_timeout_seconds`; also the age for the local directory's temporary uploads and out-of-format files |
-| `logging.level` | `LOREBAYD__LOGGING__LEVEL` | `info` | `off`, `error`, `warn`, `info`, `debug`, `trace` |
+| Key | Default | Values |
+| --- | --- | --- |
+| `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
+| `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |
+| `data_directory` | `data` | Nonempty directory for signing keys and local files |
+| `users_file` | Unset | Optional nonempty YAML or JSON users file |
+| `public_url` | `http://127.0.0.1:8080` | HTTP(S) origin; optional trailing `/` |
+| `org.name`, `org.slug` | `Team`, `team` | Org name (1..256 bytes), nonreserved slug (3..63 ASCII bytes) |
+| `org.bootstrap` | `true` | Off refuses a users file |
+| `audit` | `false` | Parsed; no effect on `lorebayd` |
+| `identity.access_token_lifetime_seconds` | `900` | 1..315360000 seconds |
+| `identity.refresh_token_lifetime_seconds` | `2592000` | 1..315360000 seconds |
+| `identity.login_rate_limit`, `identity.login_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
+| `identity.registration_rate_limit`, `identity.registration_rate_window_seconds` | `10`, `3600` | Positive attempts and window seconds |
+| `identity.registration_client_name_max_bytes` | `256` | Positive UTF-8 byte limit |
+| `identity.registration_redirect_uri_limit` | `4` | Positive URI count |
+| `identity.registration_redirect_uri_max_bytes` | `2048` | Positive URI byte limit |
+| `identity.registration_body_limit_bytes` | `65536` | Positive body byte limit |
+| `identity.device_request_lifetime_seconds` | `600` | 1..315360000 seconds |
+| `identity.device_poll_interval_seconds` | `5` | Positive, shorter than request lifetime |
+| `identity.device_rate_limit`, `identity.device_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
+| `identity.device_verification_rate_limit`, `identity.device_verification_rate_window_seconds` | `10`, `60` | Positive attempts and window seconds |
+| `storage.key_file` | `<data_directory>/keys` | Private master-key JSON file |
+| `storage.root`, `storage.s3.*` | `lorebay`, unset | [Storage configuration](../../libs/rust/storage/README.md#configuration) |
+| `http.trusted_proxies` | `[]` | Trusted proxy addresses and CIDRs |
+| `jobs.leases` | `in_process` | `in_process` or `postgres` |
+| `telemetry.log_filter`, `telemetry.log_format` | `info`, `json` | Tracing filter and `json` or `text` stdout logs |
+| `telemetry.otlp_endpoint`, `telemetry.export_interval_ms` | Unset, `10000` | Optional collector URL and positive export interval |
+| `notifier`, `notifications`, `previews`, `live` | Empty | Owning crate's configuration |
+| `upload_url_lifetime_seconds` | `900` | Positive upload and download URL lifetime |
+| `upload_size_limit_bytes` | `5000000000` | 1..5000000000 bytes |
+| `upload_concurrency_limit` | `4` | Positive concurrent upload limit |
+| `upload_idle_timeout_seconds` | `30` | Positive wait for an upload chunk |
+| `file_cleanup_interval_seconds` | `3600` | Positive file worker interval |
+| `credential_cleanup_interval_seconds` | `300` | Positive credential worker interval |
+| `unused_client_lifetime_seconds` | `2592000` | Positive unused-client cleanup age |
+| `abandoned_file_lifetime_seconds`, `orphaned_file_lifetime_seconds` | `86400` | Greater than upload URL lifetime; orphan age also exceeds idle timeout |
 
-Set `public_url` to the origin clients reach, including through a TLS proxy or
-port forward. Use HTTPS for harness connections outside loopback. The rate
-limits group peers by IPv4 address or IPv6 /64. Behind a reverse proxy every
-caller shares one rate limit; limits per caller belong on the proxy. Logs are
-JSON on stderr and exclude configuration dumps and credentials. Startup creates
-the data directory and, in it, `uploads/` and `agent_files/` with mode `0700`
-and, on SQLite, `lorebay.sqlite3` with mode `0600`; existing modes are
-unchanged. Its keys, `signing.key` for tokens and `file-url-signing.key` for
-file URLs, use mode `0600`. Losing them ends every sign-in, agent sign-in and
-file URL; anyone who reads them can forge those. Back up the data directory only
-while stopped.
+A changed org name or slug renames the same org at the next start. Set
+`public_url` to the origin clients reach, including through a TLS proxy.
+Use HTTPS outside loopback. Rate limits group IPv4 peers and IPv6 /64s;
+behind a proxy callers share its budget unless trusted proxies are configured.
+Logs exclude configuration dumps and credentials. Startup creates the data
+directory, `uploads/` and `agent_files/` with mode `0700`. New SQLite files
+use `0600`; existing modes stay unchanged. `signing.key` and
+`file-url-signing.key` use `0600`. Losing them ends every sign-in and file URL;
+anyone reading them can forge those. Back up the data directory while stopped.

@@ -1,0 +1,111 @@
+.page {
+  min-inline-size: 0;
+}
+
+.workArea {
+  position: relative;
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  min-inline-size: 0;
+}
+
+.outlineArea {
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+.outlineArea[data-standing-desktop] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.historyLink {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-xs) var(--space-md) var(--space-lg);
+}
+
+.phoneRequest:empty {
+  display: none;
+}
+.phoneRequest {
+  container-type: inline-size;
+  margin: var(--space-xs) var(--space-xs) 0;
+}
+@media (max-width: 640px) {
+  .phoneRequest {
+    container-type: inline-size;
+  }
+}
+
+.textProbe {
+  position: absolute;
+  block-size: 1rem;
+  inline-size: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.workArea > .overlay {
+  position: absolute;
+  inset: var(--space-xs) var(--space-xs) 48px auto;
+  z-index: 6;
+  inline-size: clamp(310px, 35%, 420px);
+  max-inline-size: calc(100% - 16px);
+}
+
+.workArea {
+  --overlay-width: min(clamp(310px, 35%, 420px), calc(100% - 16px));
+}
+
+.workArea > .overlay {
+  inline-size: var(--overlay-width);
+}
+
+.outlineRequestViewport {
+  display: grid;
+  justify-items: center;
+  inline-size: 100%;
+  min-inline-size: 0;
+  container-type: inline-size;
+}
+
+.outlineArea[data-uncovered] > .outlineRequestViewport {
+  box-sizing: border-box;
+  padding-inline: 0 calc(var(--overlay-width) + var(--space-xs));
+}
+
+.confirmationBrand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  padding: max(var(--space-sm), env(safe-area-inset-top))
+    max(var(--space-md), env(safe-area-inset-right)) var(--space-sm)
+    max(var(--space-md), env(safe-area-inset-left));
+}
+
+.confirmationReturn {
+  display: grid;
+  align-items: center;
+  min-block-size: var(--space-target-touch);
+}
+
+.confirmationReturnLabel {
+  display: flex;
+  min-block-size: var(--space-target-touch);
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.confirmationBody {
+  min-inline-size: 0;
+  text-align: start;
+}
+
+.confirmationActions {
+  display: grid;
+  gap: var(--space-xs);
+}

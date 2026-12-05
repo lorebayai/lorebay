@@ -18,39 +18,34 @@ aws-lc-rs.workspace = true
 axum.workspace = true
 base64.workspace = true
 clap.workspace = true
+futures-util.workspace = true
 lorebay-auth.workspace = true
 lorebay-config.workspace = true
 lorebay-core = { workspace = true, features = ["sqlite", "postgres"] }
-lorebay-core-migration = { workspace = true, features = ["sqlite", "postgres"] }
-lorebay-daemon-migration.workspace = true
-lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
+lorebay-database.workspace = true
 lorebay-http.workspace = true
 lorebay-jobs.workspace = true
-lorebay-mcp = { workspace = true, features = ["sqlite", "postgres"] }
-lorebay-problem.workspace = true
 lorebay-server = { workspace = true, features = ["sqlite", "postgres"] }
-lorebay-storage.workspace = true
 lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
-lorebay-web-api.workspace = true
-sea-orm-migration.workspace = true
-sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres"] }
-serde.workspace = true
+sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid"] }
 # Select the system trust store for SeaORM's SQLx TLS connections.
 sqlx = { workspace = true, features = ["tls-rustls-aws-lc-rs-native-roots"] }
-tokio = { workspace = true, features = ["fs", "io-util", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio = { workspace = true, features = ["fs", "io-util", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
 typed-builder.workspace = true
 url.workspace = true
 
 [dev-dependencies]
 argon2.workspace = true
-futures-util.workspace = true
+chrono.workspace = true
+lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["process"] }
+tokio = { workspace = true, features = ["net", "process"] }
+uuid.workspace = true
 
 [[test]]
 name = "api"

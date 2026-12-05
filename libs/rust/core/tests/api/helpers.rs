@@ -21,7 +21,6 @@ use lorebay_core::{
     delete_agent_file, prepare_agent_file_completion, register_agent_file,
     remove_abandoned_agent_files,
 };
-use lorebay_core_migration::Migrator;
 use lorebay_testkit::database::{postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -29,12 +28,18 @@ use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction,
     IsolationLevel, SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
-use sea_orm_migration::MigratorTrait;
+use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
+
+pub const PERSON_ID: &str = "019b0200-0000-7000-8000-000000000011";
+pub const TENANT_ID: &str = "019b0200-0000-7000-8000-000000000012";
+pub const FIRST_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000013";
+pub const SECOND_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000014";
+pub const OTHER_TENANT_ID: &str = "019b0200-0000-7000-8000-000000000015";
 
 pub const TIMEOUT: Duration = Duration::from_secs(20);
 pub const SPACE: &str = "SPACE-1";
@@ -230,10 +235,7 @@ async fn initialize_tenant(fixture: &Fixture) {
                 write,
                 &fixture.person.tenant_id,
                 &fixture.person.person_id,
-                PersonDetails::new(
-                    fixture.person.person_id.clone(),
-                    fixture.person.person_id.clone(),
-                )?,
+                PersonDetails::new("alice".to_owned(), "alice".to_owned())?,
             )
             .await?;
             Ok::<_, anyhow::Error>(())
@@ -785,9 +787,9 @@ fn fixture(database: DatabaseConnection) -> Fixture {
     let storage = Arc::new(Files::default());
     let roles = Arc::new(Identity::default());
     let person = Caller {
-        person_id: "alice".to_owned(),
+        person_id: PERSON_ID.to_owned(),
         agent_name: None,
-        tenant_id: "team".to_owned(),
+        tenant_id: TENANT_ID.to_owned(),
     };
     let agent = Caller {
         agent_name: Some("research".to_owned()),
@@ -848,4 +850,13 @@ fn state(
             .build(),
     )
     .unwrap()
+}
+
+struct Migrator;
+
+#[async_trait::async_trait]
+impl MigratorTrait for Migrator {
+    fn migrations() -> Vec<Box<dyn MigrationTrait>> {
+        lorebay_core::migrations()
+    }
 }

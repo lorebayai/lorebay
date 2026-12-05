@@ -1,0 +1,69 @@
+use sea_orm_migration::prelude::*;
+use sea_orm_migration::schema::{
+    big_integer, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+};
+
+use super::identifiers::*;
+
+#[derive(DeriveMigrationName)]
+pub(crate) struct Migration;
+
+#[async_trait::async_trait]
+impl MigrationTrait for Migration {
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        manager.create_table(tenant()).await?;
+        manager.create_table(tenant_slug()).await?;
+        manager.create_table(person()).await?;
+        Ok(())
+    }
+}
+
+fn tenant() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceTenant::Table)
+        .col(uuid(SpaceTenant::Id).primary_key())
+        .col(text(SpaceTenant::Name))
+        .col(text(SpaceTenant::Slug))
+        .col(uuid(SpaceTenant::CreatorPersonId))
+        .col(timestamp_with_time_zone(SpaceTenant::CreatedAt))
+        .col(big_integer(SpaceTenant::NextSpaceNumber).default(1))
+        .to_owned()
+}
+
+fn tenant_slug() -> TableCreateStatement {
+    Table::create()
+        .table(SpaceTenantSlug::Table)
+        .col(text(SpaceTenantSlug::Slug).primary_key())
+        .col(uuid(SpaceTenantSlug::TenantId))
+        .col(timestamp_with_time_zone_null(SpaceTenantSlug::RetiredAt))
+        .foreign_key(
+            ForeignKey::create()
+                .from(SpaceTenantSlug::Table, SpaceTenantSlug::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}
+
+fn person() -> TableCreateStatement {
+    Table::create()
+        .table(SpacePerson::Table)
+        .col(uuid(SpacePerson::Id).primary_key())
+        .col(uuid(SpacePerson::TenantId))
+        .col(text(SpacePerson::Username))
+        .col(text(SpacePerson::Name))
+        .col(timestamp_with_time_zone(SpacePerson::CreatedAt))
+        .col(timestamp_with_time_zone_null(SpacePerson::RemovedAt))
+        .index(
+            Index::create()
+                .name("space_person_tenant_username")
+                .unique()
+                .col(SpacePerson::TenantId)
+                .col(SpacePerson::Username),
+        )
+        .foreign_key(
+            ForeignKey::create()
+                .from(SpacePerson::Table, SpacePerson::TenantId)
+                .to(SpaceTenant::Table, SpaceTenant::Id),
+        )
+        .to_owned()
+}

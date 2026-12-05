@@ -1,0 +1,92 @@
+.people {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  min-block-size: 0;
+}
+.peoplePanel {
+  --side-panel-width: 35rem;
+}
+
+.people[data-phone] {
+  padding: var(--space-md);
+  overflow: auto;
+}
+
+.peopleSummary,
+.peopleFilters,
+.groupControl,
+.peopleGroupHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-sm);
+}
+
+.groupControl {
+  flex-wrap: nowrap;
+  min-inline-size: 0;
+  gap: var(--space-xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.groupControl .groupSelect {
+  inline-size: fit-content;
+}
+
+.people[data-phone] .peopleFilterChips {
+  min-block-size: var(--space-target-touch);
+}
+
+.people[data-phone] .peopleSummary {
+  display: grid;
+}
+
+.peopleGroupHead h3 {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-xs);
+  margin: 0;
+  color: var(--color-on-surface);
+  font: var(--type-headline-sm);
+}
+
+.peopleGroupHead h3 span {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.peopleAges {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+}
+
+.peopleRows {
+  margin-block-start: var(--space-xs);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+.peopleTitle {
+  margin: 0;
+  font: var(--type-headline-md);
+}
+.summary {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.readOnlyRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+  overflow-wrap: anywhere;
+}
+
+.readOnlyCopy {
+  display: grid;
+  gap: var(--space-2xs);
+}

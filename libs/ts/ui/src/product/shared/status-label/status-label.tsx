@@ -91,6 +91,12 @@ const statuses = {
       "word",
     ],
   },
+  verified: {
+    checked: ["Checked", "on"],
+    "claimed-pass": ["Claimed pass", "neutral"],
+    failed: ["Failed", "off"],
+    "not-run": ["Not run", "neutral"],
+  },
   knowledge: {
     "to-review": ["To review", "info"],
     current: ["Current", "on"],

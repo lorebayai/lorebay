@@ -475,7 +475,7 @@ async fn get_task_fails_as_not_found_when_space_has_another_tenant() {
         fixture.space().await;
         let task = fixture.task("Keep tenant private").await;
         let outside = Caller {
-            tenant_id: "other".to_owned(),
+            tenant_id: helpers::OTHER_TENANT_ID.to_owned(),
             ..fixture.agent.clone()
         };
         let roles_before = fixture.roles.0.load(Ordering::Relaxed);

@@ -20,24 +20,24 @@ export const photoLabel =
   "Photo crop. Drag or use the arrow keys to move it. Use plus and minus to zoom.";
 
 export function useCropFile() {
+  const [file, saveFile] = useState<File>();
   const [saved, setSaved] = useState<{
     src: string;
     name: string;
     size: number;
   }>();
-  useEffect(
-    () => () => {
-      if (saved) URL.revokeObjectURL(saved.src);
-    },
-    [saved],
-  );
-  function saveFile(file: File) {
-    setSaved({
-      src: URL.createObjectURL(file),
-      name: file.name,
-      size: file.size,
+  useEffect(() => {
+    if (!file) return;
+    const src = URL.createObjectURL(file);
+    let active = true;
+    queueMicrotask(() => {
+      if (active) setSaved({ src, name: file.name, size: file.size });
     });
-  }
+    return () => {
+      active = false;
+      URL.revokeObjectURL(src);
+    };
+  }, [file]);
   return { saved, saveFile };
 }
 

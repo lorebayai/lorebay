@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, Permissions};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
 use reqwest::{Client, StatusCode};
@@ -27,13 +27,13 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
     let dotenv = server.directory.path().join("probe.env");
     fs::write(
         &config,
-        json!({"users_file": "/unused/users", "listen_address": "127.0.0.1:0"}).to_string(),
+        json!({"database_url":format!("sqlite:{}", server.directory.path().join("probe.sqlite3").display()), "org":{"name":"Team", "slug":"team"}, "listen_address": "127.0.0.1:0"}).to_string(),
     )
     .unwrap();
     fs::write(
         &dotenv,
         format!(
-            "LOREBAYD__LISTEN_ADDRESS=0.0.0.0:{}\n",
+            "LOREBAY__LISTEN_ADDRESS=0.0.0.0:{}\n",
             server.address.port()
         ),
     )
@@ -309,12 +309,13 @@ async fn assert_migration_conflict_unchanged(table: &str) {
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.contains(table), "{error}");
     assert!(error.contains("already exists"), "{error}");
-    let setting = if directory.database_url().is_some() {
-        "database_url".to_owned()
-    } else {
-        data.join("lorebay.sqlite3").display().to_string()
-    };
-    assert!(error.contains(&setting), "{error}");
+    assert!(error.contains("database_url"), "{error}");
+    if directory.database_url().is_none() {
+        assert!(
+            !error.contains(&data.join("lorebay.sqlite3").display().to_string()),
+            "SQLite URL path leaked"
+        );
+    }
     assert_eq!(directory_contents(&data), before);
     let database = directory.open_database().await;
     let tables = table_names(&database).await;
@@ -389,21 +390,47 @@ async fn write_conflicting_table(database: &DatabaseConnection, table: &str) {
 
 async fn assert_migration_histories(path: &Path) {
     let database = connect_without_foreign_keys(path).await;
-    for (table, version) in [
-        ("space_migration", "m20261125_000001_create_space_tables"),
-        ("seaql_migrations", "m20261125_000001_create_product_tables"),
-    ] {
-        let rows = database
-            .query_all(
-                Query::select()
-                    .column(Alias::new("version"))
-                    .from(Alias::new(table)),
-            )
-            .await
-            .unwrap();
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].try_get::<String>("", "version").unwrap(), version);
-    }
+    let rows = database
+        .query_all(
+            Query::select()
+                .column(Alias::new("version"))
+                .from(Alias::new("lorebay_migration"))
+                .order_by(Alias::new("version"), Order::Asc),
+        )
+        .await
+        .unwrap();
+    let actual: Vec<String> = rows
+        .into_iter()
+        .map(|row| row.try_get("", "version").unwrap())
+        .collect();
+    let expected = [
+        "01_create_tenancy",
+        "02_create_accounts",
+        "03_create_agents",
+        "04_create_spaces",
+        "05_create_tasks",
+        "06_create_knowledge",
+        "07_create_requests",
+        "08_create_files",
+        "09_create_events",
+        "10_create_storage",
+        "11_create_http",
+        "12_create_jobs",
+        "13_create_live",
+        "14_create_notifications",
+        "15_create_audit",
+        "16_create_sign_up",
+        "17_create_profile",
+        "18_create_server",
+    ]
+    .map(|suffix| format!("m20261201_{suffix}"));
+    assert_eq!(actual, expected);
+    let tables = table_names(&database).await;
+    assert!(
+        !tables
+            .iter()
+            .any(|name| name == "space_migration" || name == "seaql_migrations")
+    );
     for table in ["space", "space_person"] {
         let rows = database
             .query_all(
@@ -496,7 +523,7 @@ async fn assert_earlier_release_refusal(config: &Path, data: &Path, database_url
     assert_eq!(output.status.code(), Some(1));
     let error = String::from_utf8(output.stderr).unwrap();
     assert_earlier_release_message(&error, data, database_url);
-    assert!(!error.contains("lorebayd ready"), "{error}");
+    assert_no_ready_log(&output.stdout);
     let after = directory_contents(data);
     assert_eq!(
         after.keys().collect::<Vec<_>>(),
@@ -526,10 +553,11 @@ fn assert_earlier_release_message(error: &str, data: &Path, database_url: Option
             url.path().trim_start_matches('/')
         )
     } else {
-        format!(
-            "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
-            data.display()
-        )
+        assert!(
+            !error.contains(&data.display().to_string()),
+            "SQLite path leaked"
+        );
+        "The SQLite database selected by database_url was written by an earlier release. Start with an empty SQLite database; the users file recreates the accounts.".to_owned()
     };
     assert!(
         error.contains(&expected),
@@ -565,7 +593,8 @@ async fn executable_config(directory: &Path, data: &Path, database_url: Option<S
             "public_url": "http://127.0.0.1:8080",
             "users_file": users,
             "data_directory": data,
-            "database_url": database_url,
+            "database_url": database_url.unwrap_or_else(|| format!("sqlite:{}", data.join("lorebay.sqlite3").display())),
+            "org": {"name":"Team", "slug":"team"},
         })
         .to_string(),
     )
@@ -581,13 +610,13 @@ async fn start_executable(config: &Path) -> Child {
         .env_clear()
         .env("TOKIO_WORKER_THREADS", "2")
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
         .kill_on_drop(true)
         .spawn()
         .unwrap();
     let address = timeout(STARTUP_TIMEOUT, async {
-        let mut lines = BufReader::new(child.stderr.as_mut().unwrap()).lines();
+        let mut lines = BufReader::new(child.stdout.as_mut().unwrap()).lines();
         loop {
             let line = lines
                 .next_line()
@@ -663,13 +692,55 @@ async fn startup_refuses_empty_users_file() {
         "{error}"
     );
     assert!(error.contains("at least one user"), "{error}");
-    assert!(!error.contains("lorebayd ready"), "{error}");
+    assert_no_ready_log(&output.stdout);
     assert!(!data.join("signing.key").exists());
     assert!(!data.join("file-url-signing.key").exists());
 }
 
 #[tokio::test]
-async fn startup_refuses_reserved_tenant_slug() {
+async fn startup_refuses_invalid_org_name() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    for name in [String::new(), "   ".to_owned(), "a".repeat(257)] {
+        settings["org"]["name"] = json!(name);
+        let output = refused_config(&config, &settings).await;
+        assert!(String::from_utf8_lossy(&output.stderr).contains("org.name"));
+        assert!(!data.exists());
+    }
+}
+
+#[tokio::test]
+async fn startup_refuses_transient_database_url() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    for url in [
+        "sqlite::memory:",
+        "sqlite://:memory:",
+        "sqlite:",
+        "sqlite:file:",
+        "sqlite:transient?mode=memory",
+        "sqlite:transient?vfs=memdb",
+        "sqlite:file:transient?mode=memory",
+        "sqlite:file:transient%3Fmode=memory",
+        "sqlite:file:transient%3Fvfs=memdb",
+        "sqlite:file::memory:",
+        "sqlite:file:transient%3Fm%256Fde=mem%256Fry",
+    ] {
+        settings["database_url"] = json!(url);
+        let output = refused_config(&config, &settings).await;
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("database_url"), "{url}: {error}");
+        assert!(error.contains("persistent database"), "{url}: {error}");
+        assert!(!data.exists());
+    }
+}
+
+#[tokio::test]
+async fn startup_refuses_reserved_org_slug() {
     let directory = TempDir::new().unwrap();
     let data = directory.path().join("data");
     let config = executable_config(directory.path(), &data, None).await;
@@ -702,9 +773,9 @@ async fn startup_refuses_reserved_tenant_slug() {
     {
         let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
         if index % 2 == 0 {
-            settings["tenant_slug"] = json!(slug);
+            settings["org"]["slug"] = json!(slug);
         } else {
-            settings.as_object_mut().unwrap().remove("tenant_slug");
+            settings["org"].as_object_mut().unwrap().remove("slug");
         }
         fs::write(&config, settings.to_string()).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_lorebayd"));
@@ -714,7 +785,7 @@ async fn startup_refuses_reserved_tenant_slug() {
             .env_clear()
             .env("TOKIO_WORKER_THREADS", "2");
         if index % 2 != 0 {
-            command.env("LOREBAYD__TENANT_SLUG", slug);
+            command.env("LOREBAY__ORG__SLUG", slug);
         }
         let output = timeout(TEST_TIMEOUT, command.output())
             .await
@@ -722,8 +793,84 @@ async fn startup_refuses_reserved_tenant_slug() {
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{slug}");
         let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.contains("tenant_slug"), "{slug}: {error}");
-        assert!(!error.contains("lorebayd ready"), "{slug}: {error}");
+        assert!(error.contains("org.slug"), "{slug}: {error}");
+        assert_no_ready_log(&output.stdout);
     }
     assert!(!data.exists());
+}
+
+mod migrations;
+
+fn assert_no_ready_log(output: &[u8]) {
+    for line in String::from_utf8_lossy(output).lines() {
+        if let Ok(entry) = serde_json::from_str::<Value>(line) {
+            assert!(
+                !(entry["fields"]["message"] == "ready"
+                    && entry["target"]
+                        .as_str()
+                        .is_some_and(|target| target.starts_with("lorebay_server"))),
+                "server logged ready before refusing startup"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn startup_refuses_missing_required_key_naming_it() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings.as_object_mut().unwrap().remove("database_url");
+    let output = refused_config(&config, &settings).await;
+    assert!(String::from_utf8_lossy(&output.stderr).contains("database_url"));
+    assert!(!data.exists());
+}
+
+#[tokio::test]
+async fn unknown_config_key_fails_startup_with_its_key() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["identity"] = json!({"unknown": true});
+    let output = refused_config(&config, &settings).await;
+    assert!(String::from_utf8_lossy(&output.stderr).contains("identity.unknown"));
+    assert!(!data.exists());
+}
+
+#[tokio::test]
+async fn startup_refuses_users_file_without_bootstrap_org() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let config = executable_config(directory.path(), &data, None).await;
+    let mut settings: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+    settings["org"] = json!({"bootstrap": false});
+    let output = refused_config(&config, &settings).await;
+    assert!(String::from_utf8_lossy(&output.stderr).contains("users_file"));
+    assert!(!data.exists());
+    settings.as_object_mut().unwrap().remove("users_file");
+    fs::write(&config, settings.to_string()).unwrap();
+    let mut child = start_executable(&config).await;
+    stop_executable(&mut child).await;
+}
+
+async fn refused_config(config: &Path, settings: &Value) -> Output {
+    fs::write(config, settings.to_string()).unwrap();
+    let output = timeout(
+        TEST_TIMEOUT,
+        Command::new(env!("CARGO_BIN_EXE_lorebayd"))
+            .arg("--config")
+            .arg(config)
+            .env_clear()
+            .env("TOKIO_WORKER_THREADS", "2")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!output.status.success());
+    assert_no_ready_log(&output.stdout);
+    output
 }

@@ -1,0 +1,349 @@
+.controls,
+.actions,
+.requestMeta,
+.reference,
+.outcome,
+.allTools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.group h2 span,
+.indexMeta,
+.indexTarget,
+.subdued,
+.evidence {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.subdued,
+.evidence {
+  margin: 0;
+}
+
+.approval {
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.approvalTerms {
+  display: grid;
+  gap: var(--space-2xs);
+  padding: var(--space-md);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface-sunken);
+}
+
+.approvalTerms strong {
+  font: var(--type-headline-lg);
+  font-variant-numeric: tabular-nums;
+}
+
+.approvalTerms span,
+.reviewEvidence p {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.approval[data-focused] .approvalTerms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  padding: 0;
+}
+
+.approval[data-focused] .approvalTerms strong {
+  font: var(--type-headline-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.approval[data-focused] .approvalTerms span {
+  color: var(--color-on-surface);
+  font: var(--type-body-lg);
+}
+
+.reviewEvidence h3,
+.reviewEvidence p {
+  margin-block: 0 var(--space-xs);
+}
+
+.goalChecks {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.goalChecks > li {
+  display: grid;
+  gap: var(--space-2xs);
+  padding-block: var(--space-xs);
+  border-block-end: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.goalFinding {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, var(--space-reading-max));
+  gap: var(--space-xs);
+  font: var(--type-body-sm);
+}
+
+.confirmationActions {
+  position: sticky;
+  inset-block-end: 0;
+  padding-block-start: var(--space-2xs);
+  background: var(--color-surface-raised);
+}
+
+.confirmationActions[data-phone]:not([data-measuring]) {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.confirmationActions[data-phone]:not([data-measuring]) > button {
+  inline-size: 100%;
+}
+
+.objectCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-md);
+  padding: var(--space-sm) var(--space-md);
+  border: var(--space-border) solid var(--color-outline-subtle);
+  border-radius: var(--radius-lg);
+}
+
+.objectCard[data-preview] {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.objectThumb {
+  inline-size: 72px;
+}
+
+.excerptTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.excerptTitle > svg {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.excerptTitle p {
+  color: var(--color-on-surface-muted);
+}
+
+.excerpt {
+  max-inline-size: 34rem;
+  margin: 0;
+}
+
+.objectWords {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.objectWords strong {
+  color: var(--color-on-surface);
+  font-weight: 600;
+}
+
+.diffEnd {
+  display: block;
+  min-block-size: 1px;
+}
+
+:global([data-request-phone-pane]) .objectCard {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:global([data-request-phone-pane]) .objectCard[data-preview] {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+:global([data-request-phone-pane]) .resultLink {
+  grid-column: 1 / -1;
+  min-block-size: 48px;
+}
+
+:global([data-request-phone-pane]) .actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:global([data-request-phone-pane]) .actions > [data-progress] {
+  order: -1;
+  text-align: center;
+}
+
+.changeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--space-sm);
+}
+
+.changeHead > :last-child {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.changeHead > [data-settled] {
+  color: var(--color-on-surface);
+}
+
+.actions[data-change] {
+  margin-block-start: var(--space-sm);
+}
+
+.editor[data-size="compact"] {
+  margin-block-start: var(--space-sm);
+}
+
+.editor[data-focused] {
+  inline-size: 100%;
+  gap: var(--space-sm);
+}
+
+.focusedField {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  font: var(--type-label-md);
+}
+
+.editor[data-task-change] {
+  --field-required-marker: none;
+
+  gap: var(--space-sm);
+}
+
+.taskChangeTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.taskChangeTag {
+  overflow-wrap: break-word;
+}
+
+.taskChangeHint {
+  margin: 0;
+}
+
+.fullChoice {
+  --select-width: 100%;
+
+  inline-size: 100%;
+  min-block-size: var(--space-control-lg);
+}
+
+@media (width <= 640px) {
+  .editor[data-focused] {
+    --input-height: var(--space-2xl);
+    --input-typography: var(--type-body-lg);
+  }
+
+  .fullChoice {
+    min-block-size: var(--space-2xl);
+  }
+}
+
+.checks {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-xs);
+}
+
+.checks > li > :first-child {
+  margin-block-start: 0.2em;
+}
+
+.effects {
+  display: grid;
+  gap: var(--space-2xs);
+  padding-block-start: var(--space-sm);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+.effects > p {
+  margin: 0;
+}
+
+.checkWords {
+  display: grid;
+  gap: var(--space-2xs);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.checkWords > :not(:first-child) {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+}
+
+:global([data-request-phone-pane]) .actions[data-change] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+}
+
+:global([data-request-phone-pane]) .editor {
+  inline-size: 100%;
+}
+
+.actions[data-stacked] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+}
+
+.actions[data-fill] > * {
+  flex: 1 1 0;
+  min-inline-size: min(100%, 8rem);
+}
+
+.actions[data-sticky] {
+  position: sticky;
+  z-index: 1;
+  inset-block-end: 0;
+  background: var(--color-surface-raised);
+}
+
+.recordHandoff {
+  display: contents;
+  --full-page-action-typography: var(--type-label-md);
+}
+
+@media (width <= 640px), (pointer: coarse) {
+  .recordHandoff {
+    --full-page-action-typography: var(--type-label-button-touch);
+  }
+}

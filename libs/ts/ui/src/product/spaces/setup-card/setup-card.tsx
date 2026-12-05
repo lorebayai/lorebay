@@ -11,6 +11,8 @@ import {
 } from "react";
 import { Button } from "../../../primitives/button";
 import { Card } from "../../../primitives/card";
+import { CopyButton } from "../../../primitives/copy-button";
+import { ClipboardCompletion } from "../../../primitives/copy-button/clipboard-completion";
 import {
   Toast,
   ToastAction,
@@ -21,7 +23,7 @@ import {
 import { Tray, TrayHeader } from "../../../primitives/tray";
 import { VisuallyHidden } from "../../../primitives/visually-hidden";
 import {
-  SetupSteps,
+  SetupStepsContent,
   type SetupActivity,
   type SetupStepsProps,
 } from "./setup-steps";
@@ -46,36 +48,43 @@ export type SetupCardProps = Pick<
   headingLevel?: 2 | 3 | 4 | 5 | 6;
 };
 
-function reducedMotion() {
-  return (
-    document.documentElement.dataset.motion === "reduce" ||
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
-}
-
 function afterFoldFocus(
+  fold: HTMLElement | null,
   target: RefObject<HTMLElement | null>,
   stillApplies?: () => boolean,
 ) {
   const start = document.activeElement;
+  const duration =
+    fold && getComputedStyle(fold).transitionDuration.split(",")[0]?.trim();
+  const delay = duration
+    ? Number.parseFloat(duration) * (duration.endsWith("ms") ? 1 : 1000)
+    : 0;
   let moved = false;
   function trackFocus(event: FocusEvent) {
     if (event.target !== start && event.target !== document.body) moved = true;
   }
-  document.addEventListener("focusin", trackFocus);
-  const timer = window.setTimeout(
-    () => {
-      document.removeEventListener("focusin", trackFocus);
-      if (!moved && (stillApplies?.() ?? true)) {
-        target.current?.focus({ preventScroll: true });
-      }
-    },
-    reducedMotion() ? 0 : 260,
-  );
-  return () => {
+  function finish() {
+    cancel();
+    if (!moved && (stillApplies?.() ?? true)) {
+      target.current?.focus({ preventScroll: true });
+    }
+  }
+  function finishFold(event: TransitionEvent) {
+    if (event.target === fold && event.propertyName === "grid-template-rows") {
+      finish();
+    }
+  }
+  function cancel() {
     window.clearTimeout(timer);
     document.removeEventListener("focusin", trackFocus);
-  };
+    fold?.removeEventListener("transitionend", finishFold);
+    fold?.removeEventListener("transitioncancel", finishFold);
+  }
+  document.addEventListener("focusin", trackFocus);
+  fold?.addEventListener("transitionend", finishFold);
+  fold?.addEventListener("transitioncancel", finishFold);
+  const timer = window.setTimeout(finish, delay);
+  return cancel;
 }
 
 export function SetupCard({
@@ -96,6 +105,7 @@ export function SetupCard({
 
   const [hidden, setHidden] = useState(defaultHidden);
   const [activity, setActivity] = useState<SetupActivity>();
+  const [copyPrompt, setCopyPrompt] = useState(() => ({ value: joinPrompt }));
   const [message, setMessage] = useState("");
   const [manualPrompt, setManualPrompt] = useState<string>();
   const [announcement, setAnnouncement] = useState("");
@@ -107,10 +117,23 @@ export function SetupCard({
   const outgoingActionOwnedFocus = useRef(false);
   const visibilityFocus = useRef<"hide" | "undo" | undefined>(undefined);
   const hideToast = useRef<string | undefined>(undefined);
-  const busy = useRef(false);
-  const copiedPrompt = useRef(false);
+  const busy = useRef<"connect" | typeof copyPrompt>(undefined);
+  const copiedPrompt = useRef<typeof copyPrompt>(undefined);
+  const currentPrompt = useRef(copyPrompt);
+  if (copyPrompt.value !== joinPrompt) {
+    setCopyPrompt({ value: joinPrompt });
+    if (activity !== "connecting") setActivity(undefined);
+    setManualPrompt(undefined);
+    setMessage("");
+    setAnnouncement("");
+  }
   const complete = step === "complete";
   const collapsed = hidden || complete;
+
+  useLayoutEffect(() => {
+    currentPrompt.current = copyPrompt;
+    if (busy.current !== "connect") busy.current = undefined;
+  }, [copyPrompt]);
 
   const actionRef = useCallback((node: HTMLButtonElement | null) => {
     if (!node && nextAction.current) {
@@ -161,19 +184,20 @@ export function SetupCard({
       toaster.dismiss(hideToast.current);
       hideToast.current = undefined;
     }
-    const joinedAfterCopy = copiedPrompt.current;
-    copiedPrompt.current = false;
+    const joinedAfterCopy = copiedPrompt.current === copyPrompt;
+    copiedPrompt.current = undefined;
     if (hidden) return;
 
     if (joinedAfterCopy)
       toaster(`${steps.data.agent} joined ${steps.data.space}.`);
     if (cardOwnsFocus) {
-      return afterFoldFocus(focusAfterExit);
+      return afterFoldFocus(fold.current, focusAfterExit);
     }
   }, [
     complete,
     focusAfterExit,
     hidden,
+    copyPrompt,
     step,
     steps.data.agent,
     steps.data.space,
@@ -185,6 +209,7 @@ export function SetupCard({
     visibilityFocus.current = undefined;
     if (complete || !intent) return;
     return afterFoldFocus(
+      fold.current,
       intent === "hide" ? focusAfterExit : hideButton,
       () => previousStep.current !== "complete",
     );
@@ -211,7 +236,7 @@ export function SetupCard({
 
   async function connect() {
     if (busy.current || !onConnect) return;
-    busy.current = true;
+    busy.current = "connect";
     setMessage("");
     setActivity("connecting");
     try {
@@ -222,32 +247,35 @@ export function SetupCard({
     } catch {
       setMessage("Couldn’t connect your tool. Try again.");
     } finally {
-      busy.current = false;
+      busy.current = undefined;
       setActivity(undefined);
     }
   }
 
-  async function copy() {
-    if (busy.current || activity === "copied") return;
-    busy.current = true;
-    const resumeActivity = activity === "waiting" ? activity : undefined;
-    setMessage("");
-    setManualPrompt(undefined);
-    setActivity("copying");
-    try {
-      await navigator.clipboard.writeText(joinPrompt);
-    } catch {
-      setActivity(resumeActivity);
+  function finishCopy(result: "copied" | "failed") {
+    if (currentPrompt.current !== copyPrompt || busy.current !== copyPrompt)
+      return;
+    busy.current = undefined;
+    copiedPrompt.current = copyPrompt;
+    if (result === "failed") {
+      setActivity("waiting");
       setMessage("Couldn’t copy the join prompt. Copy it from below.");
       setManualPrompt(joinPrompt);
-      return;
-    } finally {
-      busy.current = false;
+    } else {
+      setActivity("copied");
+      setAnnouncement(`Join prompt copied. Paste it in ${steps.data.tool}.`);
     }
-    copiedPrompt.current = true;
-    setActivity("copied");
-    setAnnouncement(`Join prompt copied. Paste it in ${steps.data.tool}.`);
-    onJoinPromptCopied?.();
+    void Promise.resolve()
+      .then(onJoinPromptCopied)
+      .catch(() => {
+        if (currentPrompt.current === copyPrompt) {
+          setMessage((current) =>
+            [current, "Couldn’t advance setup. Try again."]
+              .filter(Boolean)
+              .join(" "),
+          );
+        }
+      });
   }
 
   const count = displayedStep === "join" ? "1" : "0";
@@ -282,7 +310,7 @@ export function SetupCard({
               }
             />
             <Card>
-              <SetupSteps
+              <SetupStepsContent
                 {...steps}
                 step={displayedStep}
                 activity={activity}
@@ -292,12 +320,43 @@ export function SetupCard({
                     void connect();
                   })
                 }
-                onCopy={() => {
-                  void copy();
-                }}
+                joinAction={
+                  <ClipboardCompletion value={finishCopy}>
+                    <CopyButton
+                      key={joinPrompt}
+                      ref={actionRef}
+                      text={joinPrompt}
+                      variant="primary"
+                      label="Copy the join prompt"
+                      copiedLabel={
+                        activity === "copied"
+                          ? "Copied"
+                          : "Copy the join prompt"
+                      }
+                      failedLabel="Copy the join prompt"
+                      disabled={activity === "copying" || activity === "copied"}
+                      aria-busy={activity === "copying" || undefined}
+                      focusableWhenDisabled
+                      announce={false}
+                      onClick={(event) => {
+                        if (busy.current || activity === "copied") {
+                          event.preventDefault();
+                          return;
+                        }
+                        busy.current = copyPrompt;
+                        setMessage("");
+                        setManualPrompt(undefined);
+                        setAnnouncement("");
+                        setActivity("copying");
+                      }}
+                    />
+                  </ClipboardCompletion>
+                }
                 actionRef={actionRef}
                 message={message}
-                manualPrompt={manualPrompt}
+                manualPrompt={
+                  manualPrompt === joinPrompt ? manualPrompt : undefined
+                }
               />
             </Card>
           </Tray>

@@ -5,7 +5,7 @@ use url::Url;
 
 use crate::helpers::{REDIRECT_URI, Server, api, create_space, oauth, request, space_path};
 
-use super::helpers::{Gate, postgres, send, wait, wait_for_cleanup};
+use super::helpers::{Gate, expire_client, postgres, send, wait, wait_for_cleanup};
 
 #[tokio::test]
 async fn authorize_client_keeps_first_code_when_cleanup_contends() {
@@ -13,14 +13,17 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
         return;
     }
     let server = Server::configured(|config| {
-        config.credential_cleanup_interval_seconds = 1;
-        config.unused_client_lifetime_seconds = 5;
+        config["credential_cleanup_interval_seconds"] = json!(1);
+        config["unused_client_lifetime_seconds"] = json!(5);
     })
     .await;
     let gate = Gate::authorization(&server).await;
     let person = server.tokens().await;
     create_space(&server, &person, "Team", "Shared work").await;
     let client = server.register_client("Concurrent consent").await;
+    let cleanup = Gate::credential_cleanup(&server).await;
+    expire_client(&server, &client).await;
+    wait(&server, 1).await;
     let approval = send(
         &server,
         &person,
@@ -30,8 +33,9 @@ async fn authorize_client_keeps_first_code_when_cleanup_contends() {
             "code_challenge":"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
             "code_challenge_method":"S256", "decision":"approve", "agent_name":"Concurrent agent"}),
     );
-    wait(&server, 1).await;
-    wait_for_cleanup(&server, &client).await;
+    wait(&server, 2).await;
+    cleanup.release().await;
+    wait_for_cleanup(&server).await;
     gate.release().await;
     let approval = approval.await.unwrap();
     assert_eq!(approval.status(), StatusCode::OK);

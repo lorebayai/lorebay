@@ -5,6 +5,7 @@ use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_person_request as person_request};
 use crate::operation::OperationAccess;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepository};
@@ -104,8 +105,13 @@ pub async fn read_person_request_with_space(
             let access = OperationAccess::Read(state, handle);
             let space = check_space(access, caller, space, READ_ROLES).await?;
             let number = parse_key("RQ", key).ok_or(PersonRequestError::NotFound)?;
-            let request =
-                person_request_result(&caller.tenant_id, handle, &space.space.id, number).await?;
+            let request = person_request_result(
+                &caller.tenant_id,
+                handle,
+                &space.space.id.to_string(),
+                number,
+            )
+            .await?;
             Ok((request, space.space.into()))
         })
         .await
@@ -121,7 +127,10 @@ async fn submit_request(
     let wait = matches!(source, PersonRequestSource::WaitingTask(_));
     let (space_id, task) = submission_space(write, caller, source).await?;
     let mut model = proposed_model(write.transaction(), caller, &space_id, content).await?;
-    model.from_task_id = task.as_ref().map(|(id, _)| id.clone());
+    model.from_task_id = task
+        .as_ref()
+        .map(|(id, _)| require_stored_id(id))
+        .transpose()?;
     model.number = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
@@ -129,7 +138,7 @@ async fn submit_request(
         .await?;
     let number = model.number;
     if wait && let Some((id, _)) = &task {
-        wait_for_request(write, caller, id, &model.id, number).await?;
+        wait_for_request(write, caller, id, &model.id.to_string(), number).await?;
     }
     PersonRequestRepository::builder()
         .connection(write.transaction())
@@ -164,9 +173,9 @@ pub(super) async fn person_request_result(
         handle.transaction(),
         tenant,
         &[
-            Some(row.model.requested_by.clone()),
-            row.model.decided_by.clone(),
-            row.model.revised_by.clone(),
+            Some(row.model.requested_by.to_string()),
+            row.model.decided_by.map(|id| id.to_string()),
+            row.model.revised_by.map(|id| id.to_string()),
         ]
         .into_iter()
         .flatten()
@@ -183,7 +192,7 @@ pub(super) async fn person_request_result(
         .as_ref()
         .map(|id| {
             names
-                .get(id)
+                .get(&id.to_string())
                 .cloned()
                 .ok_or_else(|| anyhow::anyhow!("Person name is missing"))
         })
@@ -196,7 +205,7 @@ pub(super) async fn person_request_result(
             .map(|number| super::key::format_key("TK", number)),
         base_version: row.model.base_version,
         decided_by,
-        decided_at: row.model.decided_at,
+        decided_at: row.model.decided_at.map(wire_time),
         reject_reason: row.model.reject_reason,
         base_name: row.model.base_name,
     })
@@ -211,7 +220,7 @@ async fn submission_space(
         PersonRequestSource::Space(key) => {
             let space = check_space(write.access(), caller, key, WRITE_ROLES).await?;
             caller.person()?;
-            Ok((space.space.id, None))
+            Ok((space.space.id.to_string(), None))
         }
         PersonRequestSource::Task(target) | PersonRequestSource::WaitingTask(target) => {
             caller.agent()?;
@@ -221,7 +230,10 @@ async fn submission_space(
                 target.check(TaskAction::SubmitPersonRequest),
             )
             .await?;
-            Ok((task.space_id, Some((task.id, task.title))))
+            Ok((
+                task.space_id.to_string(),
+                Some((task.id.to_string(), task.title)),
+            ))
         }
     }
 }
@@ -262,10 +274,10 @@ async fn proposed_model(
     };
     Ok(person_request::Model {
         id: primary_key(),
-        space_id: space.to_owned(),
+        space_id: require_stored_id(space)?,
         number: 0,
         action: action.to_owned(),
-        knowledge_id: entry.as_ref().map(|entry| entry.id.clone()),
+        knowledge_id: entry.as_ref().map(|entry| entry.id),
         base_version: entry.as_ref().map(|entry| entry.latest_version),
         base_name: entry.map(|entry| entry.name),
         revision: 1,
@@ -275,14 +287,14 @@ async fn proposed_model(
         new_name: name,
         new_summary: summary,
         new_content: content,
-        requested_by: caller.person_id.clone(),
+        requested_by: require_stored_id(&caller.person_id)?,
         requester_agent_name: caller.agent_name.clone(),
         from_task_id: None,
         status: "pending".to_owned(),
         decided_by: None,
         decided_at: None,
         reject_reason: None,
-        created_at: now_millis()?,
+        created_at: stored_time(now_millis()?)?,
     })
 }
 
@@ -304,9 +316,9 @@ async fn wait_for_request(
         return Err(super::TaskAccessError::StateInvalid(task.state).into());
     }
     task.state = "waiting".to_owned();
-    super::task_state::record_state_change(&mut task, caller, now_millis()?);
+    super::task_state::record_state_change(&mut task, caller, now_millis()?)?;
     task.state_reason = Some(format!("Waiting on request RQ-{number}"));
-    task.waiting_request_id = Some(request_id.to_owned());
+    task.waiting_request_id = Some(require_stored_id(request_id)?);
     repository
         .update(task.into_active_model().reset_all())
         .await?;

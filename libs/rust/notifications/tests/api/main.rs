@@ -1,0 +1,18 @@
+//! Notifications API scenarios.
+
+mod account_notices;
+mod batching;
+mod delivery;
+mod digest;
+mod footers;
+mod helpers;
+mod inbox;
+mod mailgun;
+mod pipeline;
+mod preferences;
+mod recovery;
+mod registry;
+mod relay;
+mod retention;
+mod tenancy;
+mod unsubscribe;

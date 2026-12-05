@@ -12,6 +12,7 @@ import { Icon } from "../../../icon";
 import { PhoneSheet, PhoneSheetContent } from "../../../patterns/phone-sheet";
 import { Button } from "../../../primitives/button";
 import { CopyButton } from "../../../primitives/copy-button";
+import { ClipboardCompletion } from "../../../primitives/copy-button/clipboard-completion";
 import {
   Dialog,
   DialogBackdrop,
@@ -108,6 +109,10 @@ type Interaction = {
 };
 
 type TokenCopyIntent = "copy" | "copy-and-close";
+type TokenCopy = {
+  intent: TokenCopyIntent;
+  onDismiss: SharedProps["onDismiss"];
+};
 
 export function SecretOnceField(props: SecretOnceFieldProps) {
   const { secret, returnFocus, onDismiss } = props;
@@ -132,8 +137,8 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
 
   const open = Boolean(secret && !interaction.closed);
   const current = useRef<string | undefined>(undefined);
-  const pendingCopy = useRef<TokenCopyIntent | null>(null);
-  const manualCopy = useRef<TokenCopyIntent | null>(null);
+  const pendingCopies = useRef(new Map<string, TokenCopy>());
+  const manualCopy = useRef<TokenCopy | null>(null);
   const copyAndClose = useRef<HTMLButtonElement>(null);
   const firstCopy = useRef<HTMLButtonElement>(null);
   const lastOpenId = useRef<string | undefined>(undefined);
@@ -153,7 +158,6 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
     lastOpenId.current = current.current;
     return () => {
       current.current = undefined;
-      pendingCopy.current = null;
       manualCopy.current = null;
     };
   }, [id, open, setup]);
@@ -161,10 +165,21 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
     if (interaction.ask) copyAndClose.current?.focus({ preventScroll: true });
   }, [interaction.ask]);
 
+  function closeReceipt(receiptId: string) {
+    if (current.current !== receiptId) return;
+    current.current = undefined;
+    manualCopy.current = null;
+    setInteraction((previous) =>
+      previous.id === receiptId
+        ? { ...previous, closed: true, ask: false }
+        : previous,
+    );
+  }
+
   function dismiss(result: SecretOnceDismissal) {
     if (id === undefined || current.current !== id) return;
-    current.current = undefined;
-    setInteraction((previous) => ({ ...previous, closed: true, ask: false }));
+    pendingCopies.current.delete(id);
+    closeReceipt(id);
     onDismiss(id, result);
   }
 
@@ -180,28 +195,43 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
 
   function startTokenCopy(intent: TokenCopyIntent) {
     if (id === undefined || current.current !== id) return false;
-    if (pendingCopy.current) {
-      if (intent === "copy-and-close") pendingCopy.current = intent;
-      return false;
+    const pending = pendingCopies.current.get(id);
+    if (!pending || (intent === "copy-and-close" && pending.intent === "copy"))
+      pendingCopies.current.set(id, { intent, onDismiss });
+    return !pending;
+  }
+
+  function acknowledgeCopy(receiptId: string, copy: TokenCopy) {
+    closeReceipt(receiptId);
+    try {
+      copy.onDismiss(receiptId, "copied");
+    } catch {
+      // The copy already settled and released the receipt's acknowledgement.
     }
-    pendingCopy.current = intent;
-    return true;
+  }
+
+  function finishClipboardCopy(result: "copied" | "failed") {
+    if (id === undefined) return;
+    const copy = pendingCopies.current.get(id);
+    if (!copy) return;
+    pendingCopies.current.delete(id);
+    if (current.current === id)
+      manualCopy.current = result === "failed" ? copy : null;
+    if (result === "copied" && copy.intent === "copy-and-close")
+      acknowledgeCopy(id, copy);
   }
 
   function finishTokenCopy(result: "copied" | "failed") {
-    if (id === undefined || current.current !== id) return;
-    const completedIntent = pendingCopy.current ?? manualCopy.current;
-    pendingCopy.current = null;
-    if (result === "failed") {
-      manualCopy.current = completedIntent;
+    if (result !== "copied" || id === undefined || current.current !== id)
       return;
-    }
+    const copy = manualCopy.current;
     manualCopy.current = null;
-    if (completedIntent === "copy-and-close") {
-      dismiss("copied");
-      return;
+    if (copy?.intent === "copy-and-close") {
+      pendingCopies.current.delete(id);
+      acknowledgeCopy(id, copy);
+    } else {
+      setInteraction((previous) => ({ ...previous, copied: true, ask: false }));
     }
-    setInteraction((previous) => ({ ...previous, copied: true, ask: false }));
   }
 
   const focus = returnFocus ? () => returnFocus.current : undefined;
@@ -263,26 +293,28 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
                     You haven't copied it. Close anyway?
                   </p>
                 )}
-                <CopyButton
-                  key={token.id}
-                  ref={interaction.ask ? copyAndClose : firstCopy}
-                  variant="primary"
-                  size="page-action"
-                  text={token.value}
-                  label={interaction.ask ? "Copy and close" : "Copy"}
-                  selectionRef={selection}
-                  persistFailure
-                  onClick={(event) => {
-                    if (
-                      !startTokenCopy(
-                        interaction.ask ? "copy-and-close" : "copy",
-                      )
-                    ) {
-                      event.preventDefault();
-                    }
-                  }}
-                  onResult={finishTokenCopy}
-                />
+                <ClipboardCompletion value={finishClipboardCopy}>
+                  <CopyButton
+                    key={token.id}
+                    ref={interaction.ask ? copyAndClose : firstCopy}
+                    variant="primary"
+                    size="page-action"
+                    text={token.value}
+                    label={interaction.ask ? "Copy and close" : "Copy"}
+                    selectionRef={selection}
+                    persistFailure
+                    onClick={(event) => {
+                      if (
+                        !startTokenCopy(
+                          interaction.ask ? "copy-and-close" : "copy",
+                        )
+                      ) {
+                        event.preventDefault();
+                      }
+                    }}
+                    onResult={finishTokenCopy}
+                  />
+                </ClipboardCompletion>
                 <Button
                   size="page-action"
                   variant="ghost"
@@ -312,7 +344,11 @@ export function SecretOnceField(props: SecretOnceFieldProps) {
       saved={interaction.backupSaved}
       onSave={() => {
         if (!setup && id !== undefined && current.current === id) {
-          setInteraction((previous) => ({ ...previous, backupSaved: true }));
+          setInteraction((previous) =>
+            previous.backupSaved || previous.id !== id
+              ? previous
+              : { ...previous, backupSaved: true },
+          );
         }
       }}
       onAcknowledge={() => {
@@ -401,6 +437,7 @@ function BackupCodes({
   const overflow = useOverflowProps("inline");
   const { ref: measureCodes, ...overflowAttrs } = overflow;
   const codeList = useRef<HTMLOListElement>(null);
+  const copied = useRef(false);
   const lockId = useId();
   useLayoutEffect(
     () => () => {
@@ -412,6 +449,12 @@ function BackupCodes({
   const count = codes?.values.length ?? 10;
   const text = codes?.values.join("\n") ?? "";
   const size = setup ? (sheet ? "page-action" : "md") : sheet ? "touch" : "sm";
+
+  function finishCopy(result: "copied" | "failed") {
+    if (result !== "copied" || copied.current) return;
+    copied.current = true;
+    onSave();
+  }
 
   function downloadCodes() {
     if (!codes) return;
@@ -446,15 +489,15 @@ function BackupCodes({
       </ol>
       <div className={styles.actions}>
         {codes && (
-          <CopyButton
-            ref={copyRef}
-            text={text}
-            size={size}
-            selectionRef={codeList}
-            onResult={(result) => {
-              if (result === "copied") onSave();
-            }}
-          />
+          <ClipboardCompletion value={finishCopy}>
+            <CopyButton
+              ref={copyRef}
+              text={text}
+              size={size}
+              selectionRef={codeList}
+              onResult={finishCopy}
+            />
+          </ClipboardCompletion>
         )}
         <Button
           size={size}

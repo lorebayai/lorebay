@@ -30,6 +30,8 @@ pub struct RunnerSettings {
 pub enum RunnerError {
     #[error(transparent)]
     Database(#[from] DbErr),
+    #[error("duplicate job {key}")]
+    DuplicateJob { key: String },
     #[error("jobs {first} and {second} share lease key {key} in class {class}")]
     DuplicateLeaseKey {
         first: String,
@@ -54,7 +56,7 @@ impl JobRunner {
         settings: RunnerSettings,
         jobs: Vec<Arc<dyn Job>>,
     ) -> Result<RunningJobs, RunnerError> {
-        check_lease_keys(&jobs)?;
+        check_jobs(&jobs)?;
         let stop = CancellationToken::new();
         let mut leased = BTreeMap::new();
         let mut claims = Vec::new();
@@ -179,7 +181,16 @@ pub(crate) async fn run_job_once(
     }
 }
 
-fn check_lease_keys(jobs: &[Arc<dyn Job>]) -> Result<(), RunnerError> {
+/// Refuses duplicate job names and shared advisory lease keys before running any job.
+pub fn check_jobs(jobs: &[Arc<dyn Job>]) -> Result<(), RunnerError> {
+    let mut names = BTreeSet::new();
+    for job in jobs {
+        if !names.insert(job.key()) {
+            return Err(RunnerError::DuplicateJob {
+                key: job.key().into(),
+            });
+        }
+    }
     let mut keys = HashMap::new();
     for job in jobs {
         if let RunMode::Leased(key) = job.mode()

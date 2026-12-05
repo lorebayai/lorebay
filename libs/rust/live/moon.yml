@@ -6,4 +6,60 @@ fileGroups:
     - "/libs/rust/core/src/**/*"
     - "/libs/rust/database/src/**/*"
     - "/libs/rust/jobs/src/**/*"
+    - "/libs/rust/testkit/src/**/*"
     - "/libs/rust/types/src/**/*"
+
+tasks:
+  integration:
+    env:
+      LOREBAY_TEST_DATABASE: sqlite
+    options:
+      cache: false
+  integration-postgres:
+    command: "cargo test --test api --features postgres --locked"
+    env:
+      LOREBAY_TEST_DATABASE: postgres
+    inputs:
+      - "@group(rust)"
+      - "@group(rust-tests)"
+    options:
+      cache: false
+  lint:
+    command: "cargo clippy --all-targets --features postgres --locked -- -D warnings"
+    options:
+      mergeArgs: "replace"
+  build:
+    command: "cargo build --features postgres --locked"
+    options:
+      mergeArgs: "replace"
+  generate-entities:
+    command: "bash ci/generate-entities.sh live"
+    inputs:
+      - "/ci/generate-entities.sh"
+      - "entity-tables.txt"
+      - "/libs/rust/server/scripts/entity-generation.sh"
+      - "/libs/rust/*/src/migration/**/*"
+      - "/libs/rust/server/src/**/*"
+      - "/libs/rust/database/src/**/*"
+      - "/**/Cargo.toml"
+      - "/Cargo.lock"
+      - "src/entity/**/*"
+    options:
+      cache: false
+      runInCI: false
+      runFromWorkspaceRoot: true
+  entities-check:
+    command: "bash ci/generate-entities.sh live --check"
+    inputs:
+      - "/ci/generate-entities.sh"
+      - "entity-tables.txt"
+      - "/libs/rust/server/scripts/entity-generation.sh"
+      - "/libs/rust/*/src/migration/**/*"
+      - "/libs/rust/server/src/**/*"
+      - "/libs/rust/database/src/**/*"
+      - "/**/Cargo.toml"
+      - "/Cargo.lock"
+      - "src/entity/**/*"
+    options:
+      cache: false
+      runFromWorkspaceRoot: true

@@ -1,0 +1,289 @@
+import "server-only";
+
+import { host } from "@host";
+import { cookies } from "next/headers";
+import { redirect, RedirectType } from "next/navigation";
+import { z } from "zod";
+
+import { routePath, type RouteId } from "../../routes";
+import { requestAddress, webAddress } from "../../server/address";
+import type { AuthAnswer } from "../../server/auth";
+import { WebApiError } from "../../server/caller";
+import { startDevice } from "../../server/device";
+import { gate } from "../../server/gate";
+import { safeNext } from "../../server/safe-next";
+import {
+  AccountStoreUnreachable,
+  endSessionOnRefusal,
+  requireViewer,
+} from "../../server/session";
+import type { ActionResult } from "../../shell/action-result";
+import { allowedRouteHref } from "../../shell/route-navigation";
+
+export const nonempty = z.string().trim().min(1);
+export const opaqueCode = z
+  .string()
+  .min(1)
+  .refine((value) => value.trim() !== "");
+export const confirmationKind = z.enum([
+  "sign_up",
+  "sign_in",
+  "recovery",
+  "email_change",
+]);
+
+export type AuthState<
+  Value = undefined,
+  Draft = undefined,
+> = ActionResult<Value> & {
+  draft?: Draft;
+  fields?: Readonly<Record<string, string>>;
+  suggestion?: string;
+};
+
+export type AuthForm<Value = undefined, Draft = undefined> = (
+  previous: AuthState<Value, Draft> | null,
+  form: FormData,
+) => Promise<AuthState<Value, Draft>>;
+
+export type AuthFlow =
+  { kind: "document"; href: string } | { kind: "email_sent" };
+
+export function formText(form: FormData, name: string) {
+  const values = form.getAll(name);
+  return values.length === 1 && typeof values[0] === "string"
+    ? values[0]
+    : undefined;
+}
+
+export function formFields(form: FormData, names: readonly string[]) {
+  return Object.fromEntries(names.map((name) => [name, formText(form, name)]));
+}
+
+export function validationFailure(error: z.ZodError): AuthState<never, never> {
+  const fields: Record<string, string> = {};
+  for (const issue of error.issues) {
+    const name = issue.path[0];
+    if (typeof name === "string")
+      fields[name === "time_zone" ? "timeZone" : name] ??= issue.message;
+  }
+  return { ok: false, code: "validation.failed", fields };
+}
+
+export function refused(error: unknown): AuthState<never, never> {
+  if (error instanceof WebApiError && error.kind === "problem")
+    return {
+      ok: false,
+      code: error.code,
+      detail: error.detail,
+      suggestion: error.suggestion,
+    };
+  return { ok: false, code: "unavailable" };
+}
+
+export function returnPath(value: unknown): string {
+  return safeNext(value, host.bases.web);
+}
+
+export function returnAddress(value: unknown): URL {
+  const path = returnPath(value);
+  const base = new URL(host.bases.web);
+  const prefix = base.pathname.replace(/\/+$/u, "");
+  const target = new URL(path, base.origin);
+  return target.pathname === prefix || target.pathname.startsWith(prefix + "/")
+    ? target
+    : webAddress(host.bases, target.href.slice(base.origin.length));
+}
+
+export function localAuthDestination(
+  answer: Exclude<AuthAnswer, { kind: "refused" }>,
+): URL {
+  if (answer.kind === "signed_in") return returnAddress(answer.next);
+  const expected =
+    answer.page === "second_step"
+      ? "second_step"
+      : answer.page === "username"
+        ? "sign_in_username"
+        : undefined;
+  const path = returnPath(answer.address);
+  const known =
+    expected && allowedRouteHref(host.bases.web, {}, path, expected);
+  return known ? new URL(known) : returnAddress(path);
+}
+
+export function redirectAfterAuth(value: unknown): never {
+  redirect(returnAddress(value).href, RedirectType.replace);
+}
+
+export function signInAddress(next?: string): URL {
+  const address = webAddress(host.bases, routePath("sign_in"));
+  if (next !== undefined) address.searchParams.set("next", returnPath(next));
+  return address;
+}
+
+export function documentAddress(
+  value: string,
+  oauth = false,
+): string | undefined {
+  if (value !== value.trim() || /\p{Cc}/u.test(value)) return undefined;
+  const target = URL.parse(value);
+  if (!target || target.username || target.password) return undefined;
+  if (target.protocol === "https:" || target.protocol === "http:") return value;
+
+  // Registered native OAuth clients may return through their own URI schemes.
+  if (
+    oauth &&
+    !["javascript:", "data:", "vbscript:", "blob:", "file:", "about:"].includes(
+      target.protocol,
+    )
+  )
+    return value;
+  return undefined;
+}
+
+export async function authAccess(id: RouteId, signedIn = false) {
+  const access = await gate(id);
+  if (access.kind === "notice") return false;
+  if (signedIn && !access.viewer) await requireViewer(await requestAddress());
+  return true;
+}
+
+export async function readAuthPreamble<T>(read: () => Promise<T>) {
+  try {
+    return await read();
+  } catch (error) {
+    if (error instanceof AccountStoreUnreachable) return;
+    if (error instanceof WebApiError) {
+      if (error.kind === "problem")
+        endSessionOnRefusal(error, await requestAddress());
+      return;
+    }
+    throw error;
+  }
+}
+
+type EmailReceipt = {
+  route: "sign_in" | "sign_up" | "setup_link" | "forgot_password";
+  next?: string;
+  setupCode?: string;
+  signInLink?: boolean;
+  requireSignUp?: boolean;
+};
+
+function matchesRouteAddress(address: URL, route: RouteId): boolean {
+  const path = routePath(route);
+  return (
+    address.pathname === path ||
+    address.pathname === webAddress(host.bases, path).pathname
+  );
+}
+
+function matchesEmailReceipt(
+  destination: URL,
+  incoming: string,
+  receipt: EmailReceipt,
+): boolean {
+  const current = new URL(incoming, host.bases.web);
+  const address = webAddress(host.bases, routePath(receipt.route));
+  const canonicalSignIn = receipt.route === "sign_up" && receipt.signInLink;
+  if (
+    current.pathname !== address.pathname ||
+    destination.hash ||
+    (!matchesRouteAddress(destination, receipt.route) &&
+      !(canonicalSignIn && matchesRouteAddress(destination, "sign_in")))
+  )
+    return false;
+
+  for (const name of new Set(destination.searchParams.keys())) {
+    const values = destination.searchParams.getAll(name);
+    if (name === "code" && receipt.route === "setup_link") {
+      if (values.length !== 1 || values[0] !== receipt.setupCode) return false;
+    } else if (name === "next") {
+      const explicit = values[0];
+      if (
+        values.length !== 1 ||
+        explicit === undefined ||
+        explicit !== returnPath(explicit) ||
+        returnAddress(explicit).href !== returnAddress(receipt.next).href
+      )
+        return false;
+    } else {
+      const existing = current.searchParams.getAll(name);
+      if (
+        existing.length !== values.length ||
+        values.some((value, index) => existing[index] !== value)
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+export async function localAuthAction(
+  run: () => Promise<AuthAnswer>,
+  options: {
+    device?: boolean;
+    receipt?: EmailReceipt;
+    signedInNext?: string;
+  } = {},
+): Promise<AuthState<AuthFlow> & { signUp?: string }> {
+  let answer: AuthAnswer;
+  try {
+    const { result, change } = options.device
+      ? await startDevice(run)
+      : { result: await run(), change: null };
+
+    if (result.kind === "refused")
+      return {
+        ok: false,
+        code: result.code,
+        detail: result.sentence,
+        fields: result.field
+          ? {
+              [result.field === "time_zone" ? "timeZone" : result.field]:
+                result.sentence,
+            }
+          : undefined,
+        suggestion: result.suggestion,
+      };
+
+    if (
+      result.kind === "next_page" &&
+      result.page === "check_email" &&
+      options.receipt?.requireSignUp &&
+      !opaqueCode.safeParse(result.signUp).success
+    )
+      return { ok: false, code: "unavailable" };
+
+    if (result.changes || change) {
+      const store = await cookies();
+      // Next.js controls uncached POST action responses. Apply only cookies here, with cache headers for route handlers and the refresh proxy.
+      for (const cookie of result.changes?.cookies ?? []) store.set(cookie);
+      if (change) store.set(change);
+    }
+    answer = result;
+  } catch (error) {
+    return refused(error);
+  }
+
+  if (answer.kind === "signed_in")
+    redirectAfterAuth(options.signedInNext ?? answer.next);
+  if (answer.page === "oidc" || answer.page === "hosted") {
+    const href = documentAddress(answer.address);
+    return href
+      ? { ok: true, value: { kind: "document", href } }
+      : { ok: false, code: "unavailable" };
+  }
+  const destination = localAuthDestination(answer);
+  if (
+    answer.page === "check_email" &&
+    options.receipt &&
+    matchesEmailReceipt(destination, await requestAddress(), options.receipt)
+  )
+    return {
+      ok: true,
+      value: { kind: "email_sent" },
+      ...(options.receipt.requireSignUp && { signUp: answer.signUp }),
+    };
+  redirect(destination.href, RedirectType.replace);
+}

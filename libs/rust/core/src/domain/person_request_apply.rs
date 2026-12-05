@@ -1,5 +1,6 @@
 use sea_orm::{ActiveModelTrait, DatabaseTransaction, IntoActiveModel, Set};
 
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::{space_knowledge as entry, space_person_request as person_request};
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, TaskRepository};
 use crate::{Caller, Write, WriteOperation};
@@ -25,27 +26,35 @@ pub async fn approve_person_request(
 ) -> Result<PersonRequest, PersonRequestError> {
     write.begin_operation(Some(caller))?;
     let (model, role) = decision_person_request(write, caller, space, key).await?;
-    if role == SpaceRole::Contributor && model.requested_by == caller.person_id {
+    if role == SpaceRole::Contributor && Some(model.requested_by) == stored_id(&caller.person_id) {
         return Err(PersonRequestError::OwnParty);
     }
     check_revision(&model, revision)?;
     let entry = apply_person_request(write.transaction(), caller, &model).await?;
     resume_waiting_task(write.transaction(), caller, &model).await?;
     let number = model.number;
-    let space_id = model.space_id.clone();
+    let space_id = model.space_id;
     let mut model = model.into_active_model();
     model.knowledge_id = Set(Some(entry.id));
     model.status = Set("approved".to_owned());
-    model.decided_by = Set(Some(caller.person_id.clone()));
-    model.decided_at = Set(Some(now_millis()?));
+    model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
+    model.decided_at = Set(Some(stored_time(now_millis()?)?));
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .update(model)
         .await?;
-    let result =
-        person_request_result(&caller.tenant_id, write.handle(), &space_id, number).await?;
-    write.record(WriteOperation::ApprovePersonRequest, Some(space_id));
+    let result = person_request_result(
+        &caller.tenant_id,
+        write.handle(),
+        &space_id.to_string(),
+        number,
+    )
+    .await?;
+    write.record(
+        WriteOperation::ApprovePersonRequest,
+        Some(space_id.to_string()),
+    );
     Ok(result)
 }
 
@@ -61,20 +70,28 @@ pub async fn reject_person_request(
     check_revision(&model, rejection.revision)?;
     resume_waiting_task(write.transaction(), caller, &model).await?;
     let number = model.number;
-    let space_id = model.space_id.clone();
+    let space_id = model.space_id;
     let mut model = model.into_active_model();
     model.status = Set("rejected".to_owned());
-    model.decided_by = Set(Some(caller.person_id.clone()));
-    model.decided_at = Set(Some(now_millis()?));
+    model.decided_by = Set(Some(require_stored_id(&caller.person_id)?));
+    model.decided_at = Set(Some(stored_time(now_millis()?)?));
     model.reject_reason = Set(Some(rejection.reason));
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
         .update(model)
         .await?;
-    let result =
-        person_request_result(&caller.tenant_id, write.handle(), &space_id, number).await?;
-    write.record(WriteOperation::RejectPersonRequest, Some(space_id));
+    let result = person_request_result(
+        &caller.tenant_id,
+        write.handle(),
+        &space_id.to_string(),
+        number,
+    )
+    .await?;
+    write.record(
+        WriteOperation::RejectPersonRequest,
+        Some(space_id.to_string()),
+    );
     Ok(result)
 }
 
@@ -94,18 +111,18 @@ async fn decision_person_request(
         .connection(write.transaction())
         .build();
     let observed = requests
-        .read(&space.space.id, number)
+        .read(&space.space.id.to_string(), number)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if let Some(task_id) = &observed.model.from_task_id {
         TaskRepository::builder()
             .connection(write.transaction())
             .build()
-            .lock_by_id(task_id)
+            .lock_by_id(&task_id.to_string())
             .await?;
     }
     let model = requests
-        .locked(&space.space.id, number)
+        .locked(&space.space.id.to_string(), number)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
     if model.status != "pending" {
@@ -124,12 +141,12 @@ async fn apply_person_request(
     }
     let id = person_request
         .knowledge_id
-        .as_deref()
+        .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Request has no target"))?;
     let entry = KnowledgeRepository::builder()
         .connection(transaction)
         .build()
-        .lock_by_id(id)
+        .lock_by_id(&id.to_string())
         .await?
         .ok_or(PersonRequestError::Outdated)?;
     if Some(entry.latest_version) != person_request.base_version
@@ -138,13 +155,19 @@ async fn apply_person_request(
         return Err(PersonRequestError::Outdated);
     }
     if person_request.action == "delete" {
-        return apply_delete(transaction, caller, entry, &person_request.id).await;
+        return apply_delete(transaction, caller, entry, &person_request.id.to_string()).await;
     }
     if person_request.action != "change" {
         return Err(anyhow::anyhow!("Invalid request action").into());
     }
     if let Some(name) = &person_request.new_name {
-        ensure_name_available(transaction, &person_request.space_id, name, Some(&entry.id)).await?;
+        ensure_name_available(
+            transaction,
+            &person_request.space_id.to_string(),
+            name,
+            Some(&entry.id.to_string()),
+        )
+        .await?;
     }
     let changes = KnowledgeChanges::new(
         person_request.new_name.clone(),
@@ -156,7 +179,7 @@ async fn apply_person_request(
         caller,
         entry,
         changes,
-        Some(&person_request.id),
+        Some(&person_request.id.to_string()),
     )
     .await?)
 }
@@ -170,7 +193,7 @@ async fn apply_create(
         .new_name
         .as_ref()
         .ok_or_else(|| anyhow::anyhow!("Create request has no name"))?;
-    let entry = insert_entry(transaction, &person_request.space_id, name)
+    let entry = insert_entry(transaction, &person_request.space_id.to_string(), name)
         .await
         .map_err(|error| match error {
             KnowledgeError::NameTaken { .. } => PersonRequestError::Outdated,
@@ -189,7 +212,7 @@ async fn apply_create(
         caller,
         &entry,
         Some((summary, content)),
-        Some(&person_request.id),
+        Some(&person_request.id.to_string()),
     )
     .await?;
     Ok(entry)
@@ -218,8 +241,8 @@ async fn apply_delete(
     let version = next_version(entry.latest_version)?;
     let mut model = entry.into_active_model();
     model.latest_version = Set(version);
-    model.deleted_at = Set(Some(now));
-    model.updated_at = Set(now);
+    model.deleted_at = Set(Some(stored_time(now)?));
+    model.updated_at = Set(stored_time(now)?);
     let entry = KnowledgeRepository::builder()
         .connection(transaction)
         .build()
@@ -238,12 +261,12 @@ async fn resume_waiting_task(
         return Ok(());
     };
     let repository = TaskRepository::builder().connection(transaction).build();
-    let Some(mut task) = repository.lock_by_id(id).await? else {
+    let Some(mut task) = repository.lock_by_id(&id.to_string()).await? else {
         return Ok(());
     };
-    if task.state == "waiting" && task.waiting_request_id.as_deref() == Some(request.id.as_str()) {
+    if task.state == "waiting" && task.waiting_request_id == Some(request.id) {
         task.state = "working".to_owned();
-        super::task_state::record_state_change(&mut task, caller, now_millis()?);
+        super::task_state::record_state_change(&mut task, caller, now_millis()?)?;
         task.state_reason = None;
         task.waiting_request_id = None;
         repository

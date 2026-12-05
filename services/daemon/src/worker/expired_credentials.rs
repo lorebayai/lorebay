@@ -1,11 +1,11 @@
 use std::time::Duration;
 
+use lorebay_database::Database;
 use lorebay_jobs::run_job;
-use sea_orm::DatabaseConnection;
 use tokio::sync::watch;
 
 pub(crate) async fn remove_expired_credentials(
-    database: DatabaseConnection,
+    database: Database,
     interval: Duration,
     unused_client_lifetime: Duration,
     mut stopped: watch::Receiver<bool>,
@@ -20,7 +20,7 @@ pub(crate) async fn remove_expired_credentials(
     .await;
 }
 
-async fn remove_round(database: &DatabaseConnection, unused_client_lifetime: Duration) {
+async fn remove_round(database: &Database, unused_client_lifetime: Duration) {
     tracing::debug!("expired credential cleanup started");
     match lorebay_auth::remove_expired_credentials(database, unused_client_lifetime).await {
         Ok(removed) => tracing::info!(

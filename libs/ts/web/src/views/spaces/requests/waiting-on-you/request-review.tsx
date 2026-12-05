@@ -1,0 +1,123 @@
+"use client";
+
+import { useRef, useState, type ReactNode } from "react";
+import type { RouteNavigation } from "../../../../shell/route-navigation";
+import {
+  needsStepUp,
+  type Decide,
+  type Request,
+  type Settled,
+} from "../request";
+import { DecisionActions, DecisionEvidence } from "./decision-view";
+import { ChangeActions, KnowledgeReview } from "./knowledge-review";
+
+export type RequestReviewDecisions = {
+  approve: (id: string) => (() => void) | undefined;
+  decline: (id: string) => ((reason: string) => void) | undefined;
+  approveRemaining?: () => void;
+};
+
+export interface RequestReviewProps {
+  request: Request;
+  phone: boolean;
+  decide: (...details: Parameters<Decide>) => void;
+  isDecisionAllowed: (verb: string) => boolean;
+  navigation: RouteNavigation;
+  decisions?: RequestReviewDecisions;
+  settled?: Settled;
+  render: (regions: {
+    title: string;
+    evidence: ReactNode;
+    actions: ReactNode;
+  }) => ReactNode;
+}
+
+export function RequestReview({
+  request,
+  phone,
+  decide,
+  isDecisionAllowed,
+  navigation,
+  decisions,
+  settled = {},
+  render,
+}: RequestReviewProps) {
+  const changes = request.changes;
+  const [open, setOpen] = useState(changes?.[0]?.id ?? "");
+  const [viewed, setViewed] = useState<readonly string[]>([]);
+  const [declining, setDeclining] = useState("");
+  const content = useRef<HTMLDivElement>(null);
+  function focusChange() {
+    const active = content.current?.querySelector<HTMLElement>(
+      'button[aria-expanded="true"]',
+    );
+    active?.scrollIntoView({ block: "nearest" });
+    active?.focus({ preventScroll: true });
+  }
+  function takeNext(id: string) {
+    setOpen(id);
+    requestAnimationFrame(focusChange);
+  }
+  if (!changes || needsStepUp(request))
+    return render({
+      title: request.question,
+      evidence: <DecisionEvidence request={request} navigation={navigation} />,
+      actions: (
+        <DecisionActions
+          request={request}
+          phone={phone}
+          stacked
+          decide={decide}
+          navigation={navigation}
+          isDecisionAllowed={isDecisionAllowed}
+          presentation={
+            request.target.section === "knowledge" && request.kind === "Review"
+              ? "proposal"
+              : undefined
+          }
+        />
+      ),
+    });
+  return render({
+    title: request.target.title,
+    evidence: (
+      <div ref={content} data-request-phone-pane={phone || undefined}>
+        <KnowledgeReview
+          changes={changes}
+          entries={request.knowledgeEntries}
+          targetTitle={request.target.title}
+          asker={request.asker}
+          phone={phone}
+          openChange={open}
+          setOpenChange={setOpen}
+          viewed={viewed}
+          view={(id) => {
+            setViewed((old) => (old.includes(id) ? old : [...old, id]));
+          }}
+          settled={settled}
+          approve={decisions?.approve ?? (() => undefined)}
+          decline={decisions?.decline ?? (() => undefined)}
+          declining={declining}
+          setDeclining={setDeclining}
+          locked={!decisions}
+        />
+      </div>
+    ),
+    actions: !declining && (
+      <ChangeActions
+        changes={changes}
+        actionSize={phone ? "touch" : "lg"}
+        viewed={viewed}
+        settled={settled}
+        nextChange={() => {
+          const next = changes.find(
+            ({ id }) => !settled[id] && !viewed.includes(id),
+          );
+          if (next) takeNext(next.id);
+        }}
+        onReviewReady={focusChange}
+        approveRemaining={decisions?.approveRemaining}
+      />
+    ),
+  });
+}

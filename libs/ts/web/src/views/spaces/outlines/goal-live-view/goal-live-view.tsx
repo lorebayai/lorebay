@@ -1,0 +1,1311 @@
+"use client";
+
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { Button } from "@lorebay/ui/button";
+import {
+  count,
+  GoalAvailability,
+  GoalOutline,
+  GoalViewSurface,
+  GoalRoadCanvas,
+  LiveHeader,
+  LoadingLiveStage,
+  UnassignedNotice,
+} from "@lorebay/ui/goal-live-road";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  viewStateKey,
+  allowedRouteHref,
+  allowedSourceHref,
+  sceneRouteHref,
+  sceneScopeKey,
+} from "../../../../shell/route-navigation";
+import { isReleased } from "../../../../release";
+import { routePath } from "../../../../routes";
+import { CopyButton } from "@lorebay/ui/copy-button";
+import { PageHeader } from "@lorebay/ui/page-header";
+import { OverlayPresence } from "../../../../shell/overlay-presence";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import { OfflineNotice } from "../../../../shell/state-view";
+import { useGoalDecisionSubmission } from "../../goals/confirm-achieved/confirm-achieved-view";
+import { needsStepUp } from "../../requests/request";
+import { requestTargetHref } from "../../requests/request-target";
+import {
+  canDecideResult,
+  goalConfirmationKey,
+  goalChangeKey,
+} from "../../requests/step-up/model";
+import {
+  matchedQuestion,
+  questionBinding,
+  taskResultFor,
+} from "../../tasks/task-page/model";
+import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
+import {
+  CapturedStepUpView,
+  useDecisionCapture,
+  type DecisionCapture,
+} from "../../requests/step-up/step-up-view";
+import { useLiveLinkCopy } from "../task-live-view/panel-frame";
+import { LiveViewActors } from "./actors";
+import { CatchUp } from "./catch-up";
+import { DetailSheet } from "./detail";
+import { FocusedConfirmation } from "./focused-confirmation";
+import { NowCard } from "./now-card";
+import { ChapterRecords } from "./chapter-panel";
+import { Opened } from "./panels";
+import {
+  findThing,
+  linkedTo,
+  liveChapter,
+  type Ask,
+  type Scene,
+  type ScopedChapter,
+} from "./records";
+import { RequestBar } from "./request-bar";
+import {
+  type Answer,
+  useMedia,
+  type GoalLiveViewProps,
+  type LiveView,
+  type Open,
+  type StandingLive,
+} from "./view-model";
+import local from "./layout.module.css";
+
+export type { GoalLiveViewProps, StandingLive } from "./view-model";
+export type { LiveViewAddress } from "./address";
+
+export function GoalLiveView(props: GoalLiveViewProps) {
+  const frameBase = useContext(FrameWebBase);
+  const focusedCapture = useDecisionCapture();
+  const questionActions = useQuestionAcceptance(props.scene.readerId);
+  const base = props.webBase ?? frameBase;
+  const { scene, spaceId, goalId, goalKey, navigation, namespace, spaceSlug } =
+    props;
+  const focusedDecision = props.focusedDecision;
+  const focus = focusedDecision?.view;
+  const focusedSubject =
+    focus && "request" in focus ? focus.request.subject : undefined;
+  const focusedSubmission = useGoalDecisionSubmission(
+    viewStateKey(
+      sceneScopeKey(props, goalId),
+      focusedDecision?.requestId,
+      "goal-confirmation",
+      focusedSubject?.kind === "goal" ? focusedSubject.revision : undefined,
+    ),
+  );
+  const liveHref = sceneRouteHref(base, props, "goal_live", goalKey);
+  const goalHref = sceneRouteHref(base, props, "goal", goalKey);
+  const spaceHref = sceneRouteHref(base, props, "space");
+  const back = spaceHref ? props.onBack : undefined;
+  if (
+    !liveHref ||
+    !goalId ||
+    scene.id !== goalId ||
+    scene.spaceId !== spaceId ||
+    scene.key !== goalKey
+  )
+    return (
+      <AddressStateView state="no-access" phone={props.phone} onBack={back} />
+    );
+  const writable =
+    !!navigation.permissions?.has("write_content") &&
+    !scene.surface &&
+    !scene.offlineWithData;
+  const link = (href?: string) =>
+    allowedRouteHref(base, navigation, href, undefined, { spaceId });
+  const projectAsks = (asks: readonly Ask[]) =>
+    asks.flatMap((ask) => {
+      const { request } = ask;
+      const { target } = request;
+      const targetHref = requestTargetHref(base, navigation, target);
+      if (
+        !targetHref ||
+        ask.goalId !== goalId ||
+        target.spaceId !== spaceId ||
+        (target.section === "goals" && target.objectKey !== goalKey)
+      )
+        return [];
+      return [
+        {
+          ...ask,
+          request: {
+            ...request,
+            target: { ...target, href: targetHref },
+            requiresStepUp: needsStepUp(request),
+            stepUpHref:
+              !request.stepUpScope || request.stepUpScope.spaceId === spaceId
+                ? allowedRouteHref(
+                    base,
+                    navigation,
+                    request.stepUpHref,
+                    ["request_link", "goal_link", "step_up_link"],
+                    { spaceId },
+                  )
+                : undefined,
+          },
+        },
+      ];
+    });
+  const currentChapters = new Map(
+    [...(props.standing?.earlierPeriods ?? []), ...scene.chapters].map(
+      (item) => [item.id, item],
+    ),
+  );
+  const chapters = (items: readonly ScopedChapter[]) =>
+    items.flatMap((chapter) => {
+      const current = currentChapters.get(chapter.id);
+      if (!current) return [];
+      return [
+        {
+          ...chapter,
+          href: allowedRouteHref(base, navigation, current.href, "goal_live", {
+            spaceId,
+            params: { namespace, space: spaceSlug, key: goalKey },
+          }),
+          things: chapter.things.flatMap((thing) => {
+            const readable = current.things.find(
+              ({ id, spaceId: recordSpace }) =>
+                id && id === thing.id && recordSpace === spaceId,
+            );
+            if (
+              !readable ||
+              thing.spaceId !== spaceId ||
+              thing.key !== readable.key
+            )
+              return [];
+            const href =
+              thing.key &&
+              ["working", "waiting", "stopped", "made", "dead-end"].includes(
+                thing.kind,
+              )
+                ? (allowedRouteHref(
+                    base,
+                    navigation,
+                    readable.href,
+                    ["task", "task_live"],
+                    {
+                      spaceId,
+                      params: { namespace, space: spaceSlug, key: thing.key },
+                    },
+                  ) ??
+                  allowedRouteHref(
+                    base,
+                    navigation,
+                    readable.href,
+                    "task_link",
+                    { spaceId },
+                  ))
+                : link(readable.href);
+            return [{ ...thing, href }];
+          }),
+        },
+      ];
+    });
+  const projectStanding = (standing?: StandingLive) =>
+    standing && {
+      ...standing,
+      earlierPeriods: chapters(standing.earlierPeriods),
+    };
+  const asks = projectAsks(scene.asks);
+  const otherAsks = projectAsks(scene.otherAsks ?? []);
+  const confirmationAsk =
+    scene.confirmation?.request && projectAsks([scene.confirmation.request])[0];
+  const confirmation =
+    scene.confirmation &&
+    confirmationAsk &&
+    isReleased("achievement_requests", navigation.released)
+      ? {
+          ...scene.confirmation,
+          request: confirmationAsk,
+          href: link(scene.confirmation.href) ?? "",
+        }
+      : undefined;
+  const currentRequests = new Map(
+    [...asks, ...otherAsks, ...(confirmationAsk ? [confirmationAsk] : [])].map(
+      (ask) => [ask.id, ask],
+    ),
+  );
+  const subjectFor = (ask: Ask) =>
+    ask.request.kind === "Question"
+      ? questionBinding(namespace, spaceId, goalId, {
+          id: ask.request.id,
+          version: ask.request.submittedVersion,
+          wording: ask.request.question,
+          options: ask.request.options,
+        })
+      : undefined;
+  const scopedAnswer = (answer: Answer) => {
+    const current = currentRequests.get(answer.ask);
+    return (
+      !!current &&
+      answer.goalId === goalId &&
+      answer.spaceId === spaceId &&
+      (current.request.kind !== "Question" ||
+        matchedQuestion(subjectFor(current), answer.question, answer.optionId))
+    );
+  };
+  const settled = props.answers?.filter(scopedAnswer);
+  const held = props.heldAnswers?.filter(
+    ({ answer }) => !!answer.optionId && scopedAnswer(answer),
+  );
+  const canDecide = (id: string) => {
+    const current = currentRequests.get(id);
+    return (
+      writable &&
+      !!current &&
+      props.canDecide(id) &&
+      (current.request.kind !== "Question" || !!subjectFor(current))
+    );
+  };
+  const retryHref = link(scene.availabilityAction?.href);
+  const connectHref = allowedRouteHref(
+    base,
+    navigation,
+    scene.pursuitPrompt?.connectHref,
+    undefined,
+    { selectNamespace: true },
+  );
+  const focusedAsk =
+    focusedDecision && currentRequests.get(focusedDecision.requestId);
+  const scopedFocus = (() => {
+    if (
+      !focusedDecision ||
+      !focus ||
+      !("request" in focus) ||
+      !focusedAsk ||
+      focusedDecision.namespace !== namespace ||
+      focusedDecision.spaceId !== spaceId ||
+      !props.canStepUp(focusedAsk.id) ||
+      !focusedAsk.request.stepUpHref
+    )
+      return;
+    const { request } = focusedAsk;
+    const targetId =
+      request.target.section === "goals" ? goalId : focusedAsk.targetId;
+    const focused = focus.request;
+    if (
+      !targetId ||
+      focusedDecision.targetId !== targetId ||
+      focused.target.objectId !== targetId ||
+      focused.id !== request.id ||
+      focused.target.section !== request.target.section ||
+      focused.target.objectKey !== request.target.objectKey ||
+      focused.target.spaceId !== spaceId
+    )
+      return;
+    const authority = focusedAsk.focusAuthority;
+    const currentDecisions =
+      authority?.requestId === request.id &&
+      authority.targetId === targetId &&
+      authority.version === request.submittedVersion
+        ? authority.decisions
+        : [];
+    let { subject } = focused;
+    switch (subject.kind) {
+      case "goal": {
+        const info =
+          confirmation?.request.id === focusedAsk.id
+            ? confirmation
+            : request.achievement;
+        if (
+          request.goalAction !== "confirm" ||
+          info?.revision !== subject.revision ||
+          (request.submittedVersion !== undefined &&
+            request.submittedVersion !== subject.revision) ||
+          !info.preview ||
+          goalConfirmationKey(info.preview) !==
+            goalConfirmationKey(subject.preview)
+        )
+          return;
+        break;
+      }
+      case "result": {
+        const full = taskResultFor(
+          focusedAsk.taskResult,
+          spaceId,
+          targetId,
+          request.submittedVersion,
+        );
+        if (
+          request.kind !== "Review" ||
+          request.goalAction ||
+          request.target.section !== "tasks" ||
+          subject.taskId !== targetId ||
+          !full ||
+          request.submittedVersion !== subject.boundVersion ||
+          subject.result.task.result.version !== subject.boundVersion
+        )
+          return;
+        subject = {
+          ...subject,
+          result: full,
+          authority: focusedAsk.resultAuthority,
+        };
+        break;
+      }
+      case "goal-change":
+        if (
+          request.goalAction !== "proposal" ||
+          request.review?.kind !== "goal" ||
+          request.submittedVersion !== subject.boundVersion ||
+          goalChangeKey(request.review.change) !==
+            goalChangeKey(subject.review.change)
+        )
+          return;
+        subject = { ...subject, decisions: currentDecisions };
+        break;
+      case "gate":
+        if (
+          request.kind !== "Approval" ||
+          !subject.authority ||
+          request.submittedVersion !== subject.authority.version ||
+          subject.authority.requestId !== request.id ||
+          subject.amount !== request.amount ||
+          subject.payee !== request.payee ||
+          subject.period !== request.approvalPeriod ||
+          subject.gate !== (request.approval?.gate ?? request.askBefore)
+        )
+          return;
+        subject = {
+          ...subject,
+          authority: { ...subject.authority, decisions: currentDecisions },
+        };
+        break;
+      default:
+        return;
+    }
+    return {
+      ...focusedDecision,
+      view: { ...focus, request: { ...focused, subject } },
+      navigation,
+      webBase: base,
+      canDecide: canDecide(focusedAsk.id) && focusedDecision.canDecide,
+    };
+  })();
+  const tasksHref =
+    sceneRouteHref(base, props, "tasks") &&
+    allowedRouteHref(
+      base,
+      navigation,
+      routePath("tasks", { namespace, space: spaceSlug }) +
+        "?" +
+        new URLSearchParams({ view: "list", goal: goalKey }).toString(),
+      "tasks",
+      { spaceId },
+    );
+  const projectScene = (source: Scene): Scene => {
+    const currentChecks = new Map(
+      scene.checks.map((check) => [check.id, check]),
+    );
+    const currentPlan = new Map(
+      scene.planTasks?.map((task) => [task.id, task]),
+    );
+    return {
+      ...source,
+      liveHref,
+      goalHref: scene.goalHref ? (goalHref ?? "") : "",
+      canonicalHref: undefined,
+      spaceHref: spaceHref ?? "",
+      asks: source.asks.flatMap(({ id }) => {
+        const ask = currentRequests.get(id);
+        return ask ? [ask] : [];
+      }),
+      otherAsks,
+      confirmation,
+      chapters: chapters(source.chapters),
+      checks: source.checks.flatMap((check) => {
+        const current = currentChecks.get(check.id);
+        if (!current) return [];
+        const href =
+          current.evidence?.href === check.evidence?.href
+            ? allowedSourceHref(
+                base,
+                navigation,
+                current.evidence?.href,
+                undefined,
+                {
+                  spaceId,
+                },
+              )
+            : undefined;
+        return [
+          {
+            ...check,
+            evidence:
+              check.evidence && href ? { ...check.evidence, href } : undefined,
+          },
+        ];
+      }),
+      planTasks: source.planTasks?.flatMap((task) => {
+        const current = currentPlan.get(task.id);
+        return current
+          ? [
+              {
+                ...task,
+                href: allowedRouteHref(
+                  base,
+                  navigation,
+                  current.href,
+                  ["task", "task_live"],
+                  {
+                    spaceId,
+                    params: current.key ? { key: current.key } : undefined,
+                  },
+                ),
+              },
+            ]
+          : [];
+      }),
+      availabilityAction:
+        source.availabilityAction && retryHref
+          ? { ...source.availabilityAction, href: retryHref }
+          : undefined,
+      stopHref: writable ? link(scene.stopHref) : undefined,
+      pursuitPrompt:
+        source.pursuitPrompt && (source.pursuitPrompt.connected || connectHref)
+          ? { ...source.pursuitPrompt, href: liveHref, connectHref }
+          : undefined,
+    };
+  };
+  return (
+    <FrameWebBase.Provider value={base}>
+      <LiveViewActors value={props.actors}>
+        <LiveSurface
+          key={sceneScopeKey(props, goalId)}
+          {...props}
+          webBase={base}
+          tasksHref={tasksHref}
+          writable={writable}
+          scene={projectScene(scene)}
+          standing={projectStanding(props.standing)}
+          rawScene={scene}
+          rawStanding={props.standing}
+          projectScene={projectScene}
+          projectStanding={projectStanding}
+          pin={
+            writable && isReleased("pins", navigation.released)
+              ? props.pin
+              : undefined
+          }
+          catchUp={
+            props.catchUp && isReleased("seen_state", navigation.released)
+              ? {
+                  ...props.catchUp,
+                  latestUpdate: props.catchUp.latestUpdate && {
+                    ...props.catchUp.latestUpdate,
+                    healthHref: link(props.catchUp.latestUpdate.healthHref),
+                  },
+                }
+              : undefined
+          }
+          focusedDecision={scopedFocus}
+          focusedSubmission={focusedSubmission}
+          focusedCapture={focusedCapture}
+          onBack={back}
+          answers={settled}
+          heldAnswers={held}
+          receipt={
+            props.receipt && scopedAnswer(props.receipt)
+              ? props.receipt
+              : undefined
+          }
+          suggestion={
+            props.suggestion?.goalId === goalId &&
+            props.suggestion.spaceId === spaceId
+              ? props.suggestion
+              : undefined
+          }
+          canDecide={canDecide}
+          canStepUp={(id) =>
+            canDecide(id) &&
+            Boolean(currentRequests.get(id)?.request.stepUpHref) &&
+            props.canStepUp(id)
+          }
+          canSuggest={
+            writable &&
+            isReleased("suggestions", navigation.released) &&
+            props.canSuggest
+          }
+          canAssign={writable && props.canAssign}
+          stopAuthority={writable ? props.stopAuthority : undefined}
+          onUndo={(pick) => {
+            const current = [...currentRequests.values()].find(
+              (ask) => ask.request.id === pick.subject.requestId,
+            );
+            if (
+              current &&
+              canDecide(current.id) &&
+              !needsStepUp(current.request) &&
+              matchedQuestion(
+                subjectFor(current),
+                pick.subject,
+                pick.optionId,
+              ) &&
+              held?.some(
+                ({ answer }) =>
+                  answer.ask === current.id &&
+                  answer.optionId === pick.optionId,
+              )
+            ) {
+              questionActions.undo(pick.subject, () => {
+                props.onUndo(pick);
+              });
+            }
+          }}
+          onDecision={(ask, decision, message) => {
+            const current = currentRequests.get(ask.id);
+            if (!current || !canDecide(current.id)) return;
+            if (current.request.kind === "Question") {
+              const subject = subjectFor(current);
+              if (
+                !subject ||
+                needsStepUp(current.request) ||
+                !decision.answer.trim() ||
+                !matchedQuestion(
+                  subject,
+                  decision.question,
+                  decision.optionId,
+                ) ||
+                settled?.some(({ ask }) => ask === current.id) ||
+                held?.some(({ answer }) => answer.ask === current.id)
+              )
+                return;
+              questionActions.answer(subject, () => {
+                props.onDecision(
+                  current,
+                  { ...decision, question: subject },
+                  message,
+                );
+              });
+              return;
+            }
+            if (
+              current.request.kind === "Review" &&
+              !current.request.goalAction
+            ) {
+              const { operation } = decision;
+              if (
+                operation !== "accept_task" &&
+                operation !== "return_task" &&
+                operation !== "decline_task"
+              )
+                return;
+              const version = current.request.submittedVersion;
+              const taskId = current.targetId;
+              if (
+                !version ||
+                !taskId ||
+                decision.details?.version !== version ||
+                !taskResultFor(current.taskResult, spaceId, taskId, version) ||
+                !canDecideResult(
+                  current.resultAuthority,
+                  current.request.id,
+                  taskId,
+                  version,
+                  operation,
+                  false,
+                )
+              )
+                return;
+            }
+            props.onDecision(current, decision, message);
+          }}
+          onNavigate={(target) => {
+            const href =
+              link(target) ??
+              (target === connectHref ? connectHref : undefined);
+            if (href) (navigation.onNavigate ?? props.onNavigate)(href);
+          }}
+        />
+      </LiveViewActors>
+    </FrameWebBase.Provider>
+  );
+}
+
+function LiveSurface({
+  tasksHref,
+  writable,
+  navigation,
+  duplicateTaskKeys,
+  webBase = "",
+  namespace,
+  scene: incoming,
+  standing: incomingStanding,
+  rawScene,
+  rawStanding,
+  projectScene,
+  projectStanding,
+  address,
+  onAddressChange,
+  actors,
+  phone,
+  pin,
+  shortcuts,
+  onBack,
+  onRetry,
+  onNavigate,
+  onCopyLink,
+  canDecide,
+  canStepUp,
+  onStepUpDecision,
+  canSuggest,
+  canAssign,
+  stopAuthority,
+  onDecision,
+  onUndo,
+  onSuggest,
+  onWithdrawSuggestion,
+  answers: incomingAnswers = [],
+  heldAnswers: incomingHeld = [],
+  receipt: incomingReceipt,
+  suggestion,
+  catchUp,
+  initialSuggestion,
+  initialMode,
+  focusedDecision,
+  focusedSubmission,
+  focusedCapture,
+  playback,
+}: GoalLiveViewProps & {
+  tasksHref?: string;
+  writable: boolean;
+  focusedSubmission: ReturnType<typeof useGoalDecisionSubmission>;
+  focusedCapture: DecisionCapture;
+  rawScene: Scene;
+  rawStanding?: StandingLive;
+  projectScene: (scene: Scene) => Scene;
+  projectStanding: (standing?: StandingLive) => StandingLive | undefined;
+}) {
+  const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
+  const [earlier, setEarlier] = useState(false);
+  const [mode, setMode] = useState(initialMode);
+  const upstream = {
+    scene: rawScene,
+    standing: rawStanding,
+    version: address.version,
+    answers: incomingAnswers,
+    heldAnswers: incomingHeld,
+    receipt: incomingReceipt,
+    catchUp,
+    writable,
+  };
+  const [heldSnapshot, hold] = useState(() =>
+    incoming.pursuit === "paused" ? upstream : undefined,
+  );
+  const [requestedMark, setRequestedMark] = useState<typeof upstream>();
+  const [arrivals, setArrivals] = useState(0);
+  const sameAddress =
+    heldSnapshot &&
+    heldSnapshot.scene.id === incoming.id &&
+    heldSnapshot.version === address.version &&
+    heldSnapshot.writable === writable &&
+    heldSnapshot.scene.surface === incoming.surface &&
+    heldSnapshot.scene.offlineWithData === incoming.offlineWithData &&
+    incoming.surface !== "missing" &&
+    incoming.surface !== "offline";
+  const snapshot = sameAddress ? heldSnapshot : undefined;
+  const markAllSeen = incoming.offlineWithData
+    ? undefined
+    : catchUp?.onMarkAllSeen;
+  if (requestedMark) {
+    const sameRequest = snapshot === requestedMark;
+    if (!sameRequest || catchUp?.lastSeenAt.allSeen) {
+      setRequestedMark(undefined);
+      if (
+        sameRequest &&
+        catchUp?.lastSeenAt.allSeen &&
+        incoming.lastSeenChapterId === snapshot.scene.chapters.at(-1)?.id
+      ) {
+        hold({
+          ...snapshot,
+          catchUp,
+          scene: {
+            ...snapshot.scene,
+            lastSeenChapterId: incoming.lastSeenChapterId,
+          },
+        });
+      }
+    }
+  }
+  if (heldSnapshot && !snapshot) {
+    hold(undefined);
+    setArrivals(0);
+  }
+  const paused = Boolean(snapshot);
+  const standing = useMemo(
+    () => (snapshot ? projectStanding(snapshot.standing) : incomingStanding),
+    [snapshot, projectStanding, incomingStanding],
+  );
+  const roadScene = useMemo(() => {
+    const scene = snapshot ? projectScene(snapshot.scene) : incoming;
+    return standing ? { ...scene, periodEnd: standing.periodEnd } : scene;
+  }, [snapshot, projectScene, incoming, standing]);
+  const scene = useMemo(
+    () =>
+      standing?.earlierPeriods.length
+        ? {
+            ...roadScene,
+            chapters: [...standing.earlierPeriods, ...roadScene.chapters],
+          }
+        : roadScene,
+    [roadScene, standing],
+  );
+  function requestFor(id: string) {
+    return (
+      incoming.asks.find((ask) => ask.id === id) ??
+      incoming.otherAsks?.find((ask) => ask.id === id) ??
+      (incoming.confirmation?.request?.id === id
+        ? incoming.confirmation.request
+        : undefined)
+    );
+  }
+  function canOpen(target: Open) {
+    switch (target.kind) {
+      case "task":
+      case "record":
+        return !!findThing(scene, target.id);
+      case "chapter":
+      case "notes":
+        return scene.chapters.some(({ id }) => id === target.id);
+      case "step":
+        return scene.steps.some(({ id }) => id === target.id);
+      case "check":
+        return scene.checks.some(({ id }) => id === target.id);
+      case "request":
+        return !!requestFor(target.id);
+      default:
+        return true;
+    }
+  }
+  const selected =
+    address.open && canOpen(address.open) ? address.open : undefined;
+  const catchUpData =
+    catchUp && !scene.surface && address.version == null
+      ? snapshot?.catchUp
+        ? {
+            ...snapshot.catchUp,
+            latestUpdate:
+              snapshot.catchUp.latestUpdate?.chapterId ===
+              catchUp.latestUpdate?.chapterId
+                ? snapshot.catchUp.latestUpdate && {
+                    ...snapshot.catchUp.latestUpdate,
+                    healthHref: catchUp.latestUpdate?.healthHref,
+                  }
+                : undefined,
+          }
+        : catchUp
+      : undefined;
+
+  function setPaused(shouldPause: boolean) {
+    if (shouldPause) {
+      hold(upstream);
+      setArrivals(0);
+      return;
+    }
+    if (snapshot) {
+      const read = new Set([
+        ...scene.chapters.flatMap(({ id, things }) => [
+          id,
+          ...things.map((thing) => thing.id),
+        ]),
+        ...snapshot.scene.asks.map(({ id }) => id),
+      ]);
+      const current = new Set([
+        ...[
+          ...(incomingStanding?.earlierPeriods ?? []),
+          ...incoming.chapters,
+        ].flatMap(({ id, things }) => [id, ...things.map((thing) => thing.id)]),
+        ...incoming.asks.map(({ id }) => id),
+      ]);
+      setArrivals([...current].filter((id) => !read.has(id)).length);
+    }
+    hold(undefined);
+  }
+  const openId = selected?.kind === "request" ? selected.id : undefined;
+  const [barChoice, setBarChoice] = useState({ id: openId, open: openId });
+  if (openId !== barChoice.open)
+    setBarChoice({ id: openId ?? barChoice.id, open: openId });
+  const [largeText, setLargeText] = useState(false);
+  const textProbe = useRef<HTMLSpanElement>(null);
+  const opener = useRef<HTMLElement>(null);
+  const page = useRef<HTMLDivElement>(null);
+  const returnAfterClose = useRef(false);
+  const narrow = useMedia("(max-width: 900px)");
+  const short = useMedia("(max-height: 795px)");
+  const outlined = mode ? mode === "outline" : phone || narrow || largeText;
+  const requests = incoming.asks;
+  const askAt = Math.max(
+    0,
+    requests.findIndex(({ id }) => id === barChoice.id),
+  );
+  const ask = requests[askAt];
+  const openRequest = openId ? requestFor(openId) : undefined;
+  const heldFor = (id?: string) =>
+    id && canDecide(id)
+      ? incomingHeld.find(({ answer }) => answer.ask === id)
+      : undefined;
+  const view: LiveView = {
+    scene,
+    namespace,
+    navigation,
+    duplicateTaskKeys,
+    webBase,
+    tasksHref,
+    standing,
+    live: liveChapter(scene),
+    phone,
+    largeText,
+    shortcuts,
+    canDecide,
+    canStepUp,
+    onStepUpDecision,
+    canSuggest,
+    canAssign,
+    stopAuthority,
+    initialSuggestion,
+    receipt: incomingReceipt,
+    suggestion,
+    ask,
+    askAt,
+    askFor: (id) => requests.find(({ about }) => about.includes(id)),
+    openRequest,
+    held: heldFor(ask?.id),
+    heldFor,
+    receiptFor: (id) => incomingAnswers.find(({ ask }) => ask === id),
+    confirmation: incoming.confirmation,
+    decide: onDecision,
+    undo: onUndo,
+    send: onSuggest,
+    withdraw: onWithdrawSuggestion,
+    navigate: onNavigate,
+    task: selected?.kind === "task" ? selected.id : undefined,
+    turnAsk: (by, excluded) => {
+      const available = requests.filter(({ id }) => id !== excluded);
+      if (!available.length) return;
+      const shown =
+        ask?.id === excluded ? requests[(askAt + 1) % requests.length] : ask;
+      const index = Math.max(
+        0,
+        available.findIndex(({ id }) => id === shown?.id),
+      );
+      setBarChoice({
+        id: available[(index + by + available.length) % available.length]?.id,
+        open: openId,
+      });
+    },
+  };
+
+  useEffect(() => {
+    const element = textProbe.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setLargeText(entry.contentRect.height > 24);
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [scene.surface]);
+
+  function open(target: Open, origin?: HTMLElement) {
+    if (!canOpen(target)) return;
+    if (!selected) {
+      const active = origin ?? document.activeElement;
+      if (active instanceof HTMLElement) opener.current = active;
+    }
+    onAddressChange((current) => ({
+      ...current,
+      chapterId:
+        target.kind === "chapter" &&
+        (!standing || roadScene.chapters.some(({ id }) => id === target.id))
+          ? target.id
+          : current.chapterId,
+      open: target,
+    }));
+  }
+  function returnFocus() {
+    const button = opener.current;
+    if (button?.isConnected) return button;
+    if (button?.hasAttribute("data-live-request-action")) {
+      const restored = page.current?.querySelector<HTMLElement>(
+        "[data-live-request-action]",
+      );
+      if (restored) return restored;
+    }
+    return (
+      page.current?.querySelector<HTMLElement>("[data-live-goal-status]") ??
+      null
+    );
+  }
+  function close() {
+    returnAfterClose.current = true;
+    onAddressChange((current) => ({ ...current, open: undefined }));
+  }
+  useEffect(() => {
+    if (selected || !returnAfterClose.current) return;
+    const frame = requestAnimationFrame(() => {
+      returnAfterClose.current = false;
+      returnFocus()?.focus({ preventScroll: true });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [selected]);
+  useEffect(() => {
+    if (!selected || phone) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) close();
+    };
+    window.addEventListener("keydown", escape);
+    return () => {
+      window.removeEventListener("keydown", escape);
+    };
+  });
+
+  if (incoming.surface === "missing") {
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={phone}
+        backLabel="Back to Spaces"
+        onBack={onBack}
+      />
+    );
+  }
+  if (incoming.surface === "offline") {
+    return (
+      <AddressStateView
+        state="offline"
+        detail="Connect again to see the live view."
+        phone={phone}
+        onRetry={
+          onRetry ??
+          (() => {
+            window.location.reload();
+          })
+        }
+      />
+    );
+  }
+  if (focusedDecision) {
+    const focused = focusedDecision.view;
+    if (
+      (focused.state === "pending" || focused.state === "decided") &&
+      focused.request.subject.kind === "goal"
+    ) {
+      return (
+        <FocusedConfirmation
+          {...focusedDecision}
+          view={focused}
+          submission={focusedSubmission}
+        />
+      );
+    }
+    return <CapturedStepUpView {...focusedDecision} capture={focusedCapture} />;
+  }
+
+  const readerScope = [
+    encodeURIComponent(scene.id),
+    encodeURIComponent(scene.goalHref),
+    writable,
+    address.version,
+  ].join(":");
+  const loading = scene.surface === "loading";
+  const handoff =
+    scene.pursuit === "unassigned" ? scene.pursuitPrompt : undefined;
+  const visibleSelection =
+    selected && "id" in selected && selected.kind !== "request"
+      ? linkedTo(scene, selected.id)
+      : undefined;
+  const bar = (
+    <RequestBar
+      view={view}
+      neutral={!!selected}
+      exclude={openId}
+      open={open}
+      layout={outlined ? "outline" : "canvas"}
+    />
+  );
+
+  return (
+    <GoalViewSurface
+      ref={page}
+      className={local.page}
+      data-large-text={largeText || undefined}
+    >
+      <span ref={textProbe} className={local.textProbe} aria-hidden="true" />
+      {outlined && phone && !handoff && !loading && (
+        <div className={local.phoneRequest}>{bar}</div>
+      )}
+      {scene.goalHref ? (
+        <LiveHeader
+          scene={scene}
+          standingRhythm={standing?.rhythm}
+          pin={pin}
+          actorByName={(name) => actors[name] ?? { name }}
+          phone={phone}
+          enlargedText={largeText}
+          onHistory={() => {
+            open({ kind: "history" });
+          }}
+          onStop={() => {
+            open({ kind: "stop" });
+          }}
+          onPlan={() => {
+            open({ kind: "plan" });
+          }}
+          onCopyLink={copy.copy}
+          notice={
+            scene.offlineWithData && (
+              <OfflineNotice onRetry={onRetry}>
+                {scene.availability}
+              </OfflineNotice>
+            )
+          }
+          outlined={outlined}
+          setOutlined={(value) => {
+            setEarlier(false);
+            setMode(value ? "outline" : "canvas");
+          }}
+          paused={paused}
+          setPaused={setPaused}
+          loading={loading}
+        />
+      ) : (
+        <PageHeader
+          title={scene.goal}
+          description={scene.status + " · " + scene.why}
+          actions={
+            !loading && (
+              <>
+                <CopyButton text={scene.liveHref} label="Copy link" />
+                <Button
+                  onClick={() => {
+                    setMode(outlined ? "canvas" : "outline");
+                  }}
+                >
+                  {outlined ? "Canvas" : "Outline"}
+                </Button>
+                <Button
+                  onClick={() => {
+                    open({ kind: "history" });
+                  }}
+                >
+                  History
+                </Button>
+              </>
+            )
+          }
+        />
+      )}
+      {!loading && copy.manual}
+      {catchUpData && (
+        <CatchUp
+          key={readerScope}
+          data={{
+            ...catchUpData,
+            onMarkAllSeen:
+              markAllSeen &&
+              (() => {
+                if (snapshot && !catchUp?.lastSeenAt.allSeen)
+                  setRequestedMark(snapshot);
+                markAllSeen();
+              }),
+          }}
+          scene={scene}
+          phone={phone}
+          openRecord={open}
+          onNavigate={onNavigate}
+        />
+      )}
+      {loading ? (
+        <LoadingLiveStage phone={phone} />
+      ) : (
+        <>
+          {!paused && arrivals > 0 && (
+            <GoalAvailability>{arrivals} new while paused</GoalAvailability>
+          )}
+          {scene.confirmation?.reason && (
+            <GoalAvailability>{scene.confirmation.reason}</GoalAvailability>
+          )}
+          <div className={local.workArea}>
+            {handoff && canAssign ? (
+              <UnassignedNotice
+                phone={phone}
+                actor={actors[scene.reader] ?? { name: scene.reader }}
+                prompt={{
+                  ...handoff,
+                  words:
+                    handoff.words ?? `Work on ${scene.goal}: ${handoff.href}`,
+                }}
+                onNavigate={onNavigate}
+              />
+            ) : outlined ? (
+              <div
+                className={local.outlineArea}
+                data-standing-desktop={(!phone && !!standing) || undefined}
+                data-uncovered={(!phone && !!selected) || undefined}
+              >
+                {!phone && (
+                  <div className={local.outlineRequestViewport}>{bar}</div>
+                )}
+                <GoalOutline
+                  atEarlier={earlier}
+                  scene={roadScene}
+                  actor={actors[scene.agent] ?? { name: scene.agent }}
+                  actorByName={(name) => actors[name] ?? { name }}
+                  phone={phone}
+                  open={open}
+                  renderNow={(chapter) => (
+                    <NowCard
+                      view={view}
+                      chapter={chapter}
+                      open={open}
+                      rowsVisible={short ? 2 : 3}
+                      outline
+                    />
+                  )}
+                  renderChapter={(chapter) => (
+                    <ChapterRecords chapter={chapter} view={view} open={open} />
+                  )}
+                />
+              </div>
+            ) : (
+              <GoalRoadCanvas
+                key={`${scene.id}:${String(address.version ?? "live")}`}
+                scene={roadScene}
+                actor={actors[scene.agent] ?? { name: scene.agent }}
+                actors={actors}
+                level={address.zoom}
+                shortcuts={shortcuts}
+                trackVisits={isReleased("seen_state", navigation.released)}
+                chapterId={address.chapterId}
+                onLevel={(zoom) => {
+                  onAddressChange((current) => ({ ...current, zoom }));
+                }}
+                onChapter={(chapterId) => {
+                  onAddressChange((current) => ({ ...current, chapterId }));
+                }}
+                open={open}
+                openEarlier={() => {
+                  setEarlier(true);
+                  setMode("outline");
+                }}
+                selection={visibleSelection}
+                phone={phone}
+                overlay={!!selected}
+                paused={paused}
+                requestBar={bar}
+                playback={
+                  (!isReleased("seen_state", navigation.released) ||
+                    catchUpData) &&
+                  playback?.event === "catch-up"
+                    ? undefined
+                    : playback
+                }
+                renderNow={(chapter, rowsVisible, layout) => (
+                  <NowCard
+                    view={view}
+                    chapter={chapter}
+                    open={open}
+                    rowsVisible={rowsVisible}
+                    canvas={layout}
+                  />
+                )}
+                renderDetail={(chapter, availableHeight, style) => (
+                  <DetailSheet
+                    chapter={chapter}
+                    view={view}
+                    open={open}
+                    turn={(chapterId) => {
+                      if (
+                        standing &&
+                        !roadScene.chapters.some(({ id }) => id === chapterId)
+                      )
+                        open({ kind: "chapter", id: chapterId });
+                      else
+                        onAddressChange((current) => ({
+                          ...current,
+                          chapterId,
+                        }));
+                    }}
+                    style={style}
+                    availableHeight={availableHeight}
+                  />
+                )}
+              />
+            )}
+            {standing && standing.earlierPeriods.length > 0 && (
+              <div className={local.historyLink}>
+                <Button
+                  variant="ghost"
+                  size="page-action"
+                  onClick={() => {
+                    open({ kind: "history" });
+                  }}
+                >
+                  History ·{" "}
+                  {count(standing.earlierPeriods.length, "earlier period")}
+                </Button>
+              </div>
+            )}
+            {selected && !phone && (
+              <div data-canvas-overlay className={local.overlay}>
+                <Opened
+                  key={readerScope}
+                  view={view}
+                  target={selected}
+                  close={close}
+                  open={open}
+                  returnFocus={returnFocus}
+                />
+              </div>
+            )}
+            {phone && (
+              <OverlayPresence
+                key={readerScope}
+                selection={selected}
+                canShow={canOpen}
+                selectionKey={
+                  selected
+                    ? viewStateKey(
+                        selected.kind,
+                        "id" in selected ? selected.id : undefined,
+                      )
+                    : undefined
+                }
+              >
+                {(shown, lifecycle) => (
+                  <div>
+                    <LiveViewActors value={actors}>
+                      <Opened
+                        view={
+                          shown.kind === "request"
+                            ? { ...view, openRequest: requestFor(shown.id) }
+                            : view
+                        }
+                        target={shown}
+                        close={close}
+                        open={open}
+                        returnFocus={returnFocus}
+                        lifecycle={lifecycle}
+                      />
+                    </LiveViewActors>
+                  </div>
+                )}
+              </OverlayPresence>
+            )}
+            {incomingReceipt && !selected && (
+              <VisuallyHidden role="status">
+                {incomingReceipt.text}
+              </VisuallyHidden>
+            )}
+          </div>
+        </>
+      )}
+    </GoalViewSurface>
+  );
+}

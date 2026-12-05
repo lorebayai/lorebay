@@ -1,0 +1,575 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { Notice } from "@lorebay/ui/notice";
+import { QueueRow } from "@lorebay/ui/queue-row";
+import { OutcomeLine, RequestPane } from "@lorebay/ui/request-pane";
+import { RequestChip } from "@lorebay/ui/request-chip";
+import { useState, type RefObject } from "react";
+import {
+  RequestManagementForm,
+  RequestManagementMenu,
+  type ManagementMode,
+} from "../../../spaces/requests/hand-off/hand-off-view";
+import {
+  needsStepUp,
+  type DecisionDetails,
+  type Receipt,
+  type Request,
+} from "../../../spaces/requests/request";
+import {
+  RequestDetail,
+  RequestReference,
+} from "../../../spaces/requests/waiting-on-you/request-detail";
+import { ActivityDetail } from "./all";
+import { isOpenRequest, type Activity } from "./activity";
+import {
+  requestWords,
+  type InboxDecisionBinding,
+  type InboxViewProps,
+  type InboxWriteRetry,
+} from "./inbox-model";
+import { requestActor } from "./waiting-list";
+import css from "./inbox-view.module.css";
+
+function bindingKey({ operation, targetId, version }: InboxDecisionBinding) {
+  return [operation, targetId ?? "", typeof version, String(version)]
+    .map((value) => `${String(value.length)}:${value}`)
+    .join("");
+}
+
+export function receiptOf(
+  item: Activity,
+  view: InboxViewProps,
+  takeBack?: () => void,
+  undoTakeBack?: () => void,
+): Receipt | undefined {
+  const { receipt, minutes, id } = item;
+  if (!receipt || view.heldPicks[id]) return undefined;
+  const when = view.readTime(minutes).label;
+  if (view.takenBack === id)
+    return {
+      words: "Taken back",
+      when,
+      action: undoTakeBack && { label: "Undo", run: undoTakeBack },
+    };
+  const outcome = view.outcomes[id];
+  return {
+    words:
+      outcome?.message ??
+      [outcome?.actor ?? item.actor, receipt.verb.toLowerCase(), receipt.text]
+        .filter(Boolean)
+        .join(" "),
+    detail: [
+      receipt.channel,
+      item.after,
+      receipt.reply && `you said “${receipt.reply}”`,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    when,
+    trail: view.receiptTrails?.[id],
+    action: takeBack && { label: "Not me", run: takeBack },
+  };
+}
+
+export function WriteRetryNotices({
+  retries,
+}: {
+  retries?: readonly InboxWriteRetry[];
+}) {
+  return retries?.map((retry) => (
+    <Notice key={retry.key} tone="danger" role="alert">
+      {retry.detail}{" "}
+      <Button size="sm" onClick={retry.run} disabled={retry.disabled}>
+        Try again
+      </Button>
+    </Notice>
+  ));
+}
+
+export function InboxRecord({
+  view,
+  request,
+  activity,
+  answerScope,
+  focusPane,
+  viewed,
+  onView,
+  undo,
+  takeBack,
+  readChange,
+  writeManagement,
+  busy,
+  next,
+  decide,
+  showEffects,
+}: {
+  view: InboxViewProps;
+  request?: Request;
+  activity?: Activity;
+  answerScope: RefObject<HTMLElement | null>;
+  focusPane: () => void;
+  viewed: Readonly<Record<string, readonly string[]>>;
+  onView: (id: string, changes: readonly string[]) => void;
+  undo: (request: Request) => (() => void) | undefined;
+  takeBack: (activity: Activity, undoing?: boolean) => (() => void) | undefined;
+  readChange: (activity: Activity, read: boolean) => void;
+  busy: ReadonlySet<string>;
+  writeManagement: (
+    request: Request,
+    intent: "transfer" | "later",
+    choice: string,
+    reason?: string,
+    done?: () => void,
+  ) => void;
+  next: (id: string) => void;
+  showEffects: () => void;
+  decide: (
+    request: Request,
+    binding: InboxDecisionBinding,
+    answer: string,
+    pointer?: boolean,
+    details?: DecisionDetails,
+  ) => void;
+}) {
+  const [mode, setMode] = useState<ManagementMode>(
+    view.initiallyManage ?? "menu",
+  );
+  const [foldId, setFoldId] = useState<string>();
+  const [lastEditor, setLastEditor] = useState<{
+    read: object;
+    callbacks: NonNullable<InboxViewProps["decisions"]>[string];
+    management: NonNullable<InboxViewProps["management"]>[string];
+    days: InboxViewProps["answerDays"];
+    review: Request["review"];
+  }>();
+  const { phone, actors, spaces, readTime } = view;
+  const detailId = request?.id ?? activity?.id;
+  const navigation =
+    view.detailNavigation && view.detailNavigation.id === detailId
+      ? {
+          ...view.detailNavigation.value,
+          onNavigate: view.navigation.onNavigate,
+        }
+      : view.navigation;
+  const writeRetries = view.writeRetries?.filter(({ id }) => id === detailId);
+  const retry = view.focusRetry?.id === detailId ? view.focusRetry : undefined;
+  const focusRetry = retry && (
+    <Button size="sm" onClick={retry.run}>
+      Try again
+    </Button>
+  );
+  const readAction =
+    phone &&
+    view.tab === "all" &&
+    activity?.updateId &&
+    !isOpenRequest(activity)
+      ? {
+          unread: view.unread.has(activity.id),
+          disabled: busy.has(`read:${activity.updateId}`),
+          toggle: () => {
+            readChange(activity, view.unread.has(activity.id));
+          },
+        }
+      : undefined;
+
+  function openFoldChild(id?: string) {
+    setFoldId(id);
+    setMode("menu");
+    focusPane();
+  }
+
+  const takeBackAction = activity && takeBack(activity);
+  const receipt =
+    activity &&
+    receiptOf(
+      activity,
+      view,
+      takeBackAction &&
+        (activity.receipt?.effect ? showEffects : takeBackAction),
+      takeBack(activity, true),
+    );
+
+  if (!request)
+    return (
+      activity && (
+        <ActivityDetail
+          item={activity}
+          phone={phone}
+          actors={actors}
+          spaces={spaces}
+          readTime={readTime}
+          readAction={readAction}
+          navigation={navigation}
+          receipt={
+            (retry || receipt || Boolean(writeRetries?.length)) && (
+              <>
+                {retry?.detail && (
+                  <Notice tone="danger" role="alert">
+                    {retry.detail}
+                  </Notice>
+                )}
+                {focusRetry}
+                <WriteRetryNotices retries={writeRetries} />
+                {receipt && (
+                  <OutcomeLine
+                    words={receipt.words}
+                    detail={receipt.detail}
+                    action={receipt.action}
+                  />
+                )}
+              </>
+            )
+          }
+        />
+      )
+    );
+
+  const current = request.fold?.find(({ id }) => id === foldId) ?? request;
+  const { id } = current;
+  const targetSpace = spaces[current.target.spaceId];
+  const space = targetSpace && {
+    href: targetSpace.href,
+    label: targetSpace.name,
+  };
+  const outcome = view.outcomes[id];
+  const held = view.heldPicks[id];
+  const undoHold = undo(current);
+  const callbacks = view.decisions?.[id];
+  const editor = view.editor?.id === id ? view.editor : undefined;
+  const policy = view.management?.[id];
+  if (editor?.ready && lastEditor?.read !== editor.ready)
+    setLastEditor({
+      read: editor.ready,
+      callbacks,
+      management: policy,
+      days: view.answerDays,
+      review: current.review,
+    });
+  const suspended = editor !== undefined && !editor.ready;
+  const editorCallbacks = suspended ? lastEditor?.callbacks : callbacks;
+  const editorPolicy = suspended ? lastEditor?.management : policy;
+  const allowed =
+    !(view.canDecide && !view.canDecide(current)) &&
+    !view.unavailable?.[id] &&
+    !busy.has(`decision:${id}`);
+  const stepUp = needsStepUp(current);
+  const inlineAllowed = (verb: string) =>
+    allowed &&
+    !!callbacks?.inline?.[verb] &&
+    (!view.offline || verb === "Answered");
+  const editorAllowed = (verb: string) =>
+    suspended ? Boolean(editorCallbacks?.inline?.[verb]) : inlineAllowed(verb);
+  const changesDecisions = allowed &&
+    !stepUp &&
+    !view.offline &&
+    callbacks && {
+      approve: (change: string) => {
+        const binding = callbacks.changes?.[change]?.approve;
+        return (
+          binding &&
+          (() => {
+            decide(current, binding, "");
+          })
+        );
+      },
+      decline: (change: string) => {
+        const binding = callbacks.changes?.[change]?.decline;
+        return (
+          binding &&
+          ((reason: string) => {
+            decide(current, binding, "", false, { reason });
+          })
+        );
+      },
+      approveRemaining:
+        callbacks.approveRemaining &&
+        (() => {
+          const binding = callbacks.approveRemaining;
+          if (binding) decide(current, binding, "");
+        }),
+    };
+  const notice =
+    view.remoteOutcome === id
+      ? {
+          words: outcome?.message ?? "This request was answered elsewhere",
+          detail: outcome?.answer,
+          when: current.age,
+          action: {
+            label: "Next request",
+            run: () => {
+              next(id);
+            },
+          },
+        }
+      : view.offline && held && outcome
+        ? {
+            words: `${outcome.verb} ${outcome.answer}`,
+            detail: "Offline · Held until you’re back online.",
+            when: current.age,
+            action: undoHold && { label: "Undo", run: undoHold },
+          }
+        : receipt || outcome
+          ? undefined
+          : (view.unavailable?.[id] ??
+            (view.canDecide && !view.canDecide(current)
+              ? {
+                  words: "You can read this request.",
+                  when: current.age,
+                }
+              : view.offline && current.kind !== "Question"
+                ? {
+                    words: "Reconnect to decide this request.",
+                    when: current.age,
+                  }
+                : undefined));
+
+  if (current.fold)
+    return (
+      <RequestPane>
+        <RequestChip kind={current.kind} blocking={current.blocking} />
+        <RequestReference
+          space={space}
+          request={current}
+          navigation={navigation}
+        />
+        <h2 tabIndex={-1} data-pane-heading className={css.foldTitle}>
+          {current.question}
+        </h2>
+        <div className={css.foldList}>
+          {current.fold.map((child) => {
+            const outcome = view.outcomes[child.id];
+            const error = view.errors?.[child.id];
+            return (
+              <QueueRow
+                key={child.id}
+                id={child.id}
+                kind={child.kind}
+                actor={requestActor(child, actors)}
+                phone={phone}
+                when={child.age}
+                words={requestWords(child)}
+                detail={
+                  error ??
+                  (outcome
+                    ? `${outcome.verb} ${outcome.answer}`
+                    : `${child.asker} · ${child.target.title}`)
+                }
+                detailError={!!error}
+                detailSuffix={outcome || error ? undefined : child.note}
+                pressed={false}
+                choose={() => {
+                  openFoldChild(child.id);
+                }}
+                onUndo={undo(child)}
+              />
+            );
+          })}
+        </div>
+      </RequestPane>
+    );
+
+  const managed =
+    ((editorPolicy?.transfer && view.onTransfer) ||
+      (editorPolicy?.canAcknowledge && view.onAnswerLater)) &&
+    !view.alsoDecide?.some((request) => request.id === id) &&
+    !receipt &&
+    !outcome &&
+    !view.offline &&
+    !view.unavailable?.[id] &&
+    (!notice || editorPolicy.transfer?.intent === "reassign");
+  const transferKey =
+    editorCallbacks?.inline?.Reassigned ??
+    editorCallbacks?.inline?.["Handed off"];
+  const managementBinding =
+    mode === "answer-later"
+      ? editorCallbacks?.inline?.Acknowledged
+      : transferKey;
+  const management = {
+    request: current,
+    phone,
+    transfer: view.onTransfer ? editorPolicy?.transfer : undefined,
+    days:
+      editorPolicy?.canAcknowledge && view.onAnswerLater
+        ? ((suspended ? lastEditor?.days : view.answerDays) ?? [])
+        : [],
+    suspended,
+    openInitially: view.initiallyMenu,
+    mode,
+    onMode: setMode,
+    onTransfer: (person: string, reason: string) => {
+      const transfer = policy?.transfer;
+      if (suspended || !transfer) return;
+      writeManagement(current, "transfer", person, reason, () => {
+        if (transfer.intent === "reassign") return;
+        if (foldId) openFoldChild();
+        else next(id);
+      });
+    },
+    onLater: (day: string) => {
+      if (suspended || !policy?.canAcknowledge) return;
+      writeManagement(current, "later", day);
+    },
+  };
+  const form = managed &&
+    (mode === "hand-off"
+      ? editorPolicy.transfer
+      : mode === "answer-later" && editorPolicy.canAcknowledge) && (
+      <RequestManagementForm
+        key={managementBinding && bindingKey(managementBinding)}
+        {...management}
+      />
+    );
+  const reassigning =
+    mode === "hand-off" && editorPolicy?.transfer?.intent === "reassign";
+  const editorKeys = Object.fromEntries(
+    Object.entries(editorCallbacks?.inline ?? {}).flatMap(([verb, binding]) =>
+      binding ? [[verb, bindingKey(binding)]] : [],
+    ),
+  );
+  const knowledgeDraft =
+    suspended && lastEditor?.review?.kind === "knowledge"
+      ? lastEditor.review
+      : undefined;
+  const detailRequest = knowledgeDraft
+    ? { ...current, review: knowledgeDraft }
+    : current;
+  return (
+    <>
+      <RequestDetail
+        key={id}
+        request={detailRequest}
+        shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? true}
+        answerScope={answerScope}
+        actor={requestActor(current, actors)}
+        space={space}
+        provenance={view.provenance[id] ?? []}
+        outcome={outcome}
+        receipt={receipt}
+        notice={notice}
+        chatHint={view.chatHints?.[id]}
+        back={
+          foldId && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                openFoldChild();
+              }}
+            >
+              Back to grouped requests
+            </Button>
+          )
+        }
+        management={
+          managed && !suspended && <RequestManagementMenu {...management} />
+        }
+        actionOverride={reassigning ? undefined : form || undefined}
+        error={
+          writeRetries?.some((retry) => retry.detail === view.errors?.[id])
+            ? undefined
+            : view.errors?.[id]
+        }
+        phone={phone}
+        offline={view.offline}
+        recovery={
+          Boolean(writeRetries?.length) && (
+            <WriteRetryNotices retries={writeRetries} />
+          )
+        }
+        afterActions={
+          <>
+            {focusRetry}
+            {view.history?.[id]?.map((entry, index) => {
+              const facts = entry.receipt;
+              if (!facts) return null;
+              const reverse = takeBack(entry);
+              return (
+                <OutcomeLine
+                  key={entry.receiptKey ?? `${entry.id}:${String(index)}`}
+                  words={[entry.actor, facts.verb, facts.text]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  detail={[
+                    facts.channel,
+                    entry.after,
+                    facts.reply && `you said “${facts.reply}”`,
+                    readTime(entry.minutes).label,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  action={reverse && { label: "Not me", run: reverse }}
+                />
+              );
+            })}
+            {readAction && (
+              <Button
+                variant="ghost"
+                disabled={readAction.disabled}
+                onClick={readAction.toggle}
+              >
+                {readAction.unread ? "Mark as read" : "Mark as unread"}
+              </Button>
+            )}
+          </>
+        }
+        settled={view.settledChanges[id] ?? {}}
+        navigation={navigation}
+        isDecisionAllowed={editorAllowed}
+        editorKeys={editorKeys}
+        actionsSuspended={suspended}
+        changesDecisions={changesDecisions || undefined}
+        knowledgeReview={
+          (allowed || Boolean(knowledgeDraft)) &&
+          !view.offline &&
+          editorCallbacks &&
+          detailRequest.review?.kind === "knowledge"
+            ? {
+                approve: (id) => {
+                  const binding = editorCallbacks.changes?.[id]?.approve;
+                  return (
+                    binding &&
+                    (() => {
+                      if (!suspended) decide(current, binding, "");
+                    })
+                  );
+                },
+                decline: (id) => {
+                  const binding = editorCallbacks.changes?.[id]?.decline;
+                  return (
+                    binding &&
+                    ((reason, details) => {
+                      if (!suspended)
+                        decide(current, binding, "", false, {
+                          ...details,
+                          reason,
+                        });
+                    })
+                  );
+                },
+              }
+            : undefined
+        }
+        approveLabel={callbacks?.inline?.Approved?.label}
+        approveAccessibleName={callbacks?.inline?.Approved?.accessibleName}
+        approveBlocked={callbacks?.approveBlocked}
+        held={held}
+        initialDecisionForm={view.initialDecisionForm}
+        initialKnowledgeDecline={view.initialKnowledgeDecline}
+        initialWriteAnswer={view.initialWriteAnswer}
+        onDecision={(verb, answer, pointer, details) => {
+          const binding = callbacks?.inline?.[verb];
+          if (binding && inlineAllowed(verb))
+            decide(current, binding, answer, pointer, details);
+        }}
+        viewed={viewed[id] ?? []}
+        onView={(changes) => {
+          onView(id, changes);
+        }}
+        onUndo={undoHold}
+      />
+      {reassigning && form}
+    </>
+  );
+}

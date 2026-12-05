@@ -1,0 +1,124 @@
+.dialog.dialog {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.dialog[data-presentation="sheet"] {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.dialog[data-presentation="sheet"]::before {
+  margin-block-start: var(--space-xs);
+}
+
+.form {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-block-size: 0;
+}
+
+.body {
+  display: grid;
+  gap: var(--space-sm);
+  min-block-size: 0;
+  padding: var(--space-lg);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.title {
+  margin: 0;
+  font: var(--type-headline-md);
+  font-variation-settings: var(--type-headline-md-variation);
+  text-wrap: pretty;
+}
+
+.people {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs) var(--space-xs);
+  align-items: center;
+}
+
+.cancel {
+  --button-height: var(--space-control-lg);
+}
+
+.cancel.cancel[data-presentation="dialog"] {
+  inline-size: max(var(--confirm-dialog-width), 24rem);
+}
+
+.cancel.cancel[data-presentation="sheet"] {
+  max-block-size: min(
+    92dvh,
+    calc(100dvh - env(safe-area-inset-top)),
+    var(--visual-viewport-height, 100dvh)
+  );
+}
+
+.cancelDescription {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.description.description {
+  margin: 0;
+  overflow: visible;
+  border: 0;
+}
+
+.field {
+  display: grid;
+  gap: var(--space-2xs);
+  margin-block-start: var(--space-xs);
+  font: var(--type-label-md);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  padding: var(--space-sm) var(--space-lg);
+  border-block-start: var(--space-border) solid var(--color-outline-subtle);
+}
+
+.dialog .close {
+  inset-block-start: var(--space-sm);
+  inset-inline-end: var(--space-sm);
+}
+
+.dialog[data-phone] :is(.body, .actions) {
+  padding-left: max(var(--space-md), env(safe-area-inset-left));
+  padding-right: max(var(--space-md), env(safe-area-inset-right));
+}
+
+.dialog[data-phone] .verdictBody {
+  padding-block-end: max(var(--space-lg), env(safe-area-inset-bottom));
+}
+
+.dialog[data-phone] .actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block-end: max(var(--space-sm), env(safe-area-inset-bottom));
+}
+
+.dialog[data-phone] .actions > button {
+  min-block-size: var(--space-2xl);
+}
+
+.phoneReviewTrigger {
+  min-block-size: var(--space-2xl);
+}
+
+.dialog[data-phone] .close {
+  min-inline-size: var(--space-target-touch);
+  min-block-size: var(--space-target-touch);
+}
+
+.promptText {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

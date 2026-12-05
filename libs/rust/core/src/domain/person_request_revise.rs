@@ -2,6 +2,7 @@ use sea_orm::{ActiveModelTrait, IntoActiveModel};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::space_person_request;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository};
 use crate::{Caller, Write, WriteOperation};
@@ -47,10 +48,10 @@ pub async fn revise_person_request_with_space(
         .connection(write.transaction())
         .build();
     let mut model = requests
-        .locked(&space.space.id, number)
+        .locked(&space.space.id.to_string(), number)
         .await?
         .ok_or(PersonRequestError::NotFound)?;
-    if model.requested_by != caller.person_id {
+    if Some(model.requested_by) != stored_id(&caller.person_id) {
         return Err(SpaceAccessError::PermissionRequired.into());
     }
     if model.status != "pending" {
@@ -69,17 +70,22 @@ pub async fn revise_person_request_with_space(
         .revision
         .checked_add(1)
         .ok_or_else(|| anyhow::anyhow!("Request revision exhausted"))?;
-    model.revised_by = Some(caller.person_id.clone());
+    model.revised_by = Some(require_stored_id(&caller.person_id)?);
     model.reviser_agent_name = caller.agent_name.clone();
-    model.revised_at = Some(now_millis()?);
+    model.revised_at = Some(stored_time(now_millis()?)?);
     requests
         .update(model.into_active_model().reset_all())
         .await?;
-    let result =
-        person_request_result(&caller.tenant_id, write.handle(), &space.space.id, number).await?;
+    let result = person_request_result(
+        &caller.tenant_id,
+        write.handle(),
+        &space.space.id.to_string(),
+        number,
+    )
+    .await?;
     write.record(
         WriteOperation::RevisePersonRequest,
-        Some(space.space.id.clone()),
+        Some(space.space.id.to_string()),
     );
     Ok((
         RevisedPersonRequest {
@@ -99,7 +105,7 @@ async fn refresh_snapshot(
         .build();
     if let Some(id) = &model.knowledge_id {
         let entry = knowledge
-            .lock_by_id(id)
+            .lock_by_id(&id.to_string())
             .await?
             .ok_or(super::KnowledgeError::NotFound)?;
         let outdated = model.base_version != Some(entry.latest_version)
@@ -112,7 +118,7 @@ async fn refresh_snapshot(
         return Ok(false);
     };
     Ok(knowledge
-        .by_name(&model.space_id, &name.to_lowercase())
+        .by_name(&model.space_id.to_string(), &name.to_lowercase())
         .await?
         .is_some())
 }

@@ -1,0 +1,254 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { Field, FieldLabel } from "@lorebay/ui/field";
+import { Input } from "@lorebay/ui/input";
+import { Notice } from "@lorebay/ui/notice";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectLabel,
+  SelectList,
+  SelectTrigger,
+  SelectValue,
+} from "@lorebay/ui/select";
+import { Face, Modal } from "@lorebay/ui/space-list";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { useId, useState, type SubmitEvent } from "react";
+import {
+  roleDescriptions,
+  type AddPersonCandidate,
+  type RosterPerson,
+  type SpaceRole,
+} from "./members-model";
+import css from "./members-view.module.css";
+
+const firstName = (name: string) => name.split(" ")[0] ?? name;
+
+export function FormSelect({
+  label,
+  context,
+  value,
+  options,
+  onChange,
+  phone,
+  placeholder,
+  note,
+}: {
+  label: string;
+  context?: string;
+  value: string;
+  options: readonly {
+    value: string;
+    label: string;
+    person?: boolean;
+    description?: string;
+  }[];
+  onChange: (value: string) => void;
+  phone: boolean;
+  placeholder?: string;
+  note?: string;
+}) {
+  return (
+    <Select
+      value={value || null}
+      presentation={phone ? "sheet" : "popover"}
+      onValueChange={(next) => {
+        if (typeof next === "string") onChange(next);
+      }}
+    >
+      <SelectLabel>
+        {label}
+        {context && <VisuallyHidden> {context}</VisuallyHidden>}
+      </SelectLabel>
+      <SelectTrigger className={css.formSelect}>
+        <SelectValue>
+          {options.find((option) => option.value === value)?.label ??
+            placeholder}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent sheetTitle={label}>
+        <SelectList>
+          {options.map((option) => (
+            <SelectItem
+              key={option.value}
+              value={option.value}
+              label={option.label}
+              aria-label={
+                option.description
+                  ? `${option.label} ${option.description}`
+                  : undefined
+              }
+              description={
+                option.description ? ` ${option.description}` : undefined
+              }
+            >
+              {option.person ? (
+                <span className={css.identity}>
+                  <span aria-hidden="true">
+                    <Face name={option.label} />
+                  </span>
+                  {option.label}
+                </span>
+              ) : (
+                option.label
+              )}
+            </SelectItem>
+          ))}
+        </SelectList>
+        {note && <p className={css.roleNote}>{note}</p>}
+      </SelectContent>
+    </Select>
+  );
+}
+
+export function AddPeople({
+  phone,
+  current,
+  candidates,
+  initialName,
+  initialId,
+  availableRoles,
+  space,
+  org,
+  onClose,
+  onAdd,
+}: {
+  phone: boolean;
+  current: readonly RosterPerson[];
+  candidates: readonly AddPersonCandidate[];
+  initialName?: string;
+  initialId?: string;
+  availableRoles: readonly SpaceRole[];
+  space: string;
+  org: string;
+  onClose: () => void;
+  onAdd: (person: AddPersonCandidate, role: SpaceRole) => void;
+}) {
+  const form = useId();
+  const [name, setName] = useState(initialName ?? "");
+  const [id, setId] = useState(initialId ?? "");
+  const [role, setRole] = useState<SpaceRole>(
+    availableRoles.includes("Contributor")
+      ? "Contributor"
+      : (availableRoles[0] ?? "Viewer"),
+  );
+  const normalized = name.toLocaleLowerCase().trim();
+  const matched = candidates.filter(
+    (person) =>
+      normalized &&
+      (person.name.toLocaleLowerCase().includes(normalized) ||
+        person.email.toLocaleLowerCase() === normalized),
+  );
+  const selected =
+    matched.find((person) => person.id === id) ??
+    (matched.length === 1 ? matched[0] : undefined);
+  const already =
+    selected && current.some((person) => person.id === selected.id);
+  const available = selected?.capped
+    ? availableRoles.filter((role) => role === "Viewer")
+    : availableRoles;
+  const effectiveRole =
+    available.find((option) => option === role) ?? available[0];
+  const outside = normalized && matched.length === 0;
+  const canAdd = Boolean(selected && !already && effectiveRole);
+
+  function submit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || already || !effectiveRole) return;
+    onAdd(selected, effectiveRole);
+    onClose();
+  }
+
+  return (
+    <Modal
+      title={`Add people to ${space}`}
+      phone={phone}
+      onClose={onClose}
+      scrollBody
+      action={
+        <>
+          <Button
+            variant="ghost"
+            size={phone ? "touch" : "lg"}
+            onClick={onClose}
+          >
+            Cancel
+          </Button>
+          <Button
+            variant="primary"
+            size={phone ? "touch" : "lg"}
+            type="submit"
+            form={form}
+            disabled={!canAdd}
+          >
+            Add
+          </Button>
+        </>
+      }
+    >
+      <form id={form} className={css.form} onSubmit={submit}>
+        <Field>
+          <FieldLabel>Find a person</FieldLabel>
+          <Input
+            type="search"
+            value={name}
+            onChange={(event) => {
+              setName(event.target.value);
+              setId("");
+            }}
+            placeholder="Name or email address"
+          />
+        </Field>
+        {matched.length > 1 && (
+          <FormSelect
+            label="Person"
+            value={id}
+            onChange={setId}
+            phone={phone}
+            placeholder="Choose a person"
+            options={matched.map((person) => ({
+              value: person.id,
+              label: person.name,
+              person: true,
+            }))}
+          />
+        )}
+        {selected && (
+          <p className={css.identity}>
+            <Face name={selected.name} />
+            {selected.name}
+          </p>
+        )}
+        {already && <Notice>{selected.name} is already in this space.</Notice>}
+        {outside && (
+          <Notice>
+            {name.trim()} is not in {org}.
+          </Notice>
+        )}
+        {!already && selected && effectiveRole && (
+          <FormSelect
+            label={`Role in ${space}`}
+            value={effectiveRole}
+            phone={phone}
+            onChange={(next) => {
+              const selectedRole = available.find((option) => option === next);
+              if (selectedRole) setRole(selectedRole);
+            }}
+            options={available.map((value) => ({
+              value,
+              label: value,
+              description: roleDescriptions[value],
+            }))}
+            note={
+              selected.capped
+                ? `${firstName(selected.name)} is read-only in ${org}, so Viewer is the only role available.`
+                : undefined
+            }
+          />
+        )}
+      </form>
+    </Modal>
+  );
+}
