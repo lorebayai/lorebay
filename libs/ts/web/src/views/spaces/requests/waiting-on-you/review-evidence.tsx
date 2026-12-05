@@ -168,7 +168,9 @@ function ResultReview({
                   {item.evidence && (
                     <Evidence {...context} fact={item.evidence} />
                   )}
-                  <small>Checkpoint {item.checkpoint}</small>
+                  <p>
+                    <small>Checkpoint {item.checkpoint}</small>
+                  </p>
                   {!!outcomes.length && (
                     <ul aria-label="Outcomes">
                       {outcomes.map((outcome, index) => (
@@ -268,12 +270,14 @@ function KnowledgeProposal({
   phone,
   approve,
   decline,
+  suspended,
   ...context
 }: ReviewNavigation & {
   proposal: Extract<DecisionReview, { kind: "knowledge" }>["proposals"][number];
   phone: boolean;
   approve?: () => void;
   decline?: ReturnType<KnowledgeReviewActions["decline"]>;
+  suspended?: boolean;
 }) {
   const [declining, setDeclining] = useState(false);
   const { change, proposed_by: proposer } = proposal;
@@ -362,37 +366,40 @@ function KnowledgeProposal({
         <p>Approval removes this entry.</p>
       )}
       {declining && decline ? (
-        <ReasonForm
-          form={{
-            label: "Why decline?",
-            variant: "optional",
-            options: declineKnowledge,
-            duplicatePlaceholder: "Enter the entry key",
-            submit: "Decline change",
-          }}
-          phone={phone}
-          size="compact"
-          send={(reason, choice) => {
-            decline(reason, {
-              reasonChoice: choice.selectedId,
-              reasonText: choice.text,
-            });
-            setDeclining(false);
-          }}
-          cancel={() => {
-            setDeclining(false);
-          }}
-        />
+        <div inert={suspended}>
+          <ReasonForm
+            form={{
+              label: "Why decline?",
+              variant: "optional",
+              options: declineKnowledge,
+              duplicatePlaceholder: "Enter the entry key",
+              submit: "Decline change",
+            }}
+            phone={phone}
+            size="compact"
+            send={(reason, choice) => {
+              decline(reason, {
+                reasonChoice: choice.selectedId,
+                reasonText: choice.text,
+              });
+              setDeclining(false);
+            }}
+            cancel={() => {
+              setDeclining(false);
+            }}
+          />
+        </div>
       ) : (
         <>
           {approve && (
-            <Button size="sm" onClick={approve}>
+            <Button size="sm" onClick={approve} disabled={suspended}>
               Approve change
             </Button>
           )}
           {decline && (
             <Button
               size="sm"
+              disabled={suspended}
               onClick={() => {
                 setDeclining(true);
               }}
@@ -550,11 +557,13 @@ export function SelectedReview({
   navigation,
   phone,
   knowledge,
+  knowledgeSuspended,
 }: {
   request: Request;
   navigation: RouteNavigation;
   phone: boolean;
   knowledge?: KnowledgeReviewActions;
+  knowledgeSuspended?: boolean;
 }) {
   const review = request.review;
   const context = { navigation, spaceId: request.target.spaceId };
@@ -576,6 +585,7 @@ export function SelectedReview({
           proposal={proposal}
           approve={knowledge?.approve(proposal.id)}
           decline={knowledge?.decline(proposal.id)}
+          suspended={knowledgeSuspended}
         />
       ));
   }

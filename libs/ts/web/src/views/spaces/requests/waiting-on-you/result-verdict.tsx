@@ -31,6 +31,7 @@ interface ResultVerdictProps {
   acceptLabel?: string;
   canRequestChanges?: boolean;
   canDecline?: boolean;
+  editorKeys?: { changes?: string; decline?: string };
   mode?: ResultVerdictForm | null;
   onModeChange?: (mode: ResultVerdictForm | null) => void;
   initialMode?: ResultVerdictForm;
@@ -60,6 +61,7 @@ export function ResultVerdictActions({
   acceptLabel = "Accept result",
   canRequestChanges = true,
   canDecline = true,
+  editorKeys,
   mode: modeProp,
   onModeChange,
   initialMode,
@@ -90,7 +92,7 @@ export function ResultVerdictActions({
   if (mode === "changes" && canRequestChanges)
     return (
       <ReasonForm
-        key="changes"
+        key={editorKeys?.changes ?? "changes"}
         form={{
           label: compactTaskKey
             ? "Why are you requesting changes?"
@@ -129,7 +131,7 @@ export function ResultVerdictActions({
   if (mode === "decline" && canDecline)
     return (
       <ReasonForm
-        key="decline"
+        key={editorKeys?.decline ?? "decline"}
         form={{
           label: compactTaskKey
             ? "Why are you declining this result?"

@@ -72,6 +72,7 @@ import {
   inboxFilterChoices,
   filterSelections,
   operationVerb,
+  questionReceiptTrail,
   readFocus,
   requestRowActivity,
   requestView,
@@ -157,6 +158,7 @@ function appendPage(base: InboxData, page: InboxPageData): InboxData {
   return {
     ...base,
     waiting,
+    readAt: page.readAt,
     cursor: page.cursor,
     items: [
       ...base.items,
@@ -396,7 +398,7 @@ export function InboxClient({
   const selected =
     matched ??
     selection?.source ??
-    (currentWindow
+    (windowState.matches
       ? query.tab === "waiting"
         ? rows.find((item) => "row" in item && item.row.state === "open")
         : rows[0]
@@ -519,17 +521,17 @@ export function InboxClient({
       agent: previous.agent,
       unread: previous.unread,
     };
-    if (
+    const changedSelection =
       newAddress ||
       previous.tab !== wanted.tab ||
       previous.space !== wanted.space ||
       previous.kind !== wanted.kind ||
-      previous.order !== wanted.order
-    ) {
+      previous.order !== wanted.order;
+    if (changedSelection) {
       select(addressedRecord(data, wanted.tab, addressed));
     }
     if (wanted.agent || wanted.unread) {
-      void refresh(wanted, true, data);
+      void refresh(wanted, changedSelection, data);
       return;
     }
     setFocus(undefined);
@@ -1198,14 +1200,7 @@ export function InboxClient({
     spaces: frame.spaces,
     onNavigate: navigate,
   };
-  const first = allRows[0];
-  const time = waiting
-    ? Date.parse(waiting.server_time)
-    : first
-      ? Date.parse(
-          "row" in first ? first.row.asked_at : first.update.occurred_at,
-        )
-      : 0;
+  const time = current.readAt;
   const viewRow = (raw: InboxRequest) =>
     requestView(
       focusedRequest?.row.id === raw.id ? focusedRequest.row : raw,
@@ -1249,11 +1244,7 @@ export function InboxClient({
   const updateRows = allRows.flatMap((item) =>
     "update" in item ? [item.update] : [],
   );
-  const newest = updateRows.reduce<(typeof updateRows)[number] | undefined>(
-    (before, update) =>
-      !before || update.occurred_at > before.occurred_at ? update : before,
-    undefined,
-  );
+  const newest = query.order === "oldest" ? updateRows.at(-1) : updateRows[0];
   const unread = new Set(
     updateRows
       .filter(({ id, read }) => !(readOverrides[id] ?? read))
@@ -1382,6 +1373,29 @@ export function InboxClient({
                 : ("queue" as const),
         }
       : undefined);
+  const editorRow =
+    focusedRow ?? (selected && "row" in selected ? selected.row : undefined);
+  const editor = editorRow?.state === "open" &&
+    windowState.matches &&
+    !(focusError?.source === selected && focusError?.missing) &&
+    (focusedRow === undefined || focusedRequest?.canDecide) &&
+    (!editorRow.space || permissions.has("read_content")) && {
+      id: editorRow.id,
+      key: [
+        scope.viewer,
+        scope.namespaceId,
+        query.tab,
+        editorRow.space?.id ?? "",
+        editorRow.id,
+        editorRow.target.kind,
+        editorRow.target.id,
+        String(editorRow.target.version),
+        editorRow.waits_on.id,
+      ]
+        .map((value) => `${String(value.length)}:${value}`)
+        .join(""),
+      ready: focusedRow,
+    };
   const focusedActivity =
     !matched &&
     selection &&
@@ -1403,6 +1417,22 @@ export function InboxClient({
     unread.add(focusedActivity.id);
   if (focusedRequest?.row.state === "resolved")
     outcomes[focusedRequest.row.id] = resolutionOutcome(focusedRequest.row);
+  const receiptTrails = Object.fromEntries(
+    [
+      ...rows.flatMap((item) => ("row" in item ? [item.row] : [])),
+      ...(focusedRow ? [focusedRow] : []),
+    ].flatMap((raw) => {
+      const row = actualRow(raw);
+      const trail = questionReceiptTrail(
+        row,
+        time,
+        scope,
+        webBase,
+        focusedRow === row ? focusedRequest : undefined,
+      );
+      return trail ? [[row.id, trail]] : [];
+    }),
+  );
   const serverHead = waiting?.head;
   const head = serverHead && {
     blocking: serverHead.blocking,
@@ -1600,19 +1630,21 @@ export function InboxClient({
         order={query.order}
         selected={selectedView}
         status={
-          loading || windowState.origin !== data
+          loading
             ? "loading"
             : !windowState.matches
               ? "list-error"
-              : readError
+              : readError || windowState.origin !== data
                 ? "stale"
                 : "ready"
         }
-        requests={currentWindow ? waitingRows.map(viewRow) : []}
-        alsoDecide={currentWindow ? also.map(viewRow) : []}
-        resolved={currentWindow ? resolvedRows : []}
-        updates={currentWindow ? updates : []}
+        requests={windowState.matches ? waitingRows.map(viewRow) : []}
+        alsoDecide={windowState.matches ? also.map(viewRow) : []}
+        resolved={windowState.matches ? resolvedRows : []}
+        updates={windowState.matches ? updates : []}
+        editor={editor || undefined}
         focusedActivity={focusedActivity}
+        receiptTrails={receiptTrails}
         outcomes={outcomes}
         heldPicks={heldPicks}
         recentOutcomes={noHold}
@@ -1624,7 +1656,7 @@ export function InboxClient({
         readTime={(minutes) => activityTime(time, minutes)}
         count={serverHead?.total ?? frame.counts.waiting}
         head={head}
-        markThrough={newest?.id}
+        markThrough={currentWindow ? newest?.id : undefined}
         errors={
           failedFocus && selectedId
             ? { ...errorRows, [selectedId]: failedFocus.detail }
@@ -1701,16 +1733,6 @@ export function InboxClient({
           focusedRequest && decisionPolicy
             ? { [focusedRequest.row.id]: decisionPolicy }
             : empty
-        }
-        unavailable={
-          focusedRequest?.row.held_space_detail && !decisionPolicy
-            ? {
-                [focusedRequest.row.id]: {
-                  words: focusedRequest.row.held_space_detail,
-                  when: "",
-                },
-              }
-            : undefined
         }
         shortcutsEnabled={frame.singleKeyShortcuts}
         initiallyOpen={Boolean(addressed && selection)}

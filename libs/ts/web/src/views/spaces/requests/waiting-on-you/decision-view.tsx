@@ -91,6 +91,28 @@ export function DecisionEvidence({
 }) {
   const base = useContext(FrameWebBase);
   const { amount, result, target, askBefore, goalFact } = request;
+  if (request.achievementChecks?.length)
+    return (
+      <ul className={css.checks} aria-label="Checks">
+        {request.achievementChecks.map(({ key, wording, evidence, source }) => (
+          <li key={key}>
+            <div className={css.checkWords}>
+              <span>
+                {key} · {wording}
+              </span>
+              <span>{source}</span>
+              {evidence.length > 0 && (
+                <ul aria-label="Evidence">
+                  {evidence.map((line, index) => (
+                    <li key={index}>{line}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    );
   if (amount)
     return (
       <PaymentEvidence
@@ -356,6 +378,7 @@ export function DecisionActions({
   decide,
   navigation,
   isDecisionAllowed = () => true,
+  editorKeys,
 }: {
   request: Request;
   phone: boolean;
@@ -365,6 +388,7 @@ export function DecisionActions({
   decide: (...details: Parameters<Decide>) => void;
   navigation: RouteNavigation;
   isDecisionAllowed?: (verb: string) => boolean;
+  editorKeys?: Readonly<Record<string, string>>;
 }) {
   const base = useContext(FrameWebBase);
   const [writing, setWriting] = useState(initialForm ?? -1);
@@ -415,6 +439,7 @@ export function DecisionActions({
       handoff ||
       (isDecisionAllowed("Provided") ? (
         <ProvideAnswer
+          key={editorKeys?.Provided}
           request={request}
           decide={decide}
           stacked={presentation ? phone : stacked}
@@ -452,6 +477,12 @@ export function DecisionActions({
           </p>
         )}
         <ResultVerdictActions
+          editorKeys={
+            editorKeys && {
+              changes: editorKeys[verbs.changes],
+              decline: editorKeys[verbs.declined],
+            }
+          }
           canAccept={!stepUp && isDecisionAllowed(verbs.accepted)}
           acceptLabel={
             request.review?.kind === "result"
@@ -496,7 +527,7 @@ export function DecisionActions({
   if (form?.form && isDecisionAllowed(form.verb))
     return (
       <ReasonForm
-        key={form.label}
+        key={editorKeys?.[form.verb] ?? form.label}
         form={form.form}
         phone={phone}
         stacked={stacked}

@@ -28,6 +28,31 @@ function choiceValue(choice: ChoiceOption) {
   return typeof choice === "string" ? { id: choice, name: choice } : choice;
 }
 
+function recipientChoices(options: readonly ChoiceOption[]) {
+  const people = options.map(choiceValue);
+  const names = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { name } of people) {
+    if (names.has(name)) duplicates.add(name);
+    names.add(name);
+  }
+  const label = ({ id, name }: PersonChoice) => `${name} (${id})`;
+  const labelsClash = people.some(
+    (person) => duplicates.has(person.name) && names.has(label(person)),
+  );
+  return options.map((option) =>
+    typeof option === "string"
+      ? choiceValue(option)
+      : {
+          ...option,
+          name:
+            labelsClash || duplicates.has(option.name)
+              ? label(option)
+              : option.name,
+        },
+  );
+}
+
 export type RequestTransfer = {
   eligible: readonly ChoiceOption[];
 } & ({ intent: "hand-off" } | { intent: "reassign"; assignedTo: string });
@@ -38,6 +63,7 @@ function Choice({
   value,
   phone,
   fullWidth,
+  empty,
   onChange,
 }: {
   label: string;
@@ -45,6 +71,7 @@ function Choice({
   value: string;
   phone: boolean;
   fullWidth?: boolean;
+  empty?: string;
   onChange: (value: string) => void;
 }) {
   const choices = options.map(choiceValue);
@@ -63,7 +90,7 @@ function Choice({
           size={fullWidth ? "lg" : undefined}
         >
           <SelectValue>
-            {choices.find(({ id }) => id === value)?.name}
+            {choices.find(({ id }) => id === value)?.name ?? empty}
           </SelectValue>
         </SelectTrigger>
         <SelectContent sheetTitle={label}>
@@ -89,6 +116,7 @@ export type RequestManagementProps = {
   onMode: (mode: ManagementMode) => void;
   onTransfer: (person: string, reason: string) => void;
   onLater: (day: string) => void;
+  suspended?: boolean;
 };
 
 export function RequestManagementMenu({
@@ -165,18 +193,26 @@ export function RequestManagementForm({
   onMode,
   onTransfer,
   onLater,
+  suspended,
 }: RequestManagementProps) {
-  const [person, setPerson] = useState("");
+  const [person, setPerson] = useState<{
+    id: string;
+    legacy: boolean;
+  } | null>();
   const [day, setDay] = useState(initialDay ?? days[0] ?? "");
   const [reason, setReason] = useState("");
   const id = useId();
   const form = useRef<HTMLFormElement>(null);
   const pane = useRef<HTMLElement | null>(null);
   const eligible = transfer?.eligible ?? [];
-  const choices = eligible.map(choiceValue);
-  const recipient = choices.find(({ id }) => id === person) ?? choices[0];
-  const action =
-    mode === "hand-off" && eligible.length > 0 ? transfer : undefined;
+  const choices = recipientChoices(eligible);
+  const explicit = choices.find(({ id }) => id === person?.id);
+  const recipient =
+    explicit ??
+    (person === undefined || person?.legacy ? choices[0] : undefined);
+  if (transfer && !suspended && person && !explicit && !person.legacy)
+    setPerson(null);
+  const action = mode === "hand-off" ? transfer : undefined;
   const reassign = action?.intent === "reassign" ? action : undefined;
   const label = reassign ? "Reassign to" : "Hand to";
 
@@ -214,9 +250,14 @@ export function RequestManagementForm({
         size={reassign ? "page-action" : undefined}
         type="submit"
         form={id}
-        disabled={action ? !reason.trim() : !days.includes(day)}
+        disabled={
+          suspended ||
+          (action ? !recipient || !reason.trim() : !days.includes(day))
+        }
       >
-        {action ? `${label} ${recipient?.name ?? ""}` : `Answer by ${day}`}
+        {action
+          ? [label, recipient?.name].filter(Boolean).join(" ")
+          : `Answer by ${day}`}
       </Button>
       <Button
         type="button"
@@ -243,6 +284,7 @@ export function RequestManagementForm({
       data-phone={phone || undefined}
       onSubmit={(event) => {
         event.preventDefault();
+        if (suspended) return;
         if (!action && days.includes(day)) {
           onLater(day);
           cancel();
@@ -256,11 +298,14 @@ export function RequestManagementForm({
         <>
           <Choice
             label={label}
-            options={eligible}
+            options={choices}
             value={recipient?.id ?? ""}
             phone={phone}
             fullWidth={Boolean(reassign)}
-            onChange={setPerson}
+            empty="Choose a person"
+            onChange={(id) => {
+              setPerson({ id, legacy: eligible.includes(id) });
+            }}
           />
           <label className={css.field}>
             Why
@@ -273,13 +318,15 @@ export function RequestManagementForm({
               }}
             />
           </label>
-          <p className={css.consequence}>
-            {reassign
-              ? `It leaves ${reassign.assignedTo}'s list at once and goes to ${recipient?.name ?? ""}'s.`
-              : "It leaves your list at once."}{" "}
-            {request.asker} hears that it waits on {recipient?.name} at its next
-            call.
-          </p>
+          {recipient && (
+            <p className={css.consequence}>
+              {reassign
+                ? `It leaves ${reassign.assignedTo}'s list at once and goes to ${recipient.name}'s.`
+                : "It leaves your list at once."}{" "}
+              {request.asker} hears that it waits on {recipient.name} at its
+              next call.
+            </p>
+          )}
         </>
       ) : (
         <>

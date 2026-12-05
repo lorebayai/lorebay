@@ -137,6 +137,7 @@ interface InboxContentProps {
   recordDialog?: { id: string; content: ReactNode };
   detailNavigation?: { id: string; value: RouteNavigation };
   history?: Readonly<Record<string, readonly Activity[] | undefined>>;
+  editor?: { id: string; key: string; ready?: object };
   answerDays?: readonly string[];
   initiallyOpen?: boolean;
   initiallyResolved?: boolean;

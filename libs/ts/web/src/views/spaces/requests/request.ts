@@ -89,6 +89,13 @@ export type Request = {
   fold?: readonly Request[];
   askBefore?: string;
   goalAction?: "confirm" | "ownership" | "provide" | "proposal";
+  achievementChecks?: readonly {
+    key: string;
+    wording: string;
+    evidence: readonly string[];
+    source: string;
+  }[];
+  heldSpaceDetail?: string;
   review?: DecisionReview;
   reviewError?: string;
   achievement?: {
@@ -145,9 +152,9 @@ export type Receipt = {
   when: string;
   trail?: {
     answered: string;
-    pickedUp: string;
-    addressed: string;
-    href: string;
+    pickedUp?: string;
+    addressed?: string;
+    href?: string;
   };
   action?: { label: string; run: () => void };
 };

@@ -892,7 +892,7 @@ function InboxContent(projection: InboxViewProps) {
 
   const content = (current || activity) && (
     <InboxRecord
-      key={currentId}
+      key={view.editor?.id === currentId ? view.editor?.key : currentId}
       view={{
         ...view,
         initiallyManage: initialRecord ? view.initiallyManage : undefined,

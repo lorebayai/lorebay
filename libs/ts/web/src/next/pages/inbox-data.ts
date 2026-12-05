@@ -65,6 +65,7 @@ export type InboxData = {
   waiting: Waiting | null;
   items: InboxItem[];
   unread: number;
+  readAt: number;
   cursor?: InboxCursor;
 };
 export type InboxPageData = Omit<InboxData, "waiting"> & {
@@ -83,12 +84,24 @@ function requestTime(row: InboxRequest) {
   return row.resolution?.resolved_at ?? row.asked_at;
 }
 
+function compareInstants(a: string, b: string): number {
+  const milliseconds = Date.parse(a) - Date.parse(b);
+  if (milliseconds !== 0) return milliseconds;
+  const aFraction = /\.(\d+)/u.exec(a)?.[1] ?? "";
+  const bFraction = /\.(\d+)/u.exec(b)?.[1] ?? "";
+  const precision = Math.max(aFraction.length, bFraction.length);
+  const left = aFraction.padEnd(precision, "0");
+  const right = bFraction.padEnd(precision, "0");
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 async function readAll(
   namespace: string,
   namespaceId: string,
   { agent, space, kind, unread, order }: InboxFilters,
   cursor: Extract<InboxCursor, { tab: "all" }> | undefined,
 ) {
+  const readAt = Date.now();
   const requestCursor = cursor?.requests;
   const updateCursor = cursor?.updates;
   const query = {
@@ -137,9 +150,7 @@ async function readAll(
     if (!row && !update) break;
 
     const comparison =
-      row && update
-        ? Date.parse(requestTime(row)) - Date.parse(update.occurred_at)
-        : 0;
+      row && update ? compareInstants(requestTime(row), update.occurred_at) : 0;
     if (
       row &&
       (!update || (order === "oldest" ? comparison <= 0 : comparison >= 0))
@@ -167,7 +178,7 @@ async function readAll(
     nextRequests || nextUpdates
       ? { tab: "all", requests: nextRequests, updates: nextUpdates }
       : undefined;
-  return { items, cursor: next };
+  return { items, cursor: next, readAt };
 }
 
 function waitingQuery(namespace: string, filter: InboxFilters) {
@@ -216,6 +227,7 @@ export async function readInbox(
     items: [],
     waiting,
     unread: count.unread,
+    readAt: Date.parse(waiting.server_time),
     cursor: waitingCursor(waiting.next_cursor),
   };
 }
@@ -243,6 +255,7 @@ export async function readOlderInbox(
     items: [],
     waiting,
     unread: 0,
+    readAt: Date.parse(waiting.server_time),
     cursor: waitingCursor(waiting.next_cursor),
   };
 }

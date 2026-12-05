@@ -93,6 +93,32 @@
   block-size: var(--space-target-touch);
 }
 
+.phoneFilterGroup {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.phoneFilterGroup + .phoneFilterGroup {
+  margin-block-start: var(--space-md);
+}
+
+.phoneFilterLegend {
+  max-width: 100%;
+  padding: 0;
+  color: var(--color-on-surface-muted);
+  font: var(--type-label-sm);
+  overflow-wrap: anywhere;
+}
+
+.phoneFilterOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+  margin-block-start: var(--space-xs);
+}
+
 .split {
   --pane-offset: 16px;
   display: grid;

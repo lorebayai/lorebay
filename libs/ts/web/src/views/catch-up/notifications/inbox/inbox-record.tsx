@@ -32,6 +32,12 @@ import {
 import { requestActor } from "./waiting-list";
 import css from "./inbox-view.module.css";
 
+function bindingKey({ operation, targetId, version }: InboxDecisionBinding) {
+  return [operation, targetId ?? "", typeof version, String(version)]
+    .map((value) => `${String(value.length)}:${value}`)
+    .join("");
+}
+
 export function receiptOf(
   item: Activity,
   view: InboxViewProps,
@@ -131,6 +137,13 @@ export function InboxRecord({
     view.initiallyManage ?? "menu",
   );
   const [foldId, setFoldId] = useState<string>();
+  const [lastEditor, setLastEditor] = useState<{
+    read: object;
+    callbacks: NonNullable<InboxViewProps["decisions"]>[string];
+    management: NonNullable<InboxViewProps["management"]>[string];
+    days: InboxViewProps["answerDays"];
+    review: Request["review"];
+  }>();
   const { phone, actors, spaces, readTime } = view;
   const detailId = request?.id ?? activity?.id;
   const navigation =
@@ -224,6 +237,19 @@ export function InboxRecord({
   const held = view.heldPicks[id];
   const undoHold = undo(current);
   const callbacks = view.decisions?.[id];
+  const editor = view.editor?.id === id ? view.editor : undefined;
+  const policy = view.management?.[id];
+  if (editor?.ready && lastEditor?.read !== editor.ready)
+    setLastEditor({
+      read: editor.ready,
+      callbacks,
+      management: policy,
+      days: view.answerDays,
+      review: current.review,
+    });
+  const suspended = editor !== undefined && !editor.ready;
+  const editorCallbacks = suspended ? lastEditor?.callbacks : callbacks;
+  const editorPolicy = suspended ? lastEditor?.management : policy;
   const allowed =
     !(view.canDecide && !view.canDecide(current)) &&
     !view.unavailable?.[id] &&
@@ -233,6 +259,8 @@ export function InboxRecord({
     allowed &&
     !!callbacks?.inline?.[verb] &&
     (!view.offline || verb === "Answered");
+  const editorAllowed = (verb: string) =>
+    suspended ? Boolean(editorCallbacks?.inline?.[verb]) : inlineAllowed(verb);
   const changesDecisions = allowed &&
     !stepUp &&
     !view.offline &&
@@ -342,56 +370,76 @@ export function InboxRecord({
       </RequestPane>
     );
 
-  const policy = view.management?.[id];
   const managed =
-    ((policy?.transfer && view.onTransfer) ||
-      (policy?.canAcknowledge && view.onAnswerLater)) &&
+    ((editorPolicy?.transfer && view.onTransfer) ||
+      (editorPolicy?.canAcknowledge && view.onAnswerLater)) &&
     !view.alsoDecide?.some((request) => request.id === id) &&
     !receipt &&
     !outcome &&
     !view.offline &&
     !view.unavailable?.[id] &&
-    (!notice || policy.transfer?.intent === "reassign");
+    (!notice || editorPolicy.transfer?.intent === "reassign");
+  const transferKey =
+    editorCallbacks?.inline?.Reassigned ??
+    editorCallbacks?.inline?.["Handed off"];
+  const managementBinding =
+    mode === "answer-later"
+      ? editorCallbacks?.inline?.Acknowledged
+      : transferKey;
   const management = {
     request: current,
     phone,
-    transfer: view.onTransfer ? policy?.transfer : undefined,
+    transfer: view.onTransfer ? editorPolicy?.transfer : undefined,
     days:
-      policy?.canAcknowledge && view.onAnswerLater
-        ? (view.answerDays ?? [])
+      editorPolicy?.canAcknowledge && view.onAnswerLater
+        ? ((suspended ? lastEditor?.days : view.answerDays) ?? [])
         : [],
+    suspended,
     openInitially: view.initiallyMenu,
     mode,
     onMode: setMode,
     onTransfer: (person: string, reason: string) => {
+      const transfer = policy?.transfer;
+      if (suspended || !transfer) return;
       writeManagement(current, "transfer", person, reason, () => {
-        if (policy?.transfer?.intent === "reassign") return;
+        if (transfer.intent === "reassign") return;
         if (foldId) openFoldChild();
         else next(id);
       });
     },
     onLater: (day: string) => {
+      if (suspended || !policy?.canAcknowledge) return;
       writeManagement(current, "later", day);
     },
   };
   const form = managed &&
     (mode === "hand-off"
-      ? policy.transfer
-      : mode === "answer-later" && policy.canAcknowledge) && (
-      <RequestManagementForm {...management} />
+      ? editorPolicy.transfer
+      : mode === "answer-later" && editorPolicy.canAcknowledge) && (
+      <RequestManagementForm
+        key={managementBinding && bindingKey(managementBinding)}
+        {...management}
+      />
     );
   const reassigning =
-    mode === "hand-off" && policy?.transfer?.intent === "reassign";
+    mode === "hand-off" && editorPolicy?.transfer?.intent === "reassign";
+  const editorKeys = Object.fromEntries(
+    Object.entries(editorCallbacks?.inline ?? {}).flatMap(([verb, binding]) =>
+      binding ? [[verb, bindingKey(binding)]] : [],
+    ),
+  );
+  const knowledgeDraft =
+    suspended && lastEditor?.review?.kind === "knowledge"
+      ? lastEditor.review
+      : undefined;
+  const detailRequest = knowledgeDraft
+    ? { ...current, review: knowledgeDraft }
+    : current;
   return (
     <>
       <RequestDetail
-        key={[
-          id,
-          ...Object.values(callbacks?.inline ?? {}).flatMap((decision) =>
-            decision ? [decision.operation, decision.version] : [],
-          ),
-        ].join(":")}
-        request={current}
+        key={id}
+        request={detailRequest}
         shortcuts={view.singleKeyShortcuts ?? view.shortcutsEnabled ?? true}
         answerScope={answerScope}
         actor={requestActor(current, actors)}
@@ -414,7 +462,9 @@ export function InboxRecord({
             </Button>
           )
         }
-        management={managed && <RequestManagementMenu {...management} />}
+        management={
+          managed && !suspended && <RequestManagementMenu {...management} />
+        }
         actionOverride={reassigning ? undefined : form || undefined}
         error={
           writeRetries?.some((retry) => retry.detail === view.errors?.[id])
@@ -466,32 +516,35 @@ export function InboxRecord({
         }
         settled={view.settledChanges[id] ?? {}}
         navigation={navigation}
-        isDecisionAllowed={inlineAllowed}
+        isDecisionAllowed={editorAllowed}
+        editorKeys={editorKeys}
+        actionsSuspended={suspended}
         changesDecisions={changesDecisions || undefined}
         knowledgeReview={
-          allowed &&
+          (allowed || Boolean(knowledgeDraft)) &&
           !view.offline &&
-          callbacks &&
-          current.review?.kind === "knowledge"
+          editorCallbacks &&
+          detailRequest.review?.kind === "knowledge"
             ? {
                 approve: (id) => {
-                  const binding = callbacks.changes?.[id]?.approve;
+                  const binding = editorCallbacks.changes?.[id]?.approve;
                   return (
                     binding &&
                     (() => {
-                      decide(current, binding, "");
+                      if (!suspended) decide(current, binding, "");
                     })
                   );
                 },
                 decline: (id) => {
-                  const binding = callbacks.changes?.[id]?.decline;
+                  const binding = editorCallbacks.changes?.[id]?.decline;
                   return (
                     binding &&
                     ((reason, details) => {
-                      decide(current, binding, "", false, {
-                        ...details,
-                        reason,
-                      });
+                      if (!suspended)
+                        decide(current, binding, "", false, {
+                          ...details,
+                          reason,
+                        });
                     })
                   );
                 },

@@ -21,6 +21,7 @@ import type {
 import {
   ageText,
   type Outcome,
+  type Receipt,
   type Request,
 } from "../../views/spaces/requests/request";
 import type { InboxDetail, InboxFocus, InboxScope } from "../actions/inbox";
@@ -269,6 +270,8 @@ export function requestView(
             : "checks" in words
               ? "confirm"
               : undefined,
+    achievementChecks: "checks" in words ? words.checks : undefined,
+    heldSpaceDetail: row.held_space_detail ?? undefined,
     requiresStepUp,
     stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,
     stepUpHref: requiresStepUp ? focus.handoff : undefined,
@@ -291,6 +294,43 @@ export function resolutionOutcome(row: InboxRequest): Outcome | undefined {
     answer: resolution.outcome,
     channel: resolution.channel,
     message: resolution.by ? undefined : resolution.outcome,
+  };
+}
+
+export function questionReceiptTrail(
+  row: InboxRequest,
+  readAt: number,
+  scope: InboxScope,
+  base: string,
+  focus?: Extract<InboxDetail, { kind: "request" }>,
+): Receipt["trail"] {
+  if (row.verb !== "answer" || !row.resolution) return;
+  const clock = (at: string) =>
+    activityTime(readAt, (readAt - Date.parse(at)) / minute, focus?.timeZone)
+      .clock;
+  const answered = clock(row.resolution.resolved_at);
+  if (row.asker.kind !== "agent") return { answered };
+  const { picked_up_at, addressed } = row.receipts;
+  const target = focus?.target;
+  const href =
+    addressed &&
+    row.space &&
+    target?.kind === "task" &&
+    (!row.task || row.task.id === row.target.id) &&
+    focus?.navigation
+      ? allowedRouteHref(
+          base,
+          focus.navigation,
+          `${routePath("task", { namespace: scope.namespace, space: row.space.slug, key: target.key })}#decision-${encodeURIComponent(addressed.key)}`,
+          "task",
+          { spaceId: row.space.id },
+        )
+      : undefined;
+  return {
+    answered,
+    pickedUp: picked_up_at ? clock(picked_up_at) : undefined,
+    addressed: addressed?.key,
+    href,
   };
 }
 

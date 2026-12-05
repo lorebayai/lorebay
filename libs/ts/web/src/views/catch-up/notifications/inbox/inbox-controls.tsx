@@ -67,21 +67,23 @@ function ServerFilters({
           title="Filters"
           initialFocus="content"
           detail={fields.map(({ id, label, options }) => (
-            <fieldset key={id}>
-              <legend>{label}</legend>
-              {options.map((option) => (
-                <ChoiceChip
-                  key={option.value}
-                  pressed={draft[id]?.includes(option.value) ?? false}
-                  onPressedChange={(checked) => {
-                    setDraft((before) =>
-                      choose(before, id, option.value, checked),
-                    );
-                  }}
-                >
-                  {option.label}
-                </ChoiceChip>
-              ))}
+            <fieldset key={id} className={css.phoneFilterGroup}>
+              <legend className={css.phoneFilterLegend}>{label}</legend>
+              <div className={css.phoneFilterOptions}>
+                {options.map((option) => (
+                  <ChoiceChip
+                    key={option.value}
+                    pressed={draft[id]?.includes(option.value) ?? false}
+                    onPressedChange={(checked) => {
+                      setDraft((before) =>
+                        choose(before, id, option.value, checked),
+                      );
+                    }}
+                  >
+                    {option.label}
+                  </ChoiceChip>
+                ))}
+              </div>
             </fieldset>
           ))}
         >

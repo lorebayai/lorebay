@@ -56,6 +56,8 @@ export function RequestDetail({
   receipt,
   onDecision,
   isDecisionAllowed,
+  actionsSuspended,
+  editorKeys,
   navigation,
   changesDecisions,
   knowledgeReview,
@@ -92,6 +94,8 @@ export function RequestDetail({
   receipt?: Receipt;
   onDecision: (...details: Parameters<Decide>) => void;
   isDecisionAllowed: (verb: string) => boolean;
+  actionsSuspended?: boolean;
+  editorKeys?: Readonly<Record<string, string>>;
   navigation: RouteNavigation;
   changesDecisions?: RequestReviewDecisions;
   knowledgeReview?: KnowledgeReviewActions;
@@ -123,7 +127,7 @@ export function RequestDetail({
   const proposal =
     request.kind === "Review" && request.target.section === "knowledge";
   const waiting = !currentReceipt && !outcome;
-  const canAct = waiting && !actionOverride;
+  const canAct = waiting && !actionOverride && !actionsSuspended;
   const trailHref = allowedRouteHref(
     base,
     navigation,
@@ -232,12 +236,14 @@ export function RequestDetail({
     (!stepUp && request.kind === "Question" ? (
       isDecisionAllowed("Answered") && (
         <AnswerOptions
+          key={editorKeys?.Answered}
           options={[
             ...(request.options ?? []),
             { id: "own", label: "Write my own answer" },
           ]}
           asker={{ name: actor.name, tint: actor.tint }}
           className={css.answerOptions}
+          disabled={actionsSuspended}
           shortcuts={shortcuts}
           canSendWrittenAnswer={!offline}
           scopeRef={answerScope}
@@ -252,6 +258,7 @@ export function RequestDetail({
               : undefined
           }
           onPick={({ option, text, keyboard }) => {
+            if (actionsSuspended) return;
             onDecision(
               "Answered",
               text ?? option.label,
@@ -273,16 +280,19 @@ export function RequestDetail({
         }
       />
     ) : (
-      <DecisionActions
-        request={request}
-        phone={phone}
-        initialForm={initialDecisionForm}
-        decide={onDecision}
-        navigation={navigation}
-        isDecisionAllowed={isDecisionAllowed}
-        presentation={proposal ? "proposal" : undefined}
-        stacked={phone}
-      />
+      <div inert={actionsSuspended}>
+        <DecisionActions
+          request={request}
+          phone={phone}
+          initialForm={initialDecisionForm}
+          decide={actionsSuspended ? () => undefined : onDecision}
+          navigation={navigation}
+          isDecisionAllowed={isDecisionAllowed}
+          editorKeys={editorKeys}
+          presentation={proposal ? "proposal" : undefined}
+          stacked={phone}
+        />
+      </div>
     ));
   const footer = (!declining || actionOverride || currentReceipt || outcome) &&
     (error || actions || afterActions) && (
@@ -343,6 +353,7 @@ export function RequestDetail({
         {request.person ? request.question : `“${request.question}”`}
       </h2>
       {request.why && <p className={css.subdued}>{request.why}</p>}
+      {request.heldSpaceDetail && <Notice>{request.heldSpaceDetail}</Notice>}
       {request.approval && (
         <>
           {request.approval.values.length > 0 && (
@@ -372,7 +383,8 @@ export function RequestDetail({
           request={request}
           navigation={navigation}
           phone={phone}
-          knowledge={canAct ? knowledgeReview : undefined}
+          knowledge={waiting && !actionOverride ? knowledgeReview : undefined}
+          knowledgeSuspended={actionsSuspended}
         />
       ) : changes ? (
         <div ref={evidence}>
@@ -405,27 +417,31 @@ export function RequestDetail({
             <strong>Answered</strong>
             <span>{receipt.trail.answered}</span>
           </li>
-          <li>
-            <strong>Picked up</strong>
-            <span>
-              {request.asker} · {receipt.trail.pickedUp}
-            </span>
-          </li>
-          <li>
-            {trailHref ? (
-              <Link
-                href={trailHref}
-                onClick={(event) => {
-                  followRouteLink(event, trailHref, navigation.onNavigate);
-                }}
-              >
-                Addressed ›
-              </Link>
-            ) : (
-              <strong>Addressed</strong>
-            )}
-            <span>{receipt.trail.addressed}</span>
-          </li>
+          {receipt.trail.pickedUp && (
+            <li>
+              <strong>Picked up</strong>
+              <span>
+                {request.asker} · {receipt.trail.pickedUp}
+              </span>
+            </li>
+          )}
+          {receipt.trail.addressed && (
+            <li>
+              {trailHref ? (
+                <Link
+                  href={trailHref}
+                  onClick={(event) => {
+                    followRouteLink(event, trailHref, navigation.onNavigate);
+                  }}
+                >
+                  Addressed ›
+                </Link>
+              ) : (
+                <strong>Addressed</strong>
+              )}
+              <span>{receipt.trail.addressed}</span>
+            </li>
+          )}
         </ol>
       )}
       {!receipt && request.ifNoAnswer && (
