@@ -50,7 +50,6 @@ import {
 } from "./files-widgets";
 import {
   AllFilesView,
-  useLibraryViewChoice,
   type AllFilesViewProps,
 } from "../all-files/all-files-view";
 import { FileView, type FileViewProps } from "../file-view/file-view";
@@ -149,7 +148,6 @@ export function FilesPageView(props: FilesPageViewProps) {
     props.library.spaceId === props.spaceId
       ? props.library
       : undefined;
-  const libraryDisplay = useLibraryViewChoice(props.namespace, library);
   const file =
     props.file?.namespace === props.namespace &&
     props.file.spaceId === props.spaceId
@@ -190,8 +188,6 @@ export function FilesPageView(props: FilesPageViewProps) {
         library={
           library && {
             ...library,
-            viewChoice: libraryDisplay.viewChoice,
-            onViewChoice: libraryDisplay.selectView,
             phone: props.phone,
           }
         }

@@ -22,7 +22,7 @@ import {
 } from "./model";
 import styles from "./knowledge-view.module.css";
 
-export interface ColumnOptions {
+interface ColumnOptions {
   canReview: boolean;
   canSeeProposed: boolean;
   activity: boolean;
@@ -49,7 +49,7 @@ export function trailEntry(
   };
 }
 
-export function knowledgeItems(
+function knowledgeItems(
   folder: Folder,
   depth: number,
   options: ColumnOptions,
@@ -104,7 +104,7 @@ export function knowledgeItems(
   return { folders, entries };
 }
 
-export function KnowledgePaper({ proposed }: { proposed?: boolean }) {
+function KnowledgePaper({ proposed }: { proposed?: boolean }) {
   return (
     <>
       <svg
@@ -121,7 +121,7 @@ export function KnowledgePaper({ proposed }: { proposed?: boolean }) {
   );
 }
 
-export function KnowledgeRowLink({
+function KnowledgeRowLink({
   item,
   href,
   phone,
