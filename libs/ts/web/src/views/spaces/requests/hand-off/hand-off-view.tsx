@@ -23,8 +23,12 @@ export type ManagementMode = "menu" | "hand-off" | "answer-later";
 
 type PersonChoice = { id: string; name: string };
 type ChoiceOption = string | PersonChoice;
+type DisplayChoice = PersonChoice & {
+  originalName?: string;
+  description?: string;
+};
 
-function choiceValue(choice: ChoiceOption) {
+function choiceValue(choice: string | DisplayChoice): DisplayChoice {
   return typeof choice === "string" ? { id: choice, name: choice } : choice;
 }
 
@@ -41,15 +45,14 @@ function recipientChoices(options: readonly ChoiceOption[]) {
     (person) => duplicates.has(person.name) && names.has(label(person)),
   );
   return options.map((option) =>
-    typeof option === "string"
-      ? choiceValue(option)
-      : {
+    typeof option !== "string" && (labelsClash || duplicates.has(option.name))
+      ? {
           ...option,
-          name:
-            labelsClash || duplicates.has(option.name)
-              ? label(option)
-              : option.name,
-        },
+          name: label(option),
+          originalName: option.name,
+          description: option.id,
+        }
+      : choiceValue(option),
   );
 }
 
@@ -67,7 +70,7 @@ function Choice({
   onChange,
 }: {
   label: string;
-  options: readonly ChoiceOption[];
+  options: readonly (string | DisplayChoice)[];
   value: string;
   phone: boolean;
   fullWidth?: boolean;
@@ -75,6 +78,7 @@ function Choice({
   onChange: (value: string) => void;
 }) {
   const choices = options.map(choiceValue);
+  const selected = choices.find(({ id }) => id === value);
   return (
     <div className={css.field}>
       <Select
@@ -88,15 +92,21 @@ function Choice({
         <SelectTrigger
           className={css.select}
           size={fullWidth ? "lg" : undefined}
+          wrap={selected?.description !== undefined}
         >
-          <SelectValue>
-            {choices.find(({ id }) => id === value)?.name ?? empty}
-          </SelectValue>
+          <SelectValue>{selected?.name ?? empty}</SelectValue>
         </SelectTrigger>
         <SelectContent sheetTitle={label}>
           <SelectList>
-            {choices.map(({ id, name }) => (
-              <SelectItem key={id} value={id} label={name} />
+            {choices.map(({ id, name, originalName, description }) => (
+              <SelectItem
+                key={id}
+                value={id}
+                label={name}
+                description={description}
+              >
+                {originalName ?? name}
+              </SelectItem>
             ))}
           </SelectList>
         </SelectContent>
