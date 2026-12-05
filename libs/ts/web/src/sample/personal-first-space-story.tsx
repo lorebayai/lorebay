@@ -1,17 +1,15 @@
 "use client";
 
 import { world } from "@lorebay/ui/story-data";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { routePath, type RouteId } from "../routes";
 import { OverlayPresence } from "../shell/overlay-presence";
 import { PersonalLandingView } from "../views/home/personal-namespace/personal-landing-view";
 import { CreateASpaceView } from "../views/spaces/spaces/create-a-space/create-a-space-view";
 import { FirstSpaceStory } from "./first-space-story";
 import { noSpacesFrame } from "./frame";
-import {
-  personalSpaceJoinPrompt,
-  personalSpaceNamespace,
-} from "./personal-space";
+import { personalSpaceJoinPrompt } from "./personal-space";
+import { SampleRouteScope } from "./sample-destination";
 import {
   currentPersonalSpace,
   PersonalSpaceDestination,
@@ -24,7 +22,11 @@ function spaceTarget(session: StorySession) {
   return {
     id: space.id,
     name: space.name,
-    prompt: personalSpaceJoinPrompt(space, code),
+    prompt: personalSpaceJoinPrompt(
+      space,
+      code,
+      session.personalNamespace.slug,
+    ),
   };
 }
 
@@ -91,9 +93,14 @@ export function PersonalNamespaceStory({
 }) {
   const [creating, setCreating] = useState(false);
   const { space, listed } = currentPersonalSpace(session);
+  const namespace = session.personalNamespace.slug;
+  const scope = useContext(SampleRouteScope);
+  const opening = { namespace, actorId: session.personalHolder.id };
   const frame = {
     ...noSpacesFrame,
-    namespace: personalSpaceNamespace,
+    ...scope,
+    namespace: session.personalNamespace,
+    viewer: session.personalIdentity?.viewer ?? noSpacesFrame.viewer,
     onNavigate: navigate,
     onSignOut: () => {
       navigate(routePath("sign_in"));
@@ -113,8 +120,8 @@ export function PersonalNamespaceStory({
       />
     );
 
-  const namespace = world.me.personal;
   const navigation = {
+    ...scope,
     namespace,
     permissions: new Set(["read_tenant"]),
     onNavigate: navigate,
@@ -132,17 +139,19 @@ export function PersonalNamespaceStory({
         }}
       />
       <OverlayPresence
-        selection={creating ? namespace : undefined}
-        selectionKey={creating ? namespace : undefined}
+        selection={creating ? opening : undefined}
+        selectionKey={
+          creating ? `${opening.namespace}:${opening.actorId}` : undefined
+        }
       >
         {(opening, lifecycle) => (
           <CreateASpaceView
             lifecycle={lifecycle}
             phone={phone}
             navigation={navigation}
-            namespace={opening}
+            namespace={opening.namespace}
             personal
-            organization={personalSpaceNamespace.name}
+            organization={session.personalNamespace.name}
             addressUnavailable={(slug) =>
               slug === "settings" ? "reserved" : undefined
             }
@@ -150,7 +159,7 @@ export function PersonalNamespaceStory({
               setCreating(false);
             }}
             onCreate={(draft) => {
-              session.createPersonalSpace(draft);
+              session.createPersonalSpace(draft, opening);
               setCreating(false);
             }}
           />

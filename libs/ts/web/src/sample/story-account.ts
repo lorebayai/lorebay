@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { world } from "@lorebay/ui/story-data";
 import type { AppearancePreferences } from "../views/account/accounts/appearance/appearance-view";
 import type {
@@ -24,6 +24,14 @@ type Credential = {
 };
 
 type MembershipChange = (typeof world.members)[number]["role"] | null;
+export type StoryAdminGrant = Readonly<{
+  namespaceId: string;
+  actorId: string;
+  targetId: string;
+  role: "Admin";
+  revision: number;
+}>;
+
 type StorySecurity = {
   password?: "Used to sign in" | "today";
   google: boolean;
@@ -69,11 +77,52 @@ export function useStoryAccount() {
   const [roles, setRoles] = useState<
     Readonly<Record<string, MembershipChange>>
   >({});
+  const currentRoles = useRef(roles);
+  const revisions = useRef<Readonly<Record<string, number>>>({});
   const [credentials, setCredentials] = useState<
     Readonly<Record<string, readonly Credential[]>>
   >({});
-  function setRole(namespace: string, actor: string, role: MembershipChange) {
-    setRoles((current) => ({ ...current, [`${namespace}:${actor}`]: role }));
+  function currentRole(namespace: string, memberId: string) {
+    if (namespace !== world.org.slug) return;
+    const key = `${namespace}:${memberId}`;
+    return Object.hasOwn(currentRoles.current, key)
+      ? currentRoles.current[key]
+      : world.members.find(({ id }) => id === memberId)?.role;
+  }
+  function roleRevision(namespace: string, memberId: string) {
+    return revisions.current[`${namespace}:${memberId}`] ?? 1;
+  }
+  function setRole(
+    namespace: string,
+    memberId: string,
+    role: MembershipChange,
+  ) {
+    if (currentRole(namespace, memberId) === role) return;
+    const key = `${namespace}:${memberId}`;
+    const next = { ...currentRoles.current, [key]: role };
+    currentRoles.current = next;
+    revisions.current = {
+      ...revisions.current,
+      [key]: roleRevision(namespace, memberId) + 1,
+    };
+    setRoles(next);
+  }
+  function grantAdmin({
+    namespaceId,
+    actorId,
+    targetId,
+    role,
+    revision,
+  }: StoryAdminGrant) {
+    if (
+      actorId === targetId ||
+      currentRole(namespaceId, actorId) !== "Admin" ||
+      currentRole(namespaceId, targetId) !== "Member" ||
+      roleRevision(namespaceId, targetId) !== revision
+    )
+      return false;
+    setRole(namespaceId, targetId, role);
+    return true;
   }
   function updateCredentials(
     reader: SignedInStoryReader,
@@ -119,6 +168,8 @@ export function useStoryAccount() {
     updateSecurity,
     roles,
     setRole,
+    roleRevision,
+    grantAdmin,
     credentials,
     updateCredentials,
     stopCredentials,

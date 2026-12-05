@@ -1,6 +1,7 @@
 import { decisionActions, decisionVerb } from "./inbox";
 import type { Surface } from "../api/discovery";
-import { matchRoute, routePath } from "../routes";
+import { matchRoute, routePath, type RouteId } from "../routes";
+import { FrameWebBase } from "../shell/app-frame";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { SettingsAddressVisit } from "../shell/settings-frame";
 import {
@@ -20,6 +21,10 @@ import {
 import {
   SampleRoute,
   SampleRouteRoot,
+  SampleRouteScope,
+  isSampleDestination,
+  intersectSampleRouteScope,
+  sampleRouteAddress,
   sourceStoryAddress,
   followSampleLink,
   useStoryVisits,
@@ -335,6 +340,12 @@ const PersonalNamespace = lazy(() =>
     default: PersonalNamespaceStory,
   })),
 );
+const PersonalDestination = lazy(() =>
+  import("./personal-space-route").then(({ PersonalSpaceDestination }) => ({
+    default: PersonalSpaceDestination,
+  })),
+);
+
 const OrganizationMembers = lazy(() =>
   import("./members-story").then(({ OrgMembersStory }) => ({
     default: OrgMembersStory,
@@ -368,16 +379,30 @@ export function SpaceStoryLinks({
   children,
   navigate,
   onLink,
+  localRoutes,
 }: {
   children: ReactNode;
   navigate: (href: string) => void;
   onLink?: (href: string, anchor: HTMLAnchorElement) => boolean;
+  localRoutes?: readonly RouteId[];
 }) {
+  const base = useContext(FrameWebBase);
+  const scope = useContext(SampleRouteScope);
   function follow(event: MouseEvent<HTMLDivElement>) {
-    followSampleLink(event, (href, anchor) => {
-      if (!onLink?.(href, anchor)) navigate(href);
-      return true;
-    });
+    followSampleLink(
+      event,
+      (href, anchor) => {
+        const target = sampleRouteAddress(base, href, scope);
+        if (
+          !target ||
+          (!isSampleDestination(target.id) && !localRoutes?.includes(target.id))
+        )
+          return false;
+        if (!onLink?.(target.href, anchor)) navigate(target.href);
+        return true;
+      },
+      true,
+    );
   }
   return (
     <div style={{ display: "contents" }} onClick={follow}>
@@ -440,6 +465,8 @@ export type TaskEvidence = { href: string; files: readonly TaskFile[] };
 
 export function useSpaceStoryNavigation(initialSpace?: string) {
   const outer = useContext(SampleRoute);
+  const scope = useContext(SampleRouteScope);
+  const base = useContext(FrameWebBase);
   const [destination, setDestination] = useState(() =>
     outer ? undefined : sourceStoryAddress(),
   );
@@ -451,14 +478,13 @@ export function useSpaceStoryNavigation(initialSpace?: string) {
     return subscribeStoryHistory(update);
   }, [outer]);
   function navigate(href?: string, replace = false) {
-    if (
-      href &&
-      (!href.startsWith("/") ||
-        href.startsWith("//") ||
-        !matchRoute(new URL(href, window.location.origin).pathname))
-    ) {
-      setDestination(href);
-      return;
+    if (href) {
+      const target = sampleRouteAddress(base, href, scope);
+      if (!target) {
+        if (!sampleRouteAddress(base, href, {})) setDestination(href);
+        return;
+      }
+      href = target.href;
     }
     if (outer && href) {
       outer(href, replace);
@@ -861,7 +887,19 @@ function sampleHoldUntil() {
   return Date.now() + 10_000;
 }
 
-type SpaceAnswerDetails = Pick<DecisionDetails, "pickedOptionId" | "reason">;
+type SpaceAnswerDetails = Pick<
+  DecisionDetails,
+  "pickedOptionId" | "reason" | "version"
+> & {
+  passes?: readonly string[];
+  confirmation?: { revision: number; ownerPasses: readonly string[] };
+};
+
+export type SpaceAnswerResult =
+  | { kind: "refused" }
+  | { kind: "undone" }
+  | { kind: "settled"; outcome: Outcome }
+  | { kind: "held"; outcome: Outcome; until: number; optionId: string };
 
 export function writeSpaceAnswer(
   session: StorySession,
@@ -869,17 +907,25 @@ export function writeSpaceAnswer(
   state: string,
   inherited: ReturnType<typeof useSpaceStoryReader>,
   next?: Outcome,
-  { pickedOptionId, reason }: SpaceAnswerDetails = {},
-) {
+  {
+    pickedOptionId,
+    reason,
+    version,
+    passes,
+    confirmation: basis,
+  }: SpaceAnswerDetails = {},
+): SpaceAnswerResult {
+  const refused = { kind: "refused" } as const;
   const { access, reader, canAct } = spaceRequestAuthority(
     session,
     request,
     state,
     inherited,
   );
-  if (!canAct || savedSpaceRequest(session, request)) return;
+  if (!canAct || savedSpaceRequest(session, request)) return refused;
   const held = heldSpaceRequest(session, request, reader.name);
-  if (next ? !!held : !held) return;
+  if (next ? !!held : !held) return refused;
+  const members = membersOf(session, request.target.spaceId);
   if (request.kind === "Question") {
     const task = answeringTask(session, request, reader.name);
     if (
@@ -889,17 +935,19 @@ export function writeSpaceAnswer(
           option.id === pickedOptionId && option.label === next?.answer,
       )
     )
-      return;
+      return refused;
     const taskId = task?.id ?? request.target.objectKey;
-    if (!taskId) return;
-    changeMemberAnswer(
-      membersOf(session, request.target.spaceId),
+    if (!taskId) return refused;
+    const id = request.targetRequestId ?? request.id;
+    const until = pickedOptionId === undefined ? undefined : sampleHoldUntil();
+    const recorded = changeMemberAnswer(
+      members,
       task ?? request,
-      request.targetRequestId ?? request.id,
+      id,
       access,
       next
         ? {
-            id: request.targetRequestId ?? request.id,
+            id,
             taskId,
             spaceId: request.target.spaceId,
             requestVersion: request.submittedVersion ?? 1,
@@ -907,31 +955,56 @@ export function writeSpaceAnswer(
             words: next.answer,
             channel: "on the web",
             date: "Nov 25",
-            due: pickedOptionId === undefined ? undefined : Date.now() + 10_000,
+            due: until,
           }
         : null,
     );
-    return;
+    if (!recorded) return refused;
+    if (!next) return { kind: "undone" };
+    const accepted = members.read()?.answers[id];
+    if (!accepted) return refused;
+    const outcome = answerReceipt(accepted);
+    return until !== undefined && pickedOptionId !== undefined
+      ? { kind: "held", outcome, until, optionId: pickedOptionId }
+      : { kind: "settled", outcome };
   }
+  if (!next) return refused;
   if (request.kind === "Approval" && crewRequest(request)) {
-    if (next)
-      recordCrewPayment(
-        membersOf(session, request.target.spaceId),
+    if (
+      !recordCrewPayment(
+        members,
         access,
         next.verb,
-        next.verb === "Declined" ? reason || undefined : undefined,
-      );
-    return;
+        next.verb === "Declined" ? reason : undefined,
+      )
+    )
+      return refused;
+    const outcome = savedSpaceRequest(session, request, members.read());
+    return outcome ? { kind: "settled", outcome } : refused;
   }
-  if (next) {
-    const key =
-      (request.target.href ?? request.target.spaceId) +
-      "#request-" +
-      (request.targetRequestId ?? request.id);
-    session.setOutcomes((current) =>
-      current[key] ? current : { ...current, [key]: next },
-    );
+  let confirmation: { revision: number; passes: readonly string[] } | undefined;
+  if (
+    request.goalAction === "confirm" &&
+    (next.verb === "Confirmed" || next.verb === "Not yet")
+  ) {
+    const accepted = new Set(passes);
+    if (
+      !basis ||
+      version === undefined ||
+      version !== basis.revision ||
+      (next.verb === "Confirmed" &&
+        (basis.ownerPasses.length !== accepted.size ||
+          !basis.ownerPasses.every((id) => accepted.has(id))))
+    )
+      return refused;
+    confirmation = { revision: version, passes: [...accepted] };
   }
+  const key =
+    (request.target.href ?? request.target.spaceId) +
+    "#request-" +
+    (request.targetRequestId ?? request.id);
+  if (!session.settleRequest(key, { ...next, confirmation })) return refused;
+  return { kind: "settled", outcome: next };
 }
 
 function answerReceipt(answer: MemberAnswer): Outcome {
@@ -994,16 +1067,7 @@ export function savedSpaceRequest(
   }
   const address = request.target.href?.split(/[?#]/u, 1)[0];
   const decisions = address ? effects?.results[address] : undefined;
-  const submittedVersion =
-    request.submittedVersion ??
-    (address && request.kind === "Review" && decisions
-      ? spaceTaskAt(
-          address,
-          { name: request.asker, role: "Viewer", writable: false },
-          session.catalog &&
-            Object.values(session.catalog.versions).map(({ record }) => record),
-        )?.task.version
-      : undefined);
+  const submittedVersion = request.submittedVersion;
   const settled =
     submittedVersion === undefined
       ? undefined
@@ -1544,21 +1608,32 @@ export function recordSpaceVerdict(
   version: number,
   reason?: string,
 ) {
-  const space = task.href?.split("/")[2] ?? "crew";
+  const scope = task.href && matchRoute(task.href)?.params;
+  if (
+    !scope ||
+    scope.namespace !== world.org.slug ||
+    !scope.space ||
+    scope.key !== task.key
+  )
+    return false;
+  const space =
+    scope.space === session.settings?.slug
+      ? "crew"
+      : (historicalSpaceSlugs[scope.space] ?? scope.space);
   const members = membersOf(session, space);
   const history = (saved: TaskResultHistory | undefined) =>
     space === "crew" ? crewTaskResultHistory(saved) : saved;
-  const current = taskWithRecordedVerdict(
-    task,
-    history(members.state?.results),
-    reader,
-  );
-  if (!mayGiveTaskVerdict(current, reader, verb, version, reason)) return false;
+  const catalog = space === "crew" ? session.readCatalog() : undefined;
+  if (catalog) {
+    const files = Object.values(catalog.versions).map(({ record }) => record);
+    const filed = filesResultTask(task.key, files);
+    if (filed && filed.version !== version) return false;
+  }
   const decision = webTaskVerdict(verb, reader.name, task.sponsor, reason);
-  members.update((previous) => {
+  return members.update((previous) => {
     const state = previous ?? initialMemberState("default", undefined, space);
     const latest = taskWithRecordedVerdict(
-      task,
+      taskAfterMemberChange(task, state),
       history(state.results),
       reader,
     );
@@ -1566,7 +1641,6 @@ export function recordSpaceVerdict(
       ? { ...state, results: withTaskVerdict(state.results, latest, decision) }
       : previous;
   });
-  return true;
 }
 
 export type SpaceStoryContext = {
@@ -2258,7 +2332,15 @@ export type SignedInStoryReader = {
 };
 const RoutedFrame = createContext<
   | (ReturnType<typeof currentSpaceFrame> &
-      Pick<AppFrameProps, "accountLinks" | "section" | "spaceId" | "viewer"> &
+      Pick<
+        AppFrameProps,
+        | "accountLinks"
+        | "section"
+        | "spaceId"
+        | "viewer"
+        | "released"
+        | "restrictedTo"
+      > &
       Partial<Pick<AppFrameProps, "namespace" | "searchGroups" | "appearance">>)
   | undefined
 >(undefined);
@@ -2448,9 +2530,11 @@ export function storySpaceFiles(
   session: StorySession,
   space: { id: string; href: string },
   reader: string,
+  task?: string,
 ) {
   const files = world.files.flatMap((file) =>
     file.space === space.id &&
+    (!task || file.directory === `files/${task}`) &&
     (file.directory.startsWith("files/") ||
       (file.directory.startsWith("knowledge/") &&
         currentStoryKnowledgeFile(
@@ -2486,7 +2570,7 @@ export function storySpaceFiles(
     }
   }
   for (const file of storySpaceAttachments(session, space.id, reader)) {
-    inventory.set(file.href, file);
+    if (!task || file.task?.key === task) inventory.set(file.href, file);
   }
   return [...inventory.values()];
 }
@@ -2495,6 +2579,7 @@ type SpaceStoryDestinationProps = {
   href: string;
   phone: boolean;
   released?: ReadonlySet<Surface>;
+  restrictedTo?: readonly RouteId[] | null;
   onBack: () => void;
   navigate: (href: string, replace?: boolean) => void;
   readOnly?: boolean;
@@ -2504,7 +2589,10 @@ type SpaceStoryDestinationProps = {
   signedIn?: SignedInStoryReader;
 };
 
-type VisitOpening = Pick<SpaceStoryDestinationProps, "phone"> & {
+type VisitOpening = Pick<
+  SpaceStoryDestinationProps,
+  "phone" | "released" | "restrictedTo"
+> & {
   reader?: Omit<SignedInStoryReader, "organizationRole">;
 };
 
@@ -2525,33 +2613,52 @@ export function SpaceStoryDestination({
     Readonly<Record<string, VisitOpening>>
   >({});
   const rootNavigate = useContext(SampleRouteRoot) ?? props.navigate;
-  const latestVisit = visits.at(-1)?.id;
+  const base = useContext(FrameWebBase);
+  const inheritedScope = useContext(SampleRouteScope);
+  const scope = intersectSampleRouteScope(inheritedScope, props);
+  const initial =
+    nativeHref !== undefined && sampleRouteAddress(base, nativeHref, scope);
+  const admittedVisits = visits.flatMap(({ id, href }) => {
+    const opening = openings[id];
+    const visitScope = intersectSampleRouteScope(scope, opening);
+    const target = sampleRouteAddress(base, href, visitScope);
+    return target && isSampleDestination(target.id)
+      ? [{ id, opening, visitScope, target }]
+      : [];
+  });
+  const latestVisit = admittedVisits.at(-1)?.id;
 
-  function retain(target: string, opening: VisitOpening) {
-    changeStoryVisit(owner, target, { retain: true }, (id) => {
+  function retain(href: string, opening: VisitOpening) {
+    const target = sampleRouteAddress(
+      base,
+      href,
+      intersectSampleRouteScope(scope, opening),
+    );
+    if (!target || !isSampleDestination(target.id)) return;
+    changeStoryVisit(owner, target.href, { retain: true }, (id) => {
       setOpenings((current) => ({ ...current, [id]: opening }));
     });
-  }
-
-  function navigateVisit(href: string, replace?: boolean) {
-    changeStoryVisit(owner, href, { retain: false, replace });
   }
 
   return (
     <StoryPinRegion pins={props.session.pins}>
       <SpaceStorySession.Provider value={props.session}>
         <SampleRouteRoot.Provider value={rootNavigate}>
-          {nativeHref !== undefined && (
+          {initial && isSampleDestination(initial.id) && (
             <Activity mode={latestVisit ? "hidden" : "visible"}>
               <SpaceStoryRouteBody
                 {...props}
-                href={nativeHref}
+                {...scope}
+                href={inDestinationNamespace(initial.href, retainedNamespace)}
                 retain={retain}
               />
             </Activity>
           )}
-          {visits.map(({ id, href }) => {
-            const opening = openings[id];
+          {admittedVisits.map(({ id, opening, visitScope, target }) => {
+            const visitHref = inDestinationNamespace(
+              target.href,
+              opening ? undefined : retainedNamespace,
+            );
             return (
               <Activity
                 key={id}
@@ -2559,14 +2666,19 @@ export function SpaceStoryDestination({
               >
                 <SpaceStoryRouteBody
                   {...props}
-                  href={inDestinationNamespace(
-                    href,
-                    opening ? undefined : retainedNamespace,
-                  )}
+                  {...visitScope}
+                  href={visitHref}
                   phone={opening?.phone ?? props.phone}
-
                   signedIn={props.signedIn ?? opening?.reader}
-                  navigate={navigateVisit}
+                  navigate={(next, replace) => {
+                    const address = sampleRouteAddress(base, next, visitScope);
+                    if (address && isSampleDestination(address.id)) {
+                      changeStoryVisit(owner, address.href, {
+                        retain: false,
+                        replace,
+                      });
+                    }
+                  }}
                   onBack={() => {
                     history.back();
                   }}
@@ -2586,7 +2698,7 @@ function SpaceStoryRouteBody({
   href,
   phone,
   released,
-
+  restrictedTo,
   onBack,
   navigate: navigateStory,
   readOnly = false,
@@ -2600,6 +2712,8 @@ function SpaceStoryRouteBody({
   searchVisit?: boolean;
   retain: (href: string, opening: VisitOpening) => void;
 }) {
+  const webBase = useContext(FrameWebBase);
+  const routeScope = { released, restrictedTo };
   const url = new URL(href, location.origin);
   const [, org, slug = "", section, id, subview, ...tail] = url.pathname
     .replace(/\/$/u, "")
@@ -2692,7 +2806,7 @@ function SpaceStoryRouteBody({
   const last = storyHistory()?.lastSpace;
   const [, , lastSlug, lastSection] =
     last?.split(/[?#]/u, 1)[0]?.split("/") ?? [];
-  const baseFrame = sharedFrame;
+  const baseFrame = { ...sharedFrame, released, restrictedTo };
   const frame = {
     ...(signedIn
       ? signedInStoryFrame(
@@ -2768,7 +2882,10 @@ function SpaceStoryRouteBody({
   const personal = hasPersonalLanding || namespace === personalId;
   const namespaceScope = personal ? personalId : undefined;
   const pinNamespace = namespaceScope ?? world.org.slug;
-  function navigate(target: string, replace?: boolean) {
+  function navigate(href: string, replace?: boolean) {
+    const nextRoute = sampleRouteAddress(webBase, href, routeScope);
+    if (!nextRoute || !isSampleDestination(nextRoute.id)) return;
+    let target = nextRoute.href;
     if (namespaceScope && target.startsWith("/") && !target.startsWith("//")) {
       const next = new URL(target, url);
       const [, area = ""] = next.pathname.split("/");
@@ -2799,7 +2916,14 @@ function SpaceStoryRouteBody({
     agents: personalSettingsLinks.agents + namespaceQuery,
   };
   const orgSettings = url.pathname === rowanfieldSettingsLinks.settings;
-  const orgMembers = url.pathname === rowanfieldSettingsLinks.members;
+  const settingsRoute = matchRoute(url.pathname);
+  const orgMember =
+    settingsRoute?.id === "member" &&
+    settingsRoute.params.namespace === world.org.slug
+      ? settingsRoute.params.username
+      : undefined;
+  const orgMembers =
+    url.pathname === rowanfieldSettingsLinks.members || !!orgMember;
   const preferredSection = lastSection === "activity" ? "feed" : lastSection;
   const sectionName = (
     [
@@ -2816,7 +2940,8 @@ function SpaceStoryRouteBody({
 
   const personalFrame = {
     ...frame,
-    released: released ?? sharedFrame.released,
+    released,
+    restrictedTo,
     viewer,
     appearance: signedIn && storyFrameAppearance(session, signedIn),
     namespace: namespaceAccount,
@@ -3089,16 +3214,13 @@ function SpaceStoryRouteBody({
     request: Request,
     next?: Outcome,
     details?: SpaceAnswerDetails,
-  ) {
-    if (
-      next
-        ? !inboxCanDecide(request)
-        : !writable || !heldSpaceRequest(session, request, reader.name)
-    )
-      return;
-    writeSpaceAnswer(
+  ): SpaceAnswerResult {
+    const current = currentRequest(session, request);
+    if (!current || (next ? !inboxCanDecide(current) : !writable))
+      return { kind: "refused" };
+    return writeSpaceAnswer(
       session,
-      request,
+      current,
       readerState,
       routedReader,
       next,
@@ -3109,13 +3231,12 @@ function SpaceStoryRouteBody({
     request: Request,
     verb: string,
     answer: string,
-    details?: DecisionDetails,
-  ) {
-    if (!inboxCanDecide(request)) return;
-    if (request.target.section !== "tasks" || request.kind !== "Review") {
-      updateRequest(request, { verb, answer }, details);
-      return;
-    }
+    details?: SpaceAnswerDetails,
+  ): SpaceAnswerResult {
+    const refused = { kind: "refused" } as const;
+    if (!inboxCanDecide(request)) return refused;
+    if (request.target.section !== "tasks" || request.kind !== "Review")
+      return updateRequest(request, { verb, answer }, details);
     const verdict =
       verb === "Accepted"
         ? "accepted"
@@ -3127,15 +3248,32 @@ function SpaceStoryRouteBody({
     const task = request.target.href
       ? spaceTaskAt(request.target.href, reader, catalog)?.task
       : undefined;
-    if (task && verdict && task.version !== undefined)
-      recordSpaceVerdict(
+    const version = details?.version ?? request.submittedVersion;
+    if (
+      !task ||
+      !verdict ||
+      version === undefined ||
+      (request.submittedVersion !== undefined &&
+        request.submittedVersion !== version) ||
+      !recordSpaceVerdict(
         session,
-        taskAfterMemberChange(task, memberEffects),
+        task,
         reader,
         verdict,
-        details?.version ?? request.submittedVersion ?? task.version,
+        version,
         details?.reason,
-      );
+      )
+    )
+      return refused;
+    return {
+      kind: "settled",
+      outcome: {
+        verb,
+        answer: request.target.title,
+        actor: reader.name,
+        message: details?.reason,
+      },
+    };
   }
   let view: ReactNode;
   if (
@@ -3148,10 +3286,9 @@ function SpaceStoryRouteBody({
     view = undefined;
   } else if (settingsDestination) {
     function followSettings(target: string) {
-      const next = new URL(target, location.origin);
-      if (next.origin !== location.origin || next.pathname.startsWith("/docs/"))
-        return false;
-      navigate(next.pathname + next.search + next.hash);
+      const next = sampleRouteAddress(webBase, target, routeScope);
+      if (!next || !isSampleDestination(next.id)) return false;
+      navigate(next.href);
       return true;
     }
     view = (
@@ -3196,8 +3333,8 @@ function SpaceStoryRouteBody({
         ) : (
           <OrganizationMembers
             key={href}
-
             state="default"
+            addressedUsername={orgMember}
             phone={phone}
           />
         )}
@@ -3205,9 +3342,27 @@ function SpaceStoryRouteBody({
     );
   } else if (signIn) {
     view = <SettingsStoryDestination href={href} onBack={back} />;
-  } else if (hasPersonalLanding) {
+  } else if (
+    hasPersonalLanding &&
+    session.personalNamespace.slug === personalId
+  ) {
     view = (
       <PersonalNamespace phone={phone} session={session} navigate={navigate} />
+    );
+  } else if (
+    org === personalId &&
+    slug &&
+    slug !== "settings" &&
+    session.personalNamespace.slug === personalId
+  ) {
+    view = (
+      <PersonalDestination
+        href={href}
+        phone={phone}
+        session={session}
+        navigate={navigate}
+        onBack={back}
+      />
     );
   } else if (url.pathname === routePath("home") || url.pathname === "/") {
     const queue: LinkedHome["queue"] = {
@@ -3225,8 +3380,7 @@ function SpaceStoryRouteBody({
                     text: "Answered " + held.outcome.answer,
                     onUndo: ({ namespaceId }) => {
                       if (namespaceId !== world.org.slug) return false;
-                      updateRequest(request);
-                      return true;
+                      return updateRequest(request).kind === "undone";
                     },
                   },
                 ],
@@ -3236,24 +3390,21 @@ function SpaceStoryRouteBody({
       ),
       onAnswer: (request, answer, _hold, optionId, scope) => {
         if (scope.namespaceId !== world.org.slug) return false;
-        updateRequest(
+        const result = updateRequest(
           request,
           { verb: "Answered", answer },
-          {
-            pickedOptionId: optionId,
-          },
+          { pickedOptionId: optionId },
         );
-        return true;
+        return result.kind === "held" || result.kind === "settled";
       },
       openReview: (request) => {
         if (!inboxCanDecide(request) || !request.target.href) return;
         if (request.kind === "Review" && request.target.section === "tasks") {
-          const task = spaceTaskAt(request.target.href, reader, catalog)?.task;
-          if (task?.version === undefined) return;
+          if (request.submittedVersion === undefined) return;
           navigate(
             (request.target.href ?? request.target.spaceId) +
               "?view=review&v=" +
-              String(task.version),
+              String(request.submittedVersion),
           );
         } else {
           const target = requestHref(request);
@@ -3274,6 +3425,7 @@ function SpaceStoryRouteBody({
       <Home
         state={personal ? "personal-empty" : "default"}
         phone={phone}
+        webBase={webBase}
         linked={{
           frame: {
             ...personalFrame,
@@ -3379,16 +3531,18 @@ function SpaceStoryRouteBody({
             const request = inbox.find((item) => item.id === subject.id);
             const verb = request && decisionVerb(request, subject, binding);
             if (!request || !verb || !inboxCanDecide(request)) return;
-            decideRequest(request, verb, answer, details);
+            const result = decideRequest(request, verb, answer, details);
+            if (result.kind === "refused" || result.kind === "undone") return;
             return {
-              outcome: { verb, answer },
-              held: details?.pickedOptionId
-                ? {
-                    until: sampleHoldUntil(),
-                    pickedOptionId: details.pickedOptionId,
-                  }
-                : undefined,
-              undo: decisionActions(request).undo,
+              outcome: result.outcome,
+              held:
+                result.kind === "held"
+                  ? { until: result.until, pickedOptionId: result.optionId }
+                  : undefined,
+              undo:
+                result.kind === "held"
+                  ? decisionActions(request).undo
+                  : undefined,
             };
           },
           onUndo: (subject, binding) => {
@@ -3671,7 +3825,11 @@ function SpaceStoryRouteBody({
         />
       ) : undefined;
     } else if (space !== "crew" && section === "files" && !id && routeSpace) {
-      const files = storySpaceFiles(session, routeSpace, access.id);
+      const taskKey = url.searchParams.get("task") ?? undefined;
+      const task = taskKey
+        ? roomTasks.find(({ key }) => key === taskKey)
+        : undefined;
+      const files = storySpaceFiles(session, routeSpace, access.id, taskKey);
       view = (
         <SampleAppFrame
           {...baseFrame}
@@ -3691,7 +3849,15 @@ function SpaceStoryRouteBody({
           onSingleKeyShortcutsChange={session.setShortcuts}
           scrollPhoneWorkspace
         >
-          <PageHeader title="Files" description={routeSpace.name} />
+          <PageHeader
+            title="Files"
+            description={task?.title ?? taskKey ?? routeSpace.name}
+          />
+          {taskKey && (
+            <p>
+              {files.length} {files.length === 1 ? "file" : "files"}
+            </p>
+          )}
           <SampleFileRows
             records={files}
             onOpen={({ href }) => {
@@ -3762,12 +3928,39 @@ function SpaceStoryRouteBody({
               };
             },
             decide: (request, decision) => {
-              if (decision)
+              if (decision) {
+                const sceneEvidence =
+                  goalLive.confirmation?.request?.request.id === request.id
+                    ? goalLive.confirmation
+                    : undefined;
+                const current = request.achievement;
+                const confirmation = sceneEvidence
+                  ? {
+                      revision: sceneEvidence.revision ?? 1,
+                      ownerPasses: sceneEvidence.checks
+                        .filter(
+                          (check) =>
+                            check.needsOwnerPass ?? Boolean(check.claim),
+                        )
+                        .map(({ key }) => key),
+                    }
+                  : current
+                    ? {
+                        revision: 1,
+                        ownerPasses: current.checks
+                          .filter(({ claim }) => Boolean(claim))
+                          .map(({ key }) => key),
+                      }
+                    : undefined;
                 decideRequest(request, decision.verb, decision.answer, {
+                  ...decision.details,
                   reason: decision.reason,
-                  pickedOptionId: decision.optionId,
+                  pickedOptionId:
+                    decision.optionId ?? decision.details?.pickedOptionId,
+                  passes: decision.passes,
+                  confirmation,
                 });
-              else updateRequest(request);
+              } else updateRequest(request);
             },
             navigate,
           }}
@@ -4222,12 +4415,16 @@ function SpaceStoryRouteBody({
         origin?.access ?? access,
         frame?.spaceId ?? routedReader.spaceId,
       );
+    const activeScope = intersectSampleRouteScope(routeScope, frame);
+    const route = sampleRouteAddress(webBase, target, activeScope);
+    const frameNamespace =
+      frame &&
+      sampleRouteAddress(webBase, frame.namespace.href, {})?.params.namespace;
+    if (!route || !isSampleDestination(route.id)) return;
     retain(
-      inDestinationNamespace(
-        target,
-        frame?.namespace.href.split("/")[1] ?? namespaceScope,
-      ),
+      inDestinationNamespace(route.href, frameNamespace ?? namespaceScope),
       {
+        ...activeScope,
         phone: origin?.phone ?? phone,
         reader: selected && {
           viewer: selected.viewer,
@@ -4242,84 +4439,86 @@ function SpaceStoryRouteBody({
   }
 
   return (
-    <RoutedReader.Provider value={routedReader}>
-      <RoutedFrame.Provider value={personalFrame}>
-        <StoryAppearanceOwner.Provider value={ownsAppearance}>
-          <RetainSampleRecord.Provider value={retainRecord}>
-            <SampleRoute.Provider value={navigate}>
-              <SpaceStoryLinks navigate={navigate}>
-                <SignedInFrameScope.Provider
-                  value={signedIn ? personalFrame : undefined}
-                >
-                  <Suspense fallback={<AddressStateView state="loading" />}>
-                    <SettingsAddressVisit.Provider value={searchVisit}>
-                      {(searchVisit ||
-                        (view && !settingsDestination && !signIn)) && (
-                        <div className={css.previewBack}>
-                          <Button
-                            variant="ghost"
-                            size="page-action"
-                            leadingIcon={ArrowLeft}
-                            onClick={back}
-                          >
-                            Back to previous page
-                          </Button>
-                        </div>
-                      )}
-                      {view ||
-                        (signedIn ? (
-                          <SampleAppFrame
-                            {...baseFrame}
-                            {...personalFrame}
-                            area={
-                              phone && !frame.spaces.length
-                                ? "settings"
-                                : "spaces"
-                            }
-                            spaceId={undefined}
-                            section={undefined}
-                            breadcrumb={undefined}
-                            hideDesktopHeader
+    <SampleRouteScope.Provider value={routeScope}>
+      <RoutedReader.Provider value={routedReader}>
+        <RoutedFrame.Provider value={personalFrame}>
+          <StoryAppearanceOwner.Provider value={ownsAppearance}>
+            <RetainSampleRecord.Provider value={retainRecord}>
+              <SampleRoute.Provider value={navigate}>
+                <SpaceStoryLinks navigate={navigate}>
+                  <SignedInFrameScope.Provider
+                    value={signedIn ? personalFrame : undefined}
+                  >
+                    <Suspense fallback={<AddressStateView state="loading" />}>
+                      <SettingsAddressVisit.Provider value={searchVisit}>
+                        {(searchVisit ||
+                          (view && !settingsDestination && !signIn)) && (
+                          <div className={css.previewBack}>
+                            <Button
+                              variant="ghost"
+                              size="page-action"
+                              leadingIcon={ArrowLeft}
+                              onClick={back}
+                            >
+                              Back to previous page
+                            </Button>
+                          </div>
+                        )}
+                        {view ||
+                          (signedIn ? (
+                            <SampleAppFrame
+                              {...baseFrame}
+                              {...personalFrame}
+                              area={
+                                phone && !frame.spaces.length
+                                  ? "settings"
+                                  : "spaces"
+                              }
+                              spaceId={undefined}
+                              section={undefined}
+                              breadcrumb={undefined}
+                              hideDesktopHeader
 
-                            scrollPhoneWorkspace
-                            searchGroups={personalFrame.searchGroups}
-                            onSearchSelect={({ id }) => {
-                              navigate(id);
-                            }}
-                            singleKeyShortcuts={session.shortcuts}
-                            onSingleKeyShortcutsChange={session.setShortcuts}
-                            onNavigate={navigate}
-                            onSignOut={() => {
-                              navigate(routePath("sign_in"));
-                            }}
-                          >
-                            <AddressStateView
-                              state="no-access"
-                              phone={phone}
-                              backLabel="Go to the Inbox"
-                              onBack={() => {
-                                navigate(routePath("inbox"));
+                              scrollPhoneWorkspace
+                              searchGroups={personalFrame.searchGroups}
+                              onSearchSelect={({ id }) => {
+                                navigate(id);
                               }}
-                            />
-                          </SampleAppFrame>
-                        ) : (
-                          <main>
-                            <AddressStateView
-                              state="unknown"
-                              phone={phone}
-                              backLabel="Back to previous page"
-                              onBack={back}
-                            />
-                          </main>
-                        ))}
-                    </SettingsAddressVisit.Provider>
-                  </Suspense>
-                </SignedInFrameScope.Provider>
-              </SpaceStoryLinks>
-            </SampleRoute.Provider>
-          </RetainSampleRecord.Provider>
-        </StoryAppearanceOwner.Provider>
-      </RoutedFrame.Provider>
-    </RoutedReader.Provider>
+                              singleKeyShortcuts={session.shortcuts}
+                              onSingleKeyShortcutsChange={session.setShortcuts}
+                              onNavigate={navigate}
+                              onSignOut={() => {
+                                navigate(routePath("sign_in"));
+                              }}
+                            >
+                              <AddressStateView
+                                state="no-access"
+                                phone={phone}
+                                backLabel="Go to the Inbox"
+                                onBack={() => {
+                                  navigate(routePath("inbox"));
+                                }}
+                              />
+                            </SampleAppFrame>
+                          ) : (
+                            <main>
+                              <AddressStateView
+                                state="unknown"
+                                phone={phone}
+                                backLabel="Back to previous page"
+                                onBack={back}
+                              />
+                            </main>
+                          ))}
+                      </SettingsAddressVisit.Provider>
+                    </Suspense>
+                  </SignedInFrameScope.Provider>
+                </SpaceStoryLinks>
+              </SampleRoute.Provider>
+            </RetainSampleRecord.Provider>
+          </StoryAppearanceOwner.Provider>
+        </RoutedFrame.Provider>
+      </RoutedReader.Provider>
+    </SampleRouteScope.Provider>
   );
 }

@@ -16,7 +16,6 @@ import {
   personalSpaceId,
   personalSpaceJoinCode,
   personalSpaceJoinPrompt,
-  personalSpaceNamespace,
 } from "./personal-space";
 import { useSpaceMenu } from "./space-menu";
 import { personalSettingsLinks, SettingsStoryDestination } from "./settings";
@@ -72,7 +71,10 @@ const noSpace: SpaceData = { ...fieldNotesSpace, connected: [], deleted: true };
 export function currentPersonalSpace(
   session?: Pick<
     StorySession,
-    "personalSettings" | "personalMembers" | "personalHolder"
+    | "personalSettings"
+    | "personalMembers"
+    | "personalHolder"
+    | "personalNamespace"
   >,
 ) {
   const record = session
@@ -85,13 +87,13 @@ export function currentPersonalSpace(
     icon: record.icon,
     tint: tints[record.color],
     href: routePath("space", {
-      namespace: world.me.personal,
+      namespace: session?.personalNamespace.slug ?? world.me.personal,
       space: record.slug,
     }),
   };
   const holder =
     session?.personalMembers.state?.rows.find(
-      ({ id }) => id === personalSpaceHolder.id,
+      ({ id }) => id === session.personalHolder.id,
     ) ??
     session?.personalHolder ??
     personalSpaceHolder;
@@ -109,14 +111,14 @@ export type PersonalSpaceScope = ReturnType<typeof currentPersonalSpace>;
 
 export function personalSpaceAddress(
   href: string,
-  session?: Pick<StorySession, "personalSettings">,
+  session?: Pick<StorySession, "personalSettings" | "personalNamespace">,
 ) {
   const record = session?.personalSettings;
   const url = new URL(href, location.origin);
   const [, namespace = "", slug = "", ...rest] = url.pathname.split("/");
   if (
     !record ||
-    `/${namespace}` !== personalSpaceNamespace.href ||
+    `/${namespace}` !== session.personalNamespace.href ||
     !record.formerSlugs.includes(slug)
   )
     return href;
@@ -158,8 +160,7 @@ function addressPath(href: string) {
 function accountSettings(path: string) {
   return (
     path === personalSettingsLinks.settings ||
-    path.startsWith(personalSettingsLinks.settings + "/") ||
-    path.startsWith(personalSpaceNamespace.href + routePath("settings"))
+    path.startsWith(personalSettingsLinks.settings + "/")
   );
 }
 
@@ -182,11 +183,11 @@ function PersonalHome({
       phone={phone}
       linked={{
         frame: {
-          viewer: frame.viewer,
+          viewer: session.personalIdentity?.viewer ?? frame.viewer,
           counts: sampleCounts(0),
           spaces: listed ? [space] : [],
 
-          namespace: personalSpaceNamespace,
+          namespace: session.personalNamespace,
           accountLinks: {
             personal: personalSettingsLinks,
           },
@@ -204,7 +205,7 @@ function PersonalHome({
         viewer: false,
         queue: { requests: [] },
         changes: [],
-        widgets: emptyHomeWidgets(personalSpaceHolder.id),
+        widgets: emptyHomeWidgets(session.personalHolder.id),
         spaceWidgets: {},
         onLayoutChange: session.setHomeLayout,
         layout: session.homeLayout,
@@ -292,13 +293,17 @@ function PersonalSpacePage({
   const [shortcuts, setShortcuts] = useState(true);
   const { record, space, listed, holder, agents, code } =
     currentPersonalSpace(session);
-  const joinPrompt = personalSpaceJoinPrompt(space, code);
+  const joinPrompt = personalSpaceJoinPrompt(
+    space,
+    code,
+    session.personalNamespace.slug,
+  );
   const setupKey = `${space.id}:${holder.name}`;
   const spaceMenu = useSpaceMenu({
     phone,
 
     access: {
-      id: personalSpaceHolder.id,
+      id: holder.id,
       role: "Owner",
       availability: "ready",
     },
@@ -311,7 +316,7 @@ function PersonalSpacePage({
     routeMembers: false,
     join: {
       target: { id: space.id, name: record.name, prompt: joinPrompt },
-      namespace: personalSpaceNamespace,
+      namespace: session.personalNamespace,
     },
     leave: false,
   });
@@ -327,7 +332,8 @@ function PersonalSpacePage({
       <AppFrame
         {...sharedFrame}
 
-        namespace={personalSpaceNamespace}
+        namespace={session.personalNamespace}
+        viewer={session.personalIdentity?.viewer ?? sharedFrame.viewer}
         counts={sampleCounts(0)}
         searchGroups={[]}
 
@@ -392,13 +398,13 @@ function PersonalSpacePage({
               navigation={sampleNavigation(
                 {
                   ...sharedFrame,
-                  namespace: personalSpaceNamespace,
+                  namespace: session.personalNamespace,
                   spaces: listed ? [space] : [],
                 },
                 navigate,
                 listed,
               )}
-              namespace={world.me.personal}
+              namespace={session.personalNamespace.slug}
               spaceId={space.id}
               spaceSlug={record.slug}
 
@@ -428,7 +434,7 @@ function PersonalSpacePage({
                       joinPrompt,
 
                       goalHref: routePath("goals", {
-                        namespace: world.me.personal,
+                        namespace: session.personalNamespace.slug,
                         space: record.slug,
                       }),
                       onConnect: () => {
@@ -513,7 +519,7 @@ export function PersonalSpaceDestination({
   let page: ReactNode;
   if (
     record.deleted &&
-    (path === personalSpaceNamespace.href ||
+    (path === session.personalNamespace.href ||
       path === personalSettingsLinks.home)
   )
     page = (
@@ -530,7 +536,7 @@ export function PersonalSpaceDestination({
     page = <Members state="personal" phone={phone} />;
   else if (section === "settings")
     page = <Settings state="personal" phone={phone} />;
-  else if (path === personalSpaceNamespace.href)
+  else if (path === session.personalNamespace.href)
     page = <Members state="personal-spaces" phone={phone} />;
   else if (agentsPath)
     page = (

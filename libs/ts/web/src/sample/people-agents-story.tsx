@@ -3,12 +3,7 @@ import { sampleCounts } from "./frame";
 import { matchRoute, routePath } from "../routes";
 import { useSampleMe } from "./me-navigation";
 import { world } from "@lorebay/ui/story-data";
-import {
-  useEffect,
-  useEffectEvent,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   MyAgentsView,
   type MyAgentsViewProps,
@@ -22,6 +17,8 @@ import type {
 import type { DisconnectSubject } from "../views/agents/disconnect/disconnect-dialog";
 import type { ToolConnection } from "../views/agents/join-prompt/join-view";
 import { sharedFrame } from "./frame";
+import { agentAnswerKey, type AgentAnswerSubject } from "./story-session";
+import { decisionActions } from "./inbox";
 import { withStorySearch } from "./frame-search";
 import {
   personalAgentRoster,
@@ -249,6 +246,35 @@ function useStoryPhone(forced: boolean) {
   );
 }
 
+function acceptedAgentSubject(
+  record: AgentRecord,
+  actorId: string,
+  verb = "Answered",
+): AgentAnswerSubject | undefined {
+  const request = record.request;
+  if (!request || !request.target.objectKey || !request.target.href) return;
+  const target = matchRoute(request.target.href)?.params;
+  if (
+    !target ||
+    target.namespace !== world.org.slug ||
+    target.space !== request.target.spaceId ||
+    target.key !== request.target.objectKey
+  )
+    return;
+  const action = decisionActions(request).inline[verb];
+  if (!action || action.targetId !== request.id) return;
+  return {
+    namespace: target.namespace,
+    spaceId: request.target.spaceId,
+    recordId: request.target.objectKey,
+    agentId: record.id,
+    requestId: request.id,
+    version: action.version,
+    operation: action.operation,
+    actorId,
+  };
+}
+
 export function PeopleAgentsStory({
   mode,
 
@@ -264,7 +290,18 @@ export function PeopleAgentsStory({
   const phone = useStoryPhone(forcePhone);
   const initial = rosterSample(mode);
   const [ownRecords, setOwnRecords] = useState<readonly AgentRecord[]>(initial);
-  const records = linked?.records ?? ownRecords;
+  const actorId = signedIn?.access.id ?? world.me.personal;
+  const records = (linked?.records ?? ownRecords).map((record) => {
+    const subject = acceptedAgentSubject(record, actorId);
+    const answer =
+      subject && storySession.agentAnswers[agentAnswerKey(subject)];
+    if (!answer || answer.until !== undefined) return record;
+    return {
+      ...record,
+      status: "Working" as const,
+      line: `${answer.outcome.verb} ${answer.outcome.answer}`,
+    };
+  });
   function setRecords(
     update: (records: readonly AgentRecord[]) => readonly AgentRecord[],
   ) {
@@ -345,24 +382,6 @@ export function PeopleAgentsStory({
   const [connectedToolId, setConnectedToolId] = useState(
     mode === "connected" ? "claude-code" : "claude-app",
   );
-  const [settled, setSettled] = useState<
-    | {
-        requestId: string;
-        held: boolean;
-        verb: string;
-        answer: string;
-      }
-    | undefined
-  >(
-    mode === "answer-held" || mode === "answered"
-      ? {
-          requestId: launchRequestId,
-          held: mode === "answer-held",
-          verb: "Answered",
-          answer: "Lead with what’s new",
-        }
-      : undefined,
-  );
   const viewer =
     mode === "viewer" ||
     mode === "viewer-detail" ||
@@ -437,42 +456,25 @@ export function PeopleAgentsStory({
         )
       : undefined;
 
-  const commitHeld = useEffectEvent((pending: NonNullable<typeof settled>) => {
+  const acceptAgentAnswer = storySession.acceptAgentAnswer;
+  useEffect(() => {
     if (
-      settled !== pending ||
-      !records.some(({ request }) => request?.id === pending.requestId)
+      (requestSession && reader) ||
+      (mode !== "answer-held" && mode !== "answered")
     )
       return;
-    setRecords((current) =>
-      current.map((item) =>
-        item.request?.id === pending.requestId
-          ? {
-              ...item,
-              status: "Working",
-              line: `${pending.verb} ${pending.answer}`,
-            }
-          : item,
-      ),
+    const subject = acceptedAgentSubject(larkRecord, actorId);
+    if (!subject) return;
+    acceptAgentAnswer(
+      {
+        subject,
+        outcome: { verb: "Answered", answer: "Lead with what’s new" },
+        optionId: "new",
+      },
+      mode === "answer-held",
+      true,
     );
-    setSettled((current) =>
-      current === pending ? { ...current, held: false } : current,
-    );
-    setSelection((current) =>
-      current?.kind === "request" && current.id === pending.requestId
-        ? null
-        : current,
-    );
-    setReceipt("Lark received your answer.");
-  });
-  useEffect(() => {
-    if (!settled?.held) return;
-    const timer = window.setTimeout(() => {
-      commitHeld(settled);
-    }, 10000);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [settled]);
+  }, [acceptAgentAnswer, actorId, mode, reader, requestSession]);
 
   function changeTool(id?: string) {
     setToolId(id);
@@ -566,20 +568,12 @@ export function PeopleAgentsStory({
     )
       return;
     const record = records.find(({ id }) => id === disconnect.recordId);
-    const cancelHold = (id: string | undefined) => {
-      if (id)
-        setSettled((current) =>
-          current?.held && current.requestId === id ? undefined : current,
-        );
-    };
     if (disconnect.kind === "all") {
-      setSettled((current) => (current?.held ? undefined : current));
       setHistory((previous) => [...records.map(historyItem), ...previous]);
       setRecords(() => []);
       setConnected(false);
       setReceipt(`Your agents were disconnected from ${namespace}.`);
     } else if (record && disconnect.kind === "agent") {
-      cancelHold(record.request?.id);
       setHistory((previous) => [historyItem(record), ...previous]);
       setRecords((current) => current.filter(({ id }) => id !== record.id));
       if (records.length === 1) setConnected(false);
@@ -588,33 +582,32 @@ export function PeopleAgentsStory({
       const removed = record.spaces.find(({ id }) => id === disconnect.itemId);
       if (!removed) return;
       if (record.request?.target.spaceId === removed.id)
-        cancelHold(record.request.id);
-      setRecords((current) =>
-        current.map((item) => {
-          if (item.id !== record.id) return item;
-          const spaces = item.spaces.filter(({ id }) => id !== removed.id);
-          const task =
-            item.task?.spaceId === removed.id ? undefined : item.task;
-          const request =
-            item.request?.target.spaceId === removed.id
-              ? undefined
-              : item.request;
-          const changed = task !== item.task || request !== item.request;
-          if (!changed && spaces.length) return { ...item, spaces };
-          return {
-            ...item,
-            spaces,
-            task,
-            request,
-            status: request ? "Waiting on you" : task ? "Working" : "Idle",
-            statusLabel: undefined,
-            line:
-              request?.question ??
-              task?.title ??
-              (spaces.length ? "Idle" : "No space yet"),
-          };
-        }),
-      );
+        setRecords((current) =>
+          current.map((item) => {
+            if (item.id !== record.id) return item;
+            const spaces = item.spaces.filter(({ id }) => id !== removed.id);
+            const task =
+              item.task?.spaceId === removed.id ? undefined : item.task;
+            const request =
+              item.request?.target.spaceId === removed.id
+                ? undefined
+                : item.request;
+            const changed = task !== item.task || request !== item.request;
+            if (!changed && spaces.length) return { ...item, spaces };
+            return {
+              ...item,
+              spaces,
+              task,
+              request,
+              status: request ? "Waiting on you" : task ? "Working" : "Idle",
+              statusLabel: undefined,
+              line:
+                request?.question ??
+                task?.title ??
+                (spaces.length ? "Idle" : "No space yet"),
+            };
+          }),
+        );
       setReceipt(`${record.name} was removed from ${removed.name}.`);
     } else if (record) {
       const tool = record.signsIn.find(({ id }) => id === disconnect.itemId);
@@ -654,8 +647,17 @@ export function PeopleAgentsStory({
   const decisions: Record<string, AgentDecision> = {};
   const canAnswer = (id: string) => {
     if (!ownsOrganization || !canWrite) return false;
-    if (!requestSession || !reader) return true;
     const record = records.find(({ request }) => request?.id === id);
+    if (!requestSession || !reader) {
+      const subject = record && acceptedAgentSubject(record, actorId);
+      return (
+        !!subject &&
+        record.connection === "live" &&
+        record.spaces.some(
+          ({ id, role }) => id === subject.spaceId && role !== "Viewer",
+        )
+      );
+    }
     return (
       !!record?.request &&
       record.connection === "live" &&
@@ -666,9 +668,27 @@ export function PeopleAgentsStory({
       spaceRequestAuthority(requestSession, record.request, mode, reader).canAct
     );
   };
-  if (requestSession && reader) {
-    for (const { request } of records) {
-      if (!request) continue;
+  for (const record of records) {
+    const request = record.request;
+    if (!request) continue;
+    const subject = acceptedAgentSubject(record, actorId);
+    const accepted =
+      subject && storySession.agentAnswers[agentAnswerKey(subject)];
+    if (accepted) {
+      decisions[request.id] = {
+        outcome: accepted.outcome,
+        undo:
+          accepted.until !== undefined && accepted.optionId
+            ? () => {
+                if (storySession.undoAgentAnswer(accepted))
+                  setSelection({
+                    kind: "request",
+                    id: accepted.subject.requestId,
+                  });
+              }
+            : undefined,
+      };
+    } else if (requestSession && reader) {
       const held = heldSpaceRequest(
         requestSession,
         request,
@@ -687,16 +707,18 @@ export function PeopleAgentsStory({
             : undefined,
       };
     }
-  } else if (settled)
-    decisions[settled.requestId] = {
-      outcome: { verb: settled.verb, answer: settled.answer },
-      undo: settled.held
-        ? () => {
-            setSettled(undefined);
-            setSelection({ kind: "request", id: settled.requestId });
-          }
-        : undefined,
-    };
+  }
+  const received = records.find((record) => {
+    const subject = acceptedAgentSubject(record, actorId);
+    const answer =
+      subject && storySession.agentAnswers[agentAnswerKey(subject)];
+    return answer && answer.until === undefined;
+  });
+  const receivedId = received?.request?.id;
+  const visibleSelection =
+    selection?.kind === "request" && selection.id === receivedId
+      ? null
+      : selection;
   const frame = {
     ...sharedFrame,
     ...routedFrame,
@@ -772,7 +794,11 @@ export function PeopleAgentsStory({
   } satisfies Omit<MyAgentsViewProps["frame"], "onSearchSelect">;
   const me = useSampleMe(
     { ...frameProps },
-    { routed: Boolean(linked), rawFrame: !linked, origin: { phone } },
+    {
+      routed: Boolean(linked),
+      rawFrame: !linked,
+      origin: { phone, session: storySession },
+    },
   );
   const elsewhere =
     !linked &&
@@ -854,7 +880,7 @@ export function PeopleAgentsStory({
           : spaces
       }
       state={ownsOrganization ? state : "ready"}
-      selection={selection}
+      selection={visibleSelection}
       onSelection={select}
       canAnswer={canAnswer}
       actionsFor={!linked ? actionsFor : undefined}
@@ -884,23 +910,24 @@ export function PeopleAgentsStory({
             );
           return;
         }
-        setSettled({ requestId, verb, answer, held: Boolean(held) });
-        if (!held)
-          setRecords((current) =>
-            current.map((item) =>
-              item.request?.id === requestId
-                ? {
-                    ...item,
-                    status: "Working",
-                    line: `${verb} ${answer}`,
-                  }
-                : item,
-            ),
-          );
-        if (!held) {
-          setSelection(null);
-          setReceipt("Lark received your answer.");
-        }
+        const record = records.find(({ request }) => request?.id === requestId);
+        const subject = record && acceptedAgentSubject(record, actorId, verb);
+        const optionId = details?.pickedOptionId;
+        if (
+          !subject ||
+          !record.request ||
+          !canAnswer(requestId) ||
+          !answer.trim() ||
+          (optionId &&
+            !record.request.options?.some(
+              (option) => option.id === optionId && option.label === answer,
+            ))
+        )
+          return;
+        acceptAgentAnswer(
+          { subject, outcome: { verb, answer }, optionId },
+          Boolean(held && optionId),
+        );
       }}
       join={
         !mayJoin || (personalOnly && !targets.length)
@@ -1008,7 +1035,12 @@ export function PeopleAgentsStory({
       onSearch={setSearch}
       order={order}
       onOrder={setOrder}
-      receipt={ownsOrganization || personalOnly ? receipt : undefined}
+      receipt={
+        ownsOrganization || personalOnly
+          ? receipt ||
+            (received ? `${received.name} received your answer.` : undefined)
+          : undefined
+      }
       onBack={() => {
         setState("ready");
       }}

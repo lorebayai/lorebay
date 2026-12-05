@@ -1,7 +1,14 @@
 import { matchRoute, routePath, routes } from "../routes";
 import { sampleBases } from "./ways-in";
 import { useSampleMe } from "./me-navigation";
-import { Activity, createContext, useContext, useState } from "react";
+import {
+  Activity,
+  createContext,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { AgentRecord } from "../views/agents/my-agents/model";
 import type {
   CommandPaletteGroup,
@@ -33,6 +40,8 @@ import { addressedTask } from "./space-tasks";
 import { useProvidedStorySession } from "./story-session";
 import {
   SampleFrameReplaced,
+  SampleRouteScope,
+  intersectSampleRouteScope,
   type DestinationOrigin,
 } from "./sample-destination";
 
@@ -552,6 +561,10 @@ export function SampleAppFrame({
     retainHref?: string;
   }) {
   const scope = useContext(SignedInFrameScope);
+  const activeRoutes = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    props,
+  );
   const spaceOrder = useProvidedStorySession()?.spaceOrder;
   const source = scope
     ? {
@@ -568,7 +581,10 @@ export function SampleAppFrame({
         settingsNamespace: scope.settingsNamespace,
       }
     : { ...props, spaces: withSavedOrder(props.spaces, spaceOrder) };
-  const me = useSampleMe({ ...source, signedIn }, { rawFrame: !scope, origin });
+  const me = useSampleMe(
+    { ...source, ...activeRoutes, signedIn },
+    { rawFrame: !scope, origin },
+  );
   const { frame } = me;
   const [manualPrompt, setManualPrompt] = useState<string>();
   function retainLink(href: string) {
@@ -627,20 +643,33 @@ export function SampleAppFrame({
   );
 }
 
-export function useSampleCopy(phone: boolean) {
+export function useSampleCopy(phone: boolean, scope?: string) {
+  const [copyScope, setCopyScope] = useState(scope);
   const [manual, setManual] = useState<string>();
+  const current = useRef<object | undefined>(undefined);
+  if (copyScope !== scope) {
+    setCopyScope(scope);
+    setManual(undefined);
+  }
+  useLayoutEffect(() => {
+    current.current = { scope };
+    return () => {
+      current.current = undefined;
+    };
+  }, [scope]);
   function copy(value: string) {
+    const opening = current.current;
     return copyText(value).then(
-      () => true,
+      () => opening !== undefined && current.current === opening,
       () => {
-        setManual(value);
+        if (opening && current.current === opening) setManual(value);
         return false;
       },
     );
   }
   return {
     copy,
-    fallback: manual && (
+    fallback: manual && copyScope === scope && (
       <ActionDialog
         title="Copy this text"
         backLabel="Close"

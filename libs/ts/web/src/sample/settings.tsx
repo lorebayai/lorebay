@@ -36,6 +36,8 @@ type SettingsStoryScope = {
   openRecord?: (href: string) => void;
   frame: Pick<
     SettingsFrameData,
+    | "released"
+    | "restrictedTo"
     | "appearance"
     | "phoneNotificationsSummary"
     | "counts"

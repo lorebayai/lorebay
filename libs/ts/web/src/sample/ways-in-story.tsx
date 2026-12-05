@@ -1,4 +1,7 @@
-import { person } from "@lorebay/ui/story-data";
+import { person, world } from "@lorebay/ui/story-data";
+import { useSpaceStorySession } from "./story-session";
+import type { StoryAdminGrant } from "./story-account";
+import { requiredFixture } from "./required-fixture";
 import { accountProviders } from "./account";
 import type { SignedInStoryReader } from "./space-story-route";
 import { AuthPanelLoading } from "@lorebay/ui/auth-panel";
@@ -367,6 +370,10 @@ function WaysInScenario({
   onData: (value: "demo" | "worst") => void;
   onReset: () => void;
 }) {
+  const session = useSpaceStorySession();
+  const freshActor = requiredFixture(person("jordan"), "Jordan Ellis");
+  const freshTarget = requiredFixture(person("priya"), "Priya Nair");
+  const [receipt, setRoleReceipt] = useState<StoryAdminGrant>();
   const start = state;
   const [screen, setScreen] = useState<Screen>(start);
   const [entry, setEntry] = useState(
@@ -714,12 +721,34 @@ function WaysInScenario({
     });
   }
 
+  function freshGrant(): StoryAdminGrant {
+    return {
+      namespaceId: world.org.slug,
+      actorId: freshActor.id,
+      targetId: freshTarget.id,
+      role: "Admin",
+      revision: session.account.roleRevision(world.org.slug, freshTarget.id),
+    };
+  }
+
+  function completeFreshSignIn(grant: StoryAdminGrant) {
+    if (!session.account.grantAdmin(grant)) {
+      setErrors({
+        password: "This member’s role has changed. Open the member again.",
+      });
+      return;
+    }
+    setRoleReceipt(grant);
+    go("fresh-target");
+  }
+
   function submitFresh(password: string) {
     setErrors({ password: password ? undefined : "Enter your password." });
     if (password) {
+      const grant = freshGrant();
       run((result) => {
         if (result === "wrong") setRefusal({ kind: "wrong-credentials" });
-        else go("fresh-target");
+        else completeFreshSignIn(grant);
       });
     }
   }
@@ -812,7 +841,13 @@ function WaysInScenario({
         );
       case "fresh-cancel":
       case "fresh-target":
-        return <WaysInFreshMembers promoted={screen === "fresh-target"} />;
+        return (
+          <WaysInFreshMembers
+            session={session}
+            actorId={freshActor.id}
+            receipt={screen === "fresh-target" ? receipt : undefined}
+          />
+        );
       case "sign-up:loading":
         return <AuthPanelLoading label="Loading Sign up…" fields={3} />;
       case "sign-in:loading":
@@ -990,8 +1025,8 @@ function WaysInScenario({
         return (
           <FreshSignInView
             key={formKey}
-            title={`Sign in again to make ${cast.alex} an admin`}
-            person={cast.jordan}
+            title={`Sign in again to make ${freshTarget.name} an admin`}
+            person={freshActor}
             providers={[accountProviders.google]}
             initialPassword={password}
             error={errors.password}
@@ -1003,9 +1038,12 @@ function WaysInScenario({
             }}
             onSubmit={submitFresh}
             onProvider={(provider) => {
+              const grant = freshGrant();
               run(
-                () => {
-                  go("fresh-target");
+                (result) => {
+                  if (result === "wrong")
+                    setRefusal({ kind: "wrong-credentials" });
+                  else completeFreshSignIn(grant);
                 },
                 { provider },
               );

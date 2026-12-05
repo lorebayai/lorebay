@@ -1,6 +1,7 @@
 "use client";
 
 import { matchRoute, routePath } from "../routes";
+import { isPlainLinkClick } from "../shell/route-navigation";
 import { sampleNavigation } from "./frame";
 import type { FileActionSubject } from "../views/spaces/files/file-view/file-view";
 import type { FileActionResult } from "../views/spaces/files/file-view/file-view-activity";
@@ -302,6 +303,7 @@ export function SampleFileRows({
         href={file.href}
         version={version && `Version ${String(version.number)}`}
         onClick={(event) => {
+          if (!isPlainLinkClick(event)) return;
           event.preventDefault();
           onOpen(file);
         }}
@@ -668,10 +670,10 @@ function FileRecordStory({
 
   function updateFile(
     file: FileViewRecord,
-    update: (current: FileViewRecord) => Partial<FileViewRecord>,
+    update: (current: FileViewRecord) => Partial<FileViewRecord> | undefined,
   ) {
     const source = sourceFiles.find(({ href }) => href === file.href);
-    if (source) session.changeFile(source, update);
+    return source ? session.changeFile(source, update) : false;
   }
   function canRemove(file?: FileViewRecord) {
     return Boolean(
@@ -691,14 +693,12 @@ function FileRecordStory({
     words: string,
     subject: FileActionSubject,
   ): FileActionResult {
+    const refusal = { kind: "refused" } as const;
     if (
       subject.namespace !== world.org.slug ||
       subject.spaceId !== spaceId ||
       subject.recordId !== file.id ||
-      ("version" in action && subject.version !== action.version)
-    )
-      return { kind: "refused" };
-    if (
+      ("version" in action && subject.version !== action.version) ||
       !canWrite ||
       file.removed ||
       (action.kind === "delete" && (!canAlterVersions || !words.trim())) ||
@@ -707,9 +707,38 @@ function FileRecordStory({
       ((action.kind === "correct" || action.kind === "comments") &&
         !words.trim())
     )
-      return;
+      return refusal;
+    const change = (
+      patch: (
+        current: FileViewRecord,
+        basis: FileCopy,
+      ) => Partial<FileViewRecord> | undefined,
+    ) =>
+      updateFile(file, (current) => {
+        const basis = current.versions.find(
+          ({ number }) => number === subject.version,
+        );
+        return !current.removed && basis && !basis.deleted
+          ? patch(current, basis)
+          : undefined;
+      });
     switch (action.kind) {
       case "delete":
+        if (
+          !change((current, basis) => ({
+            versions: current.versions.map((copy) =>
+              copy === basis
+                ? {
+                    ...copy,
+                    source: undefined,
+                    picture: undefined,
+                    deleted: { by: viewer, date: "Nov 25", reason: words },
+                  }
+                : copy,
+            ),
+          }))
+        )
+          return refusal;
         pins.forget({
           space: pinSpace,
           kind: "file",
@@ -717,80 +746,75 @@ function FileRecordStory({
           title: file.title,
           version: action.version,
         });
-        updateFile(file, (current) => ({
-          versions: current.versions.map((copy) =>
-            copy.number === action.version && !copy.deleted
-              ? {
-                  ...copy,
-                  source: undefined,
-                  picture: undefined,
-                  deleted: { by: viewer, date: "Nov 25", reason: words },
-                }
-              : copy,
-          ),
-        }));
         setAddress({ record: file.id, version: action.version });
         setNotice(`Version ${String(action.version)} deleted`);
         break;
       case "restore": {
         const rawFile = sourceFiles.find(({ href }) => href === file.href);
-        if (!rawFile) return;
-        const copy = rawFile.versions.find(
-          ({ number }) => number === action.version,
-        );
-        if (!copy || copy.deleted) return;
+        if (!rawFile) return refusal;
         const number =
           Math.max(...rawFile.versions.map(({ number }) => number)) + 1;
-        updateFile(file, (current) => {
-          const basis = current.versions.find(
-            (item) => item.number === action.version,
-          );
-          if (
-            !basis ||
-            basis.deleted ||
-            current.versions.some((item) => item.number >= number)
+        if (
+          !change((current, basis) =>
+            current.versions.some((copy) => copy.number >= number)
+              ? undefined
+              : {
+                  versions: [
+                    {
+                      ...basis,
+                      number,
+                      author: { name: viewer },
+                      restoredFrom: basis.number,
+                      verdict: undefined,
+                      result: undefined,
+                      verified: undefined,
+                      checkIds: undefined,
+                      date: "Nov 25",
+                    },
+                    ...current.versions,
+                  ],
+                },
           )
-            return {};
-          return {
-            versions: [
-              {
-                ...basis,
-                number,
-                author: { name: viewer },
-                restoredFrom: copy.number,
-                verdict: undefined,
-                result: undefined,
-                verified: undefined,
-                checkIds: undefined,
-                date: "Nov 25",
-              },
-              ...current.versions,
-            ],
-          };
-        });
+        )
+          return refusal;
         setAddress({ record: file.id, version: number });
-        setNotice(`Restored v${String(copy.number)} as v${String(number)}`);
+        setNotice(`Restored v${String(action.version)} as v${String(number)}`);
         break;
       }
       case "remove":
+        if (
+          !change((current) =>
+            canRemove(current) ? { removed: true } : undefined,
+          )
+        )
+          return refusal;
         pins.forget({
           space: pinSpace,
           kind: "file",
           id: file.id,
           title: file.title,
         });
-        updateFile(file, () => ({ removed: true }));
         setNotice("Attachment removed");
         break;
       case "correct":
-        updateFile(file, () => ({
-          correctedDescription: { text: words, by: viewer },
-        }));
+        if (
+          !change(() => ({ correctedDescription: { text: words, by: viewer } }))
+        )
+          return refusal;
         setNotice("Description corrected");
         break;
       case "comments":
-        updateFile(file, (current) => {
+        return change((current) => {
           const roots = current.comments ?? [];
+          const reply = action.replyToId;
+          if (
+            reply &&
+            !roots.some(
+              ({ id, deleted, removedText }) =>
+                id === reply && !deleted && !removedText,
+            )
+          )
+            return undefined;
           const all = roots.flatMap((root) => [root, ...(root.replies ?? [])]);
           const latest = all.reduce((max, { id }) => {
             const match = /^comment-(\d+)$/u.exec(id);
@@ -805,20 +829,19 @@ function FileRecordStory({
             mentions: action.mentions,
           };
           return {
-            comments: action.replyToId
+            comments: reply
               ? roots.map((root) =>
-                  root.id === action.replyToId &&
-                  !root.deleted &&
-                  !root.removedText
+                  root.id === reply
                     ? { ...root, replies: [...(root.replies ?? []), added] }
                     : root,
                 )
               : [...roots, added],
           };
-        });
-        return;
+        })
+          ? undefined
+          : refusal;
       case "chapter":
-        return;
+        return refusal;
     }
     setDialog(undefined);
   }
@@ -1188,9 +1211,15 @@ function FileRecordStory({
               subject.recordId !== link.id ||
               subject.version !== link.version
             )
-              return;
-            session.updateLinks((links) => {
+              return { kind: "refused" };
+            const updated = session.updateLinks((links) => {
               const current = links[linkHref] ?? link;
+              if (
+                current.id !== subject.recordId ||
+                current.version !== subject.version ||
+                current.reporters.includes(viewer) === reported
+              )
+                return links;
               return {
                 ...links,
                 [linkHref]: {
@@ -1208,6 +1237,7 @@ function FileRecordStory({
                 },
               };
             });
+            return updated ? undefined : { kind: "refused" };
           }}
           onPreviewReady={(file) => {
             updateFile(file, () => ({ preview: undefined }));

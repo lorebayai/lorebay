@@ -1,7 +1,9 @@
-import { world } from "@lorebay/ui/story-data";
+import { person, world } from "@lorebay/ui/story-data";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { routePath } from "../routes";
 import { settingsCompactViewport } from "../shell/settings-frame";
+import { SpaceStorySession } from "./story-session";
+import type { StoryAdminGrant } from "./story-account";
 import { OrgMembersStory } from "./members-story";
 import { initialMemberState, useMemberSession } from "./space-access";
 import {
@@ -115,9 +117,15 @@ export function WaysInSpaceDestination({
   session?: StorySession;
 }) {
   const [destination, navigate] = useSpaceStoryNavigation(href);
-  const ownSession = useSpaceStorySession();
-  const session = suppliedSession ?? ownSession;
   const signedIn = identity && waysInSignedIn(identity);
+  const ownSession = useSpaceStorySession([], undefined, undefined, signedIn);
+  const session =
+    suppliedSession &&
+    (!signedIn ||
+      (suppliedSession.personalHolder.id === signedIn.access.id &&
+        suppliedSession.personalNamespace.slug === signedIn.personal))
+      ? suppliedSession
+      : ownSession;
   const researchMembers = useMemberSession(() => {
     if (!identity || !signedIn || !joinedResearch) return;
     const state = initialMemberState("default", undefined, "research");
@@ -153,6 +161,7 @@ export function WaysInPersonalDestination({
 }) {
   return (
     <WaysInSpaceDestination
+      key={identity.id}
       href={routePath("namespace", { namespace: identity.personal })}
 
       identity={identity}
@@ -163,6 +172,24 @@ export function WaysInPersonalDestination({
   );
 }
 
-export function WaysInFreshMembers({ promoted }: { promoted: boolean }) {
-  return <OrgMembersStory state={promoted ? "role" : "details"} />;
+export function WaysInFreshMembers({
+  session,
+  actorId,
+  receipt,
+}: {
+  session: StorySession;
+  actorId: string;
+  receipt?: StoryAdminGrant;
+}) {
+  const target = receipt && person(receipt.targetId);
+  return (
+    <SpaceStorySession.Provider value={session}>
+      <OrgMembersStory
+        state="default"
+        actorId={actorId}
+        addressedUsername={target?.id}
+        receipt={target ? `${target.name} is now an admin.` : undefined}
+      />
+    </SpaceStorySession.Provider>
+  );
 }

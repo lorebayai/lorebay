@@ -72,6 +72,7 @@ import {
   askedByYou,
   byline,
   decisionActions,
+  decisionVerb,
   decisionStory,
   inboxPreset,
   ownAgentApproval,
@@ -543,6 +544,13 @@ export function InboxStory({
     linkedQueue?.requests ?? storySource;
   const visibleSpace = (space?: string) =>
     !linkedQueue?.spaceId || linkedQueue.spaceId === space;
+  const actionableRequests = new Map(
+    [...source, also].flatMap((record) =>
+      (record.fold ?? [record]).map(
+        (request) => [request.id, request] as const,
+      ),
+    ),
+  );
   const allRequests: readonly InboxSampleRequest[] = [
     ...canonical,
     ...canonical.flatMap(({ fold }) => fold ?? []),
@@ -880,12 +888,10 @@ export function InboxStory({
         namespaceId={world.org.slug}
         navigation={sampleNavigation(me.frame, navigate, !offline)}
         decisions={Object.fromEntries(
-          [...source, also].flatMap((item) =>
-            (item.fold ?? [item]).map((request) => [
-              request.id,
-              decisionActions(request),
-            ]),
-          ),
+          [...actionableRequests].map(([id, request]) => [
+            id,
+            decisionActions(request),
+          ]),
         )}
         canDecide={
           linkedQueue?.canDecide ??
@@ -945,19 +951,25 @@ export function InboxStory({
         onDecision={(subject, binding, answer, details) => {
           if (linkedQueue)
             return linkedQueue.onDecision(subject, binding, answer, details);
-          if (subject.namespaceId !== world.org.slug) return;
           const id = subject.id;
-          const request = [...source, also].find((item) => item.id === id);
+          const request = actionableRequests.get(id);
+          const verb = request && decisionVerb(request, subject, binding);
           if (
             !request ||
-            request.target.spaceId !== subject.spaceId ||
-            binding.version !== (request.submittedVersion ?? 1)
+            !verb ||
+            offline ||
+            unavailable[id] ||
+            held[id] ||
+            outcomes[id] ||
+            (request.id !== also.id && recipientOf(request) !== reader)
           )
             return;
-          const verb = Object.entries(decisionActions(request).inline).find(
-            ([, action]) => action.operation === binding.operation,
-          )?.[0];
-          if (!verb) return;
+          const optionId = details?.pickedOptionId;
+          if (
+            optionId &&
+            !request.options?.some((option) => option.id === optionId)
+          )
+            return;
           const knowledge = details?.knowledge;
           if (knowledge)
             setSettled((previous) => ({ ...previous, [id]: knowledge }));

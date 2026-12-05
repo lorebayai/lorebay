@@ -84,9 +84,10 @@ export function personalSpaceJoinCode(
 export function personalSpaceJoinPrompt(
   { name }: Pick<FrameSpace, "name">,
   code: string,
+  namespace = world.me.personal,
 ) {
   return [
-    `Join ${name} in your personal namespace at ${sampleBases.mcp}/${world.me.personal}. Join code ${code}.`,
+    `Join ${name} in your personal namespace at ${sampleBases.mcp}/${namespace}. Join code ${code}.`,
     "Keep this space’s material in this space.",
   ].join("\n");
 }

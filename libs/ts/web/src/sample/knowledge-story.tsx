@@ -152,7 +152,6 @@ function KnowledgeScenario({
 }: Required<Omit<KnowledgeStoryProps, "linkedLibrary">> &
   Pick<KnowledgeStoryProps, "linkedLibrary">) {
   const webBase = useContext(FrameWebBase);
-  const clipboard = useSampleCopy(phone);
   const fixture = useMemo(() => knowledgeSample(state), [state]);
   const scopedMetadata =
     linkedLibrary?.space && linkedLibrary.space.id !== "crew";
@@ -419,6 +418,13 @@ function KnowledgeScenario({
     };
   }
 
+  const copyScope =
+    surface === "browse" && entry && !addressUnavailable
+      ? webBase + home + "/" + entry.id
+      : undefined;
+  const clipboard = useSampleCopy(phone, copyScope);
+  const [copiedEntry, setCopiedEntry] = useState<string>();
+
   function onAction(action: string) {
     if (
       linkedLibrary?.space &&
@@ -429,20 +435,14 @@ function KnowledgeScenario({
       return;
     }
     if (action === "/copy-link") {
-      const base = basedRouteHref(webBase, "knowledge", {
-        namespace: scopedNavigation.namespace,
-        space: scopedNavigation.spaceSlug,
-      });
-      const link = entry
-        ? shortEntryHref(webBase, entry.id)
-        : base &&
-          base +
-            folderHref(location.path, location.order, query).slice(home.length);
+      if (!entry || copyScope === undefined) return;
+      const link = shortEntryHref(webBase, entry.id);
       if (!link) return;
-      const address = new URL(link, sampleBases.web).href;
-      void clipboard.copy(address).then((copied) => {
-        if (copied) setDestination({ title: "Link copied", detail: address });
-      });
+      void clipboard
+        .copy(new URL(link, sampleBases.web).href)
+        .then((copied) => {
+          if (copied) setCopiedEntry(copyScope);
+        });
       return;
     }
     const details: Record<string, Destination> = {
@@ -689,7 +689,10 @@ function KnowledgeScenario({
           />
         )}
       </SampleAppFrame>
-      {clipboard.fallback}
+      {copyScope !== undefined && clipboard.fallback}
+      {copyScope !== undefined && copiedEntry === copyScope && (
+        <p role="status">Link copied.</p>
+      )}
       {destination && (
         <Dialog
           open

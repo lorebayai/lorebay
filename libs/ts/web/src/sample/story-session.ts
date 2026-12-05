@@ -1,5 +1,11 @@
 import { routePath } from "../routes";
-import { createContext, useContext, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+} from "react";
 import { world } from "@lorebay/ui/story-data";
 import type { UserMenuTheme } from "@lorebay/ui/user-menu";
 import type { PageWidget } from "@lorebay/ui/widget-grid";
@@ -8,6 +14,7 @@ import type { Folder } from "../views/spaces/knowledge/library/model";
 import type { Outcome } from "../views/spaces/requests/request";
 import type { MembersAddress } from "../views/spaces/spaces/members/members-view";
 import type { TaskListOrigin } from "./tasks-list-story";
+import type { SignedInStoryReader } from "./space-story-route";
 import type { AgentStoryRecord } from "./agent-view-story";
 import { crewAgentMembers, rosterSample, stressAgents } from "./people";
 import {
@@ -25,6 +32,43 @@ import type { SpaceOrder } from "./space-order";
 import type { SpaceData } from "./space-settings-story";
 import { partnerSpace, useStoryAccount } from "./story-account";
 import { useStoryPins } from "./story-pin-controls";
+
+type StoryOutcome = Outcome & {
+  confirmation?: { revision: number; passes: readonly string[] };
+};
+
+export type AgentAnswerSubject = {
+  namespace: string;
+  spaceId: string;
+  recordId: string;
+  agentId: string;
+  requestId: string;
+  version: string | number;
+  operation: string;
+  actorId: string;
+};
+
+type AgentAnswer = {
+  subject: AgentAnswerSubject;
+  outcome: Outcome;
+  optionId?: string;
+  until?: number;
+};
+
+export function agentAnswerKey(subject: AgentAnswerSubject) {
+  return [
+    subject.namespace,
+    subject.spaceId,
+    subject.recordId,
+    subject.agentId,
+    subject.requestId,
+    String(subject.version),
+    subject.operation,
+    subject.actorId,
+  ]
+    .map(encodeURIComponent)
+    .join("/");
+}
 
 export type EvidenceOrigin = {
   from: string;
@@ -73,6 +117,7 @@ function useOwnedSpaceStorySession(
   initialMutes: readonly string[],
   scene?: string,
   personalStart: PersonalStart = "field-notes",
+  personalReader?: SignedInStoryReader,
 ) {
   const account = useStoryAccount();
   const [populationScene] = useState(scene);
@@ -163,13 +208,87 @@ function useOwnedSpaceStorySession(
     initialMemberState("default", undefined, "ops"),
   );
   const [outcomes, setOutcomes] = useState<
-    Readonly<Record<string, Outcome | undefined>>
+    Readonly<Record<string, StoryOutcome | undefined>>
   >({});
+  const currentOutcomes = useRef(outcomes);
+  function settleRequest(key: string, outcome: StoryOutcome) {
+    if (currentOutcomes.current[key]) return false;
+    const next = { ...currentOutcomes.current, [key]: outcome };
+    currentOutcomes.current = next;
+    setOutcomes(next);
+    return true;
+  }
+  const [agentAnswers, setAgentAnswers] = useState<
+    Readonly<Record<string, AgentAnswer>>
+  >({});
+  const currentAgentAnswers = useRef(agentAnswers);
+  const seededAgentAnswers = useRef(new Set<string>());
+  const acceptAgentAnswer = useCallback(
+    (details: Omit<AgentAnswer, "until">, hold: boolean, seed = false) => {
+      const key = agentAnswerKey(details.subject);
+      if (
+        currentAgentAnswers.current[key] ||
+        (seed && seededAgentAnswers.current.has(key))
+      )
+        return;
+      if (seed) seededAgentAnswers.current.add(key);
+      const answer: AgentAnswer = {
+        ...details,
+        until: hold ? Date.now() + 10_000 : undefined,
+      };
+      const next = { ...currentAgentAnswers.current, [key]: answer };
+      currentAgentAnswers.current = next;
+      setAgentAnswers(next);
+      if (answer.until === undefined) return;
+      window.setTimeout(
+        () => {
+          const current = currentAgentAnswers.current;
+          if (current[key] !== answer) return;
+          const settled = {
+            ...current,
+            [key]: { ...answer, until: undefined },
+          };
+          currentAgentAnswers.current = settled;
+          setAgentAnswers(settled);
+        },
+        Math.max(0, answer.until - Date.now()),
+      );
+    },
+    [],
+  );
+  function undoAgentAnswer(answer: AgentAnswer) {
+    const key = agentAnswerKey(answer.subject);
+    const current = currentAgentAnswers.current;
+    if (
+      answer.until === undefined ||
+      answer.until <= Date.now() ||
+      !answer.optionId ||
+      current[key] !== answer
+    )
+      return false;
+    const next = Object.fromEntries(
+      Object.entries(current).filter(([id]) => id !== key),
+    );
+    currentAgentAnswers.current = next;
+    setAgentAnswers(next);
+    return true;
+  }
   const [seen, setSeen] = useState<readonly string[]>([]);
   const [mute, setMute] = useState(initialMutes);
   const [linkReports, setLinkReports] = useState<
     Readonly<Record<string, readonly string[]>>
   >({});
+  const currentReports = useRef(linkReports);
+  function updateLinkReports(
+    update: (current: typeof linkReports) => typeof linkReports,
+  ) {
+    const current = currentReports.current;
+    const next = update(current);
+    if (next === current) return false;
+    currentReports.current = next;
+    setLinkReports(next);
+    return true;
+  }
   const pins = useStoryPins();
   const files = useRoomFiles(pins);
   const [agents, setAgents] = useState<readonly AgentStoryRecord[] | undefined>(
@@ -269,22 +388,51 @@ function useOwnedSpaceStorySession(
   }
   const [evidenceOrigin, setEvidenceOrigin] = useState<EvidenceOrigin>();
   const [settings, setSettings] = useState<SpaceData>();
-  const [personalAccount] = useState(personalStart);
-  const personalHolder =
+  const [personalAccount] = useState(() =>
+    personalReader && personalReader.access.id !== personalSpaceHolder.id
+      ? "no-space"
+      : personalStart,
+  );
+  const [personalIdentity] = useState(() => personalReader);
+  const namespace = personalIdentity?.personal ?? world.me.personal;
+  const [personalHolder] = useState(() =>
     personalAccount === "field-notes"
       ? personalSpaceHolder
-      : personalSpaceOwner;
-  const [personalSettings, setPersonalSettings] = useState(() =>
-    startingPersonalSpace(personalStart),
+      : personalIdentity
+        ? {
+            ...personalSpaceOwner,
+            id: personalIdentity.access.id,
+            name: personalIdentity.viewer.name,
+          }
+        : personalSpaceOwner,
   );
+  const personalNamespace = {
+    slug: namespace,
+    name: namespace,
+    initial: personalIdentity?.viewer.initial ?? world.me.initial,
+    href: routePath("namespace", { namespace }),
+  };
+  const [personalSettings, setPersonalSettings] = useState(() =>
+    startingPersonalSpace(personalAccount),
+  );
+  const firstCreation = useRef(false);
   const personalMembers = useMemberSession(() =>
-    personalStart === "first-space" && personalSettings
-      ? personalMemberState(personalSettings, personalSpaceOwner)
+    personalSettings
+      ? personalMemberState(personalSettings, personalHolder)
       : undefined,
   );
   function createPersonalSpace(
     draft: Pick<SpaceData, "name" | "slug" | "visibility">,
+    accepted: { namespace: string; actorId: string },
   ) {
+    if (
+      accepted.namespace !== namespace ||
+      accepted.actorId !== personalHolder.id ||
+      personalSettings ||
+      firstCreation.current
+    )
+      return;
+    firstCreation.current = true;
     const space = { ...personalSpaceData(draft.name), ...draft };
     setPersonalSettings(space);
     personalMembers.update(() => personalMemberState(space, personalHolder));
@@ -332,13 +480,16 @@ function useOwnedSpaceStorySession(
     opsMembers,
     members,
     outcomes,
-    setOutcomes,
+    settleRequest,
+    agentAnswers,
+    acceptAgentAnswer,
+    undoAgentAnswer,
     seen,
     setSeen,
     mute,
     setMute,
     linkReports,
-    setLinkReports,
+    updateLinkReports,
     ...files,
     pins,
     agents,
@@ -348,6 +499,8 @@ function useOwnedSpaceStorySession(
     settings,
     setSettings,
     personalAccount,
+    personalIdentity,
+    personalNamespace,
     personalHolder,
     personalMembers,
     personalSettings,
@@ -393,8 +546,19 @@ export function useSpaceStorySession(
   initialMutes: readonly string[] = [],
   scene?: string,
   personalStart?: PersonalStart,
+  personalReader?: SignedInStoryReader,
 ) {
   const parent = useContext(SpaceStorySession);
-  const owned = useOwnedSpaceStorySession(initialMutes, scene, personalStart);
-  return parent ?? owned;
+  const owned = useOwnedSpaceStorySession(
+    initialMutes,
+    scene,
+    personalStart,
+    personalReader,
+  );
+  return parent &&
+    (!personalReader ||
+      (parent.personalHolder.id === personalReader.access.id &&
+        parent.personalNamespace.slug === personalReader.personal))
+    ? parent
+    : owned;
 }

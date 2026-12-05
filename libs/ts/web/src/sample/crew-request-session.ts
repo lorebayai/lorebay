@@ -208,9 +208,9 @@ export function recordCrewPayment(
   reason?: string,
 ) {
   if ((verb !== "Approved" && verb !== "Declined") || !contentWritable(access))
-    return;
+    return false;
   const at = new Date().toISOString();
-  session.update((prior) => {
+  return session.update((prior) => {
     const current = prior ?? initialMemberState("menu-members", access);
     const crew = current.crewRequests;
     const actor = current.rows.find(

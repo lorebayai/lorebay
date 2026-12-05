@@ -31,7 +31,7 @@ import { Button } from "@lorebay/ui/button";
 import { Link } from "@lorebay/ui/link";
 import { world } from "@lorebay/ui/story-data";
 import { ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { sampleNavigation, sharedFrame } from "./frame";
 import {
   contributors,
@@ -53,12 +53,18 @@ import {
 } from "./request-chat";
 import { SpaceStoryDestination, SpaceStoryLinks } from "./space-story-route";
 import { SpaceStorySession } from "./story-session";
-import { sampleBases } from "./ways-in";
+import {
+  isSampleDestination,
+  SampleRouteScope,
+  sampleRouteAddress,
+} from "./sample-destination";
 
 type State = keyof typeof states;
 export interface LinkedHome {
   frame: Pick<
     NonNullable<HomePageViewProps["frame"]>,
+    | "released"
+    | "restrictedTo"
     | "viewer"
     | "counts"
     | "spaces"
@@ -271,6 +277,7 @@ function HomeScenario({
   linked,
   webBase = "",
 }: HomeStoryProps) {
+  const routeScope = useContext(SampleRouteScope);
   const [narrow, setNarrow] = useState(
     () => matchMedia("(width <= 699px)").matches,
   );
@@ -355,18 +362,10 @@ function HomeScenario({
       linked.onNavigate(address);
       return;
     }
-    const base = new URL(webBase || "/", sampleBases.web);
-    const target = new URL(address, base);
-    const prefix = base.pathname.replace(/\/+$/u, "");
-    if (target.origin !== base.origin) return;
-    const pathname =
-      prefix &&
-      (target.pathname === prefix || target.pathname.startsWith(prefix + "/"))
-        ? target.pathname.slice(prefix.length) || "/"
-        : target.pathname;
-    if (!matchRoute(pathname)) return;
-    if (pathname === routePath("home")) setMode("ready");
-    setHref(pathname + target.search + target.hash);
+    const target = sampleRouteAddress(webBase, address, routeScope);
+    if (!target || !isSampleDestination(target.id)) return;
+    if (target.id === "home") setMode("ready");
+    setHref(target.href);
   }
 
   function answer(
@@ -566,13 +565,15 @@ function HomeScenario({
   }
   if (
     href !== routePath("home") &&
-    matchRoute(new URL(href, sampleBases.web).pathname)
+    matchRoute(new URL(href, "https://lorebay.example.com").pathname)
   )
     return (
       <SpaceStoryDestination
         href={href}
         phone={phone}
         session={me.session}
+        restrictedTo={me.frame.restrictedTo}
+        released={me.frame.released}
         signedIn={me.signedIn}
         navigate={navigate}
         onBack={() => {

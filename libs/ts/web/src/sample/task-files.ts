@@ -322,7 +322,7 @@ const sampleText: Record<string, readonly string[]> = {
     "Publish the help center article with the emails.",
   ],
   draft: [
-    "Choose Crew when one team needs its own schedule and up to 25 people need users.",
+    "Choose Crew when one team needs its own schedule and up to 25 people need access.",
     "Choose Fleet when several teams share a schedule or need phone support.",
   ],
   "publish-runbook": [

@@ -1,6 +1,7 @@
-import { copyText } from "../shell/copy-text";
+import { FrameWebBase } from "../shell/app-frame";
+import { basedRouteHref } from "../shell/route-navigation";
 import { sampleNavigation } from "./frame";
-import { routePath } from "../routes";
+import { matchRoute, routePath } from "../routes";
 import { Banner } from "@lorebay/ui/banner";
 import { Button } from "@lorebay/ui/button";
 import { Notice } from "@lorebay/ui/notice";
@@ -8,7 +9,13 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { ProvenanceHistory } from "@lorebay/ui/provenance-line";
 import { world } from "@lorebay/ui/story-data";
 import { FolderInput, History } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { KnowledgeView } from "../views/spaces/knowledge/library/knowledge-view";
 import {
   knowledgeHref,
@@ -17,12 +24,12 @@ import {
   type Folder,
   type Location,
 } from "../views/spaces/knowledge/library/model";
-import { SampleAppFrame } from "./frame-search";
+import { SampleAppFrame, useSampleCopy } from "./frame-search";
 import styles from "../shell/not-found/address-state-view.module.css";
 import { AddressStateView } from "../shell/not-found/address-state-view";
 import { fewerSectionsFrame, sharedFrame } from "./frame";
 import { requiredFixture } from "./required-fixture";
-import { waysInAddresses, waysInFixture } from "./ways-in";
+import { sampleBases, waysInAddresses, waysInFixture } from "./ways-in";
 import { WaysInStory } from "./ways-in-story";
 import {
   mayReadSignedInSpace,
@@ -218,7 +225,7 @@ function AddressScenario({
     !canReadPolicy && start === "open" ? "no-access" : start,
   );
   const [destination, setDestination] = useState<string>();
-  const [linkStatus, setLinkStatus] = useState<"copied" | "manual">();
+  const [linkStatus, setLinkStatus] = useState<string>();
   const [showHistory, setShowHistory] = useState(false);
   const [location, setLocation] = useState<Location>(requestedEntry);
   const [query, setQuery] = useState("");
@@ -239,6 +246,12 @@ function AddressScenario({
       ? state
       : undefined;
   const readingPolicy = location.entryId === requestedEntry.entryId;
+  const webBase = useContext(FrameWebBase);
+  const copyScope =
+    readingPolicy && !showHistory && !destination
+      ? webBase + destinations.short
+      : undefined;
+  const clipboard = useSampleCopy(phone, copyScope);
 
   useLayoutEffect(() => {
     const query = window.matchMedia("(width <= 640px)");
@@ -303,15 +316,16 @@ function AddressScenario({
     }
   }
 
-  const shareLink = new URL(destinations.short, "https://lorebay.example.com")
-    .href;
   async function copyLink() {
-    try {
-      await copyText(shareLink);
-      setLinkStatus("copied");
-    } catch {
-      setLinkStatus("manual");
-    }
+    if (copyScope === undefined) return;
+    const token = matchRoute(destinations.short)?.params.token;
+    if (!token) return;
+    const shareLink = basedRouteHref(webBase, "knowledge_link", { token });
+    if (
+      shareLink &&
+      (await clipboard.copy(new URL(shareLink, sampleBases.web).href))
+    )
+      setLinkStatus(copyScope);
   }
 
   function onKnowledgeAction(action: string) {
@@ -399,14 +413,12 @@ function AddressScenario({
       }
       return (
         <>
-          {readingPolicy && linkStatus && (
-            <Notice
-              role="status"
-              tone={linkStatus === "copied" ? "success" : "info"}
-            >
-              {linkStatus === "copied" ? "Link copied." : shareLink}
+          {copyScope !== undefined && linkStatus === copyScope && (
+            <Notice role="status" tone="success">
+              Link copied.
             </Notice>
           )}
+          {copyScope !== undefined && clipboard.fallback}
           {readingPolicy && target === "moved" && (
             <Banner
               className={styles.pageStart}
@@ -599,7 +611,9 @@ function AddressScenario({
       {destination ? (
         page
       ) : (
-        <SpaceStoryLinks navigate={onNavigate}>{page}</SpaceStoryLinks>
+        <SpaceStoryLinks navigate={onNavigate} localRoutes={["knowledge_link"]}>
+          {page}
+        </SpaceStoryLinks>
       )}
     </div>
   );

@@ -30,7 +30,7 @@ import {
   Lock,
   Settings2,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import {
   activeCrewAgents,
   historicalSpaceSlugs,
@@ -68,8 +68,8 @@ import {
   personalSpaceHolder,
   personalSpaceJoinCode,
   personalSpaceJoinPrompt,
-  personalSpaceNamespace,
 } from "./personal-space";
+import { SampleRouteScope } from "./sample-destination";
 import {
   currentPersonalSpace,
   PersonalSpaceDestination,
@@ -193,7 +193,7 @@ function seed(
     archived,
     deleted: state === "deleted",
     connected: personal
-      ? personalSpaceHolder.agents.map(({ name }) => name)
+      ? holder.agents.map(({ name }) => name)
       : archived
         ? []
         : population.map(({ name }) => name),
@@ -215,6 +215,7 @@ function SpaceSettingsScenario({
   state?: string;
   phone?: boolean;
 }) {
+  const routeScope = useContext(SampleRouteScope);
   const personal = state.startsWith("personal");
   const clipboard = useSampleCopy(phone);
   const linkSession = useSpaceStorySession();
@@ -232,14 +233,14 @@ function SpaceSettingsScenario({
   const effects = spaceMembers.state ?? opening.effects;
   const connected = personal
     ? (
-        effects.rows.find(({ id }) => id === personalSpaceHolder.id) ??
+        effects.rows.find(({ id }) => id === linkSession.personalHolder.id) ??
         linkSession.personalHolder
       ).agents
         .filter(({ name }) => space.connected.includes(name))
         .map(({ id, name }) => ({
           id,
           name,
-          sponsor: personalSpaceHolder.name,
+          sponsor: linkSession.personalHolder.name,
           vendor: "Anthropic",
         }))
     : activeCrewAgents(linkSession, space.connected);
@@ -292,7 +293,12 @@ function SpaceSettingsScenario({
     !namespaceHeld &&
     (inheritedReader?.writable ?? true);
   const mayArchive = owner && !space.archived && !offline;
-  const namespace = personal ? personalSpaceNamespace : sharedFrame.namespace;
+  const namespace = personal
+    ? linkSession.personalNamespace
+    : sharedFrame.namespace;
+  const namespaceSlug = personal
+    ? linkSession.personalNamespace.slug
+    : world.org.slug;
   const code = personal
     ? personalSpaceJoinCode(space)
     : space.code === 0
@@ -350,7 +356,7 @@ function SpaceSettingsScenario({
     ).length +
     extraRequests.length;
   const joinText = personal
-    ? personalSpaceJoinPrompt({ name: space.name }, code)
+    ? personalSpaceJoinPrompt({ name: space.name }, code, namespaceSlug)
     : `Join ${space.name} in Rowanfield. Use ${sampleBases.mcp}/${world.org.slug} with join code ${code}. Keep Rowanfield’s material out of other organizations.`;
   const archivedBy = space.archive;
   const archiveBy = archivedBy && (
@@ -628,7 +634,7 @@ function SpaceSettingsScenario({
           action: link(
             "Knowledge",
             routePath("knowledge", {
-              namespace: world.org.slug,
+              namespace: namespaceSlug,
               space: space.slug,
             }) + "?view=rules",
           ),
@@ -1034,8 +1040,8 @@ function SpaceSettingsScenario({
               phone={phone || (personal && compact)}
               state={availability}
               navigation={{
-                released: sharedFrame.released,
-                namespace: personal ? world.me.personal : world.org.slug,
+                ...routeScope,
+                namespace: namespaceSlug,
                 permissions: new Set(
                   unavailable
                     ? []
@@ -1059,7 +1065,7 @@ function SpaceSettingsScenario({
                   : frameSpaces,
                 onNavigate: personal ? openPersonal : setDestination,
               }}
-              namespace={personal ? world.me.personal : world.org.slug}
+              namespace={namespaceSlug}
               organization={namespace.name}
               spaceId={personal ? personalScope.space.id : "crew"}
               spaceSlug={space.slug}

@@ -8,7 +8,13 @@ import {
   useSyncExternalStore,
   type MouseEvent,
 } from "react";
-import type { AppFrameProps } from "../shell/app-frame";
+import { FrameWebBase, type AppFrameProps } from "../shell/app-frame";
+import {
+  routeIsVisible,
+  type RouteNavigation,
+} from "../shell/route-navigation";
+import { matchRoute, type RouteId } from "../routes";
+import { sampleBases } from "./ways-in";
 import type { SignedInStoryReader, StorySession } from "./space-story-route";
 import type { SpaceAccess } from "./space-access";
 
@@ -21,6 +27,109 @@ export const SampleRoute = createContext<
 export const SampleRouteRoot = createContext<
   ((href: string, replace?: boolean) => void) | undefined
 >(undefined);
+
+type RouteScope = Pick<RouteNavigation, "released" | "restrictedTo">;
+export const SampleRouteScope = createContext<RouteScope>({});
+
+export function intersectSampleRouteScope(
+  outer: RouteScope,
+  inner?: RouteScope,
+): RouteScope {
+  const { released, restrictedTo } = outer;
+  return {
+    released:
+      released && inner?.released
+        ? new Set(
+            [...released].filter((surface) => inner.released?.has(surface)),
+          )
+        : (released ?? inner?.released),
+    restrictedTo:
+      restrictedTo && inner?.restrictedTo
+        ? restrictedTo.filter((route) => inner.restrictedTo?.includes(route))
+        : (restrictedTo ?? inner?.restrictedTo),
+  };
+}
+
+export function sampleRouteAddress(
+  base: string,
+  href: string,
+  scope: RouteScope,
+) {
+  if (
+    !href ||
+    href !== href.trim() ||
+    href.startsWith("//") ||
+    href.includes("\\") ||
+    (!href.startsWith("/") && !URL.canParse(href))
+  )
+    return;
+  const root = URL.parse(base || "/", sampleBases.web);
+  if (
+    !root ||
+    !["http:", "https:"].includes(root.protocol) ||
+    root.username ||
+    root.password
+  )
+    return;
+  const target = URL.parse(href, root);
+  if (
+    !target ||
+    target.origin !== root.origin ||
+    target.username ||
+    target.password
+  )
+    return;
+  const prefix = root.pathname.replace(/\/+$/u, "");
+  const based =
+    prefix &&
+    (target.pathname === prefix || target.pathname.startsWith(prefix + "/"));
+  if (prefix && URL.canParse(href) && !based) return;
+  const path = based
+    ? target.pathname.slice(prefix.length) || "/"
+    : target.pathname;
+  const match = matchRoute(path);
+  if (!match || !routeIsVisible(scope, match.id)) return;
+  return { ...match, href: path + target.search + target.hash };
+}
+
+const sampleDestinations: ReadonlySet<RouteId> = new Set([
+  "start",
+  "sign_in",
+  "home",
+  "inbox",
+  "feed",
+  "my_agents",
+  "agent",
+  "settings",
+  "settings_profile",
+  "settings_appearance",
+  "settings_security",
+  "settings_notifications",
+  "settings_tokens",
+  "namespace",
+  "namespace_settings",
+  "members",
+  "member",
+  "space",
+  "goals",
+  "goal",
+  "goal_history",
+  "goal_live",
+  "goal_check_file",
+  "tasks",
+  "task",
+  "task_live",
+  "knowledge",
+  "files",
+  "file",
+  "space_feed",
+  "space_members",
+  "space_settings",
+]);
+
+export function isSampleDestination(route: RouteId) {
+  return sampleDestinations.has(route);
+}
 
 type VisitHop = { id: string; href: string };
 
@@ -121,6 +230,7 @@ export function changeStoryVisit(
 export function followSampleLink(
   event: MouseEvent<HTMLDivElement>,
   follow: (href: string, link: HTMLAnchorElement) => boolean,
+  includeAbsolute = false,
 ) {
   if (
     event.defaultPrevented ||
@@ -133,10 +243,16 @@ export function followSampleLink(
   )
     return;
   const anchor = event.target.closest<HTMLAnchorElement>(
-    'a[href^="/"]:not([target]):not([download])',
+    "a[href]:not([target]):not([download])",
   );
   const href = anchor?.getAttribute("href");
-  if (!anchor || !href || href.startsWith("//") || !follow(href, anchor))
+  if (
+    !anchor ||
+    !href ||
+    href.startsWith("//") ||
+    (!href.startsWith("/") && !(includeAbsolute && URL.canParse(href))) ||
+    !follow(href, anchor)
+  )
     return;
   event.preventDefault();
 }
@@ -164,7 +280,7 @@ export type DestinationOrigin = {
 
 export type DestinationFrame = Pick<
   AppFrameProps,
-  "released" | "viewer" | "namespace" | "spaceId"
+  "released" | "restrictedTo" | "viewer" | "namespace" | "spaceId"
 >;
 
 export const RetainSampleRecord = createContext<
@@ -194,6 +310,8 @@ export function inDestinationNamespace(
 
 export function useSampleDestination<Screen extends string = never>() {
   const owner = useId();
+  const base = useContext(FrameWebBase);
+  const scope = useContext(SampleRouteScope);
   const retain = useContext(RetainSampleRecord);
   const [addressed] = useState(
     () => !retain && !hasStoryVisits() && Boolean(sourceStoryAddress()),
@@ -213,16 +331,23 @@ export function useSampleDestination<Screen extends string = never>() {
     frame?: DestinationFrame,
     origin?: DestinationOrigin,
   ) {
+    const target = sampleRouteAddress(
+      base,
+      href,
+      intersectSampleRouteScope(scope, frame),
+    );
+    if (!target || !isSampleDestination(target.id)) return;
     if (retain) {
-      retain(href, frame, origin);
+      retain(target.href, frame, origin);
       return;
     }
+    const namespace =
+      frame &&
+      sampleRouteAddress(base, frame.namespace.href, {})?.params.namespace;
     setOpened(true);
-    changeStoryVisit(
-      owner,
-      inDestinationNamespace(href, frame?.namespace.href.split("/")[1]),
-      { retain: true },
-    );
+    changeStoryVisit(owner, inDestinationNamespace(target.href, namespace), {
+      retain: true,
+    });
   }
 
   function render(frame: DestinationFrame, origin?: DestinationOrigin) {

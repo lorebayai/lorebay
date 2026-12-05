@@ -4,7 +4,7 @@ import type {
 } from "../views/spaces/files/file-view/file-record";
 import type { LinkCardRecord } from "../views/spaces/files/link-card/link-card-view";
 import { world } from "@lorebay/ui/story-data";
-import { useLayoutEffect, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   catalogFilePins,
   catalogPinSeed,
@@ -17,12 +17,27 @@ import type { StoryPins } from "./story-pins";
 
 type ChangeFile = (
   file: FileViewRecord,
-  change: (current: FileViewRecord) => Partial<FileViewRecord>,
-) => void;
+  change: (current: FileViewRecord) => Partial<FileViewRecord> | undefined,
+) => boolean;
+
+function useFileState<T>(initial: T) {
+  const [value, setValue] = useState(initial);
+  const latest = useRef(value);
+  const read = useCallback(() => latest.current, []);
+  const update = useCallback((change: (current: T) => T) => {
+    const current = latest.current;
+    const next = change(current);
+    if (next === current) return false;
+    latest.current = next;
+    setValue(next);
+    return true;
+  }, []);
+  return [value, update, read] as const;
+}
 
 function fileRecordsSession(
   records: FileRecords,
-  update: (change: (current: FileRecords) => FileRecords) => void,
+  update: (change: (current: FileRecords) => FileRecords) => boolean,
 ) {
   function registerFile(file: FileViewRecord) {
     update((current) =>
@@ -37,17 +52,21 @@ function fileRecordsSession(
     );
   }
   const changeFile: ChangeFile = (file, change) => {
-    update((records) => {
+    return update((records) => {
       const current = records[file.href] ?? file;
-      return { ...records, [file.href]: { ...current, ...change(current) } };
+      if (current.id !== file.id) return records;
+      const patch = change(current);
+      return patch
+        ? { ...records, [file.href]: { ...current, ...patch } }
+        : records;
     });
   };
   return { records, registerFile, removeFiles, changeFile };
 }
 
 export function useFileSession() {
-  const [records, update] = useState<FileRecords>({});
-  const [links, updateLinks] = useState<
+  const [records, update] = useFileState<FileRecords>({});
+  const [links, updateLinks] = useFileState<
     Partial<Record<string, LinkCardRecord>>
   >({});
   return { ...fileRecordsSession(records, update), links, updateLinks };
@@ -103,8 +122,10 @@ function readFiles(
 
 export function useRoomFiles(model: StoryPins) {
   const [landed] = useState(landedFiles);
-  const [catalog, setCatalog] = useState<Catalog>();
-  const [addressedFiles, setAddressedFiles] = useState<
+  const [catalog, setCatalog, readCatalog] = useFileState<Catalog | undefined>(
+    undefined,
+  );
+  const [addressedFiles, setAddressedFiles] = useFileState<
     Readonly<Partial<Record<string, AddressedFiles>>>
   >({});
   const other = useFileSession();
@@ -134,19 +155,20 @@ export function useRoomFiles(model: StoryPins) {
     }
   }, [catalog, model]);
   const changeFile: ChangeFile = (file, change) => {
-    const seed = catalog ?? fileCatalog("default", world.me.name, landed);
+    const seed = readCatalog() ?? fileCatalog("default", world.me.name, landed);
     const match = seed.versions[file.id];
     if (!match || landedFile(match.record, landed)?.href !== file.href) {
-      other.changeFile(file, change);
-      return;
+      return other.changeFile(file, change);
     }
-    setCatalog((previous) => {
+    return setCatalog((previous) => {
       const current = previous ?? fileCatalog("default", world.me.name, landed);
-      const source = readFiles(current, landed, model)[file.href] ?? file;
-      const patch = change(source);
       const stored = current.versions[file.id];
       if (!stored || landedFile(stored.record, landed)?.href !== file.href)
-        return current;
+        return previous;
+      const source = readFiles(current, landed, model)[file.href];
+      if (!source || source.id !== file.id) return previous;
+      const patch = change(source);
+      if (!patch) return previous;
       const { versions, ...details } = patch;
       const copies =
         versions?.map((copy) => {
@@ -196,13 +218,17 @@ export function useRoomFiles(model: StoryPins) {
   function addressedFileSession(reader: string): AttachmentFileSession {
     const files = addressedFiles[reader] ?? { records: {}, attachments: {} };
     function update(change: (current: AddressedFiles) => AddressedFiles) {
-      setAddressedFiles((previous) => ({
-        ...previous,
-        [reader]: change(previous[reader] ?? { records: {}, attachments: {} }),
-      }));
+      return setAddressedFiles((previous) => {
+        const current = previous[reader] ?? { records: {}, attachments: {} };
+        const next = change(current);
+        return next === current ? previous : { ...previous, [reader]: next };
+      });
     }
     const session = fileRecordsSession(files.records, (change) => {
-      update((current) => ({ ...current, records: change(current.records) }));
+      return update((current) => {
+        const records = change(current.records);
+        return records === current.records ? current : { ...current, records };
+      });
     });
     return {
       ...session,
@@ -245,6 +271,7 @@ export function useRoomFiles(model: StoryPins) {
   return {
     catalog,
     setCatalog,
+    readCatalog,
     fileSession,
     addressedFileSession,
     pinFileRecords,

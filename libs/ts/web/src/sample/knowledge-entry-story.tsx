@@ -1,5 +1,8 @@
 "use client";
 
+import { FrameWebBase } from "../shell/app-frame";
+import { basedRouteHref } from "../shell/route-navigation";
+import { sampleBases } from "./ways-in";
 import { useSampleCopy } from "./frame-search";
 import { sampleNavigation } from "./frame";
 import { matchRoute, routePath } from "../routes";
@@ -97,6 +100,7 @@ import {
 import { world } from "@lorebay/ui/story-data";
 import {
   cloneElement,
+  useContext,
   useEffect,
   useLayoutEffect,
   useEffectEvent,
@@ -571,7 +575,7 @@ function KnowledgeRecordStory({
   };
 }) {
   const formId = useId();
-  const clipboard = useSampleCopy(phone);
+  const webBase = useContext(FrameWebBase);
   const routeSpace = suppliedLibrary?.space;
   const spaceId = routeSpace?.id ?? "crew";
   const spaceName = routeSpace?.name ?? "Crew launch";
@@ -1956,6 +1960,12 @@ function KnowledgeRecordStory({
     setDialog(undefined);
   }
 
+  const copyScope =
+    mode === "read" && !addressBlocked
+      ? webBase + entryHref(currentEntry.id)
+      : undefined;
+  const clipboard = useSampleCopy(phone, copyScope);
+
   function onAction(action: string) {
     if (action === "/new-entry") {
       edit(true);
@@ -1997,11 +2007,18 @@ function KnowledgeRecordStory({
       return;
     }
     if (action === "/copy-link") {
-      const link = new URL(entryHref(active.id), "https://lorebay.example.com")
-        .href;
-      void clipboard.copy(link).then((copied) => {
-        if (copied) setReceipt("Link copied.");
-      });
+      if (copyScope === undefined) return;
+      const route = matchRoute(entryHref(active.id));
+      const link =
+        route?.id === "knowledge"
+          ? basedRouteHref(webBase, route.id, route.params)
+          : undefined;
+      if (link)
+        void clipboard
+          .copy(new URL(link, sampleBases.web).href)
+          .then((copied) => {
+            if (copied) setReceipt("Link copied.");
+          });
       return;
     }
     if (action === "/entry-reads") {
@@ -2786,7 +2803,7 @@ function KnowledgeRecordStory({
   return (
     <SpaceStoryLinks navigate={navigateRecord}>
       {page}
-      {clipboard.fallback}
+      {copyScope !== undefined && clipboard.fallback}
     </SpaceStoryLinks>
   );
 }

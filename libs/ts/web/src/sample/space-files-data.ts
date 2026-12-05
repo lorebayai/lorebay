@@ -897,6 +897,7 @@ export function filesResultTask(
   key: string,
   catalog: readonly LibraryFile[] = files,
 ): Task | undefined {
+  if (!key) return;
   const attached = catalog.filter(
     (file) => file.task === key && !file.parent && file.role !== "supporting",
   );

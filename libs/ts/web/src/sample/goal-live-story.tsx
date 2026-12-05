@@ -2,7 +2,6 @@
 
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
-import { useSampleCopy } from "./frame-search";
 import {
   matchedQuestion,
   questionBinding,
@@ -97,7 +96,7 @@ interface LinkedDecisions {
   read: (
     request: Request,
   ) => { outcome: Outcome; until?: number; at?: number } | undefined;
-  decide: (request: Request, decision?: Omit<Decision, "ask">) => void;
+  decide: (request: Request, decision?: GoalDecision) => void;
   navigate: (href: string) => void;
 }
 
@@ -1025,7 +1024,6 @@ function GoalOutlineStory({
     },
     phone,
   );
-  const clipboard = useSampleCopy(phone);
   const renderView = (
     address: LiveViewAddress,
     setAddress: Dispatch<SetStateAction<LiveViewAddress>>,
@@ -1055,10 +1053,7 @@ function GoalOutlineStory({
           setOnline(true);
         }}
         onNavigate={linked?.navigate ?? setLocation}
-        onCopyLink={(href) => {
-          const address = new URL(href, "https://lorebay.example.com").href;
-          void clipboard.copy(address);
-        }}
+        onCopyLink={() => {}}
         canDecide={canDecide}
         canStepUp={(id) => {
           const ask = [
@@ -1220,7 +1215,6 @@ function GoalOutlineStory({
           }
         }
       />
-      {clipboard.fallback}
       {location && (
         <output aria-live="polite" hidden>
           {location}

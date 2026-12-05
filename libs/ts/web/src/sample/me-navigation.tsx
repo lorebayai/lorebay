@@ -1,11 +1,12 @@
 import { routePath } from "../routes";
 import { isReleased } from "../release";
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import type { SettingsFrameData } from "../shell/settings-frame";
-import type { AppFrameProps } from "../shell/app-frame";
+import { FrameWebBase, type AppFrameProps } from "../shell/app-frame";
 
 import {
   followSampleLink,
+  sampleRouteAddress,
   useSampleDestination,
   type DestinationOrigin,
 } from "./sample-destination";
@@ -74,6 +75,7 @@ export function useSampleMe<T extends MeFrame>(
     appearanceActive?: boolean;
   } = {},
 ) {
+  const base = useContext(FrameWebBase);
   const owned = useSpaceStorySession();
   const session = origin?.session ?? owned;
   const routedReader = useSpaceStoryReader();
@@ -140,7 +142,10 @@ export function useSampleMe<T extends MeFrame>(
   function openRecord(href: string) {
     destination.open(href, recordFrame, recordOrigin);
   }
-  function navigate(href: string) {
+  function navigate(address: string) {
+    const target = sampleRouteAddress(base, address, frame);
+    if (!target) return;
+    const href = target.href;
     const next = isReleased("me_tab", frame.released)
       ? settingsScreens.find(
           (name) =>
@@ -177,6 +182,7 @@ export function useSampleMe<T extends MeFrame>(
   );
   function followPersonalLink(href: string) {
     if (
+      !sampleRouteAddress(base, href, frame) ||
       !isReleased("me_tab", frame.released) ||
       !settingsScreens.some((name) => personalLinks[name] === href)
     )
@@ -194,7 +200,15 @@ export function useSampleMe<T extends MeFrame>(
         onClick={(event) => {
           followSampleLink(
             event,
-            (href) => followRetained?.(href) || followPersonalLink(href),
+            (href) => {
+              const target = sampleRouteAddress(base, href, frame);
+              return Boolean(
+                target &&
+                (followRetained?.(target.href) ||
+                  followPersonalLink(target.href)),
+              );
+            },
+            true,
           );
         }}
       >

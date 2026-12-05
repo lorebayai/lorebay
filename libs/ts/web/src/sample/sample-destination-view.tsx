@@ -1,7 +1,10 @@
+import { useContext } from "react";
+import { FrameWebBase } from "../shell/app-frame";
 import { settingsCompactViewport } from "../shell/settings-frame";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import {
   changeStoryVisit,
+  sampleRouteAddress,
   type DestinationFrame,
   type DestinationOrigin,
 } from "./sample-destination";
@@ -24,6 +27,9 @@ export default function SampleDestinationView({
   frame: DestinationFrame;
   origin?: DestinationOrigin;
 }) {
+  const base = useContext(FrameWebBase);
+  const namespace = sampleRouteAddress(base, frame.namespace.href, {})?.params
+    .namespace;
   const shared = useSpaceStorySession();
   const [, navigate] = useSpaceStoryNavigation();
   const inherited = useSpaceStoryReader();
@@ -40,9 +46,10 @@ export default function SampleDestinationView({
     <SpaceStoryDestination
       retainedOwner={owner}
       href={address}
-      retainedNamespace={frame.namespace.href.split("/")[1]}
+      retainedNamespace={namespace}
       phone={origin?.phone ?? phone}
       released={frame.released}
+      restrictedTo={frame.restrictedTo}
       signedIn={signedIn}
       readOnly={inherited?.namespaceHeld}
       session={origin?.session ?? shared}

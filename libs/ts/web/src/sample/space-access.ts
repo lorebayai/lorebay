@@ -14,7 +14,7 @@ import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
 import { statusWord } from "../views/spaces/tasks/tasks-list/task-appearance";
 import { agent, member, person } from "@lorebay/ui/story-data";
-import { useEffect, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { CrewRequestState } from "./crew-request-session";
 import { assignmentWords, type RequestAssignment } from "./request-assignment";
 import {
@@ -181,46 +181,24 @@ export function initialMemberState(
 }
 
 export function useMemberSession(initial?: () => MemberState | undefined) {
-  const [state, update] = useState<MemberState | undefined>(initial);
+  const [state, setState] = useState<MemberState | undefined>(initial);
+  const latest = useRef(state);
   const findings = useLinkedGoalFindings();
 
-  useEffect(() => {
-    const timers = Object.entries(state?.answers ?? {}).flatMap(
-      ([id, answer]) => {
-        if (answer?.due === undefined) return [];
-        return [
-          window.setTimeout(
-            () => {
-              update((current) => {
-                if (!current || current.answers[id] !== answer) return current;
-                const mayCommit = mayRecordAnswer(
-                  current,
-                  answer.targetKey,
-                  id,
-                  answer.actorId,
-                );
-                return {
-                  ...current,
-                  answers: {
-                    ...current.answers,
-                    [id]: mayCommit ? { ...answer, due: undefined } : undefined,
-                  },
-                };
-              });
-            },
-            Math.max(0, answer.due - Date.now()),
-          ),
-        ];
-      },
-    );
-    return () => {
-      timers.forEach((timer) => {
-        window.clearTimeout(timer);
-      });
-    };
-  }, [state?.answers]);
+  const read = useCallback(() => latest.current, []);
+  const update = useCallback(
+    (change: (current: MemberState | undefined) => MemberState | undefined) => {
+      const current = latest.current;
+      const next = change(current);
+      if (next === current) return false;
+      latest.current = next;
+      setState(next);
+      return true;
+    },
+    [],
+  );
 
-  return { state, update, findings };
+  return { state, read, update, findings };
 }
 
 export type MemberSession = ReturnType<typeof useMemberSession>;
@@ -909,10 +887,10 @@ export function changeMemberAnswer(
     !contentWritable(access) ||
     (answer && (answer.id !== requestId || !answer.words.trim()))
   )
-    return;
+    return false;
   const at = Date.now();
-  const undoing = (session.state ?? initial)?.answers[requestId];
-  session.update((prior) => {
+  const undoing = (session.read() ?? initial)?.answers[requestId];
+  const changed = session.update((prior) => {
     const current =
       prior ?? initial ?? initialMemberState("menu-members", access);
     const reader = current.rows.find(
@@ -962,6 +940,26 @@ export function changeMemberAnswer(
       },
     };
   });
+  if (changed && answer?.due !== undefined) {
+    const accepted = session.read()?.answers[requestId];
+    window.setTimeout(
+      () => {
+        session.update((current) =>
+          current && accepted && current.answers[requestId] === accepted
+            ? {
+                ...current,
+                answers: {
+                  ...current.answers,
+                  [requestId]: { ...accepted, due: undefined },
+                },
+              }
+            : current,
+        );
+      },
+      Math.max(0, answer.due - Date.now()),
+    );
+  }
+  return changed;
 }
 
 export function taskAnswerControls(

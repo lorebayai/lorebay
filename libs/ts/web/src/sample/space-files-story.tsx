@@ -202,6 +202,34 @@ function author(name: string, harness?: string) {
   );
 }
 
+function catalogUsage({ versions, limits }: Catalog) {
+  const delta = Object.values(versions).reduce(
+    (total, { record, versions }) => {
+      const initialCurrent = Math.max(
+        ...versions
+          .filter(({ restoredFrom }) => restoredFrom === undefined)
+          .map(({ number }) => number),
+      );
+      for (const copy of versions) {
+        if (copy.restoredFrom === undefined) {
+          if (copy.number === initialCurrent) total.current -= copy.bytes;
+          else total.older -= copy.bytes;
+        }
+        if (copy.deleted) continue;
+        if (copy.number === record.version) total.current += copy.bytes;
+        else total.older += copy.bytes;
+      }
+      return total;
+    },
+    { current: 0, older: 0 },
+  );
+  const currentBytes = limits.current + delta.current;
+  const olderBytes = limits.older + delta.older;
+  const here = currentBytes + olderBytes + limits.evidence;
+  const total = here + limits.other;
+  return { currentBytes, olderBytes, here, total };
+}
+
 type FileStorySelection = {
   record?: string;
   version?: string;
@@ -268,9 +296,12 @@ function SpaceFilesStory({
     field: Field,
     update: (current: Catalog[Field]) => Catalog[Field],
   ) {
-    linkSession.setCatalog((current) => {
+    return linkSession.setCatalog((current) => {
       const existing = current ?? openingCatalog;
-      return { ...existing, [field]: update(existing[field]) };
+      const next = update(existing[field]);
+      return next === existing[field]
+        ? current
+        : { ...existing, [field]: next };
     });
   }
   const [selection, setSelection] = useState(initialSelection ?? {});
@@ -354,30 +385,7 @@ function SpaceFilesStory({
     !spaceContext?.archived &&
     (state !== "offline" || recovered);
   const raw = Object.values(versions);
-  const delta = raw.reduce(
-    (total, { record, versions }) => {
-      const initialCurrent = Math.max(
-        ...versions
-          .filter(({ restoredFrom }) => restoredFrom === undefined)
-          .map(({ number }) => number),
-      );
-      for (const copy of versions) {
-        if (copy.restoredFrom === undefined) {
-          if (copy.number === initialCurrent) total.current -= copy.bytes;
-          else total.older -= copy.bytes;
-        }
-        if (copy.deleted) continue;
-        if (copy.number === record.version) total.current += copy.bytes;
-        else total.older += copy.bytes;
-      }
-      return total;
-    },
-    { current: 0, older: 0 },
-  );
-  const currentBytes = limits.current + delta.current;
-  const olderBytes = limits.older + delta.older;
-  const here = currentBytes + olderBytes + limits.evidence;
-  const total = here + limits.other;
+  const { currentBytes, olderBytes, here, total } = catalogUsage(catalog);
   const storage = total / gigabyte;
   const localStorage = here / gigabyte;
   const cap = limits.cap / gigabyte;
@@ -1207,6 +1215,7 @@ function SpaceFilesStory({
     words: string,
     subject: FileActionSubject,
   ): FileActionResult {
+    const refusal = { kind: "refused" } as const;
     if (
       subject.namespace !== scope.namespace ||
       subject.spaceId !== scope.spaceId ||
@@ -1215,14 +1224,25 @@ function SpaceFilesStory({
       !(act.kind === "delete" ? canDelete : canEdit) ||
       !(file.id in versions)
     )
-      return;
+      return refusal;
     if (act.kind === "delete" || act.kind === "restore") {
-      const chosen = versions[file.id]?.versions.find(
+      const active = linkSession.readCatalog() ?? openingCatalog;
+      const item = active.versions[subject.recordId];
+      const chosen = item?.versions.find(
         ({ number }) => number === act.version,
       );
-      if (!chosen || chosen.deleted || (act.kind === "delete" && !words.trim()))
-        return;
-      if (act.kind === "restore" && total + chosen.bytes > limits.cap) {
+      if (
+        !item ||
+        item.details?.removed ||
+        !chosen ||
+        chosen.deleted ||
+        (act.kind === "delete" && !words.trim())
+      )
+        return refusal;
+      if (
+        act.kind === "restore" &&
+        catalogUsage(active).total + chosen.bytes > active.limits.cap
+      ) {
         setLimitWarning(true);
         return {
           kind: "refused",
@@ -1232,26 +1252,11 @@ function SpaceFilesStory({
       setLimitWarning(false);
       const restoredVersion =
         act.kind === "restore"
-          ? Math.max(
-              ...(versions[file.id]?.versions.map(({ number }) => number) ?? [
-                0,
-              ]),
-            ) + 1
+          ? Math.max(...item.versions.map(({ number }) => number)) + 1
           : undefined;
-      if (act.kind === "delete") {
-        if (versions[file.id]?.record.kind !== "link")
-          linkSession.pins.forget(physicalFilePin(file, chosen, pinSpace));
-        else if (
-          link &&
-          versions[file.id]?.versions.every(
-            (copy) => copy.deleted || copy.number === act.version,
-          )
-        )
-          linkSession.pins.forget(linkPin(link, file.id, spaceHref, pinSpace));
-      }
-      updateCatalog("versions", (current) => {
+      const changed = updateCatalog("versions", (current) => {
         const item = current[file.id];
-        if (!item) return current;
+        if (!item || item.details?.removed) return current;
         const selected = item.versions.find(
           (copy) => copy.number === act.version,
         );
@@ -1291,6 +1296,18 @@ function SpaceFilesStory({
           [file.id]: restoreCatalogCopy(item, selected, reader, "Nov 25"),
         };
       });
+      if (!changed) return refusal;
+      if (act.kind === "delete") {
+        if (item.record.kind !== "link")
+          linkSession.pins.forget(physicalFilePin(file, chosen, pinSpace));
+        else if (
+          link &&
+          item.versions.every(
+            (copy) => copy.deleted || copy.number === act.version,
+          )
+        )
+          linkSession.pins.forget(linkPin(link, file.id, spaceHref, pinSpace));
+      }
       if (restoredVersion !== undefined)
         address({
           record: file.id,
@@ -1302,7 +1319,7 @@ function SpaceFilesStory({
           ? "Restored as a new version"
           : "Version deleted",
       );
-    }
+    } else return refusal;
     setDialog(undefined);
   }
   const [compareFrom, compareTo, extraCompare] =
@@ -1385,8 +1402,20 @@ function SpaceFilesStory({
             subject.recordId !== link.id ||
             subject.version !== link.version
           )
-            return;
-          linkSession.setLinkReports((current) => {
+            return { kind: "refused" };
+          const current = (linkSession.readCatalog() ?? openingCatalog)
+            .versions[selected.id];
+          if (
+            !current ||
+            current.details?.removed ||
+            !current.versions.some(
+              (copy) => copy.number === subject.version && !copy.deleted,
+            )
+          )
+            return { kind: "refused" };
+          const changed = linkSession.updateLinkReports((current) => {
+            if ((current[selected.id] ?? []).includes(reader) === reported)
+              return current;
             const names = (current[selected.id] ?? []).filter(
               (name) => name !== reader,
             );
@@ -1395,6 +1424,7 @@ function SpaceFilesStory({
               [selected.id]: reported ? [...names, reader] : names,
             };
           });
+          return changed ? undefined : { kind: "refused" };
         },
         receipt: limitWarning
           ? "New files stop at 120 GB, Rowanfield’s storage limit."

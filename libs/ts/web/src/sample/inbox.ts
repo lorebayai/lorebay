@@ -207,6 +207,7 @@ export const requests = [
   {
     id: "R-35",
     kind: "Review",
+    submittedVersion: 2,
     asker: "Harbor",
     age: "1 d",
     minutes: 1440,

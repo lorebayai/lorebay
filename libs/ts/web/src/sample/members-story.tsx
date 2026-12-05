@@ -1671,13 +1671,19 @@ export const MembersStory = withStoryPins(MembersScenario);
 export function OrgMembersStory({
   state,
   phone = false,
+  actorId,
+  addressedUsername,
+  receipt,
 }: {
   state: string;
   phone?: boolean;
+  actorId?: string;
+  addressedUsername?: string;
+  receipt?: string;
 }) {
   const { scope, navigate } = useSettingsStoryNavigation();
   const session = useSpaceStorySession();
-  const viewerId = scope?.readerId ?? world.me.person;
+  const viewerId = actorId ?? scope?.readerId ?? world.me.personal;
   const namespace = {
     id: world.org.slug,
     slug: world.org.slug,
@@ -1692,9 +1698,10 @@ export function OrgMembersStory({
   });
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState(
-    state === "details" || state === "role" || state === "remove"
-      ? "alex"
-      : undefined,
+    addressedUsername ??
+      (state === "details" || state === "role" || state === "remove"
+        ? "alex"
+        : undefined),
   );
   const records = world.members.flatMap(
     ({ id, role, joined }): MemberRecord[] => {
@@ -1782,10 +1789,16 @@ export function OrgMembersStory({
   return (
     <SettingsFrame
       {...frame}
+      viewer={person(viewerId) ?? frame.viewer}
       title="Members"
       screen="members"
       composition="organization"
     >
+      {receipt && (
+        <Notice role="status" tone="success">
+          {receipt}
+        </Notice>
+      )}
       <OrgRosterView
         namespace={namespace}
         roles={coreRoles}

@@ -31,7 +31,7 @@ import type {
   TaskLiveVerdict,
 } from "../views/spaces/outlines/task-live-view/model";
 import type { AnswerRecord } from "../views/spaces/tasks/task-page/use-task";
-import { SampleAppFrame, useSampleCopy } from "./frame-search";
+import { SampleAppFrame } from "./frame-search";
 import { Button } from "@lorebay/ui/button";
 import { useMedia } from "@lorebay/ui/goal-live-road";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
@@ -427,13 +427,7 @@ function StoryView({
     if (href === scene.notice?.destination?.href && state === "expired-version")
       setAddress((old) => ({ ...old, version: scene.version }));
   }
-  const clipboard = useSampleCopy(phone);
-  function copy(href: string) {
-    const address = new URL(href, "https://lorebay.example.com").href;
-    void clipboard.copy(address).then((copied) => {
-      if (copied) setAnnouncement("Link copied");
-    });
-  }
+
   function answer(subject: QuestionBinding, text: string, optionId?: string) {
     const id = subject.requestId;
     if (!matchedQuestion(questionFor(scene, id), subject, optionId)) return;
@@ -563,7 +557,7 @@ function StoryView({
           setOffline(false);
         }}
         onNavigate={navigate}
-        onCopyLink={copy}
+        onCopyLink={() => {}}
         canAnswer={(id) =>
           scene.canSuggest &&
           scene.requests.some(
@@ -623,7 +617,6 @@ function StoryView({
           setAnnouncement("");
         }}
       />
-      {clipboard.fallback}
       {announcement && (
         <VisuallyHidden role="status">{announcement}</VisuallyHidden>
       )}
