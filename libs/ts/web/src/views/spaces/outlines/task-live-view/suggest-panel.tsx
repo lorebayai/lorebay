@@ -3,6 +3,7 @@
 import { Button } from "@lorebay/ui/button";
 import { Textarea } from "@lorebay/ui/textarea";
 import { useId, useState } from "react";
+import { isReleased } from "../../../../release";
 import { suggestionWithdrawal, type TaskLiveRecord } from "./model";
 import { recordAddress, type TaskPanelContext } from "./panel-context";
 import { PanelFrame } from "./panel-frame";
@@ -33,6 +34,7 @@ export function SuggestPanel({
   const withdrawal = receipt && suggestionWithdrawal(receipt, view.readerId);
   const canWithdraw =
     !stale &&
+    isReleased("suggestions", view.navigation.released) &&
     !view.availability &&
     !scene.notice &&
     view.navigation.permissions?.has("write_content") &&

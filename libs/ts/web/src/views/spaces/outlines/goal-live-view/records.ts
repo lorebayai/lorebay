@@ -1,4 +1,7 @@
-import type { BoundResultAuthority } from "../../requests/step-up/model";
+import type {
+  BoundRequestAuthority,
+  BoundResultAuthority,
+} from "../../requests/step-up/model";
 import type { InboxOperation } from "../../../../api/requests";
 import type {
   BoundTaskResult,
@@ -50,6 +53,7 @@ export interface Ask {
   targetId?: string;
   taskResult?: BoundTaskResult;
   resultAuthority?: BoundResultAuthority;
+  focusAuthority?: BoundRequestAuthority;
   waitsOn?: string;
   why?: string;
   fallback?: string;

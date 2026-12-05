@@ -25,6 +25,7 @@ import type { TaskRecord } from "./task-record";
 import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../release";
 import { requiresInboxHandoff } from "../../../../api/requests";
+import type { StepUpDecision } from "../../requests/step-up/model";
 import type { StepUpViewProps } from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
@@ -330,6 +331,10 @@ export function useTask(props: TaskPageViewProps) {
   const [commentJump, setCommentJump] = useState(0);
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
+  const acceptedPaymentKeys = useRef(new Set<string>());
+  const [acceptedPayments, setAcceptedPayments] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const acceptedUndo = useRef<string>(undefined);
   const result = taskResultFor(
     props.result,
@@ -419,75 +424,6 @@ export function useTask(props: TaskPageViewProps) {
     (!props.canTakeBackVerdict || props.voidedVerdict)
       ? request
       : undefined;
-  const approval =
-    decisionAsk?.kind === "approval" ? decisionAsk.approval : undefined;
-  const approvalVersion = approval ? decisionAsk?.version : undefined;
-  const approvalDecisions = approvalVersion
-    ? (approval?.decisions?.filter(
-        ({ bound }) => bound.version === approvalVersion,
-      ) ?? [])
-    : [];
-  const approvalFor = (
-    operation: TaskApproval["operation"],
-    focused: boolean,
-  ) =>
-    approvalDecisions.some(
-      (decision) =>
-        decision.operation === operation &&
-        requiresInboxHandoff(decision) === focused,
-    );
-  const canApprovePayment =
-    !!props.onApproval && approvalFor("approve_request", false);
-  const canDeclinePayment =
-    !!props.onApproval && approvalFor("decline_request", false);
-  const focus = props.approvalStepUp;
-  const focusRequest =
-    focus?.view.state === "pending" ? focus.view.request : undefined;
-  const terms =
-    focusRequest?.subject.kind === "gate" ? focusRequest.subject : undefined;
-  const approvalStepUp =
-    approval &&
-    approvalVersion &&
-    approvalFor("approve_request", true) &&
-    routeIsVisible(props.navigation, "step_up_link") &&
-    focus?.requestId === decisionAsk?.id &&
-    focus?.targetId === props.taskId &&
-    focus.spaceId === props.spaceId &&
-    focus.namespace === props.namespace &&
-    focusRequest?.id === focus.requestId &&
-    focusRequest.target.objectId === props.taskId &&
-    terms?.authority?.requestId === focus.requestId &&
-    terms.authority.version === approvalVersion &&
-    terms.amount === approval.amount &&
-    terms.payee === approval.payee &&
-    terms.period === approval.period &&
-    terms.gate === (approval.gate ?? "") &&
-    focus.canDecide
-      ? focus
-      : undefined;
-  const approvalKey =
-    decisionAsk?.kind === "approval" &&
-    viewStateKey(
-      decisionAsk.id,
-      approvalVersion,
-      decisionAsk.title,
-      approval?.amount,
-      approval?.payee,
-      approval?.period,
-      approval?.gate,
-      approval?.goalHref,
-      canApprovePayment,
-      canDeclinePayment,
-      !!approvalStepUp,
-    );
-  const [focusKey, setFocusKey] = useState(stepUp ? approvalKey : undefined);
-  if (focusKey !== undefined && focusKey !== approvalKey)
-    setFocusKey(undefined);
-  const setStepUp = (open: boolean) => {
-    if (open && !approvalStepUp) return;
-    setFocusKey(open ? approvalKey : undefined);
-    props.onStepUpChange(open);
-  };
   const scopedAnswer =
     answer &&
     request &&
@@ -497,6 +433,148 @@ export function useTask(props: TaskPageViewProps) {
     answer.requestVersion === request.version
       ? answer
       : null;
+  const approvalAsk = request?.kind === "approval" ? request : undefined;
+  const approval = approvalAsk?.approval;
+  const approvalVersion = approvalAsk?.version;
+  const paymentIdentity = (id: string, version: number) =>
+    viewStateKey(props.namespace, props.spaceId, props.taskId, id, version);
+  const paymentKey =
+    approvalAsk && approvalVersion
+      ? paymentIdentity(approvalAsk.id, approvalVersion)
+      : undefined;
+  const paymentAccepted = !!paymentKey && acceptedPayments.has(paymentKey);
+  const approvalDecisions = approvalVersion
+    ? (approval?.decisions?.filter(
+        ({ bound }) => bound.version === approvalVersion,
+      ) ?? [])
+    : [];
+  const approvalFor = (
+    operation: TaskApproval["operation"],
+    focused: boolean,
+  ) =>
+    decisionAsk?.kind === "approval" &&
+    approvalDecisions.some(
+      (decision) =>
+        decision.operation === operation &&
+        requiresInboxHandoff(decision) === focused,
+    );
+  const canApprovePayment =
+    !paymentAccepted &&
+    !scopedAnswer &&
+    !!props.onApproval &&
+    approvalFor("approve_request", false);
+  const canDeclinePayment =
+    !paymentAccepted &&
+    !scopedAnswer &&
+    !!props.onApproval &&
+    approvalFor("decline_request", false);
+  const focus = props.approvalStepUp;
+  const focusState =
+    focus?.view.state === "pending" || focus?.view.state === "decided"
+      ? focus.view
+      : undefined;
+  const focusRequest = focusState?.request;
+  const terms =
+    focusRequest?.subject.kind === "gate" ? focusRequest.subject : undefined;
+  const focusVersion = terms?.authority?.version;
+  const focusIdentity =
+    focus && focusVersion
+      ? paymentIdentity(focus.requestId, focusVersion)
+      : undefined;
+  const [focusKey, setFocusKey] = useState(stepUp ? paymentKey : undefined);
+  const focusMatches =
+    !!focus &&
+    !!terms &&
+    !!focusIdentity &&
+    props.navigation.permissions?.has("read_content") &&
+    routeIsVisible(props.navigation, "step_up_link") &&
+    focus.targetId === props.taskId &&
+    focus.spaceId === props.spaceId &&
+    focus.namespace === props.namespace &&
+    focusRequest?.id === focus.requestId &&
+    focusRequest.namespace === props.namespace &&
+    focusRequest.target.section === "tasks" &&
+    focusRequest.target.spaceId === props.spaceId &&
+    focusRequest.target.objectId === props.taskId &&
+    focusRequest.target.objectKey === props.taskKey &&
+    terms.authority?.requestId === focus.requestId;
+  const currentPaymentFocus = focusMatches && paymentKey === focusIdentity;
+  const currentFocus =
+    currentPaymentFocus &&
+    approval &&
+    terms.amount === approval.amount &&
+    terms.payee === approval.payee &&
+    terms.period === approval.period &&
+    terms.gate === (approval.gate ?? "");
+  const canFocusPayment =
+    !!focus &&
+    !!currentFocus &&
+    focus.canDecide &&
+    approvalFor("approve_request", true);
+  const canAcceptFocusedPayment =
+    canFocusPayment &&
+    !paymentAccepted &&
+    !scopedAnswer &&
+    focusState?.state === "pending";
+  const decidedFocus =
+    focusMatches &&
+    focusState?.state === "decided" &&
+    (currentPaymentFocus || (!request && focusKey === focusIdentity));
+  const approvalStepUp =
+    focus &&
+    focusState &&
+    focusRequest &&
+    terms?.authority &&
+    (canFocusPayment || decidedFocus)
+      ? {
+          ...focus,
+          canDecide: canAcceptFocusedPayment,
+          view: {
+            ...focusState,
+            request: {
+              ...focusRequest,
+              subject: {
+                ...terms,
+                authority: {
+                  ...terms.authority,
+                  decisions: approvalDecisions.filter(
+                    (decision) =>
+                      decision.operation === "approve_request" &&
+                      requiresInboxHandoff(decision),
+                  ),
+                },
+              },
+            },
+          },
+        }
+      : undefined;
+  const approvalKey =
+    approvalAsk &&
+    viewStateKey(
+      paymentKey,
+      approvalAsk.title,
+      approval?.amount,
+      approval?.payee,
+      approval?.period,
+      approval?.gate,
+      approval?.goalHref,
+      canApprovePayment,
+      canDeclinePayment,
+      canAcceptFocusedPayment,
+    );
+  if (focusKey !== undefined && request && focusKey !== paymentKey)
+    setFocusKey(undefined);
+  const setStepUp = (open: boolean) => {
+    if (open && !canAcceptFocusedPayment) return;
+    setFocusKey(open ? paymentKey : undefined);
+    props.onStepUpChange(open);
+  };
+  function acceptPayment(run: () => void) {
+    if (!paymentKey || acceptedPaymentKeys.current.has(paymentKey)) return;
+    acceptedPaymentKeys.current.add(paymentKey);
+    setAcceptedPayments((current) => new Set(current).add(paymentKey));
+    run();
+  }
   const answerKey = request && viewStateKey(request.id, request.version);
   useLayoutEffect(() => {
     if (answerKey && !scopedAnswer && acceptedUndo.current === answerKey) {
@@ -660,8 +738,22 @@ export function useTask(props: TaskPageViewProps) {
     ask,
     decisionAsk,
     answerRecord,
-    stepUp: stepUp && !!approvalStepUp && focusKey === approvalKey,
+    stepUp: stepUp && !!approvalStepUp && focusKey === focusIdentity,
     approvalStepUp,
+    canAcceptFocusedPayment,
+    decideFocusedPayment(intent: StepUpDecision) {
+      if (
+        !canAcceptFocusedPayment ||
+        intent.action !== "confirm" ||
+        intent.operation !== "approve_request" ||
+        intent.requestId !== approvalAsk.id ||
+        intent.version !== approvalVersion
+      )
+        return;
+      acceptPayment(() => {
+        focus.onDecide(intent);
+      });
+    },
     approvalKey,
     canApprovePayment,
     canDeclinePayment,
@@ -676,18 +768,18 @@ export function useTask(props: TaskPageViewProps) {
           : !canDeclinePayment)
       )
         return;
-      if (!answerKey || acceptedAnswers.current.has(answerKey)) return;
-      acceptedAnswers.current.add(answerKey);
-      props.onApproval?.(
-        decisionAsk,
-        operation === "approve_request"
-          ? { operation, version: approvalVersion }
-          : {
-              operation,
-              version: approvalVersion,
-              reason: reason?.trim() || undefined,
-            },
-      );
+      acceptPayment(() => {
+        props.onApproval?.(
+          decisionAsk,
+          operation === "approve_request"
+            ? { operation, version: approvalVersion }
+            : {
+                operation,
+                version: approvalVersion,
+                reason: reason?.trim() || undefined,
+              },
+        );
+      });
     },
     setStepUp,
     canTakeBackVerdict:

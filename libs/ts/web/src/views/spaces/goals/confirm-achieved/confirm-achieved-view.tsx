@@ -125,10 +125,10 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
   const requestId = subject.kind === "request" ? subject.requestId : undefined;
   const decisionKey = viewStateKey(
     sceneScopeKey(props, goalId),
+    "goal-confirmation",
     subject.kind,
     requestId,
     subject.revision,
-    goalConfirmationKey(preview),
   );
   const submission = useGoalDecisionSubmission(decisionKey);
   const focusedHref =
@@ -148,7 +148,11 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     subject.spaceId !== spaceId ||
     subject.goalId !== goalId ||
     subject.goalKey !== goalKey ||
-    (requests ? !requestId : subject.kind !== "goal" || !focusedHref) ||
+    (requests
+      ? !requestId
+      : subject.kind !== "goal" ||
+        !focusedHref ||
+        !isReleased("step_up", navigation.released)) ||
     (focused && !focusedHref)
   )
     return null;
@@ -161,6 +165,7 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     <ScopedConfirmation
       key={viewStateKey(
         decisionKey,
+        goalConfirmationKey(preview),
         goalProofAccessKey(base, navigation, spaceId, preview),
         authority.confirm,
         authority.notYet,

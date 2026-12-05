@@ -290,6 +290,13 @@ export function GoalLiveView(props: GoalLiveViewProps) {
       focused.target.spaceId !== spaceId
     )
       return;
+    const authority = focusedAsk.focusAuthority;
+    const currentDecisions =
+      authority?.requestId === request.id &&
+      authority.targetId === targetId &&
+      authority.version === request.submittedVersion
+        ? authority.decisions
+        : [];
     let { subject } = focused;
     switch (subject.kind) {
       case "goal": {
@@ -342,6 +349,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
             goalChangeKey(subject.review.change)
         )
           return;
+        subject = { ...subject, decisions: currentDecisions };
         break;
       case "gate":
         if (
@@ -355,6 +363,10 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           subject.gate !== (request.approval?.gate ?? request.askBefore)
         )
           return;
+        subject = {
+          ...subject,
+          authority: { ...subject.authority, decisions: currentDecisions },
+        };
         break;
       default:
         return;

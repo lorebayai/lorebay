@@ -22,7 +22,10 @@ import {
   viewStateKey,
   type RouteNavigation,
 } from "../../../../shell/route-navigation";
-import type { GoalConfirmation } from "../../../../api/goal-confirmation";
+import type {
+  GoalConfirmation,
+  ReviewEvidence,
+} from "../../../../api/goal-confirmation";
 import {
   goalChangeFor,
   ruleReviewFor,
@@ -164,6 +167,16 @@ function proofSource(
     return { href, local: false };
 }
 
+function proofEvidence(
+  base: string,
+  navigation: RouteNavigation,
+  spaceId: string,
+  evidence: ReviewEvidence,
+) {
+  const link = proofSource(base, navigation, spaceId, evidence.href);
+  return { ...evidence, link, eligible: evidence.href === null || !!link };
+}
+
 export function ProofCheck({
   check,
   checked,
@@ -184,13 +197,10 @@ export function ProofCheck({
   onCheck: (checked: boolean) => void;
 }) {
   const label = useId();
-  const evidence = check.evidence.map((item) => ({
-    ...item,
-    link: proofSource(base, navigation, spaceId, item.href),
-  }));
-  const eligible = evidence.some(
-    ({ href, attached, link }) => !href || !!attached || !!link,
+  const evidence = check.evidence.map((item) =>
+    proofEvidence(base, navigation, spaceId, item),
   );
+  const eligible = evidence.some((item) => item.eligible);
   const passed = check.state === "passed" || (eligible && checked);
 
   return (
@@ -383,7 +393,7 @@ export function Evidence({
     case "goal-change": {
       const current = goalChangeFor(request);
       return current ? (
-        <GoalProposal review={current.review} previewPips />
+        <GoalProposal review={current.review} previewPips redline />
       ) : null;
     }
     case "rule": {
@@ -441,12 +451,15 @@ export function goalProofAccessKey(
 ) {
   return viewStateKey(
     ...preview.checks.flatMap(({ evidence }) =>
-      evidence.map(({ href, attached }) =>
-        viewStateKey(
-          proofSource(base, navigation, spaceId, href)?.href,
-          !href || !!attached,
-        ),
-      ),
+      evidence.map((item) => {
+        const { link, eligible } = proofEvidence(
+          base,
+          navigation,
+          spaceId,
+          item,
+        );
+        return viewStateKey(link?.href, eligible);
+      }),
     ),
   );
 }

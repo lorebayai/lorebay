@@ -37,43 +37,13 @@ function ApprovalEvidence({
 }
 
 export function ApprovalStepUp({ view }: { view: TaskView }) {
-  const { approvalStepUp: stepUp, decisionAsk: ask } = view;
-  if (
-    !view.stepUp ||
-    !stepUp ||
-    !ask ||
-    stepUp.requestId !== ask.id ||
-    stepUp.targetId !== view.taskId ||
-    stepUp.spaceId !== view.spaceId ||
-    stepUp.namespace !== view.namespace
-  )
-    return null;
-  const pending = stepUp.view.state === "pending" ? stepUp.view : undefined;
-  const subject = pending?.request.subject;
-  if (!pending || subject?.kind !== "gate" || !subject.authority) return null;
-  const authority = {
-    ...subject.authority,
-    decisions:
-      ask.approval?.decisions?.filter(
-        ({ operation, bound }) =>
-          operation === "approve_request" && bound.version === ask.version,
-      ) ?? [],
-  };
+  const { approvalStepUp: stepUp } = view;
+  if (!view.stepUp || !stepUp) return null;
   return (
     <StepUpView
       {...stepUp}
-      view={{
-        ...pending,
-        request: { ...pending.request, subject: { ...subject, authority } },
-      }}
       onDecide={(intent) => {
-        if (
-          intent.action === "confirm" &&
-          intent.operation === "approve_request" &&
-          intent.requestId === ask.id &&
-          intent.version === ask.version
-        )
-          stepUp.onDecide(intent);
+        view.decideFocusedPayment(intent);
       }}
       navigation={view.navigation}
       webBase={view.webBase}
@@ -95,7 +65,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
   const [reason, setReason] = useState("");
   const approval = ask.approval;
   if (!approval) return null;
-  const eligible = view.canApprovePayment || !!view.approvalStepUp;
+  const eligible = view.canApprovePayment || view.canAcceptFocusedPayment;
   const { answerRecord } = view;
 
   return (
@@ -168,7 +138,7 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
             data-approval-approve=""
             disabled={!eligible}
             aria-haspopup={
-              !view.canApprovePayment && view.approvalStepUp
+              !view.canApprovePayment && view.canAcceptFocusedPayment
                 ? "dialog"
                 : undefined
             }

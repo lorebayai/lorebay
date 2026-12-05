@@ -8,6 +8,8 @@ import { Textarea } from "@lorebay/ui/textarea";
 import { useContext, useRef, useState, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
+  allowedRouteHref,
+  followRouteLink,
   viewStateKey,
   sceneRouteHref,
   sceneScopeKey,
@@ -16,7 +18,12 @@ import {
 import { ReasonDecision } from "../confirm-achieved/reason-decision";
 import { Cancel, DecisionShell } from "../decision-shell/decision-shell";
 import type { DecisionReview } from "../../../../api/decision-review";
-import { goalChangeKey } from "../../requests/step-up/model";
+import { isReleased } from "../../../../release";
+import {
+  goalChangeKey,
+  hasBoundDecision,
+  type BoundRequestAuthority,
+} from "../../requests/step-up/model";
 import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
 import { dateLabel } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
@@ -37,10 +44,13 @@ type ReviewedEdits = {
   basedOnVersion: number;
   edits: Edits;
   review: GoalChangeReview;
+  authority?: BoundRequestAuthority;
+  handoffHref?: string;
 };
 
 export interface ChangeCardViewProps extends SceneNavigation {
   goalKey: string;
+  goalId?: string;
   requestId: string;
   changeScope: {
     spaceId: string;
@@ -49,6 +59,8 @@ export interface ChangeCardViewProps extends SceneNavigation {
     proposalId?: string;
   };
   mayDecide: boolean;
+  authority?: BoundRequestAuthority;
+  handoffHref?: string;
   goal: string;
   context?: ReactNode;
   proposer: string;
@@ -69,12 +81,50 @@ export interface ChangeCardViewProps extends SceneNavigation {
   onDecline: (version: number, reason: string) => void;
 }
 
+function permissionsFor(
+  authority: BoundRequestAuthority | undefined,
+  requestId: string,
+  goalId: string | undefined,
+  version: number | undefined,
+) {
+  if (
+    !goalId ||
+    !version ||
+    !authority ||
+    authority.targetId !== goalId ||
+    authority.requestId !== requestId ||
+    authority.version !== version
+  )
+    return;
+  const bound = { goal: goalId, version };
+  const approve = hasBoundDecision(
+    authority.decisions,
+    "approve_goal",
+    bound,
+    false,
+  );
+  const decline = hasBoundDecision(
+    authority.decisions,
+    "decline_goal",
+    { goal: goalId },
+    false,
+  );
+  return {
+    approve,
+    decline,
+    approveWithProof:
+      !approve &&
+      hasBoundDecision(authority.decisions, "approve_goal", bound, true),
+  };
+}
+
 export function ChangeCardView(props: ChangeCardViewProps) {
   const frameBase = useContext(FrameWebBase);
   const { change, changeScope, spaceId, requestId, goalKey, navigation } =
     props;
+  const base = props.webBase ?? frameBase;
   if (
-    !sceneRouteHref(props.webBase ?? frameBase, props, "goal", goalKey) ||
+    !sceneRouteHref(base, props, "goal", goalKey) ||
     changeScope.spaceId !== spaceId ||
     changeScope.goalKey !== goalKey ||
     changeScope.requestId !== requestId
@@ -91,9 +141,19 @@ export function ChangeCardView(props: ChangeCardViewProps) {
     !!review &&
     props.mayDecide &&
     navigation.permissions?.has("write_content");
+  const authority = active ? props.authority : undefined;
+  const permissions = permissionsFor(
+    authority,
+    requestId,
+    props.goalId,
+    review?.change.version,
+  );
   const key = viewStateKey(
     sceneScopeKey(props, requestId),
-    active,
+    props.goalId,
+    permissions?.approve,
+    permissions?.decline,
+    permissions?.approveWithProof,
     changeScope.proposalId,
     review && goalChangeKey(review.change),
     change.version,
@@ -107,13 +167,20 @@ export function ChangeCardView(props: ChangeCardViewProps) {
       key={key}
       {...props}
       review={review}
-      stale={active ? undefined : props.stale}
-      readOnly={!active}
+      authority={authority}
+      webBase={base}
     />
   );
 }
 
 function ScopedChangeCard({
+  requestId,
+  goalId,
+  spaceId,
+  navigation,
+  webBase = "",
+  authority,
+  handoffHref,
   goal,
   context,
   proposer,
@@ -129,8 +196,7 @@ function ScopedChangeCard({
   onClose,
   onApprove,
   onDecline,
-  readOnly,
-}: ChangeCardViewProps & { readOnly: boolean }) {
+}: ChangeCardViewProps) {
   const [mode, setMode] = useState<"read" | "edit" | "decline">("read");
   const [due, setDue] = useState(change.due);
   const [wording, setWording] = useState(change.wording);
@@ -158,9 +224,39 @@ function ScopedChangeCard({
     reviewed.edits.wording === draft.wording &&
     reviewed.review.change.id === review?.change.id &&
     reviewed.review.change.version > 0
-      ? reviewed.review
+      ? reviewed
       : undefined;
-  const decisionReview = editing && altered ? reviewedDraft : review;
+  const decisionReview = editing && altered ? reviewedDraft?.review : review;
+  const basePermissions = permissionsFor(
+    authority,
+    requestId,
+    goalId,
+    review?.change.version,
+  );
+  const permissions =
+    editing && altered
+      ? permissionsFor(
+          basePermissions?.approve ? reviewedDraft?.authority : undefined,
+          requestId,
+          goalId,
+          decisionReview?.change.version,
+        )
+      : basePermissions;
+  const proofHref =
+    permissions?.approveWithProof && isReleased("step_up", navigation.released)
+      ? allowedRouteHref(
+          webBase,
+          navigation,
+          editing && altered ? reviewedDraft?.handoffHref : handoffHref,
+          ["request_link", "goal_link", "step_up_link"],
+          { spaceId },
+        )
+      : undefined;
+  const readOnly =
+    !editing &&
+    !basePermissions?.approve &&
+    !basePermissions?.decline &&
+    !proofHref;
   function resetPreview() {
     previewRequest.current += 1;
     setReviewed(undefined);
@@ -204,7 +300,7 @@ function ScopedChangeCard({
     setPreview(true);
   }
   const buttonSize = phone ? "touch" : "lg";
-  if (!readOnly && mode === "decline")
+  if (basePermissions?.decline && mode === "decline")
     return (
       <ReasonDecision
         title="Decline the change"
@@ -220,7 +316,7 @@ function ScopedChangeCard({
           setMode("read");
         }}
         onSend={(reason) => {
-          if (submitted.current) return;
+          if (submitted.current || !basePermissions.decline) return;
           submitted.current = true;
           onDecline(change.version, reason);
         }}
@@ -242,26 +338,47 @@ function ScopedChangeCard({
           </Button>
         ) : (
           <>
-            <Button
-              size={buttonSize}
-              variant="primary"
-              disabled={
-                !decisionReview || (editing && (!draft.wording || !draft.due))
-              }
-              onClick={() => {
-                if (submitted.current || !decisionReview) return;
-                submitted.current = true;
-                onApprove(
-                  decisionReview.change.version,
-                  editing && altered ? draft : undefined,
-                );
-              }}
-            >
-              {editing
-                ? "Approve with your edits"
-                : `Approve version ${String(change.version)}`}
-            </Button>
-            {!phone && !editing && (
+            {(editing || permissions?.approve) && (
+              <Button
+                size={buttonSize}
+                variant="primary"
+                disabled={
+                  !permissions?.approve ||
+                  !decisionReview ||
+                  (editing && (!draft.wording || !draft.due))
+                }
+                onClick={() => {
+                  if (
+                    submitted.current ||
+                    !permissions?.approve ||
+                    !decisionReview
+                  )
+                    return;
+                  submitted.current = true;
+                  onApprove(
+                    decisionReview.change.version,
+                    editing && altered ? draft : undefined,
+                  );
+                }}
+              >
+                {editing
+                  ? "Approve with your edits"
+                  : `Approve version ${String(change.version)}`}
+              </Button>
+            )}
+            {proofHref && (
+              <Button
+                size={buttonSize}
+                variant="primary"
+                render={<a href={proofHref} />}
+                onClick={(event) => {
+                  followRouteLink(event, proofHref, navigation.onNavigate);
+                }}
+              >
+                Continue to approval
+              </Button>
+            )}
+            {basePermissions?.approve && !phone && !editing && (
               <Button
                 size={buttonSize}
                 onClick={() => {
@@ -272,7 +389,7 @@ function ScopedChangeCard({
                 Edit, then approve
               </Button>
             )}
-            {!editing && (
+            {!editing && basePermissions?.decline && (
               <Button
                 ref={decline}
                 size={buttonSize}
@@ -316,6 +433,7 @@ function ScopedChangeCard({
             <GoalProposal
               review={decisionReview}
               previewPips
+              redline
               showPreview={preview}
             />
           )}

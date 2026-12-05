@@ -49,6 +49,13 @@ export type BoundResultAuthority = {
   decisions: readonly InboxDecision[];
 };
 
+export type BoundRequestAuthority = {
+  requestId: string;
+  targetId: string;
+  version: number;
+  decisions: readonly InboxDecision[];
+};
+
 type ResultOperation = "accept_task" | "return_task" | "decline_task";
 type KnowledgeOperation = "approve_knowledge" | "decline_knowledge";
 
@@ -159,7 +166,7 @@ export function canDecideKnowledge(
     proposal.state === "open" &&
     proposal.complete &&
     !proposal.out_of_date &&
-    (!proposal.rule_change || focused) &&
+    (operation !== "approve_knowledge" || !proposal.rule_change || focused) &&
     Array.isArray(proposal.change.difference) &&
     (proposal.change.entry === null ||
       typeof proposal.change.entry.body === "string") &&
@@ -359,7 +366,9 @@ export function goalChangeFor(request: StepUpRequest) {
     !proposalId ||
     review.change.id !== proposalId ||
     review.change.version !== boundVersion ||
-    termsVersion !== boundVersion ||
+    !Number.isSafeInteger(termsVersion) ||
+    termsVersion <= 0 ||
+    !Number.isSafeInteger(boundVersion) ||
     boundVersion <= 0
   )
     return;

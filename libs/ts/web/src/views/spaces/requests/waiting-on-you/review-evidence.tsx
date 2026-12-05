@@ -2,6 +2,7 @@
 
 import { CheckPip, type CheckPipState } from "@lorebay/ui/check-pips";
 import { Button } from "@lorebay/ui/button";
+import { DiffView } from "@lorebay/ui/diff-view";
 import { Link } from "@lorebay/ui/link";
 import { MarkdownView } from "@lorebay/ui/markdown-view";
 import { Notice } from "@lorebay/ui/notice";
@@ -432,7 +433,8 @@ export function KnowledgeProposal({
 
 type GoalRead = Extract<DecisionReview, { kind: "goal-terms" }>;
 type TermText = GoalRead["terms"]["outcome"];
-function TermWords({ value }: { value: TermText | string | null }) {
+type TermValue = TermText | string | null;
+function TermWords({ value }: { value: TermValue }) {
   if (value === null) return "None stated.";
   if (typeof value === "string") return value;
   return value.parts.map((part, index) => (
@@ -449,14 +451,61 @@ function TermWords({ value }: { value: TermText | string | null }) {
   ));
 }
 
+function termText(value: TermValue) {
+  if (typeof value === "string" || value === null) return value ?? "";
+  return value.parts
+    .map((part) => ("quoted" in part ? part.quoted : part.inferred))
+    .join(" ");
+}
+
+function TermDifference({
+  before,
+  after,
+  redline,
+}: {
+  before: TermValue;
+  after: TermValue;
+  redline: boolean;
+}) {
+  const words = (
+    <>
+      <TermWords value={before} /> → <TermWords value={after} />
+    </>
+  );
+  if (
+    !redline ||
+    ![before, after].some(
+      (value) => value !== null && typeof value === "object",
+    )
+  )
+    return words;
+  const oldText = termText(before);
+  const newText = termText(after);
+  if (oldText === newText) return words;
+  return (
+    <DiffView
+      path=""
+      title=""
+      changes={[{ byline: null, body: { before: oldText, after: newText } }]}
+      notice={words}
+      surface="embedded"
+      context="full"
+      header="legend"
+      headingLevel={3}
+    />
+  );
+}
+
 export function GoalProposal({
   review,
   previewPips = false,
   showPreview = true,
+  redline = false,
 }: {
   review: Extract<DecisionReview, { kind: "goal" | "goal-terms" }>;
   previewPips?: boolean;
   showPreview?: boolean;
+  redline?: boolean;
 }) {
   if (review.kind === "goal-terms") {
     const { terms, owner } = review;
@@ -560,8 +609,11 @@ export function GoalProposal({
               {field.tag && <> · {field.tag}</>}
             </dt>
             <dd>
-              <TermWords value={field.before} /> →{" "}
-              <TermWords value={field.after} />
+              <TermDifference
+                before={field.before}
+                after={field.after}
+                redline={redline}
+              />
             </dd>
           </div>
         ))}

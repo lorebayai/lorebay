@@ -61,7 +61,6 @@ import {
   goalChangeFor,
   hasBoundDecision,
   knowledgeBindingKey,
-  goalProofKey,
   ruleReviewFor,
   decisionVersion,
   stepUpTermBinding,
@@ -1030,7 +1029,8 @@ export function StepUpView(input: StepUpViewProps) {
       input.spaceId,
       input.targetId,
       input.requestId,
-      subject?.kind === "goal" ? goalProofKey(subject) : undefined,
+      "goal-confirmation",
+      subject?.kind === "goal" ? subject.revision : undefined,
     ),
   );
   const relay =
