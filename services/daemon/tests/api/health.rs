@@ -66,6 +66,13 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
         .unwrap();
     assert_eq!(unreachable.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&unreachable.stderr).contains("could not request /readyz"));
+    fs::write(&dotenv, "").unwrap();
+    let missing = timeout(TEST_TIMEOUT, probe().output())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("missing internal_listen_address"));
 }
 
 #[tokio::test]

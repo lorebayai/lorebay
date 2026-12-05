@@ -13,7 +13,25 @@ where
     McpState: FromRef<S>,
     S: Clone + Send + Sync + 'static,
 {
-    Router::new().route(MCP_PATH, any(handle)).route(
+    transport_routes().merge(metadata_routes())
+}
+
+/// Serves MCP calls without mounting OAuth protected-resource metadata.
+pub fn transport_routes<S>() -> Router<S>
+where
+    McpState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new().route(MCP_PATH, any(handle))
+}
+
+/// Serves unauthenticated OAuth protected-resource metadata without mounting MCP calls.
+pub fn metadata_routes<S>() -> Router<S>
+where
+    McpState: FromRef<S>,
+    S: Clone + Send + Sync + 'static,
+{
+    Router::new().route(
         &metadata_path(MCP_PATH),
         get(metadata).fallback(resource_method_not_allowed),
     )

@@ -5,7 +5,7 @@ use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::{Request, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
@@ -229,12 +229,16 @@ async fn report_released(State(released): State<Released>) -> Json<BTreeMap<&'st
 #[tokio::test]
 async fn unreleased_surface_answers_not_released() {
     let mut fixture = Fixture::new().await;
+    let token = sign_in(&mut fixture).await;
     fixture.config.release.insert("mcp".into(), false);
     let host = HostRoute::builder()
         .listener(Listener::Public)
         .path("/docs")
         .surface(Some(Surface("personal_spaces")))
-        .router(Router::new().route("/closed", get(|| async { "open" })))
+        .router(Router::new().route(
+            "/closed",
+            post(|Json(body): Json<Value>| async { Json(body) }),
+        ))
         .build();
     let router = Server::builder(fixture.config.clone())
         .routes(vec![host])
@@ -243,11 +247,33 @@ async fn unreleased_surface_answers_not_released() {
         .unwrap();
     for (method, path, feature) in [
         ("GET", "/mcp", "mcp"),
-        ("POST", "/docs/closed", "personal_spaces"),
+        ("GET", "/docs/closed", "personal_spaces"),
     ] {
         let response = call(&router, method, path, None).await;
         assert_unsupported(response, feature).await;
     }
+    for bearer in [None, Some(token.as_str())] {
+        assert_unsupported(
+            call(&router, "POST", "/docs/closed", bearer).await,
+            "personal_spaces",
+        )
+        .await;
+    }
+    let denied = call(&router, "POST", "/docs/closed", Some("bad")).await;
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(denied.headers()["www-authenticate"], "Bearer");
+    assert_eq!(response_json(denied).await["code"], "auth.unauthorized");
+    let wrong_media_type = Request::builder()
+        .method("POST")
+        .uri("/docs/closed")
+        .header("content-type", "text/plain")
+        .body(Body::from("{}"))
+        .unwrap();
+    assert_unsupported(
+        router.oneshot(wrong_media_type).await.unwrap(),
+        "personal_spaces",
+    )
+    .await;
     fixture.close().await;
 }
 
@@ -319,7 +345,7 @@ async fn call(router: &Router, method: &str, path: &str, bearer: Option<&str>) -
     let mut request = Request::builder()
         .method(method)
         .uri(path)
-        .header("content-type", "text/plain");
+        .header("content-type", "application/json");
     if let Some(bearer) = bearer {
         request = request.header("authorization", format!("Bearer {bearer}"));
     }
@@ -348,4 +374,45 @@ async fn assert_unsupported(response: Response, feature: &str) {
             "detail": format!("This Lorebay server doesn't support {feature}."),
         })
     );
+}
+
+#[tokio::test]
+async fn protected_resource_metadata_follows_the_oauth_gate() {
+    for (mcp, oauth) in [(false, true), (true, false)] {
+        let mut fixture = Fixture::new().await;
+        fixture.config.release.insert("mcp".into(), mcp);
+        fixture.config.release.insert("oauth".into(), oauth);
+        let builder = Server::builder(fixture.config.clone());
+        let router = builder.build().await.unwrap();
+        for bearer in [None, Some("bad")] {
+            let response = call(
+                &router,
+                "GET",
+                "/.well-known/oauth-protected-resource/mcp",
+                bearer,
+            )
+            .await;
+            assert!(!response.headers().contains_key("www-authenticate"));
+            if oauth {
+                assert_eq!(response.status(), StatusCode::OK);
+                assert_eq!(
+                    response_json(response).await,
+                    json!({
+                        "resource": format!("{}/mcp", fixture.config.public_url),
+                        "authorization_servers": [fixture.config.public_url],
+                    })
+                );
+            } else {
+                assert_unsupported(response, "oauth").await;
+            }
+        }
+        let response = call(&router, "POST", "/mcp", None).await;
+        if mcp {
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+            assert!(response.headers().contains_key("www-authenticate"));
+        } else {
+            assert_unsupported(response, "mcp").await;
+        }
+        fixture.close().await;
+    }
 }

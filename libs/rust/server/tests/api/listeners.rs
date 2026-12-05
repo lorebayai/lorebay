@@ -42,10 +42,7 @@ async fn health_answers_on_both_listeners() {
         config.listen_address,
         config.internal_listen_address.unwrap(),
     ] {
-        for path in ["/healthz", "/readyz"] {
-            let response = request(address, "GET", path, "").await;
-            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-        }
+        assert_health_and_application_fallbacks(address).await;
         let response = request(
             address,
             "POST",
@@ -330,7 +327,11 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
             HostRoute::builder()
                 .listener(listener)
                 .path(path)
-                .router(private.clone())
+                .router(
+                    Router::new()
+                        .route("/plain", get(|| async { "plain" }))
+                        .merge(private.clone()),
+                )
                 .build()
         })
         .collect();
@@ -338,8 +339,11 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
     let serving = tokio::spawn(Server::builder(config.clone()).routes(routes).run());
     let internal = config.internal_listen_address.unwrap();
     for (address, path, status) in [
+        (internal, "/help/plain", "200 OK"),
         (internal, "/help/private", "200 OK"),
-        (config.listen_address, "/help/private", "404 Not Found"),
+        (config.listen_address, "/docs/plain", "200 OK"),
+        (internal, "/docs/plain", "404 Not Found"),
+        (config.listen_address, "/help/plain", "404 Not Found"),
         (config.listen_address, "/docs/private", "404 Not Found"),
         (internal, "/docs/private", "404 Not Found"),
     ] {
@@ -349,6 +353,8 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
             "{response}"
         );
     }
+    let response = request(config.listen_address, "POST", "/help/plain", "bad body").await;
+    assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     let response = request(config.listen_address, "POST", "/docs/private", "bad body").await;
     assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
     assert!(response.contains("not_found.generic"), "{response}");
@@ -400,4 +406,27 @@ async fn client_address(
         assert!(!headers.contains_key(header));
     }
     format!("{kind:?} {ip}")
+}
+
+async fn assert_health_and_application_fallbacks(address: SocketAddr) {
+    for path in ["/healthz", "/readyz"] {
+        let response = request(address, "GET", path, "").await;
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        let response = request(address, "POST", path, "").await;
+        assert!(
+            response.starts_with("HTTP/1.1 405 Method Not Allowed"),
+            "{response}"
+        );
+        assert!(response.contains("http.method_not_allowed"), "{response}");
+    }
+    for (method, path, status) in [
+        ("GET", "/missing", "404 Not Found"),
+        ("PUT", "/api/v1/sign-in", "405 Method Not Allowed"),
+    ] {
+        let response = request(address, method, path, "").await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{response}"
+        );
+    }
 }

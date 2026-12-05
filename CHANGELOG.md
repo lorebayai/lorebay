@@ -8,8 +8,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
-- Unreleased surfaces answer 501 `server.feature_unsupported` (exit 7)
-  before method and body checks, after verifying a sent credential.
+- Unreleased surfaces answer 501 `server.feature_unsupported` with response
+  field `exit_code: 7` before method, media-type and body checks. A sent
+  credential is verified first where the route group has a verifier;
+  groups without one answer 501 directly, as do calls without credentials.
 - The `release.<surface>` configuration accepts `true` or `false`, quoted
   or not, from JSON, dotenv or the environment. After these sources merge,
   any other value refuses loading with the full key. It overrides Core's
@@ -116,9 +118,14 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `lorebay-server::Listener::WebHost` becomes `Internal`,
   and host routes mount on their selected listener alone.
   `lorebay-http::ListenerKind` gains `Render`.
-- `HostRoute.surface` optionally gates host routes; `lorebay-http` exposes
-  listener classes on requests, `internal_only` and `feature_unsupported`.
-- `lorebay-mcp::challenge` exposes its authentication challenge.
+- **Breaking:** `HostRoute.surface` optionally gates host routes. Struct
+  literals must supply the new field; its builder defaults to `None`.
+- `lorebay-http` exposes listener classes on requests, `internal_only` and
+  `feature_unsupported`. Wrap `internal_only` in `apply_problems` to render
+  its refusal body.
+- `lorebay-mcp::challenge` exposes its authentication challenge;
+  `transport_routes` and `metadata_routes` allow separate MCP and OAuth
+  release gates. `routes` still mounts both groups.
 - **Breaking:** `lorebay-server` removes `.release_gates()`, `ReleaseGates`,
   `ReleaseGatesCapabilities`, `AllReleased` and `default_release_gates`.
   `lorebay-types::Released` in `Parts` and route state replaces them;

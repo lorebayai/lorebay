@@ -84,7 +84,10 @@ Core defaults remain fixed; config overrides apply to both tables.
 Routes and workers read `lorebay_types::Released` from state or `Parts`.
 
 `HostRoute.listener` selects `Public` or `Internal`; optional `surface` gates
-its routes. Closed surfaces answer 501 `server.feature_unsupported` (exit 7)
-before method or body checks, after verifying a sent bearer where supported;
-no credential also answers 501. `internal_only` from `lorebay-http` confines
-OSS routes to Internal. Health stays ungated.
+its routes. Struct literals must supply `surface`; its builder defaults to
+`None`. Closed surfaces answer 501 `server.feature_unsupported`, carrying
+response field `exit_code: 7`, before method, media-type or body checks.
+They verify a sent bearer first where a verifier exists; no credential and
+no-verifier groups answer 501 directly. `internal_only` from `lorebay-http`
+confines OSS routes to Internal and needs an outer `apply_problems` to
+render its refusal body. Health stays ungated.

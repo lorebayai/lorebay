@@ -25,7 +25,7 @@ impl Routers {
         ready: Arc<AtomicBool>,
         http: &Config,
     ) -> Self {
-        let serve = |kind, routes| listener(routes, &state, kind, http);
+        let serve = |kind, routes| listener(application(routes), &state, kind, http);
         Self {
             public: finish(
                 serve(
@@ -44,9 +44,7 @@ impl Routers {
             render: serve(
                 ListenerKind::Render,
                 gate(previews::render_routes(), &state, Surface("previews"), None)
-                    .with_state(state.clone())
-                    .fallback(fallback::not_found)
-                    .method_not_allowed_fallback(fallback::method_not_allowed),
+                    .with_state(state.clone()),
             ),
         }
     }
@@ -100,9 +98,17 @@ fn oss_routes(state: &AppState) -> Router<AppState> {
                 Some(WEB_API_SURFACE),
             ),
         )
-        .merge(gated(lorebay_auth::oauth_routes(), Surface("oauth"), None))
+        .merge(gated(
+            lorebay_auth::oauth_routes().merge(lorebay_mcp::metadata_routes()),
+            Surface("oauth"),
+            None,
+        ))
         .merge(file_routes())
-        .merge(gated(lorebay_mcp::routes(), MCP_SURFACE, Some(MCP_SURFACE)))
+        .merge(gated(
+            lorebay_mcp::transport_routes(),
+            MCP_SURFACE,
+            Some(MCP_SURFACE),
+        ))
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes())
         .merge(gated(previews::routes(), Surface("previews"), None))
@@ -119,11 +125,14 @@ fn listener(router: Router, state: &AppState, kind: ListenerKind, http: &Config)
     )
 }
 
-fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
+fn application(router: Router) -> Router {
     router
-        .merge(health::routes(ready))
         .fallback(fallback::not_found)
         .method_not_allowed_fallback(fallback::method_not_allowed)
+}
+
+fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
+    router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
 }
 
 const API_PREFIX: &str = "/api/v1";
