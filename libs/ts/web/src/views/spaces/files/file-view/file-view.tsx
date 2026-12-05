@@ -889,9 +889,13 @@ function FileRecordView({
     file.id,
     viewer,
   );
-  const commentStatus = attachedComments
-    ? undefined
-    : operations.unresolvedComments.get(commentThread);
+  const commentStatus = operations.unresolvedComments.get(commentThread);
+  const commentReceiptLine =
+    commentStatus === "pending"
+      ? "The comment is still pending."
+      : commentStatus === "unknown"
+        ? "The comment’s outcome is unknown."
+        : undefined;
   const canWriteComments =
     permissions.postComment && opening && !inactive && !commentStatus;
   const commentRecord: RecordComments | undefined =
@@ -909,13 +913,9 @@ function FileRecordView({
             (!opening
               ? "This file is read-only. You can read along."
               : undefined) ??
+            commentReceiptLine ??
             attachedComments?.readOnlyReason ??
-            blockedReason ??
-            (commentStatus === "pending"
-              ? "The comment is still pending."
-              : commentStatus === "unknown"
-                ? "The comment’s outcome is unknown."
-                : undefined),
+            blockedReason,
           onSend: canWriteComments
             ? attachedComments
               ? attachedComments.onSend

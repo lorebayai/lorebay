@@ -1,7 +1,6 @@
 "use client";
 
 import { createContext, useCallback, useRef, useState } from "react";
-import { viewStateKey } from "../../../../shell/route-navigation";
 
 export const FileViewActivity = createContext(true);
 
@@ -14,27 +13,48 @@ export type FileActionResult =
 
 type FileSubmission = () => FileActionResult | Promise<FileActionResult>;
 
+type ReportReceipt = { target: boolean } & (
+  | { phase: "sending" | "complete" }
+  | { phase: "answered"; outcome: NonNullable<FileActionResult> }
+);
+
+function reportIsLocked(receipt?: ReportReceipt) {
+  return (
+    !!receipt &&
+    (receipt.phase !== "answered" || receipt.outcome.kind !== "refused")
+  );
+}
+
 export function useFileOperations() {
   const claimed = useRef(new Set<string>());
   const commentReceipts = useRef(new Map<string, Promise<undefined>>());
   const [unresolvedComments, setUnresolvedComments] = useState<
     ReadonlyMap<string, "pending" | "unknown">
   >(new Map());
-  const transports = useRef(new Set<string>());
-  const [sending, setSending] = useState<ReadonlySet<string>>(new Set());
-  const [reported, setReported] = useState<
-    ReadonlyMap<string, { value: boolean; turn: number }>
+  const reportProjections = useRef(new Map<string, boolean>());
+  const reportClaims = useRef(new Map<string, ReportReceipt>());
+  const [reportReceipts, setReportReceipts] = useState<
+    ReadonlyMap<string, ReportReceipt>
   >(new Map());
-  const observeReport = useCallback((key: string, value: boolean) => {
-    setReported((previous) => {
-      const report = previous.get(key);
-      if (report?.value === value) return previous;
-      return new Map(previous).set(key, {
-        value,
-        turn: report ? report.turn + 1 : 0,
-      });
-    });
-  }, []);
+
+  const recordReport = useCallback(
+    (key: string, receipt: ReportReceipt | undefined) => {
+      if (receipt) reportClaims.current.set(key, receipt);
+      else reportClaims.current.delete(key);
+      setReportReceipts(new Map(reportClaims.current));
+    },
+    [],
+  );
+
+  const observeReport = useCallback(
+    (key: string, value: boolean) => {
+      reportProjections.current.set(key, value);
+      const receipt = reportClaims.current.get(key);
+      if (receipt?.phase === "complete" && receipt.target === value)
+        recordReport(key, undefined);
+    },
+    [recordReport],
+  );
   const [retiredOffers, setRetiredOffers] = useState<ReadonlySet<string>>(
     new Set(),
   );
@@ -51,16 +71,8 @@ export function useFileOperations() {
     setResults((current) => new Map(current).set(key, outcome));
   }
 
-  function submit(key: string, send: FileSubmission, transport?: string) {
-    if (
-      claimed.current.has(key) ||
-      (transport && transports.current.has(transport))
-    )
-      return;
-    if (transport) {
-      transports.current.add(transport);
-      setSending(new Set(transports.current));
-    }
+  function submit(key: string, send: FileSubmission) {
+    if (claimed.current.has(key)) return;
     claimed.current.add(key);
     record(key, { kind: "pending" });
     async function run() {
@@ -74,33 +86,54 @@ export function useFileOperations() {
           kind: "unknown",
           message: "The outcome of this change is unknown.",
         });
-      } finally {
-        if (transport) {
-          transports.current.delete(transport);
-          setSending(new Set(transports.current));
-        }
       }
     }
     void run();
   }
 
-  function operation(key: string, transport?: string) {
+  function operation(key: string) {
     const outcome = results.get(key);
     return {
       outcome,
-      pending:
-        (!!outcome && outcome.kind !== "refused") ||
-        (transport !== undefined && sending.has(transport)),
+      pending: !!outcome && outcome.kind !== "refused",
       submit: (send: FileSubmission) => {
-        submit(key, send, transport);
+        submit(key, send);
       },
     };
   }
 
-  function reportOperation(key: string, value: boolean) {
-    const last = reported.get(key);
-    const turn = last ? last.turn + Number(last.value !== value) : 0;
-    return operation(viewStateKey(key, turn), viewStateKey(key, !value));
+  function reportOperation(key: string, current: boolean) {
+    const receipt = reportReceipts.get(key);
+    return {
+      outcome: receipt?.phase === "answered" ? receipt.outcome : undefined,
+      pending: reportIsLocked(receipt),
+      submit(send: FileSubmission) {
+        if (
+          reportIsLocked(reportClaims.current.get(key)) ||
+          reportProjections.current.get(key) !== current
+        )
+          return;
+        const target = !current;
+        recordReport(key, { target, phase: "sending" });
+        async function run() {
+          let outcome: FileActionResult;
+          try {
+            outcome = await send();
+          } catch {
+            outcome = {
+              kind: "unknown",
+              message: "The outcome of this report is unknown.",
+            };
+          }
+          if (outcome)
+            recordReport(key, { target, phase: "answered", outcome });
+          else if (reportProjections.current.get(key) === target)
+            recordReport(key, undefined);
+          else recordReport(key, { target, phase: "complete" });
+        }
+        void run();
+      },
+    };
   }
 
   function sendComment(

@@ -115,11 +115,9 @@ type MarkAttempt = {
 };
 
 function isMarkLocked(attempt: MarkAttempt | undefined, target: MarkEntry) {
-  return (
-    !!attempt &&
-    (attempt.sending ||
-      (attempt.cycle === target.cycle && attempt.outcome?.kind !== "refused"))
-  );
+  if (!attempt) return false;
+  if (attempt.outcome) return attempt.outcome.kind !== "refused";
+  return attempt.sending || attempt.cycle === target.cycle;
 }
 
 function useHealthMarks() {
@@ -292,9 +290,11 @@ function HealthContents({
     isMarkLocked(marks.attempts.get(target.key), target),
   );
   const markMessage = dueSelection
-    .map(({ key, cycle }) => {
-      const attempt = marks.attempts.get(key);
-      return attempt?.cycle === cycle ? attempt.outcome?.message : undefined;
+    .map((target) => {
+      const attempt = marks.attempts.get(target.key);
+      return attempt?.cycle === target.cycle || isMarkLocked(attempt, target)
+        ? attempt?.outcome?.message
+        : undefined;
     })
     .find(Boolean);
   const selectFlag = (value: string) => {
