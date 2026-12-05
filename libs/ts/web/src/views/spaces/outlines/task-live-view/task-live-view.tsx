@@ -969,8 +969,8 @@ function ScopedTaskLive(
     },
     returnFocus,
   };
-  function panelScene(target: TaskLiveSelection) {
-    return livePanel ||
+  function panelScene(target: TaskLiveSelection, fromLiveTour = livePanel) {
+    return fromLiveTour ||
       target.kind === "request" ||
       target.kind === "result" ||
       target.kind === "proposal" ||
@@ -986,21 +986,27 @@ function ScopedTaskLive(
   const panel = phone ? (
     <OverlayPresence
       key={viewStateKey(write, availability)}
-      selection={activeSelection}
-      selectionKey={selectionKey(activeSelection)}
-    >
-      {(shown, lifecycle) =>
-        !loading && canOpen(shown, livePanel) ? (
-          <div>
-            <TaskPanel
-              {...panelProps}
-              target={shown}
-              scene={panelScene(shown)}
-              lifecycle={lifecycle}
-            />
-          </div>
-        ) : null
+      selection={
+        activeSelection && {
+          target: activeSelection,
+          fromLiveTour: !!livePanel,
+        }
       }
+      selectionKey={selectionKey(activeSelection)}
+      canShow={({ target, fromLiveTour }) =>
+        !loading && canOpen(target, fromLiveTour)
+      }
+    >
+      {({ target, fromLiveTour }, lifecycle) => (
+        <div>
+          <TaskPanel
+            {...panelProps}
+            target={target}
+            scene={panelScene(target, fromLiveTour)}
+            lifecycle={lifecycle}
+          />
+        </div>
+      )}
     </OverlayPresence>
   ) : (
     activeSelection && (

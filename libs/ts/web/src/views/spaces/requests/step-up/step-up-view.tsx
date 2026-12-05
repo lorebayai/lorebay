@@ -56,6 +56,7 @@ import {
   subjectDecisionKey,
   matchedClaimPasses,
   stepUpChannel,
+  type RelayReversal,
   type RelayState,
   type StepUpDecision,
   type StepUpForm,
@@ -83,8 +84,8 @@ export type StepUpViewProps = SceneNavigation & {
   onBack?: () => void;
   onRecovery?: () => void;
   onDecide: (decision: StepUpDecision) => void;
-  onRetract: (requestId: string) => void;
-  onUndo: (requestId: string) => void;
+  onRetract: (operation: RelayReversal) => void;
+  onUndo: (operation: RelayReversal) => void;
 };
 
 function Frame({
@@ -564,6 +565,8 @@ function RelayScreen({
   onRetract,
   onUndo,
   onRecovery,
+  onAccept,
+  submitted,
 }: Pick<
   StepUpViewProps,
   | "phone"
@@ -577,20 +580,20 @@ function RelayScreen({
   | "onRecovery"
 > & {
   view: RelayState;
+  onAccept: (run: () => void) => void;
+  submitted: boolean;
 }) {
   const { state, question, relay } = view;
   const action = useRef<HTMLButtonElement>(null);
   const acted = useRef(false);
-  const accepted = useRef(new Set<RelayState["state"]>());
-  const [submittedStage, setSubmittedStage] = useState<RelayState["state"]>();
-  const disabled = !canDecide || !online || submittedStage === state;
+  const disabled = !canDecide || !online || submitted;
+  const reversal = { requestId: question.id, decisionId: relay.decisionId };
 
   function submit(run: () => void) {
-    if (disabled || accepted.current.has(state)) return;
-    accepted.current.add(state);
-    acted.current = true;
-    setSubmittedStage(state);
-    run();
+    onAccept(() => {
+      acted.current = true;
+      run();
+    });
   }
   const size = phone ? "touch" : "lg";
 
@@ -663,7 +666,7 @@ function RelayScreen({
             disabled={disabled}
             onClick={() => {
               submit(() => {
-                onRetract(question.id);
+                onRetract(reversal);
               });
             }}
           >
@@ -677,7 +680,7 @@ function RelayScreen({
             disabled={disabled}
             onClick={() => {
               submit(() => {
-                onUndo(question.id);
+                onUndo(reversal);
               });
             }}
           >
@@ -686,6 +689,11 @@ function RelayScreen({
         )}
         {canDecide && state === "reopened" && (
           <OpenQuestionActions
+            key={viewStateKey(
+              ...question.options.map(({ id, label }) =>
+                viewStateKey(id, label),
+              ),
+            )}
             question={question}
             size={size}
             disabled={disabled}
@@ -695,6 +703,7 @@ function RelayScreen({
                 onDecide({
                   requestId: question.id,
                   action: "answered",
+                  version: question.version,
                   answer,
                   channel: stepUpChannel(question.openedFrom),
                 });
@@ -874,7 +883,57 @@ export function useStepUpScope(props: StepUpViewProps) {
 export function StepUpView(input: StepUpViewProps) {
   const scope = useStepUpScope(input);
   const { view, phone, navigation } = input;
-  const { base, canDecide, inboxHref, targetHref } = scope;
+  const { base, inboxHref, targetHref } = scope;
+  const relay =
+    "question" in view &&
+    Number.isInteger(view.question.version) &&
+    view.question.version > 0 &&
+    view.relay.decisionId
+      ? view
+      : undefined;
+  const relayScope =
+    relay &&
+    viewStateKey(
+      input.namespace,
+      input.spaceId,
+      input.targetId,
+      relay.question.id,
+      relay.question.version,
+    );
+  const relayKey =
+    scope.canRead &&
+    relay &&
+    viewStateKey(
+      relayScope,
+      relay.state,
+      relay.state === "relayed" || relay.state === "taken-back"
+        ? relay.relay.decisionId
+        : undefined,
+    );
+  const canDecide = scope.canDecide && (!("question" in view) || !!relayKey);
+  const [operation, setOperation] = useState<{
+    key: string;
+    accepted: boolean;
+  }>();
+  const capturedOperation = useRef<typeof operation>(undefined);
+  if (relayKey && operation?.key !== relayKey)
+    setOperation({ key: relayKey, accepted: false });
+
+  function acceptRelay(run: () => void) {
+    if (
+      !canDecide ||
+      !input.online ||
+      !operation ||
+      operation.key !== relayKey ||
+      operation.accepted ||
+      capturedOperation.current === operation
+    )
+      return;
+    capturedOperation.current = operation;
+    setOperation({ ...operation, accepted: true });
+    run();
+  }
+
   const onBack = inboxHref ? input.onBack : undefined;
   const props = { ...input, webBase: base, canDecide, inboxHref, onBack };
   if (!scope.canRead)
@@ -971,19 +1030,12 @@ export function StepUpView(input: StepUpViewProps) {
     case "answered":
       return (
         <RelayScreen
-          key={viewStateKey(
-            input.namespace,
-            input.spaceId,
-            input.targetId,
-            view.question.id,
-            view.question.title,
-            view.relay.dateTime,
-            canDecide,
-            ...view.question.options.map(({ id, label, recommended }) =>
-              viewStateKey(id, label, recommended),
-            ),
-          )}
+          key={relayScope}
           {...props}
+          onAccept={acceptRelay}
+          submitted={
+            operation?.key === relayKey && operation?.accepted === true
+          }
           view={{
             ...view,
             question: {

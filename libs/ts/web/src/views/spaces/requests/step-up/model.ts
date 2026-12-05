@@ -93,6 +93,7 @@ export type StepUpRequest = Provenance & {
 };
 
 export type StepUpQuestion = Provenance & {
+  version: number;
   title: string;
   options: readonly Option[];
 };
@@ -107,6 +108,7 @@ export type StepUpReceipt = {
 };
 
 export type Relay = {
+  decisionId: string;
   actor: Person;
   agent: StepUpAgent;
   tool: string;
@@ -137,6 +139,8 @@ export type RelayState = {
   | { state: "answered"; receipt: StepUpReceipt }
 );
 
+export type RelayReversal = { requestId: string; decisionId: string };
+
 export type StepUpForm = ResultVerdictForm;
 
 export type StepUpDecision = {
@@ -152,7 +156,11 @@ export type StepUpDecision = {
       reason?: string;
       details?: DecisionDetails;
     }
-  | { action: "answered"; answer: { optionId: string } | { text: string } }
+  | {
+      action: "answered";
+      version: number;
+      answer: { optionId: string } | { text: string };
+    }
 );
 
 type StepUpTermBinding =

@@ -511,6 +511,15 @@ function LiveSurface({
         : roadScene,
     [roadScene, standing],
   );
+  function requestFor(id: string) {
+    return (
+      incoming.asks.find((ask) => ask.id === id) ??
+      incoming.otherAsks?.find((ask) => ask.id === id) ??
+      (incoming.confirmation?.request?.id === id
+        ? incoming.confirmation.request
+        : undefined)
+    );
+  }
   function canOpen(target: Open) {
     switch (target.kind) {
       case "task":
@@ -524,11 +533,7 @@ function LiveSurface({
       case "check":
         return scene.checks.some(({ id }) => id === target.id);
       case "request":
-        return (
-          incoming.asks.some(({ id }) => id === target.id) ||
-          incoming.otherAsks?.some(({ id }) => id === target.id) ||
-          incoming.confirmation?.request?.id === target.id
-        );
+        return !!requestFor(target.id);
       default:
         return true;
     }
@@ -595,14 +600,7 @@ function LiveSurface({
     requests.findIndex(({ id }) => id === barChoice.id),
   );
   const ask = requests[askAt];
-  const openRequest = openId
-    ? ([...requests, ...(incoming.otherAsks ?? [])].find(
-        ({ id }) => id === openId,
-      ) ??
-      (scene.confirmation?.request?.id === openId
-        ? scene.confirmation.request
-        : undefined))
-    : undefined;
+  const openRequest = openId ? requestFor(openId) : undefined;
   const heldFor = (id?: string) =>
     id && canDecide(id)
       ? incomingHeld.find(({ answer }) => answer.ask === id)
@@ -1020,6 +1018,7 @@ function LiveSurface({
               <OverlayPresence
                 key={readerScope}
                 selection={selected}
+                canShow={canOpen}
                 selectionKey={
                   selected
                     ? viewStateKey(
@@ -1029,22 +1028,24 @@ function LiveSurface({
                     : undefined
                 }
               >
-                {(shown, lifecycle) =>
-                  canOpen(shown) ? (
-                    <div>
-                      <LiveViewActors value={actors}>
-                        <Opened
-                          view={view}
-                          target={shown}
-                          close={close}
-                          open={open}
-                          returnFocus={returnFocus}
-                          lifecycle={lifecycle}
-                        />
-                      </LiveViewActors>
-                    </div>
-                  ) : null
-                }
+                {(shown, lifecycle) => (
+                  <div>
+                    <LiveViewActors value={actors}>
+                      <Opened
+                        view={
+                          shown.kind === "request"
+                            ? { ...view, openRequest: requestFor(shown.id) }
+                            : view
+                        }
+                        target={shown}
+                        close={close}
+                        open={open}
+                        returnFocus={returnFocus}
+                        lifecycle={lifecycle}
+                      />
+                    </LiveViewActors>
+                  </div>
+                )}
               </OverlayPresence>
             )}
             {incomingReceipt && !selected && (

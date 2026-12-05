@@ -525,7 +525,13 @@ function ScopedGoalsList({
         selected?.checks.find(
           ({ state, canCheck }) => canCheck && state === "failed",
         )?.id);
-  const canCheck = selected?.checks.some((check) => check.canCheck);
+  function readCheck({ goalId, checkId }: { goalId: string; checkId: string }) {
+    const goal = eligible.find(({ id }) => id === goalId);
+    const check = goal?.checks.find(
+      ({ id, canCheck }) => id === checkId && canCheck,
+    );
+    return goal && check ? { goal, check } : undefined;
+  }
   const canCheckId = (id: string) =>
     selected?.checks.some((check) => check.id === id && check.canCheck);
   const queryString = query.trim().toLocaleLowerCase();
@@ -989,46 +995,48 @@ function ScopedGoalsList({
           onAction={onCreate}
         />
       )}
-      {canCheck && (
-        <OverlayPresence
-          selection={
-            selected && findCheck
-              ? { check: findCheck, goal: selected }
-              : undefined
-          }
-          selectionKey={
-            selected && findCheck && viewStateKey(selected.id, findCheck.id)
-          }
-        >
-          {({ check, goal }, lifecycle) =>
-            goal.id === selected?.id && canCheckId(check.id) ? (
-              <CheckThisView
-                {...scope}
-                webBase={webBase}
-                goalKey={goal.key}
-                checkScope={{
-                  spaceId: goal.spaceId,
-                  goalKey: goal.key,
-                  checkId: check.id,
-                }}
-                lifecycle={lifecycle}
-                phone={phone}
-                check={check}
-                goal={goal.title}
-                wordingVersion={check.wordingVersion ?? "1"}
-                canDecide={check.mayDecide}
-                decider={check.decider}
-                onClose={() => {
-                  onDialog();
-                }}
-                onSave={(finding) => {
-                  if (lifecycle.open) onCheck(goal, finding);
-                }}
-              />
-            ) : null
-          }
-        </OverlayPresence>
-      )}
+      <OverlayPresence
+        selection={
+          selected && findCheck
+            ? { goalId: selected.id, checkId: findCheck.id }
+            : undefined
+        }
+        selectionKey={
+          selected && findCheck && viewStateKey(selected.id, findCheck.id)
+        }
+        canShow={(shown) => !!readCheck(shown)}
+      >
+        {(shown, lifecycle) => {
+          const record = readCheck(shown);
+          if (!record) return null;
+          const { check, goal } = record;
+          return (
+            <CheckThisView
+              {...scope}
+              webBase={webBase}
+              goalKey={goal.key}
+              checkScope={{
+                spaceId: goal.spaceId,
+                goalKey: goal.key,
+                checkId: check.id,
+              }}
+              lifecycle={lifecycle}
+              phone={phone}
+              check={check}
+              goal={goal.title}
+              wordingVersion={check.wordingVersion ?? "1"}
+              canDecide={check.mayDecide}
+              decider={check.decider}
+              onClose={() => {
+                onDialog();
+              }}
+              onSave={(finding) => {
+                if (lifecycle.open) onCheck(goal, finding);
+              }}
+            />
+          );
+        }}
+      </OverlayPresence>
       {dialog?.kind === "request" &&
         selected &&
         request &&
