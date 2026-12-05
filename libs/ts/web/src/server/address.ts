@@ -6,6 +6,17 @@ import type { Bases } from "../host";
 
 export const addressHeader = "x-lorebay-address";
 export const namespaceHeader = "x-lorebay-namespace";
+export const inboxDocumentHeader = "x-lorebay-inbox-document";
+
+export type InboxDocumentRestriction = "denied" | "unavailable";
+
+export async function readInboxDocumentRestriction(): Promise<
+  InboxDocumentRestriction | undefined
+> {
+  const restriction = (await headers()).get(inboxDocumentHeader);
+  if (restriction === "denied" || restriction === "unavailable")
+    return restriction;
+}
 
 /** Returns the path and query set by the proxy for the current page. */
 export async function requestAddress(): Promise<string> {

@@ -3,7 +3,10 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { checkHost, type Bases, type Host } from "../host";
+import { releasedSurfaces } from "../api/discovery";
+import { getNamespace, listNamespaces } from "../api/tenants";
+import { checkHost, type Bases, type Host, type HostContext } from "../host";
+import { isReleased } from "../release";
 import { matchRoute } from "../routes";
 import { namespaceCandidate } from "../routes/namespace";
 import {
@@ -18,12 +21,27 @@ import {
   writeAccountDocument,
   type AccountDocumentRoute,
 } from "./account-document";
-import { addressHeader, namespaceHeader, webAddress } from "./address";
-import { readProxyDiscovery, readProxySetupLink, WebApiError } from "./caller";
+import {
+  addressHeader,
+  inboxDocumentHeader,
+  namespaceHeader,
+  webAddress,
+  type InboxDocumentRestriction,
+} from "./address";
+import {
+  readProxyDiscovery,
+  readProxySetupLink,
+  readProxyWithSession,
+  WebApiError,
+} from "./caller";
 import { getConfig } from "./config";
+import { inboxNavigation } from "./gate";
+import { collectNamespaces, resolveNamespace } from "./namespace";
+import { sessionRefusalAddress } from "./session";
 import {
   deviceCookie,
   sessionCookie,
+  tenantCookie,
   type CookieChanges,
   type SessionCookies,
   type SessionRefresh,
@@ -119,23 +137,29 @@ function refresh(
 async function refreshChanges(
   host: Host,
   request: NextRequest,
-): Promise<{ session: SessionState["kind"]; changes?: CookieChanges }> {
+): Promise<{
+  session: SessionState["kind"];
+  verified?: Extract<SessionState, { kind: "signed_in" }>;
+  changes?: CookieChanges;
+}> {
   const cookies = Object.fromEntries(
     request.cookies.getAll().map(({ name, value }) => [name, value]),
   );
   const session = await host.session.read(cookies);
-  if (
-    session.kind !== "signed_in" ||
-    session.expiresAt.getTime() - Date.now() >= 90_000
-  ) {
-    return { session: session.kind };
-  }
+  if (session.kind !== "signed_in") return { session: session.kind };
+  if (session.expiresAt.getTime() - Date.now() >= 90_000)
+    return { session: session.kind, verified: session };
 
   const key = sessionIdentity(session, cookies);
   const result = await refresh(key, host.session, cookies);
+  if (result.kind === "refreshed")
+    return {
+      session: result.state.kind,
+      changes: result.changes,
+      verified: result.state,
+    };
   return {
     session: result.kind === "unreachable" ? "unreachable" : session.kind,
-    changes: result.kind === "refreshed" ? result.changes : undefined,
   };
 }
 
@@ -203,6 +227,62 @@ function fetchesAccountPage(headers: Headers): boolean {
   );
 }
 
+type InboxPreflight =
+  { kind: InboxDocumentRestriction } | { kind: "redirect"; address: URL };
+
+async function preflightInbox(
+  restrictedTo: NonNullable<Host["restrictedTo"]>,
+  bases: Bases,
+  request: NextRequest,
+  address: string,
+  requested: string | null,
+  token: string,
+): Promise<InboxPreflight | undefined> {
+  let context: HostContext;
+  try {
+    const discovery = await readProxyDiscovery(request.headers);
+    const surfaces = releasedSurfaces(discovery);
+    if (!isReleased("inbox", surfaces)) return;
+    const proxy = {
+      headers: request.headers,
+      device: request.cookies.get(deviceCookie)?.value,
+    };
+    const result = await resolveNamespace(
+      {
+        address,
+        bases,
+        currentId: request.cookies.get(tenantCookie)?.value,
+        requested,
+      },
+      {
+        list: () =>
+          collectNamespaces((input) =>
+            readProxyWithSession(listNamespaces, input, proxy, token),
+          ),
+        read: (namespace) =>
+          readProxyWithSession(getNamespace, { namespace }, proxy, token),
+        surfaces: () => Promise.resolve(surfaces),
+      },
+    );
+    if (result.kind !== "current") return;
+    context = {
+      namespace: result.namespace,
+      surfaces,
+      capabilities: discovery.capabilities,
+      space: null,
+    };
+  } catch (error) {
+    if (!(error instanceof WebApiError)) throw error;
+    const refusal = sessionRefusalAddress(bases, error, address);
+    if (refusal) return { kind: "redirect", address: refusal };
+    if (error.kind !== "problem" || error.status >= 500)
+      return { kind: "unavailable" };
+    return;
+  }
+  if (inboxNavigation(restrictedTo(context)).kind === "denied")
+    return { kind: "denied" };
+}
+
 /** Applies request context, the document policy and any refresh cookie changes. */
 export function createProxy(
   host: Host,
@@ -222,12 +302,12 @@ export function createProxy(
     );
     const namespace = namespaceCandidate(path, query);
     const search = query.toString();
+    const address = `${prefix}${path}${search ? `?${search}` : ""}`;
 
     const documentPath = path.replace(/\/$/, "");
-    const accountRoute =
-      prefix === configuredPrefix
-        ? accountDocumentRoute(matchRoute(documentPath)?.id)
-        : undefined;
+    const mountedRoute =
+      prefix === configuredPrefix ? matchRoute(documentPath)?.id : undefined;
+    const accountRoute = accountDocumentRoute(mountedRoute);
     const isDocument =
       !path.startsWith("/web/") &&
       documentPath !== "/web" &&
@@ -239,7 +319,29 @@ export function createProxy(
       !(accountRoute && fetchesAccountPage(request.headers));
 
     const nonce = isDocument ? randomBytes(16).toString("base64") : undefined;
-    const { session, changes } = await refreshChanges(host, request);
+    const { session, verified, changes } = await refreshChanges(host, request);
+    for (const change of changes?.cookies ?? []) {
+      if (change.maxAge === 0) request.cookies.delete(change.name);
+      else request.cookies.set(change.name, change.value);
+    }
+    const preflight =
+      host.restrictedTo &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      !request.headers.has("next-action") &&
+      mountedRoute === "inbox"
+        ? verified
+          ? await preflightInbox(
+              host.restrictedTo,
+              host.bases,
+              request,
+              address,
+              namespace,
+              verified.accessToken,
+            )
+          : session === "unreachable"
+            ? { kind: "unavailable" as const }
+            : undefined
+        : undefined;
     const document =
       nonce && accountRoute
         ? session === "unreachable"
@@ -258,38 +360,44 @@ export function createProxy(
     const policy = nonce
       ? documentPolicy(host.bases, nonce, getConfig().development, provider)
       : undefined;
-    for (const change of changes?.cookies ?? []) {
-      if (change.maxAge === 0) request.cookies.delete(change.name);
-      else request.cookies.set(change.name, change.value);
-    }
-
     const headers = new Headers(request.headers);
     for (const name of [
       nonceHeader,
       cspHeader,
       namespaceHeader,
       addressHeader,
+      inboxDocumentHeader,
       ...accountDocumentHeaders,
     ]) {
       headers.delete(name);
     }
-    headers.set(addressHeader, `${prefix}${path}${search ? `?${search}` : ""}`);
+    headers.set(addressHeader, address);
     if (namespace !== null)
       headers.set(namespaceHeader, encodeURIComponent(namespace));
     if (document) writeAccountDocument(headers, document);
+    if (preflight && preflight.kind !== "redirect")
+      headers.set(inboxDocumentHeader, preflight.kind);
     if (nonce && policy) {
       headers.set(nonceHeader, nonce);
       headers.set(cspHeader, policy);
     }
 
-    const response = NextResponse.next({ request: { headers } });
+    const response =
+      preflight?.kind === "redirect"
+        ? NextResponse.redirect(preflight.address)
+        : NextResponse.next({
+            status: preflight?.kind === "denied" ? 404 : undefined,
+            request: { headers },
+          });
     if (changes) {
       for (const [name, value] of Object.entries(changes.headers)) {
         response.headers.set(name, value);
       }
       for (const change of changes.cookies) response.cookies.set(change);
-      response.headers.set("Cache-Control", "private, no-store");
     }
+    if (preflight || changes)
+      response.headers.set("Cache-Control", "private, no-store");
+    response.headers.delete(inboxDocumentHeader);
     response.headers.delete(cspHeader);
     if (policy) response.headers.set(cspHeader, policy);
     return response;

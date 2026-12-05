@@ -28,6 +28,7 @@ import {
 } from "../../server/address";
 import { call, WebApiError, type WebApiFieldError } from "../../server/caller";
 import { readDiscovery, readReleasedSurfaces } from "../../server/discovery";
+import { inboxNavigation } from "../../server/gate";
 import {
   AccountStoreUnreachable,
   endSessionOnRefusal,
@@ -225,7 +226,7 @@ async function authorize(scope: InboxScope) {
     surfaces: released,
     space: null,
   });
-  if (mode && (!mode.entries.includes("inbox") || mode.redirects.inbox))
+  if (inboxNavigation(mode).kind !== "open")
     throw new WebApiError(
       403,
       "access.denied",

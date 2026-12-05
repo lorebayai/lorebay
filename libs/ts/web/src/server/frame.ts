@@ -9,7 +9,11 @@ import { listSpaces } from "../api/spaces";
 import { isReleased } from "../release";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
-import { requestAddress, webAddress } from "./address";
+import {
+  readInboxDocumentRestriction,
+  requestAddress,
+  webAddress,
+} from "./address";
 import { call } from "./caller";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { frameAvailability, readFrameCounts } from "./frame-counts";
@@ -67,11 +71,16 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     throw error;
   }
 
-  const [discovery, namespace] = await Promise.all([
+  const [discovery, namespace, restriction] = await Promise.all([
     readDiscovery().catch(onRefusal),
     pageNamespace().catch(onRefusal),
+    readInboxDocumentRestriction(),
   ]);
-  const availability = frameAvailability(discovery, namespace);
+  const availability = frameAvailability(
+    discovery,
+    namespace,
+    restriction === "denied",
+  );
   const { released, restrictedTo } = availability;
   const profileAvailable = isReleased("profile", released);
   const appearanceAvailable =

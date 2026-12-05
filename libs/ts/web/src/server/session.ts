@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { cache } from "react";
 
 import { routePath } from "../routes";
+import type { Bases } from "../host";
 import { webAddress } from "./address";
 import { WebApiError } from "./caller";
 import type { SessionCookies } from "./session-cookie";
@@ -37,7 +38,7 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
 /** Returns the viewer or sends the browser to sign in and return here. */
 export async function requireViewer(path: string): Promise<Viewer> {
   const viewer = await getViewer();
-  if (!viewer) redirectToSignIn(path);
+  if (!viewer) redirect(signInAddress(host.bases, path, "sign_in").href);
   return viewer;
 }
 
@@ -46,13 +47,14 @@ export async function getAccessToken(): Promise<string | null> {
   return (await readSession())?.accessToken ?? null;
 }
 
-function redirectToSignIn(
+function signInAddress(
+  bases: Bases,
   path: string,
-  entry: "sign_in" | "second_step" = "sign_in",
-): never {
-  const address = webAddress(host.bases, routePath(entry));
+  entry: "sign_in" | "second_step",
+) {
+  const address = webAddress(bases, routePath(entry));
   address.searchParams.set("next", path);
-  redirect(address.href);
+  return address;
 }
 
 /** Redirects on an account or session refusal that changes the page's entry. */
@@ -60,16 +62,25 @@ export function endSessionOnRefusal(
   error: unknown,
   path: string,
 ): never | void {
+  const address = sessionRefusalAddress(host.bases, error, path);
+  if (address) redirect(address.href);
+}
+
+export function sessionRefusalAddress(
+  bases: Bases,
+  error: unknown,
+  path: string,
+): URL | undefined {
   if (!(error instanceof WebApiError) || error.kind !== "problem") return;
 
   switch (error.code) {
     case "session.ended":
     case "caller.account_stopped":
     case "session.fresh_sign_in_required":
-      redirectToSignIn(path);
+      return signInAddress(bases, path, "sign_in");
     case "caller.account_deleted":
-      redirect(webAddress(host.bases, routePath("account_deleted")).href);
+      return webAddress(bases, routePath("account_deleted"));
     case "session.second_step_required":
-      redirectToSignIn(path, "second_step");
+      return signInAddress(bases, path, "second_step");
   }
 }

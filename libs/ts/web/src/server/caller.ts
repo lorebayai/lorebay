@@ -333,6 +333,18 @@ export function readProxySetupLink(proxy: ProxyCall, code: string) {
   return readAnswer(getSetupLink, { code }, { token: null }, proxy);
 }
 
+export function readProxyWithSession<
+  In extends z.ZodType,
+  Out extends z.ZodType,
+>(
+  endpoint: ReadEndpoint<In, Out>,
+  input: z.input<In>,
+  proxy: ProxyCall,
+  token: string,
+): Promise<z.output<Out>> {
+  return readAnswer(endpoint, input, { token }, proxy);
+}
+
 /** Passes through a read's upstream response, tied to the browser's connection. */
 export function stream<In extends z.ZodType, Out extends z.ZodType>(
   endpoint: ReadEndpoint<In, Out>,

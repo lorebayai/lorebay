@@ -2,10 +2,15 @@ import { host } from "@host";
 import type { ReactNode } from "react";
 
 import { matchRoute } from "../../routes";
-import { requestAddress, webAddress } from "../../server/address";
+import {
+  readInboxDocumentRestriction,
+  requestAddress,
+  webAddress,
+  type InboxDocumentRestriction,
+} from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
-import { gate } from "../../server/gate";
+import { readInboxAccess } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
@@ -17,17 +22,23 @@ import { saveSingleKeyShortcutsAction, signOutAction } from "../actions/shell";
 import FrameRoute from "./frame-route";
 
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  const address = await requestAddress();
-  const result = await readAppFrame(address).catch((error: unknown) => {
-    endSessionOnRefusal(error, address);
-    if (error instanceof AccountStoreUnreachable) return { detail: undefined };
-    if (
-      error instanceof WebApiError &&
-      (error.kind !== "problem" || error.status >= 500)
-    )
-      return { detail: error.detail };
-    throw error;
-  });
+  const [address, restriction] = await Promise.all([
+    requestAddress(),
+    readInboxDocumentRestriction(),
+  ]);
+  const result = await readAppFrame(address, restriction).catch(
+    (error: unknown) => {
+      endSessionOnRefusal(error, address);
+      if (error instanceof AccountStoreUnreachable)
+        return { detail: undefined };
+      if (
+        error instanceof WebApiError &&
+        (error.kind !== "problem" || error.status >= 500)
+      )
+        return { detail: error.detail };
+      throw error;
+    },
+  );
   if ("detail" in result)
     return (
       <AddressStateView
@@ -56,14 +67,20 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   );
 }
 
-async function readAppFrame(address: string) {
+async function readAppFrame(
+  address: string,
+  restriction: InboxDocumentRestriction | undefined,
+) {
+  if (restriction === "unavailable") return { detail: undefined };
   const { pathname } = new URL(address, host.bases.web);
   const prefix = webAddress(host.bases, "/").pathname;
   const path = pathname.startsWith(prefix)
     ? `/${pathname.slice(prefix.length)}`
     : pathname;
-  // A document without scripting needs the denial before the interactive frame renders.
-  if (matchRoute(path)?.id === "inbox") await gate("inbox");
+  if (!restriction && matchRoute(path)?.id === "inbox") {
+    const access = await readInboxAccess();
+    if (access.kind === "denied") return { detail: undefined };
+  }
   await requireViewer(address);
   const [frame, { id, slug, permissions }] = await Promise.all([
     readFrame(),

@@ -1,10 +1,14 @@
 import { host } from "@host";
 
 import { routePath } from "../../routes";
-import { requestAddress, webAddress } from "../../server/address";
+import {
+  readInboxDocumentRestriction,
+  requestAddress,
+  webAddress,
+} from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readFrame, readFrameTimeZone } from "../../server/frame";
-import { gate } from "../../server/gate";
+import { readInboxAccess } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
@@ -21,17 +25,19 @@ import {
   refreshInbox,
   type PrepareInboxSubmission,
 } from "../actions/inbox";
+import ShellNotFoundPage from "../shell-not-found";
 import { InboxClient } from "./inbox-client";
 import { type InboxFilters, readInbox } from "./inbox-data";
 
 type Search = Record<string, string | string[] | undefined>;
 
-async function inboxPage(query: Search, address: string) {
-  const access = await gate("inbox");
+async function inboxPage(query: Search) {
+  const access = await readInboxAccess();
   if (access.kind === "notice")
     return { kind: "notice" as const, address: access.address };
-  const viewer = access.viewer ?? (await requireViewer(address));
-  const namespace = await pageNamespace();
+  if (access.kind === "denied")
+    return { kind: "failed" as const, detail: undefined };
+  const { viewer, namespace } = access;
   const tab = query.view === "all" ? "all" : "waiting";
   const order =
     query.sort === "oldest" ||
@@ -71,28 +77,37 @@ export default async function InboxPage({
 }: {
   searchParams: Promise<Search>;
 }) {
-  const address = await requestAddress();
-  const result = await inboxPage(await searchParams, address).catch(
-    (error: unknown) => {
-      endSessionOnRefusal(error, address);
-      if (
-        !(error instanceof AccountStoreUnreachable) &&
-        !(error instanceof WebApiError)
-      )
-        throw error;
-      if (
-        error instanceof WebApiError &&
-        error.kind === "problem" &&
-        error.status < 500 &&
-        error.status !== 422
-      )
-        throw error;
-      return {
-        kind: "failed" as const,
-        detail: error instanceof WebApiError ? error.detail : undefined,
-      };
-    },
-  );
+  const [address, restriction] = await Promise.all([
+    requestAddress(),
+    readInboxDocumentRestriction(),
+  ]);
+  if (restriction === "denied") {
+    await requireViewer(address);
+    await pageNamespace();
+    return <ShellNotFoundPage />;
+  }
+  const result =
+    restriction === "unavailable"
+      ? { kind: "failed" as const, detail: undefined }
+      : await inboxPage(await searchParams).catch((error: unknown) => {
+          endSessionOnRefusal(error, address);
+          if (
+            !(error instanceof AccountStoreUnreachable) &&
+            !(error instanceof WebApiError)
+          )
+            throw error;
+          if (
+            error instanceof WebApiError &&
+            error.kind === "problem" &&
+            error.status < 500 &&
+            error.status !== 422
+          )
+            throw error;
+          return {
+            kind: "failed" as const,
+            detail: error instanceof WebApiError ? error.detail : undefined,
+          };
+        });
   if (result.kind === "notice")
     return <LinkNoticeView address={result.address} frame="shell" />;
   if (result.kind === "failed")

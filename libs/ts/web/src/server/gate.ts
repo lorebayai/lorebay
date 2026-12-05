@@ -5,11 +5,13 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 
 import type { Surface } from "../api/discovery";
+import type { NavMode } from "../host";
 import { isReleased } from "../release";
 import { routes, type RouteId } from "../routes";
 import type { ConfirmationKind } from "./auth";
 import { requestAddress } from "./address";
 import { readDiscovery, readReleasedSurfaces } from "./discovery";
+import { personalFrameMode } from "./frame-counts";
 import { pageNamespace, type PageNamespace } from "./namespace";
 import { getViewer, requireViewer, type Viewer } from "./session";
 
@@ -18,9 +20,38 @@ export type GateAnswer =
   | { kind: "notice"; address: string; viewer: Viewer };
 
 /** Applies release, audience and navigation rules before the page reads its data. */
-export const gate = cache((id: RouteId): Promise<GateAnswer> =>
-  gateRoute(id, routes[id].surface),
-);
+export const gate = cache(async (id: RouteId): Promise<GateAnswer> => {
+  if (id !== "inbox") return gateRoute(id, routes[id].surface);
+  const access = await readInboxAccess();
+  if (access.kind === "denied") notFound();
+  if (access.kind === "notice") return access;
+  return { kind: "open", viewer: access.viewer };
+});
+
+export function inboxNavigation(mode: ReturnType<NavMode> | undefined) {
+  const address = mode?.redirects.inbox;
+  if (address !== undefined) return { kind: "redirect", address } as const;
+  return {
+    kind: mode && !mode.entries.includes("inbox") ? "denied" : "open",
+  } as const;
+}
+
+export const readInboxAccess = cache(async () => {
+  const [address, released] = await Promise.all([
+    requestAddress(),
+    readReleasedSurfaces(),
+  ]);
+  const viewer = await requireViewer(address);
+  if (!isReleased("inbox", released))
+    return { kind: "notice", address, viewer } as const;
+  const namespace = await pageNamespace();
+  const policy = inboxNavigation(
+    personalFrameMode(await readDiscovery(), namespace),
+  );
+  if (policy.kind === "redirect") redirect(policy.address);
+  if (policy.kind === "denied") return { kind: "denied" } as const;
+  return { kind: "open", viewer, namespace } as const;
+});
 
 const confirmationSurfaces: Record<ConfirmationKind, Surface> = {
   sign_up: "sign_in",
@@ -76,7 +107,6 @@ async function gateRoute(id: RouteId, surface: Surface): Promise<GateAnswer> {
     });
     const destination = mode?.redirects[id];
     if (destination !== undefined) redirect(destination);
-    if (id === "inbox" && mode && !mode.entries.includes(id)) notFound();
   }
   return { kind: "open", viewer };
 }
