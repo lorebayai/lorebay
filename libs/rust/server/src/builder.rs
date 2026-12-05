@@ -15,7 +15,7 @@ use lorebay_auth::{
 };
 use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
-use lorebay_http::{RateLimitStore, default_rate_limit_store, serve};
+use lorebay_http::{RateLimitStore, default_rate_limit_store};
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
@@ -27,7 +27,6 @@ use lorebay_storage::{
 };
 use lorebay_types::{Clock, Parts, PublicUrl, Surface, SystemClock};
 use sea_orm::DatabaseConnection;
-use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
@@ -38,11 +37,12 @@ use crate::consumers::oss_consumers;
 use crate::data_directory::create_data_directory;
 use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
+use crate::listeners::Listeners;
 use crate::refusals::{check_routes, check_server_jobs};
-use crate::router::router;
+use crate::router::Routers;
 use crate::{
     AppState, HostRoute, LocalDirectory, MigrationRefusal, OssMigrator, ReleaseGates, ServerConfig,
-    ServerError, default_org_directory, default_release_gates, fallback, health,
+    ServerError, default_org_directory, default_release_gates,
 };
 
 // TODO(#347): replace host worker loops with registered jobs.
@@ -115,14 +115,15 @@ impl ServerBuilder {
         self
     }
 
-    /// Creates the data directory, opens stores and builds routes;
+    /// Creates the data directory, opens stores and returns the Public router;
     /// starts no workers and leaves the database open.
     /// With a users file configured, also bootstraps or renames the tenant
     /// and synchronizes people, removing absent people's credentials and
     /// memberships.
     pub async fn build(mut self) -> Result<Router> {
-        let (router, _, _) = self.assemble().await?;
-        Ok(router)
+        let (routers, ready, _) = self.assemble().await?;
+        ready.store(true, Ordering::Release);
+        Ok(routers.public)
     }
 
     // TODO(#353): remove this hook when the shared web host serves consent.
@@ -206,16 +207,13 @@ impl ServerBuilder {
         self
     }
 
-    /// Serves on `listen_address` until SIGINT or SIGTERM, then drains and closes the database.
+    /// Binds the roles' listeners until SIGINT or SIGTERM, then drains and closes the database.
     pub async fn run(self) -> Result<()> {
         self.config.validate()?;
-        let bind = self.config.listen_address;
-        let listener = TcpListener::bind(bind)
-            .await
-            .with_context(|| format!("cannot bind the public listener to {bind}"))?;
+        let listeners = Listeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
         let mut terminate = signal(SignalKind::terminate()).context("cannot watch SIGTERM")?;
-        self.serve(listener, async move {
+        self.serve(listeners, async move {
             tokio::select! {
                 _ = interrupt.recv() => {},
                 _ = terminate.recv() => {},
@@ -226,12 +224,12 @@ impl ServerBuilder {
 
     /// Builds, starts workers and serves until shutdown, then drains for at most
     /// ten seconds before closing the database.
-    pub async fn serve(
+    async fn serve(
         mut self,
-        listener: TcpListener,
+        listeners: Listeners,
         shutdown: impl Future<Output = ()> + Send,
     ) -> Result<()> {
-        let (router, ready, database) = self.assemble().await?;
+        let (routers, ready, database) = self.assemble().await?;
         let result = async {
             let (stop_workers, workers_stopped) = watch::channel(false);
             let pending = self
@@ -244,8 +242,8 @@ impl ServerBuilder {
                 workers.spawn(worker);
             }
             serve_until_shutdown(
-                listener,
-                router,
+                listeners,
+                routers,
                 (ready, stop_workers),
                 &mut workers,
                 shutdown,
@@ -262,14 +260,13 @@ impl ServerBuilder {
     }
 
     // TODO(#347): replace host worker loops with registered jobs.
-    /// Registers host loops started by `serve` and `run` and stopped during
-    /// shutdown.
+    /// Registers host loops started by `run` and stopped during shutdown.
     pub fn workers(mut self, workers: Vec<WorkerStart>) -> Self {
         self.workers = workers;
         self
     }
 
-    async fn assemble(&mut self) -> Result<(Router, Arc<AtomicBool>, DatabaseConnection)> {
+    async fn assemble(&mut self) -> Result<(Routers, Arc<AtomicBool>, DatabaseConnection)> {
         self.config.validate()?;
         check_routes(&self.routes)?;
         let jobs = [oss_jobs(&self.config), take(&mut self.jobs)].concat();
@@ -290,12 +287,9 @@ impl ServerBuilder {
         self.parts.insert(self.surfaces);
         // TODO(#347): insert the surface bases.
         let (state, database) = self.open_parts().await?;
-        let ready = Arc::new(AtomicBool::new(true));
-        let router = router(state, take(&mut self.routes))
-            .merge(health::routes(ready.clone()))
-            .fallback(fallback::not_found)
-            .method_not_allowed_fallback(fallback::method_not_allowed);
-        Ok((router, ready, database))
+        let ready = Arc::new(AtomicBool::new(false));
+        let routers = Routers::new(state, take(&mut self.routes), ready.clone());
+        Ok((routers, ready, database))
     }
 
     async fn open_parts(&mut self) -> Result<(AppState, DatabaseConnection)> {
@@ -444,19 +438,18 @@ impl UserStore for EmptyUsers {
 const DEFAULT_MCP_SERVER_NAME: &str = "Lorebay";
 
 async fn serve_until_shutdown(
-    listener: TcpListener,
-    router: Router,
+    listeners: Listeners,
+    routers: Routers,
     control: (Arc<AtomicBool>, watch::Sender<bool>),
     workers: &mut JoinSet<()>,
     shutdown: impl Future<Output = ()> + Send,
 ) -> Result<()> {
     let (ready, stop_workers) = control;
     let (stop, stopped) = watch::channel(false);
-    let server = async move {
-        tracing::info!(listen_address = %listener.local_addr()?, "listening");
-        serve(listener, router, stopped).await
-    };
+    listeners.log_addresses()?;
+    let server = listeners.serve(routers, stopped);
     tokio::pin!(server);
+    ready.store(true, Ordering::Release);
     tracing::info!("ready");
     tokio::select! {
         biased;

@@ -80,6 +80,8 @@ impl Server {
             &config,
             serde_json::to_vec(&json!({
                 "listen_address":"127.0.0.1:0", "public_url":public_url,
+                "internal_listen_address":"127.0.0.1:0",
+                "render_listen_address":"127.0.0.1:0",
                 "users_file":users, "data_directory":directory.path().join("data"),
                 "database_url": directory.database_url().unwrap_or_else(|| format!("sqlite:{}", directory.path().join("data/lorebay.sqlite3").display())),
                 "org": {"name":"Team", "slug":"team"}
@@ -603,6 +605,8 @@ async fn start_config(directory: &Directory, users: &[(&str, &str)]) -> Value {
     };
     json!({
         "listen_address": "127.0.0.1:0",
+        "internal_listen_address": "127.0.0.1:0",
+        "render_listen_address": "127.0.0.1:0",
         "data_directory": directory.path().join("data"),
         "users_file": users_file,
         "public_url": public_url,

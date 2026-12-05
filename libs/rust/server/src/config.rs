@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use lorebay_config::{SectionSources, SectionsError, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::DatabaseOptions;
+use lorebay_jobs::ProcessRole;
 use lorebay_types::Secret;
 use serde::Deserialize;
 use tracing_subscriber::EnvFilter;
@@ -23,6 +24,12 @@ pub struct ServerConfig {
     #[builder(default = DEFAULT_BIND)]
     /// Public listener address; port 0 picks a free port.
     pub listen_address: SocketAddr,
+    /// Required by `run` for the Internal listener, including work-only health probes.
+    pub internal_listen_address: Option<SocketAddr>,
+    /// Required by `run` when the work role opens the Render listener.
+    pub render_listen_address: Option<SocketAddr>,
+    #[builder(default = vec![ProcessRole::Serve, ProcessRole::Work])]
+    pub roles: Vec<ProcessRole>,
     // TODO(#347): replace the single origin with surface bases.
     /// HTTP(S) origin used for authentication metadata and library and file URLs.
     #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]

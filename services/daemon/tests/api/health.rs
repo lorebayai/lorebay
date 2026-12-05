@@ -590,6 +590,8 @@ async fn executable_config(directory: &Path, data: &Path, database_url: Option<S
         &config,
         json!({
             "listen_address": "127.0.0.1:0",
+            "internal_listen_address": "127.0.0.1:0",
+            "render_listen_address": "127.0.0.1:0",
             "public_url": "http://127.0.0.1:8080",
             "users_file": users,
             "data_directory": data,

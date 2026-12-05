@@ -4,14 +4,14 @@
 `Server::builder(config)`, sets its account store, entitlements, key provider or
 release gates, adds its own routes, MCP tools, jobs, change consumers,
 notification types, purge functions, migrations and surfaces, then calls `run()`
-to serve on `listen_address` until SIGINT or SIGTERM. `serve(listener,
-shutdown)` takes a bound listener and a shutdown future. Both drain connections
+to bind the role listeners until SIGINT or SIGTERM. It drains connections
 and host workers for at most ten seconds before closing the database. The crate
 also holds the org directory and release gates ports, `OrgDirectory` and
 `ReleaseGates`, with their defaults, and its create migration. `build().await?`
 creates the data directory, opens the database, applies migrations, loads the
 optional users file and signing key, and constructs the library, auth and Web
-API states. It adds health, readiness and problem fallback routes. With a users
+API states, returning the Public router without binding listeners. It adds
+health, readiness and problem fallback routes. With a users
 file it creates or renames the tenant and syncs its people; without one it uses
 an empty user list. `consent_pages` supplies the host's embedded pages;
 `LocalDirectory` holds the URL-based file store. `workers` registers host loops
@@ -44,6 +44,9 @@ cargo run -p lorebay-server --features entity-generation \
 
 | Key | Default | Meaning |
 | --- | --- | --- |
+| `roles` | `["serve", "work"]` | `serve` opens Public and Internal; `work` opens Render and Internal for health |
+| `internal_listen_address` | None | Required by `run` for Internal; port 0 selects a free port |
+| `render_listen_address` | None | Required by `run` when roles include `work`; port 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
 | `database_url` | Required | Secret file-backed SQLite or Postgres URL (TCP host or Unix socket) |
 | `data_directory` | `data` | Signing keys and local file storage |

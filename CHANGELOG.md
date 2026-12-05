@@ -8,6 +8,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `lorebayd` accepts `roles` (`serve` and `work`, both by default), with
+  Internal and Render listeners beside Public. Internal also answers health.
 - `lorebayd` serves read-only Knowledge-change request cards to chat apps
   that support MCP Apps. Pending cards label the proposed entry action.
 
@@ -17,6 +19,9 @@ that depends on a crate under `libs/rust/` can observe.
 - A slug held by one namespace, current or retained, is refused to every
   other.
 - Existing databases must be recreated: the tenancy tables changed.
+- **Breaking:** `internal_listen_address` and `render_listen_address` have
+  no default and are required when roles open their listener. The default
+  roles require both; Docker and the native installer set both.
 - **Breaking:** `lorebayd` groups identity, storage, jobs, telemetry, org
   and HTTP configuration into sections. `logging.level` is replaced by
   `telemetry.log_filter`; environment variables use `LOREBAY__`.
@@ -89,6 +94,10 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `TENANT_NAME_MAX_BYTES` and `TENANT_SLUG_MIN_BYTES` are gone;
   `TENANT_NAME_MAX_CHARS` is added; `TenantSlug` refuses words on
   `lorebay_types::reserved`.
+- **Breaking:** `lorebay-server` removes public `ServerBuilder::serve`; use
+  `run` to bind and drain every role listener. `build` returns the Public
+  router and requires no listener addresses.
+- `lorebay-jobs::ProcessRole` deserializes `serve` and `work`.
 - **Breaking:** `lorebay-config` removes `load_config`, `ConfigSources` and
   `ConfigError`; use `load_sections` and `SectionsError`.
 - **Breaking:** `lorebay-telemetry` removes `LoggingConfig`, `LoggingError`
