@@ -167,6 +167,10 @@ function changed(): never {
   );
 }
 
+function invalidTaskDecline(detail: string): never {
+  throw new WebApiError(422, "validation.failed", "problem", detail);
+}
+
 async function actionResult<T>(
   run: () => Promise<T>,
 ): Promise<ActionResult<T> & { fieldErrors?: WebApiFieldError[] }> {
@@ -531,6 +535,15 @@ async function prepareDecision(
       await readInboxTarget(scope.namespace, row);
   }
 
+  const taskDecline =
+    operation === "decline_task"
+      ? targetWrites.decline_task.input.shape.reason.safeParse(fields.reason)
+      : undefined;
+  if (taskDecline && !taskDecline.success)
+    invalidTaskDecline("Choose a reason to decline the result.");
+  if (taskDecline?.data === "duplicate" && !fields.ofKey && !fields.of)
+    invalidTaskDecline("Enter another task’s key in this space.");
+
   if (!undo) {
     const entered = {
       ...fields,
@@ -628,19 +641,25 @@ async function prepareDecision(
       );
     case "decline_task": {
       if (!space) changed();
-      let of = fields.of;
-      if (fields.ofKey) {
+      let of: string | undefined;
+      const reference = fields.ofKey ?? fields.of;
+      if (taskDecline?.data === "duplicate" && reference) {
         const duplicate = await call(getTask, {
           namespace: scope.namespace,
           space,
-          task: fields.ofKey,
+          task: reference,
+        }).catch((error: unknown) => {
+          if (error instanceof WebApiError && error.status === 404)
+            invalidTaskDecline("Enter another task’s key in this space.");
+          throw error;
         });
         if (
-          duplicate.key !== fields.ofKey ||
+          (fields.ofKey && duplicate.key !== fields.ofKey) ||
+          (fields.of && duplicate.id !== fields.of) ||
           duplicate.space.id !== row.space?.id ||
           duplicate.id === bound.task
         )
-          changed();
+          invalidTaskDecline("Enter another task’s key in this space.");
         of = duplicate.id;
       }
       return prepareWrite(
@@ -675,7 +694,7 @@ async function prepareDecision(
           ...proposalInput,
           reason,
           duplicate_of,
-          text,
+          text: text || undefined,
         }),
       );
     }
@@ -1030,6 +1049,19 @@ export async function prepareInboxSubmission(
   return actionResult<AdmittedWrite | GoalChanged>(async () => {
     const intent = intentSchema.safeParse(input);
     const idempotencyKey = z.uuidv7().safeParse(key);
+    if (
+      !intent.success &&
+      z
+        .object({
+          kind: z.literal("decision"),
+          operation: z.literal("decline_task"),
+        })
+        .safeParse(input).success &&
+      intent.error.issues.some(({ path }) => path[0] === "fields")
+    )
+      invalidTaskDecline(
+        "Choose a reason and enter another task’s key if it’s a duplicate.",
+      );
     if (!intent.success || !idempotencyKey.success) changed();
     const write = intent.data;
     const acceptedKey = idempotencyKey.data;

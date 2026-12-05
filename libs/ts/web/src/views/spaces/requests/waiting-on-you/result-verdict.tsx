@@ -75,6 +75,7 @@ export function ResultVerdictActions({
   const setMode = onModeChange ?? setDraft;
   const actions = useRef<HTMLDivElement>(null);
   const size = actionSize ?? (phone ? "touch" : "lg");
+  const boundDecline = editorKeys?.decline !== undefined;
 
   function cancel(form: ResultVerdictForm) {
     if (onCancel) {
@@ -138,7 +139,8 @@ export function ResultVerdictActions({
             : "Why decline?",
           variant: "required",
           options: declineResult,
-          placeholder: "Say it in your own words",
+          choiceRequired: boundDecline,
+          placeholder: boundDecline ? undefined : "Say it in your own words",
           duplicatePlaceholder: "Which task? Enter its task key",
           duplicateKind: "task",
           submit: "Decline result",
@@ -159,7 +161,10 @@ export function ResultVerdictActions({
         send={(reason, choice) => {
           onDecide("declined", reason, undefined, {
             reasonChoice: choice.selectedId,
-            reasonText: choice.text,
+            reasonText:
+              !boundDecline || choice.selectedId === "duplicate"
+                ? choice.text
+                : undefined,
           });
         }}
         cancel={() => {

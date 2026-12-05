@@ -370,7 +370,7 @@ export function InboxClient({
   }>();
   const [reversalHold, setReversalHold] = useState<{
     row: string;
-    target: NotMe;
+    target: Extract<NotMe, { state: "held" }>;
     until: number;
   }>();
   const [agentChoices, setAgentChoices] = useState(
@@ -624,7 +624,10 @@ export function InboxClient({
   }, [activeDeadline, clockExpiry, clockRow, focusAttempt]);
 
   const focusedUpdate = detail?.kind === "update" ? detail : undefined;
-  const shownTarget = focusedUpdate?.update.not_me;
+  const shownTarget =
+    detail?.kind === "request"
+      ? detail.row.resolution?.not_me
+      : focusedUpdate?.update.not_me;
   const shownHold =
     shownTarget?.operation === "not_me_request" && shownTarget.state === "held"
       ? shownTarget.hold
@@ -632,12 +635,17 @@ export function InboxClient({
   const localHold =
     reversalHold &&
     reversalHold.row === selectedId &&
-    (!focusedUpdate ||
+    !lostSelectedSpace &&
+    (!detail ||
       (shownTarget &&
         shownTarget.state !== "voided" &&
+        (!shownHold ||
+          reversalHold.target.hold.deadline === shownHold.deadline) &&
         sameReversal(reversalHold.target, shownTarget)))
       ? reversalHold
       : undefined;
+  if (reversalHold && reversalHold.row === selectedId && !localHold)
+    setReversalHold(undefined);
   const timedReversal = useMemo(() => {
     if (!selectedId) return;
     if (shownHold && shownTarget) {
@@ -652,13 +660,8 @@ export function InboxClient({
             : shownUntil,
       };
     }
-    const target = localHold?.target;
-    if (
-      localHold &&
-      target?.operation === "not_me_request" &&
-      target.state === "held"
-    )
-      return { ...localHold, target, deadline: target.hold.deadline };
+    if (localHold)
+      return { ...localHold, deadline: localHold.target.hold.deadline };
   }, [focus?.receivedAt, localHold, selectedId, shownHold, shownTarget]);
 
   const reversalExpired =
@@ -677,6 +680,7 @@ export function InboxClient({
         setExpiredReversal(activeReversal);
         setReversalHold((before) =>
           before?.row === activeReversal.row &&
+          before.target.hold.deadline === activeReversal.deadline &&
           sameReversal(before.target, activeReversal.target)
             ? undefined
             : before,
@@ -979,17 +983,15 @@ export function InboxClient({
         };
         break;
       case "decline_task":
-        fields = {
-          reason:
-            choice === "unneeded"
-              ? "not_needed"
-              : choice === "approach"
-                ? "wrong_approach"
-                : choice === "duplicate"
-                  ? "duplicate"
-                  : undefined,
-          ofKey: choice === "duplicate" ? raw?.toUpperCase() : undefined,
-        };
+        if (choice === "unneeded") fields = { reason: "not_needed" };
+        else if (choice === "approach") fields = { reason: "wrong_approach" };
+        else if (
+          choice === "duplicate" &&
+          raw &&
+          /^T-[1-9][0-9]*$/u.test(raw.toUpperCase())
+        )
+          fields = { reason: "duplicate", ofKey: raw.toUpperCase() };
+        else return;
         break;
       case "decline_knowledge":
         fields = {
@@ -1004,7 +1006,7 @@ export function InboxClient({
                     ? "duplicate"
                     : undefined,
           duplicateKey: choice === "duplicate" ? raw?.toUpperCase() : undefined,
-          text: choice === "duplicate" ? undefined : raw,
+          text: choice === "duplicate" ? undefined : raw || undefined,
         };
         break;
       default:
@@ -1282,37 +1284,50 @@ export function InboxClient({
   ) {
     const show =
       focusedUpdate?.update.id === update.id ? focusedUpdate : undefined;
-    const act = updateActivity(update, time, webBase, show);
-    if (timedReversal?.row === act.id && act.receipt)
+    return withReversal(
+      updateActivity(update, time, webBase, show),
+      show?.update.not_me,
+      Boolean(show && canReverseUpdate(show)),
+    );
+  }
+  function withReversal(
+    act: ReturnType<typeof requestRowActivity>,
+    shown: NotMe | null | undefined,
+    canReverse: boolean,
+  ) {
+    const expired =
+      expiredReversal?.row === act.id &&
+      shown?.state === "held" &&
+      shown.hold.deadline === expiredReversal.deadline &&
+      sameReversal(shown, expiredReversal.target);
+    if ((timedReversal?.row === act.id || expired) && act.receipt)
       act.receipt = {
         ...act.receipt,
         takeBack: undefined,
         undoTakeBack:
-          activeReversal && show && canReverseUpdate(show)
+          activeReversal?.row === act.id && canReverse
             ? reversalBinding(activeReversal.target)
             : undefined,
       };
     return act;
   }
+  function showRequest(row: InboxRequest) {
+    const actual = actualRow(row);
+    const canReverse =
+      focusedRequest?.row.id === row.id && focusedRequest.canDecide;
+    return withReversal(
+      requestRowActivity(actual, viewRow(row), time, canReverse),
+      actual.resolution?.not_me,
+      canReverse,
+    );
+  }
   const updates = allRows.map((item) =>
-    "update" in item
-      ? showUpdate(item.update)
-      : requestRowActivity(
-          actualRow(item.row),
-          viewRow(item.row),
-          time,
-          focusedRequest?.row.id === item.row.id && focusedRequest.canDecide,
-        ),
+    "update" in item ? showUpdate(item.update) : showRequest(item.row),
   );
   const resolvedRows = resolved.map((row) => {
     const actual = actualRow(row);
     outcomes[row.id] = resolutionOutcome(actual);
-    return requestRowActivity(
-      actual,
-      viewRow(row),
-      time,
-      focusedRequest?.row.id === row.id && focusedRequest.canDecide,
-    );
+    return showRequest(row);
   });
   for (const item of allRows)
     if ("row" in item && item.row.state === "resolved")
@@ -1431,12 +1446,7 @@ export function InboxClient({
     selected &&
     !(focusError?.source === selected && focusError.missing)
       ? "row" in selected
-        ? requestRowActivity(
-            actualRow(selected.row),
-            viewRow(selected.row),
-            time,
-            Boolean(focusedRequest?.canDecide),
-          )
+        ? showRequest(selected.row)
         : showUpdate(selected.update)
       : undefined;
   if (
