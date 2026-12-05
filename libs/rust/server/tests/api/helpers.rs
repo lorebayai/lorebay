@@ -1,5 +1,7 @@
 use std::env;
+use std::fmt::Debug;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -18,14 +20,28 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 use tokio::task::yield_now;
 use tokio::time::timeout;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id};
+use tracing::{Dispatch, Event, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
 
 pub struct Fixture {
     pub config: ServerConfig,
     pub directory: TempDir,
     pub postgres: Option<PostgresDatabase>,
     _sqlite: Option<SqliteFile>,
+}
+
+// The SeaORM transaction span starts after pool acquisition and before BEGIN IMMEDIATE.
+#[derive(Clone, Debug, Default)]
+pub struct WriteBoundary {
+    calls: Arc<AtomicUsize>,
+    entered: Arc<Notify>,
+    rollback_reported: Arc<AtomicBool>,
 }
 
 impl Fixture {
@@ -56,6 +72,54 @@ impl Fixture {
     pub async fn close(self) {
         if let Some(database) = self.postgres {
             database.remove().await.unwrap();
+        }
+    }
+}
+
+impl WriteBoundary {
+    pub fn dispatch(&self) -> Dispatch {
+        Dispatch::new(tracing_subscriber::registry().with(self.clone()))
+    }
+
+    pub async fn wait(&self, count: usize) -> Result<()> {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let entered = self.entered.notified();
+                if self.calls.load(Ordering::Acquire) >= count {
+                    break;
+                }
+                entered.await;
+            }
+        })
+        .await?;
+        Ok(())
+    }
+
+    pub fn rollback_reported(&self) -> bool {
+        self.rollback_reported.load(Ordering::Acquire)
+    }
+}
+
+impl<S: Subscriber> Layer<S> for WriteBoundary {
+    fn on_new_span(&self, attributes: &Attributes<'_>, _id: &Id, _context: LayerContext<'_, S>) {
+        if attributes.metadata().target() != "sea_orm::database::transaction"
+            || attributes.metadata().name() != "begin"
+        {
+            return;
+        }
+        let mut mode = Immediate(false);
+        attributes.record(&mut mode);
+        if mode.0 {
+            self.calls.fetch_add(1, Ordering::Release);
+            self.entered.notify_one();
+        }
+    }
+
+    fn on_event(&self, event: &Event<'_>, _context: LayerContext<'_, S>) {
+        if event.metadata().target() == "lorebay_auth::org_write"
+            && *event.metadata().level() == tracing::Level::WARN
+        {
+            self.rollback_reported.store(true, Ordering::Release);
         }
     }
 }
@@ -198,4 +262,14 @@ pub async fn wait_for_database_lock_waiters(
     })
     .await??;
     Ok(())
+}
+
+struct Immediate(bool);
+
+impl Visit for Immediate {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        if field.name() == "sqlite_transaction_mode" && format!("{value:?}") == "Some(Immediate)" {
+            self.0 = true;
+        }
+    }
 }

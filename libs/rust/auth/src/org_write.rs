@@ -14,7 +14,9 @@ pub async fn begin_org_write(database: &Database) -> Result<DatabaseTransaction,
             )
             .await;
         if let Err(error) = locked {
-            transaction.rollback().await?;
+            if let Err(rollback_error) = transaction.rollback().await {
+                tracing::warn!(%rollback_error, "could not roll back failed org lock acquisition");
+            }
             return Err(error);
         }
     }

@@ -1,7 +1,6 @@
 use std::fs;
 use std::net::SocketAddr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use axum::body::{Body, to_bytes};
@@ -15,17 +14,19 @@ use lorebay_core::{
     Caller, NewSpace, PersonDetails, SpaceRole, add_person, create_space_as_owner,
     people_in_tenant, read_role, resolve_space,
 };
-use lorebay_database::DatabaseOptions;
+use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
 use lorebay_server::Server;
 use lorebay_types::Parts;
-use sea_orm::{DbBackend, TransactionTrait};
+use sea_orm::sea_query::{Alias, Func, Query};
+use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::{Notify, oneshot};
+use tokio::sync::oneshot;
 use tower::ServiceExt;
+use tracing::instrument::WithSubscriber;
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, wait_for_database_lock_waiters};
+use crate::helpers::{Fixture, WriteBoundary, seed_library, wait_for_database_lock_waiters};
 
 const PASSWORD: &str = "test-password";
 
@@ -212,6 +213,12 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
         )?;
         let observer = options.connect_for_migrations().await?;
         let tenant_id = auth.org_tenant.get().context("missing org")?.to_owned();
+        let actors = [
+            sync_actor(&fixture, &auth, &options).await?,
+            sync_actor(&fixture, &auth, &options).await?,
+        ];
+        let databases = actors.each_ref().map(|actor| actor.database.clone());
+        let boundary = WriteBoundary::default();
         let transaction = begin_org_write(&auth.database).await?;
         let bob_id = Uuid::now_v7().to_string();
         auth.library
@@ -225,22 +232,17 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
                 .await
             })
             .await?;
-        let users = Arc::new(Snapshot::default());
-        let syncing = [(), ()].map(|()| {
-            let auth = auth.clone();
-            let users = users.clone();
+        let syncing = actors.map(|actor| {
             let tenant_id = tenant_id.clone();
-            tokio::spawn(async move { sync_people(&auth, users.as_ref(), &tenant_id).await })
+            tokio::spawn(
+                async move { sync_people(&actor, &Snapshot, &tenant_id).await }
+                    .with_subscriber(boundary.dispatch()),
+            )
         });
-        loop {
-            let notified = users.entered.notified();
-            if users.calls.load(Ordering::Acquire) == 2 {
-                break;
-            }
-            notified.await;
-        }
         if observer.get_database_backend() == DbBackend::Postgres {
             wait_for_database_lock_waiters(&observer, 2).await?;
+        } else {
+            boundary.wait(2).await?;
         }
         for task in &syncing {
             assert!(!task.is_finished());
@@ -250,6 +252,9 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
             task.await??;
         }
         assert_synced_people(&auth, &tenant_id, &bob_id).await?;
+        for database in databases {
+            database.connection().clone().close().await?;
+        }
         observer.close().await?;
         Ok(())
     })
@@ -258,16 +263,11 @@ async fn overlapping_syncs_keep_one_person_id_per_username() {
     fixture.close().await;
 }
 
-#[derive(Debug, Default)]
-struct Snapshot {
-    calls: AtomicUsize,
-    entered: Notify,
-}
+#[derive(Debug)]
+struct Snapshot;
 
 impl UserStore for Snapshot {
     fn usernames(&self) -> Result<Vec<String>> {
-        self.calls.fetch_add(1, Ordering::Release);
-        self.entered.notify_one();
         Ok(["alice", "bob", "carol"].map(str::to_owned).to_vec())
     }
 
@@ -293,4 +293,51 @@ async fn assert_synced_people(auth: &AuthState, tenant_id: &str, bob_id: &str) -
     }
     transaction.commit().await?;
     Ok(())
+}
+
+async fn sync_actor(
+    fixture: &Fixture,
+    original: &AuthState,
+    options: &DatabaseOptions,
+) -> Result<AuthState> {
+    let mut actor = original.clone();
+    actor.database = Database::connect(options).await?;
+    actor.library = seed_library(fixture, &actor.database).await?;
+    Ok(actor)
+}
+
+#[tokio::test]
+async fn org_lock_timeout_keeps_acquire_error_when_rollback_fails() {
+    let fixture = Fixture::new().await;
+    if fixture.postgres.is_none() {
+        fixture.close().await;
+        return;
+    }
+    with_auth(&fixture, async |auth| {
+        let holder = begin_org_write(&auth.database).await?;
+        // The fixture gate is unbounded; the tested waiter keeps its normal one-second deadline.
+        holder
+            .execute(
+                &Query::select()
+                    .expr(Func::cust(Alias::new("set_config")).args([
+                        "transaction_timeout".into(),
+                        "0".into(),
+                        true.into(),
+                    ]))
+                    .to_owned(),
+            )
+            .await?;
+        let boundary = WriteBoundary::default();
+        let error = begin_org_write(&auth.database)
+            .with_subscriber(boundary.dispatch())
+            .await
+            .unwrap_err();
+        assert!(is_database_timeout(&error), "{error:#}");
+        assert!(boundary.rollback_reported());
+        holder.rollback().await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
 }
