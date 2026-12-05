@@ -1,0 +1,77 @@
+.handoff {
+  --button-touch-height: var(--space-2xl);
+
+  container: settings-handoff / inline-size;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  inline-size: min(100%, var(--organization-settings-handoff-width));
+  min-block-size: 16rem;
+  margin-inline: auto;
+  text-align: center;
+}
+
+.message {
+  display: grid;
+  flex: 1;
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-md);
+  padding-block: var(--space-xl);
+  font: var(--type-body-lg);
+}
+
+.message p {
+  min-inline-size: 0;
+  max-inline-size: min(100%, 28ch);
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.mark.mark {
+  inline-size: var(--space-control-lg);
+  block-size: var(--space-control-lg);
+  color: var(--color-primary);
+}
+
+.handoff[data-keep-words] .message p,
+.handoff[data-keep-words] .label {
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+
+.handoff[data-keep-words] .message p {
+  overflow-x: auto;
+}
+
+.handoff[data-keep-words] .label {
+  display: block;
+}
+
+@container settings-handoff (width <= 6rem) {
+  .handoff[data-keep-words] .back {
+    overflow-x: auto;
+  }
+
+  .handoff[data-keep-words] .label {
+    text-align: start;
+  }
+}
+
+@media (height <= 500px) and (orientation: landscape) {
+  .handoff {
+    min-block-size: 0;
+  }
+
+  .message {
+    gap: var(--space-2xs);
+    padding-block: var(--space-3xs);
+    font: var(--type-body-md);
+  }
+
+  .mark.mark {
+    inline-size: var(--space-lg);
+    block-size: var(--space-lg);
+  }
+}

@@ -1,0 +1,38 @@
+.lines {
+  display: grid;
+  gap: var(--space-2xs);
+  margin-block-start: var(--space-2xs);
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-md);
+  text-align: center;
+}
+
+.lines p {
+  min-block-size: 32px;
+  margin: 0;
+  align-content: center;
+}
+
+.address {
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+.sent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  color: var(--color-on-surface);
+  font-weight: 500;
+}
+
+@media (width <= 640px), (pointer: coarse) {
+  .lines {
+    --link-target-size: var(--space-target-touch);
+    --link-target-alignment: center;
+  }
+
+  .lines p {
+    min-block-size: var(--space-2xl);
+  }
+}

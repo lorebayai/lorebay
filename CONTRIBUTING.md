@@ -68,12 +68,13 @@ moon ci
 
 `moon ci` runs the server functional scenarios on SQLite and Postgres through
 `services/daemon:integration` and `services/daemon:integration-postgres`.
-It regenerates Core's, auth's and storage's entities on Postgres and compares
+It regenerates Core, Auth, Live and Storage entities on Postgres and compares
 them with the committed files. Both backends use these entity files. Run
 `moon run libs/rust/core:generate-entities`,
-`moon run libs/rust/auth:generate-entities` and
+`moon run libs/rust/auth:generate-entities`,
+`moon run libs/rust/live:generate-entities` and
 `moon run libs/rust/storage:generate-entities`
-to update them, or `bash ci/generate-entities.sh <core|auth|storage>` for
+to update them, or `bash ci/generate-entities.sh <core|auth|live|storage>` for
 one crate.
 Each crate owns its table inventory in `entity-tables.txt`; update that
 file when adding a table.

@@ -3,9 +3,11 @@ import "server-only";
 import { headers } from "next/headers";
 import { z } from "zod";
 
+import { getSetupLink } from "../api/accounts";
+import { getDiscovery } from "../api/discovery";
 import type { Endpoint } from "../api/endpoint";
 import { getConfig } from "./config";
-import { deviceId } from "./device";
+import { deviceId, validDeviceId } from "./device";
 import { getAccessToken } from "./session";
 
 type ErrorKind = "problem" | "unreachable" | "invalid_answer";
@@ -16,14 +18,22 @@ export class WebApiError extends Error {
   readonly code: string;
   readonly kind: ErrorKind;
   readonly detail?: string;
+  readonly suggestion?: string;
 
-  constructor(status: number, code: string, kind: ErrorKind, detail?: string) {
+  constructor(
+    status: number,
+    code: string,
+    kind: ErrorKind,
+    detail?: string,
+    suggestion?: string,
+  ) {
     super("Web API request failed");
     this.name = "WebApiError";
     this.status = status;
     this.code = code;
     this.kind = kind;
     this.detail = detail;
+    this.suggestion = suggestion;
   }
 }
 
@@ -47,6 +57,7 @@ type WriteEndpoint<In extends z.ZodType, Out extends z.ZodType> = Endpoint<
 const problemSchema = z.object({
   code: z.string(),
   detail: z.string().optional(),
+  suggestion: z.string().optional(),
 });
 const endpointInput = z.record(z.string(), z.unknown());
 const idempotencyKey = z.uuidv7();
@@ -123,12 +134,15 @@ function clientAgent(value: string): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
+type ProxyCall = { headers: Headers; device?: string };
+
 async function send(
   endpoint: Endpoint<z.ZodType, z.ZodType>,
   input: unknown,
   options: CallOptions,
   signal: AbortSignal,
   accept: string,
+  proxy?: ProxyCall,
 ): Promise<Response> {
   const parsed = endpoint.input.safeParse(input);
   if (!parsed.success) invalidInput();
@@ -136,8 +150,8 @@ async function send(
   const config = getConfig();
   const { url, body } = addressAndBody(config.api.url, endpoint, parsed.data);
   const [incoming, device, token] = await Promise.all([
-    headers(),
-    deviceId(),
+    proxy?.headers ?? headers(),
+    proxy ? validDeviceId(proxy.device) : deviceId(),
     endpoint.caller === "web_session"
       ? options.token === undefined
         ? getAccessToken()
@@ -199,6 +213,7 @@ async function send(
         problem.data.code,
         "problem",
         problem.data.detail,
+        problem.data.suggestion,
       );
     }
     throw new WebApiError(
@@ -261,6 +276,15 @@ export async function call<In extends z.ZodType, Out extends z.ZodType>(
   input: z.input<In>,
   options: CallOptions = {},
 ): Promise<z.output<Out>> {
+  return readAnswer(endpoint, input, options);
+}
+
+async function readAnswer<In extends z.ZodType, Out extends z.ZodType>(
+  endpoint: Endpoint<In, Out>,
+  input: z.input<In>,
+  options: CallOptions,
+  proxy?: ProxyCall,
+): Promise<z.output<Out>> {
   const signal = AbortSignal.timeout(10_000);
   const response = await send(
     endpoint,
@@ -268,6 +292,7 @@ export async function call<In extends z.ZodType, Out extends z.ZodType>(
     options,
     signal,
     "application/json",
+    proxy,
   );
   const parsed = endpoint.answer.safeParse(await readJson(response, signal));
   if (!parsed.success) {
@@ -278,6 +303,15 @@ export async function call<In extends z.ZodType, Out extends z.ZodType>(
     );
   }
   return parsed.data;
+}
+
+/** Reads public discovery before proxy request headers are available to the page. */
+export function readProxyDiscovery(requestHeaders: Headers) {
+  return readAnswer(getDiscovery, {}, {}, { headers: requestHeaders });
+}
+
+export function readProxySetupLink(proxy: ProxyCall, code: string) {
+  return readAnswer(getSetupLink, { code }, { token: null }, proxy);
 }
 
 /** Passes through a read's upstream response, tied to the browser's connection. */

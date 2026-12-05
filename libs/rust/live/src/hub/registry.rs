@@ -1,0 +1,148 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::Hash;
+use std::sync::Arc;
+
+use lorebay_core::{Hint, LiveMessage, Presence, Resync, Scope};
+use tokio::time::Instant;
+use uuid::Uuid;
+
+use super::presence::Viewers;
+use crate::PageScope;
+use crate::stream::{Mailbox, Queue};
+
+#[derive(Default)]
+pub(super) struct Registry {
+    by_scope: HashMap<Scope, BTreeSet<Uuid>>,
+    by_view: HashMap<Uuid, BTreeSet<Uuid>>,
+    streams: HashMap<Uuid, Registered>,
+    pub(super) viewers: Viewers,
+}
+
+impl Registry {
+    pub(super) fn dispatch(&mut self, message: LiveMessage) -> Vec<Arc<Mailbox>> {
+        match message {
+            LiveMessage::Hints(hints) => {
+                let receivers = self.matching(hints.iter().map(|hint| hint.scope));
+                self.hint(receivers, &hints)
+            }
+            LiveMessage::Presence(presence) => self.hear(presence),
+            LiveMessage::Resync(resync) => self.resync(&resync),
+            LiveMessage::Wake => Vec::new(),
+        }
+    }
+
+    pub(super) fn expire(&mut self) -> Vec<Arc<Mailbox>> {
+        self.viewers
+            .expire(Instant::now())
+            .into_iter()
+            .flat_map(|view| self.presence_changed(view))
+            .collect()
+    }
+
+    pub(super) fn remove(&mut self, id: Uuid) {
+        let Some(stream) = self.streams.remove(&id) else {
+            return;
+        };
+        for scope in stream.scopes {
+            unindex(&mut self.by_scope, scope, id);
+        }
+        if let Some(view) = stream.view {
+            unindex(&mut self.by_view, view, id);
+        }
+    }
+
+    pub(super) fn register(
+        &mut self,
+        id: Uuid,
+        scopes: BTreeMap<PageScope, Scope>,
+        view: Option<Uuid>,
+        mailbox: Arc<Mailbox>,
+    ) {
+        let scopes = scopes.into_values().collect::<BTreeSet<_>>();
+        for scope in &scopes {
+            self.by_scope.entry(*scope).or_default().insert(id);
+        }
+        if let Some(view) = view {
+            self.by_view.entry(view).or_default().insert(id);
+        }
+        self.streams.insert(
+            id,
+            Registered {
+                mailbox,
+                scopes,
+                view,
+            },
+        );
+    }
+
+    fn hear(&mut self, presence: Presence) -> Vec<Arc<Mailbox>> {
+        self.viewers
+            .hear(presence, Instant::now())
+            .map(|view| self.presence_changed(view))
+            .unwrap_or_default()
+    }
+
+    fn hint(&self, receivers: BTreeSet<Uuid>, hints: &[Hint]) -> Vec<Arc<Mailbox>> {
+        self.update(receivers, |queue| queue.hints(hints))
+    }
+
+    fn matching(&self, scopes: impl IntoIterator<Item = Scope>) -> BTreeSet<Uuid> {
+        let mut ids = BTreeSet::new();
+        for scope in scopes {
+            if scope == Scope::All {
+                return self.streams.keys().copied().collect();
+            }
+            if let Some(matching) = self.by_scope.get(&scope) {
+                ids.extend(matching);
+            }
+        }
+        ids
+    }
+
+    fn presence_changed(&self, view: Uuid) -> Vec<Arc<Mailbox>> {
+        let ids = self.by_view.get(&view).into_iter().flatten().copied();
+        self.update(ids, |queue| queue.presence(view))
+    }
+
+    fn resync(&self, resync: &Resync) -> Vec<Arc<Mailbox>> {
+        let ids = match resync {
+            Resync::All => self.matching([Scope::All]),
+            Resync::Scopes(scopes) => self.matching(scopes.iter().copied()),
+            Resync::Tenants(tenants) => {
+                self.matching(tenants.iter().map(|tenant_id| Scope::Tenant {
+                    tenant_id: *tenant_id,
+                }))
+            }
+        };
+        self.update(ids, |queue| queue.resync(resync))
+    }
+
+    fn update(
+        &self,
+        ids: impl IntoIterator<Item = Uuid>,
+        edit: impl Fn(&mut Queue),
+    ) -> Vec<Arc<Mailbox>> {
+        ids.into_iter()
+            .filter_map(|id| self.streams.get(&id))
+            .map(|stream| {
+                stream.mailbox.edit(&edit);
+                stream.mailbox.clone()
+            })
+            .collect()
+    }
+}
+
+struct Registered {
+    mailbox: Arc<Mailbox>,
+    scopes: BTreeSet<Scope>,
+    view: Option<Uuid>,
+}
+
+fn unindex<K: Eq + Hash + Copy>(index: &mut HashMap<K, BTreeSet<Uuid>>, key: K, id: Uuid) {
+    if let Some(ids) = index.get_mut(&key) {
+        ids.remove(&id);
+        if ids.is_empty() {
+            index.remove(&key);
+        }
+    }
+}

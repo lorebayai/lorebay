@@ -1,28 +1,32 @@
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use futures_util::future::{BoxFuture, ready};
+use futures_util::future::BoxFuture;
 use lorebay_core::{
-    APPLY_FAILED, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, HandlerFailure,
-    HandlerVersion, LogHandler, Start,
+    APPLY_FAILED, ActorChannel, ActorKind, Applied, BATCH_SIZE, ChangeConsumer, Event,
+    HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope, Start,
 };
-use lorebay_database::Database;
+use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
 use lorebay_types::Parts;
 use sea_orm::sea_query::OnConflict;
-use sea_orm::{DatabaseTransaction, EntityTrait, Set};
+use sea_orm::{
+    ColumnTrait, DatabaseTransaction, DbErr, EntityTrait, QueryFilter, QuerySelect, Set,
+};
 use serde_json::Value;
+use thiserror::Error;
 use uuid::Uuid;
 
 use crate::entity::audit_event::{ActiveModel, Column, Entity};
 
 pub const AUDIT_CONSUMER: &str = "audit";
 /// Raised by hand whenever what the consumer writes changes.
-pub const AUDIT_HANDLER_VERSION: i32 = 1;
+pub const AUDIT_HANDLER_VERSION: i32 = 2;
 pub const AUDIT_LEASE: LeaseKey = LeaseKey::new(4);
 
 /// Answers whether the audit log records a tenant's events at a time. A Personal namespace answers false.
@@ -33,6 +37,7 @@ pub trait AuditGate: Send + Sync {
 // TODO(#354): build from Entitlements and the server key audit, and register it.
 /// Records each eligible event once, starting at the head of the log.
 pub struct AuditConsumer {
+    bus: Option<Arc<dyn LiveBus>>,
     gate: Arc<dyn AuditGate>,
     kinds: BTreeMap<String, Vec<i16>>,
 }
@@ -40,7 +45,20 @@ pub struct AuditConsumer {
 impl AuditConsumer {
     /// `kinds` maps each event kind the audit log records to the schema versions it reads.
     pub fn new(gate: Arc<dyn AuditGate>, kinds: BTreeMap<String, Vec<i16>>) -> Self {
-        Self { gate, kinds }
+        Self {
+            bus: None,
+            gate,
+            kinds,
+        }
+    }
+
+    // TODO(#355): pass the server's live bus.
+    /// Publishes live hints for new entries. All holders sharing a position must use the same bus configuration.
+    pub fn with_bus(self, bus: Arc<dyn LiveBus>) -> Self {
+        Self {
+            bus: Some(bus),
+            ..self
+        }
     }
 }
 
@@ -123,10 +141,17 @@ impl LogHandler for AuditConsumer {
                 return Ok(Applied::Done);
             };
             let recorded = read.get::<RecordedEvents>().context(AUDIT_FAILURE)?;
-            if recorded.0.contains(&event.id) {
-                Entity::insert(audit_row(event, tenant_id))
-                    .on_conflict(OnConflict::column(Column::EventId).do_nothing().to_owned())
-                    .exec_without_returning(transaction)
+            if !recorded.0.contains(&event.id) {
+                return Ok(Applied::Done);
+            }
+            let inserted = Entity::insert(audit_row(event, tenant_id))
+                .on_conflict(OnConflict::column(Column::EventId).do_nothing().to_owned())
+                .exec_without_returning(transaction)
+                .await?;
+            if inserted > 0
+                && let Some(bus) = &self.bus
+            {
+                bus.publish(transaction, &[audit_hint(tenant_id, AUDIT_CONSUMER)])
                     .await?;
             }
             Ok(Applied::Done)
@@ -135,18 +160,56 @@ impl LogHandler for AuditConsumer {
 
     fn committed<'a>(
         &'a self,
-        _database: &'a Database,
+        database: &'a Database,
         _events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(ready(Ok(())))
+        Box::pin(async move {
+            if let Some(bus) = &self.bus {
+                bus.drain(database, Duration::ZERO).await?;
+            }
+            Ok(())
+        })
     }
 
     fn resync<'a>(
         &'a self,
-        _database: &'a Database,
-        _events: &'a [Event],
+        database: &'a Database,
+        events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(ready(Ok(())))
+        Box::pin(async move {
+            let Some(bus) = &self.bus else {
+                return Ok(());
+            };
+            if events.is_empty() {
+                return Ok(());
+            }
+            let queued = database
+                .write(async |tx| {
+                    let hints: Vec<_> = entry_tenants(tx, events)
+                        .await?
+                        .into_iter()
+                        .map(|tenant_id| audit_hint(tenant_id, RESYNC_KIND))
+                        .collect();
+                    if hints.is_empty() {
+                        return Ok(false);
+                    }
+                    bus.publish(tx, &hints)
+                        .await
+                        .map_err(ResyncFailure::Publish)?;
+                    Ok::<_, ResyncFailure>(true)
+                })
+                .await
+                .map_err(|error| match error {
+                    WriteError::Database(error) => error.into(),
+                    WriteError::Operation(ResyncFailure::Publish(error)) => error,
+                    WriteError::Operation(ResyncFailure::Query(error)) => error.into(),
+                    WriteError::Timeout(error) => error.into(),
+                })?;
+            if queued {
+                bus.drain(database, Duration::ZERO).await?;
+            }
+            Ok(())
+        })
     }
 }
 
@@ -154,6 +217,15 @@ const AUDIT_FAILURE: HandlerFailure = HandlerFailure {
     code: APPLY_FAILED,
     step: None,
 };
+
+#[derive(Debug, Error)]
+enum ResyncFailure {
+    // The write boundary would normalize a bus-supplied timeout before we can return the original error.
+    #[error("{0}")]
+    Publish(anyhow::Error),
+    #[error(transparent)]
+    Query(#[from] DbErr),
+}
 
 #[derive(Clone)]
 struct RecordedEvents(Arc<HashSet<Uuid>>);
@@ -174,6 +246,13 @@ fn actor_kind(kind: &ActorKind) -> String {
         ActorKind::Person => "person",
     }
     .into()
+}
+
+fn audit_hint(tenant_id: Uuid, kind: &str) -> Hint {
+    Hint {
+        scope: Scope::Tenant { tenant_id },
+        kinds: [kind.to_owned()].into(),
+    }
 }
 
 fn audit_row(event: &Event, tenant_id: Uuid) -> ActiveModel {
@@ -207,4 +286,25 @@ fn audit_row(event: &Event, tenant_id: Uuid) -> ActiveModel {
         occurred_at: Set(event.occurred_at.fixed_offset()),
         created_at: Set(Utc::now().fixed_offset()),
     }
+}
+
+async fn entry_tenants(
+    transaction: &DatabaseTransaction,
+    events: &[Event],
+) -> Result<BTreeSet<Uuid>, DbErr> {
+    let mut tenants = BTreeSet::new();
+    for batch in events.chunks(BATCH_SIZE as usize) {
+        let ids: BTreeSet<_> = batch.iter().map(|event| event.id).collect();
+        tenants.extend(
+            Entity::find()
+                .select_only()
+                .column(Column::TenantId)
+                .filter(Column::EventId.is_in(ids))
+                .distinct()
+                .into_tuple::<Uuid>()
+                .all(transaction)
+                .await?,
+        );
+    }
+    Ok(tenants)
 }

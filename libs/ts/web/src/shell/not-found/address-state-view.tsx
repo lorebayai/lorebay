@@ -6,6 +6,7 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { Seal } from "@lorebay/ui/seal";
 import { Skeleton } from "@lorebay/ui/skeleton";
 import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { followRouteLink } from "../route-navigation";
 import styles from "./address-state-view.module.css";
 
 const unavailableAddressTitle = "This doesn’t exist or you don’t have access";
@@ -16,16 +17,20 @@ export type AddressStateViewProps =
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
       backLabel?: string;
-      onBack: () => void;
+      onBack?: () => void;
+      backHref?: string;
+      onNavigate?: (href: string) => void;
     }
-  | {
+  | ({
       state: "error" | "offline";
       outside?: boolean | "decision" | "standalone";
       phone?: boolean;
-      onRetry: () => void;
       status?: string;
       detail?: string;
-    }
+    } & (
+      | { onRetry: () => void; retryHref?: never }
+      | { onRetry?: never; retryHref: string }
+    ))
   | { state: "loading" };
 
 function AddressLoading() {
@@ -54,41 +59,61 @@ function AddressLoading() {
 
 export function AddressStateView(props: AddressStateViewProps) {
   if (props.state === "loading") return <AddressLoading />;
+  const unavailable = !("onRetry" in props || "retryHref" in props);
+  const back = (size: "lg" | "page-action") => {
+    if (!unavailable || !(props.backHref || props.onBack)) return;
+    const { backHref, onBack, onNavigate } = props;
+    return (
+      <Button
+        variant="primary"
+        size={size}
+        render={backHref ? <a href={backHref} /> : undefined}
+        onClick={(event) => {
+          if (backHref) followRouteLink(event, backHref, onNavigate);
+          else onBack?.();
+        }}
+      >
+        {props.backLabel ?? "Go back"}
+      </Button>
+    );
+  };
+  const retry = (size: "lg" | "page-action") => {
+    if (unavailable) return;
+    return (
+      <Button
+        size={size}
+        variant="primary"
+        className={
+          props.outside === "standalone" && props.retryHref
+            ? styles.standaloneRetry
+            : undefined
+        }
+        render={props.retryHref ? <a href={props.retryHref} /> : undefined}
+        onClick={props.onRetry}
+      >
+        Try again
+      </Button>
+    );
+  };
   if (props.outside === "standalone") {
     return (
       <main className={styles.standalone}>
         <div className={styles.standaloneViewport}>
           <Logo />
           <div className={styles.standaloneMoment}>
-            {"onBack" in props ? (
+            {unavailable ? (
               <ErrorState
                 variant="generic"
                 title={unavailableAddressTitle}
                 detail={[]}
-                home={
-                  <Button
-                    variant="primary"
-                    size="page-action"
-                    onClick={props.onBack}
-                  >
-                    {props.backLabel ?? "Go back"}
-                  </Button>
-                }
+                home={back("page-action")}
               />
             ) : (
               <ErrorState
                 variant={props.state}
                 appearance="shell"
                 detail={props.detail}
-                action={
-                  <Button
-                    variant="primary"
-                    size="page-action"
-                    onClick={props.onRetry}
-                  >
-                    Try again
-                  </Button>
-                }
+                action={retry("page-action")}
               />
             )}
           </div>
@@ -97,7 +122,7 @@ export function AddressStateView(props: AddressStateViewProps) {
     );
   }
 
-  if ("onBack" in props) {
+  if (unavailable) {
     if (props.outside) {
       return (
         <FocusedPage
@@ -108,11 +133,7 @@ export function AddressStateView(props: AddressStateViewProps) {
             <Logo size={props.outside === "decision" ? "lg" : undefined} />
           }
           trust={<Seal pose="not-found" size="moment" />}
-          primaryAction={
-            <Button size="lg" variant="primary" onClick={props.onBack}>
-              {props.backLabel ?? "Go back"}
-            </Button>
-          }
+          primaryAction={back("lg")}
           actionLayout="stack"
         />
       );
@@ -123,11 +144,7 @@ export function AddressStateView(props: AddressStateViewProps) {
           variant="generic"
           title={unavailableAddressTitle}
           detail={[]}
-          home={
-            <Button variant="primary" size="lg" onClick={props.onBack}>
-              {props.backLabel ?? "Go back"}
-            </Button>
-          }
+          home={back("lg")}
         />
       </div>
     );
@@ -135,11 +152,6 @@ export function AddressStateView(props: AddressStateViewProps) {
   const detail =
     props.detail ??
     (props.state === "offline" ? "Reconnect to load this page." : undefined);
-  const retry = (
-    <Button size="lg" variant="primary" onClick={props.onRetry}>
-      Try again
-    </Button>
-  );
   if (props.outside) {
     const decision = props.outside === "decision";
     return (
@@ -160,7 +172,7 @@ export function AddressStateView(props: AddressStateViewProps) {
             {detail ?? "Try again in a minute."}
           </FocusedPageLead>
         }
-        primaryAction={retry}
+        primaryAction={retry("lg")}
         actionLayout="stack"
       />
     );
@@ -172,7 +184,7 @@ export function AddressStateView(props: AddressStateViewProps) {
         appearance="shell"
         size={props.phone ? "compact" : "full"}
         detail={detail}
-        action={retry}
+        action={retry("lg")}
       />
       <VisuallyHidden role="status">{props.status}</VisuallyHidden>
     </div>

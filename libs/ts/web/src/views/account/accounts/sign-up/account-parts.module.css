@@ -1,0 +1,19 @@
+.fields {
+  --field-required-marker: none;
+  --auth-panel-fields-gap: 14px;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--auth-panel-fields-gap);
+}
+
+.codeInput {
+  font: var(--type-mono-md);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.noticeText {
+  display: block;
+  text-wrap: balance;
+}

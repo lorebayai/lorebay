@@ -1,15 +1,34 @@
 //! The live bus, streams and their routes.
 
-pub use bus::*;
 pub use config::*;
 pub use consumers::*;
+pub use hints::*;
+pub use hub::*;
+pub use in_process::*;
 pub use migration::*;
+pub use outbox::*;
+#[cfg(feature = "postgres")]
+pub use postgres::*;
 pub use routes::*;
 pub use state::*;
+pub use stream::*;
 
-mod bus;
 mod config;
 mod consumers;
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "sea-orm-cli emits columns in database order"
+)]
+mod entity;
+mod hints;
+mod hub;
+mod in_process;
 mod migration;
+mod outbox;
+#[cfg(any(feature = "postgres", test))]
+mod payload;
+#[cfg(feature = "postgres")]
+mod postgres;
 mod routes;
 mod state;
+mod stream;

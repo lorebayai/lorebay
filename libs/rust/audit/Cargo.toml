@@ -19,6 +19,7 @@ lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
 serde_json.workspace = true
+thiserror.workspace = true
 typed-builder.workspace = true
 uuid.workspace = true
 

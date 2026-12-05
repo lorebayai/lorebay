@@ -1,0 +1,140 @@
+import { requestAddress } from "@lorebay/ui/widget-content";
+import type { FileThumbnailPreview } from "@lorebay/ui/file-thumbnail";
+import type { MarkdownEntryLink } from "@lorebay/ui/markdown-view";
+import type { RequestKind } from "@lorebay/ui/request-chip";
+import type { OwnAgentApproval } from "./own-agent-approval/model";
+
+export type Section = "goals" | "tasks" | "knowledge";
+export type Target = {
+  spaceId: string;
+  section: Section;
+  title: string;
+  href?: string;
+  objectKey?: string;
+};
+
+export function ageText(minutes: number) {
+  if (minutes >= 1440) return `${String(Math.floor(minutes / 1440))} d`;
+  if (minutes >= 60) return `${String(Math.floor(minutes / 60))} h`;
+  return `${String(Math.max(1, minutes))} min`;
+}
+
+export type Option = { id: string; label: string; recommended?: boolean };
+
+export type Changes = readonly {
+  id: string;
+  title: string;
+  before: string;
+  after: string;
+}[];
+export type Settled = Readonly<
+  Record<string, { verb: "Approved" | "Declined"; reason: string } | undefined>
+>;
+export interface DecisionDetails {
+  pickedOptionId?: string;
+  reason?: string;
+  version?: number;
+  knowledge?: Settled;
+  message?: string;
+}
+export type Decide = (
+  verb: string,
+  answer: string,
+  pointer?: boolean,
+  details?: DecisionDetails,
+) => void | Promise<void>;
+
+export type ResultEvidence = {
+  preview?: FileThumbnailPreview;
+  checks?: { passed: number; total: number; claimed?: number };
+  fact?: string;
+};
+
+export type Request = {
+  id: string;
+  targetRequestId?: string;
+  assignedTo?: string;
+  askerSponsor?: string;
+  submittedVersion?: number;
+  kind: RequestKind;
+  asker: string;
+  age: string;
+  minutes: number;
+  question: string;
+  target: Target;
+  blocking?: boolean;
+  meanwhile?: string;
+  options?: readonly Option[];
+  requiresStepUp?: boolean;
+  stepUpHref?: string;
+  amount?: string;
+  payee?: string;
+  approvalPeriod?: string;
+  result?: ResultEvidence & { name: string };
+  changes?: Changes;
+  knowledgeEntries?: Readonly<Record<string, MarkdownEntryLink>>;
+  who?: string;
+  note?: string;
+  fold?: readonly Request[];
+  askBefore?: string;
+  goalAction?: "confirm" | "ownership" | "provide";
+  achievement?: {
+    checks: readonly {
+      key: string;
+      text: string;
+      by: string;
+      when: string;
+      proof: string;
+      spaceId?: string;
+      href?: string;
+      claim?: string;
+    }[];
+    effect: string;
+    spend: string;
+  };
+  goalFact?: { owner: string; passed: number; total: number; due: string };
+  person?: boolean;
+  due?: number;
+  effect?: string;
+  ownAgentApproval?: OwnAgentApproval;
+};
+
+export function needsStepUp(
+  request: Pick<Request, "requiresStepUp" | "stepUpHref">,
+) {
+  return Boolean(request.requiresStepUp || request.stepUpHref);
+}
+
+export function requestHref(
+  request: Pick<Request, "id" | "target" | "targetRequestId">,
+) {
+  const { href } = request.target;
+  if (!href) return;
+  return requestAddress({
+    id: request.targetRequestId ?? request.id,
+    target: { ...request.target, href },
+  });
+}
+
+export type Outcome = {
+  verb: string;
+  answer: string;
+  actor?: string;
+  channel?: string;
+  message?: string;
+};
+
+export type HeldPick = { until: number };
+
+export type Receipt = {
+  words: string;
+  detail?: string;
+  when: string;
+  trail?: {
+    answered: string;
+    pickedUp: string;
+    addressed: string;
+    href: string;
+  };
+  action?: { label: string; run: () => void };
+};

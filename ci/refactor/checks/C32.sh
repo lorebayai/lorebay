@@ -9,6 +9,7 @@ parameters=(
   client_id code_challenge code_challenge_method error error_description iss
   redirect_uri resource response_type scope state
   live_view space switcher
+  kind
 )
 areas=(
   account-deleted agents api appearance audit-log auth authorize c callback
