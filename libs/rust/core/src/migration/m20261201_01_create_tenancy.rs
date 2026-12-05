@@ -35,7 +35,7 @@ fn tenant_slug() -> TableCreateStatement {
         .table(SpaceTenantSlug::Table)
         .col(text(SpaceTenantSlug::Slug).primary_key())
         .col(uuid(SpaceTenantSlug::TenantId))
-        .col(timestamp_with_time_zone_null(SpaceTenantSlug::RetiredAt))
+        .col(timestamp_with_time_zone_null(SpaceTenantSlug::RetainedAt))
         .foreign_key(
             ForeignKey::create()
                 .from(SpaceTenantSlug::Table, SpaceTenantSlug::TenantId)

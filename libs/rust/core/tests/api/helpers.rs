@@ -13,7 +13,7 @@ use lorebay_core::{
     AgentFileCleanupError, AgentFileCompleted, AgentFileError, AgentFileRegistered,
     AgentFileRegistration, Caller, CallerResolver, CheckpointAdded, CreatedTask,
     DatabaseTransactions, DownloadRequest, DownloadSpec, FilePage, FileStorage, LibraryInterfaces,
-    LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace,
+    LibrarySettings, LibraryState, Membership, MembershipPage, NewAgentFile, NewSpace, NewTenant,
     OperationHandle, PageOptions, PersonDetails, Space, SpaceError, SpaceReference, SpaceRole,
     SpaceRoles, StoredFile, StoredFilePage, TaskFilters, TaskTarget, TaskTitle, Tenant,
     TenantDetails, TenantError, UploadRequest, UploadSpec, Write, WriteOperation, WriteRecord,
@@ -210,8 +210,13 @@ pub fn spawn_tenant(
     tokio::spawn(async move {
         let input =
             TenantDetails::new("Acme".to_owned(), "acme".to_owned().try_into().unwrap()).unwrap();
+        let input = NewTenant::builder()
+            .id(caller.tenant_id.clone())
+            .details(input)
+            .creator_person_id(caller.person_id.clone())
+            .build();
         state
-            .run_write(async |write| create_tenant(write, &caller, input).await)
+            .run_write(async |write| create_tenant(write, Some(&caller), input).await)
             .await
     })
 }
@@ -230,7 +235,16 @@ async fn initialize_tenant(fixture: &Fixture) {
     fixture
         .state
         .run_write_in_transaction(&transaction, async |write| {
-            create_tenant(write, &fixture.person, input).await?;
+            create_tenant(
+                write,
+                Some(&fixture.person),
+                NewTenant::builder()
+                    .id(fixture.person.tenant_id.clone())
+                    .details(input)
+                    .creator_person_id(fixture.person.person_id.clone())
+                    .build(),
+            )
+            .await?;
             add_person(
                 write,
                 &fixture.person.tenant_id,

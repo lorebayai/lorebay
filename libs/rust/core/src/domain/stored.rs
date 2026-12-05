@@ -9,7 +9,9 @@ pub(crate) fn require_stored_id(id: &str) -> Result<Uuid, DbErr> {
 
 /// None when a wire ID is malformed, so a lookup answers not found.
 pub(crate) fn stored_id(id: &str) -> Option<Uuid> {
-    Uuid::parse_str(id).ok()
+    Uuid::parse_str(id)
+        .ok()
+        .filter(|parsed| parsed.hyphenated().to_string() == id)
 }
 
 /// Unix milliseconds as UTC; a type error when outside the database time range.

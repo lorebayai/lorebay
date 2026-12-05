@@ -139,7 +139,7 @@ pub(super) enum SpaceTenant {
 
 #[derive(DeriveIden)]
 pub(super) enum SpaceTenantSlug {
-    RetiredAt,
+    RetainedAt,
     Slug,
     Table,
     TenantId,

@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::slice::from_ref;
 
+use lorebay_types::is_reserved;
 use sea_orm::{DatabaseTransaction, DbErr, IntoActiveModel, Set};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
@@ -47,6 +48,14 @@ impl TenantError {
 
 #[derive(Clone, Debug, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+pub struct NewTenant {
+    pub id: String,
+    pub details: TenantDetails,
+    pub creator_person_id: String,
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
 pub struct Tenant {
     pub id: String,
     pub name: String,
@@ -74,27 +83,34 @@ pub struct TenantSlugAvailability {
     pub suggestion: Option<String>,
 }
 
-/// The product authorizes creation and supplies the new tenant ID in the caller.
+/// The server supplies the tenant ID and its creator's person ID; no caller means no actor.
 pub async fn create_tenant(
     write: &mut Write<'_>,
-    caller: &Caller,
-    input: TenantDetails,
+    caller: Option<&Caller>,
+    input: NewTenant,
 ) -> Result<Tenant, TenantError> {
-    write.begin_operation(Some(caller))?;
+    write.begin_operation(caller)?;
     write.require_first_operation()?;
-    caller.person()?;
+    if let Some(caller) = caller {
+        caller.person()?;
+    }
     let now = now_millis()?;
     let repository = TenantRepository::builder()
         .connection(write.transaction())
         .build();
     let model = space_tenant::Model {
-        id: require_stored_id(&caller.tenant_id)?,
-        name: input.name,
-        slug: input.slug.0,
-        creator_person_id: require_stored_id(&caller.person_id)?,
+        id: require_stored_id(&input.id)?,
+        name: input.details.name,
+        slug: input.details.slug.0,
+        creator_person_id: require_stored_id(&input.creator_person_id)?,
         created_at: stored_time(now)?,
         next_space_number: 1,
     };
+    TenantSlugRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .lock(&model.slug)
+        .await?;
     if repository.insert(model.clone().into_active_model()).await? == 0 {
         return Err(TenantError::IdTaken);
     }
@@ -104,33 +120,40 @@ pub async fn create_tenant(
     Ok(model.into())
 }
 
-/// The product authorizes renaming the caller's tenant before entering the library.
+/// The server authorizes renaming the given tenant; no caller means no actor.
 pub async fn rename_tenant(
     write: &mut Write<'_>,
-    caller: &Caller,
+    caller: Option<&Caller>,
+    tenant_id: &str,
     input: TenantDetails,
 ) -> Result<Tenant, TenantError> {
-    write.begin_operation(Some(caller))?;
-    caller.person()?;
+    write.begin_operation(caller)?;
+    if let Some(caller) = caller {
+        caller.person()?;
+    }
     let repository = TenantRepository::builder()
         .connection(write.transaction())
         .build();
     repository
-        .by_id(&caller.tenant_id)
+        .by_id(tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
     write.require_first_operation()?;
     let tenant = repository
-        .lock_by_id(&caller.tenant_id)
+        .lock_by_id(tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
     if tenant.slug != input.slug.0 {
-        // Claim first: a refused current slug must not wait while holding another slug's lock.
+        TenantSlugRepository::builder()
+            .connection(write.transaction())
+            .build()
+            .lock(&input.slug.0)
+            .await?;
         claim_slug(write.transaction(), &input.slug.0, &tenant.id.to_string()).await?;
         TenantSlugRepository::builder()
             .connection(write.transaction())
             .build()
-            .retire(&tenant.slug, &tenant.id.to_string(), now_millis()?)
+            .retain(&tenant.slug, &tenant.id.to_string(), now_millis()?)
             .await?;
     }
     let mut model = tenant.into_active_model();
@@ -212,11 +235,7 @@ pub async fn tenant_slug_availability(
     let repository = TenantSlugRepository::builder()
         .connection(transaction)
         .build();
-    let taken = repository
-        .by_slugs(from_ref(&slug.0))
-        .await?
-        .into_iter()
-        .any(|mapping| mapping.retired_at.is_none());
+    let taken = !repository.by_slugs(from_ref(&slug.0)).await?.is_empty();
     Ok(TenantSlugAvailability {
         available: !taken,
         suggestion: if taken {
@@ -269,12 +288,11 @@ async fn suggest_slug(
             .by_slugs(&candidates)
             .await?
             .into_iter()
-            .filter(|mapping| mapping.retired_at.is_none())
             .map(|mapping| mapping.slug)
             .collect();
         if let Some(candidate) = candidates
             .into_iter()
-            .find(|candidate| !taken.contains(candidate))
+            .find(|candidate| !taken.contains(candidate) && !is_reserved(candidate))
         {
             return Ok(candidate);
         }

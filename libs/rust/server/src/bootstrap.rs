@@ -1,6 +1,7 @@
 use lorebay_auth::TENANT_ID;
 use lorebay_core::{
-    Caller, LibraryState, TenantDetails, TenantError, create_tenant, rename_tenant, tenants_by_id,
+    Caller, LibraryState, NewTenant, TenantDetails, TenantError, create_tenant, rename_tenant,
+    tenants_by_id,
 };
 use sea_orm::{DatabaseConnection, TransactionTrait};
 
@@ -32,13 +33,20 @@ pub(crate) async fn initialize_tenant(
     if let Some(tenant) = existing.remove(TENANT_ID) {
         if tenant.slug != slug || tenant.name != name {
             state
-                .run_write(async |write| rename_tenant(write, &caller, input).await)
+                .run_write(async |write| {
+                    rename_tenant(write, Some(&caller), TENANT_ID, input).await
+                })
                 .await?;
         }
         return Ok(());
     }
+    let input = NewTenant::builder()
+        .id(TENANT_ID)
+        .details(input)
+        .creator_person_id(creator)
+        .build();
     match state
-        .run_write(async |write| create_tenant(write, &caller, input).await)
+        .run_write(async |write| create_tenant(write, Some(&caller), input).await)
         .await
     {
         Ok(_) | Err(TenantError::IdTaken) => Ok(()),

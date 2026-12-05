@@ -1,8 +1,8 @@
+use lorebay_types::is_reserved;
 use thiserror::Error;
 
-pub const TENANT_NAME_MAX_BYTES: usize = 256;
+pub const TENANT_NAME_MAX_CHARS: usize = 100;
 pub const TENANT_SLUG_MAX_BYTES: usize = 63;
-pub const TENANT_SLUG_MIN_BYTES: usize = 3;
 
 #[derive(Debug, Error)]
 #[non_exhaustive]
@@ -10,10 +10,10 @@ pub enum TenantInputError {
     #[error("Must not be empty.")]
     EmptyName,
     #[error(
-        "Use {TENANT_SLUG_MIN_BYTES} to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
+        "Use 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens, starting and ending with a letter or digit."
     )]
     InvalidSlug,
-    #[error("Must be at most {TENANT_NAME_MAX_BYTES} UTF-8 bytes.")]
+    #[error("Must be at most {TENANT_NAME_MAX_CHARS} characters.")]
     NameTooLong,
     #[error("This tenant slug is reserved.")]
     ReservedSlug,
@@ -30,7 +30,7 @@ impl TenantDetails {
         if name.trim().is_empty() {
             return Err(TenantInputError::EmptyName);
         }
-        if name.len() > TENANT_NAME_MAX_BYTES {
+        if name.chars().count() > TENANT_NAME_MAX_CHARS {
             return Err(TenantInputError::NameTooLong);
         }
         Ok(Self { name, slug })
@@ -52,32 +52,9 @@ impl TryFrom<String> for TenantSlug {
         {
             return Err(TenantInputError::InvalidSlug);
         }
-        if value.len() < TENANT_SLUG_MIN_BYTES || RESERVED_TENANT_SLUGS.contains(&value.as_str()) {
+        if is_reserved(&value) {
             return Err(TenantInputError::ReservedSlug);
         }
         Ok(Self(value))
     }
 }
-
-const RESERVED_TENANT_SLUGS: &[&str] = &[
-    "home",
-    "inbox",
-    "feed",
-    "agents",
-    "settings",
-    "login",
-    "api",
-    "pricing",
-    "account",
-    "account-deleted",
-    "invitations",
-    "notifications",
-    "sign-in",
-    "sign-up",
-    "forgot-password",
-    "auth",
-    "privacy",
-    "terms",
-    "healthz",
-    "readyz",
-];

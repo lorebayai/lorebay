@@ -8,7 +8,7 @@ pub struct Model {
     #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
     pub slug: String,
     pub tenant_id: Uuid,
-    pub retired_at: Option<DateTimeWithTimeZone>,
+    pub retained_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

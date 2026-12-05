@@ -2,10 +2,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use lorebay_config::{SectionSources, SectionsError, load_sections};
-use lorebay_core::{
-    TENANT_NAME_MAX_BYTES, TENANT_SLUG_MAX_BYTES, TENANT_SLUG_MIN_BYTES, TenantInputError,
-    TenantSlug,
-};
+use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::DatabaseOptions;
 use lorebay_types::Secret;
 use serde::Deserialize;
@@ -219,7 +216,7 @@ impl ServerConfig {
 
     fn validate_org(&self) -> Result<(), SectionsError> {
         let slug_reason = format!(
-            "use a nonreserved slug of {TENANT_SLUG_MIN_BYTES} to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
+            "use a nonreserved slug of 1 to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
         );
         if let Some(slug) = &self.org.slug {
             TenantSlug::try_from(slug.clone()).map_err(|_| invalid("org.slug", slug_reason))?;
@@ -228,7 +225,7 @@ impl ServerConfig {
             Some(name) if name.trim().is_empty() => {
                 return Err(invalid("org.name", TenantInputError::EmptyName.to_string()));
             }
-            Some(name) if name.len() > TENANT_NAME_MAX_BYTES => {
+            Some(name) if name.chars().count() > TENANT_NAME_MAX_CHARS => {
                 return Err(invalid(
                     "org.name",
                     TenantInputError::NameTooLong.to_string(),

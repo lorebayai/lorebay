@@ -13,6 +13,10 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- A tenant's name may have up to 100 characters.
+- A slug held by one namespace, current or retained, is refused to every
+  other.
+- Existing databases must be recreated: the tenancy tables changed.
 - **Breaking:** `lorebayd` groups identity, storage, jobs, telemetry, org
   and HTTP configuration into sections. `logging.level` is replaced by
   `telemetry.log_filter`; environment variables use `LOREBAY__`.
@@ -52,7 +56,9 @@ that depends on a crate under `libs/rust/` can observe.
   memberships. Existing databases must be recreated; there is no upgrade step.
 - **Breaking:** `tenant_slug` becomes `org.slug`, beside `org.name`; they
   default to `team` and `Team`, and a start that uses a default says so in
-  its output. A reserved slug refuses startup naming the key. A changed
+  its output. A tenant slug has 1 to 63 lowercase ASCII letters, digits or
+  hyphens; a reserved word, or any word of one or two characters, is
+  refused, and a reserved `org.slug` refuses startup naming the key. A changed
   name or slug renames the same org at the next start. `org.bootstrap`, on
   by default, can turn bootstrap off; then a users file refuses startup
   naming `users_file`. An empty users file also refuses startup naming
@@ -64,6 +70,7 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- IDs are accepted only in the canonical lowercase, hyphenated form.
 - `lorebayd` waits up to 30 seconds for a pool connection and returns 503
   `server.timeout` with `Retry-After: 1` when acquisition times out.
 - `lorebay` allows 35 seconds for a server request so it can receive a pool
@@ -76,6 +83,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `create_tenant` takes a `NewTenant` with the tenant ID and
+  the creator, and an optional caller; `rename_tenant` takes the tenant
+  ID and an optional caller.
+- **Breaking:** `TENANT_NAME_MAX_BYTES` and `TENANT_SLUG_MIN_BYTES` are gone;
+  `TENANT_NAME_MAX_CHARS` is added; `TenantSlug` refuses words on
+  `lorebay_types::reserved`.
 - **Breaking:** `lorebay-config` removes `load_config`, `ConfigSources` and
   `ConfigError`; use `load_sections` and `SectionsError`.
 - **Breaking:** `lorebay-telemetry` removes `LoggingConfig`, `LoggingError`
