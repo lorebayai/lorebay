@@ -98,6 +98,7 @@ import {
   stateRequests,
   stateResolved,
   updates,
+  updateKinds,
   waitingOnPeople,
   type OwnAgentCase,
   type OwnAgentState,
@@ -236,6 +237,50 @@ function filtersFor(state: InboxStoryState): FilterSelections {
     return { space: ["crew"], kind: ["Results and tasks"], agent: ["Harbor"] };
   return {};
 }
+
+function matches(filters: FilterSelections, key: string, value = "") {
+  return !filters[key]?.length || filters[key].includes(value);
+}
+
+function queueMatches(filters: FilterSelections, request: Request) {
+  return (
+    matches(filters, "space", request.target.spaceId) &&
+    matches(filters, "kind", request.kind) &&
+    matches(filters, "agent", request.asker)
+  );
+}
+
+function activityMatches(
+  filters: FilterSelections,
+  activity: Activity,
+  unread: ReadonlySet<string>,
+) {
+  return (
+    matches(filters, "space", activity.space) &&
+    matches(filters, "kind", activity.group) &&
+    matches(filters, "agent", activity.by) &&
+    (!filters.unread?.length || unread.has(activity.id))
+  );
+}
+
+function rankRequest(a: Request, b: Request, order: InboxOrder) {
+  return (
+    Number(Boolean(b.blocking)) - Number(Boolean(a.blocking)) ||
+    (order === "space"
+      ? a.target.spaceId.localeCompare(b.target.spaceId)
+      : 0) ||
+    (order === "kind" ? a.kind.localeCompare(b.kind) : 0) ||
+    (order === "oldest" ? 0 : (a.due ?? Infinity) - (b.due ?? Infinity)) ||
+    b.minutes - a.minutes
+  );
+}
+
+const requestVerbs = {
+  Question: "answer",
+  Approval: "approve",
+  Review: "review",
+  "Goal decision": "decide",
+} as const;
 
 const pick: Outcome = { verb: "Answered", answer: "Use the Rule as written" };
 const elsewhere: Outcome = {
@@ -777,6 +822,77 @@ export function InboxStory({
   const waiting = source.filter((request) =>
     requestWaits(request, outcomes, held),
   );
+  const visibleRequests = source
+    .filter((request) => queueMatches(filters, request))
+    .sort((a, b) => rankRequest(a, b, order));
+  const activities = [
+    ...new Map(
+      [
+        ...source
+          .filter(
+            (request) =>
+              requestWaits(request, outcomes, held) ||
+              recentOutcomes.has(request.id),
+          )
+          .map((request) =>
+            requestActivity(
+              request,
+              outcomes[request.id],
+              Boolean(held[request.id]),
+            ),
+          ),
+        ...records,
+        ...assignmentHistory,
+        ...standaloneHistory,
+        ...resolved,
+      ].map((item) => [item.id, item]),
+    ).values(),
+  ]
+    .filter((item) => activityMatches(filters, item, unread))
+    .sort((a, b) =>
+      order === "oldest" ? b.minutes - a.minutes : a.minutes - b.minutes,
+    );
+  const markThrough = activities.find(({ id }) => unread.has(id))?.id;
+  const filterAgents = new Set([
+    ...source.flatMap((request) => [
+      request.asker,
+      ...(request.fold?.map(({ asker }) => asker) ?? []),
+    ]),
+    ...records.flatMap(({ by }) => (by ? [by] : [])),
+  ]);
+  const filterChoices = [
+    {
+      id: "space",
+      label: "Space",
+      options: Object.entries(currentSpaces).map(([value, { name }]) => ({
+        value,
+        label: name,
+      })),
+    },
+    {
+      id: "kind",
+      label: "Kind",
+      options: (tab === "all" ? updateKinds : Object.keys(requestVerbs)).map(
+        (value) => ({ value, label: value }),
+      ),
+    },
+    {
+      id: "agent",
+      label: "Agent",
+      options: [...filterAgents]
+        .sort()
+        .map((value) => ({ value, label: value })),
+    },
+    ...(tab === "all"
+      ? [
+          {
+            id: "unread",
+            label: "Read status",
+            options: [{ value: "yes", label: "Unread only" }],
+          },
+        ]
+      : []),
+  ];
   const frame = {
     ...routeScope,
     rail: sample.rail,
@@ -899,14 +1015,16 @@ export function InboxStory({
         )}
         singleKeyShortcuts={singleKeyShortcuts}
         onSingleKeyShortcutsChange={onSingleKeyShortcutsChange}
-        requests={source}
+        requests={visibleRequests}
         outcomes={outcomes}
         heldPicks={held}
         recentOutcomes={recentOutcomes}
         settledChanges={settled}
         addressedActivity={addressed}
-        updates={[...records, ...assignmentHistory, ...standaloneHistory]}
-        resolved={resolved}
+        updates={activities}
+        resolved={resolved.filter(
+          ({ request }) => !request || queueMatches(filters, request),
+        )}
         unread={unread}
         spaces={currentSpaces}
         actors={actors}
@@ -929,6 +1047,15 @@ export function InboxStory({
         }
         tab={tab}
         filters={filters}
+        filterChoices={filterChoices}
+        markThrough={markThrough}
+        head={{
+          blocking: waiting.filter(({ blocking }) => blocking).length,
+          verbs: Object.entries(requestVerbs).map(([kind, verb]) => ({
+            verb,
+            count: waiting.filter((request) => request.kind === kind).length,
+          })),
+        }}
         order={order}
         selected={selected}
         status={status}
@@ -942,7 +1069,11 @@ export function InboxStory({
         receiptTrails={receiptTrails}
         notes={notes}
         takenBack={takenBack}
-        alsoDecide={!linkedQueue && source.length > 0 ? [also] : undefined}
+        alsoDecide={
+          !linkedQueue && source.length > 0 && queueMatches(filters, also)
+            ? [also]
+            : undefined
+        }
         chatHints={chatHints}
         management={management}
         answerDays={answerDays}
@@ -1087,8 +1218,9 @@ export function InboxStory({
             return changed;
           });
         }}
-        onMarkAllRead={() => {
-          setUnread(new Set());
+        onMarkAllRead={({ namespaceId, id }) => {
+          if (namespaceId === world.org.slug && id === markThrough)
+            setUnread(new Set());
         }}
         onLoadOlder={() => {
           setOlder("loading");

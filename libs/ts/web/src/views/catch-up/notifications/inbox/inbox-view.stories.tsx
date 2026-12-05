@@ -244,14 +244,31 @@ export const SearchNamesPhone = {
 };
 
 export const FiltersPhone: Story = {
-  ...scenario("all", true, "Filters on a phone"),
+  ...scenario("all", true),
+  name: "Filters on a phone",
   play: async ({ canvas, canvasElement, userEvent }) => {
-    await userEvent.click(canvas.getByRole("button", { name: /filters/i }));
     await expect(
-      await within(canvasElement.ownerDocument.body).findByRole("dialog", {
-        name: "Filters",
-      }),
+      canvas.getByRole("button", { name: "Mark all read" }),
     ).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: "Filters" }));
+    const sheet = await within(canvasElement.ownerDocument.body).findByRole(
+      "dialog",
+      { name: "Filters" },
+    );
+    await expect(sheet).toBeVisible();
+    await expect(
+      within(sheet).getByRole("button", { name: "Apply filters" }),
+    ).toBeEnabled();
+  },
+};
+
+export const MarkAllRead: Story = {
+  ...scenario("all"),
+  name: "Mark all Inbox updates read",
+  play: async ({ canvas, userEvent }) => {
+    const mark = canvas.getByRole("button", { name: "Mark all read" });
+    await userEvent.click(mark);
+    await expect(mark).not.toBeInTheDocument();
   },
 };
 
@@ -334,12 +351,14 @@ export const ProductRequestRefused: Story = {
     kind: "three",
     refuseFirstApproval: true,
   }),
+  name: "Your agent's product request refused",
   play: async ({ canvas, userEvent }) => {
     const approve = canvas.getByRole("button", { name: /approve.*3/i });
     await userEvent.click(approve);
-    await expect(
-      await canvas.findByText(/This request is still open/),
-    ).toBeVisible();
+    const errors = await canvas.findAllByText(/This request is still open/);
+    await expect(errors.some((error) => error.closest('[role="alert"]'))).toBe(
+      true,
+    );
     await expect(approve).toBeEnabled();
   },
 };

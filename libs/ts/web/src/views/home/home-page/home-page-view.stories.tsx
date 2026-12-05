@@ -1,5 +1,5 @@
 import { expect, waitFor, within } from "storybook/test";
-import { useRef, useState, type ComponentProps } from "react";
+import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation, sharedFrame } from "../../../sample/frame";
@@ -11,7 +11,7 @@ import { useSpaceStorySession } from "../../../sample/story-session";
 import { writeSpaceAnswer } from "../../../sample/space-story-route";
 import { widget } from "./catalog";
 import { HomePageView } from "./home-page-view";
-import type { HomeLayout, HomeQueue } from "./model";
+import type { HomeActionScope, HomeLayout, HomeQueue } from "./model";
 import { states } from "../../../sample/home";
 import { HomeStory } from "../../../sample/home-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -388,11 +388,14 @@ export const SinceYouLookedByGoalPhone: Story = {
   name: "Since you looked · By goal in a space on a phone",
 };
 
-async function attemptHomePin({
-  canvas,
-  canvasElement,
-  userEvent,
-}: Parameters<NonNullable<Story["play"]>>[0]) {
+async function attemptHomePin(
+  {
+    canvas,
+    canvasElement,
+    userEvent,
+  }: Parameters<NonNullable<Story["play"]>>[0],
+  phone = false,
+) {
   const page = within(canvasElement.ownerDocument.body);
   const goal = requiredFixture(
     canvas
@@ -402,10 +405,14 @@ async function attemptHomePin({
   );
   await userEvent.click(goal);
   await userEvent.click(
-    await canvas.findByRole("button", { name: /pin targets for/i }),
+    await canvas.findByRole("button", {
+      name: phone ? "Goal actions" : /pin targets for/i,
+    }),
   );
   await userEvent.click(
-    await page.findByRole("menuitemcheckbox", { name: "Pin to Home" }),
+    await page.findByRole(phone ? "button" : "menuitemcheckbox", {
+      name: "Pin to Home",
+    }),
   );
   await expect(
     await page.findByText(/Home holds up to 100 pins/),
@@ -422,7 +429,7 @@ export const HomePinLimit: Story = {
 export const HomePinLimitPhone: Story = {
   ...story("default", true),
   name: "Home already has 100 pins on a phone",
-  play: attemptHomePin,
+  play: async (context) => attemptHomePin(context, true),
   render: () => <SpaceOverviewStory state="home-pin-limit" phone />,
 };
 
@@ -490,15 +497,36 @@ function homeProps(): Pick<
 
 function HomeUndoStory({ refuse = false }: { refuse?: boolean }) {
   const session = useSpaceStorySession([]);
-  const [receipt, setReceipt] = useState<HomeQueue["latestReceipt"]>();
+  const [held, setHeld] = useState<{ id: string; text: string }>();
   const [phase, setPhase] = useState<"ready" | "stale">("ready");
   const [calls, setCalls] = useState<readonly string[]>([]);
   const [preStaleCount, setPreStaleCount] = useState<number>();
   const started = useRef(0);
+  const undo = useCallback(
+    (scope: HomeActionScope) => {
+      started.current += 1;
+      const undone = writeSpaceAnswer(
+        session,
+        crewQuestion,
+        "default",
+        undefined,
+      );
+      setCalls((current) => [
+        ...current,
+        `${scope.namespaceId} · ${crewQuestion.target.spaceId} · ${crewQuestion.id} · ${undone.kind}`,
+      ]);
+      if (undone.kind !== "undone") return false;
+      setHeld(undefined);
+      return true;
+    },
+    [session],
+  );
   const queue: HomeQueue = {
     requests: [crewQuestion],
-    pending: new Set(receipt ? [] : [crewQuestion.id]),
-    receipts: receipt ? { [crewQuestion.id]: receipt } : undefined,
+    pending: new Set(held ? [] : [crewQuestion.id]),
+    receipts: held
+      ? { [crewQuestion.id]: { ...held, onUndo: undo } }
+      : undefined,
     onAnswer: (request, answer, held, optionId, scope) => {
       if (
         scope.namespaceId !== world.org.slug ||
@@ -518,25 +546,9 @@ function HomeUndoStory({ refuse = false }: { refuse?: boolean }) {
         },
       );
       if (result.kind !== "held") return false;
-      setReceipt({
+      setHeld({
         id: `${crewQuestion.id}:${String(result.until)}`,
         text: `Answered ${result.outcome.answer}`,
-        onUndo: (acceptedScope) => {
-          started.current += 1;
-          const undone = writeSpaceAnswer(
-            session,
-            request,
-            "default",
-            undefined,
-          );
-          setCalls((current) => [
-            ...current,
-            `${acceptedScope.namespaceId} · ${request.target.spaceId} · ${request.id} · ${undone.kind}`,
-          ]);
-          if (undone.kind !== "undone") return false;
-          setReceipt(undefined);
-          return true;
-        },
       });
       return true;
     },
@@ -717,8 +729,10 @@ export const StorageByGoal: Story = {
       homeData.goals.find(({ key }) => key === "G-1"),
       "Crew launch goal",
     );
-    await expect(canvas.getByText(goal.name, { exact: true })).toBeVisible();
-    await expect(canvas.getByText("Crew launch webinar")).toBeVisible();
-    await expect(canvas.getByText("Files outside a goal")).toBeVisible();
+    const rows = canvas.getAllByRole("listitem");
+    await expect(rows).toHaveLength(3);
+    await expect(rows[0]).toHaveTextContent(`${goal.name}26 GB`);
+    await expect(rows[1]).toHaveTextContent("Crew launch webinar16 GB");
+    await expect(rows[2]).toHaveTextContent("Files outside a goal11 GB");
   },
 };

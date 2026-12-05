@@ -221,7 +221,7 @@ export const RecordsDecision: Story = {
       await canvas.findByText("Launch material shared"),
     ).toBeVisible();
     await expect(
-      canvas.getByRole("button", { name: "Back to Inbox" }),
+      canvas.getByRole("link", { name: "Back to Inbox" }),
     ).toHaveAttribute("href", stepUpLinks.inbox);
   },
 };

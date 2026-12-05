@@ -122,7 +122,7 @@ async function keepAndRetry(
   await userEvent.selectOptions(outcome, "offline");
   await userEvent.click(canvas.getByRole("button", { name: off }));
   await expect(
-    await canvas.findByText(/offline/i, { selector: "p" }),
+    await canvas.findByText(/offline, so nothing was sent/i),
   ).toBeVisible();
   await expect(canvas.getByText("Mock preference writes: 0")).toBeVisible();
   await userEvent.selectOptions(outcome, "works");

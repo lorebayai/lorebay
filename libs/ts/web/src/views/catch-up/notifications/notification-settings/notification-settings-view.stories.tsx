@@ -162,7 +162,7 @@ export const PreferencesAfterReconnect: Story = {
   play: async ({ canvas, userEvent }) => {
     const digest = canvas.getByRole("switch", { name: "Send the digest" });
     await expect(digest).toBeDisabled();
-    await userEvent.click(canvas.getByRole("button", { name: "Retry" }));
+    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
     await expect(digest).toBeEnabled();
     await userEvent.click(digest);
     await expect(digest).not.toBeChecked();

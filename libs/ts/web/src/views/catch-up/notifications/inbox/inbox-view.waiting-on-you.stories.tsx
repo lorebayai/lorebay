@@ -559,19 +559,47 @@ export const AcceptedAnswerSurvivesUnmount: Story = {
   },
 };
 
+function FoldedInbox() {
+  const [binding, setBinding] = useState<string>();
+  return (
+    <>
+      <InboxStory
+        state="folds"
+        onDecisionAttempt={(subject, decision) => {
+          setBinding(
+            [
+              subject.spaceId,
+              subject.id,
+              decision.targetId,
+              decision.version,
+            ].join(" · "),
+          );
+        }}
+      />
+      <output aria-label="Selected request binding">{binding}</output>
+    </>
+  );
+}
+
 export const FoldedRequestAnswer: Story = {
-  ...scenario("folds", false, "Answer a folded request"),
+  ...scenario("folds"),
+  name: "Answer a folded request",
+  render: () => <FoldedInbox />,
   play: async ({ canvas, userEvent }) => {
     const child = await canvas.findByRole("button", {
       name: /translated FAQ/i,
     });
     await userEvent.click(child);
-    await expect(await canvas.findByText(/R-F12/)).toBeVisible();
+    await expect(
+      await canvas.findByRole("heading", { name: /translated FAQ/i }),
+    ).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: /Include it/i }));
     await expect(
       await canvas.findByRole("button", { name: "Undo" }),
     ).toBeVisible();
-    await expect(canvas.getByText(/Answered.*Include it/)).toBeVisible();
+    await expect(
+      canvas.getByLabelText("Selected request binding"),
+    ).toHaveTextContent(/^crew · R-F12 · R-F12 · 1$/);
     await userEvent.click(canvas.getByRole("button", { name: "Undo" }));
     await expect(
       await canvas.findByRole("button", { name: /Include it/i }),
@@ -585,10 +613,10 @@ export const ConfirmResearchGoal: Story = {
     await userEvent.click(
       await canvas.findByRole("button", { name: /Confirm achieved/i }),
     );
-    await expect(await canvas.findByText(/Confirmed/)).toBeVisible();
+    await expect(await canvas.findByText(/confirmed Achieved/i)).toBeVisible();
     await userEvent.click(
       canvas.getByRole("link", {
-        name: /G-2|Finish discovery|Customer research/i,
+        name: /Q4 customer stories/i,
       }),
     );
     await expect(

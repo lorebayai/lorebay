@@ -386,10 +386,23 @@ function toolCopy(
     ...story("home-setup", name),
     beforeEach: refuseClipboard,
     play: async ({ canvas, userEvent }) => {
-      if (options.connect)
+      if (options.connect) {
         await userEvent.click(
-          canvas.getByRole("button", { name: "Connect a tool" }),
+          canvas.getByRole("button", { name: /^Claude Code/i }),
         );
+        await userEvent.click(
+          canvas.getByRole("button", { name: "Copy the command" }),
+        );
+        await userEvent.click(
+          await canvas.findByRole("button", { name: "I copied it" }),
+        );
+        await userEvent.click(
+          await canvas.findByRole("button", { name: "Check connection" }),
+        );
+        await userEvent.click(
+          await canvas.findByRole("button", { name: "Connect another tool" }),
+        );
+      }
       await userEvent.click(canvas.getByRole("button", { name: tool }));
       if (options.admin)
         await userEvent.click(
@@ -418,7 +431,7 @@ export const ConnectorNameCopyRefused = toolCopy(
 export const ConnectorAddressCopyRefused = toolCopy(
   "Connector address copy refused",
   /Claude app/i,
-  "Copy connector address",
+  "Copy address",
   /lorebay\.example\.com/,
   { counted: true },
 );
@@ -439,14 +452,14 @@ export const ToolAddressCopyRefused = toolCopy(
 export const SetupCommandCopyRefused = toolCopy(
   "Setup command copy refused",
   /^Claude Code/i,
-  "Copy command",
+  "Copy the command",
   /claude plugin install lorebay/,
   { counted: true },
 );
 export const ConnectionCommandCopyRefused = toolCopy(
   "Connection command copy refused",
-  /^Claude Code/i,
+  /^Codex/i,
   "Copy the command",
-  /claude plugin install lorebay/,
+  /codex mcp add lorebay/,
   { connect: true, counted: true },
 );
