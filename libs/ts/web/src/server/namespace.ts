@@ -16,7 +16,7 @@ import { firstPathSegment } from "../routes/namespace";
 import { namespaceHeader, requestAddress, webAddress } from "./address";
 import { call, WebApiError } from "./caller";
 import { readDiscovery } from "./discovery";
-import { endSessionOnRefusal } from "./session";
+import { endSessionOnRefusal, sessionRefusalAddress } from "./session";
 import { tenantCookie } from "./session-cookie";
 
 type Namespace = z.output<typeof listNamespaces.answer>["items"][number];
@@ -140,11 +140,30 @@ export async function resolveNamespace(
   async function unknownNamespace(
     coreDenied?: true,
   ): Promise<NamespaceResolution> {
-    const move =
-      currentId &&
-      (await lostAddress(await listOnce(), currentId, bases, surfaces));
-    if (!move && coreDenied) return { kind: "unknown", coreDenied };
-    return move ? { kind: "move", address: move } : { kind: "unknown" };
+    const unknown: NamespaceResolution = coreDenied
+      ? { kind: "unknown", coreDenied }
+      : { kind: "unknown" };
+    if (!currentId) return unknown;
+    try {
+      const move = await lostAddress(
+        await listOnce(),
+        currentId,
+        bases,
+        surfaces,
+      );
+      return move ? { kind: "move", address: move } : unknown;
+    } catch (error) {
+      if (
+        coreDenied &&
+        error instanceof WebApiError &&
+        !sessionRefusalAddress(bases, error, address) &&
+        (error.kind !== "problem" ||
+          error.status >= 500 ||
+          error.status === 429)
+      )
+        return unknown;
+      throw error;
+    }
   }
   let slug = requested;
   if (slug === null) {
