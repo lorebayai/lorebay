@@ -65,13 +65,15 @@ export function FocusedConfirmation({ submission, ...props }: FocusedProps) {
     props.targetId,
     subject.kind === "goal" ? goalProofKey(subject) : undefined,
   );
-  if (!scope.canRead || subject.kind !== "goal")
+  const { spaceId } = scope;
+  if (!scope.canRead || !spaceId || subject.kind !== "goal")
     return <StepUpView {...props} />;
   return (
     <ScopedConfirmation
       key={viewStateKey(binding, scope.canDecide, scope.proofAccessKey)}
       {...props}
       scope={scope}
+      spaceId={spaceId}
       submission={submission}
     />
   );
@@ -84,6 +86,7 @@ function ScopedConfirmation({
   ...props
 }: FocusedProps & {
   scope: ReturnType<typeof useStepUpScope>;
+  spaceId: string;
 }) {
   const { request } = view;
   const { subject } = request;

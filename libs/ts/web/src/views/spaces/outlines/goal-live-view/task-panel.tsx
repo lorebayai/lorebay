@@ -2,6 +2,7 @@
 
 import { Button } from "@lorebay/ui/button";
 import { ChevronLeft, ChevronRight } from "lucide-react";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import { openThing } from "./chapter-panel";
 import { siblings, type TaskDestination, type Thing } from "./records";
 import css from "./panel-content.module.css";
@@ -39,6 +40,9 @@ export function TaskLinks({
         size="page-action"
         render={thing.href ? <a href={thing.href} /> : undefined}
         disabled={!thing.href}
+        onClick={(event) => {
+          if (thing.href) followRouteLink(event, thing.href, view.navigate);
+        }}
         trailingIcon={ChevronRight}
       >
         Open task

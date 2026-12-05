@@ -17,7 +17,7 @@ import { Paper } from "@lorebay/ui/result-reader";
 import { Modal } from "@lorebay/ui/space-list";
 import { ArrowUpRight, ChevronRight, EyeOff } from "lucide-react";
 import type { FileRecord } from "./files-model";
-import { Pips } from "./frame";
+import { Pips, TaskLink } from "./frame";
 import { TestedRows } from "./tested-tab";
 import { checkedWords, type TaskView } from "./use-task";
 import decisionCss from "./decision.module.css";
@@ -196,7 +196,7 @@ function ReviewBody({
       {summary && <CardTitle>{summary}</CardTitle>}
       {tested && <ReviewChecks {...tested} />}
       {evidence && (
-        <a
+        <TaskLink
           className={evidence.task ? decisionCss.evidenceRow : undefined}
           href={evidence.href}
         >
@@ -209,7 +209,7 @@ function ReviewBody({
           ) : (
             evidence.title
           )}
-        </a>
+        </TaskLink>
       )}
       {files && (
         <>

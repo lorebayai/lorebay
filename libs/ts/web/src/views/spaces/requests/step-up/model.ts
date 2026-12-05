@@ -250,7 +250,11 @@ type Provenance = {
   id: string;
   requestKey?: string;
   namespace: string;
-  target: Target & { space?: string; objectId?: string };
+  target: Pick<Target, "title" | "href" | "objectKey"> &
+    Partial<Pick<Target, "section" | "spaceId">> & {
+      space?: string;
+      objectId?: string;
+    };
   asker: Actor;
   age?: string;
   openedFrom?: string;
@@ -341,10 +345,10 @@ export function ruleReviewFor(request: StepUpRequest) {
   if (request.subject.kind !== "rule" || request.target.section !== "knowledge")
     return;
   const knowledge = request.subject.knowledge;
-  const binding = knowledge?.binding;
+  if (!knowledge) return;
+  const { binding } = knowledge;
   if (
-    !knowledge ||
-    binding?.spaceId !== request.target.spaceId ||
+    binding.spaceId !== request.target.spaceId ||
     binding.requestId !== request.id ||
     binding.batchKey !== request.requestKey ||
     binding.entryId !== request.target.objectId

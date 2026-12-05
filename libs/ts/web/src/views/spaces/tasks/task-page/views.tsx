@@ -32,6 +32,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Paper, type Doc } from "@lorebay/ui/result-reader";
 import { forWhom, Mark, Name, Named, Who } from "./frame";
 import { TaskRecordFacts } from "./task-record";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import { AskSponsor } from "./task-waiting";
 import { QuestionDetails } from "./request-details";
 import type { TaskView } from "./use-task";
@@ -353,7 +354,13 @@ function Steps({
   );
 }
 
-function Drafts({ items }: { items: readonly Reference[] }) {
+function Drafts({
+  items,
+  navigate,
+}: {
+  items: readonly Reference[];
+  navigate: (href: string) => void;
+}) {
   const headingId = useId();
   return (
     <section className={css.drafts} aria-labelledby={headingId}>
@@ -366,6 +373,9 @@ function Drafts({ items }: { items: readonly Reference[] }) {
               variant="row"
               name={label}
               href={href}
+              onClick={(event) => {
+                followRouteLink(event, href, navigate);
+              }}
               preview={{ kind: "pdf", draw: "doc", title: "", sub: "" }}
             />
           </li>
@@ -530,7 +540,9 @@ export function NowView({
           {view.canAct && (
             <Suggest view={view} suggestions={content.suggestions} />
           )}
-          {!!content.drafts?.length && <Drafts items={content.drafts} />}
+          {!!content.drafts?.length && (
+            <Drafts items={content.drafts} navigate={view.navigate} />
+          )}
         </div>
       </div>
     </TwoTabs>

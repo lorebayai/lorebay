@@ -12,6 +12,7 @@ import { Link } from "@lorebay/ui/link";
 import {
   viewStateKey,
   allowedRouteHref,
+  followRouteLink,
 } from "../../../../shell/route-navigation";
 import { RequestTarget } from "../../requests/request-target";
 import { needsStepUp } from "../../requests/request";
@@ -152,6 +153,13 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
   if (!receipt) return null;
   const progress =
     view.receipt?.ask === ask.id ? view.receipt.stage : "Addressed";
+  const addressedHref = allowedRouteHref(
+    view.webBase,
+    view.navigation,
+    receipt.addressedHref,
+    undefined,
+    { spaceId: view.scene.spaceId },
+  );
   return (
     <div className={css.receipt} role="status" ref={result} tabIndex={-1}>
       <strong>{receipt.text}</strong>
@@ -169,24 +177,12 @@ function AnswerReceipt({ view, ask }: { view: LiveView; ask: Ask }) {
             <li>
               Addressed ·{" "}
               <Link
-                href={allowedRouteHref(
-                  view.webBase,
-                  view.navigation,
-                  receipt.addressedHref,
-                  undefined,
-                  { spaceId: view.scene.spaceId },
-                )}
-                render={
-                  allowedRouteHref(
-                    view.webBase,
-                    view.navigation,
-                    receipt.addressedHref,
-                    undefined,
-                    { spaceId: view.scene.spaceId },
-                  ) ? undefined : (
-                    <span />
-                  )
-                }
+                href={addressedHref}
+                render={addressedHref ? undefined : <span />}
+                onClick={(event) => {
+                  if (addressedHref)
+                    followRouteLink(event, addressedHref, view.navigate);
+                }}
               >
                 {receipt.addressed}
               </Link>

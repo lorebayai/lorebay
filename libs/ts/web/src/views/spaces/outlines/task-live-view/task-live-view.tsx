@@ -4,7 +4,6 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   viewStateKey,
   allowedRouteHref,
-  allowedSourceHref,
   followRouteLink,
   sceneRouteHref,
   sceneScopeKey,
@@ -763,7 +762,7 @@ export function TaskLiveView(props: TaskLiveViewProps) {
             props.onWithdraw(current);
         }}
         onNavigate={(target) => {
-          const href = allowedSourceHref(base, navigation, target, undefined, {
+          const href = allowedRouteHref(base, navigation, target, undefined, {
             spaceId,
           });
           if (href) (navigation.onNavigate ?? props.onNavigate)(href);

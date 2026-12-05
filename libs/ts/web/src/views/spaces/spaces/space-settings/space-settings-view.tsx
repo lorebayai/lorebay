@@ -538,7 +538,10 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
     !props.notice &&
     !props.archive &&
     Boolean(navigation.permissions?.has("write_content"));
-  const mayChangeArchive = props.state === "ready" && !props.notice;
+  const mayChangeArchive =
+    props.state === "ready" &&
+    !props.notice &&
+    !!navigation.permissions?.has("write_content");
   const confirmation =
     mayChangeArchive && (editable || props.confirmation?.kind === "danger")
       ? props.confirmation

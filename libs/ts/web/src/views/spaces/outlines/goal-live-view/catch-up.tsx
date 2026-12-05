@@ -15,6 +15,10 @@ import {
 import { Link } from "@lorebay/ui/link";
 import { ChevronRight } from "lucide-react";
 import { useRef, useState } from "react";
+import {
+  followRouteLink,
+  isPlainLinkClick,
+} from "../../../../shell/route-navigation";
 import { PersonLine } from "./request-panel";
 import type { Scene } from "./records";
 import type { GoalLiveViewProps, Open } from "./view-model";
@@ -27,11 +31,13 @@ export function CatchUp({
   scene,
   phone,
   openRecord,
+  onNavigate,
 }: {
   data: CatchUpData;
   scene: Scene;
   phone: boolean;
   openRecord: (target: Open, origin?: HTMLElement) => void;
+  onNavigate: (href: string) => void;
 }) {
   const {
     lastSeenAt,
@@ -40,6 +46,7 @@ export function CatchUp({
     exceptions,
     onMarkAllSeen,
   } = data;
+  const healthHref = latestUpdate?.healthHref;
   const steps = [
     ...scene.asks
       .filter(({ waitsOn }) => waitsOn === scene.reader)
@@ -250,15 +257,21 @@ export function CatchUp({
                 <PersonLine name={latestUpdate.author}>
                   {" "}
                   reported {latestUpdate.statedHealth}.
-                </PersonLine>{" "}
-                <Link
-                  href={latestUpdate.healthHref}
-                  onClick={() => {
-                    setExpanded(false);
-                  }}
-                >
-                  See goal health
-                </Link>
+                </PersonLine>
+                {healthHref && (
+                  <>
+                    {" "}
+                    <Link
+                      href={healthHref}
+                      onClick={(event) => {
+                        if (isPlainLinkClick(event)) setExpanded(false);
+                        followRouteLink(event, healthHref, onNavigate);
+                      }}
+                    >
+                      See goal health
+                    </Link>
+                  </>
+                )}
               </p>
             </>
           )}

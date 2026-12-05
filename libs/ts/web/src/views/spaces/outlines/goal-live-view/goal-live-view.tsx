@@ -17,6 +17,7 @@ import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   viewStateKey,
   allowedRouteHref,
+  allowedSourceHref,
   sceneRouteHref,
   sceneScopeKey,
 } from "../../../../shell/route-navigation";
@@ -420,7 +421,15 @@ export function GoalLiveView(props: GoalLiveViewProps) {
         if (!current) return [];
         const href =
           current.evidence?.href === check.evidence?.href
-            ? link(current.evidence?.href)
+            ? allowedSourceHref(
+                base,
+                navigation,
+                current.evidence?.href,
+                undefined,
+                {
+                  spaceId,
+                },
+              )
             : undefined;
         return [
           {
@@ -487,8 +496,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
                   ...props.catchUp,
                   latestUpdate: props.catchUp.latestUpdate && {
                     ...props.catchUp.latestUpdate,
-                    healthHref:
-                      link(props.catchUp.latestUpdate.healthHref) ?? "",
+                    healthHref: link(props.catchUp.latestUpdate.healthHref),
                   },
                 }
               : undefined
@@ -784,7 +792,7 @@ function LiveSurface({
               catchUp.latestUpdate?.chapterId
                 ? snapshot.catchUp.latestUpdate && {
                     ...snapshot.catchUp.latestUpdate,
-                    healthHref: catchUp.latestUpdate?.healthHref ?? "",
+                    healthHref: catchUp.latestUpdate?.healthHref,
                   }
                 : undefined,
           }
@@ -1110,6 +1118,7 @@ function LiveSurface({
           scene={scene}
           phone={phone}
           openRecord={open}
+          onNavigate={onNavigate}
         />
       )}
       {loading ? (

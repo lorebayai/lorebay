@@ -105,7 +105,7 @@ export function SetupCard({
 
   const [hidden, setHidden] = useState(defaultHidden);
   const [activity, setActivity] = useState<SetupActivity>();
-  const [copyPrompt, setCopyPrompt] = useState(joinPrompt);
+  const [copyPrompt, setCopyPrompt] = useState(() => ({ value: joinPrompt }));
   const [message, setMessage] = useState("");
   const [manualPrompt, setManualPrompt] = useState<string>();
   const [announcement, setAnnouncement] = useState("");
@@ -117,11 +117,11 @@ export function SetupCard({
   const outgoingActionOwnedFocus = useRef(false);
   const visibilityFocus = useRef<"hide" | "undo" | undefined>(undefined);
   const hideToast = useRef<string | undefined>(undefined);
-  const busy = useRef(false);
-  const copiedPrompt = useRef<string>(undefined);
-  const currentPrompt = useRef(joinPrompt);
-  if (copyPrompt !== joinPrompt) {
-    setCopyPrompt(joinPrompt);
+  const busy = useRef<"connect" | typeof copyPrompt>(undefined);
+  const copiedPrompt = useRef<typeof copyPrompt>(undefined);
+  const currentPrompt = useRef(copyPrompt);
+  if (copyPrompt.value !== joinPrompt) {
+    setCopyPrompt({ value: joinPrompt });
     if (activity !== "connecting") setActivity(undefined);
     setManualPrompt(undefined);
     setMessage("");
@@ -131,8 +131,9 @@ export function SetupCard({
   const collapsed = hidden || complete;
 
   useLayoutEffect(() => {
-    currentPrompt.current = joinPrompt;
-  }, [joinPrompt]);
+    currentPrompt.current = copyPrompt;
+    if (busy.current !== "connect") busy.current = undefined;
+  }, [copyPrompt]);
 
   const actionRef = useCallback((node: HTMLButtonElement | null) => {
     if (!node && nextAction.current) {
@@ -183,7 +184,7 @@ export function SetupCard({
       toaster.dismiss(hideToast.current);
       hideToast.current = undefined;
     }
-    const joinedAfterCopy = copiedPrompt.current === joinPrompt;
+    const joinedAfterCopy = copiedPrompt.current === copyPrompt;
     copiedPrompt.current = undefined;
     if (hidden) return;
 
@@ -196,7 +197,7 @@ export function SetupCard({
     complete,
     focusAfterExit,
     hidden,
-    joinPrompt,
+    copyPrompt,
     step,
     steps.data.agent,
     steps.data.space,
@@ -235,7 +236,7 @@ export function SetupCard({
 
   async function connect() {
     if (busy.current || !onConnect) return;
-    busy.current = true;
+    busy.current = "connect";
     setMessage("");
     setActivity("connecting");
     try {
@@ -246,28 +247,28 @@ export function SetupCard({
     } catch {
       setMessage("Couldn’t connect your tool. Try again.");
     } finally {
-      busy.current = false;
+      busy.current = undefined;
       setActivity(undefined);
     }
   }
 
   function finishCopy(result: "copied" | "failed") {
-    busy.current = false;
-    if (currentPrompt.current === joinPrompt) {
-      copiedPrompt.current = joinPrompt;
-      if (result === "failed") {
-        setActivity("waiting");
-        setMessage("Couldn’t copy the join prompt. Copy it from below.");
-        setManualPrompt(joinPrompt);
-      } else {
-        setActivity("copied");
-        setAnnouncement(`Join prompt copied. Paste it in ${steps.data.tool}.`);
-      }
+    if (currentPrompt.current !== copyPrompt || busy.current !== copyPrompt)
+      return;
+    busy.current = undefined;
+    copiedPrompt.current = copyPrompt;
+    if (result === "failed") {
+      setActivity("waiting");
+      setMessage("Couldn’t copy the join prompt. Copy it from below.");
+      setManualPrompt(joinPrompt);
+    } else {
+      setActivity("copied");
+      setAnnouncement(`Join prompt copied. Paste it in ${steps.data.tool}.`);
     }
     void Promise.resolve()
       .then(onJoinPromptCopied)
       .catch(() => {
-        if (currentPrompt.current === joinPrompt) {
+        if (currentPrompt.current === copyPrompt) {
           setMessage((current) =>
             [current, "Couldn’t advance setup. Try again."]
               .filter(Boolean)
@@ -342,7 +343,7 @@ export function SetupCard({
                           event.preventDefault();
                           return;
                         }
-                        busy.current = true;
+                        busy.current = copyPrompt;
                         setMessage("");
                         setManualPrompt(undefined);
                         setAnnouncement("");

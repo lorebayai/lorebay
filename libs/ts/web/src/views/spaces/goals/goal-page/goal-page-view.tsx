@@ -33,6 +33,7 @@ import { useContext, type ReactNode } from "react";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  allowedSourceHref,
   followRouteLink,
   sceneRouteHref,
   sceneScopeKey,
@@ -209,6 +210,9 @@ function GoalPage(input: GoalPageViewProps) {
       : undefined;
   const link = (href?: string) =>
     allowedRouteHref(webBase, navigation, href, undefined, { spaceId });
+  const source = (href?: string) =>
+    allowedSourceHref(webBase, navigation, href, undefined, { spaceId });
+  const { evidenceHref } = input.checks;
   const { receipt: incomingReceipt, heldDecision } = input;
   const scopedReceipt =
     incomingReceipt?.spaceId === spaceId &&
@@ -256,18 +260,14 @@ function GoalPage(input: GoalPageViewProps) {
     },
     checks: {
       ...input.checks,
-      checks: canCheck
-        ? input.checks.checks.map((check) => ({
-            ...check,
-            proof:
-              check.proof && link(check.proof.href)
-                ? { ...check.proof, href: link(check.proof.href) ?? "" }
-                : undefined,
-          }))
-        : [],
-      evidenceHref: (check) =>
-        link(input.checks.evidenceHref?.(check) ?? check.proof?.href),
-      onNavigate: navigation.onNavigate,
+      checks: input.checks.checks.map((check) => {
+        const href = source(check.proof?.href);
+        return {
+          ...check,
+          proof: check.proof && href ? { ...check.proof, href } : undefined,
+        };
+      }),
+      evidenceHref: evidenceHref && ((check) => source(evidenceHref(check))),
     },
     work: {
       ...input.work,
@@ -290,8 +290,14 @@ function GoalPage(input: GoalPageViewProps) {
       addGate: canWrite ? input.details.addGate : undefined,
       onStop: canWrite ? input.details.onStop : undefined,
     },
-    dialog: canWrite ? input.dialog : undefined,
-    onDialog: canWrite && canCheck ? input.onDialog : () => {},
+    dialog:
+      canWrite && (input.dialog?.kind !== "check" || canCheck)
+        ? input.dialog
+        : undefined,
+    onDialog: (dialog) => {
+      if (canWrite && (dialog?.kind !== "check" || canCheck))
+        input.onDialog(dialog);
+    },
     onNavigate: navigation.onNavigate ?? input.onNavigate,
   };
   const {

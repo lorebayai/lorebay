@@ -105,7 +105,7 @@ export interface GoalLiveViewProps extends SceneNavigation {
       headline: string;
       author: string;
       statedHealth: string;
-      healthHref: string;
+      healthHref?: string;
     };
     chapterDigests: readonly {
       id: string;

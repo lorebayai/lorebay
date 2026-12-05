@@ -148,17 +148,18 @@ export function ConfirmAchievedView(props: ConfirmAchievedViewProps) {
     subject.spaceId !== spaceId ||
     subject.goalId !== goalId ||
     subject.goalKey !== goalKey ||
-    (requests
-      ? !requestId
-      : subject.kind !== "goal" ||
-        !focusedHref ||
-        !isReleased("step_up", navigation.released)) ||
-    (focused && !focusedHref)
+    (requests ? !requestId : subject.kind !== "goal") ||
+    (focused &&
+      (!focusedHref ||
+        (!requests && !isReleased("step_up", navigation.released))))
   )
     return null;
   const writable = !!navigation.permissions?.has("write_content");
   const authority = {
-    confirm: writable && props.authority.confirm,
+    confirm:
+      writable &&
+      props.authority.confirm &&
+      (requests || focused || claimedChecks(preview).length === 0),
     notYet: writable && props.authority.notYet,
   };
   return (

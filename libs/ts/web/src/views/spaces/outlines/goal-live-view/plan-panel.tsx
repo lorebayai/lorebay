@@ -3,6 +3,7 @@
 import { RecordList } from "@lorebay/ui/goal-live-road";
 import { Link } from "@lorebay/ui/link";
 import { Pip, Share, StationGlyph } from "@lorebay/ui/goal-live-road";
+import { followRouteLink } from "../../../../shell/route-navigation";
 import { Mark } from "./actors";
 import { RecordRow as Row } from "@lorebay/ui/goal-live-road";
 import { openThing } from "./chapter-panel";
@@ -175,6 +176,14 @@ export function PlanRecords({
                               key={filter}
                               href={view.tasksHref}
                               render={view.tasksHref ? undefined : <span />}
+                              onClick={(event) => {
+                                if (view.tasksHref)
+                                  followRouteLink(
+                                    event,
+                                    view.tasksHref,
+                                    view.navigate,
+                                  );
+                              }}
                             >
                               {total} {label} tasks
                             </Link>

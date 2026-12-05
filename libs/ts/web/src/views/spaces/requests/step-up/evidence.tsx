@@ -307,8 +307,10 @@ export function Evidence({
   onCheck: (id: string, checked: boolean) => void;
 }) {
   const { subject, target } = request;
+  const { spaceId, section } = target;
   switch (subject.kind) {
     case "goal":
+      if (!spaceId) return null;
       return (
         <>
           <ul className={css.checks} aria-label="Goal checks" role="list">
@@ -318,7 +320,7 @@ export function Evidence({
                 check={check}
                 base={base}
                 navigation={navigation}
-                spaceId={target.spaceId}
+                spaceId={spaceId}
                 checked={passed.has(check.key)}
                 mayCheck={mayCheck}
                 disabled={disabled}
@@ -349,7 +351,9 @@ export function Evidence({
           payee={subject.payee}
           period={subject.period}
           gate={subject.gate}
-          target={target}
+          target={
+            spaceId && section ? { ...target, spaceId, section } : undefined
+          }
           navigation={navigation}
           focused
         />
@@ -380,12 +384,13 @@ export function Evidence({
         </>
       );
     case "result":
+      if (!spaceId) return null;
       return (
         <FrameWebBase.Provider value={base}>
           <ResultReview
             review={subject.result}
             navigation={navigation}
-            spaceId={target.spaceId}
+            spaceId={spaceId}
             verifiedStamp={verifiedStamp}
           />
         </FrameWebBase.Provider>
@@ -398,12 +403,12 @@ export function Evidence({
     }
     case "rule": {
       const current = ruleReviewFor(request);
-      if (current)
+      if (current && spaceId)
         return (
           <FrameWebBase.Provider value={base}>
             <KnowledgeProposal
               navigation={navigation}
-              spaceId={target.spaceId}
+              spaceId={spaceId}
               phone={false}
               proposal={current.proposal}
             />

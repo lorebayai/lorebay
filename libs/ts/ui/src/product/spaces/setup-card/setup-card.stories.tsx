@@ -224,6 +224,84 @@ export const BringYourOwnAgentOpened = setupStory("optional", {
 export const WithSetupCardLine = setupStory("optional", {
   showSetupCardLine: true,
 });
+function PromptReplacementScene() {
+  const [alternate, setAlternate] = useState(false);
+  const [completedCopies, setCompletedCopies] = useState(0);
+  const replace = useRef<HTMLButtonElement>(null);
+  return (
+    <main className={styles.scene}>
+      <div className={styles.body}>
+        <button
+          ref={replace}
+          type="button"
+          onClick={() => {
+            setAlternate(!alternate);
+          }}
+        >
+          Replace join prompt
+        </button>
+        <p>Completed copies: {completedCopies}</p>
+        <SetupCard
+          data={sample}
+          step="join"
+          focusAfterExit={replace}
+          connectHref="#connect-tool"
+          goalHref="#new-goal"
+          joinPrompt={exampleAgentJoinPrompt(
+            { name: sample.space, slug: researchSlug },
+            world.org,
+            alternate ? exampleJoinCodes.crew : exampleJoinCodes.research,
+          )}
+          onJoinPromptCopied={() => {
+            setCompletedCopies((count) => count + 1);
+          }}
+        />
+      </div>
+    </main>
+  );
+}
+
+export const ReplacedJoinPrompt: Story = {
+  render: () => <PromptReplacementScene />,
+  play: async ({ canvasElement, userEvent }) => {
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const retired = Promise.withResolvers<undefined>();
+    const current = Promise.withResolvers<undefined>();
+    const writes = [retired.promise, current.promise];
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        writeText: () =>
+          writes.shift() ?? Promise.reject(new Error("Unexpected copy")),
+      },
+    });
+    try {
+      const canvas = within(canvasElement);
+      const copy = () =>
+        canvas.getByRole("button", { name: "Copy the join prompt" });
+      await userEvent.click(copy());
+      await userEvent.click(
+        canvas.getByRole("button", { name: "Replace join prompt" }),
+      );
+      await userEvent.click(
+        canvas.getByRole("button", { name: "Replace join prompt" }),
+      );
+      await userEvent.click(copy());
+      await expect(copy()).toHaveAttribute("aria-busy", "true");
+      retired.resolve(undefined);
+      await retired.promise;
+      await Promise.resolve();
+      await expect(canvas.getByText("Completed copies: 0")).toBeVisible();
+      await expect(copy()).toHaveAttribute("aria-busy", "true");
+      current.resolve(undefined);
+      await canvas.findByText("Completed copies: 1");
+    } finally {
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else Reflect.deleteProperty(navigator, "clipboard");
+    }
+  },
+};
+
 export const CopyFailed: Story = {
   ...setupStory("join", { joinAfterCopy: false }),
   beforeEach: () => {

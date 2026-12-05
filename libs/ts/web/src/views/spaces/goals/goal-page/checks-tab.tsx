@@ -60,7 +60,6 @@ function CheckRow({
   onToggle,
   onCheck,
   proofHref,
-  onNavigate,
   phone,
   appearance,
 }: {
@@ -69,7 +68,6 @@ function CheckRow({
   onToggle: () => void;
   onCheck?: () => void;
   proofHref?: string;
-  onNavigate?: (href: string) => void;
   phone: boolean;
   appearance?: ChecksTabProps["appearance"];
 }) {
@@ -171,14 +169,6 @@ function CheckRow({
                   <Link
                     href={proofHref ?? check.proof?.href}
                     title={check.proof?.label}
-                    onClick={
-                      proofHref && onNavigate
-                        ? (event) => {
-                            event.preventDefault();
-                            onNavigate(proofHref);
-                          }
-                        : undefined
-                    }
                   >
                     {proofHref && proofHref === check.proof?.href
                       ? check.proof.label
@@ -230,7 +220,6 @@ export interface ChecksTabProps {
   onOpenCheck: (id?: string) => void;
   onCheck?: (id: string) => void;
   evidenceHref?: (check: GoalCheck) => string | undefined;
-  onNavigate?: (href: string) => void;
   finalStep?: string;
   appearance?: "record" | "file";
 }
@@ -241,7 +230,6 @@ export function ChecksTab({
   onOpenCheck,
   onCheck,
   evidenceHref,
-  onNavigate,
   finalStep,
   phone,
   appearance,
@@ -266,7 +254,6 @@ export function ChecksTab({
           : undefined
       }
       proofHref={evidenceHref?.(check)}
-      onNavigate={onNavigate}
     />
   );
   if (evidenceHref) return <ul className={css.rows}>{checks.map(row)}</ul>;

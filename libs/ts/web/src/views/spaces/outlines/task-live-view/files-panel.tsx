@@ -1,5 +1,10 @@
 import { Button } from "@lorebay/ui/button";
 import { RecordList, RecordRow } from "@lorebay/ui/goal-live-road";
+import { Link } from "@lorebay/ui/link";
+import {
+  allowedRouteHref,
+  allowedSourceHref,
+} from "../../../../shell/route-navigation";
 import { Icon } from "@lorebay/ui/icon";
 import { Paper } from "@lorebay/ui/result-reader";
 import { ArrowUpRight, Download } from "lucide-react";
@@ -110,6 +115,28 @@ export function FilePanel({
     (paper?.pages[0]?.[0]?.kind === "title"
       ? paper.pages[0][1]?.id
       : undefined);
+  const base = view.webBase ?? "";
+  const routes = ["file", "file_link", "goal_check_file"] as const;
+  const scope = { spaceId: view.spaceId };
+  const routeHref = allowedRouteHref(
+    base,
+    view.navigation,
+    file.url,
+    routes,
+    scope,
+  );
+  const sourceHref = allowedSourceHref(
+    base,
+    view.navigation,
+    file.url,
+    routes,
+    scope,
+  );
+  const fileLabel = (
+    <>
+      Open {file.title} <Icon icon={ArrowUpRight} />
+    </>
+  );
   return (
     <PanelFrame
       view={view}
@@ -167,10 +194,14 @@ export function FilePanel({
           </RecordList>
         </section>
       )}
-      {file.url ? (
-        <PageLink href={file.url} navigate={view.onNavigate}>
-          Open {file.title} <Icon icon={ArrowUpRight} />
+      {routeHref ? (
+        <PageLink href={routeHref} navigate={view.onNavigate}>
+          {fileLabel}
         </PageLink>
+      ) : sourceHref ? (
+        <Link href={sourceHref} target="_blank" rel="noopener noreferrer">
+          {fileLabel}
+        </Link>
       ) : file.preview === "scanning" ? (
         <p>Preview is being checked.</p>
       ) : file.preview === "none" ? (

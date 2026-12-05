@@ -9,6 +9,7 @@ import { Textarea } from "@lorebay/ui/textarea";
 import { useId, useRef, useState } from "react";
 import {
   allowedRouteHref,
+  followRouteLink,
   isPlainLinkClick,
 } from "../../../../shell/route-navigation";
 import { FileRecords, PersonLine } from "./request-panel";
@@ -346,6 +347,13 @@ export function CheckDetails({
   const records = allThings(view.scene).filter(
     (thing) => thing.check === check.id,
   );
+  const evidenceHref = allowedRouteHref(
+    view.webBase,
+    view.navigation,
+    check.evidence?.href,
+    undefined,
+    { spaceId: view.scene.spaceId },
+  );
   return (
     <div className={css.records}>
       <p className={css.person}>
@@ -362,7 +370,15 @@ export function CheckDetails({
         <section className={css.group}>
           <h3>Evidence</h3>
           <p className={css.paragraph}>
-            <Link href={check.evidence.href}>{check.evidence.name}</Link>
+            <Link
+              href={check.evidence.href}
+              onClick={(event) => {
+                if (evidenceHref)
+                  followRouteLink(event, evidenceHref, view.navigate);
+              }}
+            >
+              {check.evidence.name}
+            </Link>
           </p>
           <PersonLine name={check.evidence.source} />
         </section>

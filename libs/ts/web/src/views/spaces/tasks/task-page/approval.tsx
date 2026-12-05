@@ -47,7 +47,7 @@ export function ApprovalStepUp({ view }: { view: TaskView }) {
       }}
       navigation={view.navigation}
       webBase={view.webBase}
-      onBack={() => {
+      onBackToTask={() => {
         view.setStepUp(false);
       }}
     />
@@ -137,11 +137,6 @@ function ScopedApproval({ view, ask }: { view: TaskView; ask: Ask }) {
             size={view.buttonSize}
             data-approval-approve=""
             disabled={!eligible}
-            aria-haspopup={
-              !view.canApprovePayment && view.canAcceptFocusedPayment
-                ? "dialog"
-                : undefined
-            }
             onClick={() => {
               if (!eligible) return;
               if (view.canApprovePayment) view.decidePayment("approve_request");

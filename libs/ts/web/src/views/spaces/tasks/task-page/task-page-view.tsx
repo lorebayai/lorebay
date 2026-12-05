@@ -111,6 +111,22 @@ export function TaskPageView(props: TaskPageViewProps) {
             props={{
               ...scope,
               scene: { ...scene, ask },
+              content: {
+                ...props.content,
+                now: props.content.now && {
+                  ...props.content.now,
+                  drafts: props.content.now.drafts?.flatMap((draft) => {
+                    const address = allowedRouteHref(
+                      base,
+                      navigation,
+                      draft.href,
+                      ["file", "file_link", "goal_check_file"],
+                      { spaceId },
+                    );
+                    return address ? [{ ...draft, href: address }] : [];
+                  }),
+                },
+              },
               files: props.files.flatMap((file) => {
                 const projected = projectTaskFile(file, scope);
                 return projected ? [projected] : [];
@@ -213,6 +229,20 @@ function TaskPage({
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
   const [localPanelOpen, setLocalPanelOpen] = useState(true);
+  const wasFocused = useRef(view.stepUp);
+
+  useLayoutEffect(() => {
+    if (wasFocused.current && !view.stepUp) {
+      const selector = phone
+        ? "[data-decision-dock-button]"
+        : "[data-approval-approve]:not([disabled])";
+      const target =
+        page.current?.querySelector<HTMLElement>(selector) ??
+        page.current?.querySelector<HTMLElement>("[data-task-status]");
+      target?.focus({ preventScroll: true });
+    }
+    wasFocused.current = view.stepUp;
+  }, [phone, view.stepUp]);
 
   useLayoutEffect(() => {
     const element = page.current;
@@ -226,7 +256,7 @@ function TaskPage({
     return () => {
       observer.disconnect();
     };
-  }, [setTight, panel, view.availability]);
+  }, [setTight, panel, view.availability, view.stepUp]);
 
   useLayoutEffect(() => {
     if (!view.decidedNow || !view.verdict) return;
@@ -268,6 +298,7 @@ function TaskPage({
     return <LoadingTask phone={phone} tight={view.tight} pageRef={page} />;
   if (view.availability === "not-found" || view.availability === "no-access")
     return <MissingTask view={view} />;
+  if (view.stepUp && view.approvalStepUp) return <ApprovalStepUp view={view} />;
   const action = currentAction(view);
   const retry = scene.kind === "failed" &&
     view.content.failed &&
@@ -510,7 +541,6 @@ function TaskPage({
         )}
         {cancel}
         {extraVerdict}
-        <ApprovalStepUp view={view} />
       </article>
     );
   }
@@ -552,7 +582,6 @@ function TaskPage({
         </SidePanel>
         {cancel}
         {extraVerdict}
-        <ApprovalStepUp view={view} />
       </article>
     );
 
@@ -580,7 +609,6 @@ function TaskPage({
       className={css.phoneDock}
       action={action}
       receipt={receipt}
-      modalOpen={view.stepUp}
       animate={view.animateVerdict}
       focusSheetTitle={view.decisionAsk?.kind === "answer"}
       open={view.showDecision}
@@ -635,7 +663,6 @@ function TaskPage({
       )}
       {cancel}
       {extraVerdict}
-      <ApprovalStepUp view={view} />
     </article>
   );
 }

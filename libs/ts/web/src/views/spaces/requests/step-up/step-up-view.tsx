@@ -23,7 +23,7 @@ import {
   viewStateKey,
   allowedRouteHref,
   routeIsVisible,
-  sceneRouteHref,
+  followRouteLink,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
 import {
@@ -32,7 +32,6 @@ import {
   type GoalDecisionResult,
 } from "../../goals/confirm-achieved/confirm-achieved-view";
 import type { DecisionDetails } from "../request";
-import { requestTargetHref } from "../request-target";
 import { taskDeclineDetails } from "../../tasks/task-page/model";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
@@ -81,7 +80,9 @@ type DecisionRequest = StepUpRequest & {
   subject: Exclude<StepUpRequest["subject"], { kind: "own-agent" }>;
 };
 
-export type StepUpViewProps = SceneNavigation & {
+export type StepUpViewProps = Omit<SceneNavigation, "spaceId" | "spaceSlug"> & {
+  spaceId?: string;
+  spaceSlug?: string;
   view: StepUpState;
   requestId: string;
   targetId: string;
@@ -93,6 +94,7 @@ export type StepUpViewProps = SceneNavigation & {
   focusReceipt?: boolean;
   inboxHref?: string;
   onBack?: () => void;
+  onBackToTask?: () => void;
   onRecovery?: () => void;
   onDecide: (decision: StepUpDecision) => void;
   onGoalDecision?: (
@@ -156,10 +158,12 @@ function InboxLink({
   href,
   phone,
   quiet = true,
+  onNavigate,
 }: {
   href?: string;
   phone?: boolean;
   quiet?: boolean;
+  onNavigate?: (href: string) => void;
 }) {
   if (!href) return null;
   return (
@@ -167,6 +171,9 @@ function InboxLink({
       render={<a href={href} />}
       variant={quiet ? "ghost" : "secondary"}
       size={phone ? "touch" : "lg"}
+      onClick={(event) => {
+        followRouteLink(event, href, onNavigate);
+      }}
     >
       Back to Inbox
     </Button>
@@ -267,6 +274,7 @@ function DecisionScreen({
   decisionAccepted,
   claimDecision,
   inboxHref,
+  onBackToTask,
   canDecide,
   online,
   onRecovery,
@@ -281,6 +289,7 @@ function DecisionScreen({
   | "onDecide"
   | "onGoalDecision"
   | "inboxHref"
+  | "onBackToTask"
   | "canDecide"
   | "online"
   | "onRecovery"
@@ -392,6 +401,10 @@ function DecisionScreen({
           ? undefined
           : subject.consequence;
 
+  const focusOnOpen = !!onBackToTask;
+  useLayoutEffect(() => {
+    if (focusOnOpen) heading.current?.focus({ preventScroll: true });
+  }, [focusOnOpen]);
   useLayoutEffect(() => {
     if (receipt && (submitted || focusReceipt)) heading.current?.focus();
   }, [focusReceipt, receipt, submitted]);
@@ -522,7 +535,11 @@ function DecisionScreen({
         <>
           <Receipt receipt={receipt} />
           <div className={css.actions}>
-            <InboxLink href={inboxHref} phone={phone} />
+            <InboxLink
+              href={inboxHref}
+              phone={phone}
+              onNavigate={navigation.onNavigate}
+            />
           </div>
         </>
       ) : !(canDecide && (mayConfirm || mayReturn || mayDecline)) ? (
@@ -620,6 +637,16 @@ function DecisionScreen({
           )}
         </>
       )}
+      {onBackToTask && (
+        <Button
+          variant="ghost"
+          size={size}
+          leadingIcon={ArrowLeft}
+          onClick={onBackToTask}
+        >
+          Back to task
+        </Button>
+      )}
     </Frame>
   );
 }
@@ -631,15 +658,19 @@ function OwnAgentScreen({
   focusReceipt,
   phone = false,
   inboxHref,
+  navigation,
   canDecide,
   online,
   onDecide,
   onRecovery,
+  decisionAccepted,
+  claimDecision,
 }: Pick<
   StepUpViewProps,
   | "focusReceipt"
   | "phone"
   | "inboxHref"
+  | "navigation"
   | "canDecide"
   | "online"
   | "onDecide"
@@ -648,11 +679,13 @@ function OwnAgentScreen({
   request: StepUpRequest;
   approval: OwnAgentApproval;
   receipt?: StepUpReceipt;
+  decisionAccepted: boolean;
+  claimDecision: () => boolean;
 }) {
   const page = useRef<HTMLElement>(null);
   const channel = stepUpChannel(request.openedFrom);
   const open = !receipt && !ownAgentApprovalSettled(approval);
-  const disabled = !canDecide || !online || !open;
+  const disabled = !canDecide || !online || !open || decisionAccepted;
 
   useLayoutEffect(() => {
     if (receipt && focusReceipt)
@@ -683,13 +716,13 @@ function OwnAgentScreen({
               <p className={css.next}>This request is read-only.</p>
             ) : undefined
           }
-          disabled={!online}
+          disabled={disabled}
           onApprove={() => {
-            if (!disabled)
+            if (!disabled && claimDecision())
               onDecide({ requestId: request.id, channel, action: "confirm" });
           }}
           onDecline={(reason) => {
-            if (!disabled)
+            if (!disabled && claimDecision())
               onDecide({
                 requestId: request.id,
                 channel,
@@ -704,6 +737,9 @@ function OwnAgentScreen({
             variant="ghost"
             size="page-action"
             leadingIcon={ArrowLeft}
+            onClick={(event) => {
+              followRouteLink(event, inboxHref, navigation.onNavigate);
+            }}
           >
             Back to Inbox
           </Button>
@@ -870,7 +906,13 @@ function RelayScreen({
             }}
           />
         )}
-        {state !== "taken-back" && <InboxLink href={inboxHref} phone={phone} />}
+        {state !== "taken-back" && (
+          <InboxLink
+            href={inboxHref}
+            phone={phone}
+            onNavigate={navigation.onNavigate}
+          />
+        )}
       </div>
     </Frame>
   );
@@ -965,10 +1007,25 @@ function OpenQuestionActions({
   );
 }
 
-export function useStepUpScope(props: StepUpViewProps) {
+const namespaceTargets = ["namespace", "members", "member"] as const;
+const spaceTargets = ["space", "goals", "tasks", "knowledge"] as const;
+
+type StepUpScope = {
+  base: string;
+  visible: boolean;
+  canRead: boolean;
+  canDecide: boolean;
+  inboxHref?: string;
+  targetHref?: string;
+  spaceId?: string;
+  proofAccessKey?: string;
+};
+
+export function useStepUpScope(props: StepUpViewProps): StepUpScope {
   const frameBase = useContext(FrameWebBase);
   const base = props.webBase ?? frameBase;
-  const { navigation, spaceId, namespace, view } = props;
+  const { navigation, spaceId, spaceSlug, namespace, view } = props;
+  const visible = routeIsVisible(navigation, "step_up_link");
   const inboxHref = allowedRouteHref(
     base,
     navigation,
@@ -976,11 +1033,20 @@ export function useStepUpScope(props: StepUpViewProps) {
     "inbox",
     { selectNamespace: true },
   );
-  const visible =
-    namespace === navigation.namespace &&
-    routeIsVisible(navigation, "step_up_link") &&
-    navigation.permissions?.has("read_content") &&
-    navigation.spaces?.some(({ id }) => id === spaceId);
+  const unresolved = {
+    base,
+    visible,
+    inboxHref,
+    canRead: false,
+    canDecide: false,
+  };
+  if (
+    !visible ||
+    !("request" in view || "question" in view || "target" in view)
+  )
+    return unresolved;
+  if (!namespace || namespace !== navigation.namespace) return unresolved;
+
   const request =
     "request" in view
       ? view.request
@@ -989,51 +1055,103 @@ export function useStepUpScope(props: StepUpViewProps) {
         : undefined;
   const target =
     request?.target ?? ("target" in view ? view.target : undefined);
-  const targetMatches =
+  if (
     !target ||
-    (target.spaceId === spaceId &&
-      target.objectId === props.targetId &&
-      (!request ||
-        (request.namespace === namespace && request.id === props.requestId)));
-  const targetAllowed =
-    !target ||
-    (target.section === "knowledge"
-      ? !!allowedRouteHref(base, navigation, target.href, "knowledge", {
-          spaceId,
-        })
-      : !!sceneRouteHref(
-          base,
-          props,
-          target.section === "goals" ? "goal" : "task",
-          target.objectKey,
-        ));
-  const resultMatches =
-    !("request" in view && view.request.subject.kind === "result") ||
-    (view.request.subject.taskId === props.targetId &&
-      view.request.subject.boundVersion ===
-        view.request.subject.result.task.result.version);
-  const canRead = visible && targetMatches && targetAllowed && resultMatches;
+    (request &&
+      (request.namespace !== namespace || request.id !== props.requestId))
+  )
+    return unresolved;
+
   const subject = "request" in view ? view.request.subject : undefined;
-  const canDecide = !!(
-    canRead &&
-    props.canDecide &&
-    navigation.permissions?.has("write_content") &&
-    (subject?.kind !== "goal" ||
-      subject.revision === subject.preview.revision) &&
-    (subject?.kind !== "own-agent" || subject.approval.id === props.requestId)
-  );
+  if (target.objectId !== undefined && target.objectId !== props.targetId)
+    return unresolved;
+
+  const namespaceSubject =
+    subject?.kind === "removal" || subject?.kind === "own-agent";
+  const namespaceHref =
+    namespaceSubject || (!request && !target.spaceId && !target.section)
+      ? allowedRouteHref(base, navigation, target.href, namespaceTargets, {
+          params: { namespace },
+        })
+      : undefined;
+  if (namespaceSubject || namespaceHref) {
+    return {
+      ...unresolved,
+      targetHref: namespaceHref,
+      canRead: !!namespaceHref,
+      canDecide:
+        !!namespaceHref &&
+        props.canDecide &&
+        (subject?.kind !== "own-agent" ||
+          subject.approval.id === props.requestId),
+    };
+  }
+
+  if (
+    !spaceId ||
+    !spaceSlug ||
+    (target.spaceId !== undefined && target.spaceId !== spaceId)
+  )
+    return unresolved;
+
+  const requiredSection =
+    subject?.kind === "goal" || subject?.kind === "goal-change"
+      ? "goals"
+      : subject?.kind === "result"
+        ? "tasks"
+        : subject?.kind === "rule"
+          ? "knowledge"
+          : undefined;
+  const { objectKey: key } = target;
+  if (
+    requiredSection &&
+    ((target.section !== undefined && target.section !== requiredSection) ||
+      target.spaceId !== spaceId ||
+      !target.objectId ||
+      (requiredSection !== "knowledge" && !key))
+  )
+    return unresolved;
+  if (
+    subject?.kind === "result" &&
+    (subject.taskId !== props.targetId ||
+      subject.boundVersion !== subject.result.task.result.version)
+  )
+    return unresolved;
+
+  const section = requiredSection ?? target.section;
+  const sectionRoutes = {
+    goals: key ? "goal" : (["space", "goals"] as const),
+    tasks: key ? "task" : (["space", "tasks"] as const),
+    knowledge: "knowledge",
+  } as const;
+  const routes = section
+    ? sectionRoutes[section]
+    : key
+      ? (["goal", "task"] as const)
+      : spaceTargets;
+  const targetHref = allowedRouteHref(base, navigation, target.href, routes, {
+    spaceId,
+    params: {
+      namespace,
+      space: spaceSlug,
+      ...(key && routes !== "knowledge" ? { key } : {}),
+    },
+  });
+  if (!targetHref) return unresolved;
+
   return {
-    base,
-    canRead,
-    canDecide,
-    inboxHref,
+    ...unresolved,
+    spaceId,
+    targetHref,
+    canRead: true,
+    canDecide:
+      props.canDecide &&
+      !!navigation.permissions?.has("write_content") &&
+      (subject?.kind !== "goal" ||
+        subject.revision === subject.preview.revision),
     proofAccessKey:
       subject?.kind === "goal"
         ? goalProofAccessKey(base, navigation, spaceId, subject.preview)
-        : undefined,
-    targetHref:
-      target && targetMatches
-        ? requestTargetHref(base, navigation, target)
         : undefined,
   };
 }
@@ -1111,17 +1229,17 @@ export function CapturedStepUpView({
     run();
   }
 
-  const onBack = inboxHref ? input.onBack : undefined;
+  const onBack = input.onBackToTask ?? (inboxHref ? input.onBack : undefined);
   const props = { ...input, webBase: base, canDecide, inboxHref, onBack };
-  if (!scope.canRead)
-    return (
-      <AddressStateView
-        state="no-access"
-        outside="decision"
-        phone={phone}
-        onBack={onBack}
-      />
-    );
+  const unavailable = () => (
+    <AddressStateView
+      state="no-access"
+      outside="decision"
+      phone={phone}
+      onBack={onBack}
+    />
+  );
+  if (!scope.visible) return unavailable();
 
   switch (view.state) {
     case "loading":
@@ -1146,6 +1264,10 @@ export function CapturedStepUpView({
           onBack={onBack}
         />
       );
+  }
+  if (!scope.canRead) return unavailable();
+
+  switch (view.state) {
     case "withdrawn":
     case "stale":
       return (
@@ -1160,7 +1282,12 @@ export function CapturedStepUpView({
           />
           <Notice tone="stale">{view.detail}</Notice>
           <div className={css.actions}>
-            <InboxLink href={inboxHref} phone={phone} quiet={false} />
+            <InboxLink
+              href={inboxHref}
+              phone={phone}
+              quiet={false}
+              onNavigate={navigation.onNavigate}
+            />
           </div>
         </Frame>
       );
@@ -1183,7 +1310,12 @@ export function CapturedStepUpView({
         subject.kind,
         subjectKey,
       );
-      if (subject.kind === "own-agent")
+      if (subject.kind === "own-agent") {
+        const commandKey = viewStateKey(
+          input.namespace,
+          request.id,
+          subject.kind,
+        );
         return (
           <OwnAgentScreen
             key={key}
@@ -1191,8 +1323,11 @@ export function CapturedStepUpView({
             request={scoped}
             approval={subject.approval}
             receipt={view.state === "decided" ? view.receipt : undefined}
+            decisionAccepted={capture.accepted.has(commandKey)}
+            claimDecision={() => capture.claim(commandKey)}
           />
         );
+      }
       const rule = ruleReviewFor(request);
       const receipt =
         view.state === "decided" &&
@@ -1211,7 +1346,7 @@ export function CapturedStepUpView({
           : undefined;
       const commandKey = viewStateKey(
         input.namespace,
-        input.spaceId,
+        subject.kind === "removal" ? undefined : input.spaceId,
         input.targetId,
         request.id,
         subject.kind,
