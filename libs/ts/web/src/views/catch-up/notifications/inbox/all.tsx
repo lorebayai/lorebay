@@ -1,0 +1,401 @@
+"use client";
+
+import { Button } from "@lorebay/ui/button";
+import { Icon } from "@lorebay/ui/icon";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { Link } from "@lorebay/ui/link";
+import { VisuallyHidden } from "@lorebay/ui/visually-hidden";
+import { BellRing, CircleAlert, MailOpen } from "lucide-react";
+import { useContext, type RefObject, type ReactNode } from "react";
+import { RequestPane } from "@lorebay/ui/request-pane";
+import {
+  isOpenRequest,
+  type Activity,
+  type ReadActivityTime,
+} from "./activity";
+import { KindMark, kindIcons, type KindActor } from "@lorebay/ui/kind-mark";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import {
+  allowedRouteHref,
+  followRouteLink,
+  type RouteNavigation,
+} from "../../../../shell/route-navigation";
+import { ResultCard } from "../../../spaces/requests/waiting-on-you/result-card";
+import css from "./all.module.css";
+
+function Sentence({ item }: { item: Activity }) {
+  if (item.text) return item.text;
+  const before =
+    item.actor === "Lorebay" && !item.verb
+      ? ""
+      : [item.actor, item.verb].filter(Boolean).join(" ");
+  return (
+    <>
+      {before && `${before} `}
+      <strong>{item.object}</strong>
+      {item.after && ` ${item.after}`}
+    </>
+  );
+}
+
+const openWords: Partial<Record<NonNullable<Activity["kind"]>, string>> = {
+  Result: "See the result",
+  Task: "See the task",
+  Goal: "See the goal",
+  Space: "See the space",
+  Org: "See the members",
+  Knowledge: "See the proposal",
+  Security: "Review sign-ins",
+};
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export function AllList({
+  rows,
+  phone,
+  actors,
+  spaces,
+  readTime,
+  selected,
+  unread,
+  listRef,
+  choose,
+  mark,
+  readPending,
+  end,
+  undos,
+  errors,
+}: {
+  rows: readonly Activity[];
+  phone: boolean;
+  actors: Readonly<Record<string, KindActor>>;
+  spaces: Readonly<Record<string, { name: string; href: string }>>;
+  readTime: ReadActivityTime;
+  selected?: string;
+  unread: ReadonlySet<string>;
+  listRef: RefObject<HTMLDivElement | null>;
+  choose: (item: Activity, keyboard: boolean) => void;
+  mark: (item: Activity, read: boolean) => void;
+  readPending: ReadonlySet<string>;
+  end?: ReactNode;
+  undos?: Readonly<Record<string, (() => void) | undefined>>;
+  errors?: Readonly<Record<string, string | undefined>>;
+}) {
+  const days = new Map<string, Activity[]>();
+  for (const row of rows) {
+    const { day } = readTime(row.minutes);
+    const existing = days.get(day);
+    if (existing) existing.push(row);
+    else days.set(day, [row]);
+  }
+  return (
+    <div
+      ref={listRef}
+      className={css.activityList}
+      data-phone={phone || undefined}
+    >
+      {[...days].map(([day, records]) => (
+        <section key={day} aria-label={day}>
+          <h2 className={css.day}>{day}</h2>
+          <ul className={css.activityRows}>
+            {records.map((item) => {
+              const isUnread = unread.has(item.id);
+              const time = readTime(item.minutes);
+              const error = errors?.[item.id];
+              return (
+                <li
+                  key={item.id}
+                  className={css.activityRow}
+                  data-unread={isUnread || undefined}
+                  data-selected={item.id === selected || undefined}
+                  data-layout-columns
+                >
+                  <span className={css.activityDot} aria-hidden="true" />
+                  {item.actor && item.kind && (
+                    <KindMark
+                      className={css.activityMark}
+                      actor={actors[item.actor] ?? { name: item.actor }}
+                      kind={item.kind}
+                    />
+                  )}
+                  <span className={css.activitySentence} aria-hidden="true">
+                    <strong>
+                      {item.title ?? item.text ?? capital(item.object ?? "")}
+                    </strong>
+                  </span>
+                  {error ? (
+                    <span className={css.activityContext} role="alert">
+                      <span className={css.activityError}>
+                        <Icon icon={CircleAlert} />
+                        {error}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className={css.activityContext} aria-hidden="true">
+                      <span className={css.activitySpace}>
+                        {[
+                          item.note,
+                          item.space &&
+                            spaces[item.space]?.name !== item.object &&
+                            spaces[item.space]?.name,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </span>
+                      <span
+                        className={css.activityState}
+                        data-waiting={
+                          item.state === "Waiting on you" || undefined
+                        }
+                      >
+                        {item.state}
+                      </span>
+                    </span>
+                  )}
+                  <time
+                    className={css.activityWhen}
+                    dateTime={time.dateTime}
+                    aria-hidden="true"
+                  >
+                    {time.label}
+                  </time>
+                  <button
+                    className={css.activityTrigger}
+                    type="button"
+                    data-all-row={item.id}
+                    aria-pressed={item.id === selected}
+                    onClick={() => {
+                      choose(item, false);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        choose(item, true);
+                      }
+                    }}
+                  >
+                    <VisuallyHidden>
+                      {item.kind && `${item.kind} · `}
+                      <Sentence item={item} />
+                      {item.space && spaces[item.space] && (
+                        <> · {spaces[item.space]?.name}</>
+                      )}
+                      {item.state && ` · ${item.state}`}
+                      {isUnread && " · Unread"} · {time.label}
+                    </VisuallyHidden>
+                  </button>
+                  {undos?.[item.id] && (
+                    <Button
+                      className={css.allUndo}
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Undo ${item.id}`}
+                      onClick={undos[item.id]}
+                    >
+                      Undo
+                    </Button>
+                  )}
+                  {item.updateId && !isOpenRequest(item) && (
+                    <IconButton
+                      icon={isUnread ? MailOpen : BellRing}
+                      label={isUnread ? "Mark as read" : "Mark as unread"}
+                      className={css.activityRead}
+                      disabled={readPending.has(`read:${item.updateId}`)}
+                      onClick={() => {
+                        mark(item, isUnread);
+                      }}
+                    />
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+      {end}
+    </div>
+  );
+}
+
+export function ActivityDetail({
+  item,
+  readAction,
+  phone,
+  actors,
+  spaces,
+  readTime,
+  navigation,
+  receipt,
+}: {
+  item: Activity;
+  phone: boolean;
+  actors: Readonly<Record<string, KindActor>>;
+  spaces: Readonly<Record<string, { name: string; href: string }>>;
+  readTime: ReadActivityTime;
+  readAction?: { unread: boolean; disabled?: boolean; toggle: () => void };
+  navigation: RouteNavigation;
+  receipt?: ReactNode;
+}) {
+  const time = readTime(item.minutes);
+  const base = useContext(FrameWebBase);
+  const href = allowedRouteHref(base, navigation, item.href, undefined, {
+    spaceId: item.space,
+  });
+  const destination =
+    item.kind === "Space" && item.verb === "removed you from"
+      ? "See your spaces"
+      : (item.kind && openWords[item.kind]) || "Open";
+  const open = href && (
+    <Button
+      render={<a href={href} />}
+      size={phone ? "md" : "sm"}
+      onClick={(event) => {
+        followRouteLink(event, href, navigation.onNavigate);
+      }}
+    >
+      {destination}
+    </Button>
+  );
+  const action = item.action;
+  const second = readAction && (
+    <Button
+      variant="ghost"
+      disabled={readAction.disabled}
+      onClick={readAction.toggle}
+    >
+      {readAction.unread ? "Mark as read" : "Mark as unread"}
+    </Button>
+  );
+  const footer =
+    phone && ((item.kind !== "Result" && open) || second || receipt) ? (
+      <div className={css.actions}>
+        {item.kind !== "Result" && open}
+        {second}
+        {receipt}
+      </div>
+    ) : (
+      <>
+        {second}
+        {receipt}
+      </>
+    );
+  const location = item.space ? spaces[item.space] : undefined;
+  const space = location?.name;
+  const spaceHref = allowedRouteHref(
+    base,
+    navigation,
+    location?.href,
+    "space",
+    { spaceId: item.space },
+  );
+  const spaceLabel =
+    space &&
+    space !== item.object &&
+    (spaceHref ? (
+      <Link
+        href={spaceHref}
+        onClick={(event) => {
+          followRouteLink(event, spaceHref, navigation.onNavigate);
+        }}
+      >
+        {space}
+      </Link>
+    ) : (
+      space
+    ));
+  return (
+    <RequestPane footer={footer}>
+      <div className={css.requestMeta}>
+        {item.kind && (
+          <span className={css.activityKind}>
+            <Icon icon={kindIcons[item.kind]} />
+            {item.kind}
+          </span>
+        )}
+        <time dateTime={time.dateTime}>{time.label}</time>
+      </div>
+      <div className={css.activityIdentity}>
+        {item.actor && item.kind && (
+          <KindMark
+            actor={actors[item.actor] ?? { name: item.actor }}
+            kind={item.kind}
+          />
+        )}
+        <h2 className={css.activityTitle} data-pane-heading tabIndex={-1}>
+          <Sentence item={item} />
+        </h2>
+      </div>
+      {item.kind === "Result" ? (
+        <ResultCard
+          name={capital(item.object ?? "")}
+          {...item.result}
+          href={href}
+          onNavigate={navigation.onNavigate}
+          after={spaceLabel}
+        />
+      ) : (
+        (item.object || open) && (
+          <div className={css.objectCard}>
+            {item.kind && (
+              <span className={css.objectIcon} aria-hidden="true">
+                <Icon icon={kindIcons[item.kind]} />
+              </span>
+            )}
+            <span className={css.objectWords}>
+              <strong>{capital(item.object ?? "")}</strong>
+              {(item.fact || space) && (
+                <span>
+                  {item.fact}
+                  {item.fact && space && space !== item.object && " · "}
+                  {spaceLabel}
+                </span>
+              )}
+            </span>
+            {!phone && open}
+          </div>
+        )
+      )}
+      {!!item.records?.length && (
+        <ul>
+          {item.records.map((record, index) => {
+            const href = allowedRouteHref(
+              base,
+              navigation,
+              record.href,
+              undefined,
+              { spaceId: item.space },
+            );
+            return (
+              <li key={index}>
+                {href ? (
+                  <Link
+                    href={href}
+                    onClick={(event) => {
+                      followRouteLink(event, href, navigation.onNavigate);
+                    }}
+                  >
+                    {record.key}
+                  </Link>
+                ) : (
+                  <strong>{record.key}</strong>
+                )}
+                {record.title && <> · {record.title}</>}
+                {record.state && <> · {record.state}</>}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {action && (
+        <Link
+          href={action.href}
+          onClick={(event) => {
+            followRouteLink(event, action.href, navigation.onNavigate);
+          }}
+        >
+          {action.label}
+        </Link>
+      )}
+    </RequestPane>
+  );
+}

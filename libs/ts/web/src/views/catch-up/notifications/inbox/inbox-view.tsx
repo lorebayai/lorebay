@@ -1,0 +1,1360 @@
+"use client";
+
+import { ConfirmDialog } from "@lorebay/ui/confirm-dialog";
+import { Button } from "@lorebay/ui/button";
+import { IconButton } from "@lorebay/ui/icon-button";
+import { EmptyState } from "@lorebay/ui/empty-state";
+import { Notice } from "@lorebay/ui/notice";
+import {
+  Tabs,
+  TabsIndicator,
+  TabsList,
+  TabsPanel,
+  TabsTab,
+} from "@lorebay/ui/tabs";
+import { CheckCheck } from "lucide-react";
+import {
+  useCallback,
+  useContext,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  type DecisionDetails,
+  type Request,
+} from "../../../spaces/requests/request";
+import { isReleased } from "../../../../release";
+import {
+  allowedRouteHref,
+  basedRouteHref,
+  followRouteLink,
+  routeIsVisible,
+} from "../../../../shell/route-navigation";
+import {
+  AppFrame,
+  FrameWebBase,
+  type AppFrameProps,
+} from "../../../../shell/app-frame";
+import {
+  ConfirmDialogPresence,
+  fadesConfirmation,
+} from "../../../../shell/confirm-dialog-presence";
+import { AddressStateView } from "../../../../shell/not-found/address-state-view";
+import {
+  NoListMatches,
+  OfflineNotice,
+  PageListState,
+} from "../../../../shell/state-view";
+import { isOpenRequest, type Activity } from "./activity";
+import { AllList } from "./all";
+import { InboxControls } from "./inbox-controls";
+import {
+  countLabel,
+  requestWaits,
+  requestSubject,
+  type InboxSubject,
+  type InboxDecisionBinding,
+  type InboxDecisionResult,
+  type InboxSelection,
+  type InboxViewProps,
+} from "./inbox-model";
+import { InboxPane } from "./inbox-pane";
+import { InboxRecord, receiptOf, WriteRetryNotices } from "./inbox-record";
+import { LoadingActivity, LoadingPane, LoadingRows, Retry } from "./state-view";
+import { WaitingList } from "./waiting-list";
+import css from "./inbox-view.module.css";
+
+export type { InboxViewProps } from "./inbox-model";
+
+function InboxTabs({
+  allTab,
+  tab,
+  count,
+  onChange,
+  children,
+}: {
+  allTab: boolean;
+  tab: InboxViewProps["tab"];
+  count?: number;
+  onChange: (value: InboxViewProps["tab"] | null) => void;
+  children: ReactNode;
+}) {
+  if (!allTab) return children;
+  return (
+    <Tabs value={tab} onValueChange={onChange}>
+      <TabsList aria-label="Inbox views" className={css.tabList}>
+        <TabsTab value="waiting">
+          Waiting on you
+          {count !== undefined && (
+            <span className={css.tabCount}>{countLabel(count)}</span>
+          )}
+        </TabsTab>
+        <TabsTab value="all">All</TabsTab>
+        <TabsIndicator />
+      </TabsList>
+      {children}
+    </Tabs>
+  );
+}
+
+function WaitingPanel({
+  allTab,
+  children,
+}: {
+  allTab: boolean;
+  children: ReactNode;
+}) {
+  return allTab ? (
+    <TabsPanel value="waiting" className={css.tabPanel}>
+      {children}
+    </TabsPanel>
+  ) : (
+    <div className={css.tabPanel}>{children}</div>
+  );
+}
+
+function InboxFrame({
+  view,
+  children,
+  ...frameProps
+}: {
+  view: InboxViewProps;
+  children: ReactNode;
+} & Partial<
+  Pick<
+    AppFrameProps,
+    | "breadcrumb"
+    | "counts"
+    | "onInboxKey"
+    | "onInboxNavigate"
+    | "phoneWorkspaceFooter"
+    | "title"
+  >
+>) {
+  if (!view.frame) return children;
+  return (
+    <AppFrame
+      {...view.frame}
+      counts={view.counts}
+      released={view.navigation.released}
+      restrictedTo={view.navigation.restrictedTo}
+      area="inbox"
+      singleKeyShortcuts={view.singleKeyShortcuts}
+      onSingleKeyShortcutsChange={view.onSingleKeyShortcutsChange}
+      scrollPhoneWorkspace
+      {...frameProps}
+    >
+      {children}
+    </AppFrame>
+  );
+}
+
+export function InboxView(view: InboxViewProps) {
+  const inheritedBase = useContext(FrameWebBase);
+  return (
+    <FrameWebBase.Provider value={view.webBase ?? inheritedBase}>
+      <InboxContent key={view.namespaceId} {...view} />
+    </FrameWebBase.Provider>
+  );
+}
+
+type AcceptedAction = {
+  key: string;
+  row: string;
+  run: () => void | Promise<void>;
+};
+
+function isCurrent(view: InboxViewProps) {
+  return !view.status || view.status === "ready";
+}
+
+function matchesBinding(
+  binding: InboxDecisionBinding | undefined,
+  expected: InboxDecisionBinding,
+) {
+  return (
+    binding?.operation === expected.operation &&
+    binding.version === expected.version &&
+    binding.targetId === expected.targetId
+  );
+}
+
+function matchesDecision(
+  view: InboxViewProps,
+  id: string,
+  local: InboxDecisionResult,
+) {
+  const server = view.outcomes[id];
+  if (server && view.remoteOutcome === id && !view.heldPicks[id]) return true;
+  if (
+    !server ||
+    server.verb !== local.outcome.verb ||
+    server.answer !== local.outcome.answer ||
+    server.actor !== local.outcome.actor ||
+    server.channel !== local.outcome.channel
+  )
+    return false;
+  const held = view.heldPicks[id];
+  if (!held) return true;
+  const undo = view.decisions?.[id]?.undo;
+  return (
+    held.until === local.held?.until &&
+    (!local.undo || matchesBinding(undo, local.undo))
+  );
+}
+
+function inboxActivities(view: InboxViewProps) {
+  return [
+    ...view.updates,
+    ...view.resolved,
+    ...(view.addressedActivity ? [view.addressedActivity] : []),
+    ...(view.focusedActivity ? [view.focusedActivity] : []),
+  ];
+}
+
+function inboxRequests(view: InboxViewProps) {
+  return [
+    ...view.requests,
+    ...(view.alsoDecide ?? []),
+    ...inboxActivities(view).flatMap(({ request }) =>
+      request ? [request] : [],
+    ),
+  ].flatMap((request) => [request, ...(request.fold ?? [])]);
+}
+
+function recordKey(id: string, spaceId = "") {
+  return `${encodeURIComponent(spaceId)}:${encodeURIComponent(id)}`;
+}
+
+function requestKey(request: Request) {
+  return recordKey(request.id, request.target.spaceId);
+}
+
+function updateKey(item: Activity) {
+  return item.updateId && recordKey(item.updateId, item.space);
+}
+
+function canonicalReads(view: InboxViewProps) {
+  const reads = new Map<string, boolean>();
+  for (const item of inboxActivities(view)) {
+    const key = updateKey(item);
+    if (key) reads.set(key, !view.unread.has(item.id));
+  }
+  return reads;
+}
+
+type LocalDecision = { requestId: string; result: InboxDecisionResult };
+
+function inboxFacts(
+  view: InboxViewProps,
+  canonical: InboxViewProps,
+  localDecisions: Readonly<Record<string, LocalDecision>>,
+  localRead: Readonly<Record<string, boolean>>,
+) {
+  const outcomes = { ...view.outcomes };
+  const heldPicks = { ...view.heldPicks };
+  const settledChanges = { ...view.settledChanges };
+  const recentOutcomes = new Set(view.recentOutcomes);
+  const unread = new Set(view.unread);
+  let remoteOutcome = view.remoteOutcome;
+  const stale = view.status === "stale" && isCurrent(canonical);
+  const readyRequests = new Set(
+    stale ? inboxRequests(canonical).map(requestKey) : [],
+  );
+  const readyReads = stale ? canonicalReads(canonical) : undefined;
+  for (const request of inboxRequests(view)) {
+    const { id } = request;
+    const key = requestKey(request);
+    if (readyRequests.has(key)) {
+      outcomes[id] = canonical.outcomes[id];
+      heldPicks[id] = canonical.heldPicks[id];
+      settledChanges[id] = canonical.settledChanges[id];
+      if (canonical.recentOutcomes.has(id)) recentOutcomes.add(id);
+      else recentOutcomes.delete(id);
+      if (canonical.remoteOutcome === id) remoteOutcome = id;
+      else if (remoteOutcome === id) remoteOutcome = undefined;
+    }
+    const local = localDecisions[key]?.result;
+    if (local) {
+      outcomes[id] = local.outcome;
+      heldPicks[id] = local.held;
+    }
+  }
+  for (const item of inboxActivities(view)) {
+    const key = updateKey(item);
+    if (!key) continue;
+    const read = localRead[key] ?? readyReads?.get(key);
+    if (read === undefined) continue;
+    if (read) unread.delete(item.id);
+    else unread.add(item.id);
+  }
+  return {
+    outcomes,
+    heldPicks,
+    settledChanges,
+    recentOutcomes,
+    unread,
+    remoteOutcome,
+    readyRequests,
+  };
+}
+
+function InboxContent(projection: InboxViewProps) {
+  const { namespaceId, navigation, phone, filters, readTime } = projection;
+  const [initialRecordId] = useState(projection.selected?.id);
+  const [open, setOpen] = useState(projection.initiallyOpen ?? false);
+  const [showEffects, setShowEffects] = useState(
+    projection.initiallyShowEffects ?? false,
+  );
+  const [effectsTarget, setEffectsTarget] = useState<{
+    activity: Activity;
+    confirm: () => void;
+  }>();
+  const [closingEffects, setClosingEffects] = useState(false);
+  const effectsPresentation = phone ? "sheet" : "dialog";
+  const [zones, setZones] = useState(() => [
+    ...(projection.initiallyResolved ? ["resolved"] : []),
+    ...(projection.initiallyAlsoDecide ? ["also"] : []),
+  ]);
+  const [viewed, setViewed] = useState<
+    Readonly<Record<string, readonly string[]>>
+  >({});
+  const [cues, setCues] = useState<ReadonlySet<string>>(() => new Set());
+  const queueList = useRef<HTMLDivElement>(null);
+  const allList = useRef<HTMLDivElement>(null);
+  const detail = useRef<HTMLDivElement>(null);
+  const answerScope = useRef<HTMLDivElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previousNavigation = useRef<readonly InboxSelection[]>([]);
+  const base = useContext(FrameWebBase);
+  const active = useRef(false);
+  const accepted = useRef<AcceptedAction[]>([]);
+  const pending = useRef(new Set<string>());
+  const [busy, setBusy] = useState<ReadonlySet<string>>(() => new Set());
+  const [errors, setErrors] = useState<Readonly<Record<string, string>>>({});
+  const [localDecisions, setLocalDecisions] = useState<
+    Readonly<Record<string, LocalDecision>>
+  >({});
+  const [localRead, setLocalRead] = useState<Readonly<Record<string, boolean>>>(
+    {},
+  );
+  const [canonical, setCanonical] = useState(projection);
+  const latest = useRef(projection);
+  const committedReady = useRef(projection);
+
+  const available = isCurrent(projection);
+  if (available && canonical !== projection) {
+    setCanonical(projection);
+    const currentRequests = new Set(inboxRequests(projection).map(requestKey));
+    const currentReads = canonicalReads(projection);
+    setLocalDecisions(
+      Object.fromEntries(
+        Object.entries(localDecisions).filter(
+          ([key, { requestId, result }]) =>
+            !currentRequests.has(key) ||
+            !matchesDecision(projection, requestId, result),
+        ),
+      ),
+    );
+    setLocalRead(
+      Object.fromEntries(
+        Object.entries(localRead).filter(
+          ([key, read]) => currentReads.get(key) !== read,
+        ),
+      ),
+    );
+  }
+  const allTab = projection.allTab ?? true;
+  const tab = allTab ? projection.tab : "waiting";
+  const { readyRequests, ...facts } = inboxFacts(
+    projection,
+    canonical,
+    localDecisions,
+    localRead,
+  );
+  const { outcomes, heldPicks, unread, recentOutcomes } = facts;
+  const view: InboxViewProps = {
+    ...projection,
+    ...facts,
+    tab,
+    errors: { ...errors, ...projection.errors },
+  };
+
+  const flush = useCallback(function flushAccepted() {
+    for (const action of accepted.current.splice(0)) {
+      async function run() {
+        try {
+          await action.run();
+        } catch {
+          if (active.current)
+            setErrors((previous) => ({
+              ...previous,
+              [action.row]: "Couldn’t save this change. Try again.",
+            }));
+        } finally {
+          pending.current.delete(action.key);
+          if (active.current)
+            setBusy(
+              (previous) =>
+                new Set([...previous].filter((key) => key !== action.key)),
+            );
+          flushAccepted();
+        }
+      }
+      void run();
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+      flush();
+    };
+  }, [flush]);
+
+  useLayoutEffect(() => {
+    latest.current = projection;
+    if (available) committedReady.current = projection;
+    else flush();
+  }, [available, projection, flush]);
+
+  function accept(action: AcceptedAction) {
+    if (pending.current.has(action.key)) return;
+    pending.current.add(action.key);
+    accepted.current.push(action);
+    setBusy((previous) => new Set(previous).add(action.key));
+    setErrors((previous) =>
+      Object.fromEntries(
+        Object.entries(previous).filter(([id]) => id !== action.row),
+      ),
+    );
+    queueMicrotask(flush);
+  }
+
+  const requests = view.requests;
+  function isPending(request: Request) {
+    return requestWaits(request, outcomes, heldPicks);
+  }
+  const hasRecent = (request: Request) =>
+    recentOutcomes.has(request.id) ||
+    request.fold?.some(({ id }) => recentOutcomes.has(id));
+  const rows = requests.filter(
+    (request) =>
+      isPending(request) ||
+      hasRecent(request) ||
+      view.remoteOutcome === request.id ||
+      !!localDecisions[requestKey(request)],
+  );
+  const also = (view.alsoDecide ?? []).filter(
+    (request) =>
+      (isPending(request) && !view.unavailable?.[request.id]) ||
+      hasRecent(request),
+  );
+  const resolved = view.resolved;
+  const resolvedToday = resolved.filter(
+    (item) =>
+      item.request &&
+      !also.some(({ id }) => id === item.id) &&
+      item.id !== view.remoteOutcome &&
+      !heldPicks[item.id] &&
+      !recentOutcomes.has(item.id),
+  );
+  const activities = view.updates;
+  const allRows = activities.map((item) => {
+    const outcome = item.request && outcomes[item.request.id];
+    return outcome && item.state === "Waiting on you"
+      ? {
+          ...item,
+          state: outcome.message ?? `${outcome.verb} · ${outcome.answer}`,
+        }
+      : item;
+  });
+
+  const waitingOrder: InboxSelection[] = [
+    ...rows.map(({ id }) => ({ id, section: "queue" as const })),
+    ...also.map(({ id }) => ({ id, section: "queue" as const })),
+    ...resolvedToday.map(({ id }) => ({ id, section: "resolved" as const })),
+  ];
+  const rowNavigation: InboxSelection[] =
+    tab === "all"
+      ? allRows.map(({ id }) => ({ id, section: "all" }))
+      : waitingOrder.filter(({ id, section }) =>
+          section === "resolved"
+            ? zones.includes("resolved")
+            : !also.some((request) => request.id === id) ||
+              zones.includes("also"),
+        );
+  const selectedId =
+    (view.selected?.section === "all") === (tab === "all")
+      ? view.selected?.id
+      : undefined;
+  const focused =
+    view.focusedActivity?.id === selectedId ? view.focusedActivity : undefined;
+  const selectedRow =
+    rows.find(({ id }) => id === selectedId) ??
+    also.find(({ id }) => id === selectedId);
+  const picked = selectedRow
+    ? undefined
+    : ((open ? resolved : resolvedToday).find(({ id }) => id === selectedId) ??
+      (tab === "waiting" && focused?.request && !isOpenRequest(focused)
+        ? focused
+        : undefined));
+  const keptRequest =
+    open && selectedId
+      ? (requests.find(({ id }) => id === selectedId) ??
+        also.find(({ id }) => id === selectedId))
+      : undefined;
+  const queueRecord =
+    selectedRow ??
+    picked?.request ??
+    keptRequest ??
+    focused?.request ??
+    rows[0];
+  const addressed = view.addressedActivity;
+  const keptActivity =
+    (open ? activities : allRows).find(({ id }) => id === selectedId) ??
+    focused ??
+    (open && addressed?.id === selectedId ? addressed : undefined);
+  const activeAll =
+    keptActivity || allRows.length || (phone && open)
+      ? (keptActivity ?? allRows[0])
+      : undefined;
+  const vanished =
+    open &&
+    selectedId &&
+    !(tab === "all"
+      ? keptActivity
+      : (selectedRow ?? picked ?? keptRequest ?? focused?.request))
+      ? selectedId
+      : undefined;
+  const current = tab === "all" ? activeAll?.request : queueRecord;
+  const activity = tab === "all" ? activeAll : picked;
+  const currentId = activity?.id ?? current?.id;
+  const initialRecord = currentId === initialRecordId;
+  const paneFocus = initialRecord
+    ? view.initialDecisionForm !== undefined || view.initialKnowledgeDecline
+      ? "[data-decision-reason] :is(button, textarea)"
+      : view.initialWriteAnswer
+        ? "[data-answer-editor]"
+        : undefined
+    : undefined;
+
+  useLayoutEffect(() => {
+    const lookup =
+      view.scrollTo &&
+      {
+        older: "[data-older]",
+        resolved: "[data-resolved]",
+        also: "[data-also]",
+      }[view.scrollTo];
+    if (!lookup) return;
+    const frame = requestAnimationFrame(() =>
+      (allList.current ?? queueList.current)
+        ?.querySelector(lookup)
+        ?.scrollIntoView({ block: "nearest" }),
+    );
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [view.scrollTo]);
+
+  function focusPane() {
+    requestAnimationFrame(() =>
+      detail.current
+        ?.querySelector<HTMLElement>("[data-pane-heading]")
+        ?.focus(),
+    );
+  }
+
+  function focusRow(id: string) {
+    requestAnimationFrame(() => {
+      const list = tab === "all" ? allList.current : queueList.current;
+      const row = list?.querySelector<HTMLElement>(
+        `[data-queue-row="${CSS.escape(id)}"], [data-all-row="${CSS.escape(id)}"]`,
+      );
+      (row ?? heading.current)?.focus();
+    });
+  }
+
+  const recoverSelection = useEffectEvent((index: number) => {
+    setOpen(false);
+    if (!phone) {
+      const target =
+        rowNavigation[Math.min(Math.max(0, index), rowNavigation.length - 1)];
+      if (target) {
+        view.onSelect(target);
+        focusRow(target.id);
+        return;
+      }
+    }
+    requestAnimationFrame(() => heading.current?.focus());
+  });
+
+  useLayoutEffect(() => {
+    if (!vanished) previousNavigation.current = rowNavigation;
+  });
+
+  useLayoutEffect(() => {
+    if (!vanished) return;
+    const index = previousNavigation.current.findIndex(
+      (row) => row.id === vanished,
+    );
+    const frame = requestAnimationFrame(() => {
+      recoverSelection(index);
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [vanished]);
+
+  function pick(
+    id: string,
+    section: InboxSelection["section"],
+    keyboard: boolean,
+  ) {
+    view.onSelect({ id, section });
+    setOpen(true);
+    if (keyboard) {
+      setCues(new Set());
+      focusPane();
+    }
+  }
+
+  function next(id: string) {
+    view.onLeaveOutcome(id);
+    function canAdvance(request: Request): boolean {
+      return (
+        isPending(request) &&
+        !heldPicks[request.id] &&
+        (!request.fold || request.fold.some(canAdvance))
+      );
+    }
+    function available(row: InboxSelection) {
+      if (row.id === id) return false;
+      const item = allRows.find((item) => item.id === row.id);
+      const request =
+        row.section === "all"
+          ? item && isOpenRequest(item) && item.request
+          : row.section === "queue"
+            ? (rows.find((request) => request.id === row.id) ??
+              also.find(({ id }) => id === row.id))
+            : undefined;
+      return request && canAdvance(request);
+    }
+    const position = rowNavigation.findIndex((row) => row.id === id);
+    const remaining =
+      rowNavigation.slice(position + 1).find(available) ??
+      rowNavigation.slice(0, Math.max(0, position)).findLast(available);
+    setOpen(false);
+    if (remaining) {
+      view.onSelect(remaining);
+      focusRow(remaining.id);
+    } else heading.current?.focus();
+  }
+
+  function decide(
+    request: Request,
+    binding: InboxDecisionBinding,
+    answer: string,
+    pointer?: boolean,
+    details?: DecisionDetails,
+    willHold = Boolean(details?.pickedOptionId),
+  ) {
+    if (view.canDecide && !view.canDecide(request)) return;
+    if (view.unavailable?.[request.id] || (view.offline && !willHold)) return;
+    const subject = requestSubject(namespaceId, request, binding);
+    const key = requestKey(request);
+    const action = { ...binding };
+    const send = view.onDecision;
+    accept({
+      key: `decision:${subject.id}`,
+      row: subject.id,
+      run: async () => {
+        const result = await send(subject, action, answer, details);
+        if (!active.current || !result) return;
+        if (
+          !isCurrent(committedReady.current) ||
+          !inboxRequests(committedReady.current).some(
+            (item) => requestKey(item) === key,
+          ) ||
+          !matchesDecision(committedReady.current, subject.id, result)
+        ) {
+          setLocalDecisions((previous) => ({
+            ...previous,
+            [key]: { requestId: request.id, result },
+          }));
+        }
+        if (pointer && !phone && tab === "waiting") {
+          setCues(
+            (prior) =>
+              new Set(
+                [...prior]
+                  .filter((id) => recentOutcomes.has(id))
+                  .concat(subject.id),
+              ),
+          );
+        }
+      },
+    });
+  }
+
+  function undo(request: Request) {
+    const { id } = request;
+    const key = requestKey(request);
+    const local = localDecisions[key]?.result;
+    const binding = local?.undo ?? view.decisions?.[id]?.undo;
+    const held = heldPicks[id];
+    if (!binding || !held) return;
+    const carried = !local && readyRequests.has(key);
+    if (
+      !local?.undo &&
+      (carried || held.until !== projection.heldPicks[id]?.until)
+    ) {
+      if (
+        held.until !== canonical.heldPicks[id]?.until ||
+        !matchesBinding(canonical.decisions?.[id]?.undo, binding)
+      )
+        return;
+    }
+    return () => {
+      const subject = requestSubject(namespaceId, request, binding);
+      const action = { ...binding };
+      const send = view.onUndo;
+      accept({
+        key: `undo:${id}`,
+        row: id,
+        run: async () => {
+          await send(subject, action);
+          if (active.current)
+            setLocalDecisions((previous) =>
+              Object.fromEntries(
+                Object.entries(previous).filter(([receipt]) => receipt !== key),
+              ),
+            );
+        },
+      });
+      setCues((prior) => new Set([...prior].filter((item) => item !== id)));
+      focusAfterUndo(id);
+    };
+  }
+
+  function takeBack(item: Activity, undoing = false) {
+    const binding = undoing
+      ? item.receipt?.undoTakeBack
+      : item.receipt?.takeBack;
+    const callback = undoing ? view.onUndoTakeBack : view.onTakeBack;
+    if (!binding || !callback) return;
+    const subject = { namespaceId, id: item.id, spaceId: item.space };
+    const action = { ...binding };
+    return () => {
+      accept({
+        key: `take-back:${item.receiptKey ?? item.id}`,
+        row: item.id,
+        run: () => callback(subject, action),
+      });
+      if (undoing) focusAfterUndo(item.id);
+    };
+  }
+
+  function readChange(item: Activity, read: boolean) {
+    const key = updateKey(item);
+    if (!item.updateId || !key) return;
+    const subject: InboxSubject = {
+      namespaceId,
+      id: item.updateId,
+      spaceId: item.space,
+    };
+    const send = view.onReadChange;
+    accept({
+      key: `read:${subject.id}`,
+      row: item.id,
+      run: async () => {
+        await send(subject, read);
+        if (
+          active.current &&
+          (!isCurrent(committedReady.current) ||
+            canonicalReads(committedReady.current).get(key) !== read)
+        ) {
+          setLocalRead((previous) => ({ ...previous, [key]: read }));
+        }
+      },
+    });
+  }
+
+  function writeManagement(
+    request: Request,
+    intent: "transfer" | "later",
+    choice: string,
+    reason?: string,
+    done?: () => void,
+  ) {
+    const subject = requestSubject(namespaceId, request);
+    const send = intent === "transfer" ? view.onTransfer : view.onAnswerLater;
+    if (!send) return;
+    accept({
+      key: `manage:${subject.id}`,
+      row: subject.id,
+      run: async () => {
+        await send(subject, choice, reason ?? "");
+        if (active.current && latest.current.selected?.id === view.selected?.id)
+          done?.();
+      },
+    });
+  }
+
+  function markAllRead() {
+    if (!view.markThrough) return;
+    const subject: InboxSubject = { namespaceId, id: view.markThrough };
+    const send = view.onMarkAllRead;
+    accept({ key: "mark-all", row: "mark-all", run: () => send(subject) });
+  }
+
+  function focusAfterUndo(id: string) {
+    if (phone && open) focusPane();
+    else if (current?.fold?.some((child) => child.id === id)) {
+      requestAnimationFrame(() => {
+        const row = detail.current?.querySelector<HTMLElement>(
+          `[data-queue-row="${CSS.escape(id)}"]`,
+        );
+        (
+          row ??
+          detail.current?.querySelector<HTMLElement>("[data-pane-heading]")
+        )?.focus();
+      });
+    } else focusRow(id);
+  }
+
+  function onInboxKey(key: string) {
+    if (key === "Enter") {
+      if (!detail.current || detail.current.contains(document.activeElement))
+        return false;
+      focusPane();
+      return true;
+    }
+    if (key !== "j" && key !== "k") return false;
+    const index = rowNavigation.findIndex(({ id }) => id === currentId);
+    let target;
+    if (index < 0 && currentId) {
+      const fullOrder = tab === "all" ? activities : waitingOrder;
+      const position = fullOrder.findIndex(({ id }) => id === currentId);
+      if (position >= 0) {
+        const around =
+          key === "j"
+            ? fullOrder.slice(position + 1)
+            : fullOrder.slice(0, position);
+        const ids = new Set(around.map(({ id }) => id));
+        target =
+          key === "j"
+            ? rowNavigation.find(({ id }) => ids.has(id))
+            : rowNavigation.findLast(({ id }) => ids.has(id));
+        if (!target) return true;
+      }
+    }
+    const newIndex = Math.min(
+      rowNavigation.length - 1,
+      Math.max(0, index + (key === "j" ? 1 : -1)),
+    );
+    target ??= rowNavigation[newIndex];
+    if (!target) return false;
+    setCues(new Set());
+    view.onSelect(target);
+    focusRow(target.id);
+    return true;
+  }
+
+  function closePane(id: string) {
+    setOpen(false);
+    focusRow(id);
+  }
+
+  function closeEffects() {
+    setClosingEffects(fadesConfirmation(effectsPresentation));
+    setShowEffects(false);
+    setEffectsTarget(undefined);
+  }
+
+  function viewEffects() {
+    if (!activity?.receipt?.effect) return;
+    const confirm = takeBack(activity);
+    if (!confirm) return;
+    setEffectsTarget({ activity, confirm });
+    setShowEffects(true);
+  }
+  const effects =
+    effectsTarget?.activity ??
+    (activity?.receipt?.effect && activity.receipt.takeBack && view.onTakeBack
+      ? activity
+      : undefined);
+
+  const content = (current || activity) && (
+    <InboxRecord
+      key={view.editor?.id === currentId ? view.editor?.key : currentId}
+      view={{
+        ...view,
+        initiallyManage: initialRecord ? view.initiallyManage : undefined,
+        initiallyMenu: initialRecord ? view.initiallyMenu : undefined,
+        initialDecisionForm: initialRecord
+          ? view.initialDecisionForm
+          : undefined,
+        initialKnowledgeDecline: initialRecord
+          ? view.initialKnowledgeDecline
+          : undefined,
+        initialWriteAnswer: initialRecord ? view.initialWriteAnswer : undefined,
+      }}
+      request={current}
+      activity={activity}
+      answerScope={phone ? detail : answerScope}
+      focusPane={focusPane}
+      viewed={viewed}
+      onView={(id, changes) => {
+        setViewed((prior) => {
+          const merged = [...new Set([...(prior[id] ?? []), ...changes])];
+          return merged.length === prior[id]?.length
+            ? prior
+            : { ...prior, [id]: merged };
+        });
+      }}
+      undo={undo}
+      takeBack={takeBack}
+      readChange={readChange}
+      busy={busy}
+      next={next}
+      decide={decide}
+      showEffects={viewEffects}
+      writeManagement={writeManagement}
+    />
+  );
+  const problem =
+    view.status === "list-error" ? (
+      <PageListState
+        title="The Inbox couldn’t load"
+        line="Try again to see what is waiting."
+        pose="error"
+        action={{
+          label: "Try again",
+          onClick: () => {
+            view.onRetry("list");
+          },
+        }}
+      />
+    ) : undefined;
+  const loading = view.status === "loading";
+  const offlineUnloaded =
+    view.offline && (loading || view.status === "list-error");
+  const hasFilters = Object.values(filters).some((values) => values.length);
+  const controls = <InboxControls view={view} />;
+  const skeleton = (
+    <div className={css.split}>
+      {tab === "all" ? <LoadingActivity /> : <LoadingRows rows={rows} />}
+      {!phone && <LoadingPane />}
+    </div>
+  );
+  const backHref = allowedRouteHref(
+    base,
+    navigation,
+    view.backHref ?? basedRouteHref(base, "inbox"),
+    "inbox",
+    { selectNamespace: true },
+  );
+  const defaultHome = basedRouteHref(base, "home");
+  const homeHref = allowedRouteHref(
+    base,
+    navigation,
+    view.homeHref ?? (defaultHome && `${defaultHome}#live-now`),
+    "home",
+    { selectNamespace: true },
+  );
+  const liveWork = homeHref && !view.firstRun && (
+    <Button
+      variant="ghost"
+      render={<a href={homeHref} />}
+      onClick={(event) => {
+        followRouteLink(event, homeHref, navigation.onNavigate);
+      }}
+    >
+      See live work
+    </Button>
+  );
+  const older = view.older && (
+    <div data-older>
+      {view.older === "loading" ? (
+        <LoadingActivity />
+      ) : view.older === "error" ? (
+        <div className={css.olderError}>
+          <Notice tone="danger" role="alert">
+            {tab === "all"
+              ? "Older updates didn’t load"
+              : "More requests didn’t load"}
+          </Notice>
+          {view.onLoadOlder && (
+            <Retry className={css.olderRetry} run={view.onLoadOlder} />
+          )}
+        </div>
+      ) : view.older === "done" ? (
+        <p className={css.subdued} role="status">
+          End of list.
+        </p>
+      ) : (
+        view.onLoadOlder && (
+          <Button size="sm" className={css.older} onClick={view.onLoadOlder}>
+            {tab === "all" ? "Older" : "Load more requests"}
+          </Button>
+        )
+      )}
+    </div>
+  );
+  const phonePane =
+    phone && open && !vanished && !showEffects && !closingEffects;
+  const nestedDialog =
+    phonePane && currentId && view.recordDialog?.id === currentId
+      ? view.recordDialog.content
+      : undefined;
+  const ownsRecord = currentId && (phone ? phonePane : !problem && !loading);
+  const pane = currentId && (
+    <InboxPane
+      phone={phone}
+      open={phonePane}
+      detail={detail}
+      status={view.destinationStatus}
+      initialFocus={paneFocus}
+      title={
+        tab === "all" || !queueRecord
+          ? "Activity details"
+          : picked
+            ? `Resolved ${queueRecord.kind.toLowerCase()}`
+            : `${queueRecord.kind} from ${queueRecord.asker}`
+      }
+      onClose={() => {
+        closePane(currentId);
+      }}
+    >
+      {content}
+      {nestedDialog}
+    </InboxPane>
+  );
+  const title = (
+    <div className={css.titleWrap}>
+      <div className={css.titleLine}>
+        <h1 ref={heading} tabIndex={-1}>
+          Inbox
+        </h1>
+        {tab === "waiting" && view.count > 0 && !problem && (
+          <p
+            className={css.summary}
+            data-loading={loading || undefined}
+            aria-hidden={loading || undefined}
+          >
+            {countLabel(view.count)} waiting on you
+            {view.head && ` · ${countLabel(view.head.blocking)} blocking`}
+            {view.head?.oldest && ` · oldest ${view.head.oldest}`}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
+  if (
+    !isReleased("inbox", navigation.released) ||
+    !routeIsVisible(navigation, "inbox")
+  )
+    return null;
+
+  if (view.status === "no-access" || offlineUnloaded)
+    return (
+      <InboxFrame
+        view={view}
+        breadcrumb={undefined}
+        title={undefined}
+        phoneWorkspaceFooter={undefined}
+        counts={{ waiting: 0, unread: 0, spaces: {} }}
+      >
+        {view.status === "no-access" ? (
+          <AddressStateView
+            state="no-access"
+            backLabel="Go to my Inbox"
+            phone={phone}
+            backHref={backHref}
+            onNavigate={navigation.onNavigate}
+          />
+        ) : (
+          <AddressStateView
+            state="offline"
+            phone={phone}
+            detail="Reconnect to load your Inbox."
+            onRetry={() => {
+              view.onRetry("connection");
+            }}
+          />
+        )}
+      </InboxFrame>
+    );
+
+  return (
+    <InboxFrame
+      view={view}
+      title={phone ? undefined : title}
+      onInboxKey={onInboxKey}
+      onInboxNavigate={() => {
+        setOpen(false);
+        if (tab !== "waiting") view.onTabChange("waiting");
+      }}
+    >
+      <div
+        className={css.page}
+        onKeyDown={(event) => {
+          if (
+            view.frame ||
+            phone ||
+            !view.shortcutsEnabled ||
+            event.defaultPrevented ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing
+          )
+            return;
+          const element = event.target;
+          if (
+            !(element instanceof HTMLElement) ||
+            element.closest(
+              "input, textarea, select, [contenteditable], [role=combobox], [role=dialog], [role=menu]",
+            )
+          )
+            return;
+          if (
+            event.key === "Enter" &&
+            element.closest("button, a, summary, [role=button], [role=tab]")
+          )
+            return;
+          if (onInboxKey(event.key)) event.preventDefault();
+        }}
+        data-phone={phone || undefined}
+        data-framed={Boolean(view.frame) || undefined}
+      >
+        {(phone || !view.frame) && title}
+        <WriteRetryNotices
+          retries={view.writeRetries?.filter(
+            ({ id }) => !ownsRecord || id !== currentId,
+          )}
+        />
+        {view.offline && (
+          <OfflineNotice
+            onRetry={() => {
+              view.onRetry("connection");
+            }}
+          >
+            Offline · Your picks stay held until you’re back online.
+          </OfflineNotice>
+        )}
+        <InboxTabs
+          allTab={allTab}
+          tab={tab}
+          count={
+            !loading && !problem && view.count > 0 ? view.count : undefined
+          }
+          onChange={(value) => {
+            if (value !== "waiting" && value !== "all") return;
+            setOpen(false);
+            view.onTabChange(value);
+          }}
+        >
+          {tab === "waiting" && (
+            <WaitingPanel allTab={allTab}>
+              {!problem &&
+                (view.count > 0 || hasFilters || loading) &&
+                controls}
+              {problem ??
+                (loading ? (
+                  skeleton
+                ) : (
+                  <>
+                    {!rows.length &&
+                      (hasFilters ? (
+                        <NoListMatches
+                          message="No requests match"
+                          onClear={() => {
+                            view.onFiltersChange({});
+                          }}
+                        />
+                      ) : view.count ? null : resolvedToday.length ? (
+                        <EmptyState
+                          placement="inline"
+                          headingLevel={2}
+                          title="Nothing is waiting on you"
+                          description={null}
+                          action={liveWork}
+                        />
+                      ) : (
+                        <PageListState
+                          title="Nothing is waiting on you"
+                          line="Questions, approvals, and reviews will appear here when they need you."
+                          actionContent={liveWork}
+                        />
+                      ))}
+                    <div ref={answerScope} className={css.split}>
+                      <WaitingList
+                        rows={rows}
+                        resolved={resolvedToday}
+                        view={view}
+                        list={queueList}
+                        viewed={viewed}
+                        cues={cues}
+                        selected={queueRecord?.id}
+                        also={also}
+                        end={older}
+                        undo={undo}
+                        undoTakeBack={(item) => takeBack(item, true)}
+                        zones={zones}
+                        toggle={setZones}
+                        pick={pick}
+                        receipt={(item) =>
+                          receiptOf(
+                            item,
+                            view,
+                            takeBack(item),
+                            takeBack(item, true),
+                          ) ?? {
+                            words: item.state ?? item.note,
+                            when: readTime(item.minutes).label,
+                          }
+                        }
+                      />
+                      {!phone && pane}
+                    </div>
+                  </>
+                ))}
+            </WaitingPanel>
+          )}
+          {tab === "all" && (
+            <TabsPanel value="all" className={css.tabPanel}>
+              {!problem && (activities.length > 0 || hasFilters || loading) && (
+                <div className={css.allTools}>
+                  {controls}
+                  {!loading &&
+                    view.markThrough &&
+                    unread.size > 0 &&
+                    (phone ? (
+                      <IconButton
+                        icon={CheckCheck}
+                        label="Mark all read"
+                        className={css.markAll}
+                        onClick={markAllRead}
+                        disabled={busy.has("mark-all")}
+                      />
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        leadingIcon={CheckCheck}
+                        onClick={markAllRead}
+                        disabled={busy.has("mark-all")}
+                      >
+                        Mark all read
+                      </Button>
+                    ))}
+                </div>
+              )}
+              {errors["mark-all"] && (
+                <Notice tone="danger" role="alert">
+                  {errors["mark-all"]}
+                </Notice>
+              )}
+              {problem ??
+                (loading ? (
+                  skeleton
+                ) : (
+                  <>
+                    {!allRows.length &&
+                      (hasFilters ? (
+                        <NoListMatches
+                          onClear={() => {
+                            view.onFiltersChange({});
+                          }}
+                        />
+                      ) : (
+                        <PageListState
+                          title="Nothing here yet"
+                          line="Updates will appear here as work moves forward."
+                        />
+                      ))}
+                    {(allRows.length > 0 || activeAll || older) && (
+                      <div
+                        ref={answerScope}
+                        className={css.split}
+                        data-layout-columns
+                      >
+                        <AllList
+                          rows={allRows}
+                          phone={phone}
+                          actors={view.actors}
+                          spaces={view.spaces}
+                          readTime={readTime}
+                          selected={phone ? undefined : activeAll?.id}
+                          unread={unread}
+                          listRef={allList}
+                          mark={readChange}
+                          readPending={busy}
+                          errors={view.errors}
+                          choose={(item, keyboard) => {
+                            if (!isOpenRequest(item) && unread.has(item.id))
+                              readChange(item, true);
+                            pick(item.id, "all", keyboard);
+                          }}
+                          undos={Object.fromEntries(
+                            allRows.map((item) => [
+                              item.id,
+                              item.id === view.takenBack
+                                ? takeBack(item, true)
+                                : item.request && undo(item.request),
+                            ]),
+                          )}
+                          end={older}
+                        />
+                        {!phone && pane}
+                      </div>
+                    )}
+                  </>
+                ))}
+            </TabsPanel>
+          )}
+        </InboxTabs>
+      </div>
+      {/* Keep the record’s modal mounted while the list refreshes. */}
+      {phone && pane}
+      {!nestedDialog && view.recordDialog?.content}
+      <ConfirmDialogPresence
+        presentation={effectsPresentation}
+        selection={showEffects ? effects : undefined}
+      >
+        {(source, presence) => (
+          <ConfirmDialog
+            {...presence}
+            presentation={effectsPresentation}
+            title="Take back your decision?"
+            description={source.receipt?.effect}
+            confirmLabel="Take it back"
+            cancelLabel="Cancel"
+            onConfirm={() => {
+              if (!presence.open) return;
+              if (effectsTarget?.activity === source) effectsTarget.confirm();
+              else takeBack(source)?.();
+              closeEffects();
+            }}
+            onOpenChange={(open) => {
+              if (!open) closeEffects();
+            }}
+            onOpenChangeComplete={(open) => {
+              presence.onOpenChangeComplete(open);
+              if (!open) setClosingEffects(false);
+            }}
+          />
+        )}
+      </ConfirmDialogPresence>
+    </InboxFrame>
+  );
+}

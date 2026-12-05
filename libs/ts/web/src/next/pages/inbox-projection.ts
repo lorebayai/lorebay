@@ -1,0 +1,584 @@
+import type { FilterSelections } from "@lorebay/ui/filter-bar";
+import type { DecisionReview } from "../../api/decision-review";
+
+import {
+  requiresInboxHandoff,
+  type InboxDecision,
+  type InboxRequest,
+  type NotMe,
+} from "../../api/requests";
+import { routePath, type RouteId } from "../../routes";
+import { allowedRouteHref, routeIsVisible } from "../../shell/route-navigation";
+import {
+  type Activity,
+  requestActivity,
+} from "../../views/catch-up/notifications/inbox/activity";
+import type {
+  InboxDecisionBinding,
+  InboxFilterChoices,
+  InboxRequestActions,
+} from "../../views/catch-up/notifications/inbox/inbox-model";
+import {
+  ageText,
+  type Outcome,
+  type Receipt,
+  type Request,
+} from "../../views/spaces/requests/request";
+import type { InboxDetail, InboxFocus, InboxScope } from "../actions/inbox";
+import type {
+  InboxFilters,
+  InboxItem,
+  InboxRequestAddress,
+} from "./inbox-data";
+
+const minute = 60_000;
+const verbs = {
+  answer_request: "Answered",
+  approve_request: "Approved",
+  decline_request: "Declined",
+  accept_task: "Accepted",
+  return_task: "Changes requested",
+  decline_task: "Declined",
+  approve_knowledge: "Approved",
+  decline_knowledge: "Declined",
+  approve_goal: "Approved",
+  confirm_goal: "Confirmed",
+  not_yet_goal: "Not yet",
+  accept_goal: "Accepted",
+  decline_goal: "Declined",
+  answer_goal: "Provided",
+  ack_goal: "Acknowledged",
+  hand_off_request: "Handed off",
+  reassign_request: "Reassigned",
+  ack_request: "Acknowledged",
+  ok_agent: "Approved",
+  decline_agent: "Declined",
+} as const;
+
+export function operationVerb(operation: string) {
+  return Object.hasOwn(verbs, operation)
+    ? verbs[operation as keyof typeof verbs]
+    : undefined;
+}
+
+export function asRequestAddress(row: InboxRequest): InboxRequestAddress {
+  return { id: row.id, space: row.space };
+}
+
+function bindingOf(
+  row: InboxRequest,
+  decision: InboxDecision,
+): InboxDecisionBinding {
+  const { bound, operation, label } = decision;
+  const targetId = bound.proposal ?? bound.task ?? bound.goal ?? bound.agent;
+  const version = bound.hash ?? bound.version ?? bound.revision;
+  return {
+    operation,
+    targetId: typeof targetId === "string" ? targetId : row.target.id,
+    version:
+      typeof version === "string" || typeof version === "number"
+        ? version
+        : row.target.version,
+    label,
+  };
+}
+
+function canInline(decision: InboxDecision) {
+  return !requiresInboxHandoff(decision);
+}
+
+function hasReview(
+  decision: InboxDecision,
+  review: DecisionReview | undefined,
+  row: InboxRequest,
+) {
+  switch (decision.operation) {
+    case "accept_task":
+    case "return_task":
+    case "decline_task":
+      return (
+        review?.kind === "result" &&
+        review.task.result.version === decision.bound.version
+      );
+    case "approve_knowledge":
+    case "decline_knowledge": {
+      const proposal =
+        review?.kind === "knowledge" &&
+        review.proposals.find(
+          ({ id, change }) =>
+            id === decision.bound.proposal &&
+            change.hash === decision.bound.hash,
+        );
+      return Boolean(
+        proposal &&
+        proposal.state === "open" &&
+        (decision.operation === "decline_knowledge" ||
+          (proposal.complete &&
+            !proposal.rule_change &&
+            !proposal.out_of_date)),
+      );
+    }
+    case "decline_goal":
+      if (!("proposals" in row.words)) return true;
+      return review?.kind === "goal" || review?.kind === "goal-terms";
+    case "approve_goal":
+      return review?.kind === "goal" || review?.kind === "goal-terms";
+    default:
+      return true;
+  }
+}
+
+export function exactDecision(
+  row: InboxRequest,
+  binding: InboxDecisionBinding,
+) {
+  return row.decisions.find((decision) => {
+    const candidate = bindingOf(row, decision);
+    return (
+      candidate.operation === binding.operation &&
+      candidate.targetId === binding.targetId &&
+      candidate.version === binding.version &&
+      canInline(decision)
+    );
+  });
+}
+
+export function decisionActions(
+  row: InboxRequest,
+  review?: DecisionReview,
+): InboxRequestActions {
+  const inline: Record<string, InboxDecisionBinding> = {};
+  const changes: Record<
+    string,
+    { approve?: InboxDecisionBinding; decline?: InboxDecisionBinding }
+  > = {};
+  for (const decision of row.decisions) {
+    const verb = operationVerb(decision.operation);
+    if (!verb || !canInline(decision) || !hasReview(decision, review, row))
+      continue;
+    const binding = bindingOf(row, decision);
+    if (
+      decision.operation === "approve_knowledge" ||
+      decision.operation === "decline_knowledge"
+    ) {
+      const proposal = decision.bound.proposal;
+      if (typeof proposal !== "string") continue;
+      const change = (changes[proposal] ??= {});
+      change[
+        decision.operation === "approve_knowledge" ? "approve" : "decline"
+      ] = binding;
+    } else {
+      inline[verb] = binding;
+    }
+  }
+  return { inline, changes };
+}
+
+export function requestView(
+  row: InboxRequest,
+  scope: InboxScope,
+  now: number,
+  focus?: Extract<InboxDetail, { kind: "request" }>,
+): Request {
+  const words = row.words;
+  const kind = (
+    {
+      answer: "Question",
+      approve: "Approval",
+      review: "Review",
+      decide: "Goal decision",
+    } as const
+  )[row.verb];
+  const question =
+    "question" in words
+      ? words.question
+      : "action" in words
+        ? words.action
+        : "headline" in words
+          ? words.headline
+          : "ask" in words
+            ? words.ask
+            : "needs" in words
+              ? words.needs
+              : row.target.title;
+  const minutes = (now - Date.parse(row.asked_at)) / minute;
+  const target = focus?.target;
+  const space = row.space;
+  const scoped = space && { namespace: scope.namespace, space: space.slug };
+  const href =
+    scoped && target
+      ? target.kind === "knowledge"
+        ? routePath("knowledge", { ...scoped, path: target.path })
+        : routePath(target.kind, { ...scoped, key: target.key })
+      : undefined;
+  const section =
+    row.target.kind === "goal"
+      ? "goals"
+      : row.target.kind === "knowledge"
+        ? "knowledge"
+        : "tasks";
+  const requiresStepUp =
+    focus?.canRead && row.decisions.some(requiresInboxHandoff);
+  const askingPerson = row.asker.kind === "person";
+  return {
+    id: row.id,
+    kind,
+    asker: row.asker.name ?? "",
+    askerSponsor: row.asker.kind === "agent" ? row.asker.sponsor : undefined,
+    assignedTo: row.waits_on.name,
+    age: ageText(Math.floor(minutes)),
+    minutes,
+    question,
+    target: {
+      spaceId: space?.id ?? "",
+      section,
+      title: row.target.title,
+      href,
+      objectKey: row.target.key ?? undefined,
+    },
+    targetRequestId: row.key ?? undefined,
+    blocking: row.blocking,
+    meanwhile: words.meanwhile,
+    options: "options" in words ? words.options : undefined,
+    why: "why" in words ? words.why : undefined,
+    ifNoAnswer: "if_no_answer" in words ? words.if_no_answer?.text : undefined,
+    approval:
+      "action" in words
+        ? {
+            values: words.values,
+            gate: words.gate,
+            preview: words.preview?.filter(
+              (item): item is string => typeof item === "string",
+            ),
+          }
+        : undefined,
+    submittedVersion: "headline" in words ? words.version : undefined,
+    result: "headline" in words ? { name: words.headline } : undefined,
+    review:
+      focus?.review && "value" in focus.review ? focus.review.value : undefined,
+    reviewError:
+      focus?.review && "detail" in focus.review
+        ? focus.review.detail
+        : undefined,
+    goalAction:
+      "proposals" in words && section === "goals"
+        ? "proposal"
+        : "ask" in words
+          ? "ownership"
+          : "needs" in words
+            ? "provide"
+            : "checks" in words
+              ? "confirm"
+              : undefined,
+    achievementChecks: "checks" in words ? words.checks : undefined,
+    heldSpaceDetail: row.held_space_detail ?? undefined,
+    requiresStepUp,
+    stepUpScope: requiresStepUp ? { spaceId: row.space?.id } : undefined,
+    stepUpHref: requiresStepUp ? focus.handoff : undefined,
+    note: row.fold
+      ? `${String(row.fold.count)} requests`
+      : row.agent_open_count
+        ? `${String(row.agent_open_count)} open`
+        : undefined,
+    person: askingPerson,
+    due: row.due ? (Date.parse(row.due) - now) / minute : undefined,
+  };
+}
+
+export function resolutionOutcome(row: InboxRequest): Outcome | undefined {
+  const resolution = row.resolution;
+  if (!resolution) return;
+  return {
+    verb: operationVerb(resolution.decision) ?? "Resolved",
+    actor: resolution.by?.name,
+    answer: resolution.outcome,
+    channel: resolution.channel,
+    message: resolution.by ? undefined : resolution.outcome,
+  };
+}
+
+export function questionReceiptTrail(
+  row: InboxRequest,
+  readAt: number,
+  scope: InboxScope,
+  base: string,
+  timeZone: string,
+  focus?: Extract<InboxDetail, { kind: "request" }>,
+): Receipt["trail"] {
+  if (row.verb !== "answer" || !row.resolution) return;
+  const clock = (at: string) =>
+    activityTime(readAt, (readAt - Date.parse(at)) / minute, timeZone).clock;
+  const answered = clock(row.resolution.resolved_at);
+  if (row.asker.kind !== "agent") return { answered };
+  const { picked_up_at, addressed } = row.receipts;
+  const target = focus?.target;
+  const href =
+    addressed &&
+    row.space &&
+    target?.kind === "task" &&
+    (!row.task || row.task.id === row.target.id) &&
+    focus?.navigation
+      ? allowedRouteHref(
+          base,
+          focus.navigation,
+          `${routePath("task", { namespace: scope.namespace, space: row.space.slug, key: target.key })}#decision-${encodeURIComponent(addressed.key)}`,
+          "task",
+          { spaceId: row.space.id },
+        )
+      : undefined;
+  return {
+    answered,
+    pickedUp: picked_up_at ? clock(picked_up_at) : undefined,
+    addressed: addressed?.key,
+    href,
+  };
+}
+
+export function reversalBinding(target: NotMe): InboxDecisionBinding {
+  return target.operation === "not_me_request"
+    ? {
+        operation: target.operation,
+        targetId: target.request.id,
+        version: target.decision,
+      }
+    : {
+        operation: target.operation,
+        targetId: target.entry.id,
+        version: target.version ?? target.mark,
+      };
+}
+
+function receiptReversal(target: NotMe | null | undefined) {
+  return {
+    takeBack:
+      target?.state === "available" ? reversalBinding(target) : undefined,
+    undoTakeBack:
+      target?.state === "held" ? reversalBinding(target) : undefined,
+  };
+}
+
+export function requestRowActivity(
+  row: InboxRequest,
+  request: Request,
+  now: number,
+  canReverse: boolean,
+): Activity {
+  const outcome = resolutionOutcome(row);
+  const item = requestActivity(request, outcome);
+  if (!row.resolution || !item.receipt) return item;
+  const target = row.resolution.not_me;
+  const taken =
+    target?.state === "voided"
+      ? `Taken back by ${target.voided_by.name}`
+      : undefined;
+  return {
+    ...item,
+    actor: row.resolution.by?.name,
+    note: row.resolution.relay?.attribution ?? row.resolution.by?.name ?? "",
+    after: taken,
+    minutes: (now - Date.parse(row.resolution.resolved_at)) / minute,
+    receipt: {
+      ...item.receipt,
+      reply: row.resolution.relay?.quote ?? undefined,
+      ...(canReverse ? receiptReversal(target) : {}),
+    },
+  };
+}
+
+const updateKinds = {
+  result: ["Result", "Results and tasks"],
+  task: ["Task", "Results and tasks"],
+  knowledge: ["Knowledge", "Results and tasks"],
+  goal: ["Goal", "Goals"],
+  space: ["Space", "People and spaces"],
+  org: ["Org", "People and spaces"],
+  comment: ["Reply", "People and spaces"],
+  security: ["Security", "Security"],
+} as const;
+
+export function canReverseUpdate({
+  update,
+  navigation,
+}: Extract<InboxDetail, { kind: "update" }>) {
+  return (
+    !!navigation &&
+    routeIsVisible(navigation, "inbox") &&
+    !update.account &&
+    (update.space !== null || update.not_me?.operation === "not_me_request")
+  );
+}
+
+export function updateActivity(
+  update: Extract<InboxItem, { update: unknown }>["update"],
+  now: number,
+  base: string,
+  detail?: Extract<InboxDetail, { kind: "update" }>,
+): Activity {
+  const known = Object.hasOwn(updateKinds, update.kind)
+    ? updateKinds[update.kind as keyof typeof updateKinds]
+    : undefined;
+  const show = detail?.update;
+  const nav = detail?.navigation;
+  const scope = { spaceId: update.space?.id };
+  const link = (
+    href: string | null | undefined,
+    routes?: readonly RouteId[],
+  ) =>
+    nav
+      ? allowedRouteHref(base, nav, href ?? undefined, routes, scope)
+      : undefined;
+  const target = show?.not_me;
+  const receipt = target && {
+    verb: target.state === "voided" ? "Taken back" : "",
+    text: target.state === "voided" ? `by ${target.voided_by.name}` : "",
+    channel: "",
+    ...(detail && canReverseUpdate(detail) ? receiptReversal(target) : {}),
+  };
+  const action = show?.action;
+  const href = action && link(action.url);
+  return {
+    id: update.id,
+    updateId: update.id,
+    actor: update.agent?.name,
+    text: show?.text ?? update.text,
+    note: update.space?.name ?? "",
+    kind: known?.[0],
+    group:
+      known?.[1] ??
+      (update.kind === "relayed" || update.kind === "answer"
+        ? "Requests"
+        : undefined),
+    space: update.space?.id,
+    minutes: (now - Date.parse(update.occurred_at)) / minute,
+    unread: !update.read,
+    href: link(show?.short_link, [
+      "request_link",
+      "goal_link",
+      "task_link",
+      "knowledge_link",
+      "file_link",
+      "space_link",
+      "step_up_link",
+    ]),
+    receipt: receipt ?? undefined,
+    records: show?.records.map((record) => ({
+      ...record,
+      href: link(record.short_link),
+    })),
+    action: action && href ? { label: action.label, href } : undefined,
+  };
+}
+
+export function activityTime(
+  anchor: number,
+  minutes: number,
+  timeZone: string,
+) {
+  const date = new Date(anchor - minutes * minute);
+  const day = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    day: "numeric",
+    timeZone,
+  });
+  const clock = new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone,
+  });
+  return {
+    day: day.format(date),
+    label: `${day.format(date)} · ${clock.format(date)}`,
+    clock: clock.format(date),
+    dateTime: date.toISOString(),
+  };
+}
+
+export function filterSelections(value: InboxFilters): FilterSelections {
+  return {
+    ...(value.space ? { space: [value.space] } : {}),
+    ...(value.kind ? { kind: [value.kind] } : {}),
+    ...(value.agent ? { agent: [value.agent] } : {}),
+    ...(value.unread ? { unread: ["yes"] } : {}),
+  };
+}
+
+const updateChoices = [
+  ["requests", "Requests"],
+  ["results_and_tasks", "Results and tasks"],
+  ["goals", "Goals"],
+  ["people_and_spaces", "People and spaces"],
+  ["security", "Security"],
+];
+const requestChoices = [
+  ["question", "Questions"],
+  ["approval", "Approvals"],
+  ["result", "Results"],
+  ["proposal", "Proposals"],
+  ["achievement", "Achievements"],
+  ["ownership", "Ownership"],
+  ["blocked", "Blocked"],
+];
+
+export function inboxFilterChoices(
+  tab: InboxFilters["tab"],
+  spaces: readonly { slug: string; name: string }[],
+  agents: ReadonlyMap<string, string>,
+): InboxFilterChoices[] {
+  return [
+    {
+      id: "space",
+      label: "Space",
+      options: spaces.map(({ slug, name }) => ({ value: slug, label: name })),
+    },
+    {
+      id: "kind",
+      label: "Kind",
+      options: (tab === "all" ? updateChoices : requestChoices).flatMap(
+        ([value, label]) => (value && label ? [{ value, label }] : []),
+      ),
+    },
+    {
+      id: "agent",
+      label: "Agent",
+      options: [...agents].map(([value, label]) => ({ value, label })),
+    },
+    ...(tab === "all"
+      ? [
+          {
+            id: "unread",
+            label: "Read status",
+            options: [{ value: "yes", label: "Unread only" }],
+          },
+        ]
+      : []),
+  ];
+}
+
+export function readFocus(item: InboxItem): InboxFocus {
+  return "row" in item
+    ? { request: asRequestAddress(item.row) }
+    : { update: item.update.id };
+}
+
+export function endOfDay(day: string, timeZone: string) {
+  const next = new Date(Date.parse(day + "T00:00:00Z") + 86_400_000);
+  const format = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  let midnight = next.getTime();
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const local = Date.parse(
+      format.format(new Date(midnight)).replace(" ", "T") + "Z",
+    );
+    if (local === next.getTime()) break;
+    midnight += next.getTime() - local;
+  }
+  return new Date(midnight - 1).toISOString();
+}

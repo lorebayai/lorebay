@@ -1,6 +1,7 @@
 import "server-only";
 
 import { host } from "@host";
+import { cache } from "react";
 
 import { releasedSurfaces, type Discovery } from "../api/discovery";
 import { getInboxCounts } from "../api/notifications";
@@ -13,17 +14,16 @@ import type { PageNamespace } from "./namespace";
 export function frameAvailability(
   discovery: Discovery,
   namespace: PageNamespace,
+  inboxDenied = false,
 ) {
   const released = releasedSurfaces(discovery);
-  const restrictedTo =
-    host
-      .restrictedTo?.({
-        surfaces: released,
-        capabilities: discovery.capabilities,
-        namespace,
-        space: null,
-      })
-      ?.entries.filter(isRouteId) ?? null;
+  const mode = personalFrameMode(discovery, namespace);
+  const entries = visibleModeEntries(mode) ?? null;
+  const restrictedTo = inboxDenied
+    ? (entries ?? Object.keys(routes).filter(isRouteId)).filter(
+        (id) => id !== "inbox",
+      )
+    : entries;
   const inbox =
     isReleased("inbox", released) &&
     (restrictedTo == null || restrictedTo.includes("inbox"));
@@ -37,6 +37,24 @@ export function frameAvailability(
           isReleased(routes[id].surface, released),
       ));
   return { released, restrictedTo, inbox, spaces };
+}
+
+export const personalFrameMode = cache(
+  (discovery: Discovery, namespace: PageNamespace) =>
+    host.restrictedTo?.({
+      surfaces: releasedSurfaces(discovery),
+      capabilities: discovery.capabilities,
+      namespace,
+      space: null,
+    }),
+);
+
+export function visibleModeEntries(
+  mode: ReturnType<NonNullable<typeof host.restrictedTo>> | undefined,
+) {
+  return mode?.entries
+    .filter(isRouteId)
+    .filter((id) => mode.redirects[id] === undefined);
 }
 
 export async function readFrameCounts(
@@ -53,7 +71,8 @@ export async function readFrameCounts(
   return {
     unread: inbox?.unread ?? 0,
     waiting: availability.inbox
-      ? Object.values(spaces).reduce((total, count) => total + count, 0)
+      ? (requests?.head?.total ??
+        Object.values(spaces).reduce((total, count) => total + count, 0))
       : 0,
     spaces,
   };

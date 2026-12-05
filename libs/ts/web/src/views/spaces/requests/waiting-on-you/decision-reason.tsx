@@ -28,6 +28,7 @@ export type DecisionReason = {
   label: string;
   variant: "optional" | "required";
   options: readonly ReasonFieldOption[];
+  choiceRequired?: boolean;
   placeholder?: string;
   duplicatePlaceholder?: string;
   duplicateKind?: "task";
@@ -207,7 +208,7 @@ export function ReasonForm({
   form: DecisionReason;
   size?: "compact";
   phone: boolean;
-  send: (reason: string) => void;
+  send: (reason: string, value: ReasonFieldValue) => void;
   cancel: () => void;
   stacked?: boolean;
   actionSize?: ButtonProps["size"];
@@ -244,11 +245,13 @@ export function ReasonForm({
   const ready =
     !focused?.disabled &&
     validDuplicate &&
-    (form.variant === "optional"
-      ? !duplicate || !!text
-      : form.written || duplicate || form.options.length === 0
-        ? !!text
-        : filled);
+    (form.choiceRequired
+      ? label !== undefined && (!duplicate || !!text)
+      : form.variant === "optional"
+        ? !duplicate || !!text
+        : form.written || duplicate || form.options.length === 0
+          ? !!text
+          : filled);
   const focusOnOpen = draft?.focus ?? focused?.focusOnOpen ?? true;
   useEffect(() => {
     if (!focusOnOpen) return;
@@ -306,6 +309,10 @@ export function ReasonForm({
             : duplicate
               ? words
               : [label, text].filter(Boolean).join(" · ") || resolved,
+          {
+            selectedId: value.selectedId,
+            text: duplicate ? duplicateText : text,
+          },
         );
       }}
       onKeyDown={(event) => {
@@ -369,7 +376,7 @@ export function ReasonForm({
             </p>
           )}
         </>
-      ) : focused || compactTaskKey ? (
+      ) : focused || compactTaskKey || form.choiceRequired ? (
         <FocusedReasonFields
           form={form}
           phone={phone}

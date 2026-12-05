@@ -6,7 +6,7 @@ An email's footer link opens this page outside the app shell.
 
 “Turn off request emails?” asks before changing the preference. “When
 off, requests still show in your Inbox.” Turn them off applies the
-change. Keep them on leaves the preference on.
+change. Keep them on leaves the preference unchanged.
 
 Stories in Storybook
 
@@ -23,15 +23,15 @@ Stories in Storybook
 - Request emails are off
 - Request emails are off on a phone
 
-## Request emails are on
+## Request email settings are unchanged
 
-After Keep them on, the page confirms that request emails are on. The
-person can turn them off or open All your email settings.
+After Keep them on, the page says “Your email settings are unchanged.”
+The person can turn request emails off or open All your email settings.
 
 Stories in Storybook
 
-- Request emails are on
-- Request emails are on on a phone
+- Request email settings are unchanged
+- Request email settings are unchanged on a phone
 
 ## Invalid link
 
@@ -90,11 +90,12 @@ Stories in Storybook
 - Digest is off
 - Digest is off on a phone
 
-## Digest is on
+## Digest settings are unchanged
 
-After Keep it on, the digest follows the person's email settings.
+After Keep it on, the page says “Your email settings are unchanged.”
+The person can turn the digest off or open All your email settings.
 
 Stories in Storybook
 
-- Digest is on
-- Digest is on on a phone
+- Digest settings are unchanged
+- Digest settings are unchanged on a phone

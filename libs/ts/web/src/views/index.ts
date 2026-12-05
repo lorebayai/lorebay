@@ -185,3 +185,122 @@ export type {
   AuditPerson,
   AuditTarget,
 } from "./people/audit-log/model";
+export {
+  FeedView,
+  type FeedDay,
+  type FeedItem,
+  type FeedRecord,
+  type FeedViewProps,
+} from "./catch-up/catch-up/feed/feed-view";
+export { FeedArrivalContext } from "./catch-up/catch-up/feed/feed-arrivals";
+export { InboxView } from "./catch-up/notifications/inbox/inbox-view";
+export type {
+  InboxDecisionBinding,
+  InboxDecisionResult,
+  InboxOrder,
+  InboxRequestActions,
+  InboxRequestSubject,
+  InboxSelection,
+  InboxStatus,
+  InboxSubject,
+  InboxTab,
+  InboxViewProps,
+} from "./catch-up/notifications/inbox/inbox-model";
+export {
+  requestActivity,
+  type Activity,
+  type ActivityTime,
+  type ReadActivityTime,
+} from "./catch-up/notifications/inbox/activity";
+export {
+  NotificationSettingsView,
+  type NotificationSettingsViewProps,
+} from "./catch-up/notifications/notification-settings/notification-settings-view";
+export type {
+  MutedItem,
+  NotificationExample,
+  NotificationPreferences,
+  NotificationPreview,
+} from "./catch-up/notifications/notification-settings/model";
+export {
+  UnsubscribeView,
+  type UnsubscribeCategory,
+  type UnsubscribeViewProps,
+} from "./catch-up/notifications/unsubscribe/unsubscribe-view";
+export {
+  CommentsPanel,
+  type RecordComments,
+} from "./spaces/comments/comments-panel";
+export { FocusedReview } from "./spaces/knowledge/review/focused-review";
+export type {
+  Decision as KnowledgeDecision,
+  Decisions as KnowledgeDecisions,
+  ReviewChange,
+  ReviewContext,
+  ReviewOpening,
+  ReviewProposal,
+} from "./spaces/knowledge/review/review-model";
+export {
+  RequestManagementForm,
+  RequestManagementMenu,
+  type ManagementMode,
+  type RequestManagementProps,
+  type RequestTransfer,
+} from "./spaces/requests/hand-off/hand-off-view";
+export {
+  OwnAgentApprovalView,
+  type OwnAgentApprovalViewProps,
+} from "./spaces/requests/own-agent-approval/own-agent-approval-view";
+export type { OwnAgentApproval } from "./spaces/requests/own-agent-approval/model";
+export type {
+  Decide,
+  DecisionDetails,
+  HeldPick,
+  Outcome,
+  Receipt,
+  Request,
+  Settled,
+} from "./spaces/requests/request";
+export { RequestDetail } from "./spaces/requests/waiting-on-you/request-detail";
+export {
+  RequestReview,
+  type RequestReviewDecisions,
+  type RequestReviewProps,
+} from "./spaces/requests/waiting-on-you/request-review";
+export {
+  SpaceNotice,
+  type SpaceNoticeData,
+} from "./spaces/spaces/space-notice";
+export {
+  HomePageView,
+  type HomePageViewProps,
+  type HomeSpaceWidget,
+} from "./home/home-page/home-page-view";
+export type {
+  HomeActionScope,
+  HomeAgent,
+  HomeChange,
+  HomeContributor,
+  HomeEdit,
+  HomeFocus,
+  HomeGoal,
+  HomeGoalChange,
+  HomeLayout,
+  HomeMode,
+  HomePanel,
+  HomeQueue,
+  HomeReceipt,
+  HomeSpace,
+  HomeState,
+  HomeWidgetStatus,
+} from "./home/home-page/model";
+export type { LayoutItem } from "./home/home-page/edit";
+export type { Preferences as HomePreferences } from "./home/home-page/widget-options";
+export type { HomeSecondaryData } from "./home/home-page/secondary";
+export type { HomeKnowledgeReview } from "./home/home-page/knowledge-focus";
+export { PersonalLandingView } from "./home/personal-namespace/personal-landing-view";
+export type {
+  PersonalLandingProps,
+  PersonalLandingState,
+  PersonalUpdate,
+} from "./home/personal-namespace/personal-namespace-model";

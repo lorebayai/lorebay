@@ -9,9 +9,13 @@ import { listSpaces } from "../api/spaces";
 import { isReleased } from "../release";
 import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
-import { requestAddress, webAddress } from "./address";
+import {
+  readInboxDocumentRestriction,
+  requestAddress,
+  webAddress,
+} from "./address";
 import { call } from "./caller";
-import { readDiscovery } from "./discovery";
+import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { frameAvailability, readFrameCounts } from "./frame-counts";
 import { pageNamespace } from "./namespace";
 import { endSessionOnRefusal } from "./session";
@@ -50,19 +54,34 @@ async function readAllSpaces(
   return spaces;
 }
 
-/** Shares the app frame's account and namespace reads on one request. */
-export const readFrame = cache(async (): Promise<FrameData> => {
+const readProfile = cache(() => call(getProfile, {}));
+
+export async function readFrameTimeZone() {
+  const released = await readReleasedSurfaces();
+  return isReleased("profile", released)
+    ? (await readProfile()).time_zone
+    : "UTC";
+}
+
+type FrameProjection = { frame: FrameData; spacesComplete: boolean };
+
+export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
   const address = await requestAddress();
   function onRefusal(error: unknown): never {
     endSessionOnRefusal(error, address);
     throw error;
   }
 
-  const [discovery, namespace] = await Promise.all([
+  const [discovery, namespace, restriction] = await Promise.all([
     readDiscovery().catch(onRefusal),
     pageNamespace().catch(onRefusal),
+    readInboxDocumentRestriction(),
   ]);
-  const availability = frameAvailability(discovery, namespace);
+  const availability = frameAvailability(
+    discovery,
+    namespace,
+    restriction === "denied",
+  );
   const { released, restrictedTo } = availability;
   const profileAvailable = isReleased("profile", released);
   const appearanceAvailable =
@@ -70,7 +89,7 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     isReleased("appearance", released) ||
     isReleased("single_key_shortcuts", released);
   const [profile, singleKeyShortcuts, counts, spaces] = await Promise.all([
-    profileAvailable ? call(getProfile, {}).catch(onRefusal) : undefined,
+    profileAvailable ? readProfile().catch(onRefusal) : undefined,
     appearanceAvailable
       ? call(getAppearance, {}).then(
           (appearance) => appearance.single_key_shortcuts,
@@ -84,7 +103,7 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
   ]);
 
-  return {
+  const frame: FrameData = {
     namespace: {
       name: namespace.name,
       initial: initials(namespace.name, 1),
@@ -116,4 +135,10 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     released,
     restrictedTo,
   };
+  return { frame, spacesComplete: availability.spaces };
 });
+
+/** Shares the app frame's account and namespace reads on one request. */
+export const readFrame = cache(
+  async (): Promise<FrameData> => (await readFrameProjection()).frame,
+);

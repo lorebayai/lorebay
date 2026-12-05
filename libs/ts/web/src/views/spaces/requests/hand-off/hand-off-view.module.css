@@ -1,0 +1,74 @@
+.menu {
+  display: grid;
+  position: relative;
+  flex: none;
+  place-items: center;
+  inline-size: var(--state-chip-height);
+  block-size: var(--state-chip-height);
+}
+
+.menu[data-inactive] {
+  display: none;
+}
+
+.menu .menuTrigger {
+  --icon-button-size: var(--state-chip-height);
+}
+
+.menu[data-phone],
+.menu .menuTrigger[data-phone] {
+  inline-size: var(--space-target-touch);
+}
+
+.menu .menuTrigger[data-phone] {
+  position: absolute;
+  --icon-button-size: var(--space-target-touch);
+}
+
+.field {
+  display: grid;
+  gap: var(--space-2xs);
+  min-inline-size: 0;
+  font: var(--type-label-sm);
+  color: var(--color-on-surface);
+}
+
+.form,
+.people {
+  display: grid;
+  align-content: start;
+  gap: var(--space-sm);
+  min-block-size: 0;
+}
+
+.form {
+  max-inline-size: var(--space-reading-max);
+}
+
+.form[data-phone] .select[data-variant="field"] {
+  max-inline-size: none;
+  min-block-size: var(--space-target-touch);
+  text-align: start;
+}
+
+.formActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs);
+}
+
+.formActions[data-phone] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.formActions[data-phone] button {
+  inline-size: 100%;
+  min-block-size: 48px;
+}
+
+.consequence {
+  margin: 0;
+  font: var(--type-body-sm);
+  color: var(--color-on-surface-muted);
+}

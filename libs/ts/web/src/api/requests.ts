@@ -1,19 +1,398 @@
 import { z } from "zod";
 
+import { requestKnowledgeReview, selectedGoalChange } from "./decision-review";
 import type { Endpoint } from "./endpoint";
 
+const id = z.uuidv7();
+const time = z.iso.datetime({ precision: 3 });
+const count = z.int().nonnegative();
+const positive = z.int().positive();
+const verb = z.enum(["answer", "approve", "review", "decide"]);
+const named = z.object({ id, name: z.string() });
+const space = z.object({ id, slug: z.string().min(1) });
+const keyed = z.object({ id, key: z.string() });
+const ref = keyed.extend({ key: z.string().nullable() });
+const option = z.object({ id: z.string(), label: z.string() });
+const empty = z.strictObject({});
+
+const history = z
+  .object({
+    deadline: time,
+    server_time: time,
+  })
+  .refine(
+    ({ deadline, server_time }) =>
+      Number.isFinite(Date.parse(deadline)) &&
+      Number.isFinite(Date.parse(server_time)),
+  );
+const notMeHold = history.safeExtend({
+  kind: z.literal("not_me"),
+  decision: id,
+  state: z.enum(["held", "settled", "taken_back"]),
+});
+const pickHold = history.safeExtend({
+  kind: z.literal("pick"),
+  option,
+});
+export const requestHold = z.union([
+  notMeHold,
+  pickHold.safeExtend({
+    state: z.enum(["held", "settled", "taken_back"]),
+    beaten_by: z.never().optional(),
+  }),
+  pickHold.safeExtend({
+    state: z.literal("beaten"),
+    beaten_by: z.object({ by: named, channel: z.string(), at: time }),
+  }),
+]);
+
+const reversal = z.union([
+  z.object({
+    operation: z.literal("not_me_request"),
+    request: ref,
+    decision: id,
+    mode: z.enum(["hold", "preview"]),
+  }),
+  z.object({
+    operation: z.literal("not_me_knowledge"),
+    entry: keyed,
+    version: positive,
+    mark: z.never().optional(),
+  }),
+  z.object({
+    operation: z.literal("not_me_knowledge"),
+    entry: keyed,
+    version: z.never().optional(),
+    mark: z.string(),
+  }),
+]);
+export const notMe = z.union([
+  z.intersection(reversal, z.object({ state: z.literal("available") })),
+  z.intersection(
+    reversal,
+    z.object({ state: z.literal("voided"), voided_by: named }),
+  ),
+  z
+    .object({
+      operation: z.literal("not_me_request"),
+      request: ref,
+      decision: id,
+      mode: z.literal("hold"),
+      state: z.literal("held"),
+      hold: notMeHold.safeExtend({ state: z.literal("held") }),
+    })
+    .refine(({ decision, hold }) => decision === hold.decision),
+]);
+export type NotMe = z.output<typeof notMe>;
+
+const maybePreview = z.array(z.unknown());
+const words = z.intersection(
+  z.union([
+    z.object({
+      question: z.string(),
+      options: z.array(option.extend({ recommended: z.boolean().optional() })),
+      why: z.string().optional(),
+      if_no_answer: z.object({ text: z.string(), by: time }).optional(),
+    }),
+    z.object({
+      action: z.string(),
+      values: z.array(z.object({ name: z.string(), value: z.string() })),
+      gate: z.string().optional(),
+      preview: maybePreview.optional(),
+    }),
+    z.object({
+      proposals: z.array(
+        z.object({ id, title: z.string(), difference: z.array(z.string()) }),
+      ),
+    }),
+    z.object({ version: positive, headline: z.string() }),
+    z.object({
+      checks: z.array(
+        z.object({
+          key: z.string(),
+          wording: z.string(),
+          evidence: z.array(z.string()),
+          source: z.string(),
+        }),
+      ),
+    }),
+    z.object({ goal: keyed, ask: z.string() }),
+    z.object({ needs: z.string() }),
+  ]),
+  z.object({ meanwhile: z.string().optional() }),
+);
+const version = z.strictObject({ version: positive });
+const task = version.extend({ task: id });
+const knowledge = z.strictObject({ proposal: id, hash: z.string() });
+const goal = z.strictObject({ goal: id });
+const goalVersion = version.extend({ goal: id });
+const goalRevision = goal.extend({ revision: positive });
+const join = z.strictObject({ agent: id, space: id });
+const descriptor = z.object({
+  label: z.string(),
+  required_parts: z.array(
+    z.union([z.string(), z.object({ one_of: z.array(z.string()).min(1) })]),
+  ),
+  requires_step_up: z.boolean(),
+  channel_limit: z.enum(["ordinary", "step_up_or_web", "step_up_page"]),
+});
+const operations = {
+  answer_request: version,
+  approve_request: version,
+  decline_request: version,
+  accept_task: task,
+  return_task: task,
+  decline_task: task,
+  approve_knowledge: knowledge,
+  decline_knowledge: knowledge,
+  approve_goal: goalVersion,
+  confirm_goal: goalRevision,
+  not_yet_goal: goal,
+  accept_goal: goal,
+  decline_goal: goal,
+  answer_goal: goal,
+  ack_goal: goal,
+  hand_off_request: empty,
+  reassign_request: empty,
+  ack_request: empty,
+  ok_agent: join,
+  decline_agent: join,
+} as const;
+
+export type InboxOperation = keyof typeof operations;
+const decision = descriptor
+  .extend({
+    operation: z.string(),
+    bound: z.record(z.string(), z.unknown()),
+  })
+  .superRefine(({ operation, bound }, context) => {
+    if (
+      Object.hasOwn(operations, operation) &&
+      !operations[operation as InboxOperation].safeParse(bound).success
+    )
+      context.addIssue({
+        code: "custom",
+        path: ["bound"],
+        message: "Invalid decision binding",
+      });
+  });
+export type InboxDecision = z.output<typeof decision>;
+
+export function requiresInboxHandoff(decision: InboxDecision) {
+  return (
+    decision.requires_step_up ||
+    decision.channel_limit === "step_up_page" ||
+    decision.operation === "ok_agent"
+  );
+}
+
+const resolution = z.object({
+  by: named.nullable(),
+  resolved_at: time,
+  channel: z.string(),
+  decision: z.string(),
+  outcome: z.string(),
+  version: positive,
+  bound: z.record(z.string(), z.unknown()),
+  relay: z
+    .object({
+      agent: named,
+      sponsor: id,
+      vendor: z.object({
+        code: z.string().optional(),
+        name: z.string(),
+        strength: z.enum(["verified", "declared", "self_described"]),
+      }),
+      sign_in: z.object({
+        id,
+        tool: z.object({ name: z.string(), version: z.string() }),
+      }),
+      quote: z.string().nullable(),
+      mapped_option: option.nullable(),
+      attribution: z.string().nullable(),
+    })
+    .nullable(),
+  not_me: notMe.nullable(),
+});
+const previewOnly = notMe.refine(
+  (target) =>
+    target.operation === "not_me_request" && target.mode === "preview",
+);
+const row = ref.extend({
+  kind: z.string().min(1),
+  verb,
+  link: z.string().nullable(),
+  space: space.nullable(),
+  asker: z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("person"), id, name: z.string().optional() }),
+    named.extend({ kind: z.literal("agent"), sponsor: id }),
+  ]),
+  waits_on: named,
+  target: ref.extend({
+    kind: z.string(),
+    title: z.string(),
+    version: positive,
+  }),
+  task: keyed.nullable(),
+  asked_at: time,
+  due: time.nullable(),
+  blocking: z.boolean(),
+  holds_up: z.array(keyed),
+  words,
+  fold: z.object({ id, count: positive }).nullable(),
+  agent_open_count: positive.nullable(),
+  hold: requestHold.nullable(),
+  acknowledged: z
+    .object({ by: time, relayed: z.boolean(), not_me: previewOnly.nullable() })
+    .nullable(),
+  hand_offs: z.array(
+    z.object({
+      kind: z.enum(["hand_off", "reassigned", "passed_on"]),
+      from: named,
+      to: named,
+      by: named.nullable(),
+      reason: z.string(),
+      at: time,
+      not_me: previewOnly.nullable(),
+    }),
+  ),
+  held_space_detail: z.string().nullable(),
+  receipts: z.object({
+    picked_up_at: time.nullable(),
+    addressed: keyed.nullable(),
+  }),
+});
+const open = row.extend({
+  state: z.literal("open"),
+  resolution: z.null(),
+  decisions: z.array(decision),
+});
+const resolved = row.extend({
+  state: z.literal("resolved"),
+  resolution,
+  decisions: z.tuple([]),
+});
+const requestRow = z.discriminatedUnion("state", [open, resolved]);
+
+const input = z.object({
+  namespace: z.string().min(1),
+  view: z.literal("waiting").optional(),
+  limit: positive.max(100).optional(),
+  cursor: z.string().min(1).optional(),
+  space: z.string().min(1).optional(),
+  kind: z.string().min(1).optional(),
+  agent: id.optional(),
+  order: z.enum(["due", "oldest", "space", "kind"]).optional(),
+});
+const counts = z.record(z.string(), count);
+
+/** A counts projection for the frame, including servers that return only space counts. */
 export const listRequests = {
   method: "GET",
   path: "/v1/namespaces/{namespace}/requests",
-  input: z.object({
-    namespace: z.string(),
-    view: z.literal("waiting").optional(),
-    limit: z.number().int().min(1).max(100).optional(),
-    cursor: z.string().optional(),
-  }),
-  answer: z.object({
-    counts: z.record(z.string(), z.number().int().nonnegative()),
-  }),
+  input,
+  answer: z.object({ counts, head: z.object({ total: count }).optional() }),
   surface: "web_api",
   caller: "web_session",
 } as const satisfies Endpoint<z.ZodType, z.ZodType>;
+
+const head = z
+  .object({
+    total: count,
+    blocking: count,
+    oldest_asked_at: time.nullable(),
+    by_verb: z.object({
+      answer: count,
+      approve: count,
+      review: count,
+      decide: count,
+    }),
+  })
+  .refine(
+    ({ total, blocking, oldest_asked_at, by_verb }) =>
+      blocking <= total &&
+      (oldest_asked_at === null) === (total === 0) &&
+      Object.values(by_verb).reduce((sum, value) => sum + value, 0) === total,
+  );
+const waiting = z.object({
+  server_time: time,
+  head,
+  items: z.array(open).max(100),
+  also_decide_count: count,
+  counts,
+  next_cursor: z.string().min(1).nullable(),
+});
+export const listWaitingFirst = {
+  ...listRequests,
+  input: input.extend({
+    view: z.literal("waiting"),
+    cursor: z.never().optional(),
+  }),
+  answer: waiting.extend({
+    also_decide: z.array(open).max(100),
+    resolved: z.array(resolved),
+  }),
+  surface: "inbox",
+} as const;
+
+export const listWaitingNext = {
+  ...listWaitingFirst,
+  input: input.extend({
+    view: z.literal("waiting"),
+    cursor: z.string().min(1),
+  }),
+  answer: waiting.extend({
+    also_decide: z.never().optional(),
+    resolved: z.never().optional(),
+  }),
+} as const;
+
+const position = z.object({ position: z.string().min(1) });
+export const listInboxRequests = {
+  ...listRequests,
+  input: input.omit({ cursor: true, kind: true }).extend({
+    view: z.literal("inbox"),
+    limit: positive.max(50).optional(),
+    order: z.enum(["newest", "oldest"]).optional(),
+    after: z.string().min(1).optional(),
+    as_of: time.optional(),
+  }),
+  answer: z.object({
+    as_of: time,
+    items: z.array(z.intersection(requestRow, position)).max(50),
+    next_cursor: z.string().min(1).nullable(),
+  }),
+  surface: "inbox",
+} as const;
+
+const detailWords = z.intersection(
+  z.union([
+    z.object({
+      proposals: z.array(z.union([requestKnowledgeReview, selectedGoalChange])),
+    }),
+    words,
+  ]),
+  z.object({ meanwhile: z.string().optional() }),
+);
+const detailRow = z.discriminatedUnion("state", [
+  open.extend({ words: detailWords }),
+  resolved.extend({ words: detailWords }),
+]);
+const details = z.object({ deciders: z.array(named).optional() });
+export const getInboxRequest = {
+  ...listRequests,
+  path: "/v1/namespaces/{namespace}/spaces/{space}/requests/{request}",
+  input: z.object({ namespace: z.string(), space: z.string(), request: id }),
+  answer: z.intersection(detailRow, details),
+  surface: "inbox",
+} as const;
+
+export const getInboxNamespaceRequest = {
+  ...getInboxRequest,
+  path: "/v1/namespaces/{namespace}/requests/{request}",
+  input: getInboxRequest.input.omit({ space: true }),
+} as const;
+
+export type InboxRequestDetail = z.output<typeof getInboxRequest.answer>;
+
+export type InboxRequest = InboxRequestDetail;

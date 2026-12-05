@@ -19,10 +19,8 @@ export async function unsubscribe(token: string): Promise<UnsubscribeOutcome> {
     );
     return "done";
   } catch (error) {
-    if (
-      error instanceof WebApiError &&
-      error.code === "notifications.unsubscribe_token_invalid"
-    ) {
+    if (!(error instanceof WebApiError)) throw error;
+    if (error.code === "notifications.unsubscribe_token_invalid") {
       return "invalid";
     }
     return "unavailable";
