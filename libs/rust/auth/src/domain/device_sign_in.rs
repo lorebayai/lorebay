@@ -149,7 +149,7 @@ pub(crate) async fn read_device_request(
     let row = DeviceSignInRequestRepository::builder()
         .connection(database)
         .build()
-        .by_user_hash(&sha256_hex(normalized.expose()))
+        .read_by_user_hash(&sha256_hex(normalized.expose()))
         .await?
         .filter(|row| {
             wire_time(row.expires_at) > now && row.status == DeviceStatus::Pending.as_str()

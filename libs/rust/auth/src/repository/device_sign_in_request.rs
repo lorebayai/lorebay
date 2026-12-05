@@ -35,6 +35,13 @@ impl<C: ConnectionTrait> DeviceSignInRequestRepository<'_, C> {
         query.one(self.connection).await
     }
 
+    pub async fn read_by_user_hash(&self, hash: &str) -> Result<Option<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::UserCodeHash.eq(hash))
+            .one(self.connection)
+            .await
+    }
+
     pub async fn insert(&self, model: ActiveModel) -> Result<Model, DbErr> {
         model.insert(self.connection).await
     }
