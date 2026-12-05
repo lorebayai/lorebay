@@ -11,8 +11,8 @@ exports the root OAuth and authorization metadata routes. `ConsentPages`
 lets a host supply its authorization and device verification pages. The
 default returns 501 when no page is provided. `caller_resolver(&Parts, Surface)`
 accepts agent sign-ins for `MCP_SURFACE` and person or agent sign-ins for
-`WEB_API_SURFACE`, and rejects unknown surfaces. `sync_people` calls the
-host's tenant bootstrap before synchronizing its users snapshot.
+`WEB_API_SURFACE`, and rejects unknown surfaces. `sync_people` takes the
+org's tenant ID and synchronizes its users snapshot.
 
 ## Usage
 

@@ -1,15 +1,46 @@
 use std::env;
+use std::fmt::Debug;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
-use lorebay_server::ServerConfig;
+use anyhow::{Context, Result};
+use axum::http::HeaderMap;
+use futures_util::future::BoxFuture;
+use lorebay_core::{
+    Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
+    Membership, MembershipPage, NewTenant, OperationHandle, SpaceRole, SpaceRoles, WriteRecord,
+    create_tenant,
+};
+use lorebay_database::{Database, DatabaseOptions, begin_read};
+use lorebay_server::{LocalDirectory, Server, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use tempfile::TempDir;
+use tokio::sync::{Notify, oneshot};
+use tokio::task::yield_now;
+use tokio::time::timeout;
+use tracing::field::{Field, Visit};
+use tracing::span::{Attributes, Id};
+use tracing::{Dispatch, Event, Subscriber};
+use tracing_subscriber::Layer;
+use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
 
 pub struct Fixture {
     pub config: ServerConfig,
     pub directory: TempDir,
     pub postgres: Option<PostgresDatabase>,
     _sqlite: Option<SqliteFile>,
+}
+
+// The SeaORM transaction span starts after pool acquisition and before BEGIN IMMEDIATE.
+#[derive(Clone, Debug, Default)]
+pub struct WriteBoundary {
+    calls: Arc<AtomicUsize>,
+    entered: Arc<Notify>,
+    rollback_reported: Arc<AtomicBool>,
 }
 
 impl Fixture {
@@ -40,6 +71,222 @@ impl Fixture {
     pub async fn close(self) {
         if let Some(database) = self.postgres {
             database.remove().await.unwrap();
+        }
+    }
+}
+
+impl WriteBoundary {
+    pub fn dispatch(&self) -> Dispatch {
+        Dispatch::new(tracing_subscriber::registry().with(self.clone()))
+    }
+
+    pub async fn wait(&self, count: usize) -> Result<()> {
+        timeout(Duration::from_secs(5), async {
+            loop {
+                let entered = self.entered.notified();
+                if self.calls.load(Ordering::Acquire) >= count {
+                    break;
+                }
+                entered.await;
+            }
+        })
+        .await?;
+        Ok(())
+    }
+
+    pub fn rollback_reported(&self) -> bool {
+        self.rollback_reported.load(Ordering::Acquire)
+    }
+}
+
+impl<S: Subscriber> Layer<S> for WriteBoundary {
+    fn on_new_span(&self, attributes: &Attributes<'_>, _id: &Id, _context: LayerContext<'_, S>) {
+        if attributes.metadata().target() != "sea_orm::database::transaction"
+            || attributes.metadata().name() != "begin"
+        {
+            return;
+        }
+        let mut mode = Immediate(false);
+        attributes.record(&mut mode);
+        if mode.0 {
+            self.calls.fetch_add(1, Ordering::Release);
+            self.entered.notify_one();
+        }
+    }
+
+    fn on_event(&self, event: &Event<'_>, _context: LayerContext<'_, S>) {
+        if event.metadata().target() == "lorebay_auth::org_write"
+            && *event.metadata().level() == tracing::Level::WARN
+        {
+            self.rollback_reported.store(true, Ordering::Release);
+        }
+    }
+}
+
+pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
+    config.listen_address = "127.0.0.1:0".parse()?;
+    config.internal_listen_address = Some("127.0.0.1:0".parse()?);
+    config.render_listen_address = Some("127.0.0.1:0".parse()?);
+    let (started, ready) = oneshot::channel();
+    let builder = Server::builder(config).workers(vec![Box::new(move |_, _| {
+        let _ = started.send(());
+        Ok(Box::pin(async {}))
+    })]);
+    let serving = tokio::spawn(builder.run());
+    if let Err(error) = ready.await {
+        serving.await??;
+        return Err(error.into());
+    }
+    serving.abort();
+    match serving.await {
+        Ok(result) => result?,
+        Err(error) if error.is_cancelled() => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
+}
+
+pub async fn seed_tenants(fixture: &Fixture, tenants: Vec<NewTenant>) -> Result<()> {
+    let mut config = fixture.config.clone();
+    config.org.bootstrap = false;
+    start_then_stop(config).await?;
+    let options = DatabaseOptions::from_url(
+        fixture
+            .config
+            .database_url
+            .clone()
+            .context("missing database URL")?,
+    )?;
+    let database = Database::connect(&options).await?;
+    let library = seed_library(fixture, &database).await?;
+    let result = async {
+        // Each tenant starts its own write entry; Core permits one tenant per entry.
+        for input in tenants {
+            library
+                .run_write(async |write| create_tenant(write, None, input).await)
+                .await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    database.connection().clone().close().await?;
+    result
+}
+
+struct NoIdentity;
+
+impl CallerResolver for NoIdentity {
+    fn resolve<'a>(&'a self, _headers: &'a HeaderMap) -> BoxFuture<'a, Result<Option<Caller>>> {
+        Box::pin(async { Ok(None) })
+    }
+}
+
+impl SpaceRoles for NoIdentity {
+    fn role<'a>(
+        &'a self,
+        _handle: OperationHandle<'a>,
+        _person: &'a str,
+        _space: &'a str,
+    ) -> BoxFuture<'a, Result<Option<SpaceRole>>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn memberships<'a>(
+        &'a self,
+        _handle: OperationHandle<'a>,
+        _request: MembershipPage<'a>,
+    ) -> BoxFuture<'a, Result<Vec<Membership>>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+struct Transactions(Database);
+
+impl DatabaseTransactions for Transactions {
+    fn begin_read(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
+        Box::pin(async { Ok(begin_read(self.0.connection()).await?) })
+    }
+
+    fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { Ok(transaction.commit().await?) })
+    }
+
+    fn begin_write(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
+        Box::pin(async { Ok(self.0.begin_write().await?) })
+    }
+
+    fn commit_write<'a>(
+        &'a self,
+        transaction: DatabaseTransaction,
+        _record: Option<WriteRecord<'a>>,
+    ) -> BoxFuture<'a, Result<()>> {
+        Box::pin(async move { Ok(self.0.commit_write(transaction).await?) })
+    }
+
+    fn abandon_write(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
+        Box::pin(async move { Ok(transaction.rollback().await?) })
+    }
+}
+
+pub async fn seed_library(fixture: &Fixture, database: &Database) -> Result<LibraryState> {
+    let identity = Arc::new(NoIdentity);
+    LibraryState::new(
+        LibrarySettings::builder()
+            .public_url(fixture.config.public_url.clone())
+            .mcp_path("/mcp".to_owned())
+            .server_name("test".to_owned())
+            .server_version("0".to_owned())
+            .authorization_server(fixture.config.public_url.clone())
+            .upload_size_limit(100_u64)
+            .upload_url_lifetime(Duration::from_secs(30))
+            .download_url_lifetime(Duration::from_secs(30))
+            .inline_content_types(Vec::new())
+            .abandoned_agent_file_lifetime(Duration::from_secs(60))
+            .orphaned_file_lifetime(Duration::from_secs(60))
+            .build(),
+        LibraryInterfaces::builder()
+            .caller(identity.clone())
+            .roles(identity)
+            .database(Arc::new(Transactions(database.clone())))
+            .storage(Arc::new(LocalDirectory::open(&fixture.config, 100).await?))
+            .build(),
+    )
+}
+
+pub async fn wait_for_database_lock_waiters(
+    database: &DatabaseConnection,
+    count: usize,
+) -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting = database
+                .query_all(
+                    Query::select()
+                        .column(Alias::new("pid"))
+                        .from(Alias::new("pg_stat_activity"))
+                        .and_where(
+                            Expr::col(Alias::new("datname"))
+                                .eq(Func::cust(Alias::new("current_database"))),
+                        )
+                        .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
+                )
+                .await?;
+            if waiting.len() == count {
+                return Ok::<_, anyhow::Error>(());
+            }
+            yield_now().await;
+        }
+    })
+    .await??;
+    Ok(())
+}
+
+struct Immediate(bool);
+
+impl Visit for Immediate {
+    fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
+        if field.name() == "sqlite_transaction_mode" && format!("{value:?}") == "Some(Immediate)" {
+            self.0 = true;
         }
     }
 }

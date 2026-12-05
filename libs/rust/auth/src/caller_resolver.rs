@@ -51,7 +51,7 @@ impl CallerResolver for SignInResolver {
                 return Ok(None);
             };
             if self.surface == MCP_SURFACE || claims.kind == TokenKind::AgentSignIn {
-                return match verify_agent(&self.database, claims).await {
+                return match verify_agent(&self.database, claims, &self.identity.org_tenant).await {
                     Ok(caller) => {
                         tracing::debug!(account_id = %caller.account_id, agent_sign_in_id = %caller.agent_sign_in_id,
                             "authenticated agent caller");
@@ -61,7 +61,7 @@ impl CallerResolver for SignInResolver {
                     Err(error) => Err(error.into()),
                 };
             }
-            match person_sign_in::verify(&self.database, claims).await {
+            match person_sign_in::verify(&self.database, claims, &self.identity.org_tenant).await {
                 Ok(caller) => Ok(Some(VerifiedCaller::Person(caller).library_caller())),
                 Err(LoginError::Unauthorized) => Ok(None),
                 Err(error) => Err(error.into()),

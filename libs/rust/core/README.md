@@ -36,10 +36,11 @@ repository pins. Use the releases of the public dependencies that the root
 
 Implement the four interfaces and construct a `LibraryState`. Feed tenant people
 through its handed-transaction operations; usernames and names come from these
-records. Tenant creation takes a `NewTenant` with an explicit ID and creator;
-creation and renaming accept an optional caller. Tenant slugs use the shared
-reserved list, and a retained slug belongs to its original tenant. Names have
-at most 100 characters. Core's `migrations()` returns its create migrations
+records. Tenant creation takes a `NewTenant` with an explicit ID and an
+optional creator; creation and renaming accept an optional caller. Tenant
+slugs use the shared reserved list, and a retained slug belongs to its
+original tenant. Names have at most 100 characters. Core's `migrations()`
+returns its create migrations
 in order. Hosts get the complete `OssMigrator` from `lorebay-server` and
 register their own
 migrator through `HostMigrations::of::<M>()` on `ServerBuilder::migrations`.

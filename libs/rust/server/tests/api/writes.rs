@@ -5,7 +5,8 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use lorebay_auth::{TENANT_ID, hash_password};
+use lorebay_auth::hash_password;
+use lorebay_core::tenants_without_creator;
 use lorebay_database::DatabaseOptions;
 use lorebay_server::Server;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, LockType, Query};
@@ -46,12 +47,14 @@ async fn write_held_past_the_bound_answers_timeout() {
         .await
         .unwrap();
     if holder.get_database_backend() == DbBackend::Postgres {
+        let orgs = tenants_without_creator(&transaction).await.unwrap();
+        assert_eq!(orgs.len(), 1);
         transaction
             .query_all(
                 Query::select()
                     .column(Alias::new("id"))
                     .from(Alias::new("space_tenant"))
-                    .and_where(Expr::col(Alias::new("id")).eq(TENANT_ID.parse::<Uuid>().unwrap()))
+                    .and_where(Expr::col(Alias::new("id")).eq(orgs[0].id.parse::<Uuid>().unwrap()))
                     .lock(LockType::Update),
             )
             .await

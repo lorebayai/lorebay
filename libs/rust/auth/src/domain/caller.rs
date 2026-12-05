@@ -1,7 +1,6 @@
 use lorebay_core::Caller;
 use thiserror::Error;
 
-use super::TENANT_ID;
 use super::access::{AgentCaller, PersonCaller};
 
 #[derive(Debug, Error)]
@@ -25,7 +24,10 @@ impl VerifiedCaller {
         Caller {
             person_id: self.account_id().to_owned(),
             agent_name,
-            tenant_id: TENANT_ID.to_owned(),
+            tenant_id: match self {
+                Self::Agent(caller) => caller.tenant_id.clone(),
+                Self::Person(caller) => caller.tenant_id.clone(),
+            },
         }
     }
 

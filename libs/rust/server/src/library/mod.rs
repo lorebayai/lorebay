@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
+use lorebay_auth::OrgTenant;
 use lorebay_core::{CallerResolver, LibraryInterfaces, LibrarySettings, LibraryState};
 use lorebay_database::Database;
 use lorebay_mcp::MCP_PATH;
@@ -32,13 +33,14 @@ pub(crate) fn library_state(
     database: &Database,
     caller: Arc<dyn CallerResolver>,
     storage: Arc<LocalDirectory>,
+    org_tenant: OrgTenant,
 ) -> Result<LibraryState> {
     LibraryState::new(
         settings,
         LibraryInterfaces::builder()
             .caller(caller)
             .database(Arc::new(database::Transactions(database.clone())))
-            .roles(Arc::new(space_roles::Roles))
+            .roles(Arc::new(space_roles::Roles { org_tenant }))
             .storage(storage)
             .build(),
     )

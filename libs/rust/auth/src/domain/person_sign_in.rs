@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 use uuid::Uuid;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use lorebay_core::Person as Account;
 use lorebay_core::{person_by_id, person_by_username};
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
-use lorebay_types::{Secret, now_millis, sha256_hex};
+use lorebay_types::{Parts, Secret, now_millis, sha256_hex};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr, Set, TransactionTrait,
 };
@@ -22,7 +22,7 @@ use super::access::PersonCaller;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
 use super::user_store::UserStore;
-use super::{TENANT_ID, encode_random_id, primary_key, random_id, random_uuid};
+use super::{encode_random_id, primary_key, random_id, random_uuid};
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
@@ -31,7 +31,7 @@ use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
 use crate::state::rate_window;
-use crate::{AuthState, Config};
+use crate::{AuthState, Config, OrgTenant};
 
 #[derive(Debug, Error)]
 pub(crate) enum LoginError {
@@ -50,6 +50,7 @@ pub(crate) enum LoginError {
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct Identity {
+    pub(crate) org_tenant: OrgTenant,
     pub(crate) user_store: Arc<dyn UserStore>,
     pub(crate) signer: TokenSigner,
     pub(crate) rate_limits: Arc<dyn RateLimitStore>,
@@ -72,13 +73,22 @@ impl Identity {
         config: &Config,
         public_url: &str,
         directory: &Path,
-        users: Arc<dyn UserStore>,
-        rate_limits: Arc<dyn RateLimitStore>,
+        parts: &Parts,
+        org_tenant: OrgTenant,
     ) -> anyhow::Result<Self> {
         Ok(Self::builder()
-            .user_store(users)
+            .org_tenant(org_tenant)
+            .user_store(
+                parts
+                    .get::<Arc<dyn UserStore>>()
+                    .context("missing UserStore")?,
+            )
             .signer(TokenSigner::load(directory, public_url)?)
-            .rate_limits(rate_limits)
+            .rate_limits(
+                parts
+                    .get::<Arc<dyn RateLimitStore>>()
+                    .context("missing RateLimitStore")?,
+            )
             .login_window(rate_window(
                 config.login_rate_limit,
                 config.login_rate_window_seconds,
@@ -143,10 +153,15 @@ pub(crate) async fn log_in(
         return Err(LoginError::Unauthorized);
     }
     let transaction = begin_write(database).await?;
-    let account = person_by_username(&transaction, TENANT_ID, &username)
-        .await?
-        .filter(|account| account.removed_at.is_none())
-        .ok_or(LoginError::Unauthorized)?;
+    // TODO(#349): use the namespace resolved from the sign-in address.
+    let account = person_by_username(
+        &transaction,
+        state.org_tenant.get().ok_or(LoginError::Unauthorized)?,
+        &username,
+    )
+    .await?
+    .filter(|account| account.removed_at.is_none())
+    .ok_or(LoginError::Unauthorized)?;
     let (_, tokens) = create_sign_in(state, &transaction, account).await?;
     database.commit_write(transaction).await?;
     Ok(tokens)
@@ -219,7 +234,13 @@ pub(crate) async fn rotate_refresh(
         .await?
         .ok_or(LoginError::Unauthorized)?;
     let now = now_millis().map_err(anyhow::Error::from)?;
-    let username = active_username(transaction, &sign_in, now).await?;
+    let username = active_username(
+        transaction,
+        state.org_tenant.get().ok_or(LoginError::Unauthorized)?,
+        &sign_in,
+        now,
+    )
+    .await?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
         state,
@@ -272,7 +293,9 @@ pub(crate) async fn log_out(database: &Database, caller: VerifiedCaller) -> Resu
 pub(crate) async fn verify(
     database: &DatabaseConnection,
     claims: Claims,
+    org_tenant: &OrgTenant,
 ) -> Result<PersonCaller, LoginError> {
+    let tenant_id = org_tenant.get().ok_or(LoginError::Unauthorized)?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     if claims.kind != TokenKind::PersonSignIn || claims.exp <= (now / 1000) as u64 {
         return Err(LoginError::Unauthorized);
@@ -284,12 +307,13 @@ pub(crate) async fn verify(
         .by_random_id(&claims.sid)
         .await?
         .ok_or(LoginError::Unauthorized)?;
-    let username = active_username(&transaction, &sign_in, now).await?;
+    let username = active_username(&transaction, tenant_id, &sign_in, now).await?;
     if username != claims.sub {
         return Err(LoginError::Unauthorized);
     }
     transaction.commit().await?;
     Ok(PersonCaller::builder()
+        .tenant_id(tenant_id)
         .account_id(sign_in.account_id.to_string())
         .person_sign_in_id(sign_in.id.to_string())
         .build())
@@ -359,13 +383,15 @@ async fn begin_write(database: &Database) -> Result<DatabaseTransaction, LoginEr
 
 async fn active_username<C: ConnectionTrait>(
     connection: &C,
+    tenant_id: &str,
     sign_in: &Model,
     now: i64,
 ) -> Result<String, LoginError> {
     if wire_time(sign_in.expires_at) <= now {
         return Err(LoginError::Unauthorized);
     }
-    let account = person_by_id(connection, TENANT_ID, &sign_in.account_id.to_string())
+    // TODO(#351): read the tenant from the CLI sign-in.
+    let account = person_by_id(connection, tenant_id, &sign_in.account_id.to_string())
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;

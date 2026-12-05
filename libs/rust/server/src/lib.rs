@@ -13,7 +13,6 @@ pub use refusals::ServerError;
 pub use release_gates::*;
 
 mod app_state;
-mod bootstrap;
 mod builder;
 mod config;
 mod consumers;
