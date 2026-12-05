@@ -537,7 +537,8 @@ async fn host_migration_changing_an_oss_table_fails_startup_with_its_name() {
             .await
             .unwrap_err();
         assert!(
-            matches!(error.downcast_ref::<ServerError>(), Some(ServerError::HostMigrationChangesOssTable { table }) if table == "space_tenant")
+            matches!(error.downcast_ref::<ServerError>(), Some(ServerError::HostMigrationChangesOssTable { table }) if table == "space_tenant"),
+            "{error:#}"
         );
         assert!(error.to_string().contains("space_tenant"));
         assert_rolled_back(&fixture).await;
@@ -634,7 +635,12 @@ impl MigrationTrait for AddColumn {
 impl MigrationTrait for DropTable {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         manager
-            .drop_table(Table::drop().table(Alias::new("space_tenant")).to_owned())
+            .drop_table(
+                Table::drop()
+                    .table(Alias::new("space_tenant"))
+                    .cascade()
+                    .to_owned(),
+            )
             .await
     }
 }
