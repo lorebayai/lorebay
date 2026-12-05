@@ -75,6 +75,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -126,12 +127,12 @@ export interface FileViewProps extends SceneNavigation {
   tasksHref?: string;
   origin?: { label: string; onBack: () => void };
   hiddenInitially?: boolean;
-  dialog?: FileAction;
+  dialog?: FileDialog;
   fileComments?: { fileId: string; record: RecordComments };
   receipt?: string;
   onNavigate?: (href: string) => void;
   onAddress: (address: FileAddress, source?: "keyboard") => void;
-  onDialog: (dialog?: FileAction) => void;
+  onDialog: (dialog?: FileDialog) => void;
   onRetry: () => void;
   onBack: () => void;
   onDownload?: (file: FileViewRecord, copy: FileCopy) => void;
@@ -160,6 +161,12 @@ export type FileActionSubject = Readonly<{
   spaceId: string;
   recordId: string;
   version: number;
+}>;
+
+type FileDialog = Readonly<{
+  offerId: string;
+  action: FileAction;
+  subject: FileActionSubject;
 }>;
 
 const verdictWords = {
@@ -530,22 +537,36 @@ export function FileView(props: FileViewProps) {
     navigation,
   } = props;
   const record = props.files.find(({ id }) => id === address.record);
-  const href = fileSource(scope, record?.href ?? props.link?.recordHref);
-  const operationKey = viewStateKey(
-    "file",
-    props.namespace,
-    props.spaceId,
-    address.record,
-    props.dialog?.kind,
-    props.dialog && "version" in props.dialog
-      ? props.dialog.version
-      : (address.version ?? record?.versions[0]?.number),
-  );
+  const href = fileSource(scope, record?.href);
+  const requestedVersion =
+    address.compare?.[1] ?? address.version ?? record?.versions[0]?.number;
+  const { dialog: offer } = props;
+  const target = offer?.subject;
+  const matches =
+    target &&
+    target.namespace === scope.namespace &&
+    target.spaceId === scope.spaceId &&
+    target.recordId === record?.id &&
+    target.version === requestedVersion;
   const inheritedOperations = useContext(FileOperations);
   const operations = useFileOperations();
-  const submission = (inheritedOperations ?? operations).operation(
-    operationKey,
-  );
+  const fileOperations = inheritedOperations ?? operations;
+  const { retireOffer, retiredOffers } = fileOperations;
+  const offerKey =
+    offer &&
+    viewStateKey(
+      offer.subject.namespace,
+      offer.subject.spaceId,
+      offer.subject.recordId,
+      offer.offerId,
+    );
+  useLayoutEffect(() => {
+    if (offerKey && !matches) retireOffer(offerKey);
+  }, [offerKey, matches, retireOffer]);
+  const dialog =
+    offerKey && matches && !retiredOffers.has(offerKey)
+      ? offer.action
+      : undefined;
   if (state === "loading")
     return <SpacePageLoading page="file-view" release={1} phone={phone} />;
   if (state === "offline-empty")
@@ -581,12 +602,14 @@ export function FileView(props: FileViewProps) {
     );
   }
   return (
-    <FileOperations.Provider value={inheritedOperations ?? operations}>
+    <FileOperations.Provider value={fileOperations}>
       <FileRecordView
         key={sceneScopeKey(scope, address.record)}
         {...scope}
         files={props.files.filter((file) => fileSource(scope, file.href))}
-        submission={submission}
+        dialog={dialog}
+        retiredDialog={Boolean(props.dialog && !dialog)}
+        operations={fileOperations}
       />
     </FileOperations.Provider>
   );
@@ -598,7 +621,7 @@ function FileRecordView({
   spaceSlug,
   navigation,
   webBase,
-  submission,
+  operations,
   phone,
   paneHeader,
   state = "ready",
@@ -616,6 +639,7 @@ function FileRecordView({
   origin,
   hiddenInitially,
   dialog,
+  retiredDialog,
   fileComments,
   receipt,
   onNavigate: navigate,
@@ -629,9 +653,11 @@ function FileRecordView({
   pinFor,
   onReportLink,
   onPreviewReady,
-}: FileViewProps & {
+}: Omit<FileViewProps, "dialog"> & {
   webBase: string;
-  submission: ReturnType<ReturnType<typeof useFileOperations>["operation"]>;
+  dialog?: FileAction;
+  retiredDialog: boolean;
+  operations: ReturnType<typeof useFileOperations>;
 }) {
   const released = navigation.released;
   const scope = { namespace, spaceId, spaceSlug, navigation, webBase };
@@ -641,7 +667,6 @@ function FileRecordView({
   const pinsReleased = isReleased("pins", released);
   const commentsReleased = isReleased("comments", released);
   const liveView = isReleased("live_view", released);
-  const link = requestedLink?.id === address.record ? requestedLink : undefined;
   const routeHref = (
     href?: string,
     route?: Parameters<typeof allowedRouteHref>[3],
@@ -676,16 +701,22 @@ function FileRecordView({
     : address.version === undefined
       ? file?.versions[0]
       : file?.versions.find(({ number }) => number === address.version);
-  const reviewTarget =
-    file?.task?.reviewHref && copy?.result !== undefined
-      ? file.task.reviewHref +
-        (file.task.reviewHref.includes("?") ? "&" : "?") +
-        "version=" +
-        String(copy.result)
-      : file?.task?.reviewHref;
-  const reviewAddress = routeHref(reviewTarget, ["task", "task_link"]);
+  const opening = Boolean(file && !file.removed && copy && !copy.deleted);
+  const link =
+    opening &&
+    !comparing &&
+    requestedLink?.id === file?.id &&
+    requestedLink?.version === copy?.number
+      ? requestedLink
+      : undefined;
+  const reviewAddress = routeHref(file?.task?.reviewHref, [
+    "task",
+    "task_link",
+  ]);
   const offline = state === "offline";
   const inactive = offline || !!blockedReason || !canWrite;
+  const canLead =
+    navigation.spaces?.some(({ id, lead }) => id === spaceId && lead) === true;
   const reviewing =
     !inactive &&
     (copy?.verdict === "to review" || copy?.verdict === "delivered") &&
@@ -749,11 +780,7 @@ function FileRecordView({
         {...scope}
         key={address.record}
         record={link}
-        pin={
-          state === "ready" || offline
-            ? pinFor?.({ kind: "link", link })
-            : undefined
-        }
+        pin={!inactive ? pinFor?.({ kind: "link", link }) : undefined}
         hideTitle={paneHeader}
         fileContext={
           file &&
@@ -813,6 +840,19 @@ function FileRecordView({
     recordId: file.id,
     version: copy.number,
   };
+  const submission = operations.operation(
+    viewStateKey(
+      "file",
+      namespace,
+      spaceId,
+      file.id,
+      copy.number,
+      dialog?.kind,
+    ),
+  );
+  function offer(action: FileAction) {
+    onDialog({ offerId: crypto.randomUUID(), action, subject });
+  }
   const asLink = (href: string | undefined, title: string) =>
     href ? (
       <Link
@@ -828,13 +868,8 @@ function FileRecordView({
     );
 
   const checks = backingChecks(file, copy);
-  const opening = !file.removed && !copy.deleted;
   const pin =
-    pinsReleased &&
-    opening &&
-    !comparing &&
-    !inactive &&
-    navigation.spaces?.some(({ id, lead }) => id === spaceId && lead)
+    pinsReleased && opening && !comparing && !inactive && canLead
       ? pinFor?.({ kind: "file", file, copy })
       : undefined;
   const pinMore = phone ? pin?.more : undefined;
@@ -846,7 +881,19 @@ function FileRecordView({
       ? fileComments.record
       : undefined;
   const commentNamespace = attachedComments?.namespaceId ?? namespaceId;
-  const canWriteComments = permissions.postComment && opening && !inactive;
+  // Drafts belong to the thread across file versions, while a post keeps the version it was written on.
+  const commentThread = viewStateKey(
+    "file-comment",
+    commentNamespace,
+    spaceId,
+    file.id,
+    viewer,
+  );
+  const commentStatus = attachedComments
+    ? undefined
+    : operations.unresolvedComments.get(commentThread);
+  const canWriteComments =
+    permissions.postComment && opening && !inactive && !commentStatus;
   const commentRecord: RecordComments | undefined =
     offeredComments && commentNamespace
       ? {
@@ -863,18 +910,27 @@ function FileRecordView({
               ? "This file is read-only. You can read along."
               : undefined) ??
             attachedComments?.readOnlyReason ??
-            blockedReason,
+            blockedReason ??
+            (commentStatus === "pending"
+              ? "The comment is still pending."
+              : commentStatus === "unknown"
+                ? "The comment’s outcome is unknown."
+                : undefined),
           onSend: canWriteComments
             ? attachedComments
               ? attachedComments.onSend
-              : ({ text, ...metadata }) => {
-                  void onAction(
-                    file,
-                    { kind: "comments", ...metadata },
-                    text,
-                    subject,
-                  );
-                }
+              : ({ text, ...metadata }) =>
+                  operations.sendComment(
+                    commentThread,
+                    viewStateKey(commentThread, metadata.replyToId, text),
+                    () =>
+                      onAction(
+                        file,
+                        { kind: "comments", ...metadata },
+                        text,
+                        subject,
+                      ),
+                  )
             : undefined,
           onEdit: canWriteComments ? attachedComments?.onEdit : undefined,
           onDelete: canWriteComments ? attachedComments?.onDelete : undefined,
@@ -1114,7 +1170,7 @@ function FileRecordView({
             className={css.factLink}
             render={<button type="button" />}
             onClick={() => {
-              onDialog({ kind: "chapter" });
+              offer({ kind: "chapter" });
             }}
           >
             Live view chapter
@@ -1374,24 +1430,24 @@ function FileRecordView({
         ? commentLauncher(commentRecord)
         : "Comments",
       run: () => {
-        onDialog({ kind: "comments" });
+        offer({ kind: "comments" });
       },
     });
   if (opening && !inactive) {
-    if (permissions.restore && copy.number !== newest?.number)
+    if (canLead && permissions.restore && copy.number !== newest?.number)
       fileActions.push({
         label: `Restore v${String(copy.number)}…`,
         disabled: inactive,
         run: () => {
-          onDialog({ kind: "restore", version: copy.number });
+          offer({ kind: "restore", version: copy.number });
         },
       });
-    if (permissions.delete)
+    if (canLead && permissions.delete)
       fileActions.push({
         label: `Delete v${String(copy.number)}…`,
         disabled: inactive,
         run: () => {
-          onDialog({ kind: "delete", version: copy.number });
+          offer({ kind: "delete", version: copy.number });
         },
       });
     if (permissions.remove && file.attached)
@@ -1399,7 +1455,7 @@ function FileRecordView({
         label: "Remove attachment…",
         disabled: inactive,
         run: () => {
-          onDialog({ kind: "remove" });
+          offer({ kind: "remove" });
         },
       });
     if (permissions.correct && !file.attached)
@@ -1407,7 +1463,7 @@ function FileRecordView({
         label: "Correct description…",
         disabled: inactive,
         run: () => {
-          onDialog({ kind: "correct" });
+          offer({ kind: "correct" });
         },
       });
   }
@@ -1418,16 +1474,25 @@ function FileRecordView({
       : opening &&
         !inactive &&
         ((dialog.kind === "restore" &&
+          canLead &&
           permissions.restore &&
           dialog.version === copy.number &&
           copy.number !== newest?.number) ||
           (dialog.kind === "delete" &&
+            canLead &&
             permissions.delete &&
             dialog.version === copy.number) ||
           (dialog.kind === "remove" && permissions.remove && file.attached) ||
           (dialog.kind === "correct" &&
             permissions.correct &&
             !file.attached)));
+  const scanNotice = file.scanReason && opening && (
+    <ScanNotice
+      variant="header"
+      presentation={phone ? "sheet" : "popover"}
+      reason={file.scanReason}
+    />
+  );
   return (
     <article
       className={css.root}
@@ -1442,7 +1507,10 @@ function FileRecordView({
           </p>
         ))}
       {paneHeader ? (
-        <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
+        <>
+          <VisuallyHidden id={fileId}>{file.title}</VisuallyHidden>
+          {scanNotice}
+        </>
       ) : (
         <Header
           reflowTitle={phone}
@@ -1461,13 +1529,7 @@ function FileRecordView({
                   tone={copy.verdict === "to review" ? "attention" : "quiet"}
                 />
               )}
-              {file.scanReason && opening && (
-                <ScanNotice
-                  variant="header"
-                  presentation={phone ? "sheet" : "popover"}
-                  reason={file.scanReason}
-                />
-              )}
+              {scanNotice}
               {comparing && doc && !source && (
                 <span
                   className={[ink, css.compareLegend].filter(Boolean).join(" ")}
@@ -1697,54 +1759,56 @@ function FileRecordView({
           )
         }
       </OverlayPresence>
-      {((opening && !inactive) ||
-        Boolean(liveHref && dialog?.kind === "chapter")) && (
-        <ConfirmDialogPresence
-          key={viewStateKey(file.id, copy.number)}
-          presentation={({ dialog }) =>
-            phone && dialog.kind !== "chapter" && dialog.kind !== "correct"
-              ? "sheet"
-              : "dialog"
-          }
-          selection={
-            dialog && dialogAllowed ? { dialog, file, copy } : undefined
-          }
-        >
-          {({ dialog, file, copy }, presence) => (
-            <Confirmation
-              key={viewStateKey(dialog.kind, file.id, copy.number)}
-              dialog={dialog}
-              file={file}
-              copy={copy}
-              presence={presence}
-              phone={phone}
-              onClose={() => {
-                onDialog();
-              }}
-              onSubmit={(words) => {
-                if (
-                  !presence.open ||
-                  !dialogAllowed ||
-                  dialog.kind === "chapter"
-                )
-                  return;
-                submission.submit(() =>
-                  onAction(file, { ...dialog }, words, { ...subject }),
-                );
-              }}
-              pending={submission.pending}
-              outcome={
-                submission.outcome?.message ??
-                (submission.outcome?.kind === "refused"
-                  ? "The change was refused."
-                  : undefined)
-              }
-              taskHref={taskHref}
-              onNavigate={onNavigate}
-            />
-          )}
-        </ConfirmDialogPresence>
-      )}
+      {!retiredDialog &&
+        (!dialog || dialogAllowed) &&
+        ((opening && !inactive) ||
+          Boolean(liveHref && dialog?.kind === "chapter")) && (
+          <ConfirmDialogPresence
+            key={viewStateKey(file.id, copy.number)}
+            presentation={({ dialog }) =>
+              phone && dialog.kind !== "chapter" && dialog.kind !== "correct"
+                ? "sheet"
+                : "dialog"
+            }
+            selection={
+              dialog && dialogAllowed ? { dialog, file, copy } : undefined
+            }
+          >
+            {({ dialog, file, copy }, presence) => (
+              <Confirmation
+                key={viewStateKey(dialog.kind, file.id, copy.number)}
+                dialog={dialog}
+                file={file}
+                copy={copy}
+                presence={presence}
+                phone={phone}
+                onClose={() => {
+                  onDialog();
+                }}
+                onSubmit={(words) => {
+                  if (
+                    !presence.open ||
+                    !dialogAllowed ||
+                    dialog.kind === "chapter"
+                  )
+                    return;
+                  submission.submit(() =>
+                    onAction(file, { ...dialog }, words, { ...subject }),
+                  );
+                }}
+                pending={submission.pending}
+                outcome={
+                  submission.outcome?.message ??
+                  (submission.outcome?.kind === "refused"
+                    ? "The change was refused."
+                    : undefined)
+                }
+                taskHref={taskHref}
+                onNavigate={onNavigate}
+              />
+            )}
+          </ConfirmDialogPresence>
+        )}
     </article>
   );
 }

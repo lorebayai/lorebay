@@ -155,9 +155,10 @@ export function FocusedReview({
   const inheritedBase = useContext(FrameWebBase);
   const base = context.webBase ?? inheritedBase;
   const { navigation } = context;
-  const comments = isReleased("comments", navigation.released)
-    ? recordComments
-    : undefined;
+  const comments =
+    !proposal.erasure && isReleased("comments", navigation.released)
+      ? recordComments
+      : undefined;
   const back = allowedRouteHref(base, navigation, backHref, "knowledge");
   const backAllowed = !!(back || (!backHref && onBack));
   function leaveReview() {
@@ -666,7 +667,10 @@ export function FocusedReview({
 
   function renderPane(body: ReactNode, foot?: ReactNode) {
     const completed =
-      pending.length === 0 && stale.length === 0 && completedAction;
+      !proposal.erasure &&
+      pending.length === 0 &&
+      stale.length === 0 &&
+      completedAction;
     const pinned = (foot || completed) && (
       <>
         {foot}
@@ -781,6 +785,15 @@ export function FocusedReview({
       "knowledge",
     );
   const spaceHref = allowedRouteHref(base, navigation, crew.href, "space");
+  const survivingEntry =
+    proposal.erasure && entryHref
+      ? context.entries.find(
+          (entry) => entry.id === entryId && !entry.removed && !entry.proposed,
+        )
+      : undefined;
+  const entryTitle = proposal.erasure
+    ? survivingEntry?.name
+    : (reversalEntry?.name ?? proposal.title);
   const requestMeta = (
     <div className={css.requestMeta}>
       {rule ? <Tag icon={Eye}>Rule change</Tag> : <RequestChip kind="Review" />}
@@ -801,21 +814,25 @@ export function FocusedReview({
       ) : (
         crew.name
       )}
-      <span aria-hidden="true">·</span>
-      {entryId && entryHref ? (
-        <Link
-          href={entryHref}
-          onClick={(event) => {
-            if (onEntry && isPlainLinkClick(event)) {
-              event.preventDefault();
-              onEntry(entryId);
-            } else followRouteLink(event, entryHref, navigation.onNavigate);
-          }}
-        >
-          {reversalEntry?.name ?? proposal.title}
-        </Link>
-      ) : (
-        <span>{proposal.title}</span>
+      {entryTitle && (
+        <>
+          <span aria-hidden="true">·</span>
+          {entryId && entryHref ? (
+            <Link
+              href={entryHref}
+              onClick={(event) => {
+                if (onEntry && isPlainLinkClick(event)) {
+                  event.preventDefault();
+                  onEntry(entryId);
+                } else followRouteLink(event, entryHref, navigation.onNavigate);
+              }}
+            >
+              {entryTitle}
+            </Link>
+          ) : (
+            <span>{entryTitle}</span>
+          )}
+        </>
       )}
     </div>
   );
@@ -869,12 +886,12 @@ export function FocusedReview({
 
   if (proposal.erasure) {
     const { erasure } = proposal;
-    const recorded = changes.filter(
-      (change) => change.stale || decisions[change.id],
-    );
+    const recorded = changes.flatMap(({ id }) => {
+      const decision = decisions[id];
+      return decision ? [{ id, decision }] : [];
+    });
     return renderPane(
       <header className={css.requestHead}>
-        {requestMeta}
         {reference}
         {byline}
         <Heading {...headingProps}>
@@ -887,22 +904,13 @@ export function FocusedReview({
       </header>,
       recorded.length > 0 && (
         <div className={css.outcomes}>
-          {recorded.map((change) => {
-            const decision = decisions[change.id];
-            return decision ? (
-              <p key={change.id} className={css.outcome} role="status">
-                <span>{changeStatus(decision, true)} by</span>
-                <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
-                {decision.reason && <span>· {decision.reason}</span>}
-              </p>
-            ) : (
-              <ReviewChangeActions
-                key={change.id}
-                change={change}
-                {...actions}
-              />
-            );
-          })}
+          {recorded.map(({ id, decision }) => (
+            <p key={id} className={css.outcome} role="status">
+              <span>{changeStatus(decision, true)} by</span>
+              <ActorMark actor={decision.recordedBy?.reviewer ?? reviewer} />
+              {decision.reason && <span>· {decision.reason}</span>}
+            </p>
+          ))}
         </div>
       ),
     );

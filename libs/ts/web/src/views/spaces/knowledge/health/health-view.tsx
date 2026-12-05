@@ -7,10 +7,7 @@ import {
   viewStateKey,
   type SceneNavigation,
 } from "../../../../shell/route-navigation";
-import {
-  useGoalDecisionSubmission,
-  type GoalDecisionResult,
-} from "../../goals/confirm-achieved/confirm-achieved-view";
+import type { GoalDecisionResult } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { Button } from "@lorebay/ui/button";
 import { Checkbox, CheckboxIndicator } from "@lorebay/ui/checkbox";
 import { Icon } from "@lorebay/ui/icon";
@@ -110,6 +107,62 @@ export interface HealthViewProps extends SceneNavigation {
   ) => GoalDecisionResult | Promise<GoalDecisionResult>;
 }
 
+type MarkEntry = { id: string; key: string; cycle: string };
+type MarkAttempt = {
+  cycle: string;
+  sending: boolean;
+  outcome?: GoalDecisionResult;
+};
+
+function isMarkLocked(attempt: MarkAttempt | undefined, target: MarkEntry) {
+  return (
+    !!attempt &&
+    (attempt.sending ||
+      (attempt.cycle === target.cycle && attempt.outcome?.kind !== "refused"))
+  );
+}
+
+function useHealthMarks() {
+  const claims = useRef(new Map<string, MarkAttempt>());
+  const [attempts, setAttempts] = useState<ReadonlyMap<string, MarkAttempt>>(
+    new Map(),
+  );
+
+  function submit(
+    targets: readonly MarkEntry[],
+    onMark: () => GoalDecisionResult | Promise<GoalDecisionResult>,
+  ) {
+    if (
+      !targets.length ||
+      targets.some((target) =>
+        isMarkLocked(claims.current.get(target.key), target),
+      )
+    )
+      return;
+    for (const { key, cycle } of targets)
+      claims.current.set(key, { cycle, sending: true });
+    setAttempts(new Map(claims.current));
+
+    async function send() {
+      let outcome: GoalDecisionResult;
+      try {
+        outcome = await onMark();
+      } catch {
+        outcome = {
+          kind: "unknown",
+          message: "The outcome of marking these entries is unknown.",
+        };
+      }
+      for (const { key, cycle } of targets)
+        claims.current.set(key, { cycle, sending: false, outcome });
+      setAttempts(new Map(claims.current));
+    }
+    void send();
+  }
+
+  return { attempts, submit };
+}
+
 export function HealthView(props: HealthViewProps) {
   const frameBase = useContext(FrameWebBase);
   const [picked, setSelected] = useState<{
@@ -119,9 +172,7 @@ export function HealthView(props: HealthViewProps) {
   const key = sceneScopeKey(props);
   const selected = picked?.key === key ? picked.ids : [];
   const scope = { ...props, webBase: props.webBase ?? frameBase };
-  const submission = useGoalDecisionSubmission(
-    viewStateKey(key, ...selected.toSorted()),
-  );
+  const marks = useHealthMarks();
   if (!knowledgeAddress(scope, "health"))
     return (
       <AddressStateView
@@ -142,7 +193,7 @@ export function HealthView(props: HealthViewProps) {
       onSelected={(ids) => {
         setSelected({ key, ids });
       }}
-      submission={submission}
+      marks={marks}
     />
   );
 }
@@ -156,7 +207,7 @@ function HealthContents({
   onFolderChange,
   selected,
   onSelected,
-  submission,
+  marks,
   root,
   phone,
   canFix,
@@ -169,7 +220,7 @@ function HealthContents({
 }: HealthViewProps & {
   selected: readonly string[];
   onSelected: (ids: readonly string[]) => void;
-  submission: ReturnType<typeof useGoalDecisionSubmission>;
+  marks: ReturnType<typeof useHealthMarks>;
 }) {
   const [localFlag, setFlag] = useState("all");
   const [localFolder, setFolder] = useState("all");
@@ -219,9 +270,33 @@ function HealthContents({
         .filter(({ id, count }) => count && (flag === "all" || flag === id))
         .map((part) => ({ entry, part })),
     );
-  const dueSelection = selected.filter((id) =>
-    flagged.some(({ entry }) => entry.id === id),
+  const dueSelection = selectedDue
+    ? flagged.flatMap(({ entry, part }) =>
+        part.id === "due" && selected.includes(entry.id)
+          ? [
+              {
+                id: entry.id,
+                key: viewStateKey(namespace, spaceId, entry.id),
+                cycle: viewStateKey(
+                  entry.reviewBy,
+                  entry.changedAt,
+                  entry.markedUpToDateBy?.isoDate ??
+                    entry.markedUpToDateBy?.date,
+                ),
+              },
+            ]
+          : [],
+      )
+    : [];
+  const markLocked = dueSelection.some((target) =>
+    isMarkLocked(marks.attempts.get(target.key), target),
   );
+  const markMessage = dueSelection
+    .map(({ key, cycle }) => {
+      const attempt = marks.attempts.get(key);
+      return attempt?.cycle === cycle ? attempt.outcome?.message : undefined;
+    })
+    .find(Boolean);
   const selectFlag = (value: string) => {
     setFlag(value);
     onFlagChange?.(value);
@@ -348,10 +423,10 @@ function HealthContents({
                   className={css.markAction}
                   variant="primary"
                   size={phone ? "touch" : "lg"}
-                  disabled={!dueSelection.length || submission.pending}
+                  disabled={!dueSelection.length || markLocked}
                   onClick={() => {
-                    const entries = [...new Set(dueSelection)];
-                    submission.submit(() =>
+                    const entries = dueSelection.map(({ id }) => id);
+                    marks.submit(dueSelection, () =>
                       onMark(entries, {
                         namespace,
                         spaceId,
@@ -380,9 +455,7 @@ function HealthContents({
                 </PhoneSheet>
               )}
             </header>
-            {submission.outcome?.message && (
-              <p role="status">{submission.outcome.message}</p>
-            )}
+            {markMessage && <p role="status">{markMessage}</p>}
             {flagged.length ? (
               <ul>
                 {flagged.map(({ entry, part }) => {

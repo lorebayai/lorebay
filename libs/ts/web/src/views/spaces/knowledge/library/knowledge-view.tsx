@@ -7,6 +7,7 @@ import { routePath } from "../../../../routes";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  routeIsVisible,
   sceneScopeKey,
   viewStateKey,
   type SceneNavigation,
@@ -101,10 +102,22 @@ export interface KnowledgeViewProps extends SceneNavigation {
   onFix: (entry: Entry) => void;
 }
 
+function retryKnowledge() {
+  window.location.reload();
+}
+
 export function KnowledgeView(props: KnowledgeViewProps) {
   const frameBase = useContext(FrameWebBase);
   const { namespace, spaceId, spaceSlug, navigation } = props;
   const webBase = props.webBase ?? frameBase;
+  if (!routeIsVisible(navigation, "knowledge"))
+    return (
+      <AddressStateView
+        state="unknown"
+        phone={props.phone}
+        onBack={props.onBackToSpaces}
+      />
+    );
   const baseHref =
     namespace && spaceId && spaceSlug && navigation.namespace === namespace
       ? allowedRouteHref(
@@ -115,6 +128,22 @@ export function KnowledgeView(props: KnowledgeViewProps) {
           { spaceId },
         )
       : undefined;
+  if (!baseHref && props.edge === "busy")
+    return (
+      <SpacePageLoading
+        page="knowledge-entry"
+        release={1}
+        phone={props.phone}
+      />
+    );
+  if (!baseHref && props.edge === "offline")
+    return (
+      <AddressStateView
+        state="offline"
+        phone={props.phone}
+        onRetry={props.onRetry ?? retryKnowledge}
+      />
+    );
   if (!baseHref)
     return (
       <AddressStateView
@@ -154,9 +183,7 @@ function KnowledgeLibrary(
     baseHref,
     spaceName,
     onLocation,
-    onRetry = () => {
-      window.location.reload();
-    },
+    onRetry = retryKnowledge,
     onQuery,
     onAction,
     onHealth,

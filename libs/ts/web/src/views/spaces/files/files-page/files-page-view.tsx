@@ -397,6 +397,12 @@ function FilesPage(
       {...scope}
       key={file.address.record}
       paneHeader={props.phone && !!selectedFile}
+      state={
+        props.notice && (!file.state || file.state === "ready")
+          ? "offline"
+          : file.state
+      }
+      onRetry={props.notice?.onRetry ?? file.onRetry}
       onAddress={(address, source) => {
         setStep(
           source === "keyboard"

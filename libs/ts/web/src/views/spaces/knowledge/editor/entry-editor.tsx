@@ -79,7 +79,15 @@ export function EntryEditor({
   canSetReviewDate: boolean;
 }) {
   const [secrets, setSecrets] = useState(removedSecrets);
-  const [conflict, setConflict] = useState(Boolean(changed));
+  const [acknowledged, setAcknowledged] = useState<typeof changed>();
+  if (!changed && acknowledged) setAcknowledged(undefined);
+  const conflict =
+    changed &&
+    (changed.body !== acknowledged?.body ||
+      changed.who !== acknowledged.who ||
+      changed.date !== acknowledged.date)
+      ? changed
+      : undefined;
   const [error, setError] = useState("");
   const [folders, setFolders] = useState(() => [...availableFolders]);
   const [newFolder, setNewFolder] = useState("");
@@ -414,10 +422,10 @@ export function EntryEditor({
               {
                 byline: (
                   <span className={css.identity}>
-                    <Face name={changed?.who ?? ""} />
+                    <Face name={conflict.who} />
                     <span>
-                      {changed?.who}
-                      <span className={css.unbroken}> · {changed?.date}</span>
+                      {conflict.who}
+                      <span className={css.unbroken}> · {conflict.date}</span>
                     </span>
                   </span>
                 ),
@@ -430,7 +438,7 @@ export function EntryEditor({
               size={size}
               variant="ghost"
               onClick={() => {
-                setConflict(false);
+                setAcknowledged({ ...conflict });
               }}
             >
               Keep my draft
@@ -440,7 +448,7 @@ export function EntryEditor({
               variant="primary"
               onClick={() => {
                 update({ ...draft, body: latest });
-                setConflict(false);
+                setAcknowledged({ ...conflict });
               }}
             >
               Use latest version

@@ -48,7 +48,7 @@ import {
   ExternalLink,
   FileText,
 } from "lucide-react";
-import { Fragment, useContext, useRef, useState } from "react";
+import { Fragment, useContext, useLayoutEffect, useRef, useState } from "react";
 import { keepTogether } from "../../space-words";
 import type { FileActor } from "../file-view/file-record";
 import fileStyles from "./link-card-file-context.module.css";
@@ -109,22 +109,24 @@ export function LinkCardView(props: LinkCardViewProps) {
   const reported = record.reporters.includes(viewer);
   const inheritedOperations = useContext(FileOperations);
   const operations = useFileOperations();
-  const submission = (inheritedOperations ?? operations).operation(
-    viewStateKey(
-      "report-link",
-      namespace,
-      spaceId,
-      record.id,
-      record.version,
-      reported,
-    ),
+  const { observeReport, reportOperation } = inheritedOperations ?? operations;
+  const reportKey = viewStateKey(
+    "report-link",
+    namespace,
+    spaceId,
+    record.id,
+    record.version,
+    viewer,
   );
-  if (
-    !record.id ||
-    navigation.namespace !== namespace ||
-    !isReleased("space_pages", navigation.released) ||
-    !fileSource(scope, record.recordHref)
-  )
+  const admitted =
+    !!record.id &&
+    navigation.namespace === namespace &&
+    isReleased("space_pages", navigation.released) &&
+    Boolean(fileSource(scope, record.recordHref));
+  useLayoutEffect(() => {
+    if (admitted && !props.offline) observeReport(reportKey, reported);
+  }, [admitted, observeReport, props.offline, reportKey, reported]);
+  if (!admitted)
     return props.offline ? (
       <AddressStateView
         state="offline"
@@ -138,7 +140,7 @@ export function LinkCardView(props: LinkCardViewProps) {
     <LinkCard
       key={sceneScopeKey(scope, record.id) + ":" + String(record.version)}
       {...scope}
-      submission={submission}
+      submission={reportOperation(reportKey, reported)}
     />
   );
 }

@@ -242,6 +242,7 @@ function KnowledgeReview({
     .filter(
       ({ proposal, count }) =>
         count &&
+        !proposal.erasure &&
         proposal.condition !== "decided" &&
         proposal.condition !== "viewer",
     );

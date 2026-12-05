@@ -145,9 +145,19 @@
   font: var(--type-headline-sm);
 }
 
-.most button,
 .most button {
   display: grid;
+  align-items: center;
+  gap: var(--space-sm);
+  inline-size: 100%;
+  min-block-size: 34px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  font: var(--type-body-md);
+  text-align: start;
+  cursor: pointer;
   grid-template-columns: min(168px, 45%) minmax(0, 1fr) max(
       var(--space-xl),
       3ch
@@ -169,7 +179,12 @@
   border-radius: 2px var(--radius-sm) var(--radius-sm) 2px;
 }
 
-.most small,
+.most small {
+  color: var(--color-on-surface-muted);
+  font: var(--type-body-sm);
+  text-align: end;
+}
+
 .note,
 .notice {
   margin: 0;
