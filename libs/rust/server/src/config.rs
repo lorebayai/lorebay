@@ -1,12 +1,13 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
-use lorebay_config::{SectionSources, SectionsError, load_sections};
+use lorebay_config::{SectionSources, SectionsError, comma_list, load_sections};
 use lorebay_core::{TENANT_NAME_MAX_CHARS, TENANT_SLUG_MAX_BYTES, TenantInputError, TenantSlug};
 use lorebay_database::DatabaseOptions;
 use lorebay_jobs::ProcessRole;
 use lorebay_types::Secret;
-use serde::Deserialize;
+use serde::de::IntoDeserializer;
+use serde::{Deserialize, Deserializer};
 use tracing_subscriber::EnvFilter;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -29,6 +30,7 @@ pub struct ServerConfig {
     /// Required by `run` when the work role opens the Render listener.
     pub render_listen_address: Option<SocketAddr>,
     #[builder(default = vec![ProcessRole::Serve, ProcessRole::Work])]
+    #[serde(deserialize_with = "process_roles")]
     pub roles: Vec<ProcessRole>,
     // TODO(#347): replace the single origin with surface bases.
     /// HTTP(S) origin used for authentication metadata and library and file URLs.
@@ -442,6 +444,13 @@ const MAX_DURATION_SECONDS: u64 = 315_360_000;
 
 fn bootstrap_enabled() -> bool {
     true
+}
+
+fn process_roles<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<ProcessRole>, D::Error> {
+    comma_list::<D, String>(deserializer)?
+        .into_iter()
+        .map(|role| ProcessRole::deserialize(role.into_deserializer()))
+        .collect()
 }
 
 const DEFAULT_FILE_CLEANUP_INTERVAL_SECONDS: u64 = 3600;

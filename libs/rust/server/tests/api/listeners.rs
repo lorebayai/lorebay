@@ -1,8 +1,11 @@
+use std::collections::BTreeMap;
+use std::fs;
 use std::net::{SocketAddr, TcpListener as PortReservation};
 
+use lorebay_config::SectionSources;
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{Server, ServerConfig};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
@@ -48,8 +51,43 @@ async fn health_answers_on_both_listeners() {
 async fn work_only_process_opens_render_and_internal_health() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
-    fixture.config.roles = serde_json::from_value(json!(["work"])).unwrap();
-    let config = fixture.config.clone();
+    let mut sources = configuration_sources(
+        &fixture,
+        json!({
+            "roles": ["serve"], "listen_address": fixture.config.listen_address,
+        }),
+    );
+    let dotenv = fixture.directory.path().join("roles.env");
+    fs::write(&dotenv, format!(
+        "LOREBAY__ROLES=serve,work\nLOREBAY__INTERNAL_LISTEN_ADDRESS={}\nLOREBAY__RENDER_LISTEN_ADDRESS={}\n",
+        fixture.config.internal_listen_address.unwrap(), fixture.config.render_listen_address.unwrap(),
+    )).unwrap();
+    sources.dotenv_file = Some(dotenv);
+    let dotenv_config = ServerConfig::load(&sources).unwrap();
+    assert_eq!(
+        dotenv_config.roles,
+        vec![ProcessRole::Serve, ProcessRole::Work]
+    );
+    assert_eq!(
+        dotenv_config.internal_listen_address,
+        fixture.config.internal_listen_address
+    );
+    assert_eq!(
+        dotenv_config.render_listen_address,
+        fixture.config.render_listen_address
+    );
+    sources.environment = BTreeMap::from([
+        ("LOREBAY__ROLES".into(), "work".into()),
+        (
+            "LOREBAY__INTERNAL_LISTEN_ADDRESS".into(),
+            fixture.config.internal_listen_address.unwrap().to_string(),
+        ),
+        (
+            "LOREBAY__RENDER_LISTEN_ADDRESS".into(),
+            fixture.config.render_listen_address.unwrap().to_string(),
+        ),
+    ]);
+    let config = ServerConfig::load(&sources).unwrap();
     let serving = tokio::spawn(Server::builder(config.clone()).run());
     let response = request(
         config.internal_listen_address.unwrap(),
@@ -162,6 +200,17 @@ async fn missing_listener_address_refuses_startup_naming_it() {
     serving.abort();
     let _ = serving.await;
     fixture.close().await;
+}
+
+fn configuration_sources(fixture: &Fixture, mut settings: Value) -> SectionSources {
+    settings["database_url"] = json!(fixture.config.database_url.as_ref().unwrap().expose());
+    settings["data_directory"] = json!(fixture.config.data_directory);
+    let path = fixture.directory.path().join("config.json");
+    fs::write(&path, settings.to_string()).unwrap();
+    SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(path))
+        .build()
 }
 
 fn configure(config: &mut ServerConfig) {

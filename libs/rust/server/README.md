@@ -69,5 +69,6 @@ cargo run -p lorebay-server --features entity-generation \
 | `credential_cleanup_interval_seconds` | `300` | Credential worker interval |
 | `unused_client_lifetime_seconds` | `2592000` | Unused client cleanup age |
 
+`LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points validate before touching directories or databases.
