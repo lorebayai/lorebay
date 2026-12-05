@@ -7,11 +7,14 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseOptions};
 use sea_orm::prelude::DateTimeWithTimeZone;
-use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
-use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, TransactionTrait};
+use tokio::time::{Duration, timeout};
 use uuid::Uuid;
 
-use crate::helpers::{Fixture, seed_library, seed_tenants, start_then_stop};
+use crate::helpers::{
+    Fixture, seed_library, seed_tenants, start_then_stop, wait_for_database_lock_waiters,
+};
 
 #[tokio::test]
 async fn first_start_creates_the_org_with_a_generated_id() {
@@ -273,4 +276,63 @@ async fn read_aliases(fixture: &Fixture, slugs: &[String]) -> Result<HashMap<Str
     transaction.commit().await?;
     database.close().await?;
     Ok(tenants)
+}
+
+#[tokio::test]
+async fn overlapping_first_starts_create_one_org() {
+    for slugs in [["first-org", "second-org"], ["same-org", "same-org"]] {
+        assert_overlapping_starts(slugs).await;
+    }
+}
+
+async fn assert_overlapping_starts(slugs: [&str; 2]) {
+    let fixture = Fixture::new().await;
+    let control = connect(&fixture).await.unwrap();
+    let observer = connect(&fixture).await.unwrap();
+    let gate = if control.get_database_backend() == DbBackend::Postgres {
+        let transaction = control.begin().await.unwrap();
+        for slug in slugs {
+            let hash = Func::cust(Alias::new("hashtextextended"))
+                .args([Expr::val(slug), Expr::val(0_i64)]);
+            transaction
+                .execute(
+                    &Query::select()
+                        .expr(Func::cust(Alias::new("pg_advisory_xact_lock")).arg(hash))
+                        .to_owned(),
+                )
+                .await
+                .unwrap();
+        }
+        Some(transaction)
+    } else {
+        None
+    };
+    let starting = slugs.map(|slug| {
+        let mut config = fixture.config.clone();
+        config.org.slug = Some(slug.to_owned());
+        config.data_directory = fixture.directory.path().join(Uuid::now_v7().to_string());
+        tokio::spawn(start_then_stop(config))
+    });
+    if let Some(gate) = gate {
+        wait_for_database_lock_waiters(&observer, 2).await.unwrap();
+        for task in &starting {
+            assert!(!task.is_finished());
+        }
+        gate.rollback().await.unwrap();
+    }
+    for task in starting {
+        timeout(Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+    observer.close().await.unwrap();
+    control.close().await.unwrap();
+    let orgs = read_orgs(&fixture).await.unwrap();
+    fixture.close().await;
+    assert_eq!(orgs.len(), 1);
+    assert_eq!(Uuid::parse_str(&orgs[0].id).unwrap().get_version_num(), 7);
+    assert_eq!(orgs[0].creator_person_id, None);
+    assert!(slugs.contains(&orgs[0].slug.as_str()));
 }

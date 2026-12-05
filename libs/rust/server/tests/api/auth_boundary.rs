@@ -1,27 +1,31 @@
 use std::fs;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::response::Response;
 use lorebay_auth::{
-    AuthState, FileUserStore, Identity, OrgTenant, UserStore, WEB_API_SURFACE, caller_resolver,
-    hash_password, sync_people,
+    AuthState, FileUserStore, Identity, OrgTenant, UserStore, WEB_API_SURFACE, begin_org_write,
+    caller_resolver, hash_password, sync_people,
 };
 use lorebay_core::{
-    Caller, NewSpace, SpaceRole, create_space_as_owner, people_in_tenant, read_role, resolve_space,
+    Caller, NewSpace, PersonDetails, SpaceRole, add_person, create_space_as_owner,
+    people_in_tenant, read_role, resolve_space,
 };
+use lorebay_database::DatabaseOptions;
 use lorebay_server::Server;
 use lorebay_types::Parts;
-use sea_orm::TransactionTrait;
+use sea_orm::{DbBackend, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tower::ServiceExt;
+use uuid::Uuid;
 
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, wait_for_database_lock_waiters};
 
 const PASSWORD: &str = "test-password";
 
@@ -193,4 +197,100 @@ async fn request(
         .with_state(auth.clone())
         .oneshot(request)
         .await?)
+}
+
+#[tokio::test]
+async fn overlapping_syncs_keep_one_person_id_per_username() {
+    let fixture = Fixture::new().await;
+    with_auth(&fixture, async |auth| {
+        let options = DatabaseOptions::from_url(
+            fixture
+                .config
+                .database_url
+                .clone()
+                .context("missing database URL")?,
+        )?;
+        let observer = options.connect_for_migrations().await?;
+        let tenant_id = auth.org_tenant.get().context("missing org")?.to_owned();
+        let transaction = begin_org_write(&auth.database).await?;
+        let bob_id = Uuid::now_v7().to_string();
+        auth.library
+            .run_write_in_transaction(&transaction, async |write| {
+                add_person(
+                    write,
+                    &tenant_id,
+                    &bob_id,
+                    PersonDetails::new("bob".into(), "bob".into())?,
+                )
+                .await
+            })
+            .await?;
+        let users = Arc::new(Snapshot::default());
+        let syncing = [(), ()].map(|()| {
+            let auth = auth.clone();
+            let users = users.clone();
+            let tenant_id = tenant_id.clone();
+            tokio::spawn(async move { sync_people(&auth, users.as_ref(), &tenant_id).await })
+        });
+        loop {
+            let notified = users.entered.notified();
+            if users.calls.load(Ordering::Acquire) == 2 {
+                break;
+            }
+            notified.await;
+        }
+        if observer.get_database_backend() == DbBackend::Postgres {
+            wait_for_database_lock_waiters(&observer, 2).await?;
+        }
+        for task in &syncing {
+            assert!(!task.is_finished());
+        }
+        auth.database.commit_write(transaction).await?;
+        for task in syncing {
+            task.await??;
+        }
+        assert_synced_people(&auth, &tenant_id, &bob_id).await?;
+        observer.close().await?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    fixture.close().await;
+}
+
+#[derive(Debug, Default)]
+struct Snapshot {
+    calls: AtomicUsize,
+    entered: Notify,
+}
+
+impl UserStore for Snapshot {
+    fn usernames(&self) -> Result<Vec<String>> {
+        self.calls.fetch_add(1, Ordering::Release);
+        self.entered.notify_one();
+        Ok(["alice", "bob", "carol"].map(str::to_owned).to_vec())
+    }
+
+    fn verify(&self, _username: &str, _password: &str) -> Result<bool> {
+        Ok(false)
+    }
+}
+
+async fn assert_synced_people(auth: &AuthState, tenant_id: &str, bob_id: &str) -> Result<()> {
+    let transaction = auth.database.connection().begin().await?;
+    let people = people_in_tenant(&transaction, tenant_id).await?;
+    assert_eq!(people.len(), 3);
+    for username in ["alice", "bob", "carol"] {
+        let matching: Vec<_> = people
+            .iter()
+            .filter(|person| person.username == username)
+            .collect();
+        assert_eq!(matching.len(), 1);
+        assert_eq!(matching[0].removed_at, None);
+        if username == "bob" {
+            assert_eq!(matching[0].id, bob_id);
+        }
+    }
+    transaction.commit().await?;
+    Ok(())
 }

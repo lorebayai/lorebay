@@ -78,6 +78,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Fixed
 
+- Overlapping starts on one database create or find one bootstrap org.
+  Concurrent user synchronizations reuse each new username's person ID.
 - IDs are accepted only in the canonical lowercase, hyphenated form.
 - `lorebayd` waits up to 30 seconds for a pool connection and returns 503
   `server.timeout` with `Retry-After: 1` when acquisition times out.
@@ -91,6 +93,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- `begin_org_write` starts a bounded write that serializes org bootstrap
+  and person creation per database until commit or rollback.
 - **Breaking:** `OrgDirectory::bootstrap` takes the library and database
   and returns the org's tenant ID; `ConfigOrg` is the default while
   `org.bootstrap` is on.

@@ -14,9 +14,12 @@ use lorebay_database::{Database, DatabaseOptions, begin_read};
 use lorebay_server::{LocalDirectory, Server, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
-use sea_orm::DatabaseTransaction;
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use tempfile::TempDir;
 use tokio::net::TcpListener;
+use tokio::task::yield_now;
+use tokio::time::timeout;
 
 pub struct Fixture {
     pub config: ServerConfig,
@@ -167,4 +170,32 @@ pub async fn seed_library(fixture: &Fixture, database: &Database) -> Result<Libr
             .storage(Arc::new(LocalDirectory::open(&fixture.config, 100).await?))
             .build(),
     )
+}
+
+pub async fn wait_for_database_lock_waiters(
+    database: &DatabaseConnection,
+    count: usize,
+) -> Result<()> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting = database
+                .query_all(
+                    Query::select()
+                        .column(Alias::new("pid"))
+                        .from(Alias::new("pg_stat_activity"))
+                        .and_where(
+                            Expr::col(Alias::new("datname"))
+                                .eq(Func::cust(Alias::new("current_database"))),
+                        )
+                        .and_where(Expr::col(Alias::new("wait_event_type")).eq("Lock")),
+                )
+                .await?;
+            if waiting.len() == count {
+                return Ok::<_, anyhow::Error>(());
+            }
+            yield_now().await;
+        }
+    })
+    .await??;
+    Ok(())
 }

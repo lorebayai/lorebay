@@ -3,11 +3,12 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, ready};
+use lorebay_auth::begin_org_write;
 use lorebay_core::{
     LibraryState, NewTenant, TenantDetails, create_tenant, rename_tenant, tenants_without_creator,
 };
 use lorebay_database::Database;
-use sea_orm::TransactionTrait;
+use sea_orm::DatabaseTransaction;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
@@ -48,46 +49,69 @@ impl OrgDirectory for ConfigOrg {
             if self.default_name {
                 tracing::info!("org.name is not set; using the default {}", self.name);
             }
-            let transaction = database.connection().begin().await?;
-            let tenants = tenants_without_creator(&transaction).await?;
-            transaction.commit().await?;
-            let input = TenantDetails::new(self.name.clone(), self.slug.clone().try_into()?)?;
-            match tenants.as_slice() {
-                [] => {
-                    let input = NewTenant::builder()
-                        .id(Uuid::now_v7().to_string())
-                        .details(input)
-                        .creator_person_id(None)
-                        .build();
-                    let tenant = library
-                        .run_write(async |write| create_tenant(write, None, input).await)
+            let transaction = begin_org_write(database).await?;
+            match self.bootstrap_in(library, &transaction).await {
+                Ok(id) => {
+                    database.commit_write(transaction).await?;
+                    Ok(Some(id))
+                }
+                Err(error) => {
+                    transaction
+                        .rollback()
                         .await
-                        .context("could not bootstrap org using org.slug")?;
-                    Ok(Some(tenant.id))
+                        .with_context(|| format!("{error:#}; could not roll back org bootstrap"))?;
+                    Err(error)
                 }
-                [tenant] if tenant.name == self.name && tenant.slug == self.slug => {
-                    Ok(Some(tenant.id.clone()))
-                }
-                [tenant] => {
-                    library
-                        .run_write(async |write| {
-                            rename_tenant(write, None, &tenant.id, input).await
-                        })
-                        .await
-                        .context("could not rename org using org.slug")?;
-                    Ok(Some(tenant.id.clone()))
-                }
-                _ => bail!(
-                    "org bootstrap found multiple tenants without a creator: {}",
-                    tenants
-                        .iter()
-                        .map(|tenant| tenant.id.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
             }
         }
         .boxed()
+    }
+}
+
+impl ConfigOrg {
+    async fn bootstrap_in(
+        &self,
+        library: &LibraryState,
+        transaction: &DatabaseTransaction,
+    ) -> Result<String> {
+        let tenants = tenants_without_creator(transaction).await?;
+        let input = TenantDetails::new(self.name.clone(), self.slug.clone().try_into()?)?;
+        match tenants.as_slice() {
+            [] => {
+                let input = NewTenant::builder()
+                    .id(Uuid::now_v7().to_string())
+                    .details(input)
+                    .creator_person_id(None)
+                    .build();
+                let outcome = library
+                    .run_write_in_transaction(transaction, async |write| {
+                        create_tenant(write, None, input).await
+                    })
+                    .await
+                    .context("could not bootstrap org using org.slug")?;
+                Ok(outcome.value.id)
+            }
+            [tenant] if tenant.name == self.name && tenant.slug == self.slug => {
+                Ok(tenant.id.clone())
+            }
+            [tenant] => {
+                let outcome = library
+                    .run_write_in_transaction(transaction, async |write| {
+                        rename_tenant(write, None, &tenant.id, input).await
+                    })
+                    .await
+                    .context("could not rename org using org.slug")?;
+                Ok(outcome.value.id)
+            }
+            _ => bail!(
+                "org bootstrap found multiple tenants without a creator: {}",
+                tenants
+                    .iter()
+                    .map(|tenant| tenant.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
     }
 }
 
