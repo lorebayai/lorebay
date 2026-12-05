@@ -433,7 +433,9 @@ export const RefusesRevokedCreation: Story = {
         "Launch notes wasn’t created. The request is still open.",
       ),
     ).toBeVisible();
-    await expect(approve).toBeDisabled();
+    await expect(
+      canvas.getByRole("button", { name: "Approve: Create Launch notes" }),
+    ).toBeDisabled();
     await expect(canvas.getByText(/R-61/)).toBeVisible();
     await expect(
       canvas.queryByText(/Launch notes created/),
