@@ -1,0 +1,25 @@
+{{ data.rendered.subject }}
+{% for line in data.rendered.lines %}
+{{ line }}{%- endfor %}
+{% for row in data.digest_rows %}
+{{ row.title }}{% for detail in row.details %}
+{{ detail }}{%- endfor %}{% if let Some(url) = row.url %}
+{{ url }}{%- endif %}
+{%- endfor %}
+{% if let Some(action) = data.rendered.action %}
+{{ action.sentence }}{% if let Some(link) = action.link %}
+{{ link.label }}: {{ link.url }}{% endif %}
+{%- endif %}
+{% for entry in data.entries %}
+{{ entry.subject }}{% for line in entry.lines %}
+{{ line }}{%- endfor %}{% if let Some(action) = entry.action %}
+{{ action.sentence }}{% if let Some(link) = action.link %}
+{{ link.label }}: {{ link.url }}{% endif %}
+{%- endif %}
+{%- endfor %}
+{% for line in data.footer %}
+{{ line }}{%- endfor %}
+{%- if let Some(link) = data.unsubscribe %}
+Unsubscribe from {{ link.category }} email: {{ link.url }}{%- endif %}
+{%- if let Some(url) = data.settings %}
+Manage email notifications: {{ url }}{%- endif %}

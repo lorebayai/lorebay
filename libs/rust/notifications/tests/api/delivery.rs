@@ -1,0 +1,505 @@
+use std::collections::BTreeMap;
+use std::slice::from_ref;
+use std::str;
+use std::sync::Arc;
+use std::sync::PoisonError;
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, TimeDelta, Utc};
+use futures_util::FutureExt;
+use futures_util::future::{BoxFuture, ready};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, HandlerFailure, LiveBus, LogHandler, RecordRef,
+};
+use lorebay_database::{Database, DatabaseTimeout};
+use lorebay_live::InProcessLiveBus;
+use lorebay_notifications::{
+    Action, AddressRead, AddressedSend, Channel, CurrentNotification, DeliveryIntent,
+    DeliveryState, EmailClass, EmailPace, EmailRule, Fields, Link, MailgunNotifier,
+    NotificationClass, NotificationConsumer, NotificationFacts, NotificationType, NotifierAdapter,
+    NotifierCapabilities, NotifierConfig, PipelineSettings, RecipientDirectory, RenderContext,
+    RenderedText, TypeHandler, TypeRegistry, core_types, list_deliveries, list_inbox,
+};
+use serde_json::json;
+use uuid::Uuid;
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::helpers::{
+    TestClock, TestDatabase, append_positioned, released, render_context, run_worker, until,
+    with_database, worker_settings,
+};
+use super::inbox::inbox_query;
+use super::pipeline::{Directory, account_event, commit_part};
+
+mod worker;
+
+pub(super) const EXPORT: &str = "test.export_ready";
+const CONFIRM: &str = "test.confirm";
+pub(super) const PREVIOUS: &str = "old@example.test";
+const CONFIRM_ADDRESS: &str = "invitee@example.test";
+const TOKEN: &str = "test-transient-token";
+
+#[tokio::test]
+async fn email_only_moment_creates_intent_without_inbox_hint() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let mut event = account_event(1)?;
+        event.kind = EXPORT.into();
+        let clock = Arc::new(TestClock::new(event.occurred_at));
+        let bus = Arc::new(InProcessLiveBus::default());
+        let producer = email_consumer(
+            vec![declaration(
+                EXPORT,
+                NotificationClass::Transactional,
+                always(),
+            )],
+            Directory::default(),
+            bus.clone(),
+            clock,
+            vec![EmailClass::Transactional],
+        )?;
+        let mut stream = bus.subscribe().await?;
+        let events = append_positioned(database, from_ref(&event)).await?;
+        let read = producer.read(database, &events).await?;
+        commit_part(database, &producer, &events[0], &read, None).await?;
+        commit_part(database, &producer, &events[0], &read, None).await?;
+
+        let account = event.account_id.context("missing account")?;
+        let rows = list_deliveries(database.connection(), account).await?;
+        assert_eq!(rows.len(), 1, "The same moment owes only one email");
+        let row = &rows[0];
+        assert_eq!(row.type_key, EXPORT);
+        assert_eq!(row.state, DeliveryState::Pending);
+        assert_eq!(
+            (row.recipient_kind.as_str(), row.recipient_id),
+            ("account", account)
+        );
+        assert_eq!((row.class, row.lane), (EmailClass::Transactional, 0));
+        assert!(
+            list_inbox(
+                database.connection(),
+                &inbox_query(account, Uuid::now_v7(), 10)
+            )
+            .await?
+            .is_empty()
+        );
+        assert!(
+            futures_util::StreamExt::next(&mut stream)
+                .now_or_never()
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn addressed_moment_captures_record_address_without_inbox() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let account = Uuid::from_u128(1);
+        let (event, record_id) = addressed_event()?;
+        let address = Arc::new(Confirmation);
+        let mut notice = declaration(
+            CONFIRM,
+            NotificationClass::Activity { category: None },
+            EmailRule::Always {
+                phrase: "confirmation emails".into(),
+                pace: EmailPace::Batched,
+            },
+        );
+        notice.address = Some(address.clone());
+        let bus = Arc::new(InProcessLiveBus::default());
+        let producer = email_consumer(
+            vec![notice],
+            Directory::default(),
+            bus.clone(),
+            Arc::new(TestClock::new(event.occurred_at)),
+            vec![EmailClass::Activity],
+        )?;
+        let mut stream = bus.subscribe().await?;
+        let events = append_positioned(database, from_ref(&event)).await?;
+        let read = producer.read(database, &events).await?;
+        commit_part(database, &producer, &events[0], &read, None).await?;
+
+        assert!(
+            list_deliveries(database.connection(), account)
+                .await?
+                .is_empty()
+        );
+        let rows = list_deliveries(database.connection(), record_id).await?;
+        assert_eq!(
+            rows.len(),
+            1,
+            "The addressed record still receives its individual email"
+        );
+        assert_eq!(
+            (rows[0].recipient_kind.as_str(), rows[0].recipient_id),
+            ("record", record_id)
+        );
+        assert_eq!(rows[0].purpose, "request");
+        assert_eq!(rows[0].address.as_deref(), Some(CONFIRM_ADDRESS));
+        assert!(!format!("{rows:?}").contains(CONFIRM_ADDRESS));
+        assert_confirmation_action(&*address, record_id).await?;
+        assert!(
+            futures_util::StreamExt::next(&mut stream)
+                .now_or_never()
+                .is_none()
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn email_change_preserves_previous_address_read_failures() -> Result<()> {
+    with_database(async |db| {
+        let database = &db.database;
+        let mut event = account_event(1)?;
+        event.kind = "account.email_changed".into();
+        event.metadata.insert("via".into(), json!("password"));
+        let account = event.account_id.context("missing account")?;
+        let events = append_positioned(database, from_ref(&event)).await?;
+        let mut directory = Directory::default();
+        directory
+            .addresses
+            .insert(account, "current@example.test".into());
+        let build = |directory| {
+            email_consumer(
+                core_types(),
+                directory,
+                Arc::new(InProcessLiveBus::default()),
+                Arc::new(TestClock::new(event.occurred_at)),
+                vec![EmailClass::Security],
+            )
+        };
+
+        let missing = previous_address_error(&build(directory.clone())?, database, &events).await?;
+        let failure = missing
+            .downcast_ref::<HandlerFailure>()
+            .context("missing required address is a handler failure")?;
+        assert_eq!(failure.code, "missing_previous_address");
+        assert!(!missing.chain().any(|cause| cause.is::<DatabaseTimeout>()));
+        directory.previous_failure = Some(HandlerFailure {
+            code: "test_identity_read",
+            step: Some("previous_address"),
+        });
+        let outage = previous_address_error(&build(directory.clone())?, database, &events).await?;
+        let failure = outage
+            .downcast_ref::<HandlerFailure>()
+            .context("missing Host failure")?;
+        assert_eq!(
+            (failure.code, failure.step),
+            ("test_identity_read", Some("previous_address"))
+        );
+        assert!(outage.chain().any(|cause| cause.is::<DatabaseTimeout>()));
+        assert!(
+            list_deliveries(database.connection(), account)
+                .await?
+                .is_empty()
+        );
+
+        directory.previous_failure = None;
+        directory.previous.insert(event.id, PREVIOUS.into());
+        let producer = build(directory)?;
+        let read = producer.read(database, &events).await?;
+        commit_part(database, &producer, &events[0], &read, None).await?;
+        let rows = list_deliveries(database.connection(), account).await?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].address.as_deref(),
+            Some(PREVIOUS),
+            "The email goes to the address this event replaced"
+        );
+        Ok(())
+    })
+    .await
+}
+
+pub(super) fn email_consumer(
+    types: Vec<NotificationType>,
+    directory: Directory,
+    bus: Arc<dyn LiveBus>,
+    clock: Arc<TestClock>,
+    classes: Vec<EmailClass>,
+) -> Result<NotificationConsumer> {
+    Ok(NotificationConsumer::new(
+        Arc::new(TypeRegistry::new(types)?),
+        PipelineSettings::builder()
+            .directory(Arc::new(directory) as Arc<dyn RecipientDirectory>)
+            .bus(bus)
+            .clock(clock as Arc<dyn lorebay_types::Clock>)
+            .notifier(NotifierCapabilities {
+                channels: vec![Channel::Email],
+                classes,
+            })
+            .released(released(&[]))
+            .build(),
+    ))
+}
+
+pub(super) fn declaration(
+    key: &str,
+    class: NotificationClass,
+    email: EmailRule,
+) -> NotificationType {
+    NotificationType::builder()
+        .key(key)
+        .class(class)
+        .email(email)
+        .moments(BTreeMap::from([(key.into(), vec![1])]))
+        .handler(Arc::new(HostNotice))
+        .build()
+}
+
+async fn previous_address_error(
+    producer: &NotificationConsumer,
+    database: &Database,
+    events: &[Event],
+) -> Result<anyhow::Error> {
+    producer
+        .read(database, events)
+        .await
+        .err()
+        .context("missing or unavailable previous address must stop projection")
+}
+
+async fn assert_confirmation_action(address: &dyn AddressRead, record_id: Uuid) -> Result<()> {
+    let send = address.send(record_id, &render_context()?).await?;
+    let AddressedSend::Owed {
+        action: Some(action),
+    } = &send
+    else {
+        anyhow::bail!("missing send-time action");
+    };
+    assert_eq!(
+        action.link.as_ref().and_then(|link| link.url.query()),
+        Some(TOKEN)
+    );
+    assert!(!format!("{send:?} {action:?} {:?}", action.link).contains(TOKEN));
+    Ok(())
+}
+
+fn addressed_event() -> Result<(Event, Uuid)> {
+    let mut event = account_event(1)?;
+    let record_id = Uuid::now_v7();
+    event.kind = CONFIRM.into();
+    event.account_id = None;
+    event.tenant_id = Some(Uuid::now_v7());
+    event.recipients = vec![record_id];
+    event.refs.record = Some(RecordRef::builder().id(record_id).kind("invite").build());
+    event.actor = Some(
+        Actor::builder()
+            .kind(ActorKind::Agent)
+            .agent_id(Uuid::now_v7())
+            .person_id(Uuid::now_v7())
+            .channel(ActorChannel::Mcp)
+            .build(),
+    );
+    Ok((event, record_id))
+}
+
+pub(super) fn always() -> EmailRule {
+    EmailRule::Always {
+        phrase: "emails about your exports".into(),
+        pace: EmailPace::AtOnce,
+    }
+}
+
+struct Confirmation;
+
+impl AddressRead for Confirmation {
+    fn address<'a>(&'a self, _event: &'a Event) -> BoxFuture<'a, Result<Option<String>>> {
+        Box::pin(ready(Ok(Some(CONFIRM_ADDRESS.into()))))
+    }
+
+    fn send<'a>(
+        &'a self,
+        _record: Uuid,
+        context: &'a RenderContext,
+    ) -> BoxFuture<'a, Result<AddressedSend>> {
+        Box::pin(async move {
+            let mut url = context
+                .web_base
+                .clone()
+                .context("missing web base")?
+                .join("confirm")?;
+            url.set_query(Some(TOKEN));
+            Ok(AddressedSend::Owed {
+                action: Some(
+                    Action::builder()
+                        .sentence("Confirm access.")
+                        .link(Some(Link::builder().label("Confirm").url(url).build()))
+                        .build(),
+                ),
+            })
+        })
+    }
+}
+
+struct HostNotice;
+
+impl TypeHandler for HostNotice {
+    fn fields(&self, _event: &Event) -> Option<Fields> {
+        Some(Fields::default())
+    }
+
+    fn render(&self, _fields: &Fields, _context: &RenderContext) -> Option<RenderedText> {
+        Some(
+            RenderedText::builder()
+                .subject("Your update")
+                .lines(Vec::new())
+                .build(),
+        )
+    }
+}
+
+#[tokio::test]
+async fn mailgun_retry_honors_retry_after() -> Result<()> {
+    with_database(async |db| {
+        let start = super::helpers::AT.parse::<DateTime<Utc>>()?;
+        let clock = Arc::new(TestClock::new(start));
+        let (event, directory) = account_mail(1, start)?;
+        let account = event.account_id.context("missing account")?;
+        queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
+        let server = MockServer::start().await;
+        mount_retry_responses(&server).await;
+        let notifier = Arc::new(MailgunNotifier::new(&NotifierConfig {
+            adapter: NotifierAdapter::Mailgun,
+            security_from: Some("security@lorebay.example.com".into()),
+            security_key: Some("test-key".to_owned().into()),
+            mailgun_api_url: Some(server.uri().parse()?),
+            ..NotifierConfig::default()
+        })?);
+        let settings = worker_settings(directory, clock.clone(), notifier, None)?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let outcome = async {
+            let retry = delivery_when(db, account, |row| {
+                row.reason.as_deref() == Some("provider_retry")
+            })
+            .await?;
+            assert_eq!((retry.state, retry.attempts), (DeliveryState::Pending, 1));
+            assert!(retry.next_attempt_at >= start + TimeDelta::seconds(120));
+            let requests = server
+                .received_requests()
+                .await
+                .context("missing first request")?;
+            assert_eq!(requests.len(), 1);
+            clock.set(start + TimeDelta::seconds(121));
+            let sent = delivery_when(db, account, |row| row.state == DeliveryState::Sent).await?;
+            assert_eq!(
+                sent.provider_message.as_deref(),
+                Some("<m1@lorebay.example.com>")
+            );
+            assert_mailgun_requests(&server).await
+        }
+        .await;
+        jobs.stop().await;
+        outcome
+    })
+    .await
+}
+
+async fn mount_retry_responses(server: &MockServer) {
+    for (priority, response) in [
+        (
+            1,
+            ResponseTemplate::new(429).insert_header("Retry-After", "120"),
+        ),
+        (
+            2,
+            ResponseTemplate::new(200).set_body_json(json!({
+                "id": "<m1@lorebay.example.com>", "message": "Queued"
+            })),
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path("/v3/lorebay.example.com/messages"))
+            .respond_with(response)
+            .with_priority(priority)
+            .up_to_n_times(1)
+            .mount(server)
+            .await;
+    }
+}
+
+async fn assert_mailgun_requests(server: &MockServer) -> Result<()> {
+    let requests = server
+        .received_requests()
+        .await
+        .context("missing Mailgun requests")?;
+    assert_eq!(requests.len(), 2);
+    for request in &requests {
+        let body = str::from_utf8(&request.body)?;
+        for (field, value) in [
+            ("from", "Lorebay <security@lorebay.example.com>"),
+            ("to", TEST_ADDRESS),
+            ("o:tracking", "no"),
+        ] {
+            assert!(body.contains(&format!("name=\"{field}\"\r\n\r\n{value}\r\n")));
+        }
+        assert!(!body.contains("h:List-Unsubscribe"));
+    }
+    Ok(())
+}
+
+pub(super) const TEST_ADDRESS: &str = "member@example.test";
+
+pub(super) fn account_mail(number: u128, at: DateTime<Utc>) -> Result<(Event, Directory)> {
+    let mut event = account_event(number)?;
+    event.occurred_at = at;
+    let account = event.account_id.context("missing account")?;
+    let mut directory = Directory::default();
+    directory.addresses.insert(account, TEST_ADDRESS.into());
+    directory
+        .zones
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(account, "Europe/Berlin".into());
+    directory.current.insert(
+        (account, event.id),
+        CurrentNotification::Ready(NotificationFacts::default()),
+    );
+    Ok((event, directory))
+}
+
+pub(super) async fn queue_mail(
+    db: &TestDatabase,
+    types: Vec<NotificationType>,
+    directory: &Directory,
+    clock: &Arc<TestClock>,
+    events: &[Event],
+) -> Result<()> {
+    let producer = email_consumer(
+        types,
+        directory.clone(),
+        Arc::new(InProcessLiveBus::default()),
+        clock.clone(),
+        vec![
+            EmailClass::Activity,
+            EmailClass::Security,
+            EmailClass::Transactional,
+        ],
+    )?;
+    let events = append_positioned(&db.database, events).await?;
+    let read = producer.read(&db.database, &events).await?;
+    for event in &events {
+        commit_part(&db.database, &producer, event, &read, None).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn delivery_when(
+    db: &TestDatabase,
+    recipient: Uuid,
+    matches: impl Fn(&DeliveryIntent) -> bool,
+) -> Result<DeliveryIntent> {
+    until(async || {
+        Ok(list_deliveries(db.database.connection(), recipient)
+            .await?
+            .into_iter()
+            .find(&matches))
+    })
+    .await
+}

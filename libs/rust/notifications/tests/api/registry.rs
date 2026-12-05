@@ -6,10 +6,12 @@ use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::Event;
 use lorebay_notifications::{
-    AddressRead, Category, EmailPace, EmailRule, Fields, HostKind, KindGroup, NotificationClass,
-    NotificationType, RenderContext, RenderedText, TypeHandler, TypeRegistry, TypeRegistryError,
-    UpdateKind,
+    AddressRead, AddressedSend, Category, Channel, DIGEST_TYPE_KEY, EmailClass, EmailPace,
+    EmailRule, Fields, HostKind, KindGroup, NotificationClass, NotificationType,
+    NotifierCapabilities, RELAY_COPY_TYPE_KEY, RelayCopy, RenderContext, RenderedText, TypeHandler,
+    TypeRegistry, TypeRegistryError, UpdateKind, always_sent, core_types,
 };
+use lorebay_types::Surface;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -118,12 +120,13 @@ fn registry_rejects_malformed_key() -> Result<()> {
 
 #[test]
 fn registry_rejects_reserved_key() {
-    let key = "notifications.digest";
-    assert_eq!(
-        TypeRegistry::new(vec![declaration(key, &[])]).unwrap_err(),
-        TypeRegistryError::ReservedKey { key: key.into() },
-        "A declaration cannot claim a key held for the crate's own emails"
-    );
+    for key in [DIGEST_TYPE_KEY, RELAY_COPY_TYPE_KEY] {
+        assert_eq!(
+            TypeRegistry::new(vec![declaration(key, &[])]).unwrap_err(),
+            TypeRegistryError::ReservedKey { key: key.into() },
+            "A declaration cannot claim a key held for the crate's own emails"
+        );
+    }
 }
 
 #[test]
@@ -374,6 +377,100 @@ fn registry_skips_unreadable_fields() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result<()> {
+    let registry = always_sent_registry()?;
+    let all = NotifierCapabilities {
+        channels: vec![Channel::Email],
+        classes: vec![
+            EmailClass::Activity,
+            EmailClass::Security,
+            EmailClass::Transactional,
+        ],
+    };
+    assert_eq!(
+        always_sent(&registry, &all, |_| true),
+        "Security, changes to your access, copies of decisions recorded in your name, review receipts, and accepted handoffs.",
+        "the account setting groups Security, places the intrinsic copy before Host phrases, and omits dormant types"
+    );
+    assert_eq!(
+        always_sent(&registry, &all, |_| false),
+        "Security, changes to your access, and accepted handoffs.",
+        "unreleased declarations cannot contribute their words or trigger a copy"
+    );
+
+    let activity_only = NotifierCapabilities {
+        channels: vec![Channel::Email],
+        classes: vec![EmailClass::Activity],
+    };
+    assert_eq!(
+        always_sent(&registry, &activity_only, |_| true),
+        "",
+        "an addressed email gives an account no always-sent setting"
+    );
+    let transactional_only = NotifierCapabilities {
+        channels: vec![Channel::Email],
+        classes: vec![EmailClass::Transactional],
+    };
+    assert_eq!(
+        always_sent(&registry, &transactional_only, |_| true),
+        "Changes to your access, copies of decisions recorded in your name, review receipts, and accepted handoffs.",
+        "relay copies need a transactional identity independently of other classes"
+    );
+    let export = always_declaration("example.exports", "your exports");
+    let mut security = always_declaration("example.sign_in", "account sign-ins");
+    security.class = NotificationClass::Security;
+    let duplicate = always_declaration("example.security_copy", "emails about Security");
+    let host = TypeRegistry::new(vec![export, security.clone(), duplicate.clone()])?;
+    assert_eq!(
+        always_sent(&host, &all, |_| true),
+        "Your exports and security.",
+        "Only the start of the sentence is capitalized"
+    );
+    let host = TypeRegistry::new(vec![security, duplicate])?;
+    assert_eq!(
+        always_sent(&host, &all, |_| true),
+        "Security.",
+        "The capitalized Host phrase names the same always-sent group"
+    );
+    Ok(())
+}
+
+fn always_sent_registry() -> Result<TypeRegistry> {
+    const REVIEWS: Surface = Surface("example_reviews");
+    let mut review = always_declaration("example.z_review", "emails about review receipts");
+    review.surface = Some(REVIEWS);
+    let handoff = always_declaration("example.a_handoff", "accepted handoffs");
+    let duplicate = always_declaration("example.b_repeat", "emails about accepted handoffs");
+    let mut security = always_declaration("example.c_security", "second sign-in notices");
+    security.class = NotificationClass::Security;
+    let mut relay = declaration("example.d_decision", &[("example.decided", &[1])]);
+    relay.class = NotificationClass::Activity { category: None };
+    relay.relay_copy = RelayCopy::QuestionAnswer;
+    relay.surface = Some(REVIEWS);
+    let mut addressed = always_declaration("example.e_confirm", "setup confirmation links");
+    addressed.class = NotificationClass::Activity { category: None };
+    addressed.address = Some(Arc::new(AddressedNotice));
+    addressed.relay_copy = RelayCopy::On;
+    let mut dormant = always_declaration("example.f_dormant", "dormant notices");
+    dormant.moments = [("example.dormant".into(), Vec::new())].into();
+
+    let mut registry = core_types();
+    registry.extend([
+        review, handoff, duplicate, security, relay, addressed, dormant,
+    ]);
+    Ok(TypeRegistry::new(registry)?)
+}
+
+fn always_declaration(key: &str, phrase: &str) -> NotificationType {
+    let mut notice = declaration(key, &[(key, &[1])]);
+    notice.email = EmailRule::Always {
+        phrase: phrase.into(),
+        pace: EmailPace::AtOnce,
+    };
+    notice
+}
+
 fn always() -> EmailRule {
     EmailRule::Always {
         phrase: "review emails".into(),
@@ -419,8 +516,12 @@ impl AddressRead for AddressedNotice {
         Box::pin(async { Ok(None) })
     }
 
-    fn still_owed(&self, _record_id: Uuid) -> BoxFuture<'_, Result<bool>> {
-        Box::pin(async { Ok(false) })
+    fn send<'a>(
+        &'a self,
+        _record_id: Uuid,
+        _context: &'a RenderContext,
+    ) -> BoxFuture<'a, Result<AddressedSend>> {
+        Box::pin(async { Ok(AddressedSend::Ended) })
     }
 }
 

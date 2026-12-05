@@ -17,8 +17,8 @@ use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     HostKind, InboxQuery, InboxUpdate, KindGroup, MarkError, MarkOperationError,
     NOTIFICATIONS_GENERATION, NotificationConsumer, NotificationType, RecipientDirectory,
-    TypeRegistry, UpdateKind, core_types, find_update, list_inbox, mark_read, mark_unread,
-    parse_update_code, unread_count,
+    TypeRegistry, UpdateKind, core_types, find_update, list_deliveries, list_inbox, mark_read,
+    mark_unread, parse_update_code, unread_count,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, DeriveIden};
@@ -51,6 +51,7 @@ async fn registered_type_fills_the_inbox_without_a_notifier() -> Result<()> {
         );
         let mut updates = Vec::new();
         for account in accounts {
+            assert!(list_deliveries(connection, account).await?.is_empty());
             let update = only_update(database, account, tenant).await?;
             assert_eq!(update.kind.as_deref(), Some("org"));
             assert_eq!(update.type_key, "tenancy.added_to_org");

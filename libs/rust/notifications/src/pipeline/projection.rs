@@ -5,53 +5,63 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::entity::notification::ActiveModel;
-use crate::{NOTIFICATIONS_GENERATION, NotificationType};
+use crate::{NOTIFICATIONS_GENERATION, NotificationObject, NotificationRefs, NotificationType};
 
 use super::Recipient;
 
 pub(super) struct Projection {
     pub(super) type_key: String,
-    agent_id: Option<Uuid>,
-    event_id: Uuid,
+    pub(super) agent_id: Option<Uuid>,
+    pub(super) event_id: Uuid,
+    pub(super) event_kind: String,
+    pub(super) schema_version: i16,
     pub(super) occurred_at: DateTime<Utc>,
-    kind: String,
-    fields: Value,
-    object_refs: Value,
-    space_id: Option<Uuid>,
+    pub(super) kind: Option<String>,
+    pub(super) fields: Value,
+    pub(super) object_refs: Value,
+    pub(super) record_id: Option<Uuid>,
+    pub(super) space_id: Option<Uuid>,
 }
 
 impl Projection {
     pub(super) fn for_event(notice: &NotificationType, event: &Event) -> Option<Self> {
-        let kind = notice.update_kind.as_ref()?.key().to_owned();
+        let kind = notice
+            .update_kind
+            .as_ref()
+            .map(|kind| kind.key().to_owned());
         let fields = (notice.handler.fields(event)?).0.into_iter().collect();
         Some(Self {
             type_key: notice.key.clone(),
             agent_id: event.actor.as_ref().and_then(|actor| actor.agent_id),
             event_id: event.id,
+            event_kind: event.kind.clone(),
+            schema_version: event.schema_version,
             occurred_at: event.occurred_at,
             kind,
             fields: Value::Object(fields),
-            object_refs: json!({
-                "record": event.refs.record.as_ref().map(compact_ref),
-                "outermost": event.refs.outermost.as_ref().map(compact_ref),
-                "version": event.refs.version,
+            object_refs: json!(NotificationRefs {
+                record: event.refs.record.as_ref().map(compact_ref),
+                outermost: event.refs.outermost.as_ref().map(compact_ref),
+                version: event.refs.version,
             }),
+            record_id: event.refs.record.as_ref().map(|record| record.id),
             space_id: event.refs.space_id,
         })
     }
 
     pub(super) fn row(&self, recipient: &Recipient, code: &str, now: DateTime<Utc>) -> ActiveModel {
+        let (tenant_id, person_id) = recipient.inbox_scope();
         ActiveModel {
             id: Set(recipient.notification_id),
             generation: Set(NOTIFICATIONS_GENERATION),
             code: Set(code.to_owned()),
-            account_id: Set(recipient.account_id),
-            tenant_id: Set(recipient.tenant_id),
-            person_id: Set(recipient.person_id),
+            account_id: Set(recipient.id),
+            tenant_id: Set(tenant_id),
+            person_id: Set(person_id),
             event_id: Set(self.event_id),
             occurred_at: Set(self.occurred_at.fixed_offset()),
             type_key: Set(self.type_key.clone()),
-            kind: Set(Some(self.kind.clone())),
+            kind: Set(self.kind.clone()),
             object_refs: Set(self.object_refs.clone()),
             space_id: Set(self.space_id),
             agent_id: Set(self.agent_id),
@@ -61,6 +71,9 @@ impl Projection {
     }
 }
 
-fn compact_ref(record: &RecordRef) -> Value {
-    json!({ "kind": record.kind, "id": record.id })
+fn compact_ref(record: &RecordRef) -> NotificationObject {
+    NotificationObject {
+        kind: record.kind.clone(),
+        id: record.id,
+    }
 }

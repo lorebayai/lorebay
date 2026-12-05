@@ -21,7 +21,7 @@ pub(crate) struct CodeRequest {
     pub(crate) occurred_at: DateTime<Utc>,
 }
 
-/// Locks all accounts this transaction will touch before changing any codes or updates.
+/// Locks the notification accounts before touching codes, updates or relay items.
 pub(crate) async fn lock_code_accounts(
     transaction: &DatabaseTransaction,
     accounts: &BTreeSet<Uuid>,
@@ -49,14 +49,12 @@ pub(crate) async fn lock_code_accounts(
     Ok(())
 }
 
-/// Locks the prefix's accounts before finding or assigning codes by logical update ID.
+/// Finds or assigns codes by logical update ID under the prefix's account locks.
 pub(crate) async fn assign_codes(
     transaction: &DatabaseTransaction,
     requests: &[CodeRequest],
     now: DateTime<Utc>,
 ) -> Result<HashMap<Uuid, String>, DbErr> {
-    let accounts = requests.iter().map(|request| request.account_id).collect();
-    lock_code_accounts(transaction, &accounts, now).await?;
     let mut assigned = reserved_codes(transaction, requests.iter()).await?;
     let mut seen = HashSet::new();
     let mut pending = BTreeMap::<_, Vec<_>>::new();

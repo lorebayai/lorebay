@@ -193,6 +193,83 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** the `create_notifications` migration changes in place to
   create the notification, code, code length, read state and preference
   tables. Recreate databases that already applied it.
+- **Breaking:** the `create_notifications` migration also creates tables
+  for email delivery intents, batching windows, relay items and digest
+  settings. It adds a digest fan-out bookmark with an index for resuming
+  interrupted slots, digest period progress, and indexes for due claims,
+  batching and relay partitions. Recreate databases that already applied it.
+- **Breaking:** `lorebay_notifications::Notifier` offers one channel, email.
+  `Channel::Webhook` is removed. `NotifierCapabilities` lists the offered
+  email classes and `Notifier::from` supplies each class's full
+  `Lorebay <address>` identity. `RenderedEmail` replaces
+  `RenderedNotification` with class, From, To, subject, plain text, HTML
+  and an optional one-click unsubscribe URL. `deliver` returns
+  `Delivery::Sent`, `Retry` or `Failed` in place of `Result<()>`.
+- **Breaking:** `RecipientDirectory::email_accounts` replaces
+  `verified_addresses` with typed account status and verified-address
+  reads. Implement `read_notifications` to return current access, request
+  state and render facts scoped to the recipient and namespace.
+  `AddressRead::send` replaces `still_owed` with an ended or owed state
+  and an optional transient action. Each attempt reads that action fresh
+  and uses it only in the outgoing render. Debug output for
+  `RenderedText`, `Action` and `Link` omits their contents.
+- **Breaking:** the notification consumer writes independent delivery
+  intents and relay items for supported email classes and recomputes
+  digest scheduling on Profile changes. Its library handler version is
+  2. `PipelineSettings` adds notifier capabilities, a clock and a digest
+  timer, with defaults for each. `RelayCopy` adds `QuestionAnswer`.
+- `lorebay_notifications::DeliveryWorker` claims due intents, rechecks
+  current recipient state and preferences, and sends outside database
+  writes. Attempts can retry for up to 24 hours after the intent is due.
+  The worker records an outcome only for its current claim and clears
+  stored recipient addresses when an intent settles. Blank addresses and
+  addresses containing control characters fail without a send. Batched requests
+  get five individual emails per person, tenant and agent within a
+  one-hour window, followed by one summary.
+- `NotifierConfig` and `MailgunNotifier` provide Mailgun sending with
+  separate Security, Transactional and Activity identities and keys.
+  The adapter disables tracking and bounds receipt reads. An accepted
+  email with an oversized or unreadable receipt settles without a message
+  ID. The worker honors `Retry-After`. The adapter offers email only with
+  a valid API URL and at least one usable sending identity.
+- **Breaking:** notifications `Config` gains `unsubscribe_keys` for
+  rotating base64url signing keys. The library adds signed category
+  unsubscribe links, one-click headers, and a token operation to turn
+  off the category for an active account. Unsubscribe links retain the
+  web base path and use the signed token as their sole query parameter.
+  Category email waits if keys
+  are absent. Hosts construct and register the delivery jobs explicitly.
+- Always-sent emails put the policy before the reason in plain text and
+  HTML. `always_sent` composes the settings sentence from released
+  declarations with subscribed moments and offered email classes, and
+  capitalizes the start of the sentence.
+- `lorebay_notifications::DigestJob` schedules a digest intent per tenant
+  when the notifier supports Activity email and skips accounts undergoing
+  deletion without advancing their schedule. It resumes interrupted
+  tenant fan-out with the original slot and period. `DigestSections`
+  supplies requests and changed goals around the authorized Inbox lines
+  from that namespace for a fixed digest window. The email lists the first
+  five waiting requests and counts any remaining. `set_digest_setting` stores the cadence,
+  local hour and quiet-day rule with the email choice, using the Profile
+  time zone to calculate the next slot. A setting or Profile update whose
+  schedule still matches a due slot keeps that slot. An issued scaled
+  period remains scheduled once even after its intent expires.
+- `lorebay_notifications::RelayCopyJob` schedules Transactional copies for
+  outstanding decisions. A prompt includes held answers, which otherwise
+  wait for their own local midnight and keep that slot if the job is late.
+  Only decisions from the current local day count toward that day's copy.
+  The consumer classifies answers and the job
+  commits each copy in the same account order, so a concurrent answer
+  joins the prompt or waits for release. The authorized relay read supplies
+  the agent and space for each rendered entry. Each copy includes take-back
+  guidance. A single decision has a navigation button, and several decisions
+  each have a text link.
+- `NotificationRetentionJob` keeps each event delivery intent until its
+  source event disappears and each slot intent for seven days after its
+  slot.
+- **Breaking:** notifications `retention_rules` supplies age-based rules
+  for batching windows after two hours and assigned relay items seven days
+  after their slots.
 - `lorebay-notifications` adds a checked registry for Core's account
   security and tenancy notices and Host types. Addressed types omit an
   Inbox kind, and event schema versions start at one. Org removal and
@@ -423,7 +500,7 @@ that depends on a crate under `libs/rust/` can observe.
   its call sites. The server drops its no-op idempotency purge job.
 - `lorebay_database::RetentionRule` names a `table` and `age_column` and
   records its retention `window` as a `Duration`. `lorebay-http`, `lorebay-auth`,
-  `lorebay-notifications`, `lorebay-audit` and `lorebay-storage` each export
+  `lorebay-audit` and `lorebay-storage` each export
   `retention_rules(&Config) -> Vec<RetentionRule>` and return an empty list.
 - **Breaking:** `lorebay_jobs::jobs` takes `Vec<RetentionRule>`. Pass the
   collected rules, or `Vec::new()` when there are none. The function returns

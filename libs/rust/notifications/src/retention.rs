@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, FixedOffset, TimeDelta, Utc};
 use futures_util::future::BoxFuture;
 use lorebay_core::LiveBus;
 use lorebay_database::{RetentionRule, WriteError};
@@ -20,6 +20,7 @@ use crate::pipeline::{BusPublish, publish};
 use crate::repository::notification::{NotificationRows, UpdateCandidate};
 use crate::repository::notification_code::{CodeCandidate, NotificationCodeRows};
 use crate::repository::notification_code_length::NotificationCodeLengthRows;
+use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_read::NotificationReadRows;
 use crate::{Config, INBOX_KIND};
 
@@ -28,7 +29,7 @@ pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
 /// The event-time window for updates and the minimum code hold after disappearance.
 pub const UPDATE_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
 
-/// Expires Inbox updates and the codes reserved for them.
+/// Expires Inbox updates, code holds and delivery intents.
 pub struct NotificationRetentionJob {
     bus: Arc<dyn LiveBus>,
     clock: Arc<dyn Clock>,
@@ -74,9 +75,20 @@ impl Job for NotificationRetentionJob {
     }
 }
 
-/// Notifications use their own job so a deletion can update holds, read state and the Inbox together.
+/// Age-only rules for batch windows and assigned relay items.
 pub fn retention_rules(_config: &Config) -> Vec<RetentionRule> {
-    Vec::new()
+    vec![
+        RetentionRule::builder()
+            .table("notification_batch_window")
+            .age_column("hour_started_at")
+            .window(Duration::from_secs(2 * 3_600))
+            .build(),
+        RetentionRule::builder()
+            .table("notification_relay_item")
+            .age_column("kept_until")
+            .window(Duration::ZERO)
+            .build(),
+    ]
 }
 
 // A three-column update key stays below SQLite's parameter limit, with room for its cutoff.
@@ -92,6 +104,7 @@ enum BatchError {
 }
 
 async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Result<()> {
+    sweep_deliveries(context, DateTime::<Utc>::from(clock.now())).await?;
     let window = TimeDelta::from_std(UPDATE_RETENTION)?;
     while !context.is_stopping() {
         if !context
@@ -101,6 +114,48 @@ async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Re
             break;
         }
     }
+    Ok(())
+}
+
+async fn sweep_deliveries(context: &JobContext, now: DateTime<Utc>) -> Result<()> {
+    let now = now.fixed_offset();
+    let rows = DeliveryRows::new(context.database().connection());
+    while !context.is_stopping() {
+        let expired = context.step(rows.expired_slots(now, BATCH)).await?;
+        if expired.is_empty() {
+            break;
+        }
+        delete_deliveries(context, now, &expired).await?;
+    }
+    let mut after = None;
+    while !context.is_stopping() {
+        let page = context
+            .step(rows.event_retention_page(after, BATCH))
+            .await?;
+        let Some(&(last, _)) = page.last() else {
+            break;
+        };
+        after = Some(last);
+        let orphaned: Vec<_> = page
+            .into_iter()
+            .filter_map(|(id, orphaned)| orphaned.then_some(id))
+            .collect();
+        if !orphaned.is_empty() {
+            delete_deliveries(context, now, &orphaned).await?;
+        }
+    }
+    Ok(())
+}
+
+async fn delete_deliveries(
+    context: &JobContext,
+    now: DateTime<FixedOffset>,
+    ids: &[Uuid],
+) -> Result<()> {
+    let write = context
+        .database()
+        .write(async |tx| DeliveryRows::new(tx).delete_prunable(now, ids).await);
+    context.step(write).await?;
     Ok(())
 }
 

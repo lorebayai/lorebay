@@ -1,0 +1,322 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
+use jiff::tz::TimeZone;
+use sea_orm::{DatabaseTransaction, Set};
+use uuid::Uuid;
+
+use crate::batching::{BatchIntent, BatchIntentKind, BatchMoment};
+use crate::delivery::{
+    ACCOUNT_RECIPIENT, BATCHED_PURPOSE, NOTICE_PURPOSE, PendingIntent, RECORD_RECIPIENT,
+    REQUEST_PURPOSE,
+};
+use crate::digest::local_day;
+use crate::entity::{notification_delivery, notification_relay_item};
+use crate::repository::notification_delivery::DeliveryRows;
+use crate::repository::notification_relay_item::RelayItemRows;
+use crate::{
+    Category, Choice, EmailClass, EmailPace, EmailRule, NotificationClass, NotificationPreferences,
+    NotificationType, NotifierCapabilities, RelayCopy,
+};
+
+use super::{PreparedUpdate, Recipient};
+
+pub(super) struct DeliveryEffects {
+    pub(super) addressed: bool,
+    pub(super) address: Option<String>,
+    pub(super) category: Option<Category>,
+    pub(super) pace: Option<EmailPace>,
+    pub(super) relay: RelayCopy,
+    class: EmailClass,
+}
+
+impl DeliveryEffects {
+    pub(super) fn new(notice: &NotificationType, notifier: &NotifierCapabilities) -> Self {
+        let class = EmailClass::from(notice.class);
+        let addressed = notice.address.is_some();
+        let (pace, category) = if notifier.offers_email(class) {
+            match (&notice.email, notice.class) {
+                (EmailRule::Always { pace, .. }, _) => (Some(*pace), None),
+                (EmailRule::ByCategory { pace }, NotificationClass::Activity { category }) => {
+                    (Some(*pace), category)
+                }
+                _ => (None, None),
+            }
+        } else {
+            (None, None)
+        };
+        let relay = if !addressed && notifier.offers_email(EmailClass::Transactional) {
+            notice.relay_copy
+        } else {
+            RelayCopy::Off
+        };
+        Self {
+            addressed,
+            address: None,
+            category,
+            pace: pace.filter(|pace| *pace != EmailPace::Gathered),
+            relay,
+            class,
+        }
+    }
+
+    fn eligible(
+        &self,
+        recipient: &Recipient,
+        preferences: &HashMap<Uuid, NotificationPreferences>,
+    ) -> bool {
+        self.category.is_none_or(|category| {
+            preferences
+                .get(&recipient.id)
+                .map_or(Choice::On, |choices| choices.choice(category))
+                == Choice::On
+        })
+    }
+
+    fn intent<'a>(
+        &'a self,
+        update: &'a PreparedUpdate,
+        recipient: &Recipient,
+        purpose: &'a str,
+    ) -> PendingIntent<'a> {
+        let (tenant_id, person_id) = if purpose == NOTICE_PURPOSE {
+            recipient.inbox_scope()
+        } else {
+            (recipient.tenant_id, recipient.person_id)
+        };
+        PendingIntent {
+            recipient_id: recipient.id,
+            tenant_id,
+            person_id,
+            recipient_kind: if self.addressed {
+                RECORD_RECIPIENT
+            } else {
+                ACCOUNT_RECIPIENT
+            },
+            address: self.address.as_deref(),
+            type_key: &update.projection.type_key,
+            class: self.class,
+            purpose,
+            due_at: update.projection.occurred_at,
+        }
+    }
+}
+
+pub(super) async fn write_deliveries<'a>(
+    transaction: &DatabaseTransaction,
+    update: &PreparedUpdate,
+    recipients: impl Iterator<Item = &'a Recipient>,
+    preferences: &HashMap<Uuid, NotificationPreferences>,
+    now: DateTime<Utc>,
+) -> Result<()> {
+    let delivery = &update.delivery;
+    let Some(pace) = delivery.pace else {
+        return Ok(());
+    };
+    if delivery.addressed && delivery.address.is_none() {
+        return Ok(());
+    }
+    let recipients: Vec<_> = recipients
+        .filter(|recipient| delivery.eligible(recipient, preferences))
+        .collect();
+    let rows = match pace {
+        EmailPace::AtOnce => recipients
+            .iter()
+            .map(|recipient| event_intent(update, recipient, NOTICE_PURPOSE, now))
+            .collect(),
+        EmailPace::Batched => batch_intents(transaction, update, &recipients, now).await?,
+        EmailPace::Gathered => return Ok(()),
+    };
+    DeliveryRows::new(transaction).insert_many(&rows).await?;
+    Ok(())
+}
+
+pub(super) async fn write_relay_items<'a>(
+    transaction: &DatabaseTransaction,
+    update: &PreparedUpdate,
+    recipients: impl Iterator<Item = &'a Recipient> + 'a,
+    zones: &HashMap<Uuid, TimeZone>,
+) -> Result<()> {
+    let people: Vec<_> = update.relay_people(recipients).collect();
+    let Some(&(_, tenant, _)) = people.first() else {
+        return Ok(());
+    };
+    let held = if update.delivery.relay == RelayCopy::QuestionAnswer {
+        held_answers(
+            transaction,
+            people.iter().map(|(recipient, _, _)| recipient.id),
+            tenant,
+            update.projection.occurred_at,
+            zones,
+        )
+        .await?
+    } else {
+        HashSet::new()
+    };
+    let rows = people
+        .into_iter()
+        .map(
+            |(recipient, tenant, person)| notification_relay_item::ActiveModel {
+                id: Set(Uuid::now_v7()),
+                person_id: Set(person),
+                tenant_id: Set(tenant),
+                account_id: Set(recipient.id),
+                event_id: Set(update.projection.event_id),
+                record_id: Set(update.projection.record_id),
+                decided_at: Set(update.projection.occurred_at.fixed_offset()),
+                held: Set(held.contains(&recipient.id)),
+                delivery_id: Set(None),
+                kept_until: Set(None),
+            },
+        )
+        .collect();
+    RelayItemRows::new(transaction).insert_many(rows).await?;
+    Ok(())
+}
+
+impl PreparedUpdate {
+    pub(super) fn relay_people<'a>(
+        &self,
+        recipients: impl Iterator<Item = &'a Recipient> + 'a,
+    ) -> impl Iterator<Item = (&'a Recipient, Uuid, Uuid)> + 'a {
+        let enabled = self.delivery.relay.enabled();
+        recipients
+            .filter(move |_| enabled)
+            .filter_map(|recipient| Some((recipient, recipient.tenant_id?, recipient.person_id?)))
+    }
+}
+
+async fn held_answers(
+    transaction: &DatabaseTransaction,
+    accounts: impl Iterator<Item = Uuid>,
+    tenant: Uuid,
+    at: DateTime<Utc>,
+    zones: &HashMap<Uuid, TimeZone>,
+) -> Result<HashSet<Uuid>> {
+    let mut bounds = HashMap::new();
+    let (mut first, mut last) = (at, at);
+    for account in accounts {
+        let zone = zones
+            .get(&account)
+            .context("missing prepared relay time zone")?;
+        let day = local_day(at, zone)?;
+        for span in &day.ranges {
+            first = first.min(span.start);
+            last = last.max(span.end);
+        }
+        bounds.insert(account, day.ranges);
+    }
+    let accounts: Vec<_> = bounds.keys().copied().collect();
+    let copies = RelayItemRows::new(transaction)
+        .copied_decisions_between(&accounts, tenant, first.fixed_offset(), last.fixed_offset())
+        .await?;
+    Ok(copies
+        .into_iter()
+        .filter_map(|(account, decided_at)| {
+            let ranges = bounds.get(&account)?;
+            ranges
+                .iter()
+                .any(|span| span.contains(&decided_at.to_utc()))
+                .then_some(account)
+        })
+        .collect())
+}
+
+fn event_intent(
+    update: &PreparedUpdate,
+    recipient: &Recipient,
+    purpose: &str,
+    now: DateTime<Utc>,
+) -> notification_delivery::ActiveModel {
+    let projection = &update.projection;
+    let mut row = update
+        .delivery
+        .intent(update, recipient, purpose)
+        .for_event(
+            (
+                projection.event_id,
+                &projection.event_kind,
+                projection.schema_version,
+            ),
+            projection.fields.clone(),
+            now,
+        );
+    row.object_refs = Set(Some(projection.object_refs.clone()));
+    row.space_id = Set(projection.space_id);
+    row.agent_id = Set(projection.agent_id);
+    row
+}
+
+async fn batch_intents(
+    transaction: &DatabaseTransaction,
+    update: &PreparedUpdate,
+    recipients: &[&Recipient],
+    now: DateTime<Utc>,
+) -> Result<Vec<notification_delivery::ActiveModel>> {
+    let projection = &update.projection;
+    let (Some(agent), Some(tenant)) = (
+        projection.agent_id,
+        recipients
+            .first()
+            .and_then(|recipient| recipient.person_id.and(recipient.tenant_id)),
+    ) else {
+        if projection.occurred_at + crate::EXPIRY <= now {
+            return Ok(Vec::new());
+        }
+        // A shared window needs a person, tenant, and agent.
+        return Ok(recipients
+            .iter()
+            .map(|recipient| event_intent(update, recipient, REQUEST_PURPOSE, now))
+            .collect());
+    };
+    let by_person = recipients
+        .iter()
+        .filter_map(|recipient| Some((recipient.person_id?, recipient.id)))
+        .collect();
+    let batch = BatchMoment {
+        event: projection.event_id,
+        tenant,
+        agent,
+        occurred_at: projection.occurred_at,
+        recipients: &by_person,
+    };
+    let mut admitted: BTreeMap<_, _> = batch.admit(transaction, now).await?;
+    Ok(recipients
+        .iter()
+        .filter_map(|recipient| {
+            let person = recipient.person_id?;
+            Some(batch_intent(
+                update,
+                recipient,
+                admitted.remove(&person)?,
+                &batch,
+                now,
+            ))
+        })
+        .collect())
+}
+
+fn batch_intent(
+    update: &PreparedUpdate,
+    recipient: &Recipient,
+    intent: BatchIntent,
+    batch: &BatchMoment<'_>,
+    now: DateTime<Utc>,
+) -> notification_delivery::ActiveModel {
+    let mut row = match intent.kind {
+        BatchIntentKind::Request => event_intent(update, recipient, REQUEST_PURPOSE, now),
+        BatchIntentKind::Summary => {
+            let at = intent.start.timestamp_micros();
+            let person = recipient.person_id.unwrap_or(recipient.id);
+            let key = format!("batch:{}:{person}:{}:{at}", batch.tenant, batch.agent);
+            update
+                .delivery
+                .intent(update, recipient, BATCHED_PURPOSE)
+                .for_slot(key, intent.start, now)
+        }
+    };
+    row.batch_started_at = Set(Some(intent.start.fixed_offset()));
+    row.agent_id = Set(Some(batch.agent));
+    row
+}
