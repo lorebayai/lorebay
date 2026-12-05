@@ -1,3 +1,4 @@
+import { routePath } from "../routes";
 import { person, world } from "@lorebay/ui/story-data";
 import { useSpaceStorySession } from "./story-session";
 import type { StoryAdminGrant } from "./story-account";
@@ -124,6 +125,7 @@ const commonOutcomes = ["works", "slow", "offline"] as const;
 
 const filledStates = new Set<Screen>([
   "sign-up:filled",
+  "sign-up:setup",
   "sign-up:allowlist",
   "sign-up:slow",
   "sign-up:offline",
@@ -154,6 +156,11 @@ const recoverySentStates = new Set<Screen>([
 
 function initialEntry(state: WaysInState, cast: WaysInFixture): AccountEntry {
   switch (state) {
+    case "sign-up:setup":
+      return {
+        email: cast.email,
+        returnTo: routePath("setup_link") + "?code=setup-7k2",
+      };
     case "sign-in:link":
       return { returnTo: waysInAddresses.link };
     case "sign-in:cli-auth":
@@ -1070,6 +1077,9 @@ function WaysInScenario({
           providers={Object.values(accountProviders)}
           methods={accountMethods}
           signUp="open"
+          setupLink={
+            start === "sign-up:setup" ? { addressFor: cast.email } : undefined
+          }
           passwordRule={passwordRule}
           initialDraft={{
             name: filled ? cast.name : name,

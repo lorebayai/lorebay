@@ -14,6 +14,8 @@ import {
   consentFixture,
   consentStates,
   consentTools,
+  waysInFixture,
+  waysInNamespaces,
 } from "./ways-in";
 import styles from "./ways-in-joining-story.module.css";
 
@@ -92,6 +94,7 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
   const [screen, setScreen] = useState<ConsentScreen>(() =>
     initialScreen(state),
   );
+  const [namespace, setNamespace] = useState("");
   const [posting, setPosting] = useState<ConsentPostDestination | null>(
     state === "posts-privately"
       ? "private"
@@ -143,10 +146,22 @@ function ConsentFlow({ state, outcome }: ConsentStoryProps) {
     setScreen("canceled");
   }
 
+  const choosingNamespace = state === "choose-org";
+  const options = waysInNamespaces(waysInFixture.demo);
+  const selectedOrg = options.find(({ id }) => id === namespace);
   const prompt = {
     state: "prompt",
     tool,
-    org,
+    org: choosingNamespace
+      ? selectedOrg && {
+          name: selectedOrg.name,
+          initial: selectedOrg.letter,
+          tone: selectedOrg.tone,
+        }
+      : org,
+    namespacePick: choosingNamespace
+      ? { options, value: namespace, onChange: setNamespace }
+      : undefined,
     request,
     readOnly: state === "viewer",
     defaultDetailsOpen: state === "expanded" || state === "worst-case",

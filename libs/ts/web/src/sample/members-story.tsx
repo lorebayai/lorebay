@@ -1,4 +1,5 @@
 "use client";
+import { storyFrameNamespaceSettings } from "./story-frame";
 
 import {
   intersectSampleRouteScope,
@@ -1753,14 +1754,21 @@ export function OrgMembersStory({
     slug: world.org.slug,
     name: world.org.name,
   };
-  const pageSize = 12;
+  const pageSize = state.startsWith("page-") ? 2 : 12;
   const offline = state === "offline";
   const [shortcuts, setShortcuts] = useState(true);
   const [filters, setFilters] = useState<MembersFilters>({
-    q: state === "search" ? "Alex" : "",
+    q:
+      state === "search"
+        ? "Alex"
+        : state === "no-match"
+          ? "Unlisted person"
+          : "",
     former: state === "former",
   });
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useState(
+    state === "page-two" ? 2 : state === "page-three" ? 3 : 1,
+  );
   const [selected, setSelected] = useState(
     addressedUsername ??
       (state === "details" || state === "role" || state === "remove"
@@ -1854,6 +1862,18 @@ export function OrgMembersStory({
     <SettingsFrame
       {...mountedFrame}
       viewer={person(viewerId) ?? mountedFrame.viewer}
+      settingsNamespace={
+        scope
+          ? mountedFrame.settingsNamespace
+          : storyFrameNamespaceSettings(
+              {
+                ...sharedFrame,
+                viewer: person(viewerId) ?? mountedFrame.viewer,
+              },
+              { session },
+            )
+      }
+      initialIndex={state === "settings-index" ? "namespace" : undefined}
       title="Members"
       screen="members"
       composition="organization"
@@ -1886,6 +1906,8 @@ export function OrgMembersStory({
             viewerId={viewerId}
             roles={coreRoles}
             member={current}
+            phone={phone}
+            availability={offline ? "stale" : "ready"}
             canManage={canManage}
             canReadRegistry={canManage}
             onNavigate={mountedFrame.onNavigate}

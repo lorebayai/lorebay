@@ -150,10 +150,20 @@ const standaloneAgentAnswerStores = {
   answered: createAgentAnswerStore(),
 };
 
+export const StandaloneAgentAnswerWorld = createContext<
+  ReturnType<typeof createAgentAnswerStore> | undefined
+>(undefined);
+
+export function useStandaloneAgentAnswerWorld() {
+  const [world] = useState(createAgentAnswerStore);
+  return world;
+}
+
 export function useStandaloneAgentAnswers(mode: string) {
   const example =
     mode === "answer-held" || mode === "answered" ? mode : "regular";
-  return useAgentAnswerStore(standaloneAgentAnswerStores[example]);
+  const world = useContext(StandaloneAgentAnswerWorld);
+  return useAgentAnswerStore(world ?? standaloneAgentAnswerStores[example]);
 }
 
 export type PersonalCreateSubject = {

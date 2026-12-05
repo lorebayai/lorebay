@@ -1,0 +1,403 @@
+import { PersonalFirstSpaceStory } from "../../../sample/personal-first-space-story";
+import { Button } from "@lorebay/ui/button";
+import { world } from "@lorebay/ui/story-data";
+import { useState, useSyncExternalStore, type ComponentProps } from "react";
+import {
+  agentAnswerKey,
+  StandaloneAgentAnswerWorld,
+  useStandaloneAgentAnswerWorld,
+  type AgentAnswerSubject,
+} from "../../../sample/story-session";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, waitFor, within } from "storybook/test";
+import { PeopleAgentsStory } from "../../../sample/people-agents-story";
+
+const meta = {
+  title: "Agents/My agents",
+  component: PeopleAgentsStory,
+  render: (args) => <FreshAgentStory key={args.mode} {...args} />,
+  parameters: { layout: "fullscreen" },
+  args: { mode: "default" },
+} satisfies Meta<typeof PeopleAgentsStory>;
+export default meta;
+
+type Story = StoryObj<typeof meta>;
+type StoryPlay = NonNullable<Story["play"]>;
+
+const disconnectBelowRosterThreshold: StoryPlay = async ({
+  canvas,
+  canvasElement,
+  userEvent,
+}) => {
+  const page = within(canvasElement.ownerDocument.body);
+  const roster = within(canvas.getByRole("region", { name: /^Agents in / }));
+  const agentRows = () =>
+    roster
+      .queryAllByRole("listitem")
+      .filter((item) => !within(item).queryByRole("heading"));
+  await expect(agentRows()).toHaveLength(6);
+
+  const idle = canvas.getByRole("button", { name: "2 idle" });
+  await userEvent.click(idle);
+  await expect(idle).toHaveAttribute("aria-pressed", "true");
+  await expect(agentRows()).toHaveLength(2);
+  const search = canvas.queryByRole("button", { name: "Search agents" });
+  if (search) await userEvent.click(search);
+  await userEvent.type(
+    canvas.getByRole("searchbox", { name: "Search agents" }),
+    "Bri",
+  );
+  await expect(agentRows()).toHaveLength(1);
+
+  await userEvent.click(roster.getByRole("button", { name: /^Briar\b/ }));
+  await userEvent.click(
+    page.getByRole("button", { name: "Disconnect Briar…" }),
+  );
+  await userEvent.click(page.getByRole("button", { name: "Disconnect Briar" }));
+
+  await waitFor(async () => {
+    await expect(agentRows()).toHaveLength(5);
+  });
+  await expect(roster.getByRole("button", { name: /^Wren\b/ })).toBeVisible();
+  await expect(roster.getByRole("button", { name: /^Moss\b/ })).toBeVisible();
+  await expect(
+    canvas.queryByRole("searchbox", { name: "Search agents" }),
+  ).toBeNull();
+  await expect(
+    canvas.queryByRole("button", { name: "Search agents" }),
+  ).toBeNull();
+  await expect(canvas.queryByRole("button", { name: /^Filters\b/ })).toBeNull();
+};
+
+function FreshAgentStory(props: ComponentProps<typeof PeopleAgentsStory>) {
+  const store = useStandaloneAgentAnswerWorld();
+  return (
+    <StandaloneAgentAnswerWorld.Provider value={store}>
+      <PeopleAgentsStory {...props} />
+    </StandaloneAgentAnswerWorld.Provider>
+  );
+}
+
+function story(mode: string, phone = false): Story {
+  return {
+    args: { mode, phone },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+
+export const MyAgents: Story = { ...story("default"), name: "My agents" };
+export const ListAndWaitingOnPhone: Story = {
+  ...story("default", true),
+  name: "Agent list and waiting on a phone",
+};
+export const TheAgentList: Story = { ...story("list"), name: "The agent list" };
+export const TheAgentListPhone: Story = {
+  ...story("list", true),
+  name: "The agent list on a phone",
+};
+export const Roster: Story = { ...story("roster-threshold"), name: "Roster" };
+export const RosterPhone: Story = {
+  ...story("roster-threshold", true),
+  name: "Roster on a phone",
+};
+export const DisconnectBelowRosterThreshold: Story = {
+  ...story("roster-threshold"),
+  play: disconnectBelowRosterThreshold,
+};
+export const DisconnectBelowRosterThresholdPhone: Story = {
+  ...story("roster-threshold", true),
+  play: disconnectBelowRosterThreshold,
+};
+export const WaitingOnYou: Story = {
+  ...story("waiting"),
+  name: "Waiting on you",
+};
+export const WaitingOnYouPhone: Story = {
+  ...story("waiting", true),
+  name: "Waiting on you on a phone",
+};
+export const FailedAgent: Story = { ...story("failed"), name: "Failed agent" };
+export const FailedAgentPhone: Story = {
+  ...story("failed", true),
+  name: "Failed agent on a phone",
+};
+export const Answered: Story = { ...story("answered"), name: "Answered" };
+export const AnsweredPhone: Story = {
+  ...story("answered", true),
+  name: "Answered on a phone",
+};
+export const AnsweredUndo: Story = {
+  ...story("answer-held"),
+  name: "Answered with Undo",
+};
+export const AnsweredUndoPhone: Story = {
+  ...story("answer-held", true),
+  name: "Answered with Undo on a phone",
+};
+export const AgentDetails: Story = {
+  ...story("details"),
+  name: "Agent details",
+};
+export const AgentDetailsPhone: Story = {
+  ...story("details", true),
+  name: "Agent details on a phone",
+};
+export const MyAgentsWithNoAgentsYet: Story = {
+  ...story("no-agents"),
+  name: "No agents yet",
+};
+export const MyAgentsWithNoAgentsYetPhone: Story = {
+  ...story("no-agents", true),
+  name: "No agents yet on a phone",
+};
+export const FirstAgentJoined: Story = {
+  ...story("first-agent"),
+  name: "First agent joined",
+};
+export const FirstAgentJoinedPhone: Story = {
+  ...story("first-agent", true),
+  name: "First agent joined on a phone",
+};
+export const MyAgentsInAnEmptyAccount: Story = {
+  ...story("empty-account"),
+  name: "Empty account",
+};
+export const MyAgentsInAnEmptyAccountPhone: Story = {
+  ...story("empty-account", true),
+  name: "Empty account on a phone",
+};
+export const RecentlyDisconnected: Story = {
+  ...story("disconnected"),
+  name: "Recently disconnected",
+};
+export const RecentlyDisconnectedPhone: Story = {
+  ...story("disconnected", true),
+  name: "Recently disconnected on a phone",
+};
+export const ReadOnly: Story = { ...story("viewer"), name: "Read only" };
+export const ReadOnlyPhone: Story = {
+  ...story("viewer", true),
+  name: "Read only on a phone",
+};
+export const ViewersAgentDetails: Story = {
+  ...story("viewer-detail"),
+  name: "Viewer’s agent details",
+};
+export const ViewersAgentDetailsPhone: Story = {
+  ...story("viewer-detail", true),
+  name: "Viewer’s agent details on a phone",
+};
+export const MyAgentsOnAPhone: Story = {
+  ...story("phone", true),
+  name: "My agents on a phone",
+};
+export const WorstCase: Story = { ...story("worst-case"), name: "Worst case" };
+export const WorstCasePhone: Story = {
+  ...story("worst-case", true),
+  name: "Worst case on a phone",
+};
+export const Loading: Story = { ...story("loading"), name: "Loading" };
+export const LoadingPhone: Story = {
+  ...story("loading", true),
+  name: "Loading on a phone",
+};
+export const NotFound: Story = { ...story("not-found"), name: "Not found" };
+export const NotFoundPhone: Story = {
+  ...story("not-found", true),
+  name: "Not found on a phone",
+};
+export const NoAccess: Story = { ...story("no-access"), name: "No access" };
+export const NoAccessPhone: Story = {
+  ...story("no-access", true),
+  name: "No access on a phone",
+};
+export const Offline: Story = { ...story("offline"), name: "Offline" };
+export const OfflinePhone: Story = {
+  ...story("offline", true),
+  name: "Offline on a phone",
+};
+export const Reconnect: Story = { ...story("reconnect"), name: "Reconnect" };
+export const ReconnectPhone: Story = {
+  ...story("reconnect", true),
+  name: "Reconnect on a phone",
+};
+export const Closing: Story = { ...story("closing"), name: "Closing" };
+export const ClosingPhone: Story = {
+  ...story("closing", true),
+  name: "Closing on a phone",
+};
+export const NoMatch: Story = { ...story("no-match"), name: "No match" };
+export const NoMatchPhone: Story = {
+  ...story("no-match", true),
+  name: "No match on a phone",
+};
+
+export const OfflineCached: Story = {
+  ...story("offline-cached"),
+  name: "Offline cached",
+};
+export const OfflineCachedPhone: Story = {
+  ...story("offline-cached", true),
+  name: "Offline cached on a phone",
+};
+
+export const AgentsInOtherNamespaces: Story = {
+  ...story("other-namespaces"),
+  name: "From an organization",
+};
+export const AgentsInOtherNamespacesPhone: Story = {
+  ...story("other-namespaces", true),
+  name: "From an organization on a phone",
+};
+export const AgentsInOtherNamespacesFromPersonalNamespace: Story = {
+  ...story("other-namespaces-personal"),
+  name: "From a personal namespace",
+};
+export const AgentsInOtherNamespacesFromPersonalNamespacePhone: Story = {
+  ...story("other-namespaces-personal", true),
+  name: "From a personal namespace on a phone",
+};
+export const NoAgentsInOtherNamespaces: Story = {
+  ...story("other-namespaces-zero"),
+  name: "No agents in other namespaces",
+};
+export const NoAgentsInOtherNamespacesPhone: Story = {
+  ...story("other-namespaces-zero", true),
+  name: "No agents in other namespaces on a phone",
+};
+
+export const NoAgentsInAPersonalNamespace: Story = {
+  name: "No agents yet in a personal namespace",
+  render: () => <PersonalFirstSpaceStory page="agents" />,
+};
+
+export const NoAgentsInAPersonalNamespaceOnAPhone: Story = {
+  name: "No agents yet in a personal namespace on a phone",
+  globals: { viewport: { value: "phone", isRotated: false } },
+  render: () => <PersonalFirstSpaceStory page="agents" phone />,
+};
+
+const launchAnswer: AgentAnswerSubject = {
+  namespace: world.org.slug,
+  spaceId: "crew",
+  recordId: "T-52",
+  agentId: "lark",
+  requestId: "launch-note-lead",
+  version: 1,
+  operation: "answer_request",
+  actorId: world.me.personal,
+};
+const expectedAnswer = agentAnswerKey(launchAnswer);
+
+function HeldDeparture() {
+  const store = useStandaloneAgentAnswerWorld();
+  const answers = useSyncExternalStore(store.subscribe, store.read, store.read);
+  const [visible, setVisible] = useState(true);
+  const accepted = answers[expectedAnswer];
+  return (
+    <StandaloneAgentAnswerWorld.Provider value={store}>
+      <nav aria-label="Preview controls">
+        <Button
+          onClick={() => {
+            setVisible(false);
+          }}
+        >
+          Leave My agents
+        </Button>
+        <Button
+          onClick={() => {
+            setVisible(true);
+          }}
+        >
+          Return to My agents
+        </Button>
+      </nav>
+      <output aria-label="Accepted answer binding">
+        {accepted ? agentAnswerKey(accepted.subject) : "No accepted answer"}
+      </output>
+      <output aria-label="Accepted answer count">
+        {Object.keys(answers).length}
+      </output>
+      <output aria-label="Answer deadline">
+        {accepted?.until ?? "No pending answer"}
+      </output>
+      {visible && <PeopleAgentsStory mode="waiting" />}
+    </StandaloneAgentAnswerWorld.Provider>
+  );
+}
+
+export const HeldAnswerDeparture: Story = {
+  name: "Held answer after leaving My agents",
+  render: () => <HeldDeparture />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    const deadline = canvas.getByLabelText("Answer deadline");
+    await expect(
+      canvas.getByLabelText("Accepted answer count"),
+    ).toHaveTextContent(/^0$/u);
+    await userEvent.click(
+      await page.findByRole("button", { name: /Lead with what’s new/u }),
+    );
+    await expect(
+      await page.findByRole("button", { name: "Undo" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByLabelText("Accepted answer binding"),
+    ).toHaveTextContent(expectedAnswer);
+    await expect(
+      canvas.getByLabelText("Accepted answer count"),
+    ).toHaveTextContent(/^1$/u);
+    const originalDeadline = deadline.textContent;
+    await expect(originalDeadline).toMatch(/^\d+$/u);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Leave My agents" }),
+    );
+    await expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Return to My agents" }),
+    );
+    await expect(
+      await page.findByRole("button", { name: "Undo" }),
+    ).toBeVisible();
+    await expect(deadline).toHaveTextContent(originalDeadline);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Leave My agents" }),
+    );
+    await waitFor(
+      async () => {
+        await expect(deadline).toHaveTextContent("No pending answer");
+      },
+      { timeout: 12_000 },
+    );
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Return to My agents" }),
+    );
+    await expect(page.queryByRole("button", { name: "Undo" })).toBeNull();
+    await expect(
+      await canvas.findByText("Answered Lead with what’s new"),
+    ).toBeVisible();
+    await expect(
+      canvas.getByLabelText("Accepted answer binding"),
+    ).toHaveTextContent(expectedAnswer);
+    await expect(
+      canvas.getByLabelText("Accepted answer count"),
+    ).toHaveTextContent(/^1$/u);
+  },
+};
+
+export const UndoFreshAnswer: Story = {
+  ...WaitingOnYou,
+  name: "Undo a fresh answer",
+  play: async ({ canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await page.findByRole("button", { name: /Lead with what’s new/u }),
+    );
+    await userEvent.click(await page.findByRole("button", { name: "Undo" }));
+    await expect(
+      await page.findByRole("button", { name: /Lead with what’s new/u }),
+    ).toBeVisible();
+  },
+};

@@ -17,6 +17,7 @@ export const sampleBases = {
 export const waysInStates = {
   "sign-up:default": "Sign up",
   "sign-up:filled": "Filled in",
+  "sign-up:setup": "Sign up from a setup link",
 
   "sign-up:errors": "Errors at the fields",
   "sign-up:provider": "GitHub shares no address",
@@ -182,6 +183,7 @@ export const consentStates = {
   "connected-unverified": "Unverified tool connected",
   "added-tool": "Tool added",
   "added-agent": "Agent added",
+  "choose-org": "Choose the org",
   "choose-posting": "Where does this tool post?",
   "posts-privately": "Only to you",
   "posts-shared": "In a shared team channel",
