@@ -19,8 +19,7 @@ use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
 use tempfile::TempDir;
-use tokio::net::TcpListener;
-use tokio::sync::Notify;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use tracing::field::{Field, Visit};
@@ -124,9 +123,27 @@ impl<S: Subscriber> Layer<S> for WriteBoundary {
     }
 }
 
-pub async fn start_then_stop(config: ServerConfig) -> Result<()> {
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    Server::builder(config).serve(listener, async {}).await
+pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
+    config.listen_address = "127.0.0.1:0".parse()?;
+    config.internal_listen_address = Some("127.0.0.1:0".parse()?);
+    config.render_listen_address = Some("127.0.0.1:0".parse()?);
+    let (started, ready) = oneshot::channel();
+    let builder = Server::builder(config).workers(vec![Box::new(move |_, _| {
+        let _ = started.send(());
+        Ok(Box::pin(async {}))
+    })]);
+    let serving = tokio::spawn(builder.run());
+    if let Err(error) = ready.await {
+        serving.await??;
+        return Err(error.into());
+    }
+    serving.abort();
+    match serving.await {
+        Ok(result) => result?,
+        Err(error) if error.is_cancelled() => {}
+        Err(error) => return Err(error.into()),
+    }
+    Ok(())
 }
 
 pub async fn seed_tenants(fixture: &Fixture, tenants: Vec<NewTenant>) -> Result<()> {

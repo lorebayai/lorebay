@@ -20,7 +20,6 @@ use lorebay_types::Parts;
 use sea_orm::sea_query::{Alias, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
@@ -146,6 +145,9 @@ async fn with_auth(
     )?;
     let mut config = fixture.config.clone();
     config.users_file = Some(path);
+    config.listen_address = "127.0.0.1:0".parse()?;
+    config.internal_listen_address = Some("127.0.0.1:0".parse()?);
+    config.render_listen_address = Some("127.0.0.1:0".parse()?);
     let (send_auth, receive_auth) = oneshot::channel();
     let builder = Server::builder(config).workers(vec![Box::new(move |parts, _| {
         send_auth
@@ -153,17 +155,20 @@ async fn with_auth(
             .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
         Ok(Box::pin(async {}))
     })]);
-    let listener = TcpListener::bind("127.0.0.1:0").await?;
-    let (stop, stopped) = oneshot::channel();
-    let serving = tokio::spawn(builder.serve(listener, async {
-        let _ = stopped.await;
-    }));
+    let serving = tokio::spawn(builder.run());
     let result = match receive_auth.await {
         Ok(auth) => run(auth).await,
-        Err(error) => Err(error.into()),
+        Err(error) => {
+            serving.await??;
+            return Err(error.into());
+        }
     };
-    let _ = stop.send(());
-    serving.await??;
+    serving.abort();
+    match serving.await {
+        Ok(result) => result?,
+        Err(error) if error.is_cancelled() => {}
+        Err(error) => return Err(error.into()),
+    }
     result
 }
 
