@@ -651,6 +651,33 @@ function WaitingAges({ data }: { data: Waiting }) {
   );
 }
 
+function overviewAnswerKey({
+  id,
+  targetRequestId,
+  assignedTo,
+  kind,
+  submittedVersion,
+  question,
+  target,
+  options,
+}: Request) {
+  return JSON.stringify([
+    id,
+    targetRequestId,
+    assignedTo,
+    kind,
+    submittedVersion,
+    target.spaceId,
+    target.section,
+    target.objectKey,
+    target.href,
+    question,
+    options?.map(({ id, label }) => [id, label]),
+  ]);
+}
+
+export { overviewAnswerKey };
+
 function WaitingOnPeople({
   data,
   phone,
@@ -755,6 +782,7 @@ function WaitingOnPeople({
               )
             ) : decide ? (
               <InlineDecision
+                key={overviewAnswerKey(question)}
                 navigation={navigation}
                 request={question}
                 phone={phone}

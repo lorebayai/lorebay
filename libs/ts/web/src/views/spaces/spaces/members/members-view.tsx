@@ -118,6 +118,7 @@ export interface MembersViewProps {
   receipt?: string;
   answer?: {
     requestId: string;
+    submittedVersion?: number;
     held?: string;
     receipt?: DecisionReceipt;
     undo?: () => void;
@@ -167,7 +168,6 @@ function RoleControl({
   choices,
   name,
   phone,
-  paused,
   note,
   onChange,
 }: {
@@ -175,14 +175,12 @@ function RoleControl({
   choices: readonly RoleChoice[];
   name: string;
   phone: boolean;
-  paused?: boolean;
   note?: string;
   onChange: (role: SpaceRole) => void;
 }) {
   return (
     <Select<SpaceRole>
       value={role}
-      disabled={paused}
       presentation={phone ? "sheet" : "popover"}
       onValueChange={(value) => {
         if (
@@ -298,7 +296,7 @@ export function MembersView(props: MembersViewProps) {
     );
   return (
     <Roster
-      key={`${namespace}:${spaceId}:${String(props.revision ?? "")}`}
+      key={JSON.stringify([namespace, spaceId, props.personal?.holderId])}
       {...props}
       webBase={base}
     />
@@ -394,6 +392,9 @@ function Roster({
   const offline = state === "offline";
   const held = offline ? "You’re offline." : unavailableReason;
   const waitingRestriction = offline ? held : (recordUnavailableReason ?? held);
+  const canWrite = Boolean(
+    !held && navigation.permissions?.has("write_content"),
+  );
   const size = phone ? "touch" : "lg";
   const rows = personal
     ? suppliedRows
@@ -495,13 +496,14 @@ function Roster({
     return {
       label: "Role",
       value:
-        record.roleChoices?.length && record.id !== personal?.holderId ? (
+        canWrite &&
+        record.roleChoices?.length &&
+        record.id !== personal?.holderId ? (
           <RoleControl
             role={record.role}
             choices={record.roleChoices}
             name={record.name}
             phone={phone}
-            paused={!!held}
             note={
               "lockReason" in record
                 ? (record.lockReason ?? record.capReason)
@@ -689,7 +691,7 @@ function Roster({
       </MenuContent>
     </Menu>
   );
-  const addButton = !personal && add && (phone || !dialog) && !held && (
+  const addButton = !personal && add && (phone || !dialog) && canWrite && (
     <MembersAddButton
       phone={phone}
       onAdd={() => {
@@ -824,7 +826,7 @@ function Roster({
           title="No members yet"
           line="People added to this space appear here."
           action={
-            !personal && add && !held
+            !personal && add && canWrite
               ? {
                   label: "Add people",
                   onClick: () => {
@@ -866,16 +868,13 @@ function Roster({
       )}
     </div>
   );
-  const waiting = selectedAgent?.waiting;
-  const showAgeInByline = selectedAgent?.mayAnswer && !waitingRestriction;
+  const candidate = selectedAgent?.waiting;
+  const waiting = candidate?.target.spaceId === spaceId ? candidate : undefined;
   const join = selectedAgent?.join;
   const waitingTarget =
-    waiting?.target.spaceId === spaceId
-      ? requestTargetHref(webBase, navigation, waiting.target)
-      : undefined;
+    waiting && requestTargetHref(webBase, navigation, waiting.target);
   const focused =
     waitingTarget &&
-    waiting &&
     !needsStepUp(waiting) &&
     isReleased("focused_view", navigation.released)
       ? requestHref({
@@ -885,7 +884,6 @@ function Roster({
       : undefined;
   const stepUpHref =
     waitingTarget &&
-    waiting &&
     needsStepUp(waiting) &&
     isReleased("step_up", navigation.released)
       ? allowedRouteHref(
@@ -897,9 +895,39 @@ function Roster({
         )
       : undefined;
   const mayAnswer = Boolean(
-    waitingTarget && selectedAgent?.mayAnswer && !waitingRestriction,
+    waitingTarget &&
+    selectedAgent?.mayAnswer &&
+    canWrite &&
+    !waitingRestriction,
   );
-  const currentAnswer = answer?.requestId === waiting?.id ? answer : undefined;
+  const showAgeInByline = mayAnswer;
+  const decisionHref = mayAnswer ? stepUpHref : undefined;
+  const requestLink = decisionHref ?? focused;
+  const currentAnswer =
+    waiting &&
+    answer?.requestId === waiting.id &&
+    answer.submittedVersion === waiting.submittedVersion
+      ? answer
+      : undefined;
+  const answerKey =
+    waiting &&
+    JSON.stringify([
+      waiting.id,
+      waiting.targetRequestId,
+      waiting.assignedTo,
+      waiting.kind,
+      waiting.submittedVersion,
+      waiting.target.section,
+      waiting.target.objectKey,
+      waitingTarget,
+      mayAnswer,
+      waiting.question,
+      waiting.options?.map(({ id, label }) => [id, label]),
+    ]);
+  const receiptForAnswer = currentAnswer?.receipt && {
+    ...currentAnswer.receipt,
+    onUndo: mayAnswer ? currentAnswer.receipt.onUndo : undefined,
+  };
   const permittedChange =
     changingPerson &&
     dialog &&
@@ -907,8 +935,10 @@ function Roster({
     (dialog.kind === "leave"
       ? leaveId === changingPerson.id
       : dialog.kind === "remove"
-        ? changingPerson.mayRemove
-        : changingPerson.roleChoices?.some(
+        ? canWrite && changingPerson.mayRemove
+        : canWrite &&
+          changingPerson.role !== "Viewer" &&
+          changingPerson.roleChoices?.some(
             ({ role, disabled }) => role === "Viewer" && !disabled,
           ));
 
@@ -987,6 +1017,7 @@ function Roster({
       <RecordLayout list={list}>
         {(selectedPerson || selectedAgent) && (
           <RecordPane
+            key={address.record}
             phone={phone}
             reflowTitle
             compact={!selectedPerson}
@@ -1004,6 +1035,7 @@ function Roster({
             returnFocus={origin}
             actions={
               !personal &&
+              canWrite &&
               selectedPerson?.mayRemove && (
                 <Menu presentation={phone ? "sheet" : "popover"}>
                   <MenuTrigger
@@ -1019,7 +1051,6 @@ function Roster({
                     aria-label={`Actions for ${selectedPerson.name}`}
                   >
                     <MenuItem
-                      disabled={!!held}
                       onSelect={() => {
                         onDialog({ kind: "remove", id: selectedPerson.id });
                       }}
@@ -1051,7 +1082,7 @@ function Roster({
                     openLabel: "Review",
                     detail: join.description,
                     actions:
-                      selectedAgent.mayAnswer && !held ? (
+                      selectedAgent.mayAnswer && canWrite ? (
                         <div
                           className={css.waitingActions}
                           data-phone={phone || undefined}
@@ -1082,8 +1113,9 @@ function Roster({
               )}
               {selectedAgent && waiting && (
                 <WaitingCard
+                  key={answerKey}
                   action={
-                    currentAnswer?.receipt
+                    receiptForAnswer
                       ? undefined
                       : {
                           id: waiting.id,
@@ -1117,7 +1149,7 @@ function Roster({
                               <p role="status">
                                 Answer held · {currentAnswer.held}
                               </p>
-                              {!held && currentAnswer.undo && (
+                              {mayAnswer && currentAnswer.undo && (
                                 <Button
                                   variant="ghost"
                                   size={size}
@@ -1140,27 +1172,25 @@ function Roster({
                                 onAnswer(waiting.id, ...decision)
                               }
                             />
-                          ) : stepUpHref || focused ? (
+                          ) : requestLink ? (
                             <Link
-                              href={stepUpHref ?? focused}
+                              href={requestLink}
                               onClick={(event) => {
-                                const href = stepUpHref ?? focused;
-                                if (href)
-                                  followRouteLink(
-                                    event,
-                                    href,
-                                    navigation.onNavigate,
-                                  );
+                                followRouteLink(
+                                  event,
+                                  requestLink,
+                                  navigation.onNavigate,
+                                );
                               }}
                             >
-                              {stepUpHref
+                              {decisionHref
                                 ? "Continue to approval"
                                 : "Open request"}
                             </Link>
                           ) : undefined,
                         }
                   }
-                  receipt={currentAnswer?.receipt}
+                  receipt={receiptForAnswer}
                 />
               )}
               <FactList
@@ -1208,8 +1238,9 @@ function Roster({
           </table>
         </Modal>
       )}
-      {!personal && dialog?.kind === "add" && add && !held && (
+      {!personal && dialog?.kind === "add" && add && canWrite && (
         <AddPeople
+          key={JSON.stringify([add.initialId, add.initialName])}
           {...add}
           current={current}
           phone={phone}

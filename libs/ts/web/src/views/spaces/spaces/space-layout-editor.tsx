@@ -1,3 +1,5 @@
+import { ChevronRight, RotateCcw } from "lucide-react";
+import { Button } from "@lorebay/ui/button";
 import { useState, type ReactNode } from "react";
 import {
   WidgetGallery,
@@ -9,11 +11,14 @@ import type {
   WidgetPageProps,
 } from "@lorebay/ui/widget-grid";
 
+import css from "./space-content.module.css";
+
 export type SpaceLayout = {
   items: readonly PageWidget[];
   onEdit?: () => void;
   editor?: {
     afterToolbar?: ReactNode;
+    onVersions?: () => void;
     template?: string;
     cancel: () => void;
     save: (items: readonly PageWidget[], template?: string) => void;
@@ -47,7 +52,8 @@ export type SpaceLayout = {
 };
 export function useSpaceLayout(
   layout: SpaceLayout,
-  preview?: (kind: string) => ReactNode,
+  preview: (kind: string) => ReactNode,
+  versionsReleased: boolean,
 ): Pick<WidgetPageProps, "items" | "onEdit" | "edit"> {
   const editor = layout.editor;
   const [editing, setEditing] = useState(Boolean(editor));
@@ -88,7 +94,7 @@ export function useSpaceLayout(
                 .filter((item) => !draft.some((w) => w.kind === item.id))
                 .map((item) => ({
                   ...item,
-                  renderPreview: () => preview?.(item.id),
+                  renderPreview: () => preview(item.id),
                 })),
             }))
             .filter((group) => group.widgets.length)
@@ -132,20 +138,48 @@ export function useSpaceLayout(
       ),
     };
   }
+  const reset =
+    catalog && template
+      ? () => {
+          applyTemplate(template);
+        }
+      : undefined;
+  const versions = versionsReleased ? editor.onVersions : undefined;
   const edit: WidgetPageEdit = {
-    afterToolbar: editor.afterToolbar,
+    afterToolbar: versions ? (
+      <>
+        <div className={css.layoutActions}>
+          {reset && (
+            <Button
+              variant="ghost"
+              size="page-action"
+              leadingIcon={RotateCcw}
+              onClick={reset}
+            >
+              Reset to template
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="page-action"
+            trailingIcon={ChevronRight}
+            onClick={versions}
+          >
+            Versions
+          </Button>
+        </div>
+        {editor.afterToolbar}
+      </>
+    ) : (
+      editor.afterToolbar
+    ),
     items: draft,
     onItemsChange: setDraft,
     onCancel: editor.cancel,
     onSave: () => {
       editor.save(draft, template);
     },
-    onReset:
-      catalog && template
-        ? () => {
-            applyTemplate(template);
-          }
-        : undefined,
+    onReset: versions ? undefined : reset,
     gallery: chooser(false),
     templates: chooser(true),
     conflict: editor.conflict

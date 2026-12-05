@@ -73,6 +73,7 @@ type SetupSceneOptions = {
   long?: boolean;
   hidden?: boolean;
   failConnect?: boolean;
+  joinAfterCopy?: boolean;
 };
 
 function SetupScene({
@@ -83,6 +84,7 @@ function SetupScene({
   long = false,
   hidden = false,
   failConnect = false,
+  joinAfterCopy = true,
 }: SetupSceneOptions & { initialStep: SetupCardProps["step"] }) {
   const [step, setStep] = useState(initialStep);
   const [destination, setDestination] = useState("");
@@ -164,7 +166,7 @@ function SetupScene({
             setStep("join");
           }}
           onJoinPromptCopied={() => {
-            setCompletePending(true);
+            if (joinAfterCopy) setCompletePending(true);
           }}
         />
         {phone ? (
@@ -223,7 +225,7 @@ export const WithSetupCardLine = setupStory("optional", {
   showSetupCardLine: true,
 });
 export const CopyFailed: Story = {
-  ...setupStory("join"),
+  ...setupStory("join", { joinAfterCopy: false }),
   beforeEach: () => {
     const saved = Object.getOwnPropertyDescriptor(navigator, "clipboard");
     Object.defineProperty(navigator, "clipboard", {
@@ -243,6 +245,8 @@ export const CopyFailed: Story = {
         name: "Copy the join prompt",
       }),
     );
+    await within(canvasElement).findByText(/Waiting for your agent to join/u);
+    await within(canvasElement).findByLabelText("Join prompt to copy by hand");
   },
 };
 export const WorstCase = setupStory("join", { long: true });

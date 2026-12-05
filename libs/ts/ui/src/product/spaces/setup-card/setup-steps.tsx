@@ -117,6 +117,13 @@ function OptionalSteps({
 }
 
 export function SetupSteps(props: SetupStepsProps) {
+  return <SetupStepsContent {...props} />;
+}
+
+export function SetupStepsContent({
+  joinAction,
+  ...props
+}: SetupStepsProps & { joinAction?: ReactNode }) {
   const {
     step,
     activity,
@@ -214,7 +221,8 @@ export function SetupSteps(props: SetupStepsProps) {
                 : undefined
             }
             action={
-              joining && (
+              joining &&
+              (joinAction ?? (
                 <Button
                   ref={actionRef}
                   variant="primary"
@@ -228,7 +236,7 @@ export function SetupSteps(props: SetupStepsProps) {
                 >
                   Copy the join prompt
                 </Button>
-              )
+              ))
             }
           >
             Paste the join prompt

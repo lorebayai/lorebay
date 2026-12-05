@@ -10,18 +10,34 @@ import {
 import {
   FeedView,
   type FeedDay,
+  type FeedItem,
+  type FeedRecord,
   type FeedViewProps,
 } from "../../../catch-up/catch-up/feed/feed-view";
 import { requestTargetHref } from "../../requests/request-target";
 
+type ActivityDay = Omit<FeedDay, "cards"> & {
+  cards: readonly (FeedItem & { spaceId: string })[];
+};
+
 export type ActivityViewProps = Omit<
   FeedViewProps,
-  "scope" | "backLabel" | "backHref" | "onBack" | "spaces"
+  | "scope"
+  | "backLabel"
+  | "backHref"
+  | "onBack"
+  | "spaces"
+  | "days"
+  | "earlierDays"
+  | "selected"
 > & {
   space: string;
   spaceId: string;
   namespace: string;
   spaceSlug: string;
+  days: readonly ActivityDay[];
+  earlierDays: readonly ActivityDay[];
+  selected?: FeedRecord & { spaceId: string };
 };
 
 export function ActivityView({
@@ -58,12 +74,13 @@ export function ActivityView({
     ...navigation,
     spaces: navigation.spaces?.filter(({ id }) => id === spaceId),
   };
-  const daysInSpace = (days: readonly FeedDay[]) =>
+  const daysInSpace = (days: readonly ActivityDay[]) =>
     days.flatMap(({ day, cards }) => {
-      const scoped = cards.filter((card) => card.space === space);
+      const scoped = cards.filter((card) => card.spaceId === spaceId);
       return scoped.length ? [{ day, cards: scoped }] : [];
     });
-  const selected = props.selected?.space === space ? props.selected : undefined;
+  const selected =
+    props.selected?.spaceId === spaceId ? props.selected : undefined;
   const decision = selected?.decision;
   const decisionTarget =
     decision?.request.target.spaceId === spaceId

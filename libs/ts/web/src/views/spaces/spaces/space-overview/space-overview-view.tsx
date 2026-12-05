@@ -63,6 +63,7 @@ import {
   OverviewWidgetBody,
   OverviewWidgetFrame,
   scopeOverviewWidget,
+  overviewAnswerKey,
   type OverviewWidget,
 } from "./overview-widgets";
 export type { OverviewWidget } from "./overview-widgets";
@@ -267,7 +268,7 @@ export function SpaceOverviewView(props: SpaceOverviewViewProps) {
     return <LoadingOverview title={props.title} phone={props.phone} />;
   return (
     <ReadyOverview
-      key={`${namespace}:${spaceId}:${String(props.revision ?? "")}`}
+      key={JSON.stringify([namespace, spaceId])}
       {...props}
       webBase={base}
     />
@@ -311,6 +312,7 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         />
       ) : null;
     },
+    isReleased("layout_versions", navigation.released),
   );
   const next = useRef<HTMLDivElement>(null);
   const [waitingAnchor, setWaitingAnchor] = useState<HTMLDivElement | null>(
@@ -631,8 +633,8 @@ function ReadyOverview(props: SpaceOverviewViewProps & { webBase: string }) {
         (props.phoneFooter ? createPortal(dock, props.phoneFooter) : dock)}
       {waiting && (
         <OverlayPresence
+          key={overviewAnswerKey(waiting.request)}
           selection={waiting.open ? waiting : undefined}
-          selectionKey={`${waiting.request.id}:${String(waiting.request.submittedVersion ?? "")}`}
         >
           {(shown, lifecycle) => (
             <ActionDialog

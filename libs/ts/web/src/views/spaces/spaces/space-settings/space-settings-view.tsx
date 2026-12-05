@@ -306,9 +306,7 @@ function Editor({
   cancel: () => void;
 }) {
   const { field, onSave, verb = "Save" } = edit;
-  const [value, setValue] = useState(
-    typeof field.initial === "string" ? field.initial : "",
-  );
+  const [value, setValue] = useState(field.initial);
   const [error, setError] = useState(edit.error);
   const id = useId();
   let input: ReactNode;
@@ -415,6 +413,17 @@ function Editor({
   );
 }
 
+function editorKey(
+  id: string,
+  { field, verb }: NonNullable<SpaceSetting["edit"]>,
+) {
+  const constraints =
+    field.kind === "text"
+      ? [field.maxLength, field.optional]
+      : field.choices.map(({ value, disabled }) => [value, Boolean(disabled)]);
+  return JSON.stringify([id, field.kind, verb, field.initial, constraints]);
+}
+
 function Section({
   section,
   edit,
@@ -464,7 +473,7 @@ function Section({
             />
             {editable && row.edit && edit === row.id && (
               <Editor
-                key={row.id}
+                key={editorKey(row.id, row.edit)}
                 edit={row.edit}
                 cancel={() => {
                   onEdit();
@@ -519,7 +528,11 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
         params,
       })
     : undefined;
-  const editable = props.state === "ready" && !props.notice && !props.archive;
+  const editable =
+    props.state === "ready" &&
+    !props.notice &&
+    !props.archive &&
+    Boolean(navigation.permissions?.has("write_content"));
   const mayChangeArchive = props.state === "ready" && !props.notice;
   const confirmation =
     mayChangeArchive && (editable || props.confirmation?.kind === "danger")
@@ -569,7 +582,7 @@ export function SpaceSettingsView(props: SpaceSettingsViewProps) {
   ];
   return (
     <SettingsLayout
-      key={`${namespace}:${spaceId}:${String(props.revision ?? "")}`}
+      key={JSON.stringify([namespace, spaceId])}
       composition="shell"
       title="Space settings"
       compact={props.phone}
