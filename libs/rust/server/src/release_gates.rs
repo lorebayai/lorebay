@@ -1,45 +1,110 @@
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
 
-use lorebay_types::Surface;
-use typed_builder::TypedBuilder;
+use lorebay_types::{Released, Surface};
 
 use crate::ServerConfig;
 
-/// Says which surfaces are on.
-pub trait ReleaseGates: Send + Sync {
-    fn capabilities(&self) -> ReleaseGatesCapabilities;
-
-    fn released(&self, surface: Surface) -> bool;
-
-    /// The surfaces this gate set knows.
-    fn surfaces(&self) -> Vec<Surface>;
-}
-
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct ReleaseGatesCapabilities {
-    pub surfaces: Vec<Surface>,
-}
-
-pub struct AllReleased;
-
-impl ReleaseGates for AllReleased {
-    fn capabilities(&self) -> ReleaseGatesCapabilities {
-        ReleaseGatesCapabilities {
-            surfaces: Vec::new(),
+pub(crate) fn released(config: &ServerConfig, host: &[Surface]) -> Released {
+    let mut defaults: HashMap<_, _> = CORE_RELEASES
+        .iter()
+        .map(|(surface, on)| (surface.0, *on))
+        .collect();
+    for surface in host {
+        defaults.entry(surface.0).or_insert(true);
+    }
+    for (name, on) in &config.release {
+        if let Some(default) = defaults.get_mut(name.as_str()) {
+            *default = *on;
+        } else {
+            tracing::warn!(
+                "release.{name} is ignored: unknown surface; no release default is registered"
+            );
         }
     }
-
-    fn released(&self, _surface: Surface) -> bool {
-        true
-    }
-
-    fn surfaces(&self) -> Vec<Surface> {
-        Vec::new()
-    }
+    Released::builder()
+        .surfaces(
+            defaults
+                .into_iter()
+                .filter_map(|(name, on)| on.then_some(Surface(name)))
+                .collect::<HashSet<_>>(),
+        )
+        .build()
 }
 
-pub fn default_release_gates(_config: &ServerConfig) -> Arc<dyn ReleaseGates> {
-    // TODO(#347): return Core's release table with config overrides.
-    Arc::new(AllReleased)
-}
+const CORE_RELEASES: &[(Surface, bool)] = &[
+    (Surface("mcp"), true),
+    (Surface("oauth"), true),
+    (Surface("web_api"), true),
+    (Surface("uploads"), true),
+    (Surface("api_reference"), true),
+    (Surface("cli_sign_in"), true),
+    (Surface("web"), true),
+    (Surface("sign_in"), true),
+    (Surface("sign_up"), true),
+    (Surface("recovery"), true),
+    (Surface("social_sign_in"), true),
+    (Surface("second_step"), true),
+    (Surface("sign_in_security"), true),
+    (Surface("account_deletion"), true),
+    (Surface("profile"), true),
+    (Surface("appearance"), true),
+    (Surface("single_key_shortcuts"), true),
+    (Surface("tokens"), true),
+    (Surface("notifications"), true),
+    (Surface("unsubscribe"), true),
+    (Surface("server_settings"), true),
+    (Surface("inbox"), true),
+    (Surface("feed"), true),
+    (Surface("home"), true),
+    (Surface("seen_state"), true),
+    (Surface("mutes"), true),
+    (Surface("me_tab"), true),
+    (Surface("opened_signal"), true),
+    (Surface("live"), true),
+    (Surface("presence"), true),
+    (Surface("short_links"), true),
+    (Surface("focused_view"), true),
+    (Surface("step_up"), true),
+    (Surface("namespace_page"), true),
+    (Surface("namespace_settings"), true),
+    (Surface("members"), true),
+    (Surface("audit_log"), true),
+    (Surface("admin_links"), true),
+    (Surface("my_agents"), true),
+    (Surface("agent_view"), true),
+    (Surface("agent_registry"), true),
+    (Surface("connector"), true),
+    (Surface("search_by_key"), true),
+    (Surface("search_by_name"), true),
+    (Surface("knowledge_search"), true),
+    (Surface("file_search"), true),
+    (Surface("comments"), true),
+    (Surface("pins"), true),
+    (Surface("figures"), true),
+    (Surface("target_readings"), true),
+    (Surface("returned_failed"), true),
+    (Surface("space_pages"), true),
+    (Surface("live_view"), true),
+    (Surface("overview"), true),
+    (Surface("files_page"), true),
+    (Surface("activity"), true),
+    (Surface("space_settings"), true),
+    (Surface("goal_page"), true),
+    (Surface("achievement_requests"), true),
+    (Surface("board"), true),
+    (Surface("goal_check_forms"), true),
+    (Surface("copy_done_condition"), true),
+    (Surface("goal_map"), true),
+    (Surface("goals_timeline"), true),
+    (Surface("suggestions"), true),
+    (Surface("template_suggestions"), true),
+    (Surface("space_looks"), true),
+    (Surface("space_order"), true),
+    (Surface("knowledge_view"), true),
+    (Surface("library_view"), true),
+    (Surface("personal_spaces"), false),
+    (Surface("previews"), true),
+    (Surface("rich_previews"), true),
+    (Surface("web_uploads"), true),
+    (Surface("trim"), true),
+];

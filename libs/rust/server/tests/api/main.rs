@@ -20,6 +20,7 @@ mod auth_boundary;
 mod helpers;
 mod org_directory;
 mod refusals;
+mod release;
 mod writes;
 
 #[tokio::test]
