@@ -2,6 +2,7 @@ import "server-only";
 
 import { host } from "@host";
 import { notFound, redirect } from "next/navigation";
+import { cache } from "react";
 
 import type { Surface } from "../api/discovery";
 import { isReleased } from "../release";
@@ -17,9 +18,9 @@ export type GateAnswer =
   | { kind: "notice"; address: string; viewer: Viewer };
 
 /** Applies release, audience and navigation rules before the page reads its data. */
-export function gate(id: RouteId): Promise<GateAnswer> {
-  return gateRoute(id, routes[id].surface);
-}
+export const gate = cache((id: RouteId): Promise<GateAnswer> =>
+  gateRoute(id, routes[id].surface),
+);
 
 const confirmationSurfaces: Record<ConfirmationKind, Surface> = {
   sign_up: "sign_in",

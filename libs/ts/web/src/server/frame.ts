@@ -11,7 +11,7 @@ import { routePath } from "../routes";
 import type { AppFrameProps } from "../shell/app-frame";
 import { requestAddress, webAddress } from "./address";
 import { call } from "./caller";
-import { readDiscovery } from "./discovery";
+import { readDiscovery, readReleasedSurfaces } from "./discovery";
 import { frameAvailability, readFrameCounts } from "./frame-counts";
 import { pageNamespace } from "./namespace";
 import { endSessionOnRefusal } from "./session";
@@ -50,6 +50,15 @@ async function readAllSpaces(
   return spaces;
 }
 
+const readProfile = cache(() => call(getProfile, {}));
+
+export async function readFrameTimeZone() {
+  const released = await readReleasedSurfaces();
+  return isReleased("profile", released)
+    ? (await readProfile()).time_zone
+    : "UTC";
+}
+
 /** Shares the app frame's account and namespace reads on one request. */
 export const readFrame = cache(async (): Promise<FrameData> => {
   const address = await requestAddress();
@@ -70,7 +79,7 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     isReleased("appearance", released) ||
     isReleased("single_key_shortcuts", released);
   const [profile, singleKeyShortcuts, counts, spaces] = await Promise.all([
-    profileAvailable ? call(getProfile, {}).catch(onRefusal) : undefined,
+    profileAvailable ? readProfile().catch(onRefusal) : undefined,
     appearanceAvailable
       ? call(getAppearance, {}).then(
           (appearance) => appearance.single_key_shortcuts,

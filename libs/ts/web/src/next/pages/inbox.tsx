@@ -3,7 +3,7 @@ import { host } from "@host";
 import { routePath } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { WebApiError } from "../../server/caller";
-import { readFrame } from "../../server/frame";
+import { readFrame, readFrameTimeZone } from "../../server/frame";
 import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import {
@@ -45,9 +45,10 @@ async function inboxPage(query: Search, address: string) {
       typeof query.space === "string" && query.space ? query.space : undefined,
     kind: typeof query.kind === "string" && query.kind ? query.kind : undefined,
   };
-  const [data, frame] = await Promise.all([
+  const [data, frame, displayTimeZone] = await Promise.all([
     readInbox(namespace.slug, namespace.id, filters),
     readFrame(),
+    readFrameTimeZone(),
   ]);
   return {
     kind: "ready" as const,
@@ -58,6 +59,7 @@ async function inboxPage(query: Search, address: string) {
     },
     data,
     frame,
+    displayTimeZone,
     filters,
     permissions: namespace.permissions,
     addressed: typeof query.request === "string" ? query.request : undefined,

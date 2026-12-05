@@ -1,9 +1,11 @@
 import { host } from "@host";
 import type { ReactNode } from "react";
 
+import { matchRoute } from "../../routes";
 import { requestAddress, webAddress } from "../../server/address";
 import { WebApiError } from "../../server/caller";
 import { readFrame } from "../../server/frame";
+import { gate } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import {
   AccountStoreUnreachable,
@@ -55,6 +57,13 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
 }
 
 async function readAppFrame(address: string) {
+  const { pathname } = new URL(address, host.bases.web);
+  const prefix = webAddress(host.bases, "/").pathname;
+  const path = pathname.startsWith(prefix)
+    ? `/${pathname.slice(prefix.length)}`
+    : pathname;
+  // A document without scripting needs the denial before the interactive frame renders.
+  if (matchRoute(path)?.id === "inbox") await gate("inbox");
   await requireViewer(address);
   const [frame, { id, slug, permissions }] = await Promise.all([
     readFrame(),

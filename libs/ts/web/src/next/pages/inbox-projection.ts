@@ -302,12 +302,12 @@ export function questionReceiptTrail(
   readAt: number,
   scope: InboxScope,
   base: string,
+  timeZone: string,
   focus?: Extract<InboxDetail, { kind: "request" }>,
 ): Receipt["trail"] {
   if (row.verb !== "answer" || !row.resolution) return;
   const clock = (at: string) =>
-    activityTime(readAt, (readAt - Date.parse(at)) / minute, focus?.timeZone)
-      .clock;
+    activityTime(readAt, (readAt - Date.parse(at)) / minute, timeZone).clock;
   const answered = clock(row.resolution.resolved_at);
   if (row.asker.kind !== "agent") return { answered };
   const { picked_up_at, addressed } = row.receipts;
@@ -472,7 +472,7 @@ export function updateActivity(
 export function activityTime(
   anchor: number,
   minutes: number,
-  timeZone?: string,
+  timeZone: string,
 ) {
   const date = new Date(anchor - minutes * minute);
   const day = new Intl.DateTimeFormat("en-US", {

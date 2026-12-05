@@ -296,6 +296,7 @@ export function InboxClient({
   scope,
   data,
   frame,
+  displayTimeZone,
   filters,
   permissions,
   webBase,
@@ -305,6 +306,7 @@ export function InboxClient({
   scope: InboxScope;
   data: InboxData;
   frame: FrameData;
+  displayTimeZone: string;
   filters: InboxFilters;
   permissions: ReadonlySet<string>;
   webBase: string;
@@ -1313,7 +1315,7 @@ export function InboxClient({
               at: focusedRow.acknowledged.by,
               label: "Seen",
               actor: undefined,
-              text: `by ${activityTime(time, (time - Date.parse(focusedRow.acknowledged.by)) / 60_000, focusedRequest.timeZone).day}`,
+              text: `by ${activityTime(time, (time - Date.parse(focusedRow.acknowledged.by)) / 60_000, displayTimeZone).day}`,
               channel: focusedRow.acknowledged.relayed ? "Relayed" : undefined,
               target: focusedRow.acknowledged.not_me,
             },
@@ -1428,6 +1430,7 @@ export function InboxClient({
         time,
         scope,
         webBase,
+        displayTimeZone,
         focusedRow === row ? focusedRequest : undefined,
       );
       return trail ? [[row.id, trail]] : [];
@@ -1653,7 +1656,7 @@ export function InboxClient({
         spaces={spaces}
         actors={empty}
         provenance={empty}
-        readTime={(minutes) => activityTime(time, minutes)}
+        readTime={(minutes) => activityTime(time, minutes, displayTimeZone)}
         count={serverHead?.total ?? frame.counts.waiting}
         head={head}
         markThrough={currentWindow ? newest?.id : undefined}
