@@ -68,6 +68,7 @@ export function Opened({
   returnFocus: () => HTMLElement | null;
   lifecycle?: OverlayLifecycle;
 }) {
+  const stopPrompt = useRef<HTMLQuoteElement>(null);
   const openAsk = target.kind === "request" ? view.openRequest : undefined;
   const request = openAsk?.request;
   const { scene } = view;
@@ -176,7 +177,7 @@ export function Opened({
             <p className={css.paragraph}>
               Stopping happens in {scene.agent}’s own chat, in {tool}.
             </p>
-            <blockquote>{prompt}</blockquote>
+            <blockquote ref={stopPrompt}>{prompt}</blockquote>
           </>
         ) : (
           <p className={css.paragraph}>
@@ -190,6 +191,7 @@ export function Opened({
             size="page-action"
             text={prompt}
             label="Copy stop prompt"
+            selectionRef={stopPrompt}
           />
         ) : (
           scene.stopHref && (

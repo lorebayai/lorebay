@@ -9,7 +9,9 @@ import type {
   TabId,
   Verdict,
 } from "../views/spaces/tasks/task-page/use-task";
-import { useState } from "react";
+import { useContext, useState } from "react";
+import { SampleRouteScope } from "./sample-destination";
+import { useSpaceStoryReader } from "./story-reader";
 import { taskSample } from "./task";
 
 export function HomeTaskReview({
@@ -23,6 +25,8 @@ export function HomeTaskReview({
   onNavigate: (href: string) => void;
   onVerdict: (verdict: Verdict, version: number, reason?: string) => void;
 }) {
+  const scope = useContext(SampleRouteScope);
+  const writable = useSpaceStoryReader()?.writable ?? true;
   const [sample] = useState(() =>
     taskSample("review", phone, false, false, ["review"]),
   );
@@ -39,14 +43,18 @@ export function HomeTaskReview({
   return (
     <TaskReviewSheet
       {...sample}
-      navigation={sampleNavigation(sharedFrame, onNavigate, true)}
+      navigation={sampleNavigation(
+        { ...sharedFrame, ...scope },
+        onNavigate,
+        writable,
+      )}
       namespace={world.org.slug}
       spaceId={sample.scene.spaceId}
       spaceSlug={sample.scene.space}
       taskId={sample.scene.id}
       taskKey={sample.scene.key}
       onClose={onClose}
-      canDecideResult
+      canDecideResult={writable}
       nameVerdictVersion
       tab={tab}
       onTabChange={setTab}

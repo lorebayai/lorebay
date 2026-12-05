@@ -2,7 +2,7 @@ import { matchRoute, routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
-import { useSampleCopy } from "./frame-search";
+import { SampleRouteScope } from "./sample-destination";
 import { withStoryPins } from "./story-pin-controls";
 import {
   GoalHistoryView,
@@ -11,7 +11,7 @@ import {
 } from "../views/spaces/goals/goal-page/goal-history-view";
 import { SampleAppFrame } from "./frame-search";
 import type { GoalListGoal } from "../views/spaces/goals/goals-list/goals-list-model";
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import {
   currentSpaceFrame,
   SpaceStoryDestination,
@@ -104,13 +104,11 @@ function GoalHistoryScenario({
     summary: chapter.summary,
     title: chapter.title,
     href:
-      routePath("goal_history", {
+      routePath("goal_live", {
         namespace: world.org.slug,
         space: spaceId,
         key: goalKey,
-      }) +
-      "#" +
-      chapter.id,
+      }) + `?at=${chapter.id.replace("chapter-", "ch")}`,
     events: chapter.events.map((event) => ({
       id: event.time,
       actor: spaceActor(event.author, event.person),
@@ -136,9 +134,9 @@ function GoalHistoryScenario({
       : undefined,
   }));
   const months = [...new Set(sample.chapters.map((chapter) => chapter.month))];
-  const clipboard = useSampleCopy(phone);
+  const routeScope = useContext(SampleRouteScope);
   const scope = {
-    navigation: sampleNavigation(sharedFrame, go),
+    navigation: sampleNavigation({ ...sharedFrame, ...routeScope }, go),
     namespace: world.org.slug,
     spaceId,
     spaceSlug: requiredFixture(goal?.space, sample.title),
@@ -183,10 +181,8 @@ function GoalHistoryScenario({
       setActive(id);
     },
     initialChapterRef: selectRef,
-    onCopyChapter: (href) => {
-      void clipboard.copy(href).then((copied) => {
-        if (copied) setCopied("Chapter link copied");
-      });
+    onCopyChapter: () => {
+      setCopied("Chapter link copied");
     },
     receipt: copied,
     notice: sampleSpaceNotice(state, {
@@ -260,7 +256,6 @@ function GoalHistoryScenario({
         }}
       >
         <GoalHistoryView {...view} />
-        {clipboard.fallback}
       </SampleAppFrame>
     </SpaceStoryLinks>
   );

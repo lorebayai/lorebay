@@ -18,6 +18,7 @@ import {
 } from "@lorebay/ui/dialog";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { TaskFold } from "../tasks-list/task-fold";
 import { FactList } from "@lorebay/ui/fact-list";
 import { FileThumbnail } from "@lorebay/ui/file-thumbnail";
@@ -229,6 +230,7 @@ function TaskPage({
   const panel = view.layout === "panel" && !phone;
   const phoneSheet = phone && view.layout === "sheet";
   const [localPanelOpen, setLocalPanelOpen] = useState(true);
+  const [manualReturn, setManualReturn] = useState<string>();
   const wasFocused = useRef(view.stepUp);
 
   useLayoutEffect(() => {
@@ -466,11 +468,26 @@ function TaskPage({
             <div className={css.returnedActions}>
               <p className={css.embeddedHint}>{recordedReason ?? scene.why}</p>
               {props.returnedPrompt && (
-                <CopyButton
-                  {...props.returnedPrompt}
-                  variant="secondary"
-                  size={view.buttonSize}
-                />
+                <>
+                  <CopyButton
+                    {...props.returnedPrompt}
+                    variant="secondary"
+                    size={view.buttonSize}
+                    onResult={(result) => {
+                      setManualReturn(
+                        result === "failed"
+                          ? props.returnedPrompt?.text
+                          : undefined,
+                      );
+                    }}
+                  />
+                  {manualReturn === props.returnedPrompt.text && (
+                    <ManualCopy
+                      label="Next-attempt prompt to copy by hand"
+                      value={manualReturn}
+                    />
+                  )}
+                </>
               )}
             </div>
             {view.tab === "result" && (

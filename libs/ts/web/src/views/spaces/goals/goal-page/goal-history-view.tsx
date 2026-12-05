@@ -155,7 +155,19 @@ export function GoalHistoryView(props: GoalHistoryViewProps) {
       {chapter.id === props.selection && (
         <>
           <h3>Key events</h3>
-          {chapter.href && <CopyButton text={chapter.href} label="Copy link" />}
+          {chapter.href && (
+            <CopyButton
+              text={chapter.href}
+              label="Copy link"
+              onResult={(result) => {
+                setManual(
+                  result === "failed"
+                    ? { scope, href: chapter.href, value: chapter.href }
+                    : undefined,
+                );
+              }}
+            />
+          )}
           <ul>
             {chapter.events.map((event) => (
               <li key={event.id}>

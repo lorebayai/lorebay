@@ -24,6 +24,7 @@ import {
 import { isReleased } from "../../../../release";
 import { routePath } from "../../../../routes";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { PageHeader } from "@lorebay/ui/page-header";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
@@ -680,6 +681,7 @@ function LiveSurface({
   projectStanding: (standing?: StandingLive) => StandingLive | undefined;
 }) {
   const copy = useLiveLinkCopy(incoming.liveHref, onCopyLink);
+  const [manualStandalone, setManualStandalone] = useState<string>();
   const [earlier, setEarlier] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const upstream = {
@@ -1081,7 +1083,15 @@ function LiveSurface({
           actions={
             !loading && (
               <>
-                <CopyButton text={scene.liveHref} label="Copy link" />
+                <CopyButton
+                  text={scene.liveHref}
+                  label="Copy link"
+                  onResult={(result) => {
+                    setManualStandalone(
+                      result === "failed" ? scene.liveHref : undefined,
+                    );
+                  }}
+                />
                 <Button
                   onClick={() => {
                     setMode(outlined ? "canvas" : "outline");
@@ -1102,6 +1112,12 @@ function LiveSurface({
         />
       )}
       {!loading && copy.manual}
+      {!loading && !scene.goalHref && manualStandalone === scene.liveHref && (
+        <ManualCopy
+          label="Live view link to copy by hand"
+          value={manualStandalone}
+        />
+      )}
       {catchUpData && (
         <CatchUp
           key={readerScope}

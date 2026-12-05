@@ -18,6 +18,7 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { Notice } from "@lorebay/ui/notice";
 import { ReasonField } from "@lorebay/ui/reason-field";
@@ -401,6 +402,10 @@ function ScopedGoalsList({
   onBack,
 }: GoalsListViewProps) {
   const [localFolded, setFoldedOpen] = useState(false);
+  const [manualPrompt, setManualPrompt] = useState<{
+    goal: string;
+    value: string;
+  }>();
   const foldedOpen = finishedOpen ?? localFolded;
   const [openedCheck, setOpenedCheck] = useState<{
     goal: string;
@@ -883,14 +888,32 @@ function ScopedGoalsList({
     </Button>
   );
   const copyPrompt = selected?.prompt && (
-    <CopyButton
-      size={size}
-      variant="primary"
-      label={selected.prompt.label}
-      text={selected.prompt.text}
-      hideIcon
-      disabled={!!unavailable}
-    />
+    <>
+      <CopyButton
+        size={size}
+        variant="primary"
+        label={selected.prompt.label}
+        text={selected.prompt.text}
+        hideIcon
+        disabled={!!unavailable}
+        onResult={(result) => {
+          const value = selected.prompt?.text;
+          setManualPrompt(
+            result === "failed" && value
+              ? { goal: selected.id, value }
+              : undefined,
+          );
+        }}
+      />
+      {!unavailable &&
+        manualPrompt?.goal === selected.id &&
+        manualPrompt.value === selected.prompt.text && (
+          <ManualCopy
+            label="Goal prompt to copy by hand"
+            value={manualPrompt.value}
+          />
+        )}
+    </>
   );
   const footer = phone ? (
     <div className={css.panelDock}>
