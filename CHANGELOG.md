@@ -8,9 +8,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
-- The `release.<surface>` boolean configuration overrides Core's surface
-  defaults: all are on except `personal_spaces`. Unknown names are ignored
-  with a diagnostic naming the key and reason.
+- The `release.<surface>` configuration accepts `true` or `false`, quoted
+  or not, from JSON, dotenv or the environment. After these sources merge,
+  any other value refuses loading with the full key. It overrides Core's
+  surface defaults: all are on
+  except `personal_spaces`. Unknown names are ignored with a diagnostic
+  naming the key and reason.
 - `lorebayd` accepts `roles` (`serve` and `work`, both by default), with
   Internal and Render listeners beside Public. Internal also answers health.
 - `lorebayd` serves read-only Knowledge-change request cards to chat apps

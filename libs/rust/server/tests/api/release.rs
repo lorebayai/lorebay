@@ -35,20 +35,27 @@ async fn default_release_set_holds_every_surface_but_personal_spaces() {
 #[tokio::test]
 async fn release_override_turns_a_default_off_surface_on() {
     let fixture = Fixture::new().await;
-    let mut sources =
+    let sources =
         configuration_sources(&fixture, json!({"personal_spaces": true, "web_api": false}));
     let config = ServerConfig::load(&sources).unwrap();
     let actual = reported(config, &[]).await;
     assert!(actual["personal_spaces"]);
     assert!(!actual["web_api"]);
     assert!(actual["mcp"]);
+    let mut sources = configuration_sources(&fixture, json!({"personal_spaces": 1, "mcp": "yes"}));
     let dotenv = fixture.directory.path().join("release.env");
     fs::write(
         &dotenv,
-        "LOREBAY__RELEASE__PERSONAL_SPACES=false\nLOREBAY__RELEASE__MCP=false\n",
+        "LOREBAY__RELEASE__PERSONAL_SPACES=false\nLOREBAY__RELEASE__MCP=true\n",
     )
     .unwrap();
     sources.dotenv_file = Some(dotenv);
+    let actual = reported(ServerConfig::load(&sources).unwrap(), &[]).await;
+    assert!(!actual["personal_spaces"]);
+    assert!(actual["mcp"]);
+    sources
+        .environment
+        .insert("LOREBAY__RELEASE__MCP".into(), "false".into());
     sources
         .environment
         .insert("LOREBAY__RELEASE__PERSONAL_SPACES".into(), "true".into());
@@ -109,22 +116,35 @@ async fn unknown_release_surface_starts_and_names_it() {
 #[tokio::test]
 async fn non_boolean_release_override_refuses_loading_with_its_key() {
     let fixture = Fixture::new().await;
+    for value in ["true", "false"] {
+        for values in [
+            json!({"release": {"personal_spaces": value}}),
+            json!({"release.personal_spaces": value}),
+        ] {
+            let sources = configuration_values(&fixture, values);
+            let actual = reported(ServerConfig::load(&sources).unwrap(), &[]).await;
+            assert_eq!(actual["personal_spaces"], value == "true");
+        }
+    }
     for value in [
         json!(1),
         json!(0.5),
         json!("yes"),
-        json!("true"),
-        json!("false"),
         json!(null),
         json!([]),
         json!({}),
     ] {
-        let sources = configuration_sources(&fixture, json!({"personal_spaces": value}));
-        let error = ServerConfig::load(&sources).unwrap_err();
-        assert!(
-            matches!(&error, SectionsError::Invalid { key, .. } if key == "release.personal_spaces"),
-            "{error}"
-        );
+        for values in [
+            json!({"release": {"personal_spaces": value}}),
+            json!({"release.personal_spaces": value}),
+        ] {
+            let sources = configuration_values(&fixture, values);
+            let error = ServerConfig::load(&sources).unwrap_err();
+            assert!(
+                matches!(&error, SectionsError::Invalid { key, .. } if key == "release.personal_spaces"),
+                "{error}"
+            );
+        }
     }
     let mut sources = configuration_sources(&fixture, json!({}));
     sources
@@ -154,17 +174,20 @@ const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quic
     canvas nudges system_sources recent_files passkey host_surface unknown_surface";
 
 fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
+    configuration_values(fixture, json!({"release": release}))
+}
+
+fn configuration_values(fixture: &Fixture, values: Value) -> SectionSources {
     let path = fixture.directory.path().join("release.json");
-    fs::write(
-        &path,
-        json!({
-            "database_url": fixture.config.database_url,
-            "data_directory": fixture.config.data_directory,
-            "release": release,
-        })
-        .to_string(),
-    )
-    .unwrap();
+    let mut config = json!({
+        "database_url": fixture.config.database_url,
+        "data_directory": fixture.config.data_directory,
+    });
+    config
+        .as_object_mut()
+        .unwrap()
+        .extend(values.as_object().unwrap().clone());
+    fs::write(&path, config.to_string()).unwrap();
     SectionSources::builder()
         .env_prefix("LOREBAY")
         .json_file(Some(path))

@@ -62,7 +62,7 @@ cargo run -p lorebay-server --features entity-generation \
 | `upload_idle_timeout_seconds` | `30` | Upload read timeout |
 | `abandoned_file_lifetime_seconds` | `86400` | Abandoned file cleanup age |
 | `orphaned_file_lifetime_seconds` | `86400` | Orphaned file cleanup age |
-| `release.<surface>` | On, except `personal_spaces` | Boolean overrides for Core and host surfaces; unknown names are ignored and logged |
+| `release.<surface>` | On, except `personal_spaces` | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | Parsed; no effect on `lorebayd` |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
@@ -74,6 +74,10 @@ cargo run -p lorebay-server --features entity-generation \
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points validate before touching directories or databases.
+
+`release.<surface>` accepts `true` or `false`, quoted or not, from JSON,
+dotenv or the environment. After these sources merge, any other value
+refuses loading with the full key.
 
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
 Core defaults remain fixed; config overrides apply to both tables.
