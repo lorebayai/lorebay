@@ -132,6 +132,9 @@ impl ServerConfig {
     pub fn validate(&self) -> Result<(), SectionsError> {
         self.validate_database_url()?;
         self.validate_org()?;
+        if self.roles.is_empty() {
+            return Err(invalid("roles", "must contain serve, work, or both"));
+        }
         if self.data_directory.as_os_str().is_empty() {
             return Err(invalid("data_directory", "must not be empty"));
         }

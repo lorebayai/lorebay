@@ -42,7 +42,7 @@ changes no process environment. Relative paths use the working directory.
 | Key | Default | Values |
 | --- | --- | --- |
 | `database_url` | Required | Secret file-backed `sqlite:` or Postgres URL (TCP host or Unix socket) |
-| `roles` | `["serve", "work"]` | `serve` opens Public and Internal; `work` opens Render and Internal for health |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health |
 | `internal_listen_address` | None | Required Internal IP and port; 0 selects a free port |
 | `render_listen_address` | None | Required when roles include `work`; 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | IP and port; 0 selects a free port |

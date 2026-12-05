@@ -4,7 +4,7 @@ use std::net::{SocketAddr, TcpListener as PortReservation};
 
 use axum::Router;
 use axum::routing::get;
-use lorebay_config::SectionSources;
+use lorebay_config::{SectionSources, SectionsError};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
 use serde_json::{Value, json};
@@ -19,7 +19,16 @@ use crate::{CONNECT_RETRY_DELAY, REQUEST_TIMEOUT};
 async fn health_answers_on_both_listeners() {
     let mut fixture = Fixture::new().await;
     configure(&mut fixture.config);
-    let config = fixture.config.clone();
+    let config = ServerConfig::load(&configuration_sources(
+        &fixture,
+        json!({
+            "listen_address": fixture.config.listen_address,
+            "internal_listen_address": fixture.config.internal_listen_address,
+            "render_listen_address": fixture.config.render_listen_address,
+        }),
+    ))
+    .unwrap();
+    assert_eq!(config.roles, vec![ProcessRole::Serve, ProcessRole::Work]);
     let route = HostRoute::builder()
         .listener(Listener::Public)
         .path("/docs")
@@ -61,6 +70,29 @@ async fn health_answers_on_both_listeners() {
     }
     serving.abort();
     let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn empty_roles_refuse_loading_with_their_key() {
+    let fixture = Fixture::new().await;
+    for (roles, environment) in [
+        (json!(["serve", "work"]), Some("")),
+        (json!(["serve", "work"]), Some(" \t ")),
+        (json!([]), None),
+    ] {
+        let mut sources = configuration_sources(&fixture, json!({"roles": roles}));
+        if let Some(value) = environment {
+            sources
+                .environment
+                .insert("LOREBAY__ROLES".into(), value.into());
+        }
+        let error = ServerConfig::load(&sources).unwrap_err();
+        assert!(
+            matches!(&error, SectionsError::Invalid { key, .. } if key == "roles"),
+            "{error}",
+        );
+    }
     fixture.close().await;
 }
 

@@ -44,7 +44,7 @@ cargo run -p lorebay-server --features entity-generation \
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `roles` | `["serve", "work"]` | `serve` opens Public and Internal; `work` opens Render and Internal for health |
+| `roles` | `["serve", "work"]` | Nonempty list: `serve` opens Public and Internal; `work` opens Render and Internal for health |
 | `internal_listen_address` | None | Required by `run` for Internal; port 0 selects a free port |
 | `render_listen_address` | None | Required by `run` when roles include `work`; port 0 selects a free port |
 | `listen_address` | `127.0.0.1:8080` | The address the public listener binds |
