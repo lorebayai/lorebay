@@ -7,7 +7,7 @@ import {
   webAddress,
 } from "../../server/address";
 import { WebApiError } from "../../server/caller";
-import { readFrame, readFrameTimeZone } from "../../server/frame";
+import { readFrameProjection, readFrameTimeZone } from "../../server/frame";
 import { readInboxAccess } from "../../server/gate";
 import { pageNamespace } from "../../server/namespace";
 import {
@@ -51,9 +51,9 @@ async function inboxPage(query: Search) {
       typeof query.space === "string" && query.space ? query.space : undefined,
     kind: typeof query.kind === "string" && query.kind ? query.kind : undefined,
   };
-  const [data, frame, displayTimeZone] = await Promise.all([
+  const [data, { frame, spacesComplete }, displayTimeZone] = await Promise.all([
     readInbox(namespace.slug, namespace.id, filters),
-    readFrame(),
+    readFrameProjection(),
     readFrameTimeZone(),
   ]);
   return {
@@ -65,6 +65,7 @@ async function inboxPage(query: Search) {
     },
     data,
     frame,
+    spacesComplete,
     displayTimeZone,
     filters,
     permissions: namespace.permissions,

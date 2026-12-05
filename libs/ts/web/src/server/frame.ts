@@ -63,8 +63,9 @@ export async function readFrameTimeZone() {
     : "UTC";
 }
 
-/** Shares the app frame's account and namespace reads on one request. */
-export const readFrame = cache(async (): Promise<FrameData> => {
+type FrameProjection = { frame: FrameData; spacesComplete: boolean };
+
+export const readFrameProjection = cache(async (): Promise<FrameProjection> => {
   const address = await requestAddress();
   function onRefusal(error: unknown): never {
     endSessionOnRefusal(error, address);
@@ -102,7 +103,7 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     availability.spaces ? readAllSpaces(namespace.slug).catch(onRefusal) : [],
   ]);
 
-  return {
+  const frame: FrameData = {
     namespace: {
       name: namespace.name,
       initial: initials(namespace.name, 1),
@@ -134,4 +135,10 @@ export const readFrame = cache(async (): Promise<FrameData> => {
     released,
     restrictedTo,
   };
+  return { frame, spacesComplete: availability.spaces };
 });
+
+/** Shares the app frame's account and namespace reads on one request. */
+export const readFrame = cache(
+  async (): Promise<FrameData> => (await readFrameProjection()).frame,
+);

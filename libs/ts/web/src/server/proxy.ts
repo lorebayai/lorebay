@@ -231,13 +231,13 @@ type InboxPreflight =
   { kind: InboxDocumentRestriction } | { kind: "redirect"; address: URL };
 
 async function preflightInbox(
-  restrictedTo: NonNullable<Host["restrictedTo"]>,
-  bases: Bases,
+  host: Host,
   request: NextRequest,
   address: string,
   requested: string | null,
   token: string,
 ): Promise<InboxPreflight | undefined> {
+  const { bases } = host;
   let context: HostContext;
   try {
     const discovery = await readProxyDiscovery(request.headers);
@@ -279,7 +279,7 @@ async function preflightInbox(
       return { kind: "unavailable" };
     return;
   }
-  if (inboxNavigation(restrictedTo(context)).kind === "denied")
+  if (inboxNavigation(host.restrictedTo?.(context)).kind === "denied")
     return { kind: "denied" };
 }
 
@@ -331,8 +331,7 @@ export function createProxy(
       mountedRoute === "inbox"
         ? verified
           ? await preflightInbox(
-              host.restrictedTo,
-              host.bases,
+              host,
               request,
               address,
               namespace,

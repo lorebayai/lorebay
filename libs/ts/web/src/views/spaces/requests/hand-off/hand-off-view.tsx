@@ -217,6 +217,10 @@ export function RequestManagementForm({
   const eligible = transfer?.eligible ?? [];
   const choices = recipientChoices(eligible);
   const explicit = choices.find(({ id }) => id === person?.id);
+  const fallback =
+    person === undefined || person?.legacy ? eligible[0] : undefined;
+  if (!explicit && fallback && typeof fallback !== "string")
+    setPerson({ id: fallback.id, legacy: false });
   const recipient =
     explicit ??
     (person === undefined || person?.legacy ? choices[0] : undefined);

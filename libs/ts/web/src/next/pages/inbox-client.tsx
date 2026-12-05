@@ -296,6 +296,7 @@ export function InboxClient({
   scope,
   data,
   frame,
+  spacesComplete,
   displayTimeZone,
   filters,
   permissions,
@@ -306,6 +307,7 @@ export function InboxClient({
   scope: InboxScope;
   data: InboxData;
   frame: FrameData;
+  spacesComplete: boolean;
   displayTimeZone: string;
   filters: InboxFilters;
   permissions: ReadonlySet<string>;
@@ -405,9 +407,24 @@ export function InboxClient({
         ? rows.find((item) => "row" in item && item.row.state === "open")
         : rows[0]
       : undefined);
-  const detail =
-    currentWindow && focus?.source === selected ? focus?.detail : undefined;
   const selectedId = selected ? itemId(selected) : undefined;
+  const selectedSpace =
+    selected && "row" in selected ? selected.row.space : null;
+  const lostSelectedSpace =
+    selectedSpace !== null &&
+    (!permissions.has("read_content") ||
+      (spacesComplete &&
+        !frame.spaces.some(({ id }) => id === selectedSpace.id)));
+  if (
+    lostSelectedSpace &&
+    focus?.detail.kind === "request" &&
+    focus.detail.row.id === selectedId
+  )
+    setFocus(undefined);
+  const detail =
+    currentWindow && !lostSelectedSpace && focus?.source === selected
+      ? focus?.detail
+      : undefined;
 
   function publishWindow(next: typeof windowState) {
     latest.current = next;
@@ -420,7 +437,7 @@ export function InboxClient({
   }, [selected]);
 
   useEffect(() => {
-    if (!currentWindow || !selected) return;
+    if (!currentWindow || !selected || lostSelectedSpace) return;
     let active = true;
     const generation = focusSequence.current;
     void networkResult(
@@ -449,7 +466,15 @@ export function InboxClient({
     return () => {
       active = false;
     };
-  }, [focusInbox, scope, selected, focusAttempt, currentWindow, current]);
+  }, [
+    focusInbox,
+    scope,
+    selected,
+    focusAttempt,
+    currentWindow,
+    current,
+    lostSelectedSpace,
+  ]);
 
   const [agentsFrom, setAgentsFrom] = useState<InboxData>();
   if (agentsFrom !== current) {
@@ -1379,6 +1404,7 @@ export function InboxClient({
     focusedRow ?? (selected && "row" in selected ? selected.row : undefined);
   const editor = editorRow?.state === "open" &&
     windowState.matches &&
+    !lostSelectedSpace &&
     !(focusError?.source === selected && focusError?.missing) &&
     (focusedRow === undefined || focusedRequest?.canDecide) &&
     (!editorRow.space || permissions.has("read_content")) && {
@@ -1400,6 +1426,7 @@ export function InboxClient({
     };
   const focusedActivity =
     !matched &&
+    !lostSelectedSpace &&
     selection &&
     selected &&
     !(focusError?.source === selected && focusError.missing)
