@@ -4,6 +4,7 @@ use sea_orm::{
 };
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::stored_id;
 use crate::entity::space_task_result::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -23,7 +24,7 @@ impl<C: ConnectionTrait> TaskResultRepository<'_, C> {
         before: Option<i64>,
         limit: u64,
     ) -> Result<Vec<Model>, DbErr> {
-        let mut query = Entity::find().filter(Column::TaskId.eq(task_id));
+        let mut query = Entity::find().filter(Column::TaskId.eq(stored_id(task_id)));
         if let Some(before) = before {
             query = query.filter(Column::Version.lt(before));
         }

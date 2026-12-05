@@ -5,6 +5,7 @@ use lorebay_types::{decode_cursor, encode_cursor, sha256_hex};
 use serde::Serialize;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::wire_time;
 use crate::entity::space_knowledge;
 use crate::operation::OperationAccess;
 use crate::repository::{
@@ -49,12 +50,15 @@ pub async fn list_knowledge_versions(
     state
         .run_read(async |handle| {
             let entry = history_entry(state, handle, caller, space, &target).await?;
-            let version = format!("knowledge-versions-v1:{}", sha256_hex(&entry.id));
+            let version = format!(
+                "knowledge-versions-v1:{}",
+                sha256_hex(&entry.id.to_string())
+            );
             let before = cursor_number(&options, caller, &version)?;
             let mut rows = KnowledgeVersionRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .list(&entry.id, before, options.page_size + 1)
+                .list(&entry.id.to_string(), before, options.page_size + 1)
                 .await?;
             let has_more = rows.len() > options.page_size as usize;
             rows.truncate(options.page_size as usize);
@@ -65,7 +69,7 @@ pub async fn list_knowledge_versions(
             let names = person_names(
                 &caller.tenant_id,
                 handle,
-                rows.iter().map(|row| row.applied_by.clone()).collect(),
+                rows.iter().map(|row| row.applied_by.to_string()).collect(),
             )
             .await?;
             Ok(Page {
@@ -92,7 +96,7 @@ pub async fn read_knowledge_version(
             let version = KnowledgeVersionRepository::builder()
                 .connection(handle.transaction())
                 .build()
-                .find_by_number(&entry.id, version)
+                .find_by_number(&entry.id.to_string(), version)
                 .await?
                 .ok_or(KnowledgeError::VersionNotFound)?;
             named_entry(&caller.tenant_id, handle, entry, version).await
@@ -126,7 +130,7 @@ pub async fn list_deleted_knowledge(
             let names = person_names(
                 &caller.tenant_id,
                 handle,
-                rows.iter().map(|row| row.applied_by.clone()).collect(),
+                rows.iter().map(|row| row.applied_by.to_string()).collect(),
             )
             .await?;
             Ok(Page {
@@ -149,7 +153,7 @@ async fn history_space(
     let access = OperationAccess::Read(state, handle);
     let space = check_space(access, caller, space, READ_ROLES).await?;
     caller.person()?;
-    Ok(space.space.id)
+    Ok(space.space.id.to_string())
 }
 
 async fn history_entry(
@@ -202,8 +206,8 @@ fn named_version(
     Ok(KnowledgeVersion {
         version: row.version,
         kind: KnowledgeVersionKind::try_from(row.kind.as_str())?,
-        applied_by: person_name(names, &row.applied_by)?,
-        applied_at: row.created_at,
+        applied_by: person_name(names, &row.applied_by.to_string())?,
+        applied_at: wire_time(row.created_at),
         request_key: row
             .person_request_number
             .map(|number| format_key("RQ", number)),
@@ -217,8 +221,8 @@ fn deleted_entry(
     Ok(DeletedKnowledgeEntry {
         key: format_key("KN", row.number),
         name: row.name,
-        deleted_by: person_name(names, &row.applied_by)?,
-        deleted_at: row.deleted_at,
+        deleted_by: person_name(names, &row.applied_by.to_string())?,
+        deleted_at: wire_time(row.deleted_at),
     })
 }
 

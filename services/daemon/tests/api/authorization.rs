@@ -155,6 +155,7 @@ async fn read_authorization_request_fails_when_unused_client_was_removed() {
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
+    server.approve_code("lorebay-cli", None).await;
     let input = authorization_request(&unused, TOKEN_REDIRECT_URI, &server);
     assert_eq!(
         operation(&server, &read_path(), input.clone(), Some(&person))

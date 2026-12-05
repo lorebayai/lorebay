@@ -28,7 +28,7 @@ lorebay-server = { workspace = true, features = ["sqlite", "postgres"] }
 lorebay-storage.workspace = true
 lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
-sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres"] }
+sea-orm = { workspace = true, features = ["sqlx-sqlite", "sqlx-postgres", "with-chrono", "with-uuid"] }
 serde.workspace = true
 # Select the system trust store for SeaORM's SQLx TLS connections.
 sqlx = { workspace = true, features = ["tls-rustls-aws-lc-rs-native-roots"] }
@@ -39,12 +39,14 @@ url.workspace = true
 
 [dev-dependencies]
 argon2.workspace = true
+chrono.workspace = true
 lorebay-database = { workspace = true, features = ["postgres", "sqlite"] }
 lorebay-testkit.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["process"] }
+uuid.workspace = true
 
 [[test]]
 name = "api"

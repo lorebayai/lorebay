@@ -1,5 +1,8 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, text, text_null};
+use sea_orm_migration::schema::{
+    big_integer, big_integer_null, text, text_null, timestamp_with_time_zone,
+    timestamp_with_time_zone_null, uuid, uuid_null,
+};
 
 use super::identifiers::*;
 use super::index;
@@ -37,28 +40,28 @@ impl MigrationTrait for Migration {
 fn person_request() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpacePersonRequest::Table)
-        .col(text(SpacePersonRequest::Id).primary_key())
-        .col(text(SpacePersonRequest::SpaceId))
+        .col(uuid(SpacePersonRequest::Id).primary_key())
+        .col(uuid(SpacePersonRequest::SpaceId))
         .col(big_integer(SpacePersonRequest::Number))
         .col(text(SpacePersonRequest::Action))
-        .col(text_null(SpacePersonRequest::KnowledgeId))
+        .col(uuid_null(SpacePersonRequest::KnowledgeId))
         .col(big_integer_null(SpacePersonRequest::BaseVersion))
         .col(text_null(SpacePersonRequest::BaseName))
         .col(big_integer(SpacePersonRequest::Revision).default(1))
         .col(text_null(SpacePersonRequest::ReviserAgentName))
-        .col(text_null(SpacePersonRequest::RevisedBy))
-        .col(big_integer_null(SpacePersonRequest::RevisedAt))
+        .col(uuid_null(SpacePersonRequest::RevisedBy))
+        .col(timestamp_with_time_zone_null(SpacePersonRequest::RevisedAt))
         .col(text_null(SpacePersonRequest::NewName))
         .col(text_null(SpacePersonRequest::NewSummary))
         .col(text_null(SpacePersonRequest::NewContent))
-        .col(text(SpacePersonRequest::RequestedBy))
+        .col(uuid(SpacePersonRequest::RequestedBy))
         .col(text_null(SpacePersonRequest::RequesterAgentName))
-        .col(text_null(SpacePersonRequest::FromTaskId))
+        .col(uuid_null(SpacePersonRequest::FromTaskId))
         .col(text(SpacePersonRequest::Status))
-        .col(text_null(SpacePersonRequest::DecidedBy))
-        .col(big_integer_null(SpacePersonRequest::DecidedAt))
+        .col(uuid_null(SpacePersonRequest::DecidedBy))
+        .col(timestamp_with_time_zone_null(SpacePersonRequest::DecidedAt))
         .col(text_null(SpacePersonRequest::RejectReason))
-        .col(big_integer(SpacePersonRequest::CreatedAt))
+        .col(timestamp_with_time_zone(SpacePersonRequest::CreatedAt))
         .index(
             Index::create()
                 .name("space_person_request_space_number")
@@ -159,15 +162,15 @@ fn person_request_action() -> Condition {
 fn knowledge_version() -> TableCreateStatement {
     Table::create()
         .table(SpaceKnowledgeVersion::Table)
-        .col(text(SpaceKnowledgeVersion::Id).primary_key())
-        .col(text(SpaceKnowledgeVersion::KnowledgeId))
+        .col(uuid(SpaceKnowledgeVersion::Id).primary_key())
+        .col(uuid(SpaceKnowledgeVersion::KnowledgeId))
         .col(big_integer(SpaceKnowledgeVersion::Version))
         .col(text(SpaceKnowledgeVersion::Kind))
         .col(text_null(SpaceKnowledgeVersion::Content))
         .col(text_null(SpaceKnowledgeVersion::Summary))
-        .col(text(SpaceKnowledgeVersion::AppliedBy))
-        .col(text_null(SpaceKnowledgeVersion::PersonRequestId))
-        .col(big_integer(SpaceKnowledgeVersion::CreatedAt))
+        .col(uuid(SpaceKnowledgeVersion::AppliedBy))
+        .col(uuid_null(SpaceKnowledgeVersion::PersonRequestId))
+        .col(timestamp_with_time_zone(SpaceKnowledgeVersion::CreatedAt))
         .index(
             Index::create()
                 .name("space_knowledge_version_knowledge_version")

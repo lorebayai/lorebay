@@ -1,5 +1,8 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, text, text_null, text_uniq};
+use sea_orm_migration::schema::{
+    big_integer, text, text_null, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+    uuid_null, uuid_uniq,
+};
 
 use super::identifiers::*;
 use super::index;
@@ -41,29 +44,29 @@ impl MigrationTrait for Migration {
 fn task() -> TableCreateStatement {
     let mut table = Table::create()
         .table(SpaceTask::Table)
-        .col(text(SpaceTask::Id).primary_key())
-        .col(text(SpaceTask::SpaceId))
+        .col(uuid(SpaceTask::Id).primary_key())
+        .col(uuid(SpaceTask::SpaceId))
         .col(big_integer(SpaceTask::Number))
-        .col(text_uniq(SpaceTask::RandomId))
-        .col(text(SpaceTask::PersonId))
+        .col(uuid_uniq(SpaceTask::RandomId))
+        .col(uuid(SpaceTask::PersonId))
         .col(text_null(SpaceTask::AgentName))
         .col(text_null(SpaceTask::Holder))
-        .col(text_null(SpaceTask::PlannerPersonId))
+        .col(uuid_null(SpaceTask::PlannerPersonId))
         .col(text_null(SpaceTask::PlannerAgentName))
         .col(text_null(SpaceTask::StateReason))
-        .col(text(SpaceTask::StateChangedBy))
+        .col(uuid(SpaceTask::StateChangedBy))
         .col(text_null(SpaceTask::StateChangedAgentName))
-        .col(big_integer(SpaceTask::StateChangedAt))
-        .col(text_null(SpaceTask::WaitingRequestId))
+        .col(timestamp_with_time_zone(SpaceTask::StateChangedAt))
+        .col(uuid_null(SpaceTask::WaitingRequestId))
         .col(big_integer(SpaceTask::WorkRecorded).default(0))
-        .col(big_integer(SpaceTask::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceTask::CreatedAt))
         .col(text(SpaceTask::Title))
         .col(text(SpaceTask::State))
         .col(text(SpaceTask::Result).default(""))
         .col(big_integer(SpaceTask::ResultVersion).default(0))
-        .col(big_integer_null(SpaceTask::StartedAt))
-        .col(big_integer_null(SpaceTask::EndedAt))
-        .col(big_integer(SpaceTask::LastActivityAt))
+        .col(timestamp_with_time_zone_null(SpaceTask::StartedAt))
+        .col(timestamp_with_time_zone_null(SpaceTask::EndedAt))
+        .col(timestamp_with_time_zone(SpaceTask::LastActivityAt))
         .index(
             Index::create()
                 .name("space_task_space_number")
@@ -114,13 +117,13 @@ fn task_checks(table: &mut TableCreateStatement) {
 fn task_result() -> TableCreateStatement {
     Table::create()
         .table(SpaceTaskResult::Table)
-        .col(text(SpaceTaskResult::Id).primary_key())
-        .col(text(SpaceTaskResult::TaskId))
+        .col(uuid(SpaceTaskResult::Id).primary_key())
+        .col(uuid(SpaceTaskResult::TaskId))
         .col(big_integer(SpaceTaskResult::Version))
         .col(text(SpaceTaskResult::Result))
-        .col(text(SpaceTaskResult::PersonId))
+        .col(uuid(SpaceTaskResult::PersonId))
         .col(text(SpaceTaskResult::AgentName))
-        .col(big_integer(SpaceTaskResult::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceTaskResult::CreatedAt))
         .index(
             Index::create()
                 .name("space_task_result_task_version")
@@ -140,11 +143,11 @@ fn task_result() -> TableCreateStatement {
 fn checkpoint() -> TableCreateStatement {
     Table::create()
         .table(SpaceCheckpoint::Table)
-        .col(text(SpaceCheckpoint::Id).primary_key())
-        .col(text(SpaceCheckpoint::TaskId))
+        .col(uuid(SpaceCheckpoint::Id).primary_key())
+        .col(uuid(SpaceCheckpoint::TaskId))
         .col(text(SpaceCheckpoint::AgentName))
         .col(text(SpaceCheckpoint::Content))
-        .col(big_integer(SpaceCheckpoint::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceCheckpoint::CreatedAt))
         .foreign_key(
             ForeignKey::create()
                 .from(SpaceCheckpoint::Table, SpaceCheckpoint::TaskId)

@@ -101,7 +101,7 @@ pub async fn resolve_space(
 ) -> Result<SpaceReference, SpaceAccessError> {
     let space = tenant_space(transaction, caller, key).await?;
     Ok(SpaceReference {
-        id: space.id,
+        id: space.id.to_string(),
         number: space.number,
     })
 }
@@ -144,8 +144,8 @@ pub(super) async fn check_space(
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
     let handle = access.handle();
     let space = tenant_space(handle.transaction(), caller, key).await?;
-    access.check_space(&space.id)?;
-    let role = role_in_space(access.state(), handle, caller, &space.id)
+    access.check_space(&space.id.to_string())?;
+    let role = role_in_space(access.state(), handle, caller, &space.id.to_string())
         .await?
         .ok_or(SpaceAccessError::NotFound)?;
     if !allowed_roles.contains(&role) {

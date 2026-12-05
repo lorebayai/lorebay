@@ -16,6 +16,50 @@ use tokio::time::{sleep, timeout};
 const WAIT: Duration = Duration::from_secs(10);
 
 #[tokio::test]
+async fn postgres_schema_uses_uuid_and_timestamptz() {
+    let fixture = Fixture::open(DbBackend::Postgres).await;
+    migrate(&fixture.database, OssMigrator, HostMigrations::default())
+        .await
+        .unwrap();
+    let columns = fixture
+        .database
+        .query_all(
+            Query::select()
+                .columns([
+                    Alias::new("table_name"),
+                    Alias::new("column_name"),
+                    Alias::new("data_type"),
+                ])
+                .from((Alias::new("information_schema"), Alias::new("columns")))
+                .and_where(Expr::col(Alias::new("table_schema")).eq("public")),
+        )
+        .await
+        .unwrap();
+    assert!(!columns.is_empty());
+    for row in columns {
+        let table: String = row.try_get("", "table_name").unwrap();
+        let column: String = row.try_get("", "column_name").unwrap();
+        let data_type: String = row.try_get("", "data_type").unwrap();
+        if table == "lorebay_migration" && column == "applied_at" {
+            continue;
+        }
+        let expected = if table == "erasure_journal_mark" && column == "id" {
+            Some("boolean")
+        } else if column == "id" || column.ends_with("_id") || column.ends_with("_by") {
+            Some("uuid")
+        } else if column.ends_with("_at") || column.ends_with("_until") {
+            Some("timestamp with time zone")
+        } else {
+            None
+        };
+        if let Some(expected) = expected {
+            assert_eq!(data_type, expected, "{table}.{column}");
+        }
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn one_migration_lock_one_ordered_run() {
     for backend in [DbBackend::Sqlite, DbBackend::Postgres] {
         let fixture = Fixture::open(backend).await;

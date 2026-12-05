@@ -1,6 +1,7 @@
 use sea_orm::{ActiveModelTrait, ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter};
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::stored_time;
 use crate::entity::refresh_token_history::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -13,7 +14,7 @@ impl<C: ConnectionTrait> RefreshTokenHistoryRepository<'_, C> {
     pub async fn by_hash(&self, hash: &str, now: i64) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TokenHash.eq(hash))
-            .filter(Column::ExpiresAt.gt(now))
+            .filter(Column::ExpiresAt.gt(stored_time(now)?))
             .one(self.connection)
             .await
     }
@@ -25,7 +26,7 @@ impl<C: ConnectionTrait> RefreshTokenHistoryRepository<'_, C> {
 
     pub async fn delete_expired(&self, now: i64) -> Result<u64, DbErr> {
         Ok(Entity::delete_many()
-            .filter(Column::ExpiresAt.lte(now))
+            .filter(Column::ExpiresAt.lte(stored_time(now)?))
             .exec(self.connection)
             .await?
             .rows_affected)

@@ -5,10 +5,10 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_knowledge")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
-    #[sea_orm(column_type = "Text", unique_key = "space_knowledge_space_name_key")]
-    pub space_id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    #[sea_orm(unique_key = "space_knowledge_space_name_key")]
+    pub space_id: Uuid,
     #[sea_orm(unique_key = "space_knowledge_space_number")]
     pub number: i64,
     #[sea_orm(column_type = "Text")]
@@ -16,9 +16,9 @@ pub struct Model {
     #[sea_orm(column_type = "Text", unique_key = "space_knowledge_space_name_key")]
     pub name_key: String,
     pub latest_version: i64,
-    pub deleted_at: Option<i64>,
-    pub created_at: i64,
-    pub updated_at: i64,
+    pub deleted_at: Option<DateTimeWithTimeZone>,
+    pub created_at: DateTimeWithTimeZone,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

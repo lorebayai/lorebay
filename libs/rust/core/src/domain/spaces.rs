@@ -8,6 +8,7 @@ use serde::Serialize;
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::{require_stored_id, stored_id, stored_time};
 use crate::entity::space;
 use crate::operation::OperationAccess;
 use crate::repository::{SpaceRepository, TenantRepository};
@@ -169,22 +170,22 @@ pub async fn create_space(
         .insert(space::ActiveModel {
             id: Set(primary_key()),
             number: Set(number),
-            tenant_id: Set(caller.tenant_id.clone()),
+            tenant_id: Set(require_stored_id(&caller.tenant_id)?),
             name: Set(input.name),
             summary: Set(input.summary),
             next_task_number: Set(1),
             next_knowledge_number: Set(1),
             next_agent_file_number: Set(1),
             next_person_request_number: Set(1),
-            created_at: Set(now),
-            updated_at: Set(now),
+            created_at: Set(stored_time(now)?),
+            updated_at: Set(stored_time(now)?),
         })
         .await?;
     let reference = SpaceReference {
-        id: space.id.clone(),
+        id: space.id.to_string(),
         number,
     };
-    write.record(WriteOperation::CreateSpace, Some(space.id.clone()));
+    write.record(WriteOperation::CreateSpace, Some(space.id.to_string()));
     Ok((
         (
             AuthorizedSpace {
@@ -234,14 +235,14 @@ pub async fn list_spaces(
                 .by_ids(ids)
                 .await?
                 .into_iter()
-                .map(|space| (space.id.clone(), space))
+                .map(|space| (space.id.to_string(), space))
                 .collect();
             let items = memberships
                 .into_iter()
                 .filter_map(|membership| {
                     let space = spaces
                         .remove(&membership.space_id)
-                        .filter(|space| space.tenant_id == caller.tenant_id)?;
+                        .filter(|space| Some(space.tenant_id) == stored_id(&caller.tenant_id))?;
                     Some(
                         (
                             AuthorizedSpace {
@@ -291,13 +292,13 @@ pub async fn change_space(
     if let Some(summary) = changes.summary {
         model.summary = Set(summary);
     }
-    model.updated_at = Set(now_millis()?);
+    model.updated_at = Set(stored_time(now_millis()?)?);
     let space = SpaceRepository::builder()
         .connection(write.transaction())
         .build()
         .update(model)
         .await?;
-    write.record(WriteOperation::ChangeSpace, Some(space.id.clone()));
+    write.record(WriteOperation::ChangeSpace, Some(space.id.to_string()));
     Ok((
         AuthorizedSpace {
             space,

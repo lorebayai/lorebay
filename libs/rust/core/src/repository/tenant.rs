@@ -5,6 +5,7 @@ use sea_orm::{
 };
 use typed_builder::TypedBuilder;
 
+use crate::domain::stored::stored_id;
 use crate::entity::space_tenant::{ActiveModel, Column, Entity, Model};
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -15,17 +16,23 @@ pub(crate) struct TenantRepository<'a, C> {
 
 impl<C: ConnectionTrait> TenantRepository<'_, C> {
     pub async fn by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
         Entity::find_by_id(id).one(self.connection).await
     }
 
     pub async fn by_ids(&self, ids: &[String]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
-            .filter(Column::Id.is_in(ids.iter().cloned()))
+            .filter(Column::Id.is_in(ids.iter().filter_map(|id| stored_id(id))))
             .all(self.connection)
             .await
     }
 
     pub async fn lock_by_id(&self, id: &str) -> Result<Option<Model>, DbErr> {
+        let Some(id) = stored_id(id) else {
+            return Ok(None);
+        };
         let mut query = Entity::find_by_id(id);
         if self.connection.get_database_backend() == DbBackend::Postgres {
             query = query.lock_exclusive();
@@ -52,7 +59,7 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
                 Query::update()
                     .table(Entity)
                     .value(counter, Expr::col(counter).add(1))
-                    .and_where(Column::Id.eq(id))
+                    .and_where(Column::Id.eq(stored_id(id)))
                     .and_where(counter.lt(i64::MAX))
                     .returning_col(counter),
             )

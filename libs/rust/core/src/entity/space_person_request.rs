@@ -5,45 +5,40 @@ use sea_orm::entity::prelude::*;
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel)]
 #[sea_orm(table_name = "space_person_request")]
 pub struct Model {
-    #[sea_orm(primary_key, auto_increment = false, column_type = "Text")]
-    pub id: String,
-    #[sea_orm(column_type = "Text", unique_key = "space_person_request_space_number")]
-    pub space_id: String,
+    #[sea_orm(primary_key, auto_increment = false)]
+    pub id: Uuid,
+    #[sea_orm(unique_key = "space_person_request_space_number")]
+    pub space_id: Uuid,
     #[sea_orm(unique_key = "space_person_request_space_number")]
     pub number: i64,
     #[sea_orm(column_type = "Text")]
     pub action: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub knowledge_id: Option<String>,
+    pub knowledge_id: Option<Uuid>,
     pub base_version: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
     pub base_name: Option<String>,
     pub revision: i64,
     #[sea_orm(column_type = "Text", nullable)]
     pub reviser_agent_name: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub revised_by: Option<String>,
-    pub revised_at: Option<i64>,
+    pub revised_by: Option<Uuid>,
+    pub revised_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_name: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_summary: Option<String>,
     #[sea_orm(column_type = "Text", nullable)]
     pub new_content: Option<String>,
-    #[sea_orm(column_type = "Text")]
-    pub requested_by: String,
+    pub requested_by: Uuid,
     #[sea_orm(column_type = "Text", nullable)]
     pub requester_agent_name: Option<String>,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub from_task_id: Option<String>,
+    pub from_task_id: Option<Uuid>,
     #[sea_orm(column_type = "Text")]
     pub status: String,
-    #[sea_orm(column_type = "Text", nullable)]
-    pub decided_by: Option<String>,
-    pub decided_at: Option<i64>,
+    pub decided_by: Option<Uuid>,
+    pub decided_at: Option<DateTimeWithTimeZone>,
     #[sea_orm(column_type = "Text", nullable)]
     pub reject_reason: Option<String>,
-    pub created_at: i64,
+    pub created_at: DateTimeWithTimeZone,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

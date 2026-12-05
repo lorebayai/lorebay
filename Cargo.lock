@@ -2792,6 +2792,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "chrono",
  "futures-util",
  "getrandom 0.4.3",
  "jsonwebtoken",
@@ -2889,6 +2890,7 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.23.1",
+ "chrono",
  "clap",
  "futures-util",
  "lorebay-auth",
@@ -2912,6 +2914,7 @@ dependencies = [
  "tracing",
  "typed-builder",
  "url",
+ "uuid",
 ]
 
 [[package]]

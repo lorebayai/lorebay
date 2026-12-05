@@ -1,5 +1,7 @@
 use std::fmt::Write;
 
+use chrono::DateTime;
+
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -56,7 +58,10 @@ impl Server {
         let database = self.open_database().await;
         let statement = Query::update()
             .table(Alias::new("person_sign_in"))
-            .value(Alias::new("expires_at"), Expr::value(0_i64))
+            .value(
+                Alias::new("expires_at"),
+                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+            )
             .to_owned();
         database.execute(&statement).await.unwrap();
         database.close().await.unwrap();
@@ -194,7 +199,10 @@ impl Server {
         let database = self.open_database().await;
         let statement = Query::update()
             .table(Alias::new(table))
-            .value(Alias::new(column), Expr::value(0_i64))
+            .value(
+                Alias::new(column),
+                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+            )
             .to_owned();
         database.execute(&statement).await.unwrap();
         database.close().await.unwrap();

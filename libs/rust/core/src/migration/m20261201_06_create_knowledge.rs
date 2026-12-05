@@ -1,5 +1,7 @@
 use sea_orm_migration::prelude::*;
-use sea_orm_migration::schema::{big_integer, big_integer_null, text};
+use sea_orm_migration::schema::{
+    big_integer, text, timestamp_with_time_zone, timestamp_with_time_zone_null, uuid,
+};
 use sea_orm_migration::sea_orm::DbBackend;
 
 use super::identifiers::*;
@@ -24,15 +26,15 @@ fn knowledge(backend: DbBackend) -> TableCreateStatement {
     }
     Table::create()
         .table(SpaceKnowledge::Table)
-        .col(text(SpaceKnowledge::Id).primary_key())
-        .col(text(SpaceKnowledge::SpaceId))
+        .col(uuid(SpaceKnowledge::Id).primary_key())
+        .col(uuid(SpaceKnowledge::SpaceId))
         .col(big_integer(SpaceKnowledge::Number))
         .col(text(SpaceKnowledge::Name))
         .col(name_key)
         .col(big_integer(SpaceKnowledge::LatestVersion))
-        .col(big_integer_null(SpaceKnowledge::DeletedAt))
-        .col(big_integer(SpaceKnowledge::CreatedAt))
-        .col(big_integer(SpaceKnowledge::UpdatedAt))
+        .col(timestamp_with_time_zone_null(SpaceKnowledge::DeletedAt))
+        .col(timestamp_with_time_zone(SpaceKnowledge::CreatedAt))
+        .col(timestamp_with_time_zone(SpaceKnowledge::UpdatedAt))
         .index(
             Index::create()
                 .name("space_knowledge_space_number")

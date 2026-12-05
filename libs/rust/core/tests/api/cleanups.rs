@@ -1,3 +1,4 @@
+use chrono::DateTime;
 use futures_util::poll;
 use lorebay_core::{
     AgentFileCleanupError, CleanupResult, LibraryState, remove_abandoned_agent_files,
@@ -49,11 +50,10 @@ impl Kind {
         }
         fixture
             .database
-            .execute(
-                Query::update()
-                    .table(Alias::new("space_agent_file"))
-                    .value(Alias::new("created_at"), Expr::value(0_i64)),
-            )
+            .execute(Query::update().table(Alias::new("space_agent_file")).value(
+                Alias::new("created_at"),
+                Expr::value(DateTime::UNIX_EPOCH.fixed_offset()),
+            ))
             .await
             .unwrap();
         locations
