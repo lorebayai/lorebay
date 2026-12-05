@@ -3,8 +3,7 @@ use std::time::Duration;
 use futures_util::future::join_all;
 use lorebay_http::SERVER_TIMEOUT;
 use reqwest::{Method, RequestBuilder, Response, StatusCode};
-use sea_orm::sea_query::{Alias, LockType, Query};
-use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -19,6 +18,10 @@ use crate::helpers::{
 use crate::tasks::helpers::{SPACE, create, setup, tasks_path};
 
 #[tokio::test]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "SeaQuery has no LOCK TABLE statement"
+)]
 async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres() {
     let (server, person, agent) = setup().await;
     let database = server.open_database().await;
@@ -31,17 +34,15 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     let download = prepare_download(&server, &person, &agent, &task).await;
     let operations = authenticated_operations(&server, &agent, &task).await;
     let lock = database.begin().await.unwrap();
-    lock.query_all(
-        Query::select()
-            .column(Alias::new("id"))
-            .from(Alias::new("space_task"))
-            .lock(LockType::Update),
-    )
+    lock.execute_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "LOCK TABLE space_task IN ACCESS EXCLUSIVE MODE",
+    ))
     .await
     .unwrap();
-    let mut blockers = block_pool(&server, &agent, &task);
+    let mut blockers = block_pool(&server, &agent);
     let observer = server.open_database().await;
-    wait_for_postgres_locks(&observer, 5).await;
+    wait_for_postgres_locks(&observer, 10).await;
     let probes = join_all(
         timeout_requests(&server, &person, &agent, &download)
             .into_iter()
@@ -50,7 +51,7 @@ async fn pool_timeout_returns_retryable_unavailability_and_recovers_on_postgres(
     let (responses, ()) = tokio::join!(probes, refuse_operations(operations));
     lock.rollback().await.unwrap();
     while let Some(response) = blockers.join_next().await {
-        assert_eq!(response.unwrap().status(), StatusCode::CREATED);
+        assert_eq!(response.unwrap().status(), StatusCode::OK);
     }
     for response in responses {
         assert_timeout(response.unwrap()).await;
@@ -138,20 +139,14 @@ async fn refuse_operations(operations: Vec<(TcpStream, Vec<u8>)>) {
     .await;
 }
 
-fn block_pool(server: &Server, agent: &Value, task: &Value) -> JoinSet<Response> {
+fn block_pool(server: &Server, agent: &Value) -> JoinSet<Response> {
     let mut requests = JoinSet::new();
-    for number in 0..5 {
+    for _ in 0..10 {
         let request = server
             .client
-            .post(format!(
-                "http://{}{}/{}/checkpoints",
-                server.address,
-                tasks_path(),
-                task["task_id"].as_str().unwrap()
-            ))
+            .get(format!("http://{}{}", server.address, tasks_path()))
             .bearer_auth(agent["access_token"].as_str().unwrap())
-            .timeout(Duration::from_secs(90))
-            .json(&json!({"content": format!("Blocked checkpoint {number}")}));
+            .timeout(Duration::from_secs(90));
         requests.spawn(async move { request.send().await.unwrap() });
     }
     requests

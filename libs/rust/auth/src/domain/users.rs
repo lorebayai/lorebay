@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
-use lorebay_config::ConfigError;
+use lorebay_config::SectionsError;
 use lorebay_types::Secret;
 use serde::Deserialize;
 use serde_path_to_error::{Error as PathError, Segment};
@@ -66,9 +66,11 @@ impl FileUserStore {
         }
         // A stored hash keeps unknown-user work identical when library defaults change.
         let Some(dummy_hash) = hashes.values().next().cloned() else {
-            return Err(
-                ConfigError::invalid("users_file", "must contain at least one user").into(),
-            );
+            return Err(SectionsError::Invalid {
+                key: "users_file".into(),
+                reason: "must contain at least one user".into(),
+            }
+            .into());
         };
         Ok(Self { hashes, dummy_hash })
     }

@@ -40,21 +40,22 @@ worker calls `lorebay-server`'s local file store.
 
 ### Configuration
 
-- `main` also reads an optional env file, named by the `--dotenv` flag,
-  before the process environment, which wins. `Config` holds, among others,
-  the users file and the data directory.
+- `main` loads `lorebay_server::ServerConfig` from `--config`, `--dotenv`
+  and `LOREBAY__` variables, with process values taking precedence.
 
 ### Startup
 
-- `run` validates Config, then calls `Server::builder` with the mapped
-  server configuration, embedded consent pages, host cleanup workers and
-  MCP server name `lorebayd`.
+- `run` calls `Server::builder` with `ServerConfig`, embedded consent
+  pages, host cleanup workers and MCP server name `lorebayd`.
 - The builder migrates, loads identity and storage, syncs tenant and people,
   starts workers, serves, drains shutdown and closes the database.
 - The daemon registers no host migrations. It maps typed migration refusals
-  to operator recovery messages using Config; Postgres messages include
+  to operator recovery messages using `ServerConfig`; Postgres messages include
   only the database URL's path, never its credentials or full URL.
-- The daemon entry point is `lorebay_daemon::run`. Follow the shared
-  [startup and shutdown contract](../../playbook/topics/rust-services.md#startup-and-shutdown).
+- `lorebayd` departs from the shared startup and shutdown contract: its
+  `main` binds no listener or shutdown future, and `run` takes neither.
+  `run` serves through the builder's `run()`, which binds `listen_address`
+  and stops on SIGINT or SIGTERM.
+- The start helper runs the `lorebayd` binary and stops it with SIGTERM.
 - The helper's test-only forwarder retains the canonical origin across
   restarts without releasing and rebinding the port.

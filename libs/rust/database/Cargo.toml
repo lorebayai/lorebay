@@ -26,6 +26,7 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "time"] }
 tracing.workspace = true
 typed-builder.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 lorebay-testkit.workspace = true

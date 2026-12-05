@@ -37,8 +37,8 @@ async fn abandoned_cleanup_removes_multiple_batches_without_waiting_another_inte
     database.close().await.unwrap();
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
-        config.file_cleanup_interval_seconds = INTERVAL_SECONDS;
-        config.logging.level = "debug".to_owned();
+        config["file_cleanup_interval_seconds"] = serde_json::json!(INTERVAL_SECONDS);
+        config["telemetry"]["log_filter"] = serde_json::json!("debug".to_owned());
     })
     .await;
     let files = server.directory.path().join("data/agent_files");
@@ -83,8 +83,8 @@ async fn orphan_cleanup_removes_multiple_pages_without_waiting_another_interval(
     }
     let directory = server.stop().await;
     let mut server = Server::restart_configured(directory, |config| {
-        config.file_cleanup_interval_seconds = INTERVAL_SECONDS;
-        config.logging.level = "debug".to_owned();
+        config["file_cleanup_interval_seconds"] = serde_json::json!(INTERVAL_SECONDS);
+        config["telemetry"]["log_filter"] = serde_json::json!("debug".to_owned());
     })
     .await;
     assert_eq!(fs::read_dir(&files).unwrap().count(), FILE_COUNT);

@@ -1,4 +1,6 @@
 use std::error::Error;
+#[cfg(feature = "sqlite")]
+use std::io;
 use std::iter::successors;
 use std::time::{Duration, Instant};
 
@@ -146,26 +148,67 @@ impl Database {
         Ok(value)
     }
 
+    /// Starts a database-bounded write without a client-side timeout or slow-write timer.
+    pub async fn begin_write(&self) -> Result<DatabaseTransaction, DbErr> {
+        let transaction = self.begin().await?;
+        if self.backend == Backend::Postgres
+            && let Err(error) = set_postgres_timeout(&transaction, WRITE_BOUND).await
+        {
+            let _ = transaction.rollback().await;
+            return Err(error);
+        }
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            self.sqlite_deadline.set(Some(Instant::now() + WRITE_BOUND));
+        }
+        Ok(transaction)
+    }
+
+    /// Ends database-bounded work with an unbounded commit; no client timeout or slow-write timer.
+    pub async fn commit_write(&self, transaction: DatabaseTransaction) -> Result<(), DbErr> {
+        if let Err(error) = self.prepare_unbounded_commit(&transaction).await {
+            let _ = transaction.rollback().await;
+            return Err(error);
+        }
+        #[cfg(feature = "sqlite")]
+        if self.backend == Backend::Sqlite {
+            self.sqlite_deadline.set(None);
+        }
+        transaction.commit().await
+    }
+
+    async fn prepare_unbounded_commit(
+        &self,
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), DbErr> {
+        match self.backend {
+            Backend::Postgres => {
+                // Deferred triggers run before Postgres disables its transaction timer.
+                set_postgres_timeout(transaction, Duration::ZERO).await
+            }
+            Backend::Sqlite => {
+                // A dropped query future can leave its statement running on SQLite's worker.
+                transaction
+                    .execute(&Query::select().expr(Expr::val(1)).to_owned())
+                    .await?;
+                #[cfg(feature = "sqlite")]
+                if self.sqlite_deadline.expired() {
+                    return Err(DbErr::Query(RuntimeErr::SqlxError(
+                        SqlxError::Io(io::Error::new(io::ErrorKind::TimedOut, DatabaseTimeout))
+                            .into(),
+                    )));
+                }
+                Ok(())
+            }
+        }
+    }
+
     async fn prepare_commit<E>(
         &self,
         transaction: &DatabaseTransaction,
         deadline: Instant,
     ) -> Result<(), WriteError<E>> {
-        let prepare = async {
-            match self.backend {
-                Backend::Postgres => {
-                    // Deferred triggers run before Postgres disables its transaction timer.
-                    set_postgres_timeout(transaction, Duration::ZERO).await
-                }
-                Backend::Sqlite => {
-                    // A dropped query future can leave its statement running on SQLite's worker.
-                    transaction
-                        .execute(&Query::select().expr(Expr::val(1)).to_owned())
-                        .await?;
-                    Ok(())
-                }
-            }
-        };
+        let prepare = self.prepare_unbounded_commit(transaction);
         match timeout_at(deadline.into(), prepare).await {
             Ok(Ok(())) if Instant::now() < deadline => Ok(()),
             Ok(Err(error)) => Err(self.database_failure(error)),
@@ -207,7 +250,7 @@ impl Database {
 pub fn is_database_timeout(error: &(dyn Error + 'static)) -> bool {
     successors(Some(error), |&error| error.source()).any(|error| {
         error.is::<DatabaseTimeout>()
-            || is_pool_timeout(error)
+            || is_runtime_timeout(error)
             || driver_error(error).is_some_and(is_write_timeout)
     })
 }
@@ -255,7 +298,7 @@ async fn set_postgres_timeout(
     Ok(())
 }
 
-fn is_pool_timeout(error: &(dyn Error + 'static)) -> bool {
+fn is_runtime_timeout(error: &(dyn Error + 'static)) -> bool {
     let sqlx = error.downcast_ref::<SqlxError>();
     #[cfg(any(feature = "postgres", feature = "sqlite"))]
     let sqlx = sqlx.or_else(|| sqlx_runtime_error(error));
@@ -266,6 +309,7 @@ fn is_pool_timeout(error: &(dyn Error + 'static)) -> bool {
         error.downcast_ref::<ConnAcquireErr>(),
         Some(ConnAcquireErr::Timeout)
     ) || matches!(sqlx, Some(SqlxError::PoolTimedOut))
+        || matches!(sqlx, Some(SqlxError::Io(error)) if error.get_ref().is_some_and(|source| source.is::<DatabaseTimeout>()))
 }
 
 #[cfg(any(feature = "postgres", feature = "sqlite"))]

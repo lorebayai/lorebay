@@ -1,7 +1,11 @@
-use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
+use lorebay_auth::TENANT_ID;
+use lorebay_core::tenants_by_id;
 use reqwest::{Method, StatusCode};
+use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+
+use crate::tasks::helpers::{SPACE, create, read, space_member, tasks_path};
 
 use super::helpers::{
     Server, TEST_PASSWORD, api, assert_problem, authorize_for, call, create_space, list, list_page,
@@ -200,15 +204,52 @@ async fn sync_people_keeps_old_work_when_user_is_removed_and_readded() {
 }
 
 #[tokio::test]
-async fn startup_keeps_spaces_when_tenant_slug_changes() {
+async fn startup_without_org_keys_creates_the_default_org() {
+    let mut server = Server::configured(|config| {
+        config.as_object_mut().unwrap().remove("org");
+    })
+    .await;
+    let notices = server.startup_org_defaults().await;
+    let messages: Vec<_> = notices
+        .iter()
+        .map(|event| event["message"].as_str())
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "org.slug is not set; using the default team",
+            "org.name is not set; using the default Team",
+        ]
+    );
+    let owner = server.tokens().await;
+    create_space(&server, &owner, "Team", "Shared work").await;
+    assert_org(&server, "Team", "team").await;
+    let directory = server.stop().await;
+    let mut server = Server::restart_configured(directory, |config| {
+        config["org"] = json!({"name": "Acme", "slug": "acme"});
+    })
+    .await;
+    assert!(server.startup_org_defaults().await.is_empty());
+    assert_org(&server, "Acme", "acme").await;
+    let owner = server.tokens().await;
+    assert_eq!(
+        list(&server, &owner, &api("/spaces")).await[0]["name"],
+        "Team"
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn startup_keeps_spaces_when_org_slug_changes() {
     let server = Server::start().await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Team", "Shared work").await;
     let mut directory = server.stop().await;
-    for slug in ["abc", "login-team", "lorebay"] {
-        let server =
-            Server::restart_configured(directory, |config| config.tenant_slug = slug.to_owned())
-                .await;
+    for slug in ["abc", "login-team", "acme"] {
+        let server = Server::restart_configured(directory, |config| {
+            config["org"]["slug"] = json!(slug.to_owned())
+        })
+        .await;
         let owner = server.tokens().await;
         assert_eq!(
             list(&server, &owner, &api("/spaces")).await[0]["name"],
@@ -216,6 +257,13 @@ async fn startup_keeps_spaces_when_tenant_slug_changes() {
         );
         directory = server.stop().await;
     }
+    let server = Server::restart_configured(directory, |config| {
+        config["org"]["slug"] = json!("acme");
+        config["org"]["name"] = json!("Team Two");
+    })
+    .await;
+    assert_org(&server, "Team Two", "acme").await;
+    let directory = server.stop().await;
     let server = Server::restart(directory).await;
     let owner = server.tokens().await;
     create_space(&server, &owner, "Next", "Next space").await;
@@ -224,6 +272,18 @@ async fn startup_keeps_spaces_when_tenant_slug_changes() {
         "SPACE-2"
     );
     server.stop().await;
+}
+
+async fn assert_org(server: &Server, name: &str, slug: &str) {
+    let database = server.open_database().await;
+    let transaction = database.begin().await.unwrap();
+    let orgs = tenants_by_id(&transaction, &[TENANT_ID.to_owned()])
+        .await
+        .unwrap();
+    assert_eq!(orgs[TENANT_ID].name, name);
+    assert_eq!(orgs[TENANT_ID].slug, slug);
+    transaction.commit().await.unwrap();
+    database.close().await.unwrap();
 }
 
 async fn assert_historical_task(server: &Server, owner: &Value, task: &Value) {

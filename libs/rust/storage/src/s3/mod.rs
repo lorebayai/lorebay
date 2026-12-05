@@ -5,6 +5,7 @@ use bytes::Bytes;
 use futures_util::FutureExt;
 use futures_util::future::BoxFuture;
 use lorebay_types::Secret;
+use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
 use crate::{
@@ -18,7 +19,8 @@ mod reader;
 
 /// The `storage.s3.*` keys; `Default` leaves every key unset. With no static key the client
 /// uses the environment's credential chain, and with no region the environment's.
-#[derive(Clone, Debug, Default, TypedBuilder)]
+#[derive(Clone, Debug, Default, Deserialize, TypedBuilder)]
+#[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into, strip_option)))]
 pub struct S3Config {
     pub bucket: Option<String>,

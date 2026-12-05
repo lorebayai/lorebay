@@ -1,21 +1,20 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::env;
-use std::future::Future;
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
-use lorebay_config::ConfigError;
-use lorebay_daemon::{Config, hash_password, run};
+use lorebay_config::{SectionSources, SectionsError};
+use lorebay_daemon::{hash_password, run};
 use lorebay_http::readiness;
-use lorebay_telemetry::init_logging;
+use lorebay_server::ServerConfig;
+use lorebay_telemetry::{ServiceInfo, init};
 use lorebay_types::Secret;
-use tokio::net::TcpListener;
-use tokio::signal::unix::{SignalKind, signal as unix_signal};
 use typed_builder::TypedBuilder;
 
-const CONFIG_ENV_PREFIX: &str = "LOREBAYD__";
+const CONFIG_ENV_PREFIX: &str = "LOREBAY";
+const DEPLOYMENT_ENVIRONMENT: &str = "production";
 
 #[derive(Clone, Debug, Parser, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
@@ -45,43 +44,46 @@ async fn main() -> Result<()> {
     if let Some(Command::HashPassword) = args.command {
         return print_password_hash();
     }
-    let config = Config::load(args.config, args.dotenv, configuration_environment()?)?;
+    let config = ServerConfig::load(
+        &SectionSources::builder()
+            .env_prefix(CONFIG_ENV_PREFIX)
+            .json_file(args.config)
+            .dotenv_file(args.dotenv)
+            .environment(configuration_environment()?)
+            .build(),
+    )?;
     if let Some(Command::Readiness) = args.command {
         return readiness(config.listen_address).await;
     }
-    init_logging(&config.logging)?;
-    let shutdown = shutdown_signal()?;
-    let listener = TcpListener::bind(config.listen_address)
-        .await
-        .context("could not bind listen_address")?;
-    run(config, listener, shutdown).await
+    let _telemetry = init(
+        &ServiceInfo::builder()
+            .name("lorebayd")
+            .version(env!("CARGO_PKG_VERSION"))
+            .environment(DEPLOYMENT_ENVIRONMENT)
+            .build(),
+        &config.telemetry,
+    )?;
+    run(config).await
 }
 
-fn shutdown_signal() -> Result<impl Future<Output = ()> + Send> {
-    let mut interrupt =
-        unix_signal(SignalKind::interrupt()).context("could not register SIGINT")?;
-    let mut terminate =
-        unix_signal(SignalKind::terminate()).context("could not register SIGTERM")?;
-    Ok(async move {
-        tokio::select! {
-            _ = interrupt.recv() => {},
-            _ = terminate.recv() => {},
-        }
-    })
-}
-
-fn configuration_environment() -> Result<HashMap<String, String>, ConfigError> {
+fn configuration_environment() -> Result<BTreeMap<String, String>, SectionsError> {
     env::vars_os()
         .filter_map(|(key, value)| {
             let key = key.to_string_lossy().into_owned();
-            if !key.starts_with(CONFIG_ENV_PREFIX) {
+            if !key
+                .to_ascii_uppercase()
+                .starts_with(&format!("{CONFIG_ENV_PREFIX}__"))
+            {
                 return None;
             }
             Some(
                 value
                     .into_string()
                     .map(|value| (key.clone(), value))
-                    .map_err(|_| ConfigError::invalid(key, "value must be valid UTF-8")),
+                    .map_err(|_| SectionsError::Invalid {
+                        key,
+                        reason: "value must be valid UTF-8".into(),
+                    }),
             )
         })
         .collect()

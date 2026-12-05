@@ -9,7 +9,7 @@ Group=lorebay
 WorkingDirectory=/opt/lorebay
 LoadCredential=users:@USERS@
 ExecStart=/opt/lorebay/lorebayd --config /etc/lorebay/lorebayd.json
-Environment=LOREBAYD__USERS_FILE=%d/users
+Environment=LOREBAY__USERS_FILE=%d/users
 Restart=on-failure
 RestartSec=3
 UMask=0077

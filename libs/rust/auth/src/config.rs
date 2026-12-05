@@ -1,8 +1,10 @@
+use serde::Deserialize;
 use typed_builder::TypedBuilder;
 
-/// The server config's `auth` section.
-#[derive(Clone, Debug, TypedBuilder)]
+/// The server config's `identity` section.
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
+#[serde(default)]
 pub struct Config {
     /// Maximum client-registration attempts per peer address in each window; must be positive.
     #[builder(default = DEFAULT_REGISTRATION_RATE_LIMIT)]

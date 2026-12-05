@@ -1,8 +1,11 @@
+use serde::Deserialize;
+
 #[cfg(feature = "sidecar")]
 pub use sidecar::*;
 
-/// The server config's `renderer` section.
-#[derive(Clone, Debug, Default)]
+/// The server config's `previews` section.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
 pub struct Config {}
 
 #[cfg(feature = "sidecar")]

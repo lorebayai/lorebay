@@ -8,6 +8,9 @@ use sea_orm::{
     SqliteTransactionMode, TransactionOptions, TransactionTrait,
 };
 use sea_orm_migration::{MigratorTrait, MigratorTraitSelf, async_trait};
+use thiserror::Error;
+
+use crate::protected_tables;
 
 /// Postgres transaction-scoped advisory key shared by schema migration callers.
 pub const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
@@ -17,7 +20,23 @@ pub const MIGRATION_LOCK: i64 = 0x6c6f7265626179;
 pub trait MigrationSet: Send + Sync {
     fn history_table(&self) -> DynIden;
 
+    /// Tables a later migration set must not drop, change columns on, or reference with foreign keys.
+    fn protected_tables(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     async fn apply(&self, transaction: &DatabaseTransaction) -> Result<()>;
+}
+
+/// A migration failure or a host's forbidden change to protected tables.
+#[derive(Debug, Error)]
+pub enum MigrateError {
+    #[error("host migration changes OSS table {table}")]
+    ChangesOssTable { table: String },
+    #[error(transparent)]
+    Failed(#[from] anyhow::Error),
+    #[error("host table {table} has a foreign key into OSS table {oss_table}")]
+    ForeignKeyIntoOssTable { table: String, oss_table: String },
 }
 
 #[async_trait::async_trait]
@@ -51,17 +70,8 @@ pub async fn migrate<O: MigrationSet>(
     database: &DatabaseConnection,
     oss: O,
     host: HostMigrations,
-) -> Result<()> {
-    if let Some(host) = &host.0 {
-        let history = (host.history)().to_string();
-        anyhow::ensure!(
-            history != oss.history_table().to_string()
-                && history != "seaql_migrations"
-                && history != "space_migration"
-                && !history.starts_with("lorebay_"),
-            "Host migration history {history} must use the host's own prefix"
-        );
-    }
+) -> Result<(), MigrateError> {
+    check_history(&oss, &host)?;
     let transaction = database
         .begin_with_options(TransactionOptions {
             sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
@@ -69,7 +79,7 @@ pub async fn migrate<O: MigrationSet>(
         })
         .await
         .context("could not begin database migration transaction")?;
-    let result: Result<()> = async {
+    let result: Result<(), MigrateError> = async {
         if database.get_database_backend() == DbBackend::Postgres {
             transaction
                 .query_one(
@@ -81,15 +91,18 @@ pub async fn migrate<O: MigrationSet>(
         }
         oss.apply(&transaction).await?;
         if let Some(host) = host.0 {
-            (host.run)(&transaction).await?;
+            apply_host(&transaction, &oss, host).await?;
         }
         Ok(())
     }
     .await;
     if let Err(error) = result {
-        let error = match error.downcast_ref::<DbErr>() {
-            Some(DbErr::Custom(message)) => Error::msg(message.clone()),
-            _ => error,
+        let error = match error {
+            MigrateError::Failed(error) => match error.downcast_ref::<DbErr>() {
+                Some(DbErr::Custom(message)) => MigrateError::Failed(Error::msg(message.clone())),
+                _ => MigrateError::Failed(error),
+            },
+            error => error,
         };
         // SQLx queues rollback on drop, so startup failure must await it before process exit.
         transaction.rollback().await.with_context(|| {
@@ -101,6 +114,7 @@ pub async fn migrate<O: MigrationSet>(
         .commit()
         .await
         .context("could not commit database migrations")
+        .map_err(MigrateError::from)
 }
 
 type MigrationRun = for<'a> fn(
@@ -111,4 +125,41 @@ type MigrationRun = for<'a> fn(
 struct HostMigrator {
     history: fn() -> DynIden,
     run: MigrationRun,
+}
+
+async fn apply_host(
+    transaction: &DatabaseTransaction,
+    oss: &impl MigrationSet,
+    host: HostMigrator,
+) -> Result<(), MigrateError> {
+    let tables = oss.protected_tables();
+    let guards = protected_tables::install_guards(transaction, tables).await?;
+    let before = protected_tables::snapshot(transaction, tables, &guards).await?;
+    if let Err(error) = (host.run)(transaction).await {
+        return Err(protected_tables::host_error(transaction, error, &before, &guards).await);
+    }
+    let histories = [
+        oss.history_table().to_string(),
+        (host.history)().to_string(),
+    ];
+    protected_tables::check(transaction, before, tables, &histories, &guards).await?;
+    protected_tables::remove_guards(transaction, &guards).await?;
+    Ok(())
+}
+
+fn check_history(oss: &impl MigrationSet, host: &HostMigrations) -> Result<(), MigrateError> {
+    if let Some(host) = &host.0 {
+        let history = (host.history)().to_string();
+        if history == oss.history_table().to_string()
+            || history == "seaql_migrations"
+            || history == "space_migration"
+            || history.starts_with("lorebay_")
+        {
+            return Err(Error::msg(format!(
+                "Host migration history {history} must use the host's own prefix"
+            ))
+            .into());
+        }
+    }
+    Ok(())
 }

@@ -184,9 +184,10 @@ async fn download_file_fails_when_url_is_expired() {
     let agent_file = uploaded(&server, &agent, &task, "a.txt").await;
     let upload = register(&server, &agent, &task).await;
     let directory = server.stop().await;
-    let server =
-        Server::restart_configured(directory, |config| config.upload_url_lifetime_seconds = 1)
-            .await;
+    let server = Server::restart_configured(directory, |config| {
+        config["upload_url_lifetime_seconds"] = json!(1)
+    })
+    .await;
     let download = download_url(&server, &person, SPACE, &agent_file).await;
     assert_problem(
         fetch(&server, upload["upload_url"].as_str().unwrap()).await,

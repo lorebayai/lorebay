@@ -1,35 +1,35 @@
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
+use lorebay_config::{SectionSources, SectionsError, load_sections};
+use lorebay_core::{
+    TENANT_NAME_MAX_BYTES, TENANT_SLUG_MAX_BYTES, TENANT_SLUG_MIN_BYTES, TenantInputError,
+    TenantSlug,
+};
+use lorebay_database::DatabaseOptions;
+use lorebay_types::Secret;
+use serde::Deserialize;
+use tracing_subscriber::EnvFilter;
 use typed_builder::TypedBuilder;
-
-/// The server config's `server` section.
-#[derive(Clone, Debug, TypedBuilder)]
-#[builder(field_defaults(setter(into)))]
-pub struct Config {
-    /// The address the public listener binds.
-    #[builder(default = DEFAULT_BIND)]
-    pub bind: SocketAddr,
-}
+use url::Url;
 
 /// Persistence, public origin, upload settings and each crate's config section.
-#[derive(Clone, Debug, TypedBuilder)]
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[serde(default)]
 #[builder(field_defaults(default = Default::default(), setter(into)))]
 pub struct ServerConfig {
-    // TODO(#347): move persistence settings into the server sections.
-    /// Creates missing parents with mode 0700; holds SQLite, signing keys and local files.
+    /// Creates missing parents with mode 0700; holds signing keys and local files.
     #[builder(default = PathBuf::from(DEFAULT_DATA_DIRECTORY))]
     pub data_directory: PathBuf,
-    /// None opens SQLite in data_directory; a value selects a Postgres database.
-    pub database_url: Option<String>,
+    /// Required SQLite or Postgres connection URL; never included in diagnostic output.
+    pub database_url: Option<Secret<String>>,
+    #[builder(default = DEFAULT_BIND)]
+    /// Public listener address; port 0 picks a free port.
+    pub listen_address: SocketAddr,
     // TODO(#347): replace the single origin with surface bases.
     /// HTTP(S) origin used for authentication metadata and library and file URLs.
     #[builder(default = DEFAULT_PUBLIC_URL.to_owned())]
     pub public_url: String,
-    // TODO(#347): move the tenant slug into the server sections.
-    /// Slug of the tenant the users file's people join; changing it renames that tenant.
-    #[builder(default = DEFAULT_TENANT_SLUG.to_owned())]
-    pub tenant_slug: String,
     /// None uses an empty user list; a path loads a nonempty YAML or JSON users file.
     pub users_file: Option<PathBuf>,
     // TODO(#350): replace signed URLs with BlobStore operations.
@@ -57,21 +57,54 @@ pub struct ServerConfig {
     #[builder(default = DEFAULT_FILE_LIFETIME_SECONDS)]
     pub orphaned_file_lifetime_seconds: u64,
 
-    pub audit: lorebay_audit::Config,
-    pub auth: lorebay_auth::Config,
+    #[builder(default = DEFAULT_FILE_CLEANUP_INTERVAL_SECONDS)]
+    pub file_cleanup_interval_seconds: u64,
+    #[builder(default = DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS)]
+    pub credential_cleanup_interval_seconds: u64,
+    #[builder(default = DEFAULT_UNUSED_CLIENT_LIFETIME_SECONDS)]
+    pub unused_client_lifetime_seconds: u64,
+    pub audit: bool,
+    pub identity: lorebay_auth::Config,
+    #[serde(skip)]
     pub core: lorebay_core::Config,
     pub http: lorebay_http::Config,
     pub jobs: lorebay_jobs::Config,
     pub live: lorebay_live::Config,
     pub notifications: lorebay_notifications::Config,
-    pub renderer: lorebay_renderer::Config,
-    pub server: Config,
+    pub notifier: lorebay_notifications::NotifierConfig,
+    pub previews: lorebay_renderer::Config,
+    pub org: OrgConfig,
+    pub telemetry: lorebay_telemetry::Config,
     pub storage: lorebay_storage::Config,
 }
 
-impl Default for Config {
+/// Bootstrap org, defaulting to Team/team; changing its name or slug renames it at startup.
+#[derive(Clone, Debug, Deserialize, TypedBuilder)]
+#[serde(default)]
+#[builder(field_defaults(default = Default::default(), setter(into)))]
+pub struct OrgConfig {
+    pub name: Option<String>,
+    pub slug: Option<String>,
+    #[serde(default = "bootstrap_enabled")]
+    #[builder(default = true)]
+    pub bootstrap: bool,
+}
+
+impl Default for OrgConfig {
     fn default() -> Self {
-        Self { bind: DEFAULT_BIND }
+        Self::builder().build()
+    }
+}
+
+impl OrgConfig {
+    /// Configured name, or Team when absent.
+    pub fn name_or_default(&self) -> &str {
+        self.name.as_deref().unwrap_or(DEFAULT_ORG_NAME)
+    }
+
+    /// Configured slug, or team when absent.
+    pub fn slug_or_default(&self) -> &str {
+        self.slug.as_deref().unwrap_or(DEFAULT_ORG_SLUG)
     }
 }
 
@@ -81,8 +114,319 @@ impl Default for ServerConfig {
     }
 }
 
+impl ServerConfig {
+    /// Loads defaults, JSON, dotenv and environment, then validates the resulting configuration.
+    pub fn load(sources: &SectionSources) -> Result<Self, SectionsError> {
+        let config: Self = load_sections(sources)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Refuses invalid startup settings, naming keys without revealing their values.
+    pub fn validate(&self) -> Result<(), SectionsError> {
+        self.validate_database_url()?;
+        self.validate_org()?;
+        if self.data_directory.as_os_str().is_empty() {
+            return Err(invalid("data_directory", "must not be empty"));
+        }
+        if self
+            .users_file
+            .as_ref()
+            .is_some_and(|path| path.as_os_str().is_empty())
+        {
+            return Err(invalid("users_file", "a nonempty file path is required"));
+        }
+        if !self.org.bootstrap && self.users_file.is_some() {
+            return Err(invalid(
+                "users_file",
+                "users_file needs the bootstrap org: remove users_file or set org.bootstrap to true",
+            ));
+        }
+        self.validate_durations()?;
+        self.validate_upload()?;
+        self.validate_agent_file_cleanup()?;
+        self.validate_device()?;
+        self.validate_registration()?;
+        EnvFilter::try_new(&self.telemetry.log_filter)
+            .map_err(|_| invalid("telemetry.log_filter", "invalid tracing filter"))?;
+        Ok(())
+    }
+
+    fn validate_durations(&self) -> Result<(), SectionsError> {
+        for (key, value) in [
+            (
+                "identity.access_token_lifetime_seconds",
+                self.identity.access_token_lifetime_seconds,
+            ),
+            (
+                "identity.refresh_token_lifetime_seconds",
+                self.identity.refresh_token_lifetime_seconds,
+            ),
+            (
+                "identity.login_rate_window_seconds",
+                self.identity.login_rate_window_seconds,
+            ),
+            (
+                "credential_cleanup_interval_seconds",
+                self.credential_cleanup_interval_seconds,
+            ),
+            (
+                "unused_client_lifetime_seconds",
+                self.unused_client_lifetime_seconds,
+            ),
+        ] {
+            if !(1..=MAX_DURATION_SECONDS).contains(&value) {
+                return Err(invalid(key, "must be between 1 and 315360000 seconds"));
+            }
+        }
+        if self.identity.login_rate_limit == 0 {
+            return Err(invalid(
+                "identity.login_rate_limit",
+                "must be greater than zero",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_database_url(&self) -> Result<(), SectionsError> {
+        let url = self
+            .database_url
+            .as_ref()
+            .filter(|url| !url.expose().is_empty())
+            .ok_or_else(|| {
+                invalid(
+                    "database_url",
+                    "a SQLite or Postgres connection URL is required",
+                )
+            })?;
+        let options = DatabaseOptions::from_url(url.clone()).map_err(|_| {
+            invalid(
+                "database_url",
+                "expected a sqlite: or postgres:// connection URL with a host or Unix socket",
+            )
+        })?;
+        if options
+            .is_transient()
+            .map_err(|_| invalid("database_url", "invalid SQLite connection URL"))?
+        {
+            return Err(invalid(
+                "database_url",
+                "a persistent database is required; in-memory and temporary databases are unsupported",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_org(&self) -> Result<(), SectionsError> {
+        let slug_reason = format!(
+            "use a nonreserved slug of {TENANT_SLUG_MIN_BYTES} to {TENANT_SLUG_MAX_BYTES} lowercase ASCII letters, digits or hyphens"
+        );
+        if let Some(slug) = &self.org.slug {
+            TenantSlug::try_from(slug.clone()).map_err(|_| invalid("org.slug", slug_reason))?;
+        }
+        match &self.org.name {
+            Some(name) if name.trim().is_empty() => {
+                return Err(invalid("org.name", TenantInputError::EmptyName.to_string()));
+            }
+            Some(name) if name.len() > TENANT_NAME_MAX_BYTES => {
+                return Err(invalid(
+                    "org.name",
+                    TenantInputError::NameTooLong.to_string(),
+                ));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn validate_agent_file_cleanup(&self) -> Result<(), SectionsError> {
+        for (key, value) in [
+            (
+                "file_cleanup_interval_seconds",
+                self.file_cleanup_interval_seconds,
+            ),
+            (
+                "upload_idle_timeout_seconds",
+                self.upload_idle_timeout_seconds,
+            ),
+            (
+                "abandoned_file_lifetime_seconds",
+                self.abandoned_file_lifetime_seconds,
+            ),
+            (
+                "orphaned_file_lifetime_seconds",
+                self.orphaned_file_lifetime_seconds,
+            ),
+        ] {
+            if !(1..=MAX_DURATION_SECONDS).contains(&value) {
+                return Err(invalid(key, "must be between 1 and 315360000 seconds"));
+            }
+        }
+        for (key, value) in [
+            (
+                "abandoned_file_lifetime_seconds",
+                self.abandoned_file_lifetime_seconds,
+            ),
+            (
+                "orphaned_file_lifetime_seconds",
+                self.orphaned_file_lifetime_seconds,
+            ),
+        ] {
+            if value <= self.upload_url_lifetime_seconds {
+                return Err(invalid(
+                    key,
+                    "must be longer than upload_url_lifetime_seconds",
+                ));
+            }
+        }
+        if self.orphaned_file_lifetime_seconds <= self.upload_idle_timeout_seconds {
+            return Err(invalid(
+                "orphaned_file_lifetime_seconds",
+                "must be longer than upload_idle_timeout_seconds",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_upload(&self) -> Result<(), SectionsError> {
+        if !(1..=MAX_DURATION_SECONDS).contains(&self.upload_url_lifetime_seconds) {
+            return Err(invalid(
+                "upload_url_lifetime_seconds",
+                "must be between 1 and 315360000 seconds",
+            ));
+        }
+        if !(1..=MAX_UPLOAD_SIZE_BYTES).contains(&self.upload_size_limit_bytes) {
+            return Err(invalid(
+                "upload_size_limit_bytes",
+                "must be between 1 and 5000000000 bytes",
+            ));
+        }
+        if self.upload_concurrency_limit == 0 {
+            return Err(invalid("upload_concurrency_limit", "must be positive"));
+        }
+        Ok(())
+    }
+
+    fn validate_device(&self) -> Result<(), SectionsError> {
+        for (key, value) in [
+            (
+                "identity.device_request_lifetime_seconds",
+                self.identity.device_request_lifetime_seconds,
+            ),
+            (
+                "identity.device_poll_interval_seconds",
+                self.identity.device_poll_interval_seconds,
+            ),
+            (
+                "identity.device_rate_window_seconds",
+                self.identity.device_rate_window_seconds,
+            ),
+            (
+                "identity.device_verification_rate_window_seconds",
+                self.identity.device_verification_rate_window_seconds,
+            ),
+        ] {
+            if !(1..=MAX_DURATION_SECONDS).contains(&value) {
+                return Err(invalid(key, "must be between 1 and 315360000 seconds"));
+            }
+        }
+        if self.identity.device_poll_interval_seconds
+            >= self.identity.device_request_lifetime_seconds
+        {
+            return Err(invalid(
+                "identity.device_poll_interval_seconds",
+                "must be shorter than device_request_lifetime_seconds",
+            ));
+        }
+        for (key, value) in [
+            (
+                "identity.device_rate_limit",
+                self.identity.device_rate_limit,
+            ),
+            (
+                "identity.device_verification_rate_limit",
+                self.identity.device_verification_rate_limit,
+            ),
+        ] {
+            if value == 0 {
+                return Err(invalid(key, "must be positive"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_registration(&self) -> Result<(), SectionsError> {
+        self.validate_public_url()?;
+        self.validate_registration_limits()?;
+        if self.identity.registration_rate_limit == 0 {
+            return Err(invalid(
+                "identity.registration_rate_limit",
+                "must be positive",
+            ));
+        }
+        if self.identity.registration_rate_window_seconds == 0 {
+            return Err(invalid(
+                "identity.registration_rate_window_seconds",
+                "must be positive",
+            ));
+        }
+        Ok(())
+    }
+
+    fn validate_registration_limits(&self) -> Result<(), SectionsError> {
+        for (key, value) in [
+            (
+                "identity.registration_client_name_max_bytes",
+                self.identity.registration_client_name_max_bytes,
+            ),
+            (
+                "identity.registration_redirect_uri_limit",
+                self.identity.registration_redirect_uri_limit,
+            ),
+            (
+                "identity.registration_redirect_uri_max_bytes",
+                self.identity.registration_redirect_uri_max_bytes,
+            ),
+            (
+                "identity.registration_body_limit_bytes",
+                self.identity.registration_body_limit_bytes,
+            ),
+        ] {
+            if value == 0 {
+                return Err(invalid(key, "must be positive"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_public_url(&self) -> Result<(), SectionsError> {
+        let invalid = || {
+            invalid(
+                "public_url",
+                "expected an HTTP(S) origin without credentials, path, query or fragment",
+            )
+        };
+        let url = Url::parse(&self.public_url).map_err(|_| invalid())?;
+        if !matches!(url.scheme(), "http" | "https")
+            || !url.has_host()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.path() != "/"
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || self.public_url != url.origin().ascii_serialization()
+                && self.public_url != format!("{}/", url.origin().ascii_serialization())
+        {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
 const DEFAULT_BIND: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8080);
 const DEFAULT_DATA_DIRECTORY: &str = "data";
+const DEFAULT_ORG_NAME: &str = "Team";
+const DEFAULT_ORG_SLUG: &str = "team";
 const DEFAULT_PUBLIC_URL: &str = "http://127.0.0.1:8080";
 const DEFAULT_UPLOAD_URL_LIFETIME_SECONDS: u64 = 900;
 const MAX_UPLOAD_SIZE_BYTES: u64 = 5_000_000_000;
@@ -90,4 +434,19 @@ const DEFAULT_UPLOAD_CONCURRENCY_LIMIT: u32 = 4;
 const DEFAULT_UPLOAD_IDLE_TIMEOUT_SECONDS: u64 = 30;
 const DEFAULT_FILE_LIFETIME_SECONDS: u64 = 86_400;
 
-const DEFAULT_TENANT_SLUG: &str = "lorebay";
+const MAX_DURATION_SECONDS: u64 = 315_360_000;
+
+fn bootstrap_enabled() -> bool {
+    true
+}
+
+const DEFAULT_FILE_CLEANUP_INTERVAL_SECONDS: u64 = 3600;
+const DEFAULT_CREDENTIAL_CLEANUP_INTERVAL_SECONDS: u64 = 300;
+const DEFAULT_UNUSED_CLIENT_LIFETIME_SECONDS: u64 = 2_592_000;
+
+fn invalid(key: impl Into<String>, reason: impl Into<String>) -> SectionsError {
+    SectionsError::Invalid {
+        key: key.into(),
+        reason: reason.into(),
+    }
+}

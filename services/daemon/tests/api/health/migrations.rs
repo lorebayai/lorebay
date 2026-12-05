@@ -54,7 +54,7 @@ async fn startup_refuses_unknown_migration_without_changing_database() {
             error,
             "Error: Database holds migration m20990101_99_unknown, which this build doesn't have; it was written by a newer build.\n"
         );
-        assert!(!error.contains("lorebayd ready"), "{error}");
+        super::assert_no_ready_log(&output.stdout);
         assert_eq!(directory_contents(&data), before);
         let database = directory.open_database().await;
         assert_eq!(table_names(&database).await, before_tables);
@@ -131,10 +131,7 @@ async fn assert_exact_earlier_release_refusal(directory: &Directory) {
             url.path().trim_start_matches('/')
         )
     } else {
-        format!(
-            "Data directory {} was written by an earlier release. Delete it and restart with an empty data directory; the users file recreates the accounts.",
-            data.display()
-        )
+        "The SQLite database selected by database_url was written by an earlier release. Start with an empty SQLite database; the users file recreates the accounts.".to_owned()
     };
     let error = String::from_utf8(output.stderr).unwrap();
     assert_eq!(error, format!("Error: {expected}\n"));

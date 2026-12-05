@@ -62,7 +62,6 @@ impl Debug for SectionSources {
     }
 }
 
-// TODO(#347): the server loads its config here, and `load_config` goes.
 /// Loads JSON, dotenv and supplied environment over serde defaults, rejecting unknown nested keys.
 ///
 /// `T` is built from plain structs, unit-variant enums, maps, lists and scalars; a choice with data is a struct with a unit-enum `kind` field beside its data fields.

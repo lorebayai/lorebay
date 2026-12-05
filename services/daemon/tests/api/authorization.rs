@@ -138,7 +138,8 @@ async fn read_authorization_request_fails_when_redirect_uri_is_not_registered() 
 
 #[tokio::test]
 async fn read_authorization_request_fails_when_unused_client_was_removed() {
-    let server = Server::configured(|config| config.credential_cleanup_interval_seconds = 1).await;
+    let server =
+        Server::configured(|config| config["credential_cleanup_interval_seconds"] = json!(1)).await;
     let unused = server.register_client("Unused").await;
     let revoked = server.authorize_agent("Revoked").await;
     let pending = server.register_client("Pending").await;
@@ -293,7 +294,7 @@ async fn read_authorization_request_fails_when_client_is_unknown() {
 #[tokio::test]
 async fn decide_authorization_returns_redirect_with_code_when_person_approves() {
     let server = Server::configured(|config| {
-        config.public_url = "https://lorebay.test:8443/".to_owned();
+        config["public_url"] = json!("https://lorebay.test:8443/".to_owned());
     })
     .await;
     let mut input = registered_request(&server).await;
@@ -408,7 +409,7 @@ async fn decide_authorization_fails_when_agent_name_is_too_long() {
 #[tokio::test]
 async fn decide_authorization_returns_access_denied_redirect_when_person_declines() {
     let server = Server::configured(|config| {
-        config.public_url = "https://lorebay.test:8443/".to_owned();
+        config["public_url"] = json!("https://lorebay.test:8443/".to_owned());
     })
     .await;
     let mut input = registered_request(&server).await;

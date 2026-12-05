@@ -1,8 +1,7 @@
 use lorebay_core::{Page, PageOptions};
+use lorebay_database::Database;
 use lorebay_types::{decode_cursor, encode_cursor};
-use sea_orm::{
-    DatabaseConnection, DbErr, SqliteTransactionMode, TransactionOptions, TransactionTrait,
-};
+use sea_orm::{DatabaseConnection, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -82,17 +81,12 @@ pub(crate) async fn list(
 }
 
 pub(crate) async fn revoke(
-    database: &DatabaseConnection,
+    database: &Database,
     caller: &VerifiedCaller,
     name: &str,
 ) -> Result<(), AgentError> {
     caller.person()?;
-    let transaction = database
-        .begin_with_options(TransactionOptions {
-            sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
-            ..Default::default()
-        })
-        .await?;
+    let transaction = database.begin_write().await?;
     let deleted = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()
@@ -101,7 +95,7 @@ pub(crate) async fn revoke(
     if deleted == 0 {
         return Err(AgentError::NotFound(name.to_owned()));
     }
-    transaction.commit().await?;
+    database.commit_write(transaction).await?;
     Ok(())
 }
 

@@ -123,7 +123,6 @@ impl Drop for TelemetryGuard {
     }
 }
 
-// TODO(#347): the server starts telemetry here, and `init_logging` goes.
 /// Installs the subscriber and `log` bridge once per process, plus the meter provider when export is enabled.
 pub fn init(service: &ServiceInfo, config: &Config) -> Result<TelemetryGuard, TelemetryError> {
     let telemetry = Telemetry::start(service, config)?;

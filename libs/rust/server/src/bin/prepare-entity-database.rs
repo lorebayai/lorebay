@@ -36,7 +36,9 @@ async fn main() -> Result<()> {
         .await
         .context("Could not open entity database")?;
     let result = match (mode.as_str(), rest) {
-        ("--require-empty", []) => migrate(&database, EmptySchema, HostMigrations::default()).await,
+        ("--require-empty", []) => migrate(&database, EmptySchema, HostMigrations::default())
+            .await
+            .map_err(anyhow::Error::from),
         ("--clean", []) => clean(&database).await,
         ("--tables", [tables]) => print_tables(&database, tables).await,
         _ => anyhow::bail!("Expected --clean, --require-empty or --tables <table-list>"),

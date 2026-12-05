@@ -1,7 +1,6 @@
 //! Connecting, migrating under one lock, cursors, bounded writes and retention rules.
 
 pub use bounded::*;
-pub use connect::*;
 pub use cursor::*;
 pub use lease::*;
 pub use migrate::*;
@@ -10,10 +9,12 @@ pub use read::*;
 pub use retention::*;
 
 mod bounded;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 mod connect;
 mod cursor;
 mod lease;
 mod migrate;
 mod options;
+mod protected_tables;
 mod read;
 mod retention;

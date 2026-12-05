@@ -1,13 +1,11 @@
 //! The audit log.
 
-pub use config::*;
 pub use consumer::*;
 pub use consumers::*;
 pub use entries::*;
 pub use migration::*;
 pub use retention::*;
 
-mod config;
 mod consumer;
 mod consumers;
 #[expect(

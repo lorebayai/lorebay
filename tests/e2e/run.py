@@ -66,11 +66,12 @@ def serve(server, root, users, numbers, credentials, options):
     write_private(root / "config.json", json.dumps({
         "listen_address": f"127.0.0.1:{port}", "public_url": origin,
         "data_directory": str(root / "data"), "users_file": str(root / "users.json"),
-        "database_url": options.database_url,
-        "login_rate_limit": 200, "registration_rate_limit": 100, "device_poll_interval_seconds": 1,
-        "logging": {"level": "warn"},
+        "database_url": options.database_url or f"sqlite:{root}/data/lorebay.sqlite3",
+        "org": {"name": "Team", "slug": "team"},
+        "identity": {"login_rate_limit": 200, "registration_rate_limit": 100, "device_poll_interval_seconds": 1},
+        "telemetry": {"log_filter": "warn"},
     }))
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("LOREBAYD__")}
+    environment = {key: value for key, value in os.environ.items() if not key.startswith("LOREBAY__")}
     child = subprocess.Popen(
         [str(server), "--config", str(root / "config.json")], cwd=root, env=environment,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
