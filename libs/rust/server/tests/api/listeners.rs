@@ -3,8 +3,11 @@ use std::fs;
 use std::net::{SocketAddr, TcpListener as PortReservation};
 
 use axum::Router;
+use axum::extract::Extension;
+use axum::http::HeaderMap;
 use axum::routing::get;
 use lorebay_config::{SectionSources, SectionsError};
+use lorebay_http::{ClientIp, ListenerKind, internal_only};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
 use serde_json::{Value, json};
@@ -290,6 +293,16 @@ fn configure(config: &mut ServerConfig) {
 }
 
 async fn request(address: SocketAddr, method: &str, path: &str, body: &str) -> String {
+    request_headers(address, method, path, body, "").await
+}
+
+async fn request_headers(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    body: &str,
+    headers: &str,
+) -> String {
     timeout(REQUEST_TIMEOUT, async {
         let mut connection = loop {
             if let Ok(connection) = TcpStream::connect(address).await {
@@ -298,10 +311,93 @@ async fn request(address: SocketAddr, method: &str, path: &str, body: &str) -> S
             sleep(CONNECT_RETRY_DELAY).await;
         };
         connection.write_all(format!(
-            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
         ).as_bytes()).await.unwrap();
         let mut response = String::new();
         connection.read_to_string(&mut response).await.unwrap();
         response
     }).await.unwrap()
+}
+
+#[tokio::test]
+async fn internal_route_is_unreachable_on_the_public_listener() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let private = internal_only(Router::new().route("/private", get(|| async { "private" })));
+    let routes = [(Listener::Internal, "/help"), (Listener::Public, "/docs")]
+        .into_iter()
+        .map(|(listener, path)| {
+            HostRoute::builder()
+                .listener(listener)
+                .path(path)
+                .router(private.clone())
+                .build()
+        })
+        .collect();
+    let config = fixture.config.clone();
+    let serving = tokio::spawn(Server::builder(config.clone()).routes(routes).run());
+    let internal = config.internal_listen_address.unwrap();
+    for (address, path, status) in [
+        (internal, "/help/private", "200 OK"),
+        (config.listen_address, "/help/private", "404 Not Found"),
+        (config.listen_address, "/docs/private", "404 Not Found"),
+        (internal, "/docs/private", "404 Not Found"),
+    ] {
+        let response = request(address, "GET", path, "").await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{response}"
+        );
+    }
+    let response = request(config.listen_address, "POST", "/docs/private", "bad body").await;
+    assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    assert!(response.contains("not_found.generic"), "{response}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    let routes = [(Listener::Public, "/docs"), (Listener::Internal, "/help")]
+        .into_iter()
+        .map(|(listener, path)| {
+            HostRoute::builder()
+                .listener(listener)
+                .path(path)
+                .router(Router::new().route("/address", get(client_address)))
+                .build()
+        })
+        .collect();
+    let config = fixture.config.clone();
+    let serving = tokio::spawn(Server::builder(config.clone()).routes(routes).run());
+    for (address, path, expected) in [
+        (config.listen_address, "/docs/address", "Public 192.0.2.2"),
+        (
+            config.internal_listen_address.unwrap(),
+            "/help/address",
+            "Internal 192.0.2.1",
+        ),
+    ] {
+        let response = request_headers(address, "GET", path, "", "Cookie: session=ignored\r\nLorebay-Client-Address: 192.0.2.1\r\nX-Forwarded-For: 192.0.2.2\r\n").await;
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with(expected), "{response}");
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn client_address(
+    ClientIp(ip): ClientIp,
+    Extension(kind): Extension<ListenerKind>,
+    headers: HeaderMap,
+) -> String {
+    for header in ["cookie", "lorebay-client-address", "x-forwarded-for"] {
+        assert!(!headers.contains_key(header));
+    }
+    format!("{kind:?} {ip}")
 }

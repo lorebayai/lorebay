@@ -281,7 +281,12 @@ impl ServerBuilder {
         // TODO(#347): insert the surface bases.
         let (state, database) = self.open_parts().await?;
         let ready = Arc::new(AtomicBool::new(false));
-        let routers = Routers::new(state, take(&mut self.routes), ready.clone());
+        let routers = Routers::new(
+            state,
+            take(&mut self.routes),
+            ready.clone(),
+            &self.config.http,
+        );
         Ok((routers, ready, database))
     }
 

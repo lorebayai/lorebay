@@ -53,7 +53,10 @@ async fn main() -> Result<()> {
             .build(),
     )?;
     if let Some(Command::Readiness) = args.command {
-        return readiness(config.listen_address).await;
+        let address = config
+            .internal_listen_address
+            .context("missing internal_listen_address")?;
+        return readiness(address).await;
     }
     let _telemetry = init(
         &ServiceInfo::builder()

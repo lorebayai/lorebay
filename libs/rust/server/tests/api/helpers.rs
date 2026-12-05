@@ -1,12 +1,16 @@
 use std::env;
 use std::fmt::Debug;
+use std::fs;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use axum::http::HeaderMap;
+use axum::body::{Body, to_bytes};
+use axum::http::{HeaderMap, Request};
 use futures_util::future::BoxFuture;
+use lorebay_auth::hash_password;
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
     Membership, MembershipPage, NewTenant, OperationHandle, SpaceRole, SpaceRoles, WriteRecord,
@@ -18,10 +22,12 @@ use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction};
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
 use tokio::time::timeout;
+use tower::ServiceExt;
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id};
 use tracing::{Dispatch, Event, Subscriber};
@@ -73,6 +79,27 @@ impl Fixture {
             database.remove().await.unwrap();
         }
     }
+}
+
+pub async fn sign_in(fixture: &mut Fixture) -> String {
+    let users = fixture.directory.path().join("release-users.json");
+    fs::write(&users, json!([{"username":"alice", "password_hash":hash_password("test-password").unwrap().expose()}]).to_string()).unwrap();
+    fixture.config.users_file = Some(users);
+    let builder = Server::builder(fixture.config.clone());
+    let router = builder.build().await.unwrap();
+    let body = json!({"username":"alice", "password":"test-password"});
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v1/sign-in")
+        .extension("127.0.0.1:12345".parse::<SocketAddr>().unwrap())
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap();
+    body["data"]["access_token"].as_str().unwrap().to_owned()
 }
 
 impl WriteBoundary {

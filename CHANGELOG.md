@@ -8,6 +8,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Unreleased surfaces answer 501 `server.feature_unsupported` (exit 7)
+  before method and body checks, after verifying a sent credential.
 - The `release.<surface>` configuration accepts `true` or `false`, quoted
   or not, from JSON, dotenv or the environment. After these sources merge,
   any other value refuses loading with the full key. It overrides Core's
@@ -24,6 +26,7 @@ that depends on a crate under `libs/rust/` can observe.
 - The first start creates the org with a generated ID and no creator;
   a changed `org.name` or `org.slug` renames it at the next start, and the
   old slug stays retained, claimable by no other namespace.
+- `lorebayd readiness` probes the Internal listener.
 - A tenant's name may have up to 100 characters.
 - A slug held by one namespace, current or retained, is refused to every
   other.
@@ -110,6 +113,12 @@ that depends on a crate under `libs/rust/` can observe.
   `AgentCaller` and `PersonCaller` carry their `tenant_id`. `Identity::new`
   takes `Parts` and `OrgTenant` for its startup dependencies.
 - `tenants_without_creator` reads tenants made with no creator, in ID order.
+- **Breaking:** `lorebay-server::Listener::WebHost` becomes `Internal`,
+  and host routes mount on their selected listener alone.
+  `lorebay-http::ListenerKind` gains `Render`.
+- `HostRoute.surface` optionally gates host routes; `lorebay-http` exposes
+  listener classes on requests, `internal_only` and `feature_unsupported`.
+- `lorebay-mcp::challenge` exposes its authentication challenge.
 - **Breaking:** `lorebay-server` removes `.release_gates()`, `ReleaseGates`,
   `ReleaseGatesCapabilities`, `AllReleased` and `default_release_gates`.
   `lorebay-types::Released` in `Parts` and route state replaces them;

@@ -33,8 +33,8 @@ async fn readiness_command_reports_ready_and_unreachable_servers() {
     fs::write(
         &dotenv,
         format!(
-            "LOREBAY__LISTEN_ADDRESS=0.0.0.0:{}\n",
-            server.address.port()
+            "LOREBAY__INTERNAL_LISTEN_ADDRESS=0.0.0.0:{}\n",
+            server.internal_listen_address.port()
         ),
     )
     .unwrap();

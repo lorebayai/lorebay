@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Request, State};
-use axum::middleware::{Next, from_fn_with_state};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::{Error, Router};
 use http::header::{
@@ -26,8 +26,8 @@ use tokio::time::{Instant, Sleep, sleep, sleep_until, timeout};
 use typed_builder::TypedBuilder;
 
 use super::{
-    ProblemResponse, payload_too_large, request_timeout, server_internal, server_timeout,
-    unsupported_media_type,
+    NOT_FOUND_GENERIC, ProblemResponse, method_not_allowed, payload_too_large, request_timeout,
+    server_internal, server_timeout, unsupported_media_type,
 };
 
 /// Maximum request body size, in bytes, unless a route sets its own limit.
@@ -50,6 +50,8 @@ pub enum ListenerKind {
     Internal,
     /// Resolves forwarded addresses through configured trusted proxies.
     Public,
+    /// Accepts render-source calls without trusting forwarded client headers.
+    Render,
 }
 
 /// The client's address, for logs and abuse limits, never for authorization.
@@ -97,6 +99,27 @@ pub fn apply_listener<S: Clone + Send + Sync + 'static>(
     ))
 }
 
+/// Refuses requests outside the Internal listener, including requests without a listener class.
+pub fn internal_only<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
+    router
+        .method_not_allowed_fallback(|request: Request| async move {
+            ProblemResponse::from(method_not_allowed(request.uri().path(), request.method()))
+        })
+        .layer(from_fn(|request: Request, next: Next| async move {
+            if request.extensions().get::<ListenerKind>() == Some(&ListenerKind::Internal) {
+                next.run(request).await
+            } else {
+                ProblemResponse::from(
+                    Problem::builder()
+                        .code(NOT_FOUND_GENERIC)
+                        .detail("This route doesn't exist.")
+                        .build(),
+                )
+                .into_response()
+            }
+        }))
+}
+
 /// Bounds the bodies, media types and run time of `router`'s routes. Apply before `apply_problems` to render refusals.
 pub fn apply_limits<S: Clone + Send + Sync + 'static>(
     router: Router<S>,
@@ -115,6 +138,7 @@ async fn prepare_request(
     mut request: Request,
     next: Next,
 ) -> Response {
+    request.extensions_mut().insert(kind);
     if let Some(peer) = request.extensions().get::<SocketAddr>() {
         let client = match kind {
             ListenerKind::Internal => request
@@ -125,6 +149,7 @@ async fn prepare_request(
             ListenerKind::Public => {
                 forwarded_client(request.headers(), peer.ip(), &trusted_proxies)
             }
+            ListenerKind::Render => peer.ip(),
         };
         request.extensions_mut().insert(ClientIp(client));
     } else {

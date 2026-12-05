@@ -4,6 +4,7 @@ use std::fs::{self, File};
 use axum::body::{Body, to_bytes};
 use axum::extract::State;
 use axum::http::{Request, StatusCode};
+use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use lorebay_config::{SectionSources, SectionsError};
@@ -13,7 +14,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 
-use crate::helpers::Fixture;
+use crate::helpers::{Fixture, sign_in};
 
 #[tokio::test]
 async fn default_release_set_holds_every_surface_but_personal_spaces() {
@@ -223,4 +224,128 @@ async fn report_released(State(released): State<Released>) -> Json<BTreeMap<&'st
             .map(|name| (name, released.contains(Surface(name))))
             .collect(),
     )
+}
+
+#[tokio::test]
+async fn unreleased_surface_answers_not_released() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.release.insert("mcp".into(), false);
+    let host = HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/docs")
+        .surface(Some(Surface("personal_spaces")))
+        .router(Router::new().route("/closed", get(|| async { "open" })))
+        .build();
+    let router = Server::builder(fixture.config.clone())
+        .routes(vec![host])
+        .build()
+        .await
+        .unwrap();
+    for (method, path, feature) in [
+        ("GET", "/mcp", "mcp"),
+        ("POST", "/docs/closed", "personal_spaces"),
+    ] {
+        let response = call(&router, method, path, None).await;
+        assert_unsupported(response, feature).await;
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn unreleased_surface_verifies_a_sent_credential_first() {
+    let mut fixture = Fixture::new().await;
+    let token = sign_in(&mut fixture).await;
+    fixture.config.release.insert("web_api".into(), false);
+    fixture.config.release.insert("mcp".into(), false);
+    let builder = Server::builder(fixture.config.clone());
+    let router = builder.build().await.unwrap();
+    for path in ["/api/v1/spaces", "/api/v1/sign-in"] {
+        assert_unsupported(call(&router, "POST", path, None).await, "web_api").await;
+        let response = call(&router, "POST", path, Some("bad")).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(response_json(response).await["code"], "auth.unauthorized");
+        assert_unsupported(call(&router, "POST", path, Some(&token)).await, "web_api").await;
+    }
+    assert_unsupported(call(&router, "POST", "/mcp", None).await, "mcp").await;
+    let response = call(&router, "POST", "/mcp", Some("bad")).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        response.headers()["www-authenticate"],
+        format!(
+            "Bearer resource_metadata=\"{}/.well-known/oauth-protected-resource/mcp\"",
+            fixture.config.public_url
+        )
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn surface_without_a_caller_verifier_answers_501_before_credentials() {
+    let mut fixture = Fixture::new().await;
+    fixture.config.release.insert("oauth".into(), false);
+    let builder = Server::builder(fixture.config.clone());
+    let router = builder.build().await.unwrap();
+    for path in [
+        "/oauth/token",
+        "/oauth/register",
+        "/.well-known/oauth-authorization-server",
+    ] {
+        assert_unsupported(call(&router, "DELETE", path, Some("bad")).await, "oauth").await;
+    }
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn health_is_never_gated() {
+    let mut fixture = Fixture::new().await;
+    for surface in CORE_SURFACES.split_whitespace() {
+        fixture.config.release.insert(surface.into(), false);
+    }
+    let builder = Server::builder(fixture.config.clone());
+    let router = builder.build().await.unwrap();
+    for path in ["/healthz", "/readyz"] {
+        let response = call(&router, "GET", path, Some("bad")).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response_json(response).await,
+            json!({"data":"ok", "meta":{}})
+        );
+    }
+    fixture.close().await;
+}
+
+async fn call(router: &Router, method: &str, path: &str, bearer: Option<&str>) -> Response {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("content-type", "text/plain");
+    if let Some(bearer) = bearer {
+        request = request.header("authorization", format!("Bearer {bearer}"));
+    }
+    router
+        .clone()
+        .oneshot(request.body(Body::from("invalid JSON")).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn response_json(response: Response) -> Value {
+    serde_json::from_slice(&to_bytes(response.into_body(), usize::MAX).await.unwrap()).unwrap()
+}
+
+async fn assert_unsupported(response: Response, feature: &str) {
+    assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
+    assert_eq!(
+        response.headers()["content-type"],
+        "application/problem+json"
+    );
+    assert_eq!(
+        response_json(response).await,
+        json!({
+            "type": "about:blank", "title": "Feature unsupported", "status": 501,
+            "code": "server.feature_unsupported", "exit_code": 7,
+            "detail": format!("This Lorebay server doesn't support {feature}."),
+        })
+    );
 }
