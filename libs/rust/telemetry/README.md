@@ -24,5 +24,6 @@ moon run libs/rust/telemetry:format libs/rust/telemetry:lint libs/rust/telemetry
 ## Invariants
 
 Only a service's `main` calls `init`, once per process, and holds the guard
-until the process exits. Test start helpers never initialize telemetry.
-Log selected safe fields only; never log a whole configuration, request, token or password.
+until the process exits. Test start helpers never initialize telemetry. Log
+selected safe fields only; never log a whole configuration, request, token or
+password.

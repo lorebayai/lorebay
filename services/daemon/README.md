@@ -33,10 +33,10 @@ if ready, 1 otherwise. For password hashing and the users-file format, see
 
 Values load from defaults, the `--config` JSON file, the `--dotenv` file and
 `LOREBAY__` environment variables, in that order. Names are case-insensitive;
-section paths use `__`, e.g. `LOREBAY__IDENTITY__LOGIN_RATE_LIMIT`. Unknown
-keys inside a section refuse startup; unknown top-level keys are ignored.
-Dotenv substitutions use earlier assignments and supplied environment values;
-loading changes no process environment. Relative paths use the working directory.
+section paths use `__`, e.g. `LOREBAY__IDENTITY__LOGIN_RATE_LIMIT`. Unknown keys
+inside a section refuse startup; unknown top-level keys are ignored. Dotenv
+substitutions use earlier assignments and supplied environment values; loading
+changes no process environment. Relative paths use the working directory.
 
 | Key | Default | Values |
 | --- | --- | --- |
