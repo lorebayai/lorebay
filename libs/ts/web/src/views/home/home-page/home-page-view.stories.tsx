@@ -17,7 +17,7 @@ import { HomeStory } from "../../../sample/home-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
 const meta = {
-  title: "Catch-up/Catch up/Home",
+  title: "Catch-up/Catch up/Home/Home page",
   component: HomeStory,
   parameters: { layout: "fullscreen" },
   args: { state: "default" },
