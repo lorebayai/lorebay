@@ -331,7 +331,7 @@ export function GoalSetupView({
         ? undefined
         : !due
           ? "Choose a due date."
-          : !initial && requireFutureDue && due.localeCompare(today) <= 0
+          : requireFutureDue && due.localeCompare(today) <= 0
             ? "Choose a due date after today."
             : !initial && due.localeCompare(today) < 0
               ? "Choose today or a later date."
