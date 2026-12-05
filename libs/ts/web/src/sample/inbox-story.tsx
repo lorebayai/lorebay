@@ -1371,22 +1371,29 @@ function secondApproval(state: OwnAgentState = "waiting"): OwnAgentApproval {
 }
 
 export function useOwnAgentDecisionStory(
-  kind: OwnAgentCase,
+  requestedKind: OwnAgentCase,
   initial: OwnAgentState,
   { refuseFirstApproval = false, channel = "in Lorebay" } = {},
 ) {
   const personal = useSpaceStorySession(
     [],
     undefined,
-    kind === "create" && initial === "decided" ? "first-space" : "no-space",
+    requestedKind === "create" && initial === "decided"
+      ? "first-space"
+      : "no-space",
   );
-  const namespace =
-    kind === "create" ? personal.personalNamespace.slug : world.org.slug;
+  const requestedNamespace =
+    requestedKind === "create"
+      ? personal.personalNamespace.slug
+      : world.org.slug;
   const [opening] = useState(() => ({
+    kind: requestedKind,
+    requestNamespace: requestedNamespace,
     actorId: personal.personalHolder.id,
     namespace: personal.personalNamespace.slug,
     revision: personal.personalRevision,
   }));
+  const { kind, requestNamespace: namespace } = opening;
   const [approval, setApproval] = useState(() =>
     ownAgentApproval(
       kind,
@@ -1420,6 +1427,10 @@ export function useOwnAgentDecisionStory(
   ) {
     const current = latest.current;
     if (requestId !== current.id || ownAgentApprovalSettled(current)) return;
+    if (requestedKind !== kind || requestedNamespace !== namespace) {
+      reject("This request changed. It is still open.");
+      return;
+    }
     if (verb === "Approved" && refuse) {
       setRefuse(false);
       reject(
@@ -1458,6 +1469,7 @@ export function useOwnAgentDecisionStory(
     decide,
     declineReason,
     error,
+    kind,
     namespace,
     personal,
     request,
@@ -1481,15 +1493,14 @@ export function OwnAgentInboxStory({
   ...rest
 }: OwnAgentStoryProps) {
   const owner = useOwnAgentDecisionStory(kind, state, { refuseFirstApproval });
-  return <OwnAgentInbox kind={kind} owner={owner} {...rest} />;
+  return <OwnAgentInbox owner={owner} {...rest} />;
 }
 
 export function OwnAgentInbox({
-  kind,
   phone: phoneStory = false,
   landed,
   owner,
-}: Pick<OwnAgentStoryProps, "kind" | "phone" | "landed"> & {
+}: Pick<OwnAgentStoryProps, "phone" | "landed"> & {
   owner: OwnAgentDecisionStory;
 }) {
   const webBase = useContext(FrameWebBase);
@@ -1497,7 +1508,7 @@ export function OwnAgentInbox({
   const narrow = useMedia(settingsCompactViewport);
   const phone = phoneStory || narrow;
   const grouped = landed === "grouped";
-  const { approval, request, personal, namespace, recorded } = owner;
+  const { approval, kind, request, personal, namespace, recorded } = owner;
   const [visit, setVisit] = useState<{
     href: string;
     scope: typeof routeScope;

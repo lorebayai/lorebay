@@ -50,19 +50,19 @@ function OwnAgentStepUpStory({
     landed === "receipt" ? "decided" : state,
     { channel },
   );
-  const { approval, namespace, personal } = owner;
+  const { approval, kind: boundKind, namespace, personal } = owner;
   const [visit, setVisit] = useState<{ href: string; scope: typeof scope }>();
   const [reconnected, setReconnected] = useState(false);
   const retainedScope = intersectSampleRouteScope(scope, visit?.scope);
   const namespaceFrame =
-    kind === "create" ? personal.personalNamespace : sharedFrame.namespace;
+    boundKind === "create" ? personal.personalNamespace : sharedFrame.namespace;
   const request = ownAgentStepUp(approval, namespace, namespaceFrame.name);
   const inboxHref = `${stepUpLinks.inbox}?${new URLSearchParams({ namespace }).toString()}`;
   const frame = {
     ...sharedFrame,
     ...scope,
     namespace: namespaceFrame,
-    spaces: kind === "create" ? [] : sharedFrame.spaces,
+    spaces: boundKind === "create" ? [] : sharedFrame.spaces,
     onNavigate: (href: string) => {
       if (href === inboxHref) setVisit({ href, scope });
     },
@@ -70,17 +70,18 @@ function OwnAgentStepUpStory({
   const mounted = mountedStoryFrame(frame, webBase);
   const navigation = sampleNavigation(frame, mounted.onNavigate);
   const inbox =
-    visit && packageRouteAddress(visit.href, retainedScope)?.id === "inbox";
+    visit?.href === inboxHref &&
+    packageRouteAddress(visit.href, retainedScope)?.id === "inbox";
   const canDecide =
     landed !== "read-only" &&
-    (kind !== "create" || isReleased("personal_spaces", scope.released));
+    (boundKind !== "create" || isReleased("personal_spaces", scope.released));
   const result = approval.receipt;
 
   return (
     <FrameWebBase.Provider value={webBase}>
       {inbox ? (
         <SampleRouteScope.Provider value={retainedScope}>
-          <OwnAgentInbox kind={kind} owner={owner} phone={phone} />
+          <OwnAgentInbox owner={owner} phone={phone} />
         </SampleRouteScope.Provider>
       ) : (
         <>
@@ -482,5 +483,72 @@ export const ScopedReturn: Story = {
     await expect(
       canvas.queryByRole("link", { name: "Back to Inbox" }),
     ).not.toBeInTheDocument();
+  },
+};
+
+function ChangedApprovalKind() {
+  const [kind, setKind] = useState<OwnAgentCase>("one");
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setKind("create");
+        }}
+      >
+        Switch to a space creation request
+      </Button>
+      <Button
+        onClick={() => {
+          setKind("one");
+        }}
+      >
+        Return to the sharing request
+      </Button>
+      <OwnAgentStepUpStory kind={kind} state="waiting" />
+    </>
+  );
+}
+
+export const RefusesMismatchedDecision: Story = {
+  name: "Refuse a mismatched product request",
+  render: () => <ChangedApprovalKind />,
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    await userEvent.click(
+      canvas.getByRole("button", {
+        name: "Switch to a space creation request",
+      }),
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Share" }));
+    await expect(await canvas.findByRole("alert")).toHaveTextContent(
+      "This request changed. It is still open.",
+    );
+    await expect(canvas.getByText(/R-60/)).toBeVisible();
+    await expect(
+      canvas.getByRole("heading", { name: "Share the Crew FAQ" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("link", { name: "Back to Inbox" }),
+    ).toHaveAttribute("href", "/inbox?namespace=rowanfield");
+    await expect(
+      canvas.queryByText(/Launch notes created/),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByText(/Launch material shared/),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Return to the sharing request" }),
+    );
+    await userEvent.click(canvas.getByRole("button", { name: "Share" }));
+    await expect(
+      await canvas.findByText(/Launch material shared/),
+    ).toBeVisible();
+    await followInbox(context, "/inbox?namespace=rowanfield");
+    await expect(canvas.getByText(/R-60/)).toBeVisible();
+    await expect(
+      canvas.getByText(
+        /Launch material shared.*Elena Ortiz.*on the step-up page/,
+      ),
+    ).toBeVisible();
   },
 };
