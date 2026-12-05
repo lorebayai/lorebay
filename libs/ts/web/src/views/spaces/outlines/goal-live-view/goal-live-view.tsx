@@ -27,6 +27,7 @@ import { PageHeader } from "@lorebay/ui/page-header";
 import { OverlayPresence } from "../../../../shell/overlay-presence";
 import { AddressStateView } from "../../../../shell/not-found/address-state-view";
 import { OfflineNotice } from "../../../../shell/state-view";
+import { useGoalDecisionSubmission } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { needsStepUp } from "../../requests/request";
 import { requestTargetHref } from "../../requests/request-target";
 import {
@@ -77,6 +78,18 @@ export function GoalLiveView(props: GoalLiveViewProps) {
   const base = props.webBase ?? frameBase;
   const { scene, spaceId, goalId, goalKey, navigation, namespace, spaceSlug } =
     props;
+  const focusedDecision = props.focusedDecision;
+  const focus = focusedDecision?.view;
+  const focusedSubject =
+    focus && "request" in focus ? focus.request.subject : undefined;
+  const focusedSubmission = useGoalDecisionSubmission(
+    viewStateKey(
+      sceneScopeKey(props, goalId),
+      focusedDecision?.requestId,
+      "goal-confirmation",
+      focusedSubject?.kind === "goal" ? focusedSubject.revision : undefined,
+    ),
+  );
   const liveHref = sceneRouteHref(base, props, "goal_live", goalKey);
   const goalHref = sceneRouteHref(base, props, "goal", goalKey);
   const spaceHref = sceneRouteHref(base, props, "space");
@@ -249,8 +262,6 @@ export function GoalLiveView(props: GoalLiveViewProps) {
     undefined,
     { selectNamespace: true },
   );
-  const focusedDecision = props.focusedDecision;
-  const focus = focusedDecision?.view;
   const focusedAsk =
     focusedDecision && currentRequests.get(focusedDecision.requestId);
   const scopedFocus = (() => {
@@ -466,6 +477,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
               : undefined
           }
           focusedDecision={scopedFocus}
+          focusedSubmission={focusedSubmission}
           onBack={back}
           answers={settled}
           heldAnswers={held}
@@ -628,10 +640,12 @@ function LiveSurface({
   initialSuggestion,
   initialMode,
   focusedDecision,
+  focusedSubmission,
   playback,
 }: GoalLiveViewProps & {
   tasksHref?: string;
   writable: boolean;
+  focusedSubmission: ReturnType<typeof useGoalDecisionSubmission>;
   rawScene: Scene;
   rawStanding?: StandingLive;
   projectScene: (scene: Scene) => Scene;
@@ -954,7 +968,13 @@ function LiveSurface({
       (focused.state === "pending" || focused.state === "decided") &&
       focused.request.subject.kind === "goal"
     ) {
-      return <FocusedConfirmation {...focusedDecision} view={focused} />;
+      return (
+        <FocusedConfirmation
+          {...focusedDecision}
+          view={focused}
+          submission={focusedSubmission}
+        />
+      );
     }
     return <StepUpView {...focusedDecision} />;
   }

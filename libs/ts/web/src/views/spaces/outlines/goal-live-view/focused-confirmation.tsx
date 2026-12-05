@@ -15,7 +15,7 @@ import {
 } from "../../../../shell/route-navigation";
 import {
   GoalDecisionNotice,
-  useGoalDecisionSubmission,
+  type useGoalDecisionSubmission,
 } from "../../goals/confirm-achieved/confirm-achieved-view";
 import { ProofCheck } from "../../requests/step-up/evidence";
 import { ReasonForm } from "../../requests/waiting-on-you/decision-reason";
@@ -52,9 +52,10 @@ function actorOf(actor: StepUpRequest["asker"]): RoadActor {
 
 type FocusedProps = Omit<StepUpViewProps, "view"> & {
   view: Extract<StepUpState, { state: "pending" | "decided" }>;
+  submission: ReturnType<typeof useGoalDecisionSubmission>;
 };
 
-export function FocusedConfirmation(props: FocusedProps) {
+export function FocusedConfirmation({ submission, ...props }: FocusedProps) {
   const scope = useStepUpScope(props);
   const subject = props.view.request.subject;
   const binding = viewStateKey(
@@ -64,7 +65,6 @@ export function FocusedConfirmation(props: FocusedProps) {
     props.targetId,
     subject.kind === "goal" ? goalProofKey(subject) : undefined,
   );
-  const submission = useGoalDecisionSubmission(binding);
   if (!scope.canRead || subject.kind !== "goal")
     return <StepUpView {...props} />;
   return (
@@ -84,7 +84,6 @@ function ScopedConfirmation({
   ...props
 }: FocusedProps & {
   scope: ReturnType<typeof useStepUpScope>;
-  submission: ReturnType<typeof useGoalDecisionSubmission>;
 }) {
   const { request } = view;
   const { subject } = request;
@@ -102,7 +101,6 @@ function ScopedConfirmation({
     initialForm ? { focusOnOpen: false } : undefined,
   );
   const [passes, setPasses] = useState<ReadonlySet<string>>(() => new Set());
-  const [submittedHere, setSubmittedHere] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const decline = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -114,7 +112,7 @@ function ScopedConfirmation({
       <StepUpView
         {...props}
         view={view}
-        focusReceipt={submittedHere || props.focusReceipt}
+        focusReceipt={submission.pending || props.focusReceipt}
       />
     );
 
@@ -128,7 +126,6 @@ function ScopedConfirmation({
   function submit(action: "confirm" | "declined", words?: string) {
     if (!canDecide || disabled || (action === "confirm" && left > 0)) return;
     submission.submit(() => {
-      setSubmittedHere(true);
       const intent = {
         requestId: request.id,
         action,
