@@ -1,5 +1,4 @@
-use lorebay_auth::TENANT_ID;
-use lorebay_core::tenants_by_id;
+use lorebay_core::tenants_without_creator;
 use reqwest::{Method, StatusCode};
 use sea_orm::TransactionTrait;
 use serde_json::{Value, json};
@@ -277,11 +276,10 @@ async fn startup_keeps_spaces_when_org_slug_changes() {
 async fn assert_org(server: &Server, name: &str, slug: &str) {
     let database = server.open_database().await;
     let transaction = database.begin().await.unwrap();
-    let orgs = tenants_by_id(&transaction, &[TENANT_ID.to_owned()])
-        .await
-        .unwrap();
-    assert_eq!(orgs[TENANT_ID].name, name);
-    assert_eq!(orgs[TENANT_ID].slug, slug);
+    let orgs = tenants_without_creator(&transaction).await.unwrap();
+    assert_eq!(orgs.len(), 1);
+    assert_eq!(orgs[0].name, name);
+    assert_eq!(orgs[0].slug, slug);
     transaction.commit().await.unwrap();
     database.close().await.unwrap();
 }

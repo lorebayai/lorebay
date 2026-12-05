@@ -16,7 +16,7 @@ use super::person_sign_in::{
     self, LoginError, Tokens, issue_tokens, new_refresh_token, sign_in_expiry,
 };
 use super::token::{TokenKind, TokenSubject};
-use super::{TENANT_ID, encode_random_id, primary_key, random_uuid};
+use super::{encode_random_id, primary_key, random_uuid};
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::agent_sign_in::ActiveModel;
@@ -126,7 +126,7 @@ async fn exchange_code(
         database.commit_write(transaction).await?;
         return Err(TokenError::InvalidGrant);
     }
-    let account = active_account(&transaction, &code.account_id.to_string()).await?;
+    let account = active_account(state, &transaction, &code.account_id.to_string()).await?;
     let is_cli = code.oauth_client_id.is_none();
     if !is_cli {
         validate_code_agent_name(&code)?;
@@ -225,7 +225,7 @@ async fn refresh_agent(
         .await?
         .filter(|row| row.oauth_client_id == client.id && wire_time(row.refresh_expires_at) > now)
         .ok_or(TokenError::InvalidGrant)?;
-    let account = active_account(transaction, &sign_in.account_id.to_string()).await?;
+    let account = active_account(state, transaction, &sign_in.account_id.to_string()).await?;
     let refresh_token = new_refresh_token()?;
     let tokens = issue_tokens(
         state,
@@ -297,10 +297,13 @@ async fn refresh_tokens(
 }
 
 async fn active_account<C: ConnectionTrait>(
+    state: &AuthState,
     connection: &C,
     id: &str,
 ) -> Result<Account, TokenError> {
-    person_by_id(connection, TENANT_ID, id)
+    // TODO(#351): read the tenant from the agent sign-in.
+    let tenant_id = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
+    person_by_id(connection, tenant_id, id)
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(TokenError::InvalidGrant)

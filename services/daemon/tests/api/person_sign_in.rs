@@ -1,10 +1,10 @@
 use std::time::Duration;
 
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use crate::helpers::{Server, Settings, TEST_PASSWORD, TEST_USERNAME};
+use crate::helpers::{Server, Settings, TEST_PASSWORD, TEST_USERNAME, api};
 
 #[tokio::test]
 async fn log_in_returns_access_and_refresh_tokens_when_password_matches() {
@@ -425,5 +425,37 @@ async fn refresh_person_sign_in_ends_person_sign_in_when_older_replaced_refresh_
             .status(),
         StatusCode::OK
     );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn web_api_refuses_a_missing_malformed_or_forged_token() {
+    let server = Server::start().await;
+    let tokens = server.tokens().await;
+    let access = tokens["access_token"].as_str().unwrap();
+    let (header_and_claims, signature) = access.rsplit_once('.').unwrap();
+    let first = if signature.starts_with('A') { "B" } else { "A" };
+    let forged = format!("{header_and_claims}.{first}{}", &signature[1..]);
+    let path = api("/spaces");
+    assert_eq!(
+        server
+            .json(Method::GET, &path, Value::Null, Some(access))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    for token in [None, Some("not-a-jwt"), Some(forged.as_str())] {
+        let response = server.json(Method::GET, &path, Value::Null, token).await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(
+            response.headers()["content-type"],
+            "application/problem+json"
+        );
+        assert_eq!(
+            response.json::<Value>().await.unwrap()["code"],
+            "auth.unauthorized"
+        );
+    }
     server.stop().await;
 }

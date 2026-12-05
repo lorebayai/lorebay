@@ -1,7 +1,7 @@
 use sea_orm::sea_query::{Expr, ExprTrait, OnConflict, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect,
+    QueryOrder, QuerySelect,
 };
 use typed_builder::TypedBuilder;
 
@@ -25,6 +25,14 @@ impl<C: ConnectionTrait> TenantRepository<'_, C> {
     pub async fn by_ids(&self, ids: &[String]) -> Result<Vec<Model>, DbErr> {
         Entity::find()
             .filter(Column::Id.is_in(ids.iter().filter_map(|id| stored_id(id))))
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn without_creator(&self) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::CreatorPersonId.is_null())
+            .order_by_asc(Column::Id)
             .all(self.connection)
             .await
     }

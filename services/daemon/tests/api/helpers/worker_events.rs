@@ -9,7 +9,7 @@ pub fn record_worker_event(line: &str, events: &mpsc::UnboundedSender<WorkerEven
     if let Ok(entry) = serde_json::from_str::<Value>(line)
         && entry["target"].as_str().is_some_and(|target| {
             target.starts_with("lorebay_daemon::worker::")
-                || target == "lorebay_server::bootstrap"
+                || target == "lorebay_server::org_directory"
                 || target == "lorebay_server::listeners"
                     && entry["fields"]["message"] == "listening"
         })

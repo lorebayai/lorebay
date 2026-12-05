@@ -9,13 +9,13 @@ use axum::Router;
 use axum::extract::FromRef;
 use futures_util::future::BoxFuture;
 use lorebay_auth::{
-    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, UserStore,
-    caller_resolver, default_account_store, default_bot_check, default_consent_pages,
+    AccountStore, AuthState, ConsentPages, FileUserStore, Identity, MCP_SURFACE, OrgTenant,
+    UserStore, caller_resolver, default_account_store, default_bot_check, default_consent_pages,
     default_sign_in_methods, default_sign_up_policy, default_token_verifier, sync_people,
 };
-use lorebay_core::{ChangeConsumer, Entitlements, default_entitlements};
+use lorebay_core::{ChangeConsumer, Entitlements, LibraryState, default_entitlements};
 use lorebay_database::{Database, DatabaseOptions, HostMigrations, MigrateError, migrate};
-use lorebay_http::{RateLimitStore, default_rate_limit_store};
+use lorebay_http::default_rate_limit_store;
 use lorebay_jobs::{Job, JobLeases, default_job_leases};
 use lorebay_live::default_live_bus;
 use lorebay_mcp::McpTool;
@@ -32,7 +32,6 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{sleep, timeout};
 
-use crate::bootstrap::initialize_tenant;
 use crate::consumers::oss_consumers;
 use crate::data_directory::create_data_directory;
 use crate::jobs::oss_jobs;
@@ -41,8 +40,8 @@ use crate::listeners::Listeners;
 use crate::refusals::{check_routes, check_server_jobs};
 use crate::router::Routers;
 use crate::{
-    AppState, HostRoute, LocalDirectory, MigrationRefusal, OssMigrator, ReleaseGates, ServerConfig,
-    ServerError, default_org_directory, default_release_gates,
+    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator, ReleaseGates,
+    ServerConfig, ServerError, default_org_directory, default_release_gates,
 };
 
 // TODO(#347): replace host worker loops with registered jobs.
@@ -117,9 +116,8 @@ impl ServerBuilder {
 
     /// Creates the data directory, opens stores and returns the Public router;
     /// starts no workers and leaves the database open.
-    /// With a users file configured, also bootstraps or renames the tenant
-    /// and synchronizes people, removing absent people's credentials and
-    /// memberships.
+    /// Bootstraps or renames the org and synchronizes users-file people,
+    /// removing absent people's credentials and memberships.
     pub async fn build(mut self) -> Result<Router> {
         let (routers, ready, _) = self.assemble().await?;
         ready.store(true, Ordering::Release);
@@ -304,9 +302,22 @@ impl ServerBuilder {
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         let result = async {
+            let org_tenant = OrgTenant::default();
+            self.parts.insert(org_tenant.clone());
             self.open_library(&database).await?;
+            let directory = self
+                .parts
+                .get::<Arc<dyn OrgDirectory>>()
+                .context("missing OrgDirectory")?;
+            let library = self
+                .parts
+                .get::<LibraryState>()
+                .context("missing LibraryState")?;
+            if let Some(id) = directory.bootstrap(&library, &database).await? {
+                org_tenant.set(id)?;
+            }
             let state = AppState::new(&self.parts)?;
-            self.sync_users(&state, &database).await?;
+            self.sync_users(&state).await?;
             Ok(state)
         }
         .await;
@@ -326,19 +337,18 @@ impl ServerBuilder {
         }
     }
 
-    async fn sync_users(&mut self, state: &AppState, database: &Database) -> Result<()> {
+    async fn sync_users(&mut self, state: &AppState) -> Result<()> {
         if self.config.users_file.is_some() {
             let auth = AuthState::from_ref(state);
             let users = self
                 .parts
                 .get::<Arc<dyn UserStore>>()
                 .context("missing UserStore")?;
-            let bootstrap_database = database.connection().clone();
-            let org = self.config.org.clone();
-            sync_people(&auth, users.as_ref(), async |creator| {
-                initialize_tenant(&auth.library, &bootstrap_database, &org, creator).await
-            })
-            .await?;
+            let id = auth
+                .org_tenant
+                .get()
+                .context("users_file requires an org from the org directory")?;
+            sync_people(&auth, users.as_ref(), id).await?;
         }
         Ok(())
     }
@@ -369,18 +379,15 @@ impl ServerBuilder {
         } else {
             Arc::new(EmptyUsers)
         };
-        let rate_limits = self
-            .parts
-            .get::<Arc<dyn RateLimitStore>>()
-            .context("missing RateLimitStore")?;
+        self.parts.insert(users);
+        let org_tenant = self.parts.get::<OrgTenant>().context("missing OrgTenant")?;
         let identity = Arc::new(Identity::new(
             &self.config.identity,
             &self.config.public_url,
             &self.config.data_directory,
-            users.clone(),
-            rate_limits,
+            &self.parts,
+            org_tenant.clone(),
         )?);
-        self.parts.insert(users);
         self.parts.insert(identity);
         if self.parts.get::<Arc<dyn ConsentPages>>().is_none() {
             self.parts.insert(default_consent_pages());
@@ -401,6 +408,7 @@ impl ServerBuilder {
             database,
             caller_resolver(&self.parts, MCP_SURFACE)?,
             storage.clone(),
+            org_tenant,
         )?;
         self.parts.insert(storage);
         self.parts.insert(library);

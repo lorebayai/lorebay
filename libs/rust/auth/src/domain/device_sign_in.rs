@@ -11,7 +11,7 @@ use typed_builder::TypedBuilder;
 use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::person_sign_in::{LoginError, Tokens, create_sign_in, new_refresh_token};
-use super::{TENANT_ID, primary_key};
+use super::primary_key;
 use crate::AuthState;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::device_sign_in_request::{ActiveModel, Model};
@@ -295,7 +295,9 @@ async fn complete_device_request(
     row: &Model,
 ) -> Result<Tokens, DeviceError> {
     let account_id = row.account_id.as_ref().ok_or(DeviceError::InvalidGrant)?;
-    let account = person_by_id(transaction, TENANT_ID, &account_id.to_string())
+    // TODO(#351): read the tenant from the CLI sign-in request.
+    let tenant_id = state.org_tenant.get().ok_or(DeviceError::InvalidGrant)?;
+    let account = person_by_id(transaction, tenant_id, &account_id.to_string())
         .await?
         .filter(|account| account.removed_at.is_none())
         .ok_or(DeviceError::InvalidGrant)?;

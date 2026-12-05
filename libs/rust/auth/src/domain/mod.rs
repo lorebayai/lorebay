@@ -3,9 +3,6 @@ pub(crate) use metadata::*;
 pub(crate) use oauth_client::*;
 pub(crate) use user_directory::*;
 
-/// The one tenant of a users-file server.
-pub const TENANT_ID: &str = "019b0200-0000-7000-8000-000000000001";
-
 pub(crate) mod access;
 pub(crate) mod account;
 pub(crate) mod agents;

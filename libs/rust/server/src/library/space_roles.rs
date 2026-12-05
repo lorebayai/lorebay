@@ -1,10 +1,12 @@
 use futures_util::future::BoxFuture;
-use lorebay_auth::TENANT_ID;
+use lorebay_auth::OrgTenant;
 use lorebay_core::{
     Membership, MembershipPage, OperationHandle, SpaceRole, SpaceRoles, read_memberships, read_role,
 };
 
-pub(super) struct Roles;
+pub(super) struct Roles {
+    pub org_tenant: OrgTenant,
+}
 
 impl SpaceRoles for Roles {
     fn role<'a>(
@@ -22,7 +24,8 @@ impl SpaceRoles for Roles {
         request: MembershipPage<'a>,
     ) -> BoxFuture<'a, anyhow::Result<Vec<Membership>>> {
         Box::pin(async move {
-            if request.tenant_id != TENANT_ID {
+            // TODO(#349): use the namespace resolved from the request address.
+            if self.org_tenant.get() != Some(request.tenant_id) {
                 return Ok(Vec::new());
             }
             read_memberships(handle, request).await

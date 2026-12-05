@@ -3,7 +3,7 @@ use std::slice::from_ref;
 use lorebay_core::{
     Caller, CallerError, NewTenant, Tenant, TenantDetails, TenantError, TenantInputError,
     TenantSlug, Write, WriteOperation, create_tenant, read_space, rename_tenant,
-    tenant_slug_availability, tenants_by_id, tenants_by_slug,
+    tenant_slug_availability, tenants_by_id, tenants_by_slug, tenants_without_creator,
 };
 use lorebay_types::RESERVED_WORDS;
 use sea_orm::TransactionTrait;
@@ -52,7 +52,10 @@ async fn create_tenant_refuses_duplicate_slug_when_creates_race() {
             .unwrap();
         assert_eq!(read["acme"].id, winner.tenant_id);
         assert_eq!(read["acme"].name, "Acme");
-        assert_eq!(read["acme"].creator_person_id, winner.person_id);
+        assert_eq!(
+            read["acme"].creator_person_id,
+            Some(winner.person_id.clone())
+        );
         assert_eq!(read["acme"].created_at, tenant.created_at);
         assert!(tenant.created_at > 0);
         let ids = tenants_by_id(
@@ -367,7 +370,10 @@ async fn tenant_operations_keep_explicit_ids_and_actor_attribution() {
                 .await
                 .unwrap();
             assert_eq!(outcome.value.id, FIRST_TENANT_ID);
-            assert_eq!(outcome.value.creator_person_id, creator);
+            assert_eq!(
+                outcome.value.creator_person_id.as_deref(),
+                Some(creator.as_str())
+            );
             assert_eq!(outcome.value.slug, slug);
             assert_eq!(outcome.records.len(), 1);
             let record = &outcome.records[0];
@@ -494,7 +500,7 @@ fn new_tenant(id: &str, name: &str, slug: &str) -> Result<NewTenant, TenantInput
     Ok(NewTenant::builder()
         .id(id)
         .details(details(name, slug)?)
-        .creator_person_id(PERSON_ID)
+        .creator_person_id(Some(PERSON_ID.to_owned()))
         .build())
 }
 
@@ -590,4 +596,31 @@ async fn apply_tenant_operation(
         return create_tenant(write, Some(caller), input).await;
     }
     rename_tenant(write, Some(caller), &input.id, input.details).await
+}
+
+#[tokio::test]
+async fn tenants_without_creator_finds_the_creatorless_tenant() {
+    async fn scenario(fixture: &Fixture) {
+        let mut input = new_tenant(FIRST_TENANT_ID, "Bootstrap", "bootstrap-org").unwrap();
+        input.creator_person_id = None;
+        let created = fixture
+            .state
+            .run_write(async |write| create_tenant(write, None, input).await)
+            .await
+            .unwrap();
+        create(fixture, SECOND_TENANT_ID, "Personal", "personal-org")
+            .await
+            .unwrap();
+        let transaction = fixture.database.begin().await.unwrap();
+        let tenants = tenants_without_creator(&transaction).await.unwrap();
+        assert_eq!(tenants.len(), 1);
+        assert_eq!(tenants[0].id, created.id);
+        assert_eq!(tenants[0].name, created.name);
+        assert_eq!(tenants[0].slug, created.slug);
+        assert_eq!(tenants[0].created_at, created.created_at);
+        assert_eq!(tenants[0].creator_person_id, None);
+        transaction.commit().await.unwrap();
+    }
+    with_postgres(scenario).await;
+    with_sqlite(async |fixture, _| scenario(fixture).await).await;
 }

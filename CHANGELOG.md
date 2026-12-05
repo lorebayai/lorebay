@@ -15,6 +15,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- The first start creates the org with a generated ID and no creator;
+  a changed `org.name` or `org.slug` renames it at the next start, and the
+  old slug stays retained, claimable by no other namespace.
 - A tenant's name may have up to 100 characters.
 - A slug held by one namespace, current or retained, is refused to every
   other.
@@ -88,9 +91,19 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `OrgDirectory::bootstrap` takes the library and database
+  and returns the org's tenant ID; `ConfigOrg` is the default while
+  `org.bootstrap` is on.
+- **Breaking:** `sync_people` takes the org's tenant ID in place of a
+  bootstrap closure.
+- **Breaking:** `AuthState.org_tenant` holds the bootstrap org's ID;
+  `AgentCaller` and `PersonCaller` carry their `tenant_id`. `Identity::new`
+  takes `Parts` and `OrgTenant` for its startup dependencies.
+- `tenants_without_creator` reads tenants made with no creator, in ID order.
 - **Breaking:** `create_tenant` takes a `NewTenant` with the tenant ID and
   the creator, and an optional caller; `rename_tenant` takes the tenant
-  ID and an optional caller.
+  ID and an optional caller. The creator is optional, and so is
+  `Tenant.creator_person_id`.
 - **Breaking:** `TENANT_NAME_MAX_BYTES` and `TENANT_SLUG_MIN_BYTES` are gone;
   `TENANT_NAME_MAX_CHARS` is added; `TenantSlug` refuses words on
   `lorebay_types::reserved`.
@@ -144,7 +157,6 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `agent_sign_in.client_id` and `oauth_code.client_id` become
   `oauth_client_id`, referencing `oauth_client.id`. A null authorization-code
   client reference identifies the built-in CLI client.
-- **Breaking:** `lorebay_auth::TENANT_ID` is a fixed UUID string.
 - **Breaking:** Core writes require UUID strings for tenant and person IDs,
   including `Caller.tenant_id`, `Caller.person_id`, and `add_person`'s
   `tenant` and `id`. A write with another string returns a database error;
@@ -158,8 +170,9 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** `MCP_PATH` moves from `lorebay-auth` to `lorebay-mcp`.
 - **Breaking:** `ServerConfig` gains `org` for the bootstrap org.
 - **Breaking:** `ServerBuilder::build()` adds `/healthz`, `/readyz` and 404
-  and 405 problem fallbacks. With a users file it creates or renames the
-  tenant and syncs its people.
+  and 405 problem fallbacks. With `org.bootstrap` on it creates or renames
+  the org through the org directory at start, then syncs the users file's
+  people.
 - **Breaking:** `ServerBuilder::run()` serves until SIGINT or SIGTERM, then
   drains connections and workers and closes the database.
 - **Breaking:** `create_data_directory`, `library_settings` and
@@ -419,7 +432,7 @@ that depends on a crate under `libs/rust/` can observe.
   the root OAuth routes. Both answer a database pool or write timeout with
   503 `server.timeout` and `Retry-After: 1`. `lorebay-auth` also exports
   `VerifiedCaller`, per-surface caller resolvers, `MCP_SURFACE`,
-  `WEB_API_SURFACE`, `TENANT_ID`, `sync_people`, `list_options`,
+  `WEB_API_SURFACE`, `OrgTenant`, `sync_people`, `list_options`,
   `ConsentPages` and `default_consent_pages`, `AgentCaller`, `PersonCaller`,
   `PersonCallerError`, `Identity`, `UserStore`, `FileUserStore`, `AuthError`,
   `hash_password`, `no_store_headers`, `CredentialCleanupError`,
