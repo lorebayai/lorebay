@@ -38,6 +38,10 @@ import {
   type RefObject,
 } from "react";
 import { stylesFor } from "../tasks-list/task-appearance";
+import {
+  useDecisionCapture,
+  type DecisionCapture,
+} from "../../requests/step-up/step-up-view";
 import { ApprovalStepUp } from "./approval";
 import {
   CompactVerdictEffect,
@@ -70,6 +74,7 @@ export type { TaskPageViewProps } from "./use-task";
 
 export function TaskPageView(props: TaskPageViewProps) {
   const frameBase = useContext(FrameWebBase);
+  const paymentCapture = useDecisionCapture();
   const base = props.webBase ?? frameBase;
   const { navigation, taskId, taskKey, spaceId, scene } = props;
   const scope = { ...props, webBase: base };
@@ -102,6 +107,7 @@ export function TaskPageView(props: TaskPageViewProps) {
         <TaskActors value={props.actors ?? {}}>
           <TaskPage
             key={sceneScopeKey(scope, taskId)}
+            paymentCapture={paymentCapture}
             props={{
               ...scope,
               scene: { ...scene, ask },
@@ -194,8 +200,14 @@ function ExtraVerdict({
   );
 }
 
-function TaskPage({ props }: { props: TaskPageViewProps }) {
-  const view = useTask(props);
+function TaskPage({
+  props,
+  paymentCapture,
+}: {
+  props: TaskPageViewProps;
+  paymentCapture: DecisionCapture;
+}) {
+  const view = useTask(props, paymentCapture);
   const { phone, scene, setTight, taskHref } = view;
   const page = useRef<HTMLElement>(null);
   const panel = view.layout === "panel" && !phone;

@@ -24,6 +24,10 @@ import {
   hasBoundDecision,
   type BoundRequestAuthority,
 } from "../../requests/step-up/model";
+import {
+  useDecisionCapture,
+  type DecisionCapture,
+} from "../../requests/step-up/step-up-view";
 import { GoalProposal } from "../../requests/waiting-on-you/review-evidence";
 import { dateLabel } from "../goal-page/goal-model";
 import css from "../decision-shell/decision-shell.module.css";
@@ -120,6 +124,7 @@ function permissionsFor(
 
 export function ChangeCardView(props: ChangeCardViewProps) {
   const frameBase = useContext(FrameWebBase);
+  const capture = useDecisionCapture();
   const { change, changeScope, spaceId, requestId, goalKey, navigation } =
     props;
   const base = props.webBase ?? frameBase;
@@ -148,6 +153,11 @@ export function ChangeCardView(props: ChangeCardViewProps) {
     props.goalId,
     review?.change.version,
   );
+  const commandScope = viewStateKey(
+    sceneScopeKey(props, requestId),
+    props.goalId,
+    changeScope.proposalId,
+  );
   const key = viewStateKey(
     sceneScopeKey(props, requestId),
     props.goalId,
@@ -169,6 +179,8 @@ export function ChangeCardView(props: ChangeCardViewProps) {
       review={review}
       authority={authority}
       webBase={base}
+      capture={capture}
+      commandScope={commandScope}
     />
   );
 }
@@ -196,7 +208,9 @@ function ScopedChangeCard({
   onClose,
   onApprove,
   onDecline,
-}: ChangeCardViewProps) {
+  capture,
+  commandScope,
+}: ChangeCardViewProps & { capture: DecisionCapture; commandScope: string }) {
   const [mode, setMode] = useState<"read" | "edit" | "decline">("read");
   const [due, setDue] = useState(change.due);
   const [wording, setWording] = useState(change.wording);
@@ -213,7 +227,6 @@ function ScopedChangeCard({
       : null,
   );
   const decline = useRef<HTMLButtonElement>(null);
-  const submitted = useRef(false);
   const editing = mode === "edit";
   const draft = { due, wording: wording.trim() };
   const altered =
@@ -227,16 +240,24 @@ function ScopedChangeCard({
       ? reviewed
       : undefined;
   const decisionReview = editing && altered ? reviewedDraft?.review : review;
+  const commandKey = viewStateKey(commandScope, change.version);
+  const editedCommandKey = viewStateKey(
+    commandScope,
+    decisionReview?.change.version,
+  );
+  const submitted =
+    capture.accepted.has(commandKey) || capture.accepted.has(editedCommandKey);
   const basePermissions = permissionsFor(
     authority,
     requestId,
     goalId,
     review?.change.version,
   );
+  const mayEdit = basePermissions?.approve || basePermissions?.approveWithProof;
   const permissions =
     editing && altered
       ? permissionsFor(
-          basePermissions?.approve ? reviewedDraft?.authority : undefined,
+          mayEdit ? reviewedDraft?.authority : undefined,
           requestId,
           goalId,
           decisionReview?.change.version,
@@ -253,10 +274,8 @@ function ScopedChangeCard({
         )
       : undefined;
   const readOnly =
-    !editing &&
-    !basePermissions?.approve &&
-    !basePermissions?.decline &&
-    !proofHref;
+    submitted ||
+    (!editing && !mayEdit && !basePermissions?.decline && !proofHref);
   function resetPreview() {
     previewRequest.current += 1;
     setReviewed(undefined);
@@ -265,6 +284,7 @@ function ScopedChangeCard({
     setPreview(false);
   }
   async function showPreview() {
+    if (submitted && editing) return;
     if (preview) {
       setPreview(false);
       return;
@@ -300,7 +320,7 @@ function ScopedChangeCard({
     setPreview(true);
   }
   const buttonSize = phone ? "touch" : "lg";
-  if (basePermissions?.decline && mode === "decline")
+  if (!submitted && basePermissions?.decline && mode === "decline")
     return (
       <ReasonDecision
         title="Decline the change"
@@ -316,9 +336,7 @@ function ScopedChangeCard({
           setMode("read");
         }}
         onSend={(reason) => {
-          if (submitted.current || !basePermissions.decline) return;
-          submitted.current = true;
-          onDecline(change.version, reason);
+          if (capture.claim(commandKey)) onDecline(change.version, reason);
         }}
       />
     );
@@ -338,7 +356,7 @@ function ScopedChangeCard({
           </Button>
         ) : (
           <>
-            {(editing || permissions?.approve) && (
+            {(permissions?.approve || (editing && !proofHref)) && (
               <Button
                 size={buttonSize}
                 variant="primary"
@@ -349,12 +367,11 @@ function ScopedChangeCard({
                 }
                 onClick={() => {
                   if (
-                    submitted.current ||
                     !permissions?.approve ||
-                    !decisionReview
+                    !decisionReview ||
+                    !capture.claim(commandKey, editedCommandKey)
                   )
                     return;
-                  submitted.current = true;
                   onApprove(
                     decisionReview.change.version,
                     editing && altered ? draft : undefined,
@@ -378,7 +395,7 @@ function ScopedChangeCard({
                 Continue to approval
               </Button>
             )}
-            {basePermissions?.approve && !phone && !editing && (
+            {mayEdit && !phone && !editing && (
               <Button
                 size={buttonSize}
                 onClick={() => {
@@ -446,6 +463,7 @@ function ScopedChangeCard({
                     type="date"
                     aria-label="New deadline"
                     value={due}
+                    disabled={submitted}
                     onValueChange={(value) => {
                       resetPreview();
                       setDue(value);
@@ -460,6 +478,7 @@ function ScopedChangeCard({
                     aria-label="New wording"
                     rows={2}
                     value={wording}
+                    disabled={submitted}
                     onValueChange={(value) => {
                       resetPreview();
                       setWording(value);
@@ -505,9 +524,10 @@ function ScopedChangeCard({
                 disabled={
                   loadingPreview ||
                   (editing &&
-                    altered &&
-                    !reviewedDraft &&
-                    (!onPreview || !draft.due || !draft.wording))
+                    (submitted ||
+                      (altered &&
+                        !reviewedDraft &&
+                        (!onPreview || !draft.due || !draft.wording))))
                 }
                 onClick={() => {
                   void showPreview();

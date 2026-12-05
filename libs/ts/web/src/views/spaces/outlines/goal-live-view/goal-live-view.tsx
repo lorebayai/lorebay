@@ -41,7 +41,11 @@ import {
   taskResultFor,
 } from "../../tasks/task-page/model";
 import { useQuestionAcceptance } from "../../tasks/task-page/use-task";
-import { StepUpView } from "../../requests/step-up/step-up-view";
+import {
+  CapturedStepUpView,
+  useDecisionCapture,
+  type DecisionCapture,
+} from "../../requests/step-up/step-up-view";
 import { useLiveLinkCopy } from "../task-live-view/panel-frame";
 import { LiveViewActors } from "./actors";
 import { CatchUp } from "./catch-up";
@@ -74,6 +78,7 @@ export type { LiveViewAddress } from "./address";
 
 export function GoalLiveView(props: GoalLiveViewProps) {
   const frameBase = useContext(FrameWebBase);
+  const focusedCapture = useDecisionCapture();
   const questionActions = useQuestionAcceptance(props.scene.readerId);
   const base = props.webBase ?? frameBase;
   const { scene, spaceId, goalId, goalKey, navigation, namespace, spaceSlug } =
@@ -490,6 +495,7 @@ export function GoalLiveView(props: GoalLiveViewProps) {
           }
           focusedDecision={scopedFocus}
           focusedSubmission={focusedSubmission}
+          focusedCapture={focusedCapture}
           onBack={back}
           answers={settled}
           heldAnswers={held}
@@ -653,11 +659,13 @@ function LiveSurface({
   initialMode,
   focusedDecision,
   focusedSubmission,
+  focusedCapture,
   playback,
 }: GoalLiveViewProps & {
   tasksHref?: string;
   writable: boolean;
   focusedSubmission: ReturnType<typeof useGoalDecisionSubmission>;
+  focusedCapture: DecisionCapture;
   rawScene: Scene;
   rawStanding?: StandingLive;
   projectScene: (scene: Scene) => Scene;
@@ -988,7 +996,7 @@ function LiveSurface({
         />
       );
     }
-    return <StepUpView {...focusedDecision} />;
+    return <CapturedStepUpView {...focusedDecision} capture={focusedCapture} />;
   }
 
   const readerScope = [

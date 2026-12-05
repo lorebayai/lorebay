@@ -102,6 +102,24 @@ export type StepUpViewProps = SceneNavigation & {
   onUndo: (operation: RelayReversal) => void;
 };
 
+export function useDecisionCapture() {
+  const claimed = useRef(new Set<string>());
+  const [accepted, setAccepted] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  return {
+    accepted,
+    claim(...keys: string[]) {
+      if (keys.some((key) => claimed.current.has(key))) return false;
+      for (const key of keys) claimed.current.add(key);
+      setAccepted(new Set(claimed.current));
+      return true;
+    },
+  };
+}
+
+export type DecisionCapture = ReturnType<typeof useDecisionCapture>;
+
 function Frame({
   title,
   heading,
@@ -246,6 +264,8 @@ function DecisionScreen({
   onDecide,
   onGoalDecision,
   goalSubmission,
+  decisionAccepted,
+  claimDecision,
   inboxHref,
   canDecide,
   online,
@@ -267,6 +287,8 @@ function DecisionScreen({
 > & {
   request: DecisionRequest;
   goalSubmission?: ReturnType<typeof useGoalDecisionSubmission>;
+  decisionAccepted: boolean;
+  claimDecision: () => boolean;
   receipt?: StepUpReceipt;
 }) {
   const { subject } = request;
@@ -343,10 +365,10 @@ function DecisionScreen({
       : null;
   const [passed, setPassed] = useState<ReadonlySet<string>>(() => new Set());
   const decline = useRef<HTMLButtonElement>(null);
-  const decided = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const size = phone ? "touch" : "lg";
-  const disabled = !canDecide || !online || !!goalSubmission?.pending;
+  const submitted = decisionAccepted || !!goalSubmission?.pending;
+  const disabled = !canDecide || !online || submitted;
   const passes =
     subject.kind === "goal" ? matchedClaimPasses(subject.preview, passed) : [];
   const outstanding =
@@ -371,8 +393,8 @@ function DecisionScreen({
           : subject.consequence;
 
   useLayoutEffect(() => {
-    if (receipt && (decided.current || focusReceipt)) heading.current?.focus();
-  }, [focusReceipt, receipt]);
+    if (receipt && (submitted || focusReceipt)) heading.current?.focus();
+  }, [focusReceipt, receipt, submitted]);
 
   function decide(
     action: Exclude<StepUpDecision["action"], "answered">,
@@ -382,7 +404,6 @@ function DecisionScreen({
     if (
       disabled ||
       receipt ||
-      (subject.kind !== "goal" && decided.current) ||
       !permits(action) ||
       (action === "confirm" && outstanding > 0)
     )
@@ -401,7 +422,6 @@ function DecisionScreen({
       );
       return;
     }
-    decided.current = true;
     const intent: StepUpDecision = {
       requestId: request.id,
       action,
@@ -450,7 +470,7 @@ function DecisionScreen({
         if (onGoalDecision) return onGoalDecision(intent);
         onDecide(intent);
       });
-    } else {
+    } else if (claimDecision()) {
       onDecide(intent);
     }
   }
@@ -1019,6 +1039,14 @@ export function useStepUpScope(props: StepUpViewProps) {
 }
 
 export function StepUpView(input: StepUpViewProps) {
+  const capture = useDecisionCapture();
+  return <CapturedStepUpView {...input} capture={capture} />;
+}
+
+export function CapturedStepUpView({
+  capture,
+  ...input
+}: StepUpViewProps & { capture: DecisionCapture }) {
   const scope = useStepUpScope(input);
   const { view, phone, navigation } = input;
   const { base, inboxHref, targetHref } = scope;
@@ -1174,12 +1202,24 @@ export function StepUpView(input: StepUpViewProps) {
               knowledgeBindingKey(view.receipt.knowledge)))
           ? view.receipt
           : undefined;
+      const commandKey = viewStateKey(
+        input.namespace,
+        input.spaceId,
+        input.targetId,
+        request.id,
+        subject.kind,
+        decisionVersion(subject),
+        subject.kind === "goal-change" ? subject.proposalId : undefined,
+        rule && knowledgeBindingKey(rule.knowledge.binding),
+      );
       return (
         <DecisionScreen
           key={key}
           {...props}
           request={{ ...scoped, subject }}
           goalSubmission={subject.kind === "goal" ? goalSubmission : undefined}
+          decisionAccepted={capture.accepted.has(commandKey)}
+          claimDecision={() => capture.claim(commandKey)}
           canDecide={props.canDecide && (view.state !== "decided" || !!receipt)}
           receipt={receipt}
         />

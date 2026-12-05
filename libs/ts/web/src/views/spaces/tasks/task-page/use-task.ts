@@ -26,7 +26,10 @@ import type { SceneNavigation } from "../../../../shell/route-navigation";
 import { isReleased } from "../../../../release";
 import { requiresInboxHandoff } from "../../../../api/requests";
 import type { StepUpDecision } from "../../requests/step-up/model";
-import type { StepUpViewProps } from "../../requests/step-up/step-up-view";
+import type {
+  DecisionCapture,
+  StepUpViewProps,
+} from "../../requests/step-up/step-up-view";
 import type { DecisionDetails } from "../../requests/request";
 import {
   questionBindingKey,
@@ -306,7 +309,10 @@ function displayScene(
   return base;
 }
 
-export function useTask(props: TaskPageViewProps) {
+export function useTask(
+  props: TaskPageViewProps,
+  paymentCapture: DecisionCapture,
+) {
   const {
     scene: base,
     version,
@@ -331,10 +337,6 @@ export function useTask(props: TaskPageViewProps) {
   const [commentJump, setCommentJump] = useState(0);
   const handledCommentJump = useRef(0);
   const acceptedAnswers = useRef(new Set<string>());
-  const acceptedPaymentKeys = useRef(new Set<string>());
-  const [acceptedPayments, setAcceptedPayments] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
   const acceptedUndo = useRef<string>(undefined);
   const result = taskResultFor(
     props.result,
@@ -442,7 +444,8 @@ export function useTask(props: TaskPageViewProps) {
     approvalAsk && approvalVersion
       ? paymentIdentity(approvalAsk.id, approvalVersion)
       : undefined;
-  const paymentAccepted = !!paymentKey && acceptedPayments.has(paymentKey);
+  const paymentAccepted =
+    !!paymentKey && paymentCapture.accepted.has(paymentKey);
   const approvalDecisions = approvalVersion
     ? (approval?.decisions?.filter(
         ({ bound }) => bound.version === approvalVersion,
@@ -481,7 +484,13 @@ export function useTask(props: TaskPageViewProps) {
     focus && focusVersion
       ? paymentIdentity(focus.requestId, focusVersion)
       : undefined;
-  const [focusKey, setFocusKey] = useState(stepUp ? paymentKey : undefined);
+  const previouslyAcceptedFocus =
+    !!focusIdentity && paymentCapture.accepted.has(focusIdentity);
+  const [focusKey, setFocusKey] = useState(
+    stepUp
+      ? (paymentKey ?? (previouslyAcceptedFocus ? focusIdentity : undefined))
+      : undefined,
+  );
   const focusMatches =
     !!focus &&
     !!terms &&
@@ -529,6 +538,7 @@ export function useTask(props: TaskPageViewProps) {
       ? {
           ...focus,
           canDecide: canAcceptFocusedPayment,
+          focusReceipt: focus.focusReceipt || previouslyAcceptedFocus,
           view: {
             ...focusState,
             request: {
@@ -570,10 +580,7 @@ export function useTask(props: TaskPageViewProps) {
     props.onStepUpChange(open);
   };
   function acceptPayment(run: () => void) {
-    if (!paymentKey || acceptedPaymentKeys.current.has(paymentKey)) return;
-    acceptedPaymentKeys.current.add(paymentKey);
-    setAcceptedPayments((current) => new Set(current).add(paymentKey));
-    run();
+    if (paymentKey && paymentCapture.claim(paymentKey)) run();
   }
   const answerKey = request && viewStateKey(request.id, request.version);
   useLayoutEffect(() => {
