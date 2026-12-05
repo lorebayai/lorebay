@@ -208,8 +208,12 @@ export function EntryEditor({
           setError("Add a title, a summary, and body text.");
           return;
         }
-        if (namingFolder && !newFolder.trim()) {
-          setError("Enter a name for the new folder.");
+        if (namingFolder) {
+          setError(
+            newFolder.trim()
+              ? "Choose Use folder to place this entry in the new folder."
+              : "Enter a name for the new folder.",
+          );
           return;
         }
         if (

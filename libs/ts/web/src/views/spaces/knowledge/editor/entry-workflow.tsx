@@ -134,7 +134,7 @@ export function historyActionsFor(
   canRestore: boolean,
   canVoid: (version: EntryVersion) => boolean,
 ) {
-  if (!version?.draft) return undefined;
+  if (!version?.draft || version.kind === "erased") return undefined;
   const restore =
     canRestore && (version.n !== currentVersion || version.kind === "removed");
   const takeBack = canVoid(version);
@@ -244,9 +244,15 @@ export function EntryHistory({
     return <AddressStateView state="unknown" phone={phone} onBack={onBack} />;
   const canWrite = scope.navigation.permissions?.has("write_content") === true;
   const chosen = versions.find(({ n }) => n === selected) ?? versions[0];
+  const chosenDraft = chosen?.kind === "erased" ? undefined : chosen?.draft;
   const current = versions.find(({ kind }) => kind !== "erased");
   const prior =
-    chosen && versions.find(({ n, draft }) => n < chosen.n && Boolean(draft));
+    chosenDraft &&
+    chosen &&
+    versions.find(
+      ({ n, draft, kind }) =>
+        n < chosen.n && kind !== "erased" && Boolean(draft),
+    );
   const approval = entry.approver;
   const relayTool =
     chosen &&
@@ -352,7 +358,7 @@ export function EntryHistory({
                     {...{ asProposal, disabled, onDialog }}
                   />
                 )}
-                {canWrite && canErase && chosen.draft && (
+                {canWrite && canErase && chosenDraft && (
                   <Menu presentation={phone ? "sheet" : "popover"}>
                     <MenuTrigger
                       render={
@@ -373,7 +379,9 @@ export function EntryHistory({
                 )}
               </div>
             </div>
-            {chosen.ownParty && <p>{chosen.ownParty}</p>}
+            {chosen.kind !== "erased" && chosen.ownParty && (
+              <p>{chosen.ownParty}</p>
+            )}
             {(chosen.kind === "relayed" ||
               chosen.kind === "relayed-taken-back") &&
               chosen.relayedBy &&
@@ -391,16 +399,16 @@ export function EntryHistory({
                   <q>{chosen.reply}</q>
                 </div>
               )}
-            {chosen.draft &&
+            {chosenDraft &&
               (chosen.kind === "removed" ? (
                 <p>
-                  This entry left {chosen.draft.folder}. Its History is still
+                  This entry left {chosenDraft.folder}. Its History is still
                   here.
                 </p>
               ) : prior?.draft ? (
                 <DiffView
-                  path={chosen.draft.folder}
-                  title={chosen.draft.name}
+                  path={chosenDraft.folder}
+                  title={chosenDraft.name}
                   header="legend"
                   surface="embedded"
                   changes={[
@@ -408,17 +416,17 @@ export function EntryHistory({
                       byline: null,
                       summary: {
                         before: prior.draft.summary,
-                        after: chosen.draft.summary,
+                        after: chosenDraft.summary,
                       },
                       body: {
                         before: prior.draft.body,
-                        after: chosen.draft.body,
+                        after: chosenDraft.body,
                       },
                     },
                   ]}
                 />
               ) : (
-                <MarkdownView markdown={chosen.draft.body} />
+                <MarkdownView markdown={chosenDraft.body} />
               ))}
           </section>
         )}
@@ -610,6 +618,8 @@ export type EntryConfirmationProps = SceneNavigation & {
   version: EntryVersion | undefined;
   phone: boolean;
   disabled?: boolean;
+  /** Current Owner authority to erase this record. */
+  canErase?: boolean;
   contributor: boolean;
   pathTaken?: boolean;
   pathConflict?: (name: string) => boolean;
@@ -643,6 +653,7 @@ export function EntryConfirmation({
   version,
   phone,
   disabled,
+  canErase,
   contributor,
   pathTaken,
   pathConflict,
@@ -670,10 +681,21 @@ export function EntryConfirmation({
   const collisionId = useId();
   const [renaming, setPath] = useState<{ key: string; path: string }>();
   const path = renaming?.key === key ? renaming.path : "";
+  const erasing =
+    dialog === "erase" ||
+    dialog === "erase-version" ||
+    dialog === "erase-proposal";
+  const versionAction =
+    dialog === "erase-version" || dialog === "restore" || dialog === "not-me";
+  const allowed =
+    (dialog === "discard" ||
+      navigation.permissions?.has("write_content") === true) &&
+    (!erasing || canErase === true) &&
+    (!versionAction || version?.kind !== "erased") &&
+    (dialog !== "erase-version" || !!version);
   const cannotSubmit =
-    disabled || submission.pending || presence?.open === false;
-  if (!recordId || !knowledgeAddress({ ...scope, webBase })) return null;
-  if (dialog !== "discard" && !navigation.permissions?.has("write_content"))
+    !allowed || disabled || submission.pending || presence?.open === false;
+  if (!allowed || !recordId || !knowledgeAddress({ ...scope, webBase }))
     return null;
   function confirm(nextPath?: string) {
     if (cannotSubmit) return;
@@ -709,15 +731,12 @@ export function EntryConfirmation({
     if (!open) onClose();
   };
   const presentation = phone ? "sheet" : "dialog";
-  if (
-    dialog === "erase" ||
-    dialog === "erase-version" ||
-    dialog === "erase-proposal"
-  ) {
+  if (erasing) {
     const versionOnly = dialog === "erase-version";
     const proposal = dialog === "erase-proposal";
     return (
       <ConfirmDialog
+        key={key}
         open
         {...presence}
         container={container}

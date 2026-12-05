@@ -164,8 +164,10 @@
     );
 }
 
-.most button:hover span {
-  text-decoration: underline;
+@media (hover: hover) {
+  .most button:hover span {
+    text-decoration: underline;
+  }
 }
 
 .most button span {
@@ -430,8 +432,16 @@
   min-block-size: var(--space-target-touch);
 }
 
-.deckToggle:hover strong {
-  text-decoration: underline;
+@media (pointer: coarse) {
+  .deckToggle {
+    min-block-size: var(--space-target-touch);
+  }
+}
+
+@media (hover: hover) {
+  .deckToggle:hover strong {
+    text-decoration: underline;
+  }
 }
 
 .deckTop {

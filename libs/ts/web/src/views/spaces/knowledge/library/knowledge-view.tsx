@@ -775,6 +775,7 @@ function KnowledgeLibrary(
     folder: Folder,
     parentPath: readonly string[],
     sort: KnowledgeOrder,
+    fanLimit?: number,
   ) {
     const { folders, entries } = knowledgeItems(
       folder,
@@ -785,7 +786,13 @@ function KnowledgeLibrary(
     const records = new Map(
       folder.entries.map((record) => [record.id, record]),
     );
-    const folderCards = folders.map((item): KnowledgeCardItem => {
+    const visibleFolders =
+      fanLimit === undefined ? folders : folders.slice(0, fanLimit);
+    const visibleEntries =
+      fanLimit === undefined
+        ? entries
+        : entries.slice(0, Math.max(1, fanLimit - visibleFolders.length));
+    const folderCards = visibleFolders.map((item): KnowledgeCardItem => {
       const target = { path: [...parentPath, item.id] };
       return {
         item,
@@ -796,7 +803,7 @@ function KnowledgeLibrary(
         },
       };
     });
-    const entryCards = entries.flatMap((item) => {
+    const entryCards = visibleEntries.flatMap((item) => {
       const record = records.get(item.id);
       if (!record) return [];
       return [
@@ -864,6 +871,7 @@ function KnowledgeLibrary(
               record,
               folderPath,
               "reads",
+              5,
             );
             return (
               <KnowledgeDeck

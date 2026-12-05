@@ -129,9 +129,15 @@ export function filesAddress(
 }
 
 export function fileSource(
-  { navigation, webBase, spaceId }: SceneNavigation & { webBase: string },
+  {
+    namespace,
+    navigation,
+    webBase,
+    spaceId,
+  }: SceneNavigation & { webBase: string },
   href: string | undefined,
   routes: RouteId | readonly RouteId[] = fileRoutes,
 ) {
+  if (!namespace || navigation.namespace !== namespace) return;
   return allowedRouteHref(webBase, navigation, href, routes, { spaceId });
 }

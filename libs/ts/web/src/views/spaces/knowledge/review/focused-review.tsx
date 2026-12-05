@@ -1150,6 +1150,16 @@ export function FocusedReview({
 
   if (decidedElsewhere) {
     const settlement = proposal.settlement;
+    const outcome = settlement ? (
+      <>
+        <Avatar size="sm" aria-hidden="true">
+          <AvatarFallback>{settlement.initials}</AvatarFallback>
+        </Avatar>
+        <span>{settlement.name} approved this</span>
+      </>
+    ) : (
+      "Already decided"
+    );
     return renderPane(
       <>
         <header className={css.requestHead}>
@@ -1157,17 +1167,9 @@ export function FocusedReview({
           {reference}
           {byline}
           <Heading {...headingProps} className={css.decisionTitle}>
-            {settlement ? (
-              <>
-                <Avatar size="sm" aria-hidden="true">
-                  <AvatarFallback>{settlement.initials}</AvatarFallback>
-                </Avatar>
-                <span>{settlement.name} approved this</span>
-              </>
-            ) : (
-              "Already decided"
-            )}
+            {phone && single ? "Review complete" : outcome}
           </Heading>
+          {phone && single && <p className={css.decisionTitle}>{outcome}</p>}
           {settlement && (
             <time className={css.meta} dateTime={settlement.isoDate}>
               {settlement.date}
@@ -1263,6 +1265,8 @@ export function FocusedReview({
     );
     const kind = changeKinds[phoneChange.kind];
     const followingChange = changes[phoneIndex + 1];
+    const reviewComplete =
+      single && Boolean(decisions[phoneChange.id]) && !phoneChange.stale;
     return renderPane(
       <>
         <header className={css.requestHead}>
@@ -1271,9 +1275,12 @@ export function FocusedReview({
             {status && ` · ${status.toLowerCase()}`}
           </p>
           <div className={css.changeHeading}>
-            <Heading {...headingProps}>{phoneChange.title}</Heading>
+            <Heading {...headingProps}>
+              {reviewComplete ? "Review complete" : phoneChange.title}
+            </Heading>
             {kind && <span className={css.kind}>{kind}</span>}
           </div>
+          {reviewComplete && <p>{phoneChange.title}</p>}
           {reference}
           <div className={css.phoneAttribution}>
             {byline}

@@ -89,8 +89,10 @@
   aspect-ratio: 16 / 9;
 }
 
-.openFile:hover strong {
-  text-decoration: underline;
+@media (hover: hover) {
+  .openFile:hover strong {
+    text-decoration: underline;
+  }
 }
 
 .openFile:focus-visible {

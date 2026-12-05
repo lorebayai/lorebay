@@ -4,6 +4,7 @@ import { isReleased } from "../../../../release";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   allowedRouteHref,
+  isPlainLinkClick,
   sceneRouteHref,
   sceneScopeKey,
   viewStateKey,
@@ -25,10 +26,7 @@ import {
 } from "@lorebay/ui/confirm-dialog";
 import { Pinned, type PinnedRecord } from "@lorebay/ui/pinned";
 import { EvidenceForChecks } from "@lorebay/ui/evidence-for-checks";
-import {
-  LatestResults,
-  type LatestResultsProps,
-} from "@lorebay/ui/latest-results";
+import type { LatestResultsProps } from "@lorebay/ui/latest-results";
 import {
   FileReviewQueue,
   type FileReviewQueueProps,
@@ -40,13 +38,17 @@ import { Skeleton } from "@lorebay/ui/skeleton";
 import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { WidgetPage } from "@lorebay/ui/widget-grid";
 import { ChevronRight, type LucideIcon } from "lucide-react";
-import { useContext, useState } from "react";
+import { useContext, useState, type MouseEvent } from "react";
 import {
   useSpaceLayout,
   type SpaceLayout,
 } from "../../spaces/space-layout-editor";
 import { useMedia } from "@lorebay/ui/goal-live-road";
-import { FileWidgetBody, type FileWidgetData } from "./files-widgets";
+import {
+  FileWidgetBody,
+  LatestFileResults,
+  type FileWidgetData,
+} from "./files-widgets";
 import {
   AllFilesView,
   useLibraryViewChoice,
@@ -149,6 +151,11 @@ export function FilesPageView(props: FilesPageViewProps) {
       ? props.library
       : undefined;
   const libraryDisplay = useLibraryViewChoice(props.namespace, library);
+  const file =
+    props.file?.namespace === props.namespace &&
+    props.file.spaceId === props.spaceId
+      ? props.file
+      : undefined;
   const scope = {
     namespace: props.namespace,
     spaceId: props.spaceId,
@@ -180,6 +187,7 @@ export function FilesPageView(props: FilesPageViewProps) {
         key={sceneScopeKey(scope)}
         {...props}
         {...scope}
+        file={file}
         library={
           library && {
             ...library,
@@ -248,18 +256,36 @@ function FilesPage(
         viewStateKey("trim", namespace, spaceId, trim.planId),
       )
     : undefined;
-  const latestResults =
-    props.latest?.results.flatMap((result) => {
-      if (result.space.id !== spaceId) return [];
-      const href = allowedRouteHref(
-        webBase,
-        navigation,
-        result.href,
-        ["task", "task_link", ...fileRoutes],
-        { spaceId },
-      );
-      return href ? [{ ...result, href }] : [];
-    }) ?? [];
+  const reviewRoutes = ["task", "task_link", ...fileRoutes] as const;
+  const reviewDestination = (href?: string) =>
+    allowedRouteHref(webBase, navigation, href, reviewRoutes, { spaceId });
+  const spaceResults =
+    props.latest?.results.filter((result) => result.space.id === spaceId) ?? [];
+  const latestResults = spaceResults.flatMap((result) => {
+    const href = reviewDestination(result.href);
+    return href ? [{ ...result, href }] : [];
+  });
+  const deniedReviewCards = new Set<string>();
+  const reviewCards = props.reviewQueue?.cards.map((card) => {
+    if (card.href === undefined) return card;
+    const href = reviewDestination(card.href);
+    if (!href) {
+      deniedReviewCards.add(card.id);
+      return { ...card, href: undefined, onOpen: undefined };
+    }
+    const { onOpen } = card;
+    return {
+      ...card,
+      href,
+      onOpen:
+        onOpen &&
+        ((event?: MouseEvent) => {
+          if (event && !isPlainLinkClick(event)) return;
+          event?.preventDefault();
+          onOpen();
+        }),
+    };
+  });
   const projectRow = <
     T extends { secondaryLink?: { label: string; href: string } },
   >(
@@ -308,7 +334,7 @@ function FilesPage(
       },
     ];
   });
-  const recordKey = file?.address.record ?? review?.key ?? library?.display;
+  const recordKey = file?.address.record ?? verdictKey ?? library?.display;
   const [swap, setSwap] = useState({ recordKey, contentKey: 0, revision: 0 });
   const [step, setStep] = useState<{ target: string; key: number }>();
   const fileOpen = file !== undefined;
@@ -360,6 +386,7 @@ function FilesPage(
     verdictAction &&
     !verdictAction.pending ? (
       <TaskReviewActions
+        key={verdictKey}
         phone={props.phone}
         asker={review.asker}
         version={review.version}
@@ -515,29 +542,14 @@ function FilesPage(
           if (entry.kind === "pinned" && !pinsReleased) return null;
           if (entry.kind === "latest" && props.latest) {
             return (
-              <LatestResults
+              <LatestFileResults
                 {...props.latest}
                 results={latest}
-                historicalArrivals={props.latest.historicalArrivals?.map(
-                  (day) => ({
-                    ...day,
-                    count: Math.max(
-                      0,
-                      day.count -
-                        latest.filter(
-                          (result) => result.deliveredOn === day.date,
-                        ).length,
-                    ),
-                  }),
-                )}
-                variant="cover-shelf"
+                spaceId={spaceId}
+                spaceResults={spaceResults}
+                figures={isReleased("figures", released)}
                 size={props.phone ? "phone" : entry.size}
-                headingLevel={2}
-                seeAll={
-                  !editing && widget?.onOpen
-                    ? { onClick: widget.onOpen }
-                    : undefined
-                }
+                onSeeAll={editing ? undefined : widget?.onOpen}
                 menu={
                   widget?.onAddToHome && isReleased("home", released)
                     ? { onAddToHome: widget.onAddToHome }
@@ -546,15 +558,17 @@ function FilesPage(
               />
             );
           }
-          if (entry.kind === "review" && props.reviewQueue) {
+          if (entry.kind === "review" && props.reviewQueue && reviewCards) {
             return (
               <FileReviewQueue
                 {...props.reviewQueue}
-                cards={props.reviewQueue.cards.filter((row) =>
-                  ids.has("review:" + row.id),
-                )}
+                cards={reviewCards.filter((row) => ids.has("review:" + row.id))}
                 rows={props.reviewQueue.rows
-                  .filter((row) => ids.has("review:" + row.id))
+                  .filter(
+                    (row) =>
+                      ids.has("review:" + row.id) &&
+                      !deniedReviewCards.has(row.id),
+                  )
                   .map(projectRow)}
                 size={props.phone ? "phone" : entry.size}
                 onOpen={editing ? undefined : widget?.onOpen}

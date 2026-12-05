@@ -13,6 +13,16 @@ export type FileActionResult =
 
 type FileSubmission = () => FileActionResult | Promise<FileActionResult>;
 
+type RepeatOffer = { id: string; projection: string };
+type CompletedOffers = { ids: ReadonlySet<string>; projection: string };
+
+function waitsForFreshOffer(done?: CompletedOffers, offer?: RepeatOffer) {
+  return (
+    !!done &&
+    (!offer || done.ids.has(offer.id) || done.projection === offer.projection)
+  );
+}
+
 type ReportReceipt = { target: boolean } & (
   | { phase: "sending" | "complete" }
   | { phase: "answered"; outcome: NonNullable<FileActionResult> }
@@ -27,6 +37,7 @@ function reportIsLocked(receipt?: ReportReceipt) {
 
 export function useFileOperations() {
   const claimed = useRef(new Set<string>());
+  const completed = useRef(new Map<string, CompletedOffers>());
   const commentReceipts = useRef(new Map<string, Promise<undefined>>());
   const [unresolvedComments, setUnresolvedComments] = useState<
     ReadonlyMap<string, "pending" | "unknown">
@@ -64,21 +75,36 @@ export function useFileOperations() {
     );
   }, []);
   const [results, setResults] = useState<
-    ReadonlyMap<string, NonNullable<FileActionResult>>
+    ReadonlyMap<string, { outcome?: FileActionResult; done?: CompletedOffers }>
   >(new Map());
 
-  function record(key: string, outcome: NonNullable<FileActionResult>) {
-    setResults((current) => new Map(current).set(key, outcome));
+  function record(key: string, outcome?: FileActionResult) {
+    const done = completed.current.get(key);
+    setResults((current) => new Map(current).set(key, { outcome, done }));
   }
 
-  function submit(key: string, send: FileSubmission) {
-    if (claimed.current.has(key)) return;
+  function submit(key: string, send: FileSubmission, offer?: RepeatOffer) {
+    if (
+      claimed.current.has(key) ||
+      waitsForFreshOffer(completed.current.get(key), offer)
+    )
+      return;
     claimed.current.add(key);
     record(key, { kind: "pending" });
     async function run() {
       try {
         const outcome = await send();
-        if (!outcome) return;
+        if (!outcome) {
+          if (offer) {
+            completed.current.set(key, {
+              ids: new Set(completed.current.get(key)?.ids).add(offer.id),
+              projection: offer.projection,
+            });
+            claimed.current.delete(key);
+            record(key);
+          }
+          return;
+        }
         if (outcome.kind === "refused") claimed.current.delete(key);
         record(key, outcome);
       } catch {
@@ -91,13 +117,15 @@ export function useFileOperations() {
     void run();
   }
 
-  function operation(key: string) {
-    const outcome = results.get(key);
+  function operation(key: string, offer?: RepeatOffer) {
+    const { outcome, done } = results.get(key) ?? {};
     return {
       outcome,
-      pending: !!outcome && outcome.kind !== "refused",
+      pending:
+        (!!outcome && outcome.kind !== "refused") ||
+        waitsForFreshOffer(done, offer),
       submit: (send: FileSubmission) => {
-        submit(key, send);
+        submit(key, send, offer);
       },
     };
   }

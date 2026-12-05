@@ -3,6 +3,29 @@
   padding-block-start: var(--space-xs);
 }
 
+.latestCard.latestCard {
+  padding: var(--space-xs) 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.latestCard.latestPhoneCard {
+  padding-inline: var(--space-xs);
+}
+
+.arrivals {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-md);
+  font: var(--type-body-sm);
+}
+
+.arrivals small {
+  display: block;
+  color: var(--color-on-surface-muted);
+}
+
 .loading {
   display: grid;
   gap: var(--space-lg);

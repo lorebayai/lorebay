@@ -3,12 +3,180 @@ import { BarSeries } from "@lorebay/ui/bar-series";
 import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import type { EvidenceForChecksProps } from "@lorebay/ui/evidence-for-checks";
+import { FileShelf } from "@lorebay/ui/file-shelf";
 import type { PinnedRecord } from "@lorebay/ui/pinned";
-import { LatestResultsSample } from "@lorebay/ui/latest-results";
+import {
+  LatestResultsSample,
+  type LatestResultsOrder,
+  type LatestResultsProps,
+} from "@lorebay/ui/latest-results";
+import { AgentMark } from "@lorebay/ui/agent-mark";
 import { MeterGauge } from "@lorebay/ui/meter";
+import { calendarDay } from "@lorebay/ui/timeline-chart";
+import { WidgetFrame } from "@lorebay/ui/widget-frame";
 import { Rows } from "@lorebay/ui/widget-content";
-import { ChevronRight, Link2 } from "lucide-react";
+import { Archive, ChevronRight, Link2 } from "lucide-react";
+import { useState } from "react";
 import css from "../../spaces/space-content.module.css";
+import filesCss from "./files-page-view.module.css";
+
+const resultOrders = [
+  { value: "newest-delivered", label: "Newest delivered" },
+  { value: "for-me-first", label: "For me first" },
+  { value: "by-space", label: "By space" },
+] as const;
+const spaceName = new Intl.Collator("en-US");
+const arrivalDay = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
+export function LatestFileResults({
+  results,
+  spaceResults,
+  spaceId,
+  historicalArrivals,
+  today,
+  readerId,
+  figures,
+  size,
+  menu,
+  onSeeAll,
+  onOpenResult,
+}: Pick<
+  LatestResultsProps,
+  | "results"
+  | "historicalArrivals"
+  | "today"
+  | "readerId"
+  | "size"
+  | "menu"
+  | "onOpenResult"
+> & {
+  spaceId: string;
+  spaceResults: LatestResultsProps["results"];
+  figures: boolean;
+  onSeeAll?: () => void;
+}) {
+  const [order, setOrder] = useState<LatestResultsOrder>("newest-delivered");
+  const displayed = [...results].sort((a, b) => {
+    const newest = a.ageMinutes - b.ageMinutes;
+    if (order === "for-me-first")
+      return (
+        Number(b.waitsOnId === readerId) - Number(a.waitsOnId === readerId) ||
+        newest
+      );
+    if (order === "by-space")
+      return spaceName.compare(a.space.name, b.space.name) || newest;
+    return newest;
+  });
+  const points =
+    figures && size === "L"
+      ? (() => {
+          const counts = new Map<string, number>();
+          for (const { spaceId: id, date, count } of historicalArrivals ?? []) {
+            if (id === spaceId)
+              counts.set(date, (counts.get(date) ?? 0) + count);
+          }
+          for (const { deliveredOn } of spaceResults)
+            counts.set(deliveredOn, (counts.get(deliveredOn) ?? 0) + 1);
+          const end = calendarDay(today);
+          return Array.from({ length: 30 }, (_, index) => {
+            const date = new Date((end - 29 + index) * 86_400_000);
+            const id = date.toISOString().slice(0, 10);
+            return {
+              id,
+              label: arrivalDay.format(date),
+              value: counts.get(id) ?? 0,
+              incomplete: index === 29,
+            };
+          });
+        })()
+      : undefined;
+  const hasArrivals = points?.some(({ value }) => value > 0);
+
+  return (
+    <WidgetFrame
+      title="Latest results"
+      headingLevel={2}
+      size={size}
+      cardClassName={[
+        filesCss.latestCard,
+        size === "phone" && filesCss.latestPhoneCard,
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      state={
+        !displayed.length && !hasArrivals
+          ? {
+              kind: "empty",
+              message: "No results yet",
+              illustration: <LatestResultsSample />,
+            }
+          : undefined
+      }
+      menu={{
+        ...menu,
+        order: {
+          value: order,
+          options: resultOrders,
+          onChange: (value) => {
+            const next = resultOrders.find((option) => option.value === value);
+            if (next) setOrder(next.value);
+          },
+        },
+      }}
+      headerActions={
+        onSeeAll && (
+          <Button variant="ghost" size="sm" onClick={onSeeAll}>
+            See all
+          </Button>
+        )
+      }
+    >
+      {displayed.length > 0 && (
+        <FileShelf
+          title="Latest results"
+          variant="deliveries"
+          items={displayed.map((result) => ({
+            id: result.id,
+            title: result.title,
+            preview: result.file.preview ?? {
+              kind: "kind",
+              icon: Archive,
+              extension: result.file.kind,
+              size: result.file.facts,
+            },
+            author: <AgentMark {...result.agent} nested />,
+            state: result.review === "to-review" ? "To review" : undefined,
+            href: onOpenResult ? undefined : result.href,
+            onOpen:
+              onOpenResult &&
+              (() => {
+                onOpenResult(result);
+              }),
+          }))}
+        />
+      )}
+      {hasArrivals && points && (
+        <div className={filesCss.arrivals}>
+          <span>
+            Files delivered <small>Last 30 days</small>
+          </span>
+          <BarSeries
+            name="Files delivered over 30 days"
+            points={points}
+            unit="count"
+            values="none"
+            height={36}
+            ticks="none"
+          />
+        </div>
+      )}
+    </WidgetFrame>
+  );
+}
 
 type FileRow = { id: string; title: string; note?: string; open?: () => void };
 export type FileWidgetData = {

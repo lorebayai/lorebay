@@ -41,8 +41,10 @@ import {
 import {
   folderHealth,
   healthCounts,
+  healthDriftCounts,
   healthFlags,
   knowledgeAddress,
+  type HealthDrift,
 } from "./health-model";
 import css from "./health-view.module.css";
 
@@ -91,6 +93,8 @@ export interface HealthViewProps extends SceneNavigation {
   asOf?: string;
   waits: readonly number[];
   changesByEntry: Readonly<Record<string, number>>;
+  /** Current space role and drift counts supplied for this reader. */
+  drift?: HealthDrift;
   onEntry: (entryId: string) => void;
   onBack: () => void;
   flag?: string;
@@ -212,6 +216,7 @@ function HealthContents({
   asOf,
   waits,
   changesByEntry,
+  drift,
   onEntry,
   onMark,
   onBack,
@@ -252,6 +257,9 @@ function HealthContents({
       .map(({ id }) => id),
   );
   const totals = healthCounts(allEntries, changesByEntry, existingIds, asOf);
+  const driftTotals = healthDriftCounts(drift);
+  const hasFlags = totals.some(({ count }) => count > 0);
+  const needsCare = hasFlags || driftTotals.some(({ count }) => count > 0);
   const byFolder = folderHealth(root, changesByEntry, existingIds, asOf);
   const rules = byFolder.find(({ folder }) => folder.id === "rules");
   const ruleEntries = new Set(rules?.entries.map(({ id }) => id));
@@ -357,16 +365,18 @@ function HealthContents({
         </h1>
         <AgeLine hours={waits} phone={phone} />
       </header>
-      {totals.some(({ count }) => count) ? (
+      {(hasFlags || driftTotals.length > 0) && (
+        <dl className={css.totals}>
+          {[...totals, ...driftTotals].map(({ id, label, count }) => (
+            <div key={id}>
+              <dt>{label}</dt>
+              <dd>{count}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {hasFlags && (
         <>
-          <dl className={css.totals}>
-            {totals.map(({ id, label, count }) => (
-              <div key={id}>
-                <dt>{label}</dt>
-                <dd>{count}</dd>
-              </div>
-            ))}
-          </dl>
           <section className={css.folders} aria-label="Flags by folder">
             <h2>By folder</h2>
             {byFolder.map(({ folder: { id, name }, counts, total }) => (
@@ -533,9 +543,8 @@ function HealthContents({
             )}
           </section>
         </>
-      ) : (
-        <p role="status">No entries need care.</p>
       )}
+      {!needsCare && <p role="status">No entries need care.</p>}
     </article>
   );
 }

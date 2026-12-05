@@ -564,9 +564,7 @@ export function FileView(props: FileViewProps) {
     if (offerKey && !matches) retireOffer(offerKey);
   }, [offerKey, matches, retireOffer]);
   const dialog =
-    offerKey && matches && !retiredOffers.has(offerKey)
-      ? offer.action
-      : undefined;
+    offerKey && matches && !retiredOffers.has(offerKey) ? offer : undefined;
   if (state === "loading")
     return <SpacePageLoading page="file-view" release={1} phone={phone} />;
   if (state === "offline-empty")
@@ -638,7 +636,7 @@ function FileRecordView({
   tasksHref,
   origin,
   hiddenInitially,
-  dialog,
+  dialog: offeredDialog,
   retiredDialog,
   fileComments,
   receipt,
@@ -655,10 +653,11 @@ function FileRecordView({
   onPreviewReady,
 }: Omit<FileViewProps, "dialog"> & {
   webBase: string;
-  dialog?: FileAction;
+  dialog?: FileDialog;
   retiredDialog: boolean;
   operations: ReturnType<typeof useFileOperations>;
 }) {
+  const dialog = offeredDialog?.action;
   const released = navigation.released;
   const scope = { namespace, spaceId, spaceSlug, navigation, webBase };
   const onNavigate = navigation.onNavigate ?? navigate;
@@ -671,7 +670,12 @@ function FileRecordView({
     href?: string,
     route?: Parameters<typeof allowedRouteHref>[3],
   ) => allowedRouteHref(webBase, navigation, href, route, { spaceId });
-  const [manualCopy, setManualCopy] = useState<string>();
+  const [copyState, setCopyState] = useState<{
+    target?: string;
+    attempt?: object;
+    fallback?: string;
+    message?: string;
+  }>({});
   const activeView = useContext(FileViewActivity);
   const [source, setSource] = useState(false);
   const [hidden, setHidden] = useState(!!hiddenInitially);
@@ -702,6 +706,18 @@ function FileRecordView({
       ? file?.versions[0]
       : file?.versions.find(({ number }) => number === address.version);
   const opening = Boolean(file && !file.removed && copy && !copy.deleted);
+  const addressHref =
+    routeHref(copyHref, fileRoutes) ?? fileSource(scope, file?.href);
+  const copyTarget =
+    file && copy && addressHref
+      ? viewStateKey(
+          addressHref,
+          file.id,
+          copy.number,
+          ...(address.compare ?? []),
+        )
+      : undefined;
+  if (copyTarget !== copyState.target) setCopyState({ target: copyTarget });
   const link =
     opening &&
     !comparing &&
@@ -840,6 +856,19 @@ function FileRecordView({
     recordId: file.id,
     version: copy.number,
   };
+  const newest = versions[0];
+  const repeatOffer =
+    offeredDialog && (dialog?.kind === "correct" || dialog?.kind === "restore")
+      ? {
+          id: offeredDialog.offerId,
+          projection:
+            dialog.kind === "correct"
+              ? viewStateKey(
+                  file.correctedDescription?.text ?? file.description,
+                )
+              : viewStateKey(newest?.number),
+        }
+      : undefined;
   const submission = operations.operation(
     viewStateKey(
       "file",
@@ -849,6 +878,7 @@ function FileRecordView({
       copy.number,
       dialog?.kind,
     ),
+    repeatOffer,
   );
   function offer(action: FileAction) {
     onDialog({ offerId: crypto.randomUUID(), action, subject });
@@ -958,7 +988,6 @@ function FileRecordView({
   const pinned = pinsReleased
     ? file.pins?.find(({ version }) => version === copy.number)
     : undefined;
-  const newest = versions[0];
   const facts: Fact[] = [
     {
       label: "Kind",
@@ -1007,6 +1036,9 @@ function FileRecordView({
   ];
   const verifiedChecks: GoalCheck[] = (copy.verified ?? []).map((entry) => {
     const who = entry.state === "unchecked" ? undefined : entry.who;
+    const proofHref = entry.evidence?.trim()
+      ? (reviewAddress ?? taskHref)
+      : undefined;
     const checker =
       copy.author.name === who
         ? copy.author
@@ -1016,6 +1048,9 @@ function FileRecordView({
       title: entry.title,
       state: entry.state,
       finding: [entry.words, entry.evidence].filter(Boolean).join(" — "),
+      proof: proofHref
+        ? { href: proofHref, label: "See the proof" }
+        : undefined,
       summary: entry.when ?? "",
       badge: who ? { name: who, tint: checker?.tint } : undefined,
       by: checker?.harness
@@ -1157,11 +1192,7 @@ function FileRecordView({
                 checks={verifiedChecks}
                 title={task?.title ?? "Verified items"}
                 phone={phone}
-                proofHref={(check) =>
-                  check.evidence?.length
-                    ? (reviewAddress ?? taskHref)
-                    : undefined
-                }
+                proofHref={(check) => check.proof?.href}
               />
             </FoldRow>
           )}
@@ -1360,17 +1391,14 @@ function FileRecordView({
     );
 
   const libraryHref = routeHref(allFilesHref, "files");
-  const backHref = libraryHref ?? routeHref(tasksHref, "tasks") ?? taskHref;
+  const taskBackHref = routeHref(tasksHref, "tasks") ?? taskHref;
+  const backHref =
+    !comparing && !origin ? (libraryHref ?? taskBackHref) : undefined;
   const back = comparing
     ? () => {
         change({ record: file.id, version: newest?.number });
       }
-    : (origin?.onBack ??
-      (backHref
-        ? () => {
-            onNavigate?.(backHref);
-          }
-        : onBack));
+    : (origin?.onBack ?? onBack);
   const moreTrigger = (
     <IconButton
       className={css.phoneControl}
@@ -1379,26 +1407,31 @@ function FileRecordView({
       ref={fileMenu}
     />
   );
-  const addressHref =
-    routeHref(copyHref, fileRoutes) ?? fileSource(scope, file.href);
   function copyLink() {
-    if (!addressHref) return;
+    if (!addressHref || !copyTarget || !copy) return;
     const url = new URL(addressHref, window.location.origin);
     if (address.compare) {
       url.searchParams.delete("v");
       url.searchParams.set("compare", address.compare.join(".."));
-    } else if (address.version !== undefined) {
+    } else {
       url.searchParams.delete("compare");
-      url.searchParams.set("v", String(address.version));
+      url.searchParams.set("v", String(copy.number));
     }
+    const attempt = {};
+    setCopyState({ target: copyTarget, attempt });
+    const finish = (message: string, fallback?: string) => {
+      setCopyState((current) =>
+        current.target === copyTarget && current.attempt === attempt
+          ? { target: copyTarget, message, fallback }
+          : current,
+      );
+    };
     void copyText(url.href).then(
       () => {
-        setManualCopy(undefined);
-        setAnnouncement("Link copied");
+        finish("Link copied");
       },
       () => {
-        setManualCopy(url.href);
-        setAnnouncement("Copy the link manually");
+        finish("Copy the link manually", url.href);
       },
     );
   }
@@ -1549,7 +1582,14 @@ function FileRecordView({
         </Notice>
       )}
       <VisuallyHidden role="status">{announcement}</VisuallyHidden>
-      {manualCopy && <ManualCopy value={manualCopy} label="File link" />}
+      {copyTarget === copyState.target && (
+        <>
+          <VisuallyHidden role="status">{copyState.message}</VisuallyHidden>
+          {copyState.fallback && (
+            <ManualCopy value={copyState.fallback} label="File link" />
+          )}
+        </>
+      )}
       {!comparing && opening && newest && newest.number > copy.number && (
         <div className={css.versionLine}>
           <p role="status">Version {newest.number} is newer</p>
@@ -1572,14 +1612,24 @@ function FileRecordView({
           size={size}
           variant="ghost"
           leadingIcon={ArrowLeft}
-          onClick={back}
+          onClick={backHref ? undefined : back}
+          render={
+            backHref ? (
+              <a
+                href={backHref}
+                onClick={(event) => {
+                  followRouteLink(event, backHref, onNavigate);
+                }}
+              />
+            ) : undefined
+          }
         >
           {comparing
             ? "Back to file"
             : (origin?.label ??
               (libraryHref
                 ? "All files"
-                : tasksHref && backHref
+                : taskBackHref
                   ? "Back to Tasks"
                   : "Go back"))}
         </Button>
@@ -1771,12 +1821,14 @@ function FileRecordView({
                 : "dialog"
             }
             selection={
-              dialog && dialogAllowed ? { dialog, file, copy } : undefined
+              dialog && dialogAllowed
+                ? { dialog, file, copy, offerId: offeredDialog.offerId }
+                : undefined
             }
           >
-            {({ dialog, file, copy }, presence) => (
+            {({ dialog, file, copy, offerId }, presence) => (
               <Confirmation
-                key={viewStateKey(dialog.kind, file.id, copy.number)}
+                key={offerId}
                 dialog={dialog}
                 file={file}
                 copy={copy}
@@ -1789,6 +1841,7 @@ function FileRecordView({
                   if (
                     !presence.open ||
                     !dialogAllowed ||
+                    offerId !== offeredDialog.offerId ||
                     dialog.kind === "chapter"
                   )
                     return;

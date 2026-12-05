@@ -30,6 +30,32 @@ export const healthFlags = [
 
 type HealthFlag = (typeof healthFlags)[number]["id"];
 
+export type HealthDrift = {
+  role: "owner" | "admin" | "contributor" | "viewer";
+  changedSinceMarkedUpToDate: number;
+  orphaned: number;
+  unused: number;
+};
+
+export function healthDriftCounts(drift?: HealthDrift) {
+  if (
+    !drift ||
+    (drift.role !== "owner" &&
+      drift.role !== "admin" &&
+      drift.role !== "contributor")
+  )
+    return [];
+  return [
+    {
+      id: "changed",
+      label: "Changed since marked up to date",
+      count: drift.changedSinceMarkedUpToDate,
+    },
+    { id: "orphaned", label: "Orphaned", count: drift.orphaned },
+    { id: "unused", label: "Unused", count: drift.unused },
+  ];
+}
+
 function flagCount(
   entry: Entry,
   flag: HealthFlag,

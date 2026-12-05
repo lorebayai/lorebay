@@ -98,11 +98,17 @@ const presets = [
   ["to-review", "To review"],
   ["accepted", "Accepted"],
   ["links", "Links"],
+  ["evidence", "Evidence"],
+  ["drafts", "Drafts"],
+  ["mine", "Mine"],
 ] as const;
 const orders = [
   { value: "newest", label: "Newest" },
   { value: "oldest", label: "Oldest" },
   { value: "goal", label: "By goal" },
+  { value: "largest", label: "Largest" },
+  { value: "most-versions", label: "Most versions" },
+  { value: "az", label: "A–Z" },
   { value: "match", label: "Best match" },
 ];
 const views = [
