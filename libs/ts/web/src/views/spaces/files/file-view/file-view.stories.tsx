@@ -16,7 +16,7 @@ import {
   useFileOperations,
   type FileActionResult,
 } from "./file-view-activity";
-import { expect, within } from "storybook/test";
+import { expect, waitFor, within } from "storybook/test";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 import { fileHref } from "../../../../sample/space-files";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
@@ -496,9 +496,9 @@ export const RefusedStaleRestore: Story = {
     await userEvent.click(await offerRestore(context));
     await offerRestore(context);
     const page = within(canvasElement.ownerDocument.body);
-    await expect(
-      await page.findByText("The change was refused."),
-    ).toBeVisible();
+    await waitFor(async () => {
+      await expect(page.getByText("The change was refused.")).toBeVisible();
+    });
     await expect(page.queryByText("Restored v1 as v3")).not.toBeInTheDocument();
   },
 };
