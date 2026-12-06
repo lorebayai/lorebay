@@ -32,6 +32,8 @@ mod job;
 mod media;
 mod pack;
 #[cfg(feature = "sidecar")]
+mod page;
+#[cfg(feature = "sidecar")]
 mod pdf;
 #[cfg(feature = "sidecar")]
 mod probe;
@@ -45,6 +47,8 @@ mod rendition;
 mod runtime;
 #[cfg(feature = "sidecar")]
 mod sandbox;
+#[cfg(feature = "sidecar")]
+mod scriptless;
 #[cfg(feature = "sidecar")]
 mod sidecar;
 #[cfg(feature = "sidecar")]

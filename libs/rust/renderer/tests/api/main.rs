@@ -2,6 +2,7 @@ mod archive;
 mod fixtures;
 mod helpers;
 mod media;
+mod page;
 mod renders;
 mod sandbox;
 mod source;

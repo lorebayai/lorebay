@@ -33,9 +33,10 @@ The sidecar image offers these kinds; each converter runs only in the sandbox.
 | --- | --- | --- | --- |
 | `archive` | archive | `listing`: up to 5,000 entries, all counted, never unpacked; a zip with an encrypted entry, or an archive with encrypted headers, is refused | `bsdtar` |
 | `media` | video, audio | video: `still`, the frame at 1 s or the first frame, as JPEG, or PNG when the frame has transparency, at 240, 480 and 960 px; `sprite`, up to 200 frames that each fit inside 160 × 90, 10 a row; `playable`; audio: `playable`. `playable` is MP4 with H.264 and AAC, or M4A with AAC, and empty when the source plays | FFmpeg |
+| `page` | web page | `still`: 1,280 × 800 once loaded or after 5 s, with no network, as PNG at 240, 480 and 960 px; `scriptless`: parsed with scripting off, with `script`, `link`, `base` and `http-equiv` `meta` elements, comments, `noscript` wrappers, `srcdoc`, `target`, `ping`, animations that set a link's target and escape characters removed, and the text of a style or other raw-text element emptied when it could read as markup, so a style that quotes a tag in a CSS string loses that text; parsed again to check. Event handlers and `javascript:` URLs stay, so the copy is shown only with scripting off, as `text/html; charset=utf-8` | headless Chromium, html5ever |
 | `pdf` | PDF | `still`: first page as PNG at 240, 480 and 960 px; `pages`: 1,600 px, or 1,000 px to fit the bound, with 160 px strips | PDFium |
 
-Every converter but PDFium, a pinned release, comes from Debian trixie packages at each image build.
+Every converter program but PDFium, a pinned release, comes from Debian trixie packages at each image build; html5ever is built into `lorebay-renderer`.
 
 The integration tasks need Docker and build the `lorebay-renderer:test` and
 `lorebay-renderer-probe:test` images.
