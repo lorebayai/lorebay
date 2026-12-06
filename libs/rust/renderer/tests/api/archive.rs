@@ -42,25 +42,13 @@ async fn render_archive_lists_zip_and_tar_entries() -> Result<()> {
     );
     assert_entries_fact(&facts, 4);
 
-    let tar = image_output(TAR_SCRIPT, b"").await?;
-    let request = archive_request(&source, TAR_ROUTE, tar, LISTING_BOUND).await?;
-    let (listing, facts) = render_listing(&client, &request).await?;
-    assert_eq!(
-        paths(&listing)?,
-        ["../up.txt", "/etc/hostname"],
-        "paths are listed as given, never resolved"
-    );
-    assert_entries_fact(&facts, 2);
-
-    let cpio = image_output(CPIO_SCRIPT, b"").await?;
-    let request = archive_request(&source, CPIO_ROUTE, cpio, LISTING_BOUND).await?;
-    let (listing, facts) = render_listing(&client, &request).await?;
-    assert_eq!(
-        paths(&listing)?,
-        ["h/a", "h/b"],
-        "a cpio hardlink lists under its own name, not its target's"
-    );
-    assert_entries_fact(&facts, 2);
+    for (script, route, expected, rationale) in LISTED_PATHS {
+        let archive = image_output(script, b"").await?;
+        let request = archive_request(&source, route, archive, LISTING_BOUND).await?;
+        let (listing, facts) = render_listing(&client, &request).await?;
+        assert_eq!(paths(&listing)?, expected, "{rationale}");
+        assert_entries_fact(&facts, u64::try_from(expected.len())?);
+    }
 
     let big_zip = image_output(BIG_ZIP_SCRIPT, b"").await?;
     let request = archive_request(&source, BIG_ZIP_ROUTE, big_zip, LISTING_BOUND).await?;
@@ -262,11 +250,37 @@ const AES_ZIP_SCRIPT: &str = "mkdir enc && printf secret > enc/s.txt \
 const BIG_ZIP_ROUTE: &str = "/render-sources/big-zip";
 const BIG_ZIP_SCRIPT: &str = "truncate -s 3G big && bsdtar -cf - --format=zip big";
 const CPIO_ROUTE: &str = "/render-sources/cpio";
-const CPIO_SCRIPT: &str = "mkdir h && printf data > h/a && ln h/a h/b \
-    && printf 'h/a\\nh/b\\n' | bsdtar -cf - --format=newc -T -";
+const CPIO_SCRIPT: &str = "mkdir h && printf data > h/a && ln h/a 'h/a link to b' \
+    && printf 'h/a\\nh/a link to b\\n' | bsdtar -cf - --format=newc -T -";
 const EMPTY_ROUTE: &str = "/render-sources/empty-zip";
 const EMPTY_ZIP_SCRIPT: &str = "printf 'PK\\005\\006'; head -c 18 /dev/zero";
 const FULL_ROUTE: &str = "/render-sources/full-tar";
+const LISTED_PATHS: [(&str, &str, &[&str], &str); 4] = [
+    (
+        TAR_SCRIPT,
+        TAR_ROUTE,
+        &["../up.txt", "/etc/hostname"],
+        "paths are listed as given, never resolved",
+    ),
+    (
+        CPIO_SCRIPT,
+        CPIO_ROUTE,
+        &["h/a", "h/a link to b"],
+        "a cpio hardlink lists under its own name, not its target's, even when that name holds ` link to `",
+    ),
+    (
+        SYMLINK_SCRIPT,
+        SYMLINK_ROUTE,
+        &["draft -> final", "link"],
+        "a symlink lists under its own name, even when that name or its target holds ` -> `",
+    ),
+    (
+        MTREE_SCRIPT,
+        MTREE_ROUTE,
+        &["./a -> b", "./plain"],
+        "a symlink without a target keeps a name that holds ` -> `",
+    ),
+];
 const LISTING_BOUND: u64 = 8_000_000;
 const LOCKED_IN_TAR_ROUTE: &str = "/render-sources/locked-zip-in-tar";
 const LOCKED_ROUTE: &str = "/render-sources/locked-zip";
@@ -278,8 +292,14 @@ const LOCKED_ZIP_SCRIPT: &str = "mkdir enc && printf secret > enc/s.txt \
 const LONG_PATHS_SCRIPT: &str = "i=100; while [ $i -lt 400 ]; do : > e$i; i=$((i+1)); done; \
     p=$(head -c 3500 /dev/zero | tr '\\0' a); ls | bsdtar -cf - --format=pax -s \",^,$p/,\" -T -";
 const LONG_ROUTE: &str = "/render-sources/long-paths";
+const MTREE_ROUTE: &str = "/render-sources/mtree";
+const MTREE_SCRIPT: &str =
+    "printf '#mtree\\n./a\\\\040->\\\\040b type=link\\n./plain type=link link=t\\n'";
 const NOT_AN_ARCHIVE: &[u8] = b"plain words, not an archive\n";
 const OVER_ROUTE: &str = "/render-sources/over-tar";
+const SYMLINK_ROUTE: &str = "/render-sources/symlinks";
+const SYMLINK_SCRIPT: &str = "ln -s target 'draft -> final' && ln -s 'a -> b' link \
+    && bsdtar -cf - --format=pax 'draft -> final' link";
 const TAR_ROUTE: &str = "/render-sources/tar";
 const TAR_SCRIPT: &str = "mkdir -p w/in && printf abc > w/up.txt && cd w/in \
     && bsdtar -cPf - --format=pax ../up.txt /etc/hostname";

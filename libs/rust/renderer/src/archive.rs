@@ -17,11 +17,18 @@ use crate::wire::JSON;
 
 /// Lists an archive's entries without extracting it, each path as the archive gives it.
 pub(crate) fn listing(source: &[u8], extension: Option<&str>) -> Result<Converted, ConvertError> {
-    let rows = list_rows(source, extension)?;
+    let archive = write_source(source, extension)?;
+    let rows = run_listing(&archive, &ROWS_MODE, ROWS_FILE)?;
     if zip_locked(source) {
         return Err(ConvertError::PasswordProtected);
     }
-    let listing = read_listing(&rows)?;
+    let listing = match rows_listing(&mut open(&rows)?)? {
+        Some(listing) => listing,
+        None => {
+            let names = run_listing(&archive, &NAMES_MODE, NAMES_FILE)?;
+            paired_listing(&mut open(&rows)?, &mut open(&names)?)?
+        }
+    };
     let facts = Facts::builder().entries(listing.entries_total).build();
     let mut pack = Pack::default();
     pack.part(
@@ -51,11 +58,59 @@ struct ListedEntry {
     kind: EntryKind,
 }
 
+/// The entries a listing keeps until the first past the entry or path-byte cap, and every entry it counts.
+#[derive(Clone, Debug, Default, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct Kept {
+    closed: bool,
+    entries: Vec<ListedEntry>,
+    path_bytes: usize,
+    total: u64,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum EntryKind {
     File,
     Folder,
+}
+
+impl Kept {
+    fn has_room(&self) -> bool {
+        !self.closed && self.entries.len() < KEPT_ENTRIES
+    }
+
+    fn add(&mut self, entry: ListedEntry) {
+        self.total += 1;
+        self.path_bytes = self.path_bytes.saturating_add(entry.path.len());
+        // Once one entry is left out, none after it is kept, so a long path never lets shorter later ones in.
+        self.closed = !self.has_room() || self.path_bytes > KEPT_PATH_BYTES;
+        if !self.closed {
+            self.entries.push(entry);
+        }
+    }
+
+    /// Counts an entry once the listing keeps no more.
+    fn count(&mut self) {
+        self.total += 1;
+        self.closed = true;
+    }
+
+    fn listing(self) -> Result<Listing, ConvertError> {
+        let shown = u64::try_from(self.entries.len()).map_err(failed)?;
+        let cut = (shown < self.total).then(|| {
+            Cut::builder()
+                .shown(shown)
+                .total(self.total)
+                .unit(CutUnit::Rows)
+                .build()
+        });
+        Ok(Listing::builder()
+            .entries_total(self.total)
+            .entries(self.entries)
+            .cut(cut)
+            .build())
+    }
 }
 
 const BSDTAR: &str = "/usr/bin/bsdtar";
@@ -76,33 +131,33 @@ const FIELD_COUNT: usize = 8;
 const HARDLINK_SEPARATOR: &str = " link to ";
 const KEPT_ENTRIES: usize = 5_000;
 const KEPT_PATH_BYTES: usize = 1_000_000;
-const LISTING_FILE: &str = "listing.txt";
+const LINE_LIMIT: u64 = 1 << 20;
+const LINK_SEPARATORS: [&str; 2] = [SYMLINK_SEPARATOR, HARDLINK_SEPARATOR];
 const LISTING_PART: &str = "listing";
 const LOCAL_HEADER_SIGNATURE: &[u8; 4] = b"PK\x03\x04";
 // Word stems match bsdtar's messages in either case, such as "Passphrase required" and "header is encrypted".
 const LOCK_SIGNS: [&str; 2] = ["assphrase", "ncrypt"];
 const MAX_COMMENT_LENGTH: usize = 65_535;
 const MODE_LENGTH: usize = 10;
+const NAMES_FILE: &str = "names.txt";
+const NAMES_MODE: [&str; 1] = ["-t"];
 const OCTAL_DIGITS: usize = 3;
-const ROW_LIMIT: u64 = 1 << 20;
+const ROWS_FILE: &str = "rows.txt";
+const ROWS_MODE: [&str; 2] = ["-tv", "--numeric-owner"];
 const SIZE_FIELD: usize = 4;
 const SYMLINK_SEPARATOR: &str = " -> ";
 
-/// Runs bsdtar's verbose listing into a scratch file, which never extracts an entry.
-fn list_rows(source: &[u8], extension: Option<&str>) -> Result<PathBuf, ConvertError> {
-    let source = write_source(source, extension)?;
-    let rows = Path::new(SCRATCH).join(LISTING_FILE);
+/// Runs one bsdtar listing of `archive` into a scratch file; listing never extracts an entry.
+fn run_listing(archive: &Path, mode: &[&str], file_name: &str) -> Result<PathBuf, ConvertError> {
+    let listing = Path::new(SCRATCH).join(file_name);
     let exit = Tool::new(BSDTAR)
-        .args([
-            OsStr::new("-tvf"),
-            source.as_os_str(),
-            OsStr::new("--numeric-owner"),
-        ])
+        .args(mode)
+        .args([OsStr::new("-f"), archive.as_os_str()])
         .env("LC_ALL", "C.UTF-8")
-        .stdout_to(&rows)?
+        .stdout_to(&listing)?
         .run(TOOL_LIMIT)?;
     if exit.success {
-        return Ok(rows);
+        return Ok(listing);
     }
     if LOCK_SIGNS.iter().any(|sign| exit.stderr.contains(sign)) {
         return Err(ConvertError::PasswordProtected);
@@ -150,61 +205,98 @@ fn record_ends_here(tail: &[u8]) -> bool {
             .is_some_and(|length| tail.len() == END_RECORD_LENGTH + usize::from(length))
 }
 
-/// Counts every row, keeping entries until the first that passes the entry or path-byte cap.
-fn read_listing(rows: &Path) -> Result<Listing, ConvertError> {
-    let mut reader = BufReader::new(File::open(rows).map_err(failed)?);
-    let mut row = Vec::new();
-    let mut entries = Vec::new();
-    let mut path_bytes = 0_usize;
-    let mut total = 0_u64;
-    let mut keeping = true;
-    while next_row(&mut reader, &mut row)? {
-        let entry = listing_line(&String::from_utf8_lossy(&row))
-            .ok_or_else(|| failed("bsdtar wrote a row that is not a listing row"))?;
-        total += 1;
-        path_bytes = path_bytes.saturating_add(entry.path.len());
-        // Once one entry is left out, none after it is kept, so a long path never lets shorter later ones in.
-        keeping = keeping && entries.len() < KEPT_ENTRIES && path_bytes <= KEPT_PATH_BYTES;
-        if keeping {
-            entries.push(entry);
-        }
-    }
-    let shown = u64::try_from(entries.len()).map_err(failed)?;
-    let cut = (shown < total).then(|| {
-        Cut::builder()
-            .shown(shown)
-            .total(total)
-            .unit(CutUnit::Rows)
-            .build()
-    });
-    Ok(Listing::builder()
-        .entries_total(total)
-        .entries(entries)
-        .cut(cut)
-        .build())
+fn open(path: &Path) -> Result<BufReader<File>, ConvertError> {
+    File::open(path).map(BufReader::new).map_err(failed)
 }
 
-/// Reads the next row into `row` without its newline; false once the listing ends.
-fn next_row(reader: &mut impl BufRead, row: &mut Vec<u8>) -> Result<bool, ConvertError> {
-    row.clear();
+/// Lists entries from the verbose rows alone; None when a row that could still be kept splits more than one way.
+fn rows_listing(rows: &mut impl BufRead) -> Result<Option<Listing>, ConvertError> {
+    let mut row = Vec::new();
+    let mut kept = Kept::default();
+    while next_line(rows, &mut row)? {
+        let line = String::from_utf8_lossy(&row);
+        let (entry_type, size, named) = split_row(&line)
+            .ok_or_else(|| failed("bsdtar wrote a row that is not a listing row"))?;
+        if !kept.has_room() {
+            kept.count();
+            continue;
+        }
+        let Some(name) = own_name(entry_type, named) else {
+            return Ok(None);
+        };
+        kept.add(entry(entry_type, size, name));
+    }
+    kept.listing().map(Some)
+}
+
+/// Lists entries from the verbose rows, each named by the line in the same place of the names-only listing.
+fn paired_listing(
+    rows: &mut impl BufRead,
+    names: &mut impl BufRead,
+) -> Result<Listing, ConvertError> {
+    let (mut row, mut name) = (Vec::new(), Vec::new());
+    let mut kept = Kept::default();
+    while let Some(entry) = next_entry(rows, names, &mut row, &mut name)? {
+        kept.add(entry);
+    }
+    kept.listing()
+}
+
+/// Reads the next entry from both listings, which bsdtar writes in the same order; None once both end.
+fn next_entry(
+    rows: &mut impl BufRead,
+    names: &mut impl BufRead,
+    row: &mut Vec<u8>,
+    name: &mut Vec<u8>,
+) -> Result<Option<ListedEntry>, ConvertError> {
+    match (next_line(rows, row)?, next_line(names, name)?) {
+        (false, false) => Ok(None),
+        (true, true) => listing_line(
+            &String::from_utf8_lossy(row),
+            &String::from_utf8_lossy(name),
+        )
+        .map(Some)
+        .ok_or_else(|| failed("bsdtar wrote a row that is not a listing row of its name")),
+        _ => Err(failed(
+            "bsdtar's two listings hold different numbers of entries",
+        )),
+    }
+}
+
+/// Reads the next line into `line` without its newline; false once the listing ends.
+fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> Result<bool, ConvertError> {
+    line.clear();
     let read = reader
         .by_ref()
-        .take(ROW_LIMIT)
-        .read_until(b'\n', row)
+        .take(LINE_LIMIT)
+        .read_until(b'\n', line)
         .map_err(failed)?;
     if read == 0 {
         return Ok(false);
     }
     // Only the newline goes, so a name's trailing spaces stay.
-    if row.pop() != Some(b'\n') {
-        return Err(failed("a listing row passes 1 MiB or has no end"));
+    if line.pop() != Some(b'\n') {
+        return Err(failed("a listing line passes 1 MiB or has no end"));
     }
     Ok(true)
 }
 
-/// Reads one `bsdtar -tv` row: eight fields, one space, then the escaped name.
-fn listing_line(line: &str) -> Option<ListedEntry> {
-    let mut rest = line;
+/// Reads one `bsdtar -tv` row of the escaped `name` that `bsdtar -t` lists in the same place:
+/// its name part is that name, alone or followed by a link separator and the target.
+fn listing_line(row: &str, name: &str) -> Option<ListedEntry> {
+    let (entry_type, size, named) = split_row(row)?;
+    let target = named.strip_prefix(name)?;
+    let names_agree = target.is_empty()
+        || LINK_SEPARATORS
+            .iter()
+            .any(|separator| target.starts_with(separator));
+    names_agree.then(|| entry(entry_type, size, name))
+}
+
+/// Splits one `bsdtar -tv` row into its entry's type and size and its name part: eight fields, one space,
+/// then the escaped name and any link target.
+fn split_row(row: &str) -> Option<(char, u64, &str)> {
+    let mut rest = row;
     let mut fields = Vec::with_capacity(FIELD_COUNT);
     while fields.len() < FIELD_COUNT {
         let (field, tail) = rest.trim_start_matches(' ').split_once(' ')?;
@@ -215,7 +307,7 @@ fn listing_line(line: &str) -> Option<ListedEntry> {
         }
         fields.push(field);
     }
-    let [mode, links, _, _, size, _, _, _] = fields.as_slice() else {
+    let [mode, _, _, _, size, _, _, _] = fields.as_slice() else {
         return None;
     };
     let mode_known =
@@ -228,31 +320,42 @@ fn listing_line(line: &str) -> Option<ListedEntry> {
         'b' | 'c' => 0,
         _ => size.parse().ok()?,
     };
-    let name = match entry_type {
-        'h' => own_name(rest, HARDLINK_SEPARATOR),
-        'l' => own_name(rest, SYMLINK_SEPARATOR),
-        // libarchive's cpio reader keeps a hardlink's regular file type; only its links count shows it.
-        '-' if links.parse::<u64>().is_ok_and(|count| count > 1) => {
-            own_name(rest, HARDLINK_SEPARATOR)
-        }
-        _ => rest,
-    };
+    Some((entry_type, size, rest))
+}
+
+/// The escaped name a row's name part gives when it splits one way only; None when only `bsdtar -t` can say.
+fn own_name(entry_type: char, named: &str) -> Option<&str> {
+    // Only a hardlink row always prints its link: a symlink without a target prints no ` -> `.
+    if entry_type == 'h' {
+        return sole_split(named, HARDLINK_SEPARATOR);
+    }
+    let shows_link = LINK_SEPARATORS
+        .iter()
+        .any(|separator| named.contains(separator));
+    (!shows_link).then_some(named)
+}
+
+/// The part before `separator` when it occurs once only, overlapping occurrences counted,
+/// since `x link to link to y` is `x link to` linked to `y` or `x` linked to `link to y`.
+fn sole_split<'a>(named: &'a str, separator: &str) -> Option<&'a str> {
+    let at = named.find(separator)?;
+    if named.rfind(separator) != Some(at) {
+        return None;
+    }
+    named.get(..at)
+}
+
+fn entry(entry_type: char, size: u64, name: &str) -> ListedEntry {
     let kind = if entry_type == 'd' {
         EntryKind::Folder
     } else {
         EntryKind::File
     };
-    Some(
-        ListedEntry::builder()
-            .path(unescape(name))
-            .size(size)
-            .kind(kind)
-            .build(),
-    )
-}
-
-fn own_name<'a>(name: &'a str, separator: &str) -> &'a str {
-    name.split_once(separator).map_or(name, |(own, _)| own)
+    ListedEntry::builder()
+        .path(unescape(name))
+        .size(size)
+        .kind(kind)
+        .build()
 }
 
 /// Turns bsdtar's escapes back into the name's bytes, reading any that are not UTF-8 lossily.
@@ -293,76 +396,202 @@ fn escaped(rest: &[u8]) -> Option<(u8, &[u8])> {
 mod tests {
     use super::*;
 
-    type Row = (&'static str, Option<(&'static str, u64, EntryKind)>);
+    type Case = (
+        &'static str,
+        &'static str,
+        Option<(&'static str, u64, EntryKind)>,
+    );
+    type Lockstep = (
+        &'static str,
+        &'static [u8],
+        &'static [u8],
+        Option<&'static [&'static str]>,
+    );
+    type RowSet = (String, Option<(Vec<&'static str>, u64)>);
 
-    const ROWS: [Row; 15] = [
+    const CASES: [Case; 22] = [
         (
             "-rw-r--r--  0 0      0           5 Dec  5 23:39 d/a b.txt",
+            "d/a b.txt",
             Some(("d/a b.txt", 5, EntryKind::File)),
         ),
         (
             "drwxr-xr-x  0 0      0           0 Dec  5 23:39 d/",
+            "d/",
             Some(("d/", 0, EntryKind::Folder)),
         ),
         (
             "-rw-r--r--  0 0      0           1 Dec  5 23:39 d/new\\nline=#.txt",
+            "d/new\\nline=#.txt",
             Some(("d/new\nline=#.txt", 1, EntryKind::File)),
         ),
         (
             "-rw-------  0 0      0           1 Dec  5 23:40   lead space -> arrow.txt",
+            "  lead space -> arrow.txt",
             Some(("  lead space -> arrow.txt", 1, EntryKind::File)),
         ),
         (
             "lrwxrwxrwx  0 0      0           0 Jan  1  1970 link -> target",
+            "link",
             Some(("link", 0, EntryKind::File)),
         ),
         (
+            "lrwxrwxrwx  0 65532  65532       0 Dec  6 03:19 ./draft -> final -> target",
+            "./draft -> final",
+            Some(("./draft -> final", 0, EntryKind::File)),
+        ),
+        (
+            "lrwxrwxrwx  0 65532  65532       0 Dec  6 03:19 ./link -> a -> b",
+            "./link",
+            Some(("./link", 0, EntryKind::File)),
+        ),
+        (
+            "l---------  0 0      0           0 Jan  1  1970 ./a -> b",
+            "./a -> b",
+            Some(("./a -> b", 0, EntryKind::File)),
+        ),
+        (
             "hrw-r--r--  0 0      0           0 Jan  1  1970 copy link to orig",
+            "copy",
             Some(("copy", 0, EntryKind::File)),
         ),
         (
+            "hrw-r--r--  0 65532  65532       0 Dec  6 03:19 c/a link to b link to c/a",
+            "c/a link to b",
+            Some(("c/a link to b", 0, EntryKind::File)),
+        ),
+        (
             "-rw-r--r--  0 0      0           3 Jan  1  1970 back\\\\slash\\303\\251",
+            "back\\\\slash\\303\\251",
             Some(("back\\slashé", 3, EntryKind::File)),
         ),
         (
             "crw-r--r--  0 0      0   4,    64 Jan  1  1970 dev/tty0",
+            "dev/tty0",
             Some(("dev/tty0", 0, EntryKind::File)),
         ),
         (
             "crw-r--r--  0 0      0        4,64 Jan  1  1970 dev/tty0",
+            "dev/tty0",
             Some(("dev/tty0", 0, EntryKind::File)),
         ),
         (
             "-rw-r--r--+ 0 0      0           0 Dec  6 00:39 aclf",
+            "aclf",
             Some(("aclf", 0, EntryKind::File)),
         ),
         (
             "-rw-r--r--  2 65532  65532       0 Dec  6 02:10 h/a",
+            "h/a",
             Some(("h/a", 0, EntryKind::File)),
         ),
         (
             "-rw-r--r--  2 65532  65532       4 Dec  6 02:10 h/b link to h/a",
+            "h/b",
             Some(("h/b", 4, EntryKind::File)),
         ),
         (
+            "-rw-r--r--  2 65532  65532       4 Dec  6 03:19 c/a link to b link to c/a",
+            "c/a link to b",
+            Some(("c/a link to b", 4, EntryKind::File)),
+        ),
+        (
             "-rw-r--r--  0 0      0           1 Dec  6 02:10 x link to y",
+            "x link to y",
             Some(("x link to y", 1, EntryKind::File)),
         ),
         (
             "-rw-r--r--  0 65532  65532       1 Dec  6 02:10 caf\\202.txt",
+            "caf\\202.txt",
             Some(("caf\u{FFFD}.txt", 1, EntryKind::File)),
         ),
-        ("not a listing row", None),
+        (
+            "-rw-r--r--  0 0      0           1 Dec  6 02:10 draft",
+            "drafts",
+            None,
+        ),
+        (
+            "-rw-r--r--  0 0      0           1 Dec  6 02:10 draft.txt",
+            "draft",
+            None,
+        ),
+        ("not a listing row", "not a listing row", None),
     ];
+    const CPIO_HARDLINK_ROW: &str =
+        "-rw-r--r--  2 65532  65532       4 Dec  6 02:10 h/b link to h/a\n";
+    const CPIO_LINKED_SYMLINK_ROW: &str =
+        "lrwxrwxrwx  2 65532  0           1 Dec  6 03:47 s2 link to s\n";
+    const FILE_ROW: &str = "-rw-r--r--  0 0      0           1 Dec  6 02:10 a\n";
+    const FOLDER_ROW: &str = "drwxr-xr-x  0 0      0           0 Dec  5 23:39 d/\n";
+    const HARDLINK_ROW: &str =
+        "hrw-r--r--  0 0      0           0 Jan  1  1970 copy link to orig\n";
+    const LOCKSTEP: [Lockstep; 6] = [
+        ("agreeing listings", TWO_ROWS, b"a\nb\n", Some(&["a", "b"])),
+        ("empty listings", b"", b"", Some(&[])),
+        ("more rows than names", TWO_ROWS, b"a\n", None),
+        ("more names than rows", FILE_ROW.as_bytes(), b"a\nb\n", None),
+        (
+            "rows ending without a newline",
+            TWO_ROWS_UNENDED,
+            b"a\nb\n",
+            None,
+        ),
+        ("names ending without a newline", TWO_ROWS, b"a\nb", None),
+    ];
+    const MTREE_LINKED_FILE_ROW: &str = "----------  0 0      0           0 Jan  1  1970 f -> t\n";
+    const NAME_ENDING_IN_LINK_TO_ROW: &str =
+        "-rw-r--r--  2 65532  0           0 Dec  6 03:47 x link to\n";
+    const OVERLAPPING_HARDLINK_ROW: &str =
+        "hrw-r--r--  0 0      0           0 Jan  1  1970 x link to link to y\n";
+    const SYMLINK_ROW: &str = "lrwxrwxrwx  0 0      0           0 Jan  1  1970 link -> target\n";
+    const SYMLINK_WITHOUT_TARGET_ROW: &str =
+        "l---------  0 0      0           0 Jan  1  1970 ./a -> b\n";
+    const TARGET_ENDING_IN_LINK_TO_ROW: &str =
+        "hrw-r--r--  0 65532  0           0 Dec  6 03:47 y link to x link to\n";
+    const TWO_HARDLINKS_ROW: &str =
+        "hrw-r--r--  0 65532  65532       0 Dec  6 03:19 c/a link to b link to c/a\n";
+    const TWO_ROWS: &[u8] = b"-rw-r--r--  0 0      0           1 Dec  6 02:10 a\n\
+        -rw-r--r--  0 0      0           1 Dec  6 02:10 b\n";
+    const TWO_ROWS_UNENDED: &[u8] = b"-rw-r--r--  0 0      0           1 Dec  6 02:10 a\n\
+        -rw-r--r--  0 0      0           1 Dec  6 02:10 b";
 
     #[test]
-    fn listing_line_reads_bsdtar_rows() {
-        for (line, expected) in ROWS {
-            let parsed = listing_line(line).map(|entry| (entry.path, entry.size, entry.kind));
+    fn listing_line_reads_bsdtar_rows_by_their_names() {
+        for (row, name, expected) in CASES {
+            let parsed = listing_line(row, name).map(|entry| (entry.path, entry.size, entry.kind));
             assert_eq!(
                 parsed,
                 expected.map(|(path, size, kind)| (path.to_owned(), size, kind)),
-                "{line}"
+                "{row}"
+            );
+        }
+    }
+
+    #[test]
+    fn rows_listing_needs_names_only_when_kept_row_is_ambiguous() {
+        for (rows, expected) in row_sets() {
+            let listing = rows_listing(&mut rows.as_bytes()).expect("each set holds listing rows");
+            let expected = expected
+                .map(|(paths, total)| (paths.into_iter().map(str::to_owned).collect(), total));
+            let last_row = rows.lines().last().unwrap_or_default();
+            assert_eq!(
+                listing.map(|listing| (paths(&listing), listing.entries_total)),
+                expected,
+                "{} rows ending in {last_row}",
+                rows.lines().count()
+            );
+        }
+    }
+
+    #[test]
+    fn paired_listing_fails_when_listings_disagree() {
+        for (case, mut rows, mut names, expected) in LOCKSTEP {
+            assert_eq!(
+                paired_listing(&mut rows, &mut names)
+                    .ok()
+                    .map(|listing| paths(&listing)),
+                expected.map(|paths| paths.iter().map(ToString::to_string).collect()),
+                "{case}"
             );
         }
     }
@@ -412,5 +641,40 @@ mod tests {
         for (case, source, expected) in cases {
             assert_eq!(source_is_zip(&source), expected, "{case}");
         }
+    }
+
+    fn row_sets() -> [RowSet; 15] {
+        let long_row = FILE_ROW.replace(" a\n", &format!(" {}\n", "a".repeat(KEPT_PATH_BYTES + 1)));
+        [
+            (String::new(), Some((vec![], 0))),
+            ([FILE_ROW, FOLDER_ROW].concat(), Some((vec!["a", "d/"], 2))),
+            (HARDLINK_ROW.into(), Some((vec!["copy"], 1))),
+            (TARGET_ENDING_IN_LINK_TO_ROW.into(), Some((vec!["y"], 1))),
+            (
+                NAME_ENDING_IN_LINK_TO_ROW.into(),
+                Some((vec!["x link to"], 1)),
+            ),
+            (OVERLAPPING_HARDLINK_ROW.into(), None),
+            (TWO_HARDLINKS_ROW.into(), None),
+            (SYMLINK_ROW.into(), None),
+            (SYMLINK_WITHOUT_TARGET_ROW.into(), None),
+            (CPIO_LINKED_SYMLINK_ROW.into(), None),
+            (CPIO_HARDLINK_ROW.into(), None),
+            (MTREE_LINKED_FILE_ROW.into(), None),
+            ([FILE_ROW, HARDLINK_ROW, SYMLINK_ROW].concat(), None),
+            (
+                FILE_ROW.repeat(KEPT_ENTRIES) + SYMLINK_ROW,
+                Some((vec!["a"; KEPT_ENTRIES], 5_001)),
+            ),
+            (long_row + SYMLINK_ROW, Some((vec![], 2))),
+        ]
+    }
+
+    fn paths(listing: &Listing) -> Vec<String> {
+        listing
+            .entries
+            .iter()
+            .map(|entry| entry.path.clone())
+            .collect()
     }
 }
