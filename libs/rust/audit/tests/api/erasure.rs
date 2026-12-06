@@ -1,14 +1,14 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::slice::from_ref;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use lorebay_audit::{AUDIT_CONSUMER, AuditConsumer, AuditEntry, AuditGate, list_audit_entries};
 use lorebay_core::{
     ChangeConsumer, Event, EventLog, EventWake, Hint, OWNER_AUTHORIZED, RecordRef,
-    Scope as LiveScope, register_positions,
+    Scope as LiveScope, keep_moment_facts, register_positions,
 };
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, Scope, ScopeKind, erase,
@@ -17,7 +17,10 @@ use lorebay_storage::{
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::helpers::{FixedGate, TestDatabase, WAIT, append, event, eventually, test_database};
+use crate::helpers::{
+    FixedGate, TestDatabase, WAIT, append, audit_facts_through_retention, event, eventually,
+    harbor_names, test_database,
+};
 use crate::recording_bus::RecordingBus;
 use crate::stored_gate::StoredGate;
 
@@ -125,6 +128,48 @@ async fn tenant_deletion_records_entry_in_own_write() -> Result<()> {
         scenario.hints(tenant).await?,
         1,
         "the deletion's entry hints its tenant once"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tenant_deletion_holds_moment_facts_in_own_write() -> Result<()> {
+    let (tenant, witness_tenant) = (Uuid::now_v7(), Uuid::now_v7());
+    let scenario = Scenario::new(&[tenant, witness_tenant]).await?;
+    let mut deleted = tenant_deleted(tenant);
+    deleted.occurred_at = DateTime::from_timestamp(1_800_000_000, 0).context("a valid time")?;
+    let names = harbor_names();
+    let erasures = [erasure(
+        ScopeKind::Tenant,
+        tenant,
+        tenant,
+        ErasureCause::Deletion,
+    )];
+    let registry = ErasureRegistry::new(purge_functions(), Vec::new())?;
+    let log = EventLog::new(vec![scenario.consumer.clone()], scenario.wake.clone());
+    scenario
+        .fixture
+        .database
+        .write(async |tx| {
+            erase(tx, &registry, &erasures, &ErasureParts::new())
+                .await
+                .map_err(io::Error::other)?;
+            keep_moment_facts(tx, &deleted, &names)
+                .await
+                .map_err(io::Error::other)?;
+            log.append(tx, from_ref(&deleted))
+                .await
+                .map_err(io::Error::other)
+        })
+        .await?;
+
+    let consumer: Arc<dyn ChangeConsumer> = scenario.consumer.clone();
+    let wake = scenario.wake.clone();
+    assert_eq!(
+        audit_facts_through_retention(&scenario.fixture, consumer, wake, &deleted, witness_tenant)
+            .await?,
+        HashMap::from([(deleted.id, names)]),
+        "a deletion's in-write entry keeps its moment's names after event retention deletes the event"
     );
     Ok(())
 }

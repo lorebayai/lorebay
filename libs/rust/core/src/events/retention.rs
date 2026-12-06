@@ -15,11 +15,13 @@ use sea_orm::{
     QueryOrder, QuerySelect, QueryTrait, Select,
 };
 use tracing::error;
+use uuid::Uuid;
 
 use super::Position;
 use super::entity::{
     consumer_position::{Column as ConsumerColumn, Entity as ConsumerPosition},
     event::{Column as EventColumn, Entity as Events},
+    moment_fact::{Column as FactColumn, Entity as MomentFacts},
     parked_event::{Column as ParkedColumn, Entity as ParkedEvents},
 };
 use super::log::committed_prefix;
@@ -30,7 +32,8 @@ pub const EVENT_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
 /// The library lease for the event retention job.
 pub const EVENT_RETENTION_LEASE: LeaseKey = LeaseKey::new(8);
 
-/// Deletes old events strictly behind applied, published, and pending parked progress.
+/// Deletes old events strictly behind applied, published, and pending parked progress,
+/// with the moment facts no hold keeps.
 pub struct EventRetentionJob {
     clock: Arc<dyn Clock>,
 }
@@ -79,14 +82,16 @@ enum SweepProgress {
 }
 
 async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
-    let cutoff = DateTime::<Utc>::from(clock.now())
+    let now = DateTime::<Utc>::from(clock.now());
+    let cutoff = now
         .checked_sub_signed(TimeDelta::from_std(EVENT_RETENTION)?)
         .context("event retention cutoff is outside the timestamp range")?
         .fixed_offset();
+    let now = now.fixed_offset();
     let database = context.database();
     while !context.is_stopping() {
         let progress = context
-            .step(database.write(async |transaction| delete_batch(transaction, cutoff).await))
+            .step(database.write(async |transaction| delete_batch(transaction, cutoff, now).await))
             .await?;
         if let SweepProgress::Complete { blocked_by } = progress {
             if let Some(consumer) = blocked_by {
@@ -101,13 +106,15 @@ async fn sweep(context: &JobContext, clock: &dyn Clock) -> Result<()> {
 async fn delete_batch(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<FixedOffset>,
+    now: DateTime<FixedOffset>,
 ) -> Result<SweepProgress, DbErr> {
     // A new consumer's first position and this run never cross: both take the event retention lock.
     lock_retention(transaction).await?;
     let floor = retention_floor(transaction).await?;
-    let events = delete_events(transaction, cutoff, floor.as_ref().map(|(_, at)| *at)).await?;
+    let events = delete_events(transaction, cutoff, now, floor.as_ref().map(|(_, at)| *at)).await?;
     let parked = delete_completed_parks(transaction, cutoff).await?;
-    if events == RETENTION_BATCH || parked == RETENTION_BATCH {
+    let facts = delete_released_facts(transaction, now).await?;
+    if events == RETENTION_BATCH || parked == RETENTION_BATCH || facts == RETENTION_BATCH {
         return Ok(SweepProgress::More);
     }
 
@@ -196,6 +203,7 @@ fn floor_candidate(mut query: SelectStatement) -> SelectStatement {
 async fn delete_events(
     transaction: &DatabaseTransaction,
     cutoff: DateTime<FixedOffset>,
+    now: DateTime<FixedOffset>,
     floor: Option<Position>,
 ) -> Result<u64, DbErr> {
     let mut expired = expired_events(transaction, cutoff);
@@ -203,11 +211,46 @@ async fn delete_events(
         expired = expired.filter(behind(at));
     }
     let batch = expired
+        .column(EventColumn::Id)
         .order_by_asc(EventColumn::Xid)
         .order_by_asc(EventColumn::Seq)
-        .limit(RETENTION_BATCH);
+        .limit(RETENTION_BATCH)
+        .into_tuple::<(i64, Uuid)>()
+        .all(transaction)
+        .await?;
+    let (seqs, ids): (Vec<_>, Vec<_>) = batch.into_iter().unzip();
+    if seqs.is_empty() {
+        return Ok(0);
+    }
+    MomentFacts::delete_many()
+        .filter(FactColumn::EventId.is_in(ids))
+        .filter(unheld(now))
+        .exec(transaction)
+        .await?;
     let deleted = Events::delete_many()
-        .filter(EventColumn::Seq.in_subquery(batch.into_query()))
+        .filter(EventColumn::Seq.is_in(seqs))
+        .exec(transaction)
+        .await?;
+    Ok(deleted.rows_affected)
+}
+
+async fn delete_released_facts(
+    transaction: &DatabaseTransaction,
+    now: DateTime<FixedOffset>,
+) -> Result<u64, DbErr> {
+    let event_remains = Query::select()
+        .expr(Expr::val(1))
+        .from(Events)
+        .and_where(Expr::col((Events, EventColumn::Id)).equals((MomentFacts, FactColumn::EventId)))
+        .take();
+    let batch = MomentFacts::find()
+        .select_only()
+        .column(FactColumn::EventId)
+        .filter(FactColumn::HeldUntil.lt(now))
+        .filter(Expr::exists(event_remains).not())
+        .limit(RETENTION_BATCH);
+    let deleted = MomentFacts::delete_many()
+        .filter(FactColumn::EventId.in_subquery(batch.into_query()))
         .exec(transaction)
         .await?;
     Ok(deleted.rows_affected)
@@ -254,4 +297,10 @@ fn behind(at: Position) -> Condition {
             .add(EventColumn::Xid.eq(at.xid))
             .add(EventColumn::Seq.lt(at.seq)),
     )
+}
+
+fn unheld(now: DateTime<FixedOffset>) -> Condition {
+    Condition::any()
+        .add(FactColumn::HeldUntil.is_null())
+        .add(FactColumn::HeldUntil.lt(now))
 }

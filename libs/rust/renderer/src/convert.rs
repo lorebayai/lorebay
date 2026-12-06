@@ -2,7 +2,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 
 use crate::job::SandboxJob;
-use crate::{Facts, FileKind, RenditionKind, archive, media, pdf};
+use crate::{Facts, FileKind, RenditionKind, archive, media, page, pdf};
 
 #[derive(Debug, Error)]
 pub(crate) enum ConvertError {
@@ -29,6 +29,8 @@ pub(crate) fn convert(job: &SandboxJob, source: &[u8]) -> Result<Converted, Conv
         }
         (FileKind::Video, RenditionKind::Sprite) => media::sprite(source, job),
         (FileKind::Video, RenditionKind::Still) => media::still(source, job),
+        (FileKind::Page, RenditionKind::Scriptless) => page::scriptless(source),
+        (FileKind::Page, RenditionKind::Still) => page::still(source),
         (FileKind::Pdf, RenditionKind::Still) => pdf::still(source),
         (FileKind::Pdf, RenditionKind::Pages) => pdf::pages(source, job.bound),
         (kind, rendition) => Err(ConvertError::Failed(format!(

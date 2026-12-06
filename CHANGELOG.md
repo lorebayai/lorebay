@@ -344,7 +344,7 @@ that depends on a crate under `libs/rust/` can observe.
   factory supplies the in-process adapter.
 - **Breaking:** Live's existing `create_live` migration creates `live_outbox`.
   Recreate databases that already applied it.
-- **Breaking:** `lorebay-audit` uses handler version 3. With `AuditConsumer::with_bus`,
+- **Breaking:** `lorebay-audit` uses handler version 4. With `AuditConsumer::with_bus`,
   publishing a tenant hint is a required effect of inserting an audit entry.
   Publication recovery rebuilds tenant resync hints from stored audit entries.
 - Add the in-process and Postgres live buses, the hub, the live stream and the
@@ -1024,6 +1024,30 @@ Version 0.1.0, the first version, not yet tagged.
   read through, a `sea_orm::DatabaseExecutor`: the deleting write's
   transaction, or the pool in the log consumer's read. A Host's gate
   implements it against that connection and reads its rows only through it.
+- `lorebay-core` keeps a moment's names with `keep_moment_facts`, called in
+  its write before the event's append, and answers them by event ID with
+  `moment_facts` to a `FactsReader`: one of the moment's recipients, or an
+  audit reader of its tenant. `hold_moment_facts` holds them until a given
+  time. Event retention releases them once the event is gone and no hold
+  keeps them; each `lorebay-audit` entry holds them until it expires.
+- **Breaking:** Core's events migration creates `moment_fact`; recreate
+  existing databases. `lorebay_notifications::RecipientDirectory` requires
+  `moment_facts`, which the delivery worker and the digest read for each
+  event-sourced send, retrying while the read fails.
+  `lorebay_notifications::with_moment_facts` fills the names current reads
+  no longer answer from kept ones.
+- The renderer sidecar offers the `page` kind: a web page's `still`,
+  taken by headless Chromium at 1,280 × 800 with no network and kept as
+  PNG, and its `scriptless` copy. The copy is parsed with scripting
+  disabled and loses its `script`, `link`, `base` and `http-equiv`
+  `meta` elements, comments, `noscript` wrappers, `srcdoc`, `target`,
+  `ping`, animations that set a link's target and escape characters. A
+  style or other raw-text element whose text could read as markup is
+  emptied, so a style that quotes a tag in a CSS string loses that text.
+  The copy is parsed again, with scripting off and on, and the job fails
+  if either parse finds any of them. Event handlers and `javascript:` URLs
+  stay, so a Host shows the copy only with scripting off and as
+  `text/html; charset=utf-8`.
 
 ## 0.1.4
 

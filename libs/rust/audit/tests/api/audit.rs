@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::slice::from_ref;
 use std::sync::{Arc, Mutex};
@@ -12,8 +12,8 @@ use lorebay_audit::{
 };
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Applied, ChangeConsumer, Event, EventLog,
-    EventWake, HandlerFailure, Hint, LogHandler, Position, RecordRef, Refs, Scope, parked_events,
-    read_events, register_positions,
+    EventWake, HandlerFailure, Hint, LogHandler, Position, RecordRef, Refs, Scope,
+    keep_moment_facts, parked_events, read_events, register_positions,
 };
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{JobRunner, jobs};
@@ -22,7 +22,10 @@ use sea_orm::{ConnAcquireErr, DatabaseExecutor, DatabaseTransaction, DbErr};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::helpers::{FixedGate, TestDatabase, WAIT, append, event, eventually, test_database};
+use crate::helpers::{
+    FixedGate, TestDatabase, WAIT, append, audit_facts_through_retention, event, eventually,
+    harbor_names, test_database,
+};
 use crate::recording_bus::RecordingBus;
 
 #[tokio::test]
@@ -61,6 +64,40 @@ async fn recorded_audit_entry_hints_its_tenant() -> Result<()> {
         "drain sees the committed hint for the tenant that owns the audit entry"
     );
     assert_audit_duplicate(database, consumer.as_ref(), created, &recording, tenant).await
+}
+
+#[tokio::test]
+async fn audit_entry_holds_moment_facts() -> Result<()> {
+    let fixture = test_database().await?;
+    let database = &fixture.database;
+    let tenant = Uuid::now_v7();
+    let at = DateTime::from_timestamp(1_800_000_000, 0).context("a valid time")?;
+    let consumer: Arc<dyn ChangeConsumer> = Arc::new(AuditConsumer::new(
+        Arc::new(FixedGate([tenant].into())),
+        BTreeMap::from([("task.created".into(), vec![1])]),
+    ));
+    register_positions(database, from_ref(&consumer)).await?;
+    let wake = EventWake::default();
+    let created = event("task.created", "CreateTask", Some(tenant), at);
+    let names = harbor_names();
+    let log = EventLog::new(Vec::new(), wake.clone());
+    database
+        .write(async |tx| {
+            keep_moment_facts(tx, &created, &names)
+                .await
+                .map_err(io::Error::other)?;
+            log.append(tx, from_ref(&created))
+                .await
+                .map_err(io::Error::other)
+        })
+        .await?;
+
+    assert_eq!(
+        audit_facts_through_retention(&fixture, consumer, wake, &created, tenant).await?,
+        HashMap::from([(created.id, names)]),
+        "an audit entry keeps its moment's names after event retention deletes the event"
+    );
+    Ok(())
 }
 
 #[tokio::test]

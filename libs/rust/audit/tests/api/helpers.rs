@@ -1,13 +1,17 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
+use std::slice::from_ref;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
-use anyhow::Result;
-use chrono::{DateTime, Utc};
+use anyhow::{Context, Result};
+use chrono::{DateTime, TimeDelta, Utc};
 use futures_util::future::{BoxFuture, ready};
-use lorebay_audit::AuditGate;
-use lorebay_core::{ChangeConsumer, Event, EventLog, EventWake, LogConsumerJob};
+use lorebay_audit::{AUDIT_RETENTION, AuditGate, list_audit_entries};
+use lorebay_core::{
+    ChangeConsumer, Event, EventLog, EventRetentionJob, EventWake, FactsReader, LogConsumerJob,
+    Position, moment_facts, read_events,
+};
 use lorebay_database::{Backend, Database, DatabaseOptions, HostMigrations, migrate};
 use lorebay_jobs::{
     InProcessLeases, JobLeases, JobRunner, PostgresLeases, ProcessRole, RunnerSettings, RunningJobs,
@@ -67,6 +71,30 @@ pub async fn append(database: &Database, wake: EventWake, events: &[Event]) -> R
     Ok(database
         .write(async |transaction| log.append(transaction, events).await)
         .await?)
+}
+
+/// What an audit reader reads of `moment`'s names once its event is gone, a day before its entry
+/// expires, failing unless retention releases them a day after. The gate records `witness_tenant`.
+pub async fn audit_facts_through_retention(
+    fixture: &TestDatabase,
+    consumer: Arc<dyn ChangeConsumer>,
+    wake: EventWake,
+    moment: &Event,
+    witness_tenant: Uuid,
+) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
+    let tenant_id = moment
+        .tenant_id
+        .context("an audited moment names its tenant")?;
+    let runner = fixture.run(consumer, wake.clone(), Utc::now()).await?;
+    let passed = record_witnesses(fixture, wake, witness_tenant, moment.occurred_at).await;
+    runner.stop().await;
+    passed.context("the audit job records each witness appended after the moment")?;
+    let reader = FactsReader::Audit { tenant_id };
+    facts_past_event_and_entry(fixture, &reader, moment).await
+}
+
+pub fn harbor_names() -> BTreeMap<Uuid, String> {
+    BTreeMap::from([(Uuid::now_v7(), "Harbor".to_owned())])
 }
 
 pub fn backend() -> Backend {
@@ -178,4 +206,63 @@ impl MigratorTrait for Migrator {
         .flatten()
         .collect()
     }
+}
+
+async fn facts_past_event_and_entry(
+    fixture: &TestDatabase,
+    reader: &FactsReader,
+    moment: &Event,
+) -> Result<HashMap<Uuid, BTreeMap<Uuid, String>>> {
+    let connection = fixture.database.connection();
+    let ids = from_ref(&moment.id);
+    let expires = moment.occurred_at + TimeDelta::from_std(AUDIT_RETENTION)?;
+    sweep_events_until(fixture, expires - TimeDelta::days(1), async || {
+        read_events(connection, Position::START, 10)
+            .await
+            .is_ok_and(|events| events.iter().all(|event| event.id != moment.id))
+    })
+    .await
+    .context("event retention deletes the moment's event once the audit job is past it")?;
+    let kept = moment_facts(connection, reader, ids).await?;
+    sweep_events_until(fixture, expires + TimeDelta::days(1), async || {
+        moment_facts(connection, reader, ids)
+            .await
+            .is_ok_and(|facts| facts.is_empty())
+    })
+    .await
+    .context("event retention releases the moment's names once its audit entry expires")?;
+    Ok(kept)
+}
+
+async fn record_witnesses(
+    fixture: &TestDatabase,
+    wake: EventWake,
+    tenant: Uuid,
+    at: DateTime<Utc>,
+) -> Result<()> {
+    // The job saves a batch's published position, which retention reads, before the next batch,
+    // so the second witness's entry proves the first witness's published position is saved.
+    for _ in 0..2 {
+        let witness = event("task.created", "CreateTask", Some(tenant), at);
+        append(&fixture.database, wake.clone(), from_ref(&witness)).await?;
+        eventually(WAIT, async || {
+            list_audit_entries(fixture.database.connection(), tenant, u64::MAX)
+                .await
+                .is_ok_and(|entries| entries.iter().any(|entry| entry.event_id == witness.id))
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+async fn sweep_events_until(
+    fixture: &TestDatabase,
+    at: DateTime<Utc>,
+    reached: impl AsyncFnMut() -> bool,
+) -> Result<()> {
+    let job = EventRetentionJob::new(Arc::new(FixedClock(at.into())));
+    let runner = JobRunner::start(fixture.runner_settings(), vec![Arc::new(job)]).await?;
+    let swept = eventually(WAIT, reached).await;
+    runner.stop().await;
+    Ok(swept?)
 }

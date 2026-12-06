@@ -5,16 +5,15 @@ use anyhow::{Context, Result};
 use bytes::BytesMut;
 use image::{Rgb, RgbImage, load_from_memory};
 use lorebay_renderer::{
-    Facts, FileKind, PreviewKind, PreviewRenderer, RendererClient, RenditionKind, SIDECAR_KINDS,
-    read_pack,
+    Facts, FileKind, PreviewKind, RendererClient, RenditionKind, SIDECAR_KINDS, read_pack,
 };
 use reqwest::{Client, StatusCode};
 use tokio::time::Instant;
 use wiremock::MockServer;
 
 use crate::helpers::{
-    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, assert_unrenderable, collect_render,
-    image_output, pack_part, post_render, read_problem, render_request, serve_source,
+    RENDERER_IMAGE, TEST_CONCURRENCY, Target, TestSidecar, assert_unrenderable, image_output,
+    pack_part, post_render, read_problem, render_request, render_target, serve_source,
 };
 
 /// A source that plays as it is: fixture script, route, file kind, duration range and rationale.
@@ -99,7 +98,7 @@ async fn render_media_makes_poster_and_sprite() -> Result<()> {
     for (script, route, durations, poster, frame) in VIDEOS {
         let size = serve_fixture(&source, script, route).await?;
         let still = media_target(route, FileKind::Video, RenditionKind::Still);
-        let (pack, facts) = render_media(&client, &source, still, size).await?;
+        let (pack, facts) = render_target(&client, &source, still, size).await?;
         assert_poster(&pack, poster)?;
         assert_media_facts(
             &facts,
@@ -113,7 +112,7 @@ async fn render_media_makes_poster_and_sprite() -> Result<()> {
         );
 
         let sprite = media_target(route, FileKind::Video, RenditionKind::Sprite);
-        let (pack, facts) = render_media(&client, &source, sprite, size).await?;
+        let (pack, facts) = render_target(&client, &source, sprite, size).await?;
         assert_sprite(&pack, &facts, frame)?;
         assert_media_facts(
             &facts,
@@ -181,7 +180,7 @@ async fn render_media_picks_poster_and_tiles_by_time() -> Result<()> {
     let size = serve_fixture(&source, TIME_CODED_MP4, TIME_CODED_ROUTE).await?;
 
     let still = media_target(TIME_CODED_ROUTE, FileKind::Video, RenditionKind::Still);
-    let (pack, _) = render_media(&client, &source, still, size).await?;
+    let (pack, _) = render_target(&client, &source, still, size).await?;
     let (_, poster) = pack_part(&pack, STILL_LARGEST_PART)?;
     assert_brightness(
         &poster,
@@ -190,7 +189,7 @@ async fn render_media_picks_poster_and_tiles_by_time() -> Result<()> {
     )?;
 
     let sprite = media_target(TIME_CODED_ROUTE, FileKind::Video, RenditionKind::Sprite);
-    let (pack, _) = render_media(&client, &source, sprite, size).await?;
+    let (pack, _) = render_target(&client, &source, sprite, size).await?;
     let (_, sheet) = pack_part(&pack, SPRITE_PART)?;
     assert_brightness(
         &sheet,
@@ -208,7 +207,7 @@ async fn render_media_makes_poster_without_sprite_when_duration_is_unknown() -> 
     let size = serve_fixture(&source, PIPED_MKV, PIPED_ROUTE).await?;
 
     let still = media_target(PIPED_ROUTE, FileKind::Video, RenditionKind::Still);
-    let (pack, facts) = render_media(&client, &source, still, size).await?;
+    let (pack, facts) = render_target(&client, &source, still, size).await?;
     assert_poster(&pack, (960, 540))?;
     assert_eq!(
         facts,
@@ -236,7 +235,7 @@ async fn render_playable(
 ) -> Result<(BytesMut, Facts)> {
     let size = serve_fixture(source, script, route).await?;
     let target = media_target(route, file_kind, RenditionKind::Playable);
-    render_media(client, source, target, size).await
+    render_target(client, source, target, size).await
 }
 
 /// Makes the fixture in the image and serves it at `route`; answers its size.
@@ -245,16 +244,6 @@ async fn serve_fixture(source: &MockServer, script: &str, route: &str) -> Result
     let size = media.len();
     serve_source(source, route, media).await;
     Ok(size)
-}
-
-async fn render_media(
-    client: &RendererClient,
-    source: &MockServer,
-    target: Target,
-    size: usize,
-) -> Result<(BytesMut, Facts)> {
-    let request = render_request(source, target, size, target.rendition_kind.bound_limit())?;
-    collect_render(client.render(&request).await?).await
 }
 
 fn media_target(route: &'static str, file_kind: FileKind, rendition_kind: RenditionKind) -> Target {
