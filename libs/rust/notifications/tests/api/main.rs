@@ -4,6 +4,7 @@ mod account_notices;
 mod batching;
 mod delivery;
 mod digest;
+mod erasure;
 mod footers;
 mod helpers;
 mod inbox;

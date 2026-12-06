@@ -35,6 +35,8 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary", nullable)]
     pub object_refs: Option<Json>,
     pub space_id: Option<Uuid>,
+    pub record_id: Option<Uuid>,
+    pub outermost_id: Option<Uuid>,
     pub agent_id: Option<Uuid>,
     pub batch_started_at: Option<DateTimeWithTimeZone>,
     pub digest_period_started_at: Option<DateTimeWithTimeZone>,

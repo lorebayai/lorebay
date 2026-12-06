@@ -15,6 +15,7 @@ pub use notifier::*;
 pub use notifier_config::*;
 pub use pipeline::*;
 pub use preferences::*;
+pub use purge::*;
 pub use relay::*;
 pub use retention::*;
 pub use routes::*;
@@ -37,6 +38,7 @@ mod email;
     reason = "sea-orm-cli emits columns in database order"
 )]
 mod entity;
+mod erasure;
 mod ids;
 mod inbox;
 mod jobs;
@@ -47,6 +49,7 @@ mod notifier;
 mod notifier_config;
 mod pipeline;
 mod preferences;
+mod purge;
 mod relay;
 mod repository;
 mod retention;

@@ -269,6 +269,7 @@ impl MigratorTrait for Migrator {
         [
             lorebay_core::migrations(),
             lorebay_jobs::migrations(),
+            lorebay_storage::migrations(),
             lorebay_live::migrations(),
             lorebay_notifications::migrations(),
         ]

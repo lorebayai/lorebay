@@ -23,9 +23,9 @@ use super::helpers::{
 use super::pipeline::{Directory, commit_part, fan_out};
 use super::retention::{sweep, sweep_ages};
 
-const ACCOUNT: Uuid = Uuid::from_u128(2);
-const MARKER: Uuid = Uuid::from_u128(1);
-const PROMPT: &str = "test.decision";
+pub(super) const ACCOUNT: Uuid = Uuid::from_u128(2);
+pub(super) const MARKER: Uuid = Uuid::from_u128(1);
+pub(super) const PROMPT: &str = "test.decision";
 const QUESTION: &str = "test.question_answer";
 
 #[tokio::test]
@@ -255,7 +255,7 @@ async fn assert_expired_copy(db: &TestDatabase, relay: &RelayScenario, id: Uuid)
     Ok(())
 }
 
-async fn copies(db: &TestDatabase, account: Uuid) -> Result<Vec<DeliveryIntent>> {
+pub(super) async fn copies(db: &TestDatabase, account: Uuid) -> Result<Vec<DeliveryIntent>> {
     Ok(list_deliveries(db.database.connection(), account)
         .await?
         .into_iter()
@@ -286,7 +286,7 @@ fn assert_window(
     Ok(())
 }
 
-struct RelayScenario {
+pub(super) struct RelayScenario {
     clock: Arc<TestClock>,
     consumer: NotificationConsumer,
     directory: Directory,
@@ -294,7 +294,7 @@ struct RelayScenario {
 }
 
 impl RelayScenario {
-    fn new(at: DateTime<Utc>, zone: &str) -> Result<Self> {
+    pub(super) fn new(at: DateTime<Utc>, zone: &str) -> Result<Self> {
         let (template, directory) = fan_out(2)?;
         directory
             .zones
@@ -337,7 +337,7 @@ impl RelayScenario {
         Uuid::from_u128(index)
     }
 
-    fn event(&self, kind: &str, at: DateTime<Utc>, account: Uuid) -> Event {
+    pub(super) fn event(&self, kind: &str, at: DateTime<Utc>, account: Uuid) -> Event {
         let mut event = self.template.clone();
         event.id = Uuid::now_v7();
         event.kind = kind.into();
@@ -355,7 +355,7 @@ impl RelayScenario {
         Ok(())
     }
 
-    async fn apply(&self, db: &TestDatabase, events: &[Event]) -> Result<()> {
+    pub(super) async fn apply(&self, db: &TestDatabase, events: &[Event]) -> Result<()> {
         let events = append_positioned(&db.database, events).await?;
         let parts = self.consumer.read(&db.database, &events).await?;
         for event in &events {
@@ -364,7 +364,7 @@ impl RelayScenario {
         Ok(())
     }
 
-    async fn decide(
+    pub(super) async fn decide(
         &self,
         db: &TestDatabase,
         kind: &str,
@@ -389,7 +389,7 @@ impl RelayScenario {
         Ok(JobRunner::start(db.runner_settings(), vec![Arc::new(job)]).await?)
     }
 
-    async fn tick(
+    pub(super) async fn tick(
         &self,
         db: &TestDatabase,
         at: DateTime<Utc>,

@@ -15,7 +15,7 @@ use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
-use crate::code_allocation::lock_code_accounts;
+use crate::code_allocation::lock_counted_accounts;
 use crate::pipeline::{BusPublish, publish};
 use crate::repository::notification::{NotificationRows, UpdateCandidate};
 use crate::repository::notification_code::{CodeCandidate, NotificationCodeRows};
@@ -204,7 +204,7 @@ async fn delete_batch(
     if batch.updates.is_empty() && batch.expired.is_empty() && batch.pending.is_empty() {
         return Ok(false);
     }
-    lock_code_accounts(transaction, &batch.accounts(), now).await?;
+    lock_counted_accounts(transaction, &batch.accounts()).await?;
     codes.lock_codes(&batch.code_ids()).await?;
     // Sample after locking, and only anchor rows whose absence can be observed before this deletion.
     if !batch.pending.is_empty() {
@@ -272,7 +272,7 @@ impl RetentionBatch {
     }
 }
 
-async fn hold_disappeared(
+pub(crate) async fn hold_disappeared(
     transaction: &DatabaseTransaction,
     mut ids: BTreeSet<Uuid>,
 ) -> Result<bool, DbErr> {

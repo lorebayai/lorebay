@@ -158,6 +158,8 @@ impl PendingIntent<'_> {
             type_key: Set(self.type_key.to_owned()),
             object_refs: Set(None),
             space_id: Set(None),
+            record_id: Set(None),
+            outermost_id: Set(None),
             agent_id: Set(None),
             batch_started_at: Set(None),
             digest_period_started_at: Set(None),

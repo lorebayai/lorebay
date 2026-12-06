@@ -49,6 +49,30 @@ pub(crate) async fn lock_code_accounts(
     Ok(())
 }
 
+/// Takes the locks `lock_code_accounts` takes, in the same order, on the accounts that already have a counter.
+pub(crate) async fn lock_counted_accounts(
+    transaction: &DatabaseTransaction,
+    accounts: &BTreeSet<Uuid>,
+) -> Result<(), DbErr> {
+    if transaction.get_database_backend() != DbBackend::Postgres {
+        return Ok(());
+    }
+    let accounts: Vec<_> = accounts.iter().copied().collect();
+    for batch in accounts.chunks(QUERY_BATCH) {
+        // A plain row lock: provisioning would leave, or bring back, a deleted account's counter.
+        counter::Entity::find()
+            .select_only()
+            .column(counter::Column::AccountId)
+            .filter(counter::Column::AccountId.is_in(batch.iter().copied()))
+            .order_by_asc(counter::Column::AccountId)
+            .lock_exclusive()
+            .into_tuple::<Uuid>()
+            .all(transaction)
+            .await?;
+    }
+    Ok(())
+}
+
 /// Finds or assigns codes by logical update ID under the prefix's account locks.
 pub(crate) async fn assign_codes(
     transaction: &DatabaseTransaction,

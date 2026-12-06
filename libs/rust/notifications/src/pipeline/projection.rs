@@ -20,6 +20,7 @@ pub(super) struct Projection {
     pub(super) fields: Value,
     pub(super) object_refs: Value,
     pub(super) record_id: Option<Uuid>,
+    pub(super) outermost_id: Option<Uuid>,
     pub(super) space_id: Option<Uuid>,
 }
 
@@ -45,6 +46,7 @@ impl Projection {
                 version: event.refs.version,
             }),
             record_id: event.refs.record.as_ref().map(|record| record.id),
+            outermost_id: event.refs.outermost.as_ref().map(|record| record.id),
             space_id: event.refs.space_id,
         })
     }
@@ -64,6 +66,8 @@ impl Projection {
             kind: Set(self.kind.clone()),
             object_refs: Set(self.object_refs.clone()),
             space_id: Set(self.space_id),
+            record_id: Set(self.record_id),
+            outermost_id: Set(self.outermost_id),
             agent_id: Set(self.agent_id),
             fields: Set(self.fields.clone()),
             created_at: Set(now.fixed_offset()),

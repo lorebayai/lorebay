@@ -6,6 +6,7 @@ fileGroups:
     - "/libs/rust/core/src/**/*"
     - "/libs/rust/database/src/**/*"
     - "/libs/rust/jobs/src/**/*"
+    - "/libs/rust/storage/src/**/*"
     - "/libs/rust/types/src/**/*"
 
 tasks:

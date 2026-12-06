@@ -68,8 +68,7 @@ impl<'a, C: ConnectionTrait> BatchWindowRows<'a, C> {
         conflict: OnConflict,
     ) -> Result<Vec<Model>, DbErr> {
         let mut inserted = Vec::new();
-        // Keep six columns per row below SQLite's parameter limit.
-        for batch in rows.chunks(150) {
+        for batch in rows.chunks(INSERT_BATCH) {
             let mut query = Entity::insert_many(batch.iter().cloned())
                 .on_conflict(conflict.clone())
                 .as_query()
@@ -82,3 +81,6 @@ impl<'a, C: ConnectionTrait> BatchWindowRows<'a, C> {
         Ok(inserted)
     }
 }
+
+// Eight values per row, plus one for the increment, fit below 999 SQL parameters.
+const INSERT_BATCH: usize = 124;

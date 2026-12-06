@@ -3,7 +3,8 @@
 `lorebay-audit` lets a Host record tenant changes with `AuditConsumer`.
 The Host's `AuditGate` decides whether audit was enabled when an event
 occurred. The consumer keeps one entry per eligible event in `audit_event`,
-and `list_audit_entries` reads a tenant's entries newest first up to a limit.
+none under a deleted tenant, account, space, record or file, and
+`list_audit_entries` reads a tenant's entries newest first up to a limit.
 The crate provides a 400-day retention rule based on when events occurred.
 
 ## Usage
@@ -18,26 +19,29 @@ moon run libs/rust/audit:integration-postgres
 
 The Postgres scenarios use Docker. A Host that uses the crate directly
 enables its database backend (`sqlite` or `postgres`) on `lorebay-core` and
-`lorebay-database`. Apply the Core event, Jobs, and Audit migrations before
-registering the consumer.
+`lorebay-database`. Apply the Core event, Storage, Jobs, and Audit migrations
+before registering the consumer.
 
 Construct `AuditConsumer::new` with the Host's historical `AuditGate` and the
-map of event kinds and schema versions to record. Register it with Core's
-`register_positions` before accepting writes and run it with `LogConsumerJob`.
+map of event kinds and schema versions to record, every deletion kind
+included. Before accepting writes, register it with Core's
+`register_positions` and pass it to `EventLog::new`, so a deletion's own
+write records its entry, and run it with `LogConsumerJob`.
 A first registration starts at the current log head. Include the rules returned
 by `lorebay_audit::retention_rules` when calling `lorebay_jobs::jobs`.
 
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
 entry in the same transaction. The consumer drains after commit and rebuilds
 resync hints from stored entries when recovering publication. The audit
-handler uses library version 2. All holders sharing a consumer position
+handler uses library version 3. All holders sharing a consumer position
 must use the same bus configuration. For the built-in adapters and their
 migration and job setup, see [Live usage](../live/README.md#usage).
 
 ## Invariants
 
 - An `AuditGate` answers for the supplied event time and returns false for a
-  Personal namespace.
+  Personal namespace. It reads rows only through the connection it is given
+  and makes no outside call; a deletion's write passes its own transaction.
 - Host event producers never put text or secrets in any event field,
   including `metadata`. String metadata values must be codes defined
   by the event kind. The consumer copies each string-valued metadata entry

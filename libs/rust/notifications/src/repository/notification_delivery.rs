@@ -125,6 +125,26 @@ impl<'a, C: ConnectionTrait> DeliveryRows<'a, C> {
             .rows_affected)
     }
 
+    pub(crate) async fn skip_deleted(
+        &self,
+        ids: &[Uuid],
+        now: DateTimeWithTimeZone,
+    ) -> Result<u64, DbErr> {
+        Ok(Entity::update_many()
+            .set(ActiveModel {
+                state: Set(DeliveryState::Skipped.to_value()),
+                reason: Set(Some("no_access".into())),
+                provider_status: Set(None),
+                address: Set(None),
+                updated_at: Set(now),
+                ..Default::default()
+            })
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?
+            .rows_affected)
+    }
+
     pub(crate) async fn update_claim(
         &self,
         id: Uuid,

@@ -108,6 +108,7 @@ impl DeliveryWorker {
             return;
         };
         metrics.count(claimed.expired, "failed", Reason::Expired);
+        metrics.count(claimed.deleted, "skipped", Reason::NoAccess);
         if claimed.deliveries.is_empty() {
             return;
         }

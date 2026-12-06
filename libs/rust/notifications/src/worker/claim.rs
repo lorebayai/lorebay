@@ -5,11 +5,14 @@ use getrandom::fill;
 use lorebay_database::{Database, WriteError};
 use sea_orm::{ActiveEnum, DbErr, Set};
 
+use crate::delivery::ACCOUNT_RECIPIENT;
 use crate::entity::notification_delivery::{ActiveModel, Model};
+use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::{CLAIM_EXPIRY, Delivery, DeliveryState, FIRST_BACKOFF, MAX_BACKOFF};
 
 pub(super) struct Claim {
+    pub(super) deleted: u64,
     pub(super) deliveries: Vec<Model>,
     pub(super) expired: u64,
 }
@@ -154,10 +157,22 @@ pub(super) async fn claim(
         .write(async |tx| {
             let rows = DeliveryRows::new(tx);
             let expired = rows.expire_due(now.fixed_offset(), EXPIRE_LIMIT).await?;
-            let deliveries = rows
+            let claimed = rows
                 .claim_due(now.fixed_offset(), claim_until.fixed_offset(), limit)
                 .await?;
+            let scopes: Vec<_> = claimed.iter().map(row_scopes).collect();
+            let deleted = deleted_scopes(tx, &scopes).await?;
+            let (covered, deliveries): (Vec<_>, Vec<_>) = claimed
+                .into_iter()
+                .partition(|row| is_deleted(row_scopes(row), &deleted));
+            let ids: Vec<_> = covered.iter().map(|row| row.id).collect();
+            let deleted = if ids.is_empty() {
+                0
+            } else {
+                rows.skip_deleted(&ids, now.fixed_offset()).await?
+            };
             Ok(Claim {
+                deleted,
                 expired,
                 deliveries,
             })
@@ -182,6 +197,16 @@ pub(super) async fn record(
                 .await
         })
         .await
+}
+
+fn row_scopes(row: &Model) -> RowScopes {
+    RowScopes::builder()
+        .tenant_id(row.tenant_id)
+        .account_id((row.recipient_kind == ACCOUNT_RECIPIENT).then_some(row.recipient_id))
+        .space_id(row.space_id)
+        .record_id(row.record_id)
+        .outermost_id(row.outermost_id)
+        .build()
 }
 
 const CLAIM_TIME: TimeDelta = TimeDelta::seconds(CLAIM_EXPIRY.as_secs() as i64);

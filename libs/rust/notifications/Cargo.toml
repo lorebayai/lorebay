@@ -22,6 +22,7 @@ jiff.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-jobs.workspace = true
+lorebay-storage.workspace = true
 lorebay-types.workspace = true
 opentelemetry.workspace = true
 reqwest = { workspace = true, features = ["multipart", "rustls"] }

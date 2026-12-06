@@ -253,8 +253,8 @@ pub(crate) struct DigestPage {
     pub(crate) before: Option<(DateTimeWithTimeZone, Uuid)>,
 }
 
-// Fifteen values per row fit below 999 SQL parameters.
-const INSERT_BATCH: usize = 64;
+// Seventeen values per row fit below 999 SQL parameters.
+const INSERT_BATCH: usize = 58;
 
 fn namespace(tenant_id: Uuid) -> Condition {
     Condition::any()

@@ -12,7 +12,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RunMode};
-use sea_orm::{ConnAcquireErr, DbErr};
+use sea_orm::{ConnAcquireErr, DatabaseExecutor, DbErr};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::timeout;
 use uuid::Uuid;
@@ -111,7 +111,12 @@ impl UnavailableGate {
 }
 
 impl AuditGate for UnavailableGate {
-    fn records(&self, _tenant_id: Uuid, _at: DateTime<Utc>) -> BoxFuture<'_, Result<bool>> {
+    fn records<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _tenant_id: Uuid,
+        _at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move {
             let failure = HandlerFailure {
                 code: "entitlement_unavailable",
