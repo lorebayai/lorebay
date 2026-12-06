@@ -18,12 +18,12 @@ use tracing::warn;
 use utoipa::openapi::{KnownFormat, ObjectBuilder, RefOr, Schema, SchemaFormat, Type};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::job::{MAX_RENDITION_SOURCE_SIZE, SandboxJob};
+use crate::job::{MAX_EXTENSION_CHARS, MAX_RENDITION_SOURCE_SIZE, SandboxJob};
 use crate::problems::{UnrenderableProblem, render_problem};
 use crate::runtime::{CallBudget, JobError, RenderJob, Rendition, RenditionCut, render};
 use crate::sidecar::ServiceState;
 use crate::wire::{FACTS_TRAILER, JsonObject, OCTET_STREAM};
-use crate::{Facts, FileKind, PreviewKind, RenderRequest, RenditionKind};
+use crate::{Facts, FileKind, PreviewKind, RenderRequest, RenditionKind, SIDECAR_KINDS};
 
 /// Streams a rendition followed by its facts once the sandbox exits cleanly.
 #[utoipa::path(post, path = "/v1/renders", request_body = RenderRequest, responses(
@@ -90,7 +90,6 @@ impl PartialSchema for RenditionPack {
 impl ToSchema for RenditionPack {}
 
 const JSON_BODY_LIMIT: usize = 2 * 1024 * 1024;
-const MAX_EXTENSION_CHARS: usize = 32;
 const MAX_HIDDEN_RUNS: usize = 10_000;
 
 fn facts_trailer(facts: &Facts) -> Result<HeaderMap, RenditionCut> {
@@ -136,21 +135,42 @@ fn invalid_fields(request: &RenderRequest) -> Vec<InvalidField> {
             "The extension must have 1 to 32 characters.",
         ));
     }
-    if request.kind != PreviewKind::Pdf {
-        errors.push(invalid_field("kind", "This renderer offers PDF previews."));
-    }
-    if request.file_kind != FileKind::Pdf
-        || !matches!(
-            request.rendition_kind,
-            RenditionKind::Still | RenditionKind::Pages
-        )
-    {
+    if !SIDECAR_KINDS.contains(&request.kind) {
+        errors.push(invalid_field(
+            "kind",
+            "This renderer doesn't offer that kind.",
+        ));
+    } else if !offered(request.kind, request.file_kind, request.rendition_kind) {
         errors.push(invalid_field(
             "rendition_kind",
-            "This renderer makes still and pages renditions for PDFs.",
+            "This renderer doesn't make that rendition for that kind and file kind.",
         ));
     }
     errors
+}
+
+fn offered(kind: PreviewKind, file_kind: FileKind, rendition_kind: RenditionKind) -> bool {
+    use FileKind as F;
+    use RenditionKind as R;
+    match kind {
+        PreviewKind::Archive => matches!((file_kind, rendition_kind), (F::Archive, R::Listing)),
+        PreviewKind::Media => matches!(
+            (file_kind, rendition_kind),
+            (F::Video, R::Playable | R::Sprite | R::Still) | (F::Audio, R::Playable)
+        ),
+        PreviewKind::Office => matches!(
+            (file_kind, rendition_kind),
+            (
+                F::Document | F::Slides,
+                R::Extract | R::Pages | R::Still | R::Text
+            ) | (F::Spreadsheet, R::Extract | R::Text)
+        ),
+        PreviewKind::Page => matches!(
+            (file_kind, rendition_kind),
+            (F::Page, R::Scriptless | R::Still)
+        ),
+        PreviewKind::Pdf => matches!((file_kind, rendition_kind), (F::Pdf, R::Pages | R::Still)),
+    }
 }
 
 fn invalid_field(field: &str, detail: &str) -> InvalidField {

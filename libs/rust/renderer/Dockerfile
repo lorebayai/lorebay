@@ -2,7 +2,7 @@ FROM rust:1.100.1-slim-trixie@sha256:391b75c3f92c9be38199a8c5b93a4e05394f1b33e28
 # Tests build the dev profile; every shipped image is release.
 ARG PROFILE=release
 RUN apt-get update \
-    && apt-get install --yes --no-install-recommends ca-certificates curl fonts-dejavu-core \
+    && apt-get install --yes --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /pdfium
 # GitHub release downloads fail now and then; a retry clears them.
@@ -22,9 +22,19 @@ RUN cargo build --locked --profile "$PROFILE" --package lorebay-renderer --featu
     && if [ "$PROFILE" = dev ]; then out=debug; else out="$PROFILE"; fi \
     && cp "target/${out}/lorebay-renderer" /lorebay-renderer
 
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
+# The digest pins the suite; each build takes its current security fixes, since these converters parse hostile files.
+RUN apt-get -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install --yes --no-install-recommends \
+        ca-certificates fonts-dejavu-core libarchive-tools \
+    && rm -rf /var/lib/apt/lists/*
+# Converters with a fixed temp path write to the sandbox's scratch mount.
+RUN mkdir --mode=1777 /scratch \
+    && rm -rf /tmp /var/tmp \
+    && ln -s /scratch /tmp \
+    && ln -s /scratch /var/tmp
 COPY --from=build /lorebay-renderer /usr/local/bin/lorebay-renderer
 COPY --from=build /pdfium/lib/libpdfium.so /usr/local/lib/libpdfium.so
-COPY --from=build /usr/share/fonts/truetype/dejavu /usr/share/fonts/truetype/dejavu
+USER 65532:65532
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/lorebay-renderer"]

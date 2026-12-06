@@ -1,12 +1,21 @@
 use std::io::{self, BufRead, Read, Write};
-use std::process::ExitCode;
+use std::process::{ExitCode, exit};
+use std::thread::{sleep, spawn};
 
 use crate::convert::{ConvertError, convert as convert_job, failed};
-use crate::job::{EXIT_PASSWORD_PROTECTED, MAX_RENDITION_SOURCE_SIZE, RenditionHead, SandboxJob};
+use crate::job::{
+    CONVERT_BUDGET, EXIT_PASSWORD_PROTECTED, MAX_RENDITION_SOURCE_SIZE, RenditionHead, SandboxJob,
+};
 use crate::wire::JsonObject;
 
 /// The sandbox's program: writes its rendition only once the whole of it exists.
+/// Ends the process with code 1 after 45 seconds.
 pub fn convert() -> ExitCode {
+    // A stuck converter fails its job here, before the sidecar's 50-second kill; as PID 1 its exit ends every child.
+    spawn(|| {
+        sleep(CONVERT_BUDGET);
+        exit(1);
+    });
     match answer() {
         Ok(()) => ExitCode::SUCCESS,
         Err(ConvertError::PasswordProtected) => ExitCode::from(EXIT_PASSWORD_PROTECTED),

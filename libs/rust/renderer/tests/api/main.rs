@@ -1,3 +1,4 @@
+mod archive;
 mod fixtures;
 mod helpers;
 mod renders;

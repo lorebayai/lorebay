@@ -1,7 +1,7 @@
 # lorebay-renderer
 
 `lorebay-renderer` provides the `PreviewRenderer` port, the `RendererClient`
-HTTP adapter, and a sidecar that renders PDF previews. The default,
+HTTP adapter, and a sidecar that renders rich previews. The default,
 `NoPreviews`, offers no renderer kinds, so files show plain previews.
 
 ## Usage
@@ -17,22 +17,24 @@ docker build --file libs/rust/renderer/Dockerfile --tag lorebay-renderer:latest 
 cargo run --locked --package lorebay-renderer --features sidecar -- serve
 ```
 
-The `sidecar` feature builds the `lorebay-renderer` binary. Its default
-command, `serve`, exposes `POST /v1/renders` and `GET /openapi.json`. A Host
-can create a `RendererClient` with the sidecar's base URL and its offered
-kind, `PreviewKind::Pdf`. The sidecar fetches the source with the request's
-render grant. A source connection has 5 seconds to open and 10 seconds
-to produce each read. The sidecar starts a fresh container from
-`sandbox.image` that runs
+The `sidecar` feature builds the `lorebay-renderer` binary. Its default command,
+`serve`, exposes `POST /v1/renders` and `GET /openapi.json`. A Host can create a
+`RendererClient` with the sidecar's base URL and `SIDECAR_KINDS`, the kinds its
+image offers. The sidecar fetches the source with the request's render grant. A
+source connection has 5 seconds to open and 10 seconds to produce each read. The
+sidecar starts a fresh container from `sandbox.image` that runs
 `lorebay-renderer convert`. The converter reads the job and source bytes on
 stdin and writes a head line and rendition pack on stdout. The HTTP response
 streams the pack and finishes with its facts in the `Lorebay-Facts` trailer.
 
-The `pdf` kind offers two renditions.
+The sidecar image offers these kinds; each converter runs only in the sandbox.
 
-- `still` packs first-page PNGs at widths of 240, 480, and 960 px.
-- `pages` packs views of every page at a 1,600 px long side, with 160 px
-  strips. It tries 1,000 px views if the pack exceeds the request's byte bound.
+| Kind | File kinds | Renditions | Converter |
+| --- | --- | --- | --- |
+| `archive` | archive | `listing`: up to 5,000 entries, all counted, never unpacked; a zip with an encrypted entry, or an archive with encrypted headers, is refused | `bsdtar` |
+| `pdf` | PDF | `still`: first page at 240, 480 and 960 px; `pages`: 1,600 px, or 1,000 px to fit the bound, with 160 px strips | PDFium |
+
+Every converter but PDFium, a pinned release, comes from Debian trixie packages at each image build.
 
 The integration tasks need Docker and build the `lorebay-renderer:test` and
 `lorebay-renderer-probe:test` images.

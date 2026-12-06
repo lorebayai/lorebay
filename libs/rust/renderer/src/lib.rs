@@ -15,6 +15,8 @@ pub use stdio::convert;
 #[cfg(feature = "sidecar")]
 mod api;
 #[cfg(feature = "sidecar")]
+mod archive;
+#[cfg(feature = "sidecar")]
 mod capacity;
 #[cfg(feature = "sidecar")]
 mod cli;
@@ -22,6 +24,8 @@ mod client;
 mod config;
 #[cfg(feature = "sidecar")]
 mod convert;
+#[cfg(feature = "sidecar")]
+mod cut;
 #[cfg(feature = "sidecar")]
 mod job;
 mod pack;
@@ -45,4 +49,6 @@ mod source;
 mod stdio;
 #[cfg(feature = "sidecar")]
 mod sweeper;
+#[cfg(feature = "sidecar")]
+mod tool;
 mod wire;
