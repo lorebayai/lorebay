@@ -292,3 +292,19 @@ export const GoalPromptCopyRefused: Story = {
     ).toHaveTextContent(/Work on/u);
   },
 };
+
+export const StaleGoalSelectionPhone: Story = {
+  name: "Goals list recovers from an unavailable selection on a phone",
+  args: { state: "default", phone: true, addressedGoalKey: "G-404" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(
+      await page.findByRole("button", { name: /Crew launch/u }),
+    );
+    await expect(
+      await page.findByRole("dialog", { name: "Crew launch" }),
+    ).toBeVisible();
+  },
+};

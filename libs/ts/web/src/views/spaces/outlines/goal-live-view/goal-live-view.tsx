@@ -270,7 +270,10 @@ export function GoalLiveView(props: GoalLiveViewProps) {
     { selectNamespace: true },
   );
   const focusedAsk =
-    focusedDecision && currentRequests.get(focusedDecision.requestId);
+    focusedDecision &&
+    [...currentRequests.values()].find(
+      ({ request }) => request.id === focusedDecision.requestId,
+    );
   const scopedFocus = (() => {
     if (
       !focusedDecision ||

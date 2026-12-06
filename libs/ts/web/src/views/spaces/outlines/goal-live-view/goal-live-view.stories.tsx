@@ -1011,3 +1011,54 @@ export const UndoSendDateAnswer: Story = {
     ).toBeVisible();
   },
 };
+
+export const StaleLiveSelectionPhone: Story = {
+  name: "Goal live view recovers from an unavailable selection on a phone",
+  args: { state: "after", phone: true, addressedRecord: "removed-record" },
+  globals: { viewport: { value: "phone", isRotated: false } },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
+    await userEvent.click(await page.findByRole("button", { name: "Review" }));
+    const panel = await page.findByRole("dialog");
+    await expect(panel).toHaveTextContent("Tidewater Print");
+  },
+};
+
+export const ViewerCannotDecide: Story = {
+  name: "A Goal Live viewer cannot answer the current request",
+  args: { state: "viewer", addressedRequest: "question" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("heading", { name: "Crew launch" }),
+    ).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: /Dec 12/u }),
+    ).not.toBeInTheDocument();
+    await expect(
+      page.queryByRole("button", { name: "Confirm achieved" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const DifferentFocusRequestRefused: Story = {
+  name: "Goal Live rejects a different focused request ID",
+  args: {
+    state: "claimed-focused",
+    focusedRequestId: "R-32",
+    addressedRecord: "removed-record",
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("heading", { name: "Crew launch" }),
+    ).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: "Confirm achieved" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      page.queryByRole("checkbox", { name: "Pass this check" }),
+    ).not.toBeInTheDocument();
+  },
+};

@@ -111,6 +111,7 @@ function GoalsListScenario({
   phone = false,
   spaceFixture,
   nearestDeadline,
+  addressedGoalKey,
   shell,
   onExit,
 }: {
@@ -119,6 +120,7 @@ function GoalsListScenario({
   phone?: boolean;
   spaceFixture?: FrameSpace;
   nearestDeadline?: boolean;
+  addressedGoalKey?: string;
   shell?: {
     viewer: AppFrameProps["viewer"];
     spaces: readonly FrameSpace[];
@@ -259,6 +261,7 @@ function GoalsListScenario({
     sort: nearestDeadline ? "Nearest deadline" : "Worst first",
     page: 0,
     record:
+      addressedGoalKey ??
       inspect[state] ??
       (!phone &&
       (["default", "filtered", "all-health", "worst-case", "offline"].includes(

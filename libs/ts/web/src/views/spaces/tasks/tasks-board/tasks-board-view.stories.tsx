@@ -1,4 +1,13 @@
+import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
+import { surfaces } from "../../../../api/discovery";
+import { routePath } from "../../../../routes";
+import {
+  SpaceStoryDestination,
+  useSpaceStoryNavigation,
+  useSpaceStorySession,
+} from "../../../../sample/space-story-route";
 import { TasksListStory } from "../../../../sample/tasks-list-story";
 
 const meta = {
@@ -214,4 +223,69 @@ export const PhoneBoardPhone: Story = {
   name: "Phone Board Phone",
   args: { state: "phone-board", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const BoardRejectsOtherSpaceTask: Story = {
+  name: "Tasks board clears a selection from another space",
+  args: {
+    state: "board",
+    restoredAddress: {
+      mode: "board",
+      groupBy: "status",
+      query: "",
+      filters: {},
+      sort: "priority",
+      record: world.searchExamples.forecastTask.key,
+    },
+  },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const board = within(await page.findByLabelText("Tasks board"));
+    await expect(
+      page.queryByRole("heading", {
+        name: world.searchExamples.forecastTask.title,
+      }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      await board.findByRole("button", { name: /Crew FAQ and emails/u }),
+    );
+    await expect(
+      await page.findByRole("heading", { name: "Crew FAQ and emails" }),
+    ).toBeVisible();
+  },
+};
+
+function TasksWithBoardWithheld() {
+  const href =
+    routePath("tasks", { namespace: "rowanfield", space: "crew" }) +
+    "?view=board";
+  const [destination, navigate] = useSpaceStoryNavigation(href);
+  return (
+    <SpaceStoryDestination
+      href={destination ?? href}
+      released={new Set(surfaces.filter((surface) => surface !== "board"))}
+      phone={false}
+      session={useSpaceStorySession()}
+      navigate={navigate}
+      onBack={() => {
+        navigate(href);
+      }}
+    />
+  );
+}
+
+export const BoardWithheldFallsBackToList: Story = {
+  name: "Tasks list opens when Tasks board is withheld",
+  render: () => <TasksWithBoardWithheld />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("heading", { name: "Tasks" }),
+    ).toBeVisible();
+    await expect(
+      await page.findByRole("button", { name: /Crew FAQ and emails/u }),
+    ).toBeVisible();
+    await expect(page.queryByLabelText("Tasks board")).not.toBeInTheDocument();
+    await expect(page.queryByLabelText("Task view")).not.toBeInTheDocument();
+  },
 };

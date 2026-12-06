@@ -610,6 +610,7 @@ function GoalOutlineStory({
   addressedScene,
   addressedRecord,
   addressedRequest,
+  focusedRequestId,
   readOnly = false,
   linked,
 }: {
@@ -620,6 +621,7 @@ function GoalOutlineStory({
   addressedScene?: ReturnType<typeof goalLiveSample>;
   addressedRecord?: string;
   addressedRequest?: string;
+  focusedRequestId?: string;
   readOnly?: boolean;
   linked?: LinkedDecisions;
 }) {
@@ -1073,7 +1075,9 @@ function GoalOutlineStory({
       routedPinReader.access.role === "Admin"
     : scene.role === "owner";
   const writable =
-    (routedPinReader?.writable ?? (!readOnly && scene.role !== "viewer")) &&
+    !readOnly &&
+    (routedPinReader?.writable ??
+      (scene.role === "owner" || scene.role === "member")) &&
     !scene.surface &&
     !scene.offlineWithData;
   const navigation = sampleNavigation(
@@ -1267,7 +1271,7 @@ function GoalOutlineStory({
             view: focusedState,
             namespace: world.org.slug,
             navigation,
-            requestId: focusedAsk?.id ?? focused.id,
+            requestId: focusedRequestId ?? focused.id,
             targetId: scene.id,
             spaceId: scene.spaceId,
             spaceSlug: scene.spaceId,

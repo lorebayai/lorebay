@@ -2,6 +2,7 @@
 
 import { FrameWebBase } from "../shell/app-frame";
 import {
+  intersectSampleRouteScope,
   sampleNavigationAddress,
   sampleStoryWebBase,
   SampleRouteScope,
@@ -502,9 +503,10 @@ function StoryView({
   const routedReader = useSpaceStoryReader();
   const routeScope = useContext(SampleRouteScope);
   const writable =
-    (routedReader?.writable ??
-      (!readOnly && (scene.canSuggest || scene.canReview))) &&
-    !unavailable;
+    !readOnly &&
+    (routedReader?.writable ?? (scene.canSuggest || scene.canReview)) &&
+    !unavailable &&
+    state !== "loading";
   const pinReader = storyPinReader(routedReader?.access.id, scene.viewer);
   const shareRole =
     routedReader?.access.role ??
@@ -514,7 +516,7 @@ function StoryView({
     pinReader,
     {
       readable: !unavailable && state !== "loading",
-      writable: (routedReader?.writable ?? !readOnly) && !offline,
+      writable,
       lead: shareRole === "Owner" || shareRole === "Admin",
     },
     phone,
@@ -522,7 +524,7 @@ function StoryView({
   const frame = {
     ...sharedFrame,
     ...recordFrame,
-    ...routeScope,
+    ...intersectSampleRouteScope(routeScope, sharedFrame),
   };
   const readerId =
     routedReader?.access.id ?? person(scene.viewer)?.id ?? scene.viewer;

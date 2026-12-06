@@ -721,8 +721,26 @@ export const HeldAnswerSurvivesDeparture: Story = {
       },
       { timeout: 12_000 },
     );
+    const question = within(
+      await page.findByRole("article", { name: /Should I publish/u }),
+    );
+    const receipt = await question.findByRole("status");
+    await expect(receipt).toHaveTextContent("Elena Ortiz answered");
+    await expect(receipt).toHaveTextContent("Publish together");
+    await expect(receipt).toHaveTextContent("on the web");
     await expect(
-      await page.findByText("Publish together", { exact: true }),
+      page.queryByRole("button", { name: /Publish together/u }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const ViewerCannotAnswer: Story = {
+  name: "A Task Live viewer cannot answer the current request",
+  args: { state: "viewer", addressedRequest: "R-19" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByRole("heading", { name: "Help center page" }),
     ).toBeVisible();
     await expect(
       page.queryByRole("button", { name: /Publish together/u }),
