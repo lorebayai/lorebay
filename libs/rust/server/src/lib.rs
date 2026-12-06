@@ -18,6 +18,11 @@ mod command;
 mod config;
 mod consumers;
 mod data_directory;
+#[expect(
+    clippy::arbitrary_source_item_ordering,
+    reason = "sea-orm-cli emits columns in database order"
+)]
+mod entity;
 mod fallback;
 mod health;
 mod host_route;
@@ -32,5 +37,7 @@ mod previews;
 mod refusals;
 mod release_gate;
 mod release_gates;
+mod repository;
 mod router;
+mod server_setting;
 mod web_api_state;

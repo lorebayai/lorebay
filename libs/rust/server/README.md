@@ -7,10 +7,11 @@ notification types, purge functions, migrations and surfaces, then calls `run()`
 to bind the role listeners until SIGINT or SIGTERM. It drains connections
 and host workers for at most ten seconds before closing the database. The crate
 also holds the org directory port, `OrgDirectory`, its default, Core's release
-table, and its create migration. `build().await?`
-creates the data directory, opens the database, applies migrations, loads the
-optional users file and signing key, and constructs the library, auth and Web
-API states, returning the Public router without binding listeners. It adds
+table and create migration. `build().await?` opens stores, migrates, loads
+identity and constructs the library, auth and Web API states, returning the
+Public router without binding listeners. Both entry points insert absent
+`server_setting` defaults: unlimited quotas, everyone as creators and admins
+as ownerless takers; existing values and timestamps survive restarts. It adds
 health, readiness and problem fallback routes. With `org.bootstrap` on, the org
 directory creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records;
@@ -40,9 +41,8 @@ Host can supply its own recovery instructions.
 
 ```bash
 moon run libs/rust/server:format libs/rust/server:lint libs/rust/server:build libs/rust/server:integration
-moon run libs/rust/server:entity-generator
-cargo run -p lorebay-server --features entity-generation \
-  --bin prepare-entity-database -- <disposable-postgres-url> --require-empty
+moon run libs/rust/server:generate-entities
+moon run libs/rust/server:entities-check
 ```
 
 ## Configuration

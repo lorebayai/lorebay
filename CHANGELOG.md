@@ -8,6 +8,9 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- Absent server settings start with persisted unlimited quotas, everyone as
+  space creators and admins as ownerless takers; restarts preserve existing
+  settings.
 - `lorebayd serve` starts the server; omission still selects `serve`.
 - Unreleased surfaces answer 501 `server.feature_unsupported` with response
   field `exit_code: 7` before method, media-type and body checks. A sent
@@ -26,6 +29,8 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Changed
 
+- Existing databases must be recreated: `create_server` now creates
+  `server_setting`.
 - The first start creates the org with a generated ID and no creator;
   a changed `org.name` or `org.slug` renames it at the next start, and the
   old slug stays retained, claimable by no other namespace.
@@ -119,6 +124,9 @@ that depends on a crate under `libs/rust/` can observe.
   restores a sole removed candidate with its original identity and name,
   and refuses ambiguous restoration at startup. Existing databases must
   be recreated because the tenancy create migration changed.
+- **Breaking:** The create migration adds `server_setting`; start with fresh
+  databases. Its UUIDv7 singleton stores NULL for unlimited quotas, storage
+  in bytes, and JSON selectors defaulting to `everyone` and `server_admins`.
 - `ServerCommand` and `ServerBuilder::command` let hosts forward a parsed
   shared command; `ServerCommand::try_parse_from` parses argument sources.
 - **Breaking:** `ServerBuilder::run()` parses process arguments unless

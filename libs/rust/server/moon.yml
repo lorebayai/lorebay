@@ -20,6 +20,16 @@ fileGroups:
     - "/libs/rust/types/src/**/*"
     - "/libs/rust/web-api/src/**/*"
 
+  entities:
+    - "/ci/generate-entities.sh"
+    - "entity-tables.txt"
+    - "/libs/rust/server/scripts/entity-generation.sh"
+    - "/libs/rust/*/src/migration/**/*"
+    - "/libs/rust/server/src/**/*"
+    - "/libs/rust/database/src/**/*"
+    - "/**/Cargo.toml"
+    - "/Cargo.lock"
+
 tasks:
   build:
     args: ["--features", "entity-generation"]
@@ -59,4 +69,18 @@ tasks:
     options:
       cache: false
       runInCI: false
+      runFromWorkspaceRoot: true
+
+  generate-entities:
+    command: "bash ci/generate-entities.sh server"
+    inputs: ["@group(entities)"]
+    options:
+      cache: false
+      runInCI: false
+      runFromWorkspaceRoot: true
+  entities-check:
+    command: "bash ci/generate-entities.sh server --check"
+    inputs: ["@group(entities)"]
+    options:
+      cache: false
       runFromWorkspaceRoot: true

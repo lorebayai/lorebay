@@ -5,7 +5,9 @@ use std::fs;
 use std::iter::successors;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -26,15 +28,18 @@ use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, RuntimeErr};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::runtime::Builder;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
 use tokio::time::timeout;
 use tower::ServiceExt;
 use tracing::field::{Field, Visit};
+use tracing::instrument::WithSubscriber;
 use tracing::span::{Attributes, Id};
 use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
+use typed_builder::TypedBuilder;
 
 pub struct Fixture {
     pub config: ServerConfig,
@@ -135,9 +140,9 @@ impl<S: Subscriber> Layer<S> for WriteBoundary {
         {
             return;
         }
-        let mut mode = Immediate(false);
+        let mut mode = TransactionMode::default();
         attributes.record(&mut mode);
-        if mode.0 {
+        if mode.immediate {
             self.calls.fetch_add(1, Ordering::Release);
             self.entered.notify_one();
         }
@@ -371,12 +376,54 @@ pub async fn wait_for_database_lock_waiters(
     .await?
 }
 
-struct Immediate(bool);
+pub fn settings_starter(
+    config: ServerConfig,
+    events: Sender<Result<()>>,
+    released: Receiver<()>,
+    boundary: WriteBoundary,
+) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let result = (|| {
+            let passed = Arc::new(AtomicBool::new(false));
+            let gate = SettingsGate {
+                begins: Arc::new(AtomicUsize::new(0)),
+                events: events.clone(),
+                released: Arc::new(Mutex::new(released)),
+                passed: passed.clone(),
+            };
+            // Count SQLite attempts only after the gate receives release.
+            let dispatch = Dispatch::new(tracing_subscriber::registry().with(gate).with(boundary));
+            let runtime = Builder::new_current_thread().enable_all().build()?;
+            let result = runtime.block_on(async {
+                timeout(Duration::from_secs(10), Server::builder(config).build())
+                    .with_subscriber(dispatch)
+                    .await
+            });
+            runtime.shutdown_timeout(Duration::from_secs(1));
+            drop(result??);
+            anyhow::ensure!(
+                passed.load(Ordering::Acquire),
+                "settings start did not cross the gate"
+            );
+            Ok(())
+        })();
+        let _ = events.send(result);
+    })
+}
 
-impl Visit for Immediate {
+#[derive(Default)]
+struct TransactionMode {
+    immediate: bool,
+    write: bool,
+}
+
+impl Visit for TransactionMode {
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
         if field.name() == "sqlite_transaction_mode" && format!("{value:?}") == "Some(Immediate)" {
-            self.0 = true;
+            self.immediate = true;
+        }
+        if field.name() == "access_mode" && format!("{value:?}") == "Some(ReadWrite)" {
+            self.write = true;
         }
     }
 }
@@ -419,4 +466,35 @@ pub fn assert_sqlite_busy(error: &(dyn StdError + 'static)) {
             .as_deref(),
         Some("5")
     );
+}
+
+#[derive(Clone, Debug, TypedBuilder)]
+#[builder(field_defaults(setter(into)))]
+struct SettingsGate {
+    begins: Arc<AtomicUsize>,
+    events: Sender<Result<()>>,
+    released: Arc<Mutex<Receiver<()>>>,
+    passed: Arc<AtomicBool>,
+}
+
+impl<S: Subscriber> Layer<S> for SettingsGate {
+    fn on_new_span(&self, attributes: &Attributes<'_>, _id: &Id, _context: LayerContext<'_, S>) {
+        let mut mode = TransactionMode::default();
+        attributes.record(&mut mode);
+        if attributes.metadata().target() == "sea_orm::database::transaction"
+            && attributes.metadata().name() == "begin"
+            // Postgres migration savepoints are not runtime read-write transactions.
+            && ((mode.immediate && self.begins.fetch_add(1, Ordering::AcqRel) == 1)
+                || (mode.write && self.begins.fetch_add(1, Ordering::AcqRel) == 0))
+            && self.events.send(Ok(())).is_ok()
+            && self
+                    .released
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .is_ok()
+        {
+            self.passed.store(true, Ordering::Release);
+        }
+    }
 }
