@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::RangeInclusive;
 use std::slice::from_ref;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -9,8 +9,9 @@ use futures_util::future::{BoxFuture, ready};
 use futures_util::stream::BoxStream;
 use futures_util::{FutureExt, StreamExt};
 use lorebay_core::{
-    Applied, ChangeConsumer, Event, EventWake, HandlerFailure, Hint, LiveBus, LiveBusCapabilities,
-    LiveMessage, LogConsumerJob, LogHandler, Presence, Scope, UNSUPPORTED_VERSION, parked_events,
+    Applied, ChangeConsumer, Event, EventWake, FactsReader, HandlerFailure, Hint, LiveBus,
+    LiveBusCapabilities, LiveMessage, LogConsumerJob, LogHandler, Presence, Scope,
+    UNSUPPORTED_VERSION, moment_facts, parked_events,
 };
 use lorebay_database::{Database, DatabaseTimeout};
 use lorebay_jobs::{JobRunner, RunningJobs};
@@ -215,12 +216,15 @@ pub(super) struct Directory {
     pub addresses: HashMap<Uuid, String>,
     pub current: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub unavailable_reader: Arc<RwLock<Option<Uuid>>>,
+    pub unavailable_kept_reader: Arc<RwLock<Option<Uuid>>>,
     pub current_digest: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub digest_scopes: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub previous: HashMap<Uuid, String>,
     pub previous_failure: Option<HandlerFailure>,
     pub memberships: HashMap<Uuid, Vec<(Uuid, Uuid)>>,
     pub names: Arc<RwLock<HashMap<Uuid, String>>>,
+    pub kept: HashMap<Uuid, BTreeMap<Uuid, String>>,
+    pub database: Option<Database>,
 }
 
 impl RecipientDirectory for Directory {
@@ -346,6 +350,36 @@ impl RecipientDirectory for Directory {
         let names = select_locked(&self.names, ids).map(|names| names.into_iter().collect());
         Box::pin(ready(names))
     }
+
+    fn moment_facts<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>> {
+        let unavailable = match self.unavailable_kept_reader.read() {
+            Ok(account) => *account,
+            Err(error) => return Box::pin(ready(Err(anyhow::anyhow!("{error}")))),
+        };
+        if unavailable == Some(reader.account_id) {
+            return Box::pin(ready(Err(anyhow::anyhow!("kept facts read unavailable"))));
+        }
+        let Some(database) = &self.database else {
+            return Box::pin(ready(Ok(select(&self.kept, event_ids))));
+        };
+        let person_ids = self
+            .accounts
+            .iter()
+            .filter(|(_, account)| **account == reader.account_id)
+            .map(|(person, _)| *person)
+            .collect();
+        let recipient = FactsReader::Recipient {
+            account_id: reader.account_id,
+            person_ids,
+        };
+        Box::pin(
+            async move { Ok(moment_facts(database.connection(), &recipient, event_ids).await?) },
+        )
+    }
 }
 
 #[derive(Debug, Error)]
@@ -428,6 +462,13 @@ fn select<T: Clone>(map: &HashMap<Uuid, T>, ids: &[Uuid]) -> HashMap<Uuid, T> {
     ids.iter()
         .filter_map(|id| map.get(id).cloned().map(|value| (*id, value)))
         .collect()
+}
+
+pub(super) fn set_unavailable_kept_reader(directory: &Directory, account: Option<Uuid>) {
+    *directory
+        .unavailable_kept_reader
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = account;
 }
 
 pub(super) fn consumer(

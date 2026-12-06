@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -23,7 +23,12 @@ use super::claim::{Reason, Resolution};
 
 type Cached<T> = Shared<BoxFuture<'static, Arc<T>>>;
 type AccountRead<T> = Cached<Option<HashMap<Uuid, T>>>;
-type ScopedRead = (NotificationReader, AccountRead<CurrentNotification>);
+type KeptRead = Cached<Option<HashMap<Uuid, BTreeMap<Uuid, String>>>>;
+struct ScopedRead {
+    reader: NotificationReader,
+    current: AccountRead<CurrentNotification>,
+    kept: KeptRead,
+}
 
 pub(super) struct BatchReads {
     preferences: AccountRead<NotificationPreferences>,
@@ -126,12 +131,12 @@ impl BatchReads {
     }
 
     pub(super) async fn facts(&self, row: &Model) -> Result<NotificationFacts, Resolution> {
-        let (_, cached) = self
+        let scoped = self
             .scoped
             .iter()
-            .find(|(scope, _)| *scope == reader(row))
+            .find(|scoped| scoped.reader == reader(row))
             .ok_or_else(Resolution::unavailable)?;
-        let current = cached.clone().await;
+        let current = scoped.current.clone().await;
         match current
             .as_ref()
             .as_ref()
@@ -146,6 +151,23 @@ impl BatchReads {
             }
             _ => Err(Resolution::unavailable()),
         }
+    }
+
+    pub(super) async fn kept(
+        &self,
+        row: &Model,
+    ) -> Result<Option<BTreeMap<Uuid, String>>, Resolution> {
+        let Some(event_id) = row.event_id else {
+            return Ok(None);
+        };
+        let scoped = self
+            .scoped
+            .iter()
+            .find(|scoped| scoped.reader == reader(row))
+            .ok_or_else(Resolution::unavailable)?;
+        let kept = scoped.kept.clone().await;
+        let kept = kept.as_ref().as_ref().ok_or_else(Resolution::unavailable)?;
+        Ok(kept.get(&event_id).cloned())
     }
 }
 
@@ -207,12 +229,40 @@ fn scoped_reads(settings: &DeliverySettings, rows: &[&Model]) -> Vec<ScopedRead>
     groups
         .into_iter()
         .map(|(scope, candidates)| {
+            let kept = kept_read(settings, scope, &candidates);
             let directory = settings.directory.clone();
             let current =
                 cached(async move { directory.read_notifications(&scope, &candidates).await.ok() });
-            (scope, current)
+            ScopedRead {
+                reader: scope,
+                current,
+                kept,
+            }
         })
         .collect()
+}
+
+fn kept_read(
+    settings: &DeliverySettings,
+    scope: NotificationReader,
+    candidates: &[NotificationCandidate],
+) -> KeptRead {
+    let events: Vec<_> = candidates
+        .iter()
+        .filter_map(|candidate| match candidate.source {
+            NotificationSource::Event { id, .. } => Some(id),
+            NotificationSource::Slot { .. } => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let directory = settings.directory.clone();
+    cached(async move {
+        if events.is_empty() {
+            return Some(HashMap::new());
+        }
+        directory.moment_facts(&scope, &events).await.ok()
+    })
 }
 
 fn candidate(row: &Model) -> Option<NotificationCandidate> {

@@ -72,6 +72,15 @@ pub trait RecipientDirectory: Send + Sync {
 
     /// Display names by ID of people, agents, spaces and orgs.
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
+
+    /// Kept names of moments the account is a recipient of, whose objects may be gone. Answer as
+    /// Core's `FactsReader::Recipient` with every person ID the account holds or has held in any
+    /// tenant, removed ones included: a moment may belong to another tenant than the namespace.
+    fn moment_facts<'a>(
+        &'a self,
+        reader: &'a NotificationReader,
+        event_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<HashMap<Uuid, BTreeMap<Uuid, String>>>>;
 }
 
 /// An account lookup for a send attempt. A stored address needs only an account status check.

@@ -13,6 +13,7 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let backend = manager.get_database_backend();
         manager.create_table(event_table(backend)).await?;
+        manager.create_table(moment_fact_table()).await?;
         manager.create_table(consumer_position_table()).await?;
         manager.create_table(parked_event_table(backend)).await?;
         for index in [
@@ -26,6 +27,16 @@ impl MigrationTrait for Migration {
                 .name("event_occurred_at_idx")
                 .table(Event::Table)
                 .col(Event::OccurredAt)
+                .to_owned(),
+            Index::create()
+                .name("moment_fact_tenant_id_idx")
+                .table(MomentFact::Table)
+                .col(MomentFact::TenantId)
+                .to_owned(),
+            Index::create()
+                .name("moment_fact_held_until_idx")
+                .table(MomentFact::Table)
+                .col(MomentFact::HeldUntil)
                 .to_owned(),
             Index::create()
                 .name("parked_event_consumer_applied_at_idx")
@@ -94,6 +105,34 @@ fn event_table(backend: DbBackend) -> TableCreateStatement {
         ))
         .check(("event_xid_check", Expr::col(Event::Xid).gte(0)));
     table
+}
+
+fn moment_fact_table() -> TableCreateStatement {
+    Table::create()
+        .table(MomentFact::Table)
+        .col(uuid(MomentFact::EventId))
+        .col(uuid_null(MomentFact::TenantId))
+        .col(uuid_null(MomentFact::AccountId))
+        .col(json_binary(MomentFact::Recipients))
+        .col(json_binary(MomentFact::Names))
+        .col(timestamp_with_time_zone_null(MomentFact::HeldUntil))
+        .col(timestamp_with_time_zone(MomentFact::CreatedAt))
+        .col(timestamp_with_time_zone(MomentFact::UpdatedAt))
+        .primary_key(
+            Index::create()
+                .name("moment_fact_pkey")
+                .col(MomentFact::EventId),
+        )
+        .check((
+            "moment_fact_tenant_id_account_id_check",
+            Expr::col(MomentFact::TenantId)
+                .is_not_null()
+                .and(Expr::col(MomentFact::AccountId).is_null())
+                .or(Expr::col(MomentFact::TenantId)
+                    .is_null()
+                    .and(Expr::col(MomentFact::AccountId).is_not_null())),
+        ))
+        .to_owned()
 }
 
 fn consumer_position_table() -> TableCreateStatement {
@@ -255,6 +294,19 @@ enum Event {
     Table,
     TenantId,
     Xid,
+}
+
+#[derive(DeriveIden)]
+enum MomentFact {
+    AccountId,
+    CreatedAt,
+    EventId,
+    HeldUntil,
+    Names,
+    Recipients,
+    Table,
+    TenantId,
+    UpdatedAt,
 }
 
 #[derive(DeriveIden)]

@@ -17,9 +17,9 @@ Register a `NotificationConsumer` with Core's event log and run its handler
 through `LogConsumerJob`. Supply the registry, `RecipientDirectory`, Core
 `LiveBus`, release predicate and Host handler version through its settings.
 Registrations start at the log head. Account events target their account.
-The directory resolves tenant recipients and supplies Personal namespaces
-when needed. Released Inbox types with fields write updates and account
-hints together. Hints drain after commit, and recovery uses committed scopes.
+The directory resolves tenant recipients, Personal namespaces and a
+moment's kept facts. Released Inbox types with fields write updates and
+account hints together. Hints drain after commit; recovery uses committed scopes.
 
 `default_notifier` returns `NoNotifier`, and the default `consumers()` and
 `jobs()` helpers return empty lists. For the `mailgun` adapter, build
@@ -38,9 +38,9 @@ Listing uses a descending ID cursor and exact space, raw kind key and
 agent filters. Stored kind keys remain readable after declaration removal.
 `find_update` uses an account and canonical code across its namespaces.
 Check account, namespace and update access before exposing candidates or
-counts or marking updates. Render the type key and fields with current
-names, the reader's Profile zone, release gates, email capability and
-optional web base in `RenderContext`.
+counts or marking updates. Render the type key and fields in `RenderContext`
+with current names, filled from kept facts by `with_moment_facts`, the
+reader's Profile zone, release gates, email capability and optional web base.
 
 Use `mark_read` and `mark_unread` with the account, update IDs and bus.
 Account-wide updates share read state across namespaces. Read and set Digest and

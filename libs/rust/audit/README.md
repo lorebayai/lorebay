@@ -32,8 +32,9 @@ by `lorebay_audit::retention_rules` when calling `lorebay_jobs::jobs`.
 
 Use `AuditConsumer::with_bus` to publish a tenant hint for each new audit
 entry in the same transaction. The consumer drains after commit and rebuilds
-resync hints from stored entries when recovering publication. The audit
-handler uses library version 3. All holders sharing a consumer position
+resync hints from stored entries when recovering publication. Each entry
+holds its moment's facts until the entry expires. The audit handler uses
+library version 4. All holders sharing a consumer position
 must use the same bus configuration. For the built-in adapters and their
 migration and job setup, see [Live usage](../live/README.md#usage).
 

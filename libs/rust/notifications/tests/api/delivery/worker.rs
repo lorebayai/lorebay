@@ -26,10 +26,11 @@ use crate::helpers::{
     AT, CapturingNotifier, TestClock, TestDatabase, WAIT, run_worker, with_database,
     worker_settings,
 };
-use crate::pipeline::{Directory, fan_out};
+use crate::pipeline::{Directory, fan_out, set_unavailable_kept_reader};
 use crate::unsubscribe::keys;
 
 const RECOVERING_READER: u128 = 5;
+const KEPT_UNREADABLE_READER: u128 = 6;
 
 #[tokio::test]
 async fn retry_expires_at_deadline_with_unbounded_provider_wait() -> Result<()> {
@@ -177,7 +178,7 @@ async fn recheck_isolates_unavailable_denied_missing_and_resolved_recipient_fact
     with_database(async |db| {
         let start = AT.parse::<DateTime<Utc>>()?;
         let clock = Arc::new(TestClock::new(start));
-        let (mut event, mut directory) = fan_out(RECOVERING_READER)?;
+        let (mut event, mut directory) = fan_out(KEPT_UNREADABLE_READER)?;
         event.kind = "test.request_recheck".into();
         event.occurred_at = start;
         let released = declaration(
@@ -190,8 +191,8 @@ async fn recheck_isolates_unavailable_denied_missing_and_resolved_recipient_fact
             },
         );
         set_recheck_facts(&mut directory, event.id);
-        let account = Uuid::from_u128(RECOVERING_READER);
-        set_unavailable_reader(&directory, Some(account));
+        set_unavailable_reader(&directory, Some(Uuid::from_u128(RECOVERING_READER)));
+        set_unavailable_kept_reader(&directory, Some(Uuid::from_u128(KEPT_UNREADABLE_READER)));
         queue_mail(
             db,
             vec![released.clone()],
@@ -210,22 +211,18 @@ async fn recheck_isolates_unavailable_denied_missing_and_resolved_recipient_fact
         let jobs = run_worker(db, TypeRegistry::new(vec![released])?, settings).await?;
         let result: Result<()> = async {
             assert_recipient_outcomes(db).await?;
-            let retry = observe_read_retry(db, account, start).await?;
+            let retries = observe_read_retries(db, start).await?;
             assert_eq!(
                 notifier.emails().len(),
                 1,
-                "The unavailable reader receives no email before recovery"
+                "Readers with unreadable current or kept facts get no email before recovery"
             );
             set_unavailable_reader(&directory, None);
-            clock.set(retry.next_attempt_at);
+            set_unavailable_kept_reader(&directory, None);
+            let latest = retries.iter().map(|retry| retry.next_attempt_at).max();
+            clock.set(latest.context("both readers retry")?);
 
-            let sent = delivery_when(db, account, |row| row.state == DeliveryState::Sent).await?;
-            assert_eq!(
-                (sent.id, sent.attempts, sent.reason),
-                (retry.id, 2, None),
-                "A fresh scoped read lets the original intent settle after recovery"
-            );
-            Ok(())
+            assert_settles_after_recovery(db, &retries).await
         }
         .await;
         jobs.stop().await;
@@ -254,6 +251,13 @@ fn set_recheck_facts(directory: &mut Directory, event_id: Uuid) {
                 ..NotificationFacts::default()
             })),
         ),
+        (
+            KEPT_UNREADABLE_READER,
+            Some(CurrentNotification::Ready(NotificationFacts {
+                identical_open_requests: 4,
+                ..NotificationFacts::default()
+            })),
+        ),
     ] {
         let account = Uuid::from_u128(number);
         directory
@@ -277,22 +281,47 @@ fn set_unavailable_reader(directory: &Directory, account: Option<Uuid>) {
         .unwrap_or_else(PoisonError::into_inner) = account;
 }
 
+async fn assert_settles_after_recovery(
+    db: &TestDatabase,
+    retries: &[DeliveryIntent],
+) -> Result<()> {
+    for retry in retries {
+        let sent = delivery_when(db, retry.recipient_id, |row| {
+            row.state == DeliveryState::Sent
+        })
+        .await?;
+        assert_eq!(
+            (sent.id, sent.attempts, sent.reason),
+            (retry.id, 2, None),
+            "A fresh scoped read lets the original intent settle after recovery"
+        );
+    }
+    Ok(())
+}
+
 fn assert_recheck_emails(emails: &[RenderedEmail]) -> Result<()> {
-    let [ready, recovered] = emails else {
-        anyhow::bail!("Only the two ready readers receive a message");
-    };
-    assert_eq!(ready.to, "reader-1@example.test");
-    assert!(
-        ready
-            .text
-            .contains("3 identical requests are waiting on you.")
+    assert_eq!(
+        emails.len(),
+        3,
+        "Only the three ready readers receive a message"
     );
-    assert_eq!(recovered.to, "reader-5@example.test");
-    assert!(
-        recovered
-            .text
-            .contains("2 identical requests are waiting on you.")
+    assert_eq!(
+        emails[0].to, "reader-1@example.test",
+        "The ready reader's message leaves before any recovery"
     );
+    for (number, identical) in [(1, 3), (RECOVERING_READER, 2), (KEPT_UNREADABLE_READER, 4)] {
+        let to = format!("reader-{number}@example.test");
+        let email = emails
+            .iter()
+            .find(|email| email.to == to)
+            .with_context(|| format!("reader {number} receives a message"))?;
+        assert!(
+            email.text.contains(&format!(
+                "{identical} identical requests are waiting on you."
+            )),
+            "Each reader's message counts its own identical requests"
+        );
+    }
     Ok(())
 }
 
@@ -313,23 +342,26 @@ async fn assert_recipient_outcomes(db: &TestDatabase) -> Result<()> {
     Ok(())
 }
 
-async fn observe_read_retry(
+async fn observe_read_retries(
     db: &TestDatabase,
-    account: Uuid,
     start: DateTime<Utc>,
-) -> Result<DeliveryIntent> {
-    let retry = delivery_when(db, account, |row| {
-        row.state == DeliveryState::Pending && row.reason.as_deref() == Some("core_unavailable")
-    })
-    .await
-    .context("the scoped read error records a retry")?;
-    assert_eq!(retry.attempts, 1);
-    let delay = retry.next_attempt_at - start;
-    assert!(
-        (TimeDelta::seconds(24)..=TimeDelta::seconds(36)).contains(&delay),
-        "The first read failure schedules the jittered backoff before the claim expires"
-    );
-    Ok(retry)
+) -> Result<Vec<DeliveryIntent>> {
+    let mut retries = Vec::new();
+    for number in [RECOVERING_READER, KEPT_UNREADABLE_READER] {
+        let retry = delivery_when(db, Uuid::from_u128(number), |row| {
+            row.state == DeliveryState::Pending && row.reason.as_deref() == Some("core_unavailable")
+        })
+        .await
+        .with_context(|| format!("reader {number}'s failed read retries instead of sending"))?;
+        assert_eq!(retry.attempts, 1);
+        let delay = retry.next_attempt_at - start;
+        assert!(
+            (TimeDelta::seconds(24)..=TimeDelta::seconds(36)).contains(&delay),
+            "The first read failure schedules the jittered backoff before the claim expires"
+        );
+        retries.push(retry);
+    }
+    Ok(retries)
 }
 
 #[tokio::test]

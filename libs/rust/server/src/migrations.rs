@@ -24,6 +24,7 @@ pub const OSS_TABLES: &[&str] = &[
     "job_lease",
     "live_outbox",
     "member",
+    "moment_fact",
     "notification",
     "notification_batch_window",
     "notification_code",

@@ -1,15 +1,33 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use lorebay_core::{Actor, ActorChannel, ActorKind, Event};
+use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LogHandler};
+use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    EmailPace, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
-    RowPlace, TypeRegistry, UpdateKind, core_types,
+    CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState, EmailClass,
+    EmailPace, EmailRule, Fields, NotificationClass, NotificationFacts, NotificationReader,
+    NotificationType, RecipientDirectory, RenderContext, RenderedEmail, RenderedText, RowPlace,
+    TypeRegistry, UpdateKind, core_types, list_inbox, with_moment_facts,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use crate::helpers::{moment, render_context};
+use crate::delivery::{TEST_ADDRESS, delivery_when, email_consumer};
+use crate::digest::{add_member, run_digest, seed_schedule};
+use crate::helpers::{
+    CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
+    run_worker, with_database, worker_settings,
+};
+use crate::inbox::inbox_query;
+use crate::pipeline::{Directory, commit_part, fan_out};
+use crate::unsubscribe::keys;
+
+const ACCOUNT: Uuid = Uuid::from_u128(1);
+const DELETED_AT: &str = "2026-12-04T06:00:00Z";
+const DELETION: &str = "Cartography was deleted by Sam";
+const DIGEST_AT: &str = "2026-12-04T07:00:00Z";
+const ORG_DELETED: &str = "tenancy.org_deleted";
 
 #[test]
 fn core_catalog_registers_tenancy_moments() -> Result<()> {
@@ -169,6 +187,153 @@ fn org_deletion_renders_when_unattributed() -> Result<()> {
         Some(text("an org you were in was deleted by someone"))
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn org_deletion_renders_from_kept_facts() -> Result<()> {
+    with_database(async |db| {
+        let personal = (Uuid::now_v7(), Uuid::now_v7());
+        let clock = Arc::new(TestClock::new(DELETED_AT.parse()?));
+        let (event, names, directory) = deleted_org(db, personal)?;
+        let timer = DEFAULT_DIGEST_TIMER;
+        seed_schedule(db, &clock, ACCOUNT, (8, "Europe/Berlin"), timer).await?;
+        let events = append_with_facts(&db.database, &event, &names).await?;
+        let producer = email_consumer(
+            core_types(),
+            directory.clone(),
+            Arc::new(InProcessLiveBus::default()),
+            clock.clone(),
+            vec![EmailClass::Activity, EmailClass::Transactional],
+        )?;
+        let read = producer.read(&db.database, &events).await?;
+        commit_part(&db.database, &producer, &events[0], &read, None).await?;
+        let ids: Vec<_> = names.keys().copied().collect();
+        assert_eq!(
+            inbox_lines(db, &directory, personal, &ids).await?,
+            [DELETION],
+            "the Inbox names the deleted org and its deleter from the moment's kept names"
+        );
+
+        clock.set(DIGEST_AT.parse()?);
+        run_digest(db, &directory, &clock, timer, (ACCOUNT, 1)).await?;
+        let emails = delivered(db, directory, clock).await?;
+        let notice = emails
+            .iter()
+            .find(|email| email.class == EmailClass::Transactional)
+            .context("the deletion always sends its email")?;
+        assert_eq!(
+            notice.subject, DELETION,
+            "the deletion's email names the org and its deleter from the moment's kept names"
+        );
+        assert!(
+            notice.text.contains(DELETION) && notice.html.contains(DELETION),
+            "the deletion's email body carries the same line as its subject"
+        );
+        let digest = emails
+            .iter()
+            .find(|email| email.class == EmailClass::Activity)
+            .context("the Personal namespace's digest was sent")?;
+        for part in [&digest.text, &digest.html] {
+            assert!(
+                part.contains(DELETION),
+                "a digest page renders the unread deletion from the moment's kept names"
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+fn deleted_org(
+    db: &TestDatabase,
+    personal: (Uuid, Uuid),
+) -> Result<(Event, BTreeMap<Uuid, String>, Directory)> {
+    let (template, mut directory) = fan_out(1)?;
+    let tenant = template.tenant_id.context("missing org")?;
+    let actor = Uuid::now_v7();
+    let mut event = tenancy_moment(
+        "tenant.deleted",
+        "DeleteTenant",
+        tenant,
+        Some(actor),
+        json!({}),
+    )?;
+    event.recipients = template.recipients;
+    event.occurred_at = DELETED_AT.parse()?;
+    directory.personal.insert(ACCOUNT, personal);
+    add_member(
+        &mut directory,
+        ACCOUNT,
+        personal.0,
+        personal.1,
+        "Europe/Berlin",
+    );
+    directory.addresses.insert(ACCOUNT, TEST_ADDRESS.into());
+    let gone = CurrentNotification::Ready(NotificationFacts::default());
+    directory.current.insert((ACCOUNT, event.id), gone.clone());
+    directory.current_digest.insert((ACCOUNT, event.id), gone);
+    let namespace = NotificationFacts::builder()
+        .names(BTreeMap::from([(personal.0, "Lark".to_owned())]))
+        .build();
+    directory
+        .digest_scopes
+        .insert((ACCOUNT, personal.0), CurrentNotification::Ready(namespace));
+    directory.database = Some(db.database.clone());
+    let names = BTreeMap::from([(tenant, "Cartography".into()), (actor, "Sam".into())]);
+    Ok((event, names, directory))
+}
+
+async fn inbox_lines(
+    db: &TestDatabase,
+    directory: &Directory,
+    (tenant, person): (Uuid, Uuid),
+    ids: &[Uuid],
+) -> Result<Vec<String>> {
+    let rows = list_inbox(db.database.connection(), &inbox_query(ACCOUNT, tenant, 10)).await?;
+    let [row] = rows.as_slice() else {
+        anyhow::bail!("the deletion raises one update in the Personal namespace");
+    };
+    let reader = NotificationReader::builder()
+        .account_id(ACCOUNT)
+        .tenant_id(Some(tenant))
+        .person_id(Some(person))
+        .build();
+    let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
+    let mut context = render_context()?;
+    context.names = with_moment_facts(directory.names(ids).await?, kept.get(&row.event_id));
+    let rendered = TypeRegistry::new(core_types())?
+        .render(&row.type_key, &row.fields, &context)
+        .context("missing deletion renderer")?;
+    Ok(rendered.lines)
+}
+
+async fn delivered(
+    db: &TestDatabase,
+    directory: Directory,
+    clock: Arc<TestClock>,
+) -> Result<Vec<RenderedEmail>> {
+    let notifier = Arc::new(CapturingNotifier::default());
+    let settings = worker_settings(directory, clock, notifier.clone(), Some(keys()?))?;
+    let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+    let outcome = async {
+        let mut outcomes = Vec::new();
+        for key in [ORG_DELETED, DIGEST_TYPE_KEY] {
+            let row = delivery_when(db, ACCOUNT, |row| {
+                row.type_key == key && (row.state != DeliveryState::Pending || row.reason.is_some())
+            })
+            .await?;
+            outcomes.push((row.state, row.reason));
+        }
+        Ok::<_, anyhow::Error>(outcomes)
+    }
+    .await;
+    jobs.stop().await;
+    assert_eq!(
+        outcome?,
+        [(DeliveryState::Sent, None), (DeliveryState::Sent, None)],
+        "the deletion's email and the digest render without current names"
+    );
+    Ok(notifier.emails())
 }
 
 fn assert_personal_activity(notice: &NotificationType) {

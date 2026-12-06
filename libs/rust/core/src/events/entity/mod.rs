@@ -2,4 +2,5 @@
 
 pub mod consumer_position;
 pub mod event;
+pub mod moment_fact;
 pub mod parked_event;

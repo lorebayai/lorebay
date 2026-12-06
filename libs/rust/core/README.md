@@ -87,7 +87,10 @@ applying more events. For a backlog skip, it calls
 live stream on every process when the read returns `EventScopes::TooMany`.
 `jobs()` includes `EventRetentionJob` with key 8 in the library lease class.
 The job keeps events for at least 90 days and deletes only behind the applied,
-published, and pending parked progress floors.
+published, and pending parked progress floors. Keep a moment's names with
+`keep_moment_facts` in its write, before the event's append; `moment_facts`
+answers them by event ID to its recipients and audit readers. The job releases
+them once the event is gone and no audit entry holds them.
 
 Run `moon run libs/rust/core:format libs/rust/core:lint libs/rust/core:build`
 from the workspace root; `lint` also runs the crate layer check.

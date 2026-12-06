@@ -1,6 +1,7 @@
 pub use consumer::*;
 pub use error::*;
 pub use event::*;
+pub use facts::*;
 pub use job::*;
 pub use log::*;
 pub use parked::*;
@@ -16,6 +17,7 @@ mod consumer;
 mod entity;
 mod error;
 mod event;
+mod facts;
 mod job;
 mod log;
 mod parked;
