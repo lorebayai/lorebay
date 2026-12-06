@@ -1,0 +1,91 @@
+use lorebay_core::Event;
+use serde_json::Value;
+use uuid::Uuid;
+
+/// Field names the types store, shared across the type modules.
+pub(super) const SPACE_ID: &str = "space_id";
+pub(super) const TENANT_ID: &str = "tenant_id";
+pub(super) const AGENT_ID: &str = "agent_id";
+pub(super) const ACTOR_PERSON_ID: &str = "actor_person_id";
+
+/// The record kinds the types read from an event's refs.
+pub(super) const AGENT_RECORD: &str = "agent";
+pub(super) const KNOWLEDGE_RECORD: &str = "knowledge";
+pub(super) const PERSON_RECORD: &str = "person";
+pub(super) const TASK_RECORD: &str = "task";
+pub(super) const TOKEN_RECORD: &str = "token";
+
+/// A task's state after a failed finish.
+pub(super) const FAILED: &str = "failed";
+
+/// The agent a task or proposal moment concerns.
+pub(super) const AGENT: &str = "agent";
+/// The task keys a removal canceled.
+pub(super) const CANCELED_TASKS: &str = "canceled_tasks";
+/// A disconnect's or a stopped token's reason code.
+pub(super) const REASON: &str = "reason";
+/// A sign-in's tool key.
+pub(super) const TOOL: &str = "tool";
+/// Whether the sign-in's tool mark is verified.
+pub(super) const VERIFIED: &str = "verified";
+
+/// An agent disconnect cut off by the archive of a space it worked in.
+pub(super) const SPACE_ARCHIVED: &str = "space_archived";
+/// An agent disconnect the server's own limit caused.
+pub(super) const SERVER_LIMIT: &str = "server_limit";
+
+/// A token stopped because its person left the org.
+pub(super) const LEFT_ORG: &str = "left_org";
+/// A token stopped because its person left the space.
+pub(super) const LEFT_SPACE: &str = "left_space";
+/// A token stopped because the space it was for was deleted.
+pub(super) const SPACE_DELETED: &str = "space_deleted";
+/// A token stopped because a server rule ended it.
+pub(super) const SERVER_RULE: &str = "server_rule";
+
+pub(super) fn agent(event: &Event) -> Option<Uuid> {
+    [&event.refs.record, &event.refs.outermost]
+        .into_iter()
+        .flatten()
+        .find(|record| record.kind == AGENT_RECORD)
+        .map(|record| record.id)
+        .or_else(|| {
+            event
+                .metadata
+                .get(AGENT)
+                .and_then(Value::as_str)
+                .and_then(|id| id.parse().ok())
+        })
+}
+
+pub(super) fn person(event: &Event) -> Option<Uuid> {
+    event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == PERSON_RECORD)
+        .map(|record| record.id)
+}
+
+pub(super) fn record_key(event: &Event, kind: &str) -> Option<String> {
+    event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == kind)
+        .and_then(|record| record.key.clone())
+        .filter(|key| !key.trim().is_empty())
+}
+
+pub(super) fn token(event: &Event) -> Option<Uuid> {
+    event
+        .refs
+        .record
+        .as_ref()
+        .filter(|record| record.kind == TOKEN_RECORD)
+        .map(|record| record.id)
+}
+
+pub(super) fn actor_person(event: &Event) -> Option<Uuid> {
+    event.actor.as_ref().map(|actor| actor.person_id)
+}

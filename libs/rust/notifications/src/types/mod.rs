@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
 
@@ -29,6 +29,16 @@ pub trait TypeHandler: Send + Sync {
     /// The words of the update and its email, or `None` when the fields cannot be read.
     /// An addressed type has no recipient Profile and omits recipient-zone time of day.
     fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText>;
+
+    /// The event's recipients this type writes for, when it takes only some of them.
+    fn recipients(&self, _event: &Event) -> Option<BTreeSet<Uuid>> {
+        None
+    }
+
+    /// The agent the update is about, for the Inbox's agent filter and the agent's email hour.
+    fn agent(&self, event: &Event) -> Option<Uuid> {
+        event.actor.as_ref().and_then(|actor| actor.agent_id)
+    }
 }
 
 /// Looks up the recipient and send state for an addressed email.
@@ -159,9 +169,12 @@ pub struct RenderContext {
     pub released: Arc<dyn Fn(Surface) -> bool + Send + Sync>,
     /// Whether the server's notifier offers `email`.
     pub offers_email: bool,
-    /// Display names of the people, agents, spaces and orgs the fields name, by ID.
+    /// Display names of the people, agents, spaces, orgs and tokens the fields name, by ID.
     #[builder(default = BTreeMap::new())]
     pub names: BTreeMap<Uuid, String>,
+    /// Each namespace's current slug by tenant ID, for web addresses.
+    #[builder(default = BTreeMap::new())]
+    pub slugs: BTreeMap<Uuid, String>,
 }
 
 /// The text and optional action of an update or email.
@@ -211,6 +224,43 @@ impl Debug for Link {
     }
 }
 
+impl Fields {
+    pub(crate) fn uuid(&self, key: &str) -> Option<Uuid> {
+        self.0.get(key)?.as_str()?.parse().ok()
+    }
+
+    /// An ID a type stores only sometimes: `Some(None)` when absent or null, `None` when malformed.
+    pub(crate) fn optional_uuid(&self, key: &str) -> Option<Option<Uuid>> {
+        match self.0.get(key) {
+            None | Some(Value::Null) => Some(None),
+            Some(value) => value.as_str()?.parse().ok().map(Some),
+        }
+    }
+
+    pub(crate) fn text(&self, key: &str) -> Option<&str> {
+        self.0
+            .get(key)?
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+    }
+}
+
+impl RenderContext {
+    pub(crate) fn name(&self, id: Option<Uuid>) -> Option<&str> {
+        self.names.get(&id?).map(String::as_str)
+    }
+}
+
+impl RenderedText {
+    pub(crate) fn sentence(words: String, action: Option<Action>) -> Self {
+        Self {
+            subject: words.clone(),
+            lines: vec![words],
+            action,
+        }
+    }
+}
+
 impl RelayCopy {
     pub(crate) fn enabled(self) -> bool {
         self != Self::Off
@@ -257,6 +307,11 @@ impl Debug for RenderContext {
 pub fn core_types() -> Vec<NotificationType> {
     let mut types = account::types();
     types.extend(tenancy::types());
+    types.extend(spaces::types());
+    types.extend(tasks::types());
+    types.extend(knowledge::types());
+    types.extend(agents::types());
+    types.extend(tokens::types());
     types
 }
 
@@ -273,6 +328,12 @@ pub fn with_moment_facts(
 }
 
 mod account;
+mod agents;
 mod kind;
+mod knowledge;
+mod moments;
 mod registry;
+mod spaces;
+mod tasks;
 mod tenancy;
+mod tokens;

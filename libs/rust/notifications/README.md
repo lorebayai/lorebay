@@ -1,8 +1,8 @@
 # lorebay-notifications
 
-`lorebay-notifications` turns recorded events into account and tenant Inbox
-updates and email. It gives Hosts Core's security and tenancy notices, a
-checked registry for Host types, and jobs for delivery and retention.
+`lorebay-notifications` turns recorded events into Inbox updates and email. It
+gives Hosts Core's notices for security, tenancy, spaces, tasks, Knowledge, agents
+and tokens, a checked registry for Host types, and jobs for delivery and retention.
 
 ## Usage
 
@@ -36,11 +36,11 @@ Each copy has 24 hours to send from its original slot.
 Use `list_inbox` and `unread_count` for tenant and account-wide candidates.
 Listing uses a descending ID cursor and exact space, raw kind key and
 agent filters. Stored kind keys remain readable after declaration removal.
-`find_update` uses an account and canonical code across its namespaces.
-Check account, namespace and update access before exposing candidates or
-counts or marking updates. Render the type key and fields in `RenderContext`
-with current names, filled from kept facts by `with_moment_facts`, the
-reader's Profile zone, release gates, email capability and optional web base.
+`find_update` uses an account and canonical code across its namespaces. Check
+account, namespace and update access before exposing candidates or counts or
+marking updates. Render the type key and fields in `RenderContext` with current
+names, filled from kept facts by `with_moment_facts`, the reader's Profile zone,
+release gates, email capability, optional web base and namespace slugs.
 
 Use `mark_read` and `mark_unread` with the account, update IDs and bus.
 Account-wide updates share read state across namespaces. Read and set Digest and

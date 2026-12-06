@@ -1087,6 +1087,16 @@ Version 0.1.0, the first version, not yet tagged.
   removed, freeing its lease.
 - **Breaking:** `NOTIFICATIONS_GENERATION` is removed, and the notifications
   migration creates `notification_generation`; recreate existing databases.
+- `lorebay_notifications::core_types()` adds `spaces.added`,
+  `spaces.removed`, `tasks.failed`, `tasks.canceled`,
+  `knowledge.out_of_date`, `agents.new_sign_in`, `agents.disconnected` and
+  `tokens.stopped`. `TypeHandler::recipients` narrows a type to some of an
+  event's recipients, and `TypeHandler::agent` names the agent an update is
+  about. `RenderContext::names` also names tokens.
+- **Breaking:** `lorebay_notifications::RecipientDirectory` requires
+  `namespace_slugs`, which the delivery worker reads once per batch,
+  retrying while the read fails, and `RenderContext` gains `slugs`, each
+  namespace's slug for its web address.
 
 ## 0.1.4
 

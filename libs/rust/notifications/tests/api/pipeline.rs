@@ -207,12 +207,13 @@ async fn pipeline_resync_returns_bus_failure_with_its_source() -> Result<()> {
 
 #[derive(Clone, Default)]
 pub(super) struct Directory {
-    accounts: HashMap<Uuid, Uuid>,
+    pub accounts: HashMap<Uuid, Uuid>,
     pub deleting: HashSet<Uuid>,
     pub personal: HashMap<Uuid, (Uuid, Uuid)>,
     pub personal_failure: Option<HandlerFailure>,
     pub zones: Arc<RwLock<HashMap<Uuid, String>>>,
     pub zone_failure: Option<HandlerFailure>,
+    pub slugs_failure: Option<HandlerFailure>,
     pub addresses: HashMap<Uuid, String>,
     pub current: HashMap<(Uuid, Uuid), CurrentNotification>,
     pub unavailable_reader: Arc<RwLock<Option<Uuid>>>,
@@ -223,6 +224,7 @@ pub(super) struct Directory {
     pub previous_failure: Option<HandlerFailure>,
     pub memberships: HashMap<Uuid, Vec<(Uuid, Uuid)>>,
     pub names: Arc<RwLock<HashMap<Uuid, String>>>,
+    pub slugs: HashMap<Uuid, String>,
     pub kept: HashMap<Uuid, BTreeMap<Uuid, String>>,
     pub database: Option<Database>,
 }
@@ -349,6 +351,17 @@ impl RecipientDirectory for Directory {
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
         let names = select_locked(&self.names, ids).map(|names| names.into_iter().collect());
         Box::pin(ready(names))
+    }
+
+    fn namespace_slugs<'a>(
+        &'a self,
+        tenant_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>> {
+        let slugs = self.slugs_failure.map_or_else(
+            || Ok(select(&self.slugs, tenant_ids).into_iter().collect()),
+            |failure| Err(anyhow::Error::new(DatabaseTimeout).context(failure)),
+        );
+        Box::pin(ready(slugs))
     }
 
     fn moment_facts<'a>(

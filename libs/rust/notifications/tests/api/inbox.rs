@@ -546,7 +546,11 @@ async fn move_generation(database: &Database, id: Uuid, generation: i32) -> Resu
     Ok(())
 }
 
-async fn only_update(database: &Database, account: Uuid, tenant: Uuid) -> Result<InboxUpdate> {
+pub(super) async fn only_update(
+    database: &Database,
+    account: Uuid,
+    tenant: Uuid,
+) -> Result<InboxUpdate> {
     let mut updates = list_inbox(database.connection(), &inbox_query(account, tenant, 10)).await?;
     assert_eq!(
         updates.len(),
@@ -556,7 +560,7 @@ async fn only_update(database: &Database, account: Uuid, tenant: Uuid) -> Result
     updates.pop().context("missing update")
 }
 
-async fn project(
+pub(super) async fn project(
     db: &TestDatabase,
     producer: &Arc<NotificationConsumer>,
     events: &[Event],
