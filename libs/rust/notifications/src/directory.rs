@@ -70,8 +70,14 @@ pub trait RecipientDirectory: Send + Sync {
         account_ids: &'a [Uuid],
     ) -> BoxFuture<'a, Result<HashMap<Uuid, Vec<(Uuid, Uuid)>>>>;
 
-    /// Display names by ID of people, agents, spaces and orgs.
+    /// Display names by ID of people, agents, spaces, orgs and tokens.
     fn names<'a>(&'a self, ids: &'a [Uuid]) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
+
+    /// Each namespace's current slug, for its web address.
+    fn namespace_slugs<'a>(
+        &'a self,
+        tenant_ids: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<BTreeMap<Uuid, String>>>;
 
     /// Kept names of moments the account is a recipient of, whose objects may be gone. Answer as
     /// Core's `FactsReader::Recipient` with every person ID the account holds or has held in any

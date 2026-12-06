@@ -33,7 +33,7 @@ impl Projection {
         let fields = (notice.handler.fields(event)?).0.into_iter().collect();
         Some(Self {
             type_key: notice.key.clone(),
-            agent_id: event.actor.as_ref().and_then(|actor| actor.agent_id),
+            agent_id: notice.handler.agent(event),
             event_id: event.id,
             event_kind: event.kind.clone(),
             schema_version: event.schema_version,

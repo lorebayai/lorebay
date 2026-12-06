@@ -36,12 +36,8 @@ pub(super) async fn prepare(
     // Core reads continuations and parked replays on their own, with a fresh allowance.
     let mut budget = FAN_OUT_PART;
     for (event, notice, projection, delivery) in updates {
-        let recipients = event_recipients(
-            event,
-            &projection.type_key,
-            delivery.addressed(),
-            &accounts_by_tenant,
-        )?;
+        let recipients =
+            event_recipients(event, notice, delivery.addressed(), &accounts_by_tenant)?;
         // Core only stops the write on Part, which needs an advancing recipient cursor.
         let part_limit = budget.max(1);
         budget = budget.saturating_sub(recipients.len());
@@ -212,10 +208,11 @@ fn profile_accounts(
 
 fn event_recipients(
     event: &Event,
-    type_key: &str,
+    notice: &NotificationType,
     addressed: bool,
     by_tenant: &HashMap<Uuid, HashMap<Uuid, Uuid>>,
 ) -> Result<Vec<Recipient>> {
+    let type_key = notice.key.as_str();
     if addressed {
         let record = event.refs.record.as_ref().ok_or(HandlerFailure {
             code: "missing_address_record",
@@ -233,9 +230,15 @@ fn event_recipients(
     let Some(accounts) = by_tenant.get(&tenant_id) else {
         return Ok(Vec::new());
     };
+    let narrowed = notice.handler.recipients(event);
     let mut recipients: Vec<_> = event
         .recipients
         .iter()
+        .filter(|person_id| {
+            narrowed
+                .as_ref()
+                .is_none_or(|only| only.contains(person_id))
+        })
         .filter_map(|person_id| {
             let account_id = *accounts.get(person_id)?;
             Some(recipient(event, type_key, account_id, Some(*person_id)))

@@ -74,7 +74,12 @@ impl DeliveryWorker {
             .filter(|base| valid_web_base(base))
             .ok_or_else(|| unconfigured("web_base"))?;
         let identical = facts.identical_open_requests;
-        let context = self.render_context(zone, base, facts.names);
+        let slugs = if row.recipient_kind == ACCOUNT_RECIPIENT && row.tenant_id.is_some() {
+            reads.slugs().await?
+        } else {
+            BTreeMap::new()
+        };
+        let context = self.render_context(zone, base, facts.names, slugs);
         let mut content = match policy {
             Policy::Declared(notice) => self.notice(row, notice, &context).await?,
             Policy::Digest => self.compose_digest(database, row, &context).await?,
@@ -154,6 +159,7 @@ impl DeliveryWorker {
         zone: TimeZone,
         base: &Url,
         names: BTreeMap<Uuid, String>,
+        slugs: BTreeMap<Uuid, String>,
     ) -> RenderContext {
         RenderContext {
             zone,
@@ -161,6 +167,7 @@ impl DeliveryWorker {
             released: self.settings.released.clone(),
             offers_email: true,
             names,
+            slugs,
         }
     }
 

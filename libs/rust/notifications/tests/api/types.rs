@@ -1,0 +1,1102 @@
+use std::collections::{BTreeMap, HashMap};
+use std::slice::from_ref;
+use std::sync::{Arc, PoisonError};
+
+use anyhow::{Context, Result};
+use lorebay_core::{
+    Actor, ActorChannel, ActorKind, Event, HandlerFailure, LogHandler, RecordRef, Refs, States,
+};
+use lorebay_live::InProcessLiveBus;
+use lorebay_notifications::{
+    Action, CurrentNotification, DeliveryState, EmailClass, EmailPace, EmailRule, Fields,
+    InboxQuery, InboxUpdate, NotificationClass, NotificationConsumer, NotificationFacts,
+    NotificationReader, RecipientDirectory, RenderContext, RenderedText, RowPlace, TypeRegistry,
+    UpdateKind, core_types, list_deliveries, list_inbox, with_moment_facts,
+};
+use serde_json::{Value, json};
+use url::Url;
+use uuid::Uuid;
+
+use crate::delivery::{delivery_when, email_consumer, queue_mail};
+use crate::helpers::{
+    AT, CapturingNotifier, TestClock, TestDatabase, append_with_facts, moment, render_context,
+    run_worker, with_database, worker_settings,
+};
+use crate::inbox::{inbox_query, only_update, project};
+use crate::pipeline::{Directory, account_event, commit_part};
+
+const TENANT: Uuid = Uuid::from_u128(900);
+const SPACE: Uuid = Uuid::from_u128(901);
+const HARBOR: Uuid = Uuid::from_u128(902);
+const SAM: Uuid = Uuid::from_u128(903);
+const LARK: Uuid = Uuid::from_u128(904);
+const PAT: Uuid = Uuid::from_u128(905);
+const TOKEN: Uuid = Uuid::from_u128(906);
+const LARK_ACCOUNT: Uuid = Uuid::from_u128(1);
+const PAT_ACCOUNT: Uuid = Uuid::from_u128(2);
+const PREFIXED_BASE: &str = "https://lorebay.example.com/team/";
+
+#[tokio::test]
+async fn spaces_added_writes_update_for_added_person() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let mut event = member_event("member.added", "AddMember", LARK, Some(SAM))?;
+        event.recipients = vec![LARK];
+        raise(db, &directory, &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref(), row.space_id),
+            ("spaces.added", Some("space"), Some(SPACE)),
+            "an addition files under its space"
+        );
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(text.lines, ["You were added to Annual plans by Sam"]);
+        assert_eq!(
+            text.action.map(|action| action.sentence),
+            Some("Open Annual plans in Lorebay.".into())
+        );
+        assert!(
+            list_deliveries(db.database.connection(), LARK_ACCOUNT)
+                .await?
+                .is_empty(),
+            "an addition never sends email"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn spaces_removed_writes_update_for_removed_person_only() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let mut event = member_event("member.removed", "RemoveMember", LARK, Some(SAM))?;
+        event.recipients = vec![LARK, PAT];
+        event.metadata = metadata(json!({"canceled_tasks": ["T-38", "T-52"]}))?;
+        raise(db, &directory, &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(row.type_key, "spaces.removed");
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(
+            text.lines,
+            ["You were removed from Annual plans by Sam · T-38 and T-52 canceled"]
+        );
+        assert!(text.action.is_none(), "a removal offers nothing to open");
+        let other = list_inbox(
+            db.database.connection(),
+            &inbox_query(PAT_ACCOUNT, TENANT, 10),
+        )
+        .await?;
+        assert!(
+            other.is_empty(),
+            "a person who receives the removed member's goals is not told of the removal"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn spaces_removed_renders_from_kept_facts_when_space_name_is_gone() -> Result<()> {
+    with_database(async |db| {
+        let mut directory = directory();
+        directory.names.write().unwrap().clear();
+        directory.database = Some(db.database.clone());
+        let mut event = member_event("member.removed", "RemoveMember", LARK, Some(SAM))?;
+        event.recipients = vec![LARK];
+        let kept = BTreeMap::from([(SPACE, "Annual plans".into()), (SAM, "Sam".into())]);
+        let events = append_with_facts(&db.database, &event, &kept).await?;
+        let producer = Arc::new(consumer_for(&directory)?);
+        db.register(producer.clone()).await?;
+        let read = LogHandler::read(&*producer, &db.database, &events).await?;
+        commit_part(&db.database, &producer, &events[0], &read, None).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let text = render(&directory, &row, Some(LARK)).await?;
+        assert_eq!(
+            text.lines,
+            ["You were removed from Annual plans by Sam"],
+            "a removal still names the space after current reads no longer answer it"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[test]
+fn spaces_removed_joins_canceled_task_keys() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    for (keys, words) in [
+        (
+            json!(["T-38"]),
+            "You were removed from Annual plans by Sam · T-38 canceled",
+        ),
+        (
+            json!(["T-38", "T-52"]),
+            "You were removed from Annual plans by Sam · T-38 and T-52 canceled",
+        ),
+        (
+            json!(["T-1", "T-2", "T-3"]),
+            "You were removed from Annual plans by Sam · T-1, T-2 and T-3 canceled",
+        ),
+        (json!([]), "You were removed from Annual plans by Sam"),
+        (
+            json!(["T-38", "  ", ""]),
+            "You were removed from Annual plans by Sam · T-38 canceled",
+        ),
+    ] {
+        let mut event = member_event("member.removed", "RemoveMember", LARK, Some(SAM))?;
+        event.metadata = metadata(json!({ "canceled_tasks": keys }))?;
+        let notice = registry
+            .types_for("member.removed", 1)
+            .context("no removal type")?;
+        let fields = notice.handler.fields(&event).context("no removal fields")?;
+        let text = registry
+            .render(
+                &notice.key,
+                &fields,
+                &context(&directory_names(), HashMap::new())?,
+            )
+            .context("no removal words")?;
+        assert_eq!(text.lines, [words]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn tasks_failed_writes_update_filed_under_agent() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        raise(
+            db,
+            &directory,
+            &task_event("task.finished", "FinishTask", Some("failed"))?,
+        )
+        .await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
+            ("tasks.failed", Some("task"), Some(HARBOR))
+        );
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(text.lines, ["Harbor's T-38 failed · Annual plans"]);
+        assert_eq!(
+            text.action.map(|action| action.sentence),
+            Some("Open T-38 in Lorebay.".into())
+        );
+        let filed = |agent| {
+            InboxQuery::builder()
+                .account_id(LARK_ACCOUNT)
+                .tenant_id(TENANT)
+                .agent_id(Some(agent))
+                .limit(10_u64)
+                .build()
+        };
+        assert_eq!(
+            list_inbox(db.database.connection(), &filed(HARBOR))
+                .await?
+                .len(),
+            1,
+            "a task update lists under its agent in the agent filter"
+        );
+        assert!(
+            list_inbox(db.database.connection(), &filed(SAM))
+                .await?
+                .is_empty(),
+            "the sponsor's own ID is not the task's agent"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn tasks_failed_writes_nothing_when_task_finished_done() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        raise(
+            db,
+            &directory,
+            &task_event("task.finished", "FinishTask", Some("done"))?,
+        )
+        .await?;
+        assert!(
+            list_inbox(
+                db.database.connection(),
+                &inbox_query(LARK_ACCOUNT, TENANT, 10)
+            )
+            .await?
+            .is_empty(),
+            "a successful finish raises no update for the sponsor"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn tasks_canceled_writes_update_naming_canceler() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        raise(
+            db,
+            &directory,
+            &task_event("task.canceled", "CancelTask", None)?,
+        )
+        .await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.agent_id),
+            ("tasks.canceled", Some(HARBOR))
+        );
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(text.lines, ["Sam canceled Harbor's T-38 · Annual plans"]);
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn knowledge_out_of_date_writes_update_for_proposer() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let mut event = moment(
+            "knowledge.out_of_date",
+            "LandKnowledge",
+            metadata(json!({"agent": HARBOR}))?,
+        )?;
+        event.tenant_id = Some(TENANT);
+        event.recipients = vec![LARK];
+        event.actor = Some(
+            Actor::builder()
+                .kind(ActorKind::Agent)
+                .person_id(SAM)
+                .agent_id(Some(LARK))
+                .channel(ActorChannel::Mcp)
+                .build(),
+        );
+        event.refs = Refs::builder()
+            .space_id(Some(SPACE))
+            .record(Some(record("knowledge", Uuid::now_v7(), Some("launch-notes"))))
+            .build();
+        raise(db, &directory, &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref()),
+            ("knowledge.out_of_date", Some("knowledge"))
+        );
+        assert_eq!(
+            row.agent_id,
+            Some(HARBOR),
+            "a proposal files under the agent that proposed it, not the one whose version landed"
+        );
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(
+            text.lines,
+            ["Your proposal on launch-notes needs redoing: another version landed first · Annual plans"]
+        );
+        assert_eq!(
+            text.action.map(|action| action.sentence),
+            Some("Open launch-notes in Lorebay.".into())
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agents_new_sign_in_writes_update_and_one_intent() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let event = sign_in_event(false)?;
+        raise(db, &directory, &event).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
+            ("agents.new_sign_in", Some("security"), Some(HARBOR))
+        );
+        let intents = list_deliveries(db.database.connection(), LARK_ACCOUNT).await?;
+        assert_eq!(
+            intents.iter().map(|intent| intent.class).collect::<Vec<_>>(),
+            [EmailClass::Security],
+            "a new sign-in sends one security email"
+        );
+        assert_eq!(
+            (intents[0].purpose.as_str(), intents[0].next_attempt_at),
+            ("notice", event.occurred_at),
+            "the security email is due at once"
+        );
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(text.subject, "New sign-in for Harbor");
+        assert_eq!(
+            text.lines,
+            ["New sign-in for Harbor: inkwell_cli unverified in Acme at 10:02 Berlin time on December 4, 2026."]
+        );
+        assert_eq!(
+            text.action.as_ref().map(|action| action.sentence.as_str()),
+            Some("Was this you? If not, disconnect it.")
+        );
+        assert_eq!(link(&text), Some("https://lorebay.example.com/team/agents?namespace=acme".into()));
+
+        let verified = sign_in_event(true)?;
+        raise(db, &directory, &verified).await?;
+        let rows = list_inbox(db.database.connection(), &inbox_query(LARK_ACCOUNT, TENANT, 10)).await?;
+        let row = rows.iter().find(|row| row.event_id == verified.id).context("no verified row")?;
+        let text = render(&directory, row, None).await?;
+        assert_eq!(
+            text.lines[0],
+            "New sign-in for Harbor: inkwell_cli in Acme at 10:02 Berlin time on December 4, 2026.",
+            "a verified tool carries no warning"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[test]
+fn agents_new_sign_in_omits_link_when_namespace_slug_is_unknown() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let event = sign_in_event(true)?;
+    let notice = registry
+        .types_for("agent_sign_in.created", 1)
+        .context("no sign-in type")?;
+    let fields = notice.handler.fields(&event).context("no sign-in fields")?;
+    let text = registry
+        .render(
+            &notice.key,
+            &fields,
+            &context(&directory_names(), HashMap::new())?,
+        )
+        .context("no sign-in words")?;
+    assert_eq!(
+        link(&text),
+        None,
+        "a namespace without a known slug cannot be linked"
+    );
+    assert!(
+        text.action.is_some(),
+        "the notice still tells the reader what to do"
+    );
+    let blank = HashMap::from([(TENANT, "  ".to_owned())]);
+    let text = registry
+        .render(&notice.key, &fields, &context(&directory_names(), blank)?)
+        .context("no sign-in words")?;
+    assert_eq!(link(&text), None, "a blank slug cannot be linked");
+    Ok(())
+}
+
+#[tokio::test]
+async fn agents_disconnected_writes_update_for_sponsor_when_someone_else_disconnected() -> Result<()>
+{
+    with_database(async |db| {
+        let directory = directory();
+        raise(db, &directory, &disconnect_event(Some(SAM), None)?).await?;
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref(), row.agent_id),
+            ("agents.disconnected", Some("org"), Some(HARBOR))
+        );
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(text.lines, ["Sam disconnected Harbor"]);
+        assert!(
+            list_deliveries(db.database.connection(), LARK_ACCOUNT)
+                .await?
+                .is_empty(),
+            "a disconnect never sends email"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agents_disconnected_writes_nothing_when_event_has_no_recipients() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        let mut own = disconnect_event(Some(LARK), None)?;
+        own.recipients = Vec::new();
+        raise(db, &directory, &own).await?;
+        let other = disconnect_event(Some(SAM), None)?;
+        raise(db, &directory, &other).await?;
+
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            row.event_id, other.id,
+            "a sponsor who disconnected their own agent is not told"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agents_disconnected_names_lorebay_when_event_has_no_actor() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        raise(db, &directory, &disconnect_event(None, None)?).await?;
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(text.lines, ["Lorebay disconnected Harbor"]);
+        Ok(())
+    })
+    .await
+}
+
+#[test]
+fn agents_disconnected_words_only_contract_reasons() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    for (code, words) in [
+        (
+            Some("space_archived"),
+            "Lorebay disconnected Harbor · Annual plans was archived",
+        ),
+        (
+            Some("server_limit"),
+            "Lorebay disconnected Harbor · a server limit refuses it",
+        ),
+        (Some("misc_unknown"), "Lorebay disconnected Harbor"),
+        (None, "Lorebay disconnected Harbor"),
+    ] {
+        let event = disconnect_event(None, code)?;
+        let notice = registry
+            .types_for("agent.disconnected", 1)
+            .context("no disconnect type")?;
+        let fields = notice
+            .handler
+            .fields(&event)
+            .context("no disconnect fields")?;
+        let text = registry
+            .render(
+                &notice.key,
+                &fields,
+                &context(&directory_names(), HashMap::new())?,
+            )
+            .context("no disconnect words")?;
+        assert_eq!(text.lines, [words]);
+    }
+    let event = disconnect_event(None, Some("space_archived"))?;
+    let notice = registry
+        .types_for("agent.disconnected", 1)
+        .context("no disconnect type")?;
+    let fields = notice
+        .handler
+        .fields(&event)
+        .context("no disconnect fields")?;
+    let text = registry
+        .render(
+            &notice.key,
+            &fields,
+            &context(&BTreeMap::new(), HashMap::new())?,
+        )
+        .context("no disconnect words")?;
+    assert_eq!(
+        text.lines,
+        ["Lorebay disconnected your agent · a space you were in was archived"],
+        "missing names fall back to plain words"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn tokens_stopped_writes_update_without_email() -> Result<()> {
+    with_database(async |db| {
+        let directory = directory();
+        raise(db, &directory, &token_event(Some("left_space"))?).await?;
+        let row = only_update(&db.database, LARK_ACCOUNT, TENANT).await?;
+        assert_eq!(
+            (row.type_key.as_str(), row.kind.as_deref()),
+            ("tokens.stopped", Some("security"))
+        );
+        let text = render(&directory, &row, None).await?;
+        assert_eq!(
+            text.lines,
+            ["Your token Inkwell laptop stopped: you left Annual plans"]
+        );
+        assert_eq!(
+            text.action.map(|action| action.sentence),
+            Some("Open Lorebay.".into())
+        );
+        assert!(
+            list_deliveries(db.database.connection(), LARK_ACCOUNT)
+                .await?
+                .is_empty(),
+            "a stopped token sends no email"
+        );
+        Ok(())
+    })
+    .await
+}
+
+#[test]
+fn tokens_stopped_words_each_reason_code() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let named = directory_names();
+    let mut unnamed = named.clone();
+    unnamed.remove(&TOKEN);
+    for (code, names, words) in [
+        (
+            Some("left_org"),
+            &named,
+            "Your token Inkwell laptop stopped: you left Acme",
+        ),
+        (
+            Some("left_space"),
+            &named,
+            "Your token Inkwell laptop stopped: you left Annual plans",
+        ),
+        (
+            Some("space_deleted"),
+            &named,
+            "Your token Inkwell laptop stopped: Annual plans was deleted",
+        ),
+        (
+            Some("server_rule"),
+            &named,
+            "Your token Inkwell laptop stopped: a server rule stopped it",
+        ),
+        (
+            Some("misc_unknown"),
+            &named,
+            "Your token Inkwell laptop stopped.",
+        ),
+        (None, &named, "Your token Inkwell laptop stopped."),
+        (
+            Some("server_rule"),
+            &unnamed,
+            "Your token stopped: a server rule stopped it",
+        ),
+        (Some("misc_unknown"), &unnamed, "Your token stopped."),
+    ] {
+        let event = token_event(code)?;
+        let notice = registry
+            .types_for("token.stopped", 1)
+            .context("no token type")?;
+        let fields = notice.handler.fields(&event).context("no token fields")?;
+        let text = registry
+            .render(&notice.key, &fields, &context(names, HashMap::new())?)
+            .context("no token words")?;
+        assert_eq!(text.lines, [words]);
+    }
+    Ok(())
+}
+
+#[test]
+fn types_read_nothing_when_required_field_is_missing() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let mut sign_in = sign_in_event(true)?;
+    sign_in.metadata.remove("tool");
+    let mut token = token_event(Some("left_org"))?;
+    token.tenant_id = None;
+    let mut task = task_event("task.canceled", "CancelTask", None)?;
+    task.refs.record = None;
+    let mut space = member_event("member.added", "AddMember", LARK, Some(SAM))?;
+    space.refs.space_id = None;
+    let mut entry = moment(
+        "knowledge.out_of_date",
+        "LandKnowledge",
+        metadata(json!({}))?,
+    )?;
+    entry.refs.space_id = Some(SPACE);
+    let mut disconnect = disconnect_event(None, None)?;
+    disconnect.refs.record = None;
+    let mut blank_tool = sign_in_event(true)?;
+    blank_tool.metadata.insert("tool".into(), json!("  "));
+    let mut blank_task = task_event("task.canceled", "CancelTask", None)?;
+    blank_task.refs.record = Some(record("task", Uuid::now_v7(), Some(" ")));
+    let mut blank_entry = entry.clone();
+    blank_entry.refs.record = Some(record("knowledge", Uuid::now_v7(), Some("")));
+    for event in [
+        sign_in,
+        token,
+        task,
+        space,
+        entry,
+        disconnect,
+        blank_tool,
+        blank_task,
+        blank_entry,
+    ] {
+        let notice = registry.types_for(&event.kind, 1).context("no type")?;
+        assert!(
+            notice.handler.fields(&event).is_none(),
+            "a malformed {} writes no row",
+            event.kind
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn types_render_nothing_when_required_field_is_unreadable() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    let context = context(&directory_names(), HashMap::new())?;
+    for (key, ids, texts) in [
+        ("spaces.added", &["space_id"][..], &[][..]),
+        ("spaces.removed", &["space_id"], &[]),
+        ("tasks.failed", &["space_id", "agent_id"], &["task_key"]),
+        ("tasks.canceled", &["space_id", "agent_id"], &["task_key"]),
+        ("knowledge.out_of_date", &["space_id"], &["entry_key"]),
+        ("agents.new_sign_in", &["agent_id", "tenant_id"], &["tool"]),
+        ("agents.disconnected", &["agent_id"], &[]),
+        ("tokens.stopped", &["token_id", "tenant_id"], &[]),
+    ] {
+        let valid = valid_fields(key);
+        assert!(
+            registry
+                .render(key, &Fields(valid.clone()), &context)
+                .is_some(),
+            "{key} renders from readable fields, so each broken field below is the only cause"
+        );
+        let broken = ids
+            .iter()
+            .flat_map(|id| [(*id, None), (*id, Some("not-a-uuid"))])
+            .chain(
+                texts
+                    .iter()
+                    .flat_map(|text| [(*text, None), (*text, Some("  "))]),
+            );
+        for (field, value) in broken {
+            let mut fields = valid.clone();
+            match value {
+                Some(value) => fields.insert(field.into(), json!(value)),
+                None => fields.remove(field),
+            };
+            assert!(
+                registry.render(key, &Fields(fields), &context).is_none(),
+                "{key} renders nothing when {field} is unreadable"
+            );
+        }
+    }
+    for (key, field, reason) in [
+        ("spaces.added", "actor_person_id", None),
+        ("tasks.canceled", "actor_person_id", None),
+        ("agents.disconnected", "actor_person_id", None),
+        ("agents.disconnected", "space_id", Some("space_archived")),
+        ("tokens.stopped", "space_id", Some("left_space")),
+    ] {
+        let mut fields = valid_fields(key);
+        fields.insert("reason".into(), json!(reason));
+        fields.insert(field.into(), json!("not-a-uuid"));
+        assert!(
+            registry.render(key, &Fields(fields), &context).is_none(),
+            "a malformed {field} in {key} is not mistaken for an absent one"
+        );
+    }
+    Ok(())
+}
+
+fn valid_fields(key: &str) -> BTreeMap<String, Value> {
+    let ids = |names: &[&str]| -> BTreeMap<String, Value> {
+        names
+            .iter()
+            .map(|name| ((*name).into(), json!(Uuid::from_u128(7))))
+            .collect()
+    };
+    let mut fields = match key {
+        "spaces.added" | "spaces.removed" => ids(&["space_id"]),
+        "tasks.failed" | "tasks.canceled" => ids(&["space_id", "agent_id"]),
+        "knowledge.out_of_date" => ids(&["space_id"]),
+        "agents.new_sign_in" => ids(&["agent_id", "tenant_id"]),
+        "agents.disconnected" => ids(&["agent_id"]),
+        _ => ids(&["token_id", "tenant_id"]),
+    };
+    for (name, value) in [
+        ("task_key", json!("T-38")),
+        ("entry_key", json!("launch-notes")),
+        ("tool", json!("inkwell_cli")),
+        ("at", json!(AT)),
+        ("verified", json!(true)),
+    ] {
+        if matches!(
+            (key, name),
+            ("tasks.failed" | "tasks.canceled", "task_key")
+                | ("knowledge.out_of_date", "entry_key")
+                | ("agents.new_sign_in", "tool" | "at" | "verified")
+        ) {
+            fields.insert(name.into(), value);
+        }
+    }
+    fields
+}
+
+#[test]
+fn core_catalog_registers_space_task_agent_and_token_moments() -> Result<()> {
+    let registry = TypeRegistry::new(core_types())?;
+    for (kind, key, class, update_kind, email) in catalog() {
+        let notice = registry
+            .types_for(kind, 1)
+            .with_context(|| format!("no type for {kind}"))?;
+        assert_eq!(
+            registry.versions(kind),
+            Some([1].as_slice()),
+            "each type listens for version 1 of its moment"
+        );
+        assert_eq!(
+            (notice.key.as_str(), notice.class),
+            (key, class),
+            "each moment keeps its key and email class"
+        );
+        assert_eq!(
+            notice.update_kind,
+            Some(update_kind),
+            "the Inbox files each type under its kind"
+        );
+        assert_eq!(
+            notice.email, email,
+            "only the sign-in notice always sends email"
+        );
+        assert_eq!(
+            notice.row,
+            RowPlace::EventScope,
+            "these moments are rows of the event's own tenant"
+        );
+    }
+    Ok(())
+}
+
+type CatalogRow = (
+    &'static str,
+    &'static str,
+    NotificationClass,
+    UpdateKind,
+    EmailRule,
+);
+
+fn catalog() -> Vec<CatalogRow> {
+    let security_email = EmailRule::Always {
+        phrase: "security emails".into(),
+        pace: EmailPace::AtOnce,
+    };
+    let mut rows = activity_catalog().to_vec();
+    rows.extend([
+        (
+            "agent_sign_in.created",
+            "agents.new_sign_in",
+            NotificationClass::Security,
+            UpdateKind::Security,
+            security_email,
+        ),
+        (
+            "token.stopped",
+            "tokens.stopped",
+            NotificationClass::Transactional,
+            UpdateKind::Security,
+            EmailRule::Never,
+        ),
+    ]);
+    rows
+}
+
+fn activity_catalog() -> [CatalogRow; 6] {
+    let activity = NotificationClass::Activity { category: None };
+    [
+        ("member.added", "spaces.added", UpdateKind::Space),
+        ("member.removed", "spaces.removed", UpdateKind::Space),
+        ("task.finished", "tasks.failed", UpdateKind::Task),
+        ("task.canceled", "tasks.canceled", UpdateKind::Task),
+        (
+            "knowledge.out_of_date",
+            "knowledge.out_of_date",
+            UpdateKind::Knowledge,
+        ),
+        ("agent.disconnected", "agents.disconnected", UpdateKind::Org),
+    ]
+    .map(|(kind, key, update_kind)| (kind, key, activity, update_kind, EmailRule::Never))
+}
+
+fn directory_names() -> BTreeMap<Uuid, String> {
+    BTreeMap::from([
+        (TENANT, "Acme".into()),
+        (SPACE, "Annual plans".into()),
+        (HARBOR, "Harbor".into()),
+        (SAM, "Sam".into()),
+        (LARK, "Lark".into()),
+        (TOKEN, "Inkwell laptop".into()),
+    ])
+}
+
+fn directory() -> Directory {
+    let directory = Directory {
+        accounts: HashMap::from([(LARK, LARK_ACCOUNT), (PAT, PAT_ACCOUNT)]),
+        slugs: HashMap::from([(TENANT, "acme".into())]),
+        ..Directory::default()
+    };
+    *directory
+        .names
+        .write()
+        .unwrap_or_else(PoisonError::into_inner) = directory_names().into_iter().collect();
+    directory
+}
+
+fn consumer_for(directory: &Directory) -> Result<NotificationConsumer> {
+    email_consumer(
+        core_types(),
+        directory.clone(),
+        Arc::new(InProcessLiveBus::default()),
+        Arc::new(TestClock::new(AT.parse()?)),
+        vec![
+            EmailClass::Activity,
+            EmailClass::Security,
+            EmailClass::Transactional,
+        ],
+    )
+}
+
+async fn raise(db: &TestDatabase, directory: &Directory, event: &Event) -> Result<()> {
+    let producer = Arc::new(consumer_for(directory)?);
+    project(db, &producer, from_ref(event)).await
+}
+
+async fn render(
+    directory: &Directory,
+    row: &InboxUpdate,
+    kept_for: Option<Uuid>,
+) -> Result<RenderedText> {
+    let ids: Vec<_> = directory
+        .names
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .keys()
+        .copied()
+        .collect();
+    let mut names = directory.names(&ids).await?;
+    if let Some(person) = kept_for {
+        let reader = NotificationReader::builder()
+            .account_id(LARK_ACCOUNT)
+            .tenant_id(row.tenant_id)
+            .person_id(Some(person))
+            .build();
+        let kept = directory.moment_facts(&reader, &[row.event_id]).await?;
+        names = with_moment_facts(names, kept.get(&row.event_id));
+    }
+    let slugs = directory.namespace_slugs(&[TENANT]).await?;
+    TypeRegistry::new(core_types())?
+        .render(
+            &row.type_key,
+            &row.fields,
+            &context(&names, slugs.into_iter().collect())?,
+        )
+        .context("no renderer for the stored update")
+}
+
+fn context(names: &BTreeMap<Uuid, String>, slugs: HashMap<Uuid, String>) -> Result<RenderContext> {
+    let mut context = render_context()?;
+    context.web_base = Some(Url::parse(PREFIXED_BASE)?);
+    context.names.clone_from(names);
+    context.slugs = slugs.into_iter().collect();
+    Ok(context)
+}
+
+fn link(text: &RenderedText) -> Option<String> {
+    let Some(Action {
+        link: Some(link), ..
+    }) = &text.action
+    else {
+        return None;
+    };
+    Some(link.url.to_string())
+}
+
+fn metadata(value: Value) -> Result<serde_json::Map<String, Value>> {
+    Ok(serde_json::from_value(value)?)
+}
+
+fn record(kind: &str, id: Uuid, key: Option<&str>) -> RecordRef {
+    RecordRef::builder()
+        .kind(kind)
+        .id(id)
+        .key(key.map(str::to_owned))
+        .build()
+}
+
+fn person_actor(person: Uuid) -> Actor {
+    Actor::builder()
+        .kind(ActorKind::Person)
+        .person_id(person)
+        .channel(ActorChannel::Web)
+        .build()
+}
+
+fn member_event(kind: &str, operation: &str, member: Uuid, actor: Option<Uuid>) -> Result<Event> {
+    let mut event = moment(kind, operation, metadata(json!({}))?)?;
+    event.tenant_id = Some(TENANT);
+    event.actor = actor.map(person_actor);
+    event.recipients = vec![member];
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("person", member, None)))
+        .build();
+    Ok(event)
+}
+
+fn task_event(kind: &str, operation: &str, after: Option<&str>) -> Result<Event> {
+    let mut event = moment(kind, operation, metadata(json!({"agent": HARBOR}))?)?;
+    event.tenant_id = Some(TENANT);
+    event.actor = Some(person_actor(SAM));
+    event.recipients = vec![LARK];
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("task", Uuid::now_v7(), Some("T-38"))))
+        .build();
+    event.states = after.map(|after| States::builder().after(Some(after.to_owned())).build());
+    Ok(event)
+}
+
+fn sign_in_event(verified: bool) -> Result<Event> {
+    let mut event = moment(
+        "agent_sign_in.created",
+        "SignInAgent",
+        metadata(json!({"tool": "inkwell_cli", "verified": verified}))?,
+    )?;
+    event.tenant_id = Some(TENANT);
+    event.recipients = vec![LARK];
+    event.refs = Refs::builder()
+        .record(Some(record("agent", HARBOR, None)))
+        .build();
+    Ok(event)
+}
+
+fn disconnect_event(actor: Option<Uuid>, reason: Option<&str>) -> Result<Event> {
+    let mut event = moment(
+        "agent.disconnected",
+        "DisconnectAgent",
+        metadata(json!({ "reason": reason }))?,
+    )?;
+    event.tenant_id = Some(TENANT);
+    event.actor = actor.map(person_actor);
+    event.recipients = vec![LARK];
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("agent", HARBOR, None)))
+        .build();
+    Ok(event)
+}
+
+fn token_event(reason: Option<&str>) -> Result<Event> {
+    let mut event = moment(
+        "token.stopped",
+        "StopToken",
+        metadata(json!({ "reason": reason }))?,
+    )?;
+    event.tenant_id = Some(TENANT);
+    event.recipients = vec![LARK];
+    event.refs = Refs::builder()
+        .space_id(Some(SPACE))
+        .record(Some(record("token", TOKEN, None)))
+        .build();
+    Ok(event)
+}
+
+#[tokio::test]
+async fn agents_new_sign_in_emails_namespace_agents_link() -> Result<()> {
+    with_database(async |db| {
+        let (clock, directory, event) = mailed_sign_in()?;
+        queue_mail(db, core_types(), &directory, &clock, from_ref(&event)).await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let sent = delivery_when(db, LARK_ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+        jobs.stop().await;
+        sent?;
+        let emails = notifier.emails();
+        let [email] = emails.as_slice() else {
+            anyhow::bail!("the sign-in sends one email");
+        };
+        for part in [&email.text, &email.html] {
+            assert!(
+                part.contains("https://lorebay.example.com/team/agents?namespace=acme"),
+                "the email links the agents page of the namespace the agent signed in to"
+            );
+        }
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn agents_new_sign_in_email_retries_when_slug_read_fails() -> Result<()> {
+    with_database(async |db| {
+        let (clock, mut directory, event) = mailed_sign_in()?;
+        directory.slugs_failure = Some(HandlerFailure {
+            code: "slugs_unavailable",
+            step: None,
+        });
+        let mut password = account_event(2)?;
+        password.occurred_at = event.occurred_at;
+        directory
+            .addresses
+            .insert(PAT_ACCOUNT, "other@example.test".into());
+        directory
+            .zones
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(PAT_ACCOUNT, "Europe/Berlin".into());
+        directory.current.insert(
+            (PAT_ACCOUNT, password.id),
+            CurrentNotification::Ready(NotificationFacts::default()),
+        );
+        queue_mail(
+            db,
+            core_types(),
+            &directory,
+            &clock,
+            &[event.clone(), password],
+        )
+        .await?;
+        let notifier = Arc::new(CapturingNotifier::default());
+        let settings = worker_settings(directory, clock, notifier.clone(), None)?;
+        let jobs = run_worker(db, TypeRegistry::new(core_types())?, settings).await?;
+        let account_mail =
+            delivery_when(db, PAT_ACCOUNT, |row| row.state == DeliveryState::Sent).await;
+        let retry = delivery_when(db, LARK_ACCOUNT, |row| {
+            row.reason.as_deref() == Some("core_unavailable")
+        })
+        .await;
+        jobs.stop().await;
+        account_mail?;
+        assert_eq!(
+            retry?.state,
+            DeliveryState::Pending,
+            "an unreadable slug leaves the email to retry rather than sending it without its link"
+        );
+        let emails = notifier.emails();
+        assert_eq!(
+            emails.len(),
+            1,
+            "a namespace's notice waits until its slug read succeeds while an account-wide email goes out"
+        );
+        assert_eq!(emails[0].to, "other@example.test");
+        Ok(())
+    })
+    .await
+}
+
+fn mailed_sign_in() -> Result<(Arc<TestClock>, Directory, Event)> {
+    let event = sign_in_event(false)?;
+    let mut directory = directory();
+    directory
+        .addresses
+        .insert(LARK_ACCOUNT, "member@example.test".into());
+    directory
+        .zones
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(LARK_ACCOUNT, "Europe/Berlin".into());
+    let facts = NotificationFacts::builder()
+        .names(directory_names())
+        .build();
+    directory
+        .current
+        .insert((LARK_ACCOUNT, event.id), CurrentNotification::Ready(facts));
+    Ok((
+        Arc::new(TestClock::new(event.occurred_at)),
+        directory,
+        event,
+    ))
+}

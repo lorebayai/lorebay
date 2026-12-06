@@ -380,6 +380,7 @@ fn registry_skips_unreadable_fields() -> Result<()> {
 #[test]
 fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result<()> {
     let registry = always_sent_registry()?;
+    assert_core_types_registered(&registry);
     let all = NotifierCapabilities {
         channels: vec![Channel::Email],
         classes: vec![
@@ -434,6 +435,24 @@ fn always_sent_lists_released_supported_phrases_in_declaration_order() -> Result
         "The capitalized Host phrase names the same always-sent group"
     );
     Ok(())
+}
+
+fn assert_core_types_registered(registry: &TypeRegistry) {
+    for key in [
+        "spaces.added",
+        "spaces.removed",
+        "tasks.failed",
+        "tasks.canceled",
+        "knowledge.out_of_date",
+        "agents.new_sign_in",
+        "agents.disconnected",
+        "tokens.stopped",
+    ] {
+        assert!(
+            registry.get(key).is_some(),
+            "the core catalog lists {key} beside a Host's types without overlap"
+        );
+    }
 }
 
 fn always_sent_registry() -> Result<TypeRegistry> {

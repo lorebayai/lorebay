@@ -40,7 +40,7 @@ use self::recipients::prepare;
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 3;
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 4;
 pub const INBOX_KIND: &str = "inbox";
 
 // TODO(#355): register with the server's types, directory, bus and release gates.

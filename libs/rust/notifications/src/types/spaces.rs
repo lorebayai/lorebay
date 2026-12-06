@@ -1,0 +1,111 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use lorebay_core::Event;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::moments::{ACTOR_PERSON_ID, SPACE_ID};
+use super::{
+    Action, EmailRule, Fields, NotificationClass, NotificationType, RenderContext, RenderedText,
+    TypeHandler, UpdateKind, moments,
+};
+
+pub(super) fn types() -> [NotificationType; 2] {
+    [
+        ("spaces.added", "member.added", SpaceNotice::Added),
+        ("spaces.removed", "member.removed", SpaceNotice::Removed),
+    ]
+    .map(|(key, moment, notice)| {
+        NotificationType::builder()
+            .key(key)
+            .class(NotificationClass::Activity { category: None })
+            .update_kind(Some(UpdateKind::Space))
+            .email(EmailRule::Never)
+            .moments(BTreeMap::from([(moment.into(), vec![1])]))
+            .handler(Arc::new(notice))
+            .build()
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SpaceNotice {
+    Added,
+    Removed,
+}
+
+impl TypeHandler for SpaceNotice {
+    fn fields(&self, event: &Event) -> Option<Fields> {
+        let mut fields = BTreeMap::from([
+            (SPACE_ID.into(), json!(event.refs.space_id?)),
+            (ACTOR_PERSON_ID.into(), json!(moments::actor_person(event))),
+        ]);
+        if *self == Self::Removed {
+            let canceled: Vec<_> = event
+                .metadata
+                .get(moments::CANCELED_TASKS)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .filter(|key| !key.trim().is_empty())
+                .collect();
+            fields.insert(moments::CANCELED_TASKS.into(), json!(canceled));
+        }
+        Some(Fields(fields))
+    }
+
+    fn recipients(&self, event: &Event) -> Option<BTreeSet<Uuid>> {
+        (*self == Self::Removed).then(|| moments::person(event).into_iter().collect())
+    }
+
+    fn render(&self, fields: &Fields, context: &RenderContext) -> Option<RenderedText> {
+        let space_id = fields.uuid(SPACE_ID)?;
+        let space = context
+            .name(Some(space_id))
+            .unwrap_or("a space you were in");
+        let actor = context.name(fields.optional_uuid(ACTOR_PERSON_ID)?);
+        match self {
+            Self::Added => {
+                let words = match actor {
+                    Some(actor) => format!("You were added to {space} by {actor}"),
+                    None => format!("You were added to {space}"),
+                };
+                let action = Action {
+                    sentence: format!("Open {space} in Lorebay."),
+                    link: None,
+                };
+                Some(RenderedText::sentence(words, Some(action)))
+            }
+            Self::Removed => {
+                let actor = actor.unwrap_or("someone");
+                let mut words = format!("You were removed from {space} by {actor}");
+                let keys = canceled_keys(fields);
+                if !keys.is_empty() {
+                    words.push_str(&format!(" · {} canceled", join_keys(&keys)));
+                }
+                Some(RenderedText::sentence(words, None))
+            }
+        }
+    }
+}
+
+fn canceled_keys(fields: &Fields) -> Vec<&str> {
+    fields
+        .0
+        .get(moments::CANCELED_TASKS)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| !key.trim().is_empty())
+        .collect()
+}
+
+fn join_keys(keys: &[&str]) -> String {
+    match keys {
+        [] => String::new(),
+        [only] => (*only).into(),
+        [head @ .., last] => format!("{} and {last}", head.join(", ")),
+    }
+}
