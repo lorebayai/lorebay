@@ -28,9 +28,13 @@ mod convert;
 mod cut;
 #[cfg(feature = "sidecar")]
 mod job;
+#[cfg(feature = "sidecar")]
+mod media;
 mod pack;
 #[cfg(feature = "sidecar")]
 mod pdf;
+#[cfg(feature = "sidecar")]
+mod probe;
 #[cfg(feature = "sidecar")]
 mod problems;
 #[cfg(feature = "sidecar")]

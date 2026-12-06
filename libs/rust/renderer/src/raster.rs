@@ -7,6 +7,7 @@ use typed_builder::TypedBuilder;
 use crate::convert::{ConvertError, failed};
 use crate::pack::Pack;
 
+pub(crate) const STILL_MAX_ASPECT: u32 = 2;
 pub(crate) const STILL_WIDTH: u32 = 960;
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -16,14 +17,18 @@ pub(crate) struct Encoded {
     pub(crate) bytes: Vec<u8>,
 }
 
-pub(crate) fn add_still(pack: &mut Pack, image: DynamicImage) -> Result<(u32, u32), ConvertError> {
+pub(crate) fn add_still(
+    pack: &mut Pack,
+    image: DynamicImage,
+    encoder: fn(&DynamicImage) -> Result<Encoded, ConvertError>,
+) -> Result<(u32, u32), ConvertError> {
     let base = crop_still(image);
     for width in STILL_WIDTHS {
         let encoded = if width == STILL_WIDTH {
-            encode_png(&base)?
+            encoder(&base)?
         } else {
             let height = scaled_side(base.height(), width, base.width());
-            encode_png(&base.resize_exact(width, height, FilterType::Triangle))?
+            encoder(&base.resize_exact(width, height, FilterType::Triangle))?
         };
         pack.part(width.to_string(), encoded.media_type, encoded.bytes);
     }
@@ -47,22 +52,7 @@ pub(crate) fn encode(image: &DynamicImage) -> Result<Encoded, ConvertError> {
     Ok(Encoded::builder().media_type(JPEG).bytes(bytes).build())
 }
 
-pub(crate) fn fit_long_side(image: &DynamicImage, long_side: u32) -> DynamicImage {
-    if image.width().max(image.height()) <= long_side {
-        return image.clone();
-    }
-    image.resize(long_side, long_side, FilterType::Triangle)
-}
-
-fn crop_still(image: DynamicImage) -> DynamicImage {
-    let tallest = image.width().saturating_mul(STILL_MAX_ASPECT);
-    if image.height() > tallest {
-        return image.crop_imm(0, 0, image.width(), tallest);
-    }
-    image
-}
-
-fn encode_png(image: &DynamicImage) -> Result<Encoded, ConvertError> {
+pub(crate) fn encode_png(image: &DynamicImage) -> Result<Encoded, ConvertError> {
     let rgba = image.to_rgba8();
     let mut bytes = Vec::new();
     PngEncoder::new(&mut bytes)
@@ -74,6 +64,30 @@ fn encode_png(image: &DynamicImage) -> Result<Encoded, ConvertError> {
         )
         .map_err(failed)?;
     Ok(Encoded::builder().media_type(PNG).bytes(bytes).build())
+}
+
+pub(crate) fn fit_long_side(image: &DynamicImage, long_side: u32) -> DynamicImage {
+    if image.width().max(image.height()) <= long_side {
+        return image.clone();
+    }
+    image.resize(long_side, long_side, FilterType::Triangle)
+}
+
+/// Resizes to exactly `width` wide, the height kept in ratio and at least 1.
+pub(crate) fn fit_width(image: DynamicImage, width: u32) -> DynamicImage {
+    if image.width() == width {
+        return image;
+    }
+    let height = scaled_side(image.height(), width, image.width());
+    image.resize_exact(width, height, FilterType::Triangle)
+}
+
+fn crop_still(image: DynamicImage) -> DynamicImage {
+    let tallest = image.width().saturating_mul(STILL_MAX_ASPECT);
+    if image.height() > tallest {
+        return image.crop_imm(0, 0, image.width(), tallest);
+    }
+    image
 }
 
 fn is_see_through(image: &DynamicImage) -> bool {
@@ -88,5 +102,4 @@ fn scaled_side(side: u32, to: u32, from: u32) -> u32 {
 const JPEG: &str = "image/jpeg";
 const JPEG_QUALITY: u8 = 82;
 const PNG: &str = "image/png";
-const STILL_MAX_ASPECT: u32 = 2;
 const STILL_WIDTHS: [u32; 3] = [240, 480, STILL_WIDTH];

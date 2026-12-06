@@ -975,6 +975,13 @@ Version 0.1.0, the first version, not yet tagged.
   `lorebay_renderer::SIDECAR_KINDS` lists the kinds the sidecar image offers,
   for `RendererClient::new`; the sidecar refuses a kind or rendition outside
   them with `validation.failed`. The image's runtime is Debian trixie slim.
+- The renderer sidecar offers the `media` kind: a video's poster `still`
+  as JPEG, or PNG when the frame has transparency, a `sprite` sheet of up
+  to 200 frames that each fit inside 160 × 90, and `playable` MP4 or M4A
+  for video and audio whose own bytes don't play in every browser, by
+  FFmpeg. Each media rendition's facts carry `duration_ms` and
+  `plays_from_source`, and a sprite's `frame_interval_ms`. PDF stills stay
+  PNG.
 
 ## 0.1.4
 

@@ -109,6 +109,23 @@ pub(crate) fn write_source(
     Ok(path)
 }
 
+/// Reads a file whole, holding at most `limit + 1` bytes; fails when it is missing or longer than `limit` bytes.
+pub(crate) fn read_capped(path: &Path, limit: u64) -> Result<Vec<u8>, ConvertError> {
+    let mut bytes = Vec::new();
+    File::open(path)
+        .map_err(|error| failed(format!("{}: {error}", path.display())))?
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(failed)?;
+    if u64::try_from(bytes.len()).map_err(failed)? > limit {
+        return Err(failed(format!(
+            "{} passes its limit of {limit} bytes",
+            path.display()
+        )));
+    }
+    Ok(bytes)
+}
+
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const STDERR_TAIL: u64 = 4096;
 
