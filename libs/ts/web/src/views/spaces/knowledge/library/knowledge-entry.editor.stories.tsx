@@ -258,6 +258,7 @@ export const EntryAliasAfterEditing: Story = {
     await userEvent.click(
       within(removal).getByRole("button", { name: "Remove" }),
     );
+    await expect(await canvas.findByText("Entry removed")).toBeVisible();
     await userEvent.click(
       canvas.getByRole("button", { name: "Open copied entry address" }),
     );
@@ -265,12 +266,14 @@ export const EntryAliasAfterEditing: Story = {
       await canvas.findByRole("region", { name: "Copied address" }),
     );
     await expect(
-      await removedPage.findByRole("heading", {
-        name: "This doesn’t exist or you don’t have access",
-      }),
-    ).toBeVisible();
-    await expect(
       removedPage.queryByLabelText("Resolved entry address"),
     ).not.toBeInTheDocument();
+    await expect(
+      removedPage.queryByRole("heading", { name: movedTitle }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Return to the editor" }),
+    );
+    await expect(canvas.getByText("Entry removed")).toBeVisible();
   },
 };
