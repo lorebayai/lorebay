@@ -63,8 +63,11 @@ function GoalHistoryScenario({
         },
       }
     : seed;
+  const unavailableEventLink = state === "unavailable-event-link";
   const linkedChapter =
-    state === "linked-chapter" ? sample.chapters[1]?.id : undefined;
+    state === "linked-chapter" || unavailableEventLink
+      ? sample.chapters[1]?.id
+      : undefined;
   const fallbackChapter = addressedChapter || linkedChapter;
   const [active, setActive] = useState(fallbackChapter);
   const [copied, setCopied] = useState("");
@@ -109,7 +112,7 @@ function GoalHistoryScenario({
         space: spaceId,
         key: goalKey,
       }) + `?at=${chapter.id.replace("chapter-", "ch")}`,
-    events: chapter.events.map((event) => ({
+    events: chapter.events.map((event, index) => ({
       id: event.time,
       actor: spaceActor(event.author, event.person),
       time: event.time,
@@ -119,12 +122,14 @@ function GoalHistoryScenario({
         : undefined,
       quote: event.quote,
       href:
-        routePath("goal_live", {
-          namespace: world.org.slug,
-          space: spaceId,
-          key: goalKey,
-        }) +
-        `?at=${chapter.id.replace("chapter-", "ch")}#${historyEventId(chapter.id, event.time)}`,
+        unavailableEventLink && chapter.id === linkedChapter && index === 0
+          ? ""
+          : routePath("goal_live", {
+              namespace: world.org.slug,
+              space: spaceId,
+              key: goalKey,
+            }) +
+            `?at=${chapter.id.replace("chapter-", "ch")}#${historyEventId(chapter.id, event.time)}`,
     })),
     result: chapter.result
       ? {

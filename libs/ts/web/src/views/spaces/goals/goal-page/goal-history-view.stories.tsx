@@ -2,6 +2,7 @@ import { world } from "@lorebay/ui/story-data";
 import { expect, userEvent, within } from "storybook/test";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import { basedRouteHref } from "../../../../shell/route-navigation";
+import { requiredFixture } from "../../../../sample/required-fixture";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { GoalHistoryStory } from "../../../../sample/goal-history-story";
@@ -188,5 +189,40 @@ export const ChapterLinkCopyRefused: Story = {
     await expect(copied.pathname).toBe(route);
     await expect(copied.searchParams.get("at")).toMatch(/^ch\d+$/u);
     await expect(chapterClipboard.writes).toEqual([copied.href]);
+  },
+};
+
+export const ChapterWithUnavailableEventCopyRefused: Story = {
+  ...ChapterLinkCopyRefused,
+  name: "Goal history with an unavailable event link copy refused",
+  args: { state: "unavailable-event-link" },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const history = within(
+      await page.findByRole("region", { name: "History" }),
+    );
+    const missingEvent = "Delivered the plan sheet and asked Miles to read it";
+    await expect(
+      history.getByText(missingEvent, { exact: false }),
+    ).toBeVisible();
+    await expect(
+      history.queryByRole("link", { name: missingEvent }),
+    ).not.toBeInTheDocument();
+    await expect(
+      history.getByRole("link", { name: "Accepted the plan sheet, version 2" }),
+    ).toBeVisible();
+    await userEvent.click(history.getByRole("button", { name: "Copy link" }));
+    const fallback = await page.findByLabelText("Chapter link to copy by hand");
+    const href =
+      requiredFixture(
+        basedRouteHref("/product/team", "goal_live", {
+          namespace: world.org.slug,
+          space: "crew",
+          key: "G-1",
+        }),
+        "Crew launch live view",
+      ) + "?at=ch2";
+    await expect(fallback).toHaveTextContent(href);
+    await expect(chapterClipboard.writes).toEqual([href]);
   },
 };
