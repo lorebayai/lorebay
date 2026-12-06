@@ -201,7 +201,8 @@ export const ChapterWithUnavailableEventCopyRefused: Story = {
     const history = within(
       await page.findByRole("region", { name: "History" }),
     );
-    const missingEvent = "Delivered the plan sheet and asked Miles to read it";
+    const missingEvent =
+      "Checked “Plan limits match the shipped plan sheet” and found a difference";
     await expect(
       history.getByText(missingEvent, { exact: false }),
     ).toBeVisible();
@@ -209,7 +210,7 @@ export const ChapterWithUnavailableEventCopyRefused: Story = {
       history.queryByRole("link", { name: missingEvent }),
     ).not.toBeInTheDocument();
     await expect(
-      history.getByRole("link", { name: "Accepted the plan sheet, version 2" }),
+      history.getByRole("link", { name: "Ended the Fleet-only rewrite" }),
     ).toBeVisible();
     await userEvent.click(history.getByRole("button", { name: "Copy link" }));
     const fallback = await page.findByLabelText("Chapter link to copy by hand");
@@ -221,7 +222,7 @@ export const ChapterWithUnavailableEventCopyRefused: Story = {
           key: "G-1",
         }),
         "Crew launch live view",
-      ) + "?at=ch2";
+      ) + "?at=ch3";
     await expect(fallback).toHaveTextContent(href);
     await expect(chapterClipboard.writes).toEqual([href]);
   },
