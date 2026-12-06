@@ -38,7 +38,7 @@ export const waysInStates = {
   "sign-in:errors": "Errors at the fields",
   "sign-in:wrong": "Wrong password",
   "sign-in:uses-google": "Uses Google (reads the same)",
-  "sign-in:unconfirmed": "Confirm your email first",
+  "sign-in:unconfirmed": "Unconfirmed address",
   "sign-in:unconfirmed-sent": "Confirmation link sent again",
   "sign-in:rate": "Too many tries",
   "sign-in:provider": "GitHub shares no address",

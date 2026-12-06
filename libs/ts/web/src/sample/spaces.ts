@@ -208,12 +208,7 @@ export function initialSpaces(state: string, worst: boolean): Space[] {
       return space;
     })
     .filter((space) => space.joined || space.visibility === "Open");
-  if (
-    ["space-limit", "limit-member", "three", "limit", "limit-owner"].includes(
-      state,
-    )
-  )
-    return [...memberSpaces, archivedSpace];
+  if (state === "three") return [...memberSpaces, archivedSpace];
 
   const discoverable = [
     state === "joined" || state === "joined-switcher"

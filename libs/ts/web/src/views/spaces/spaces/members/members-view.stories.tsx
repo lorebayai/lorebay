@@ -213,12 +213,12 @@ export const DelegatedAddPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const PersonalAccount: Story = {
+export const PersonalNamespace: Story = {
   name: "Members in a personal namespace",
   args: { state: "personal" },
 };
 
-export const PersonalAccountPhone: Story = {
+export const PersonalNamespacePhone: Story = {
   name: "Members in a personal namespace on a phone",
   args: { state: "personal", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },

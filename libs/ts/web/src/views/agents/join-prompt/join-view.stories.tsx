@@ -15,6 +15,10 @@ import { JoinFlow, type ToolConnection } from "./join-view";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, waitFor, within } from "storybook/test";
 import { PeopleAgentsStory } from "../../../sample/people-agents-story";
+import { personalSpaceNamespace } from "../../../sample/personal-space";
+import { sampleBases } from "../../../sample/ways-in";
+import { Button } from "@lorebay/ui/button";
+import { FrameWebBase } from "../../../shell/app-frame";
 
 const meta = {
   title: "Agents/Join prompt/Join and connect",
@@ -253,6 +257,161 @@ function ThreeTools({ view = "connect" }: { view?: "prompt" | "connect" }) {
 export const ConnectThreeTools: Story = {
   name: "Connect a tool, three tools",
   render: () => <ThreeTools />,
+};
+
+function CustomServerJoin() {
+  const [server, setServer] = useState(agentServer);
+  const [toolId, setToolId] = useState<string>();
+  const [connector, setConnector] = useState(true);
+  const tools = joinTools(server, personalSpaceNamespace);
+  const target = { id: "", name: personalSpaceNamespace.name, prompt: "" };
+  return (
+    <FrameWebBase.Provider value={sampleBases.web}>
+      <Button
+        onClick={() => {
+          setConnector(!connector);
+        }}
+      >
+        {connector ? "Withhold connector link" : "Restore connector link"}
+      </Button>
+      <JoinFlow
+        view="connect"
+        target={target}
+        targets={[target]}
+        namespace={personalSpaceNamespace.name}
+        navigation={{
+          namespace: world.me.personal,
+          restrictedTo: connector ? undefined : [],
+        }}
+        tools={tools}
+        tool={tools.find(({ id }) => id === toolId)}
+        onToolChange={setToolId}
+        connected={false}
+        phone={false}
+        offline={false}
+        connection="ready"
+        server={server}
+        onServerChange={setServer}
+        onCheck={action("Check connection")}
+        onConnectStart={action("Start connection")}
+        onAdmin={action("Wait for admin")}
+        onTargetChange={action("Choose space")}
+        onConnect={action("Connect tool")}
+        onViewChange={action("Open join prompt")}
+        onClose={action("Close join prompt")}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+const commandCopy = trackClipboardRefusal();
+
+export const ConnectToAnotherServer: Story = {
+  name: "Connect tools to another server",
+  render: () => <CustomServerJoin />,
+  beforeEach: commandCopy.beforeEach,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const namespace = world.me.personal;
+    const admin = { name: "Open the admin instructions" };
+    const choose = async (name: string) => {
+      await userEvent.click(await page.findByRole("button", { name }));
+    };
+    await userEvent.click(
+      await page.findByText("Advanced · Use another server"),
+    );
+    const input = page.getByRole("textbox", { name: "Server address" });
+    async function setServer(value: string) {
+      await userEvent.clear(input);
+      if (value) {
+        await userEvent.click(input);
+        await userEvent.paste(value);
+      }
+      await expect(input).toHaveValue(value);
+    }
+    async function chat(name: string, address: string, url: string) {
+      await choose(name);
+      await expect(page.getByText(address, { exact: true })).toBeVisible();
+      await choose("Can’t add connectors?");
+      await expect(page.getByRole("link", admin)).toHaveAttribute("href", url);
+    }
+    const connector = (origin: string, tool: string) =>
+      `${origin}/auth/connector/${tool}?namespace=${namespace}`;
+    const origin = "https://team.example";
+    const address = `${origin}/${namespace}`;
+    function codingCommands(argument: string) {
+      return [
+        ["Codex", `codex mcp add lorebay --url ${argument}`],
+        ["Cursor", `lorebay connect --tool cursor --server ${argument}`],
+        [
+          "Copilot CLI",
+          `lorebay connect --tool copilot-cli --server ${argument}`,
+        ],
+        [
+          "Gemini CLI",
+          `lorebay connect --tool gemini-cli --server ${argument}`,
+        ],
+        ["Claude Code", "claude plugin install lorebay"],
+      ] as const;
+    }
+    for (const value of ["team.example", origin, `${origin}/`]) {
+      await setServer(value);
+      await chat("Claude app", address, connector(origin, "claude"));
+      await choose("Withhold connector link");
+      await expect(page.queryByRole("link", admin)).not.toBeInTheDocument();
+      await choose("Restore connector link");
+      await expect(page.getByRole("link", admin)).toHaveAttribute(
+        "href",
+        connector(origin, "claude"),
+      );
+      await chat("ChatGPT", address, connector(origin, "chatgpt"));
+      await choose("Other compatible tool");
+      await expect(page.getByText(address, { exact: true })).toBeVisible();
+      for (const [label, command] of codingCommands(`'${address}'`)) {
+        await choose(label);
+        await expect(page.getByText(command, { exact: true })).toBeVisible();
+      }
+    }
+    const ipv6 = "https://[::1]:3000";
+    const path = `${origin}/a'b&c`;
+    await setServer(ipv6);
+    await chat("Claude app", `${ipv6}/${namespace}`, connector(ipv6, "claude"));
+    for (const [server, argument] of [
+      [ipv6, `'${ipv6}/${namespace}'`],
+      [path, `'${origin}/a'\\''b&c/${namespace}'`],
+    ] as const) {
+      await setServer(server);
+      await choose("Other compatible tool");
+      await expect(
+        page.getByText(`${server}/${namespace}`, { exact: true }),
+      ).toBeVisible();
+      const expected = codingCommands(argument);
+      const previousCopies = commandCopy.writes.length;
+      for (const [label, command] of expected) {
+        await choose(label);
+        await expect(page.getByText(command, { exact: true })).toBeVisible();
+        await choose("Copy the command");
+        const manual = await page.findByLabelText("Text to copy by hand");
+        await expect(manual.textContent).toBe(command);
+      }
+      await expect(commandCopy.writes.slice(previousCopies)).toEqual(
+        expected.map(([, command]) => command),
+      );
+    }
+    const defaultAddress = `${sampleBases.mcp}/${namespace}`;
+    for (const value of ["", agentServer, `${sampleBases.web}/`]) {
+      await setServer(value);
+      await chat(
+        "Claude app",
+        defaultAddress,
+        connector(sampleBases.web, "claude"),
+      );
+      await choose("Other compatible tool");
+      await expect(
+        page.getByText(defaultAddress, { exact: true }),
+      ).toBeVisible();
+    }
+  },
 };
 
 const claude = joinTools(agentServer).find((tool) => tool.id === "claude-app");

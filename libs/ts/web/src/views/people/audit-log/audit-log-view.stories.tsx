@@ -23,7 +23,7 @@ const priya = {
   ...requiredFixture(person("priya"), "Priya Nair"),
   former: true,
 };
-const dana = requiredFixture(person("dana"), "Dana Kim");
+const dana = requiredFixture(person("dana"), "Dana Brooks");
 const quill = requiredFixture(
   world.agents.find(({ id }) => id === "quill"),
   "Quill",

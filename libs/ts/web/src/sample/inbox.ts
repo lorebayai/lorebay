@@ -1089,8 +1089,6 @@ export const inboxStates = {
   offline: "Offline · picks held",
   "no-access": "No Inbox access",
   "worst-case": "Worst case",
-  "namespace-one": "Shell · one organization",
-  "namespace-many": "Shell · several organizations",
   "space-switcher": "Shell · space switcher",
   search: "Shell · search by key",
   "search-empty": "Shell · no search matches",
@@ -1181,7 +1179,6 @@ export function inboxPreset(state: string) {
     "hand-off",
     "answer-later",
     "read-only",
-    "over-free",
   ].includes(state);
 
   return { all, target, receipt, hasPane };

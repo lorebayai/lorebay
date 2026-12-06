@@ -302,8 +302,6 @@ export const JoinPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const PhoneView: Story = { name: "Phone", args: { state: "phone" } };
-
 export const PhoneViewPhone: Story = {
   name: "Phone",
   args: { state: "phone", phone: true },

@@ -130,11 +130,11 @@ export function AccountStoryPhone({ children }: { children: ReactNode }) {
 
 const previews = {
   light: new URL(
-    "../areas/account/accounts/appearance/inbox-light.jpg",
+    "../views/account/accounts/appearance/inbox-light.jpg",
     import.meta.url,
   ).href,
   dark: new URL(
-    "../areas/account/accounts/appearance/inbox-dark.jpg",
+    "../views/account/accounts/appearance/inbox-dark.jpg",
     import.meta.url,
   ).href,
 };

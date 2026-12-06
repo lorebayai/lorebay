@@ -801,15 +801,13 @@ export function InboxStory({
     : spaces;
   const sample = sharedFrame;
   const initialPanel =
-    state === "namespace-many" || state === "namespace-one"
-      ? "organizations"
-      : state === "space-switcher"
-        ? "spaces"
-        : state.startsWith("search")
-          ? "search"
-          : state.startsWith("shortcuts")
-            ? "shortcuts"
-            : undefined;
+    state === "space-switcher"
+      ? "spaces"
+      : state.startsWith("search")
+        ? "search"
+        : state.startsWith("shortcuts")
+          ? "shortcuts"
+          : undefined;
   const initialSearch =
     state === "search"
       ? "T-19"
@@ -960,7 +958,7 @@ export function InboxStory({
     searchGroups: linkedFrame?.searchGroups ?? sample.searchGroups,
     appearance: linkedFrame?.appearance ?? recordSession.previewAppearance,
     phoneNotificationsSummary: "Waiting on you · digest 8:00",
-    initialPanel: initialPanel === "organizations" ? undefined : initialPanel,
+    initialPanel,
     initialSearch,
   } satisfies Omit<InboxFrameOptions, "onSearchSelect"> &
     Pick<SettingsFrameData, "settingsNamespace">;

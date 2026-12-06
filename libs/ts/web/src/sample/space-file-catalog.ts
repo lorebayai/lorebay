@@ -215,7 +215,6 @@ export function nearStorage(state: string) {
     "near-limit-admin",
     "trim",
     "trimmed",
-    "payment-due",
     "storage-stop",
     "storage-trend",
   ].includes(state);

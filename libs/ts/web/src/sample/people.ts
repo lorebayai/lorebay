@@ -69,10 +69,16 @@ export function joinTools(
   server: string,
   namespace = { name: world.org.name, href: namespacePath },
 ): readonly JoinTool[] {
-  const origin = `https://${server || provider}`;
+  const host =
+    server
+      .trim()
+      .replace(/^https:\/\//iu, "")
+      .replace(/\/+$/u, "") || provider;
+  const origin = `https://${host}`;
   const namespaceId =
     matchRoute(namespace.href)?.params.namespace ?? world.org.slug;
-  const address = `${sampleBases.mcp}/${namespaceId}`;
+  const address = `${host === provider ? sampleBases.mcp : origin}/${namespaceId}`;
+  const commandAddress = "'" + address.replaceAll("'", "'\\''") + "'";
   const namespaceSlug = encodeURIComponent(namespaceId);
   const adminHref = (app: "claude" | "chatgpt") =>
     `${origin}${routePath("connector", { tool: app })}?namespace=${namespaceSlug}`;
@@ -99,7 +105,7 @@ export function joinTools(
       id: "codex",
       label: "Codex",
       kind: "coding",
-      command: `codex mcp add lorebay --url ${address}`,
+      command: `codex mcp add lorebay --url ${commandAddress}`,
     },
   ];
   return [
@@ -114,19 +120,19 @@ export function joinTools(
       id: "cursor",
       label: "Cursor",
       kind: "coding",
-      command: `lorebay connect --tool cursor --server ${address}`,
+      command: `lorebay connect --tool cursor --server ${commandAddress}`,
     },
     {
       id: "copilot-cli",
       label: "Copilot CLI",
       kind: "coding",
-      command: `lorebay connect --tool copilot-cli --server ${address}`,
+      command: `lorebay connect --tool copilot-cli --server ${commandAddress}`,
     },
     {
       id: "gemini-cli",
       label: "Gemini CLI",
       kind: "coding",
-      command: `lorebay connect --tool gemini-cli --server ${address}`,
+      command: `lorebay connect --tool gemini-cli --server ${commandAddress}`,
     },
     {
       id: "other",

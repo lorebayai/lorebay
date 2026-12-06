@@ -168,7 +168,7 @@ export const ConfirmFocused: Story = {
 };
 
 export const ReviewFocused: Story = {
-  name: "Short link",
+  name: "Review checks & confirm from a short link",
   render: () => <GoalShortLink review />,
   async play({ canvasElement }) {
     const page = within(canvasElement.ownerDocument.body);

@@ -393,14 +393,17 @@ function Roster({
   function copyPrompt(value: string) {
     const attempt = {};
     activeCopy.current = attempt;
-    void copyText(value)
-      .catch(() => {
+    void copyText(value).then(
+      () => {
+        if (activeCopy.current === attempt)
+          setCopyState({ scope: promptScope });
+        onCopyPrompt?.(value);
+      },
+      () => {
         if (activeCopy.current === attempt)
           setCopyState({ scope: promptScope, fallback: value });
-      })
-      .then(() => {
-        onCopyPrompt?.(value);
-      });
+      },
+    );
   }
   const taskHref = (
     href?: string,

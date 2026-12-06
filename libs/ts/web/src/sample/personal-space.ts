@@ -28,10 +28,6 @@ export const personalSpace = {
 
 export const personalSpaceAbout = "Collect notes from field research.";
 
-export function personalNoSpaceStory(phone: boolean) {
-  return `account-organizations-personal-namespace--no-space${phone ? "-phone" : ""}`;
-}
-
 export type PersonalStart = "field-notes" | "no-space" | "first-space";
 
 export const firstPersonalSpaceName = "Launch notes";
