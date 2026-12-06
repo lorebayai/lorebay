@@ -127,12 +127,12 @@ export const Phone: Story = {
 };
 
 export const PhoneFilters: Story = {
-  name: "Phone filters and mutes",
+  name: "Filters and mutes",
   args: { state: "phone-filters", activity: true },
 };
 
 export const PhoneFiltersPhone: Story = {
-  name: "Phone filters and mutes on a phone",
+  name: "Phone filters and mutes",
   args: { state: "phone-filters", phone: true, activity: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

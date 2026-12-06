@@ -2,12 +2,21 @@ import { sampleBases } from "./ways-in";
 import { useSampleCopy } from "./frame-search";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation } from "./frame";
-import type { FileActionSubject } from "../views/spaces/files/file-view/file-view";
+import {
+  FileView,
+  type FileActionSubject,
+} from "../views/spaces/files/file-view/file-view";
 import type { FileAction } from "../views/spaces/files/file-view/file-record";
 import type { FileActionResult } from "../views/spaces/files/file-view/file-view-activity";
 import { routePath } from "../routes";
 import { FrameWebBase } from "../shell/app-frame";
-import { basedRouteHref } from "../shell/route-navigation";
+import { allowedRouteHref, basedRouteHref } from "../shell/route-navigation";
+import { resolveFileSelection } from "./file-address";
+import {
+  intersectSampleRouteScope,
+  sampleRouteAddress,
+  SampleRouteScope,
+} from "./sample-destination";
 import type { LinkCardRecord } from "../views/spaces/files/link-card/link-card-view";
 import { overviewCatalogPins } from "./space-overview-widget-data";
 import { storyFilePinReadable } from "./story-pin-projection";
@@ -74,6 +83,7 @@ import {
   SpaceStoryLinks,
   type SpaceStoryContext,
   recordSpaceVerdict,
+  useRoutedSpaceFrame,
   useSpaceStoryNavigation,
   useSpaceStoryReader,
   useSpaceStorySession,
@@ -232,6 +242,7 @@ function catalogUsage({ versions, limits }: Catalog) {
 
 type FileStorySelection = {
   record?: string;
+  task?: string;
   version?: string;
   compare?: string;
   review?: string;
@@ -249,16 +260,23 @@ function SpaceFilesStory({
   phone = false,
 
   selection: initialSelection,
+  recordAddress,
   spaceContext,
 }: {
   state?: string;
   phone?: boolean;
 
   selection?: FileStorySelection;
+  recordAddress?: { href: string; onBack: () => void };
   spaceContext?: SpaceStoryContext;
 }) {
   const clipboard = useSampleCopy(phone);
   const webBase = useContext(FrameWebBase);
+  const routedFrame = useRoutedSpaceFrame();
+  const routeScope = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    routedFrame,
+  );
   const shortLink = basedRouteHref(webBase, "space_link", {
     token: "5pg7cm3w",
   });
@@ -304,7 +322,28 @@ function SpaceFilesStory({
         : { ...existing, [field]: next };
     });
   }
-  const [selection, setSelection] = useState(initialSelection ?? {});
+  function catalogueAddress(href: string) {
+    const url = new URL(href, sampleBases.web);
+    const file = Object.values(versions).find(
+      ({ record }) =>
+        fileHref(record.filename, record.task) === url.pathname ||
+        scopedFileHref(record) === url.pathname,
+    );
+    const physical =
+      file && resolveFileSelection(url.searchParams, file.versions);
+    if (!file || !physical) return;
+    return {
+      record: file.record.id,
+      version:
+        physical.version === undefined ? undefined : String(physical.version),
+      compare: physical.compare?.join(".."),
+    };
+  }
+  const [selection, setSelection] = useState<FileStorySelection>(() => ({
+    ...initialSelection,
+    ...(recordAddress &&
+      (catalogueAddress(recordAddress.href) ?? { record: "" })),
+  }));
   const [localFilters, setLocalFilters] = useState<FilterSelections>();
   const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(
     state === "phone-filters",
@@ -380,7 +419,7 @@ function SpaceFilesStory({
   };
   usePinAccess(linkSession.pins, pinSpace, pinReader, pinAccess);
   const canDelete =
-    !viewer &&
+    canAct &&
     authority.role !== "Contributor" &&
     !spaceContext?.archived &&
     (state !== "offline" || recovered);
@@ -529,6 +568,10 @@ function SpaceFilesStory({
     });
   }
   function close() {
+    if (recordAddress && !collectionHref) {
+      recordAddress.onBack();
+      return;
+    }
     const trail = selection.trail;
     if (reviewKey && trail) {
       openFile(
@@ -557,14 +600,14 @@ function SpaceFilesStory({
   }
   function navigate(href: string) {
     const url = new URL(href, "https://lorebay.example.com");
-    const record = allProjected.find(
-      (file) =>
-        scopedFileHref(file) === url.pathname ||
-        fileHref(file.filename, file.task) === url.pathname,
-    );
-    if (record) {
-      const requested = url.searchParams.get("v");
-      openFile(record.id, requested === null ? undefined : Number(requested));
+    const file = catalogueAddress(href);
+    if (file) {
+      setDialog(undefined);
+      address({ ...file, review: "" });
+      return;
+    }
+    if (!collectionHref) {
+      setDestination(href);
       return;
     }
     const review = url.pathname.match(/\/tasks\/(T-\d+)/u)?.[1];
@@ -799,12 +842,13 @@ function SpaceFilesStory({
         libraryCopy({ ...file, title: evidence.name }, copy, goal.key),
       );
   }
-  function libraryScope(selection: FilterSelections) {
-    const copies = selection.evidence?.includes("any")
+  function libraryScope(filters: FilterSelections) {
+    const copies = filters.evidence?.includes("any")
       ? [...proofCopies.values()]
       : libraryCopies;
     return copies.filter(
       (file) =>
+        (!selection.task || file.task === selection.task) &&
         (preset === "all" ||
           (preset === "pinned"
             ? file.pinned !== undefined &&
@@ -918,19 +962,33 @@ function SpaceFilesStory({
       },
     };
   }
+  const frame = {
+    ...sharedFrame,
+    ...currentSpaceFrame(linkSession, sharedFrame, spaceContext, reader),
+    ...routedFrame,
+    ...routeScope,
+    viewer: profile,
+  };
+  function navigatePublished(href: string) {
+    const target = sampleRouteAddress(webBase, href, routeScope);
+    if (target) navigate(target.href);
+  }
   const scope = {
-    navigation: sampleNavigation(
-      {
-        ...sharedFrame,
-        ...currentSpaceFrame(linkSession, sharedFrame, spaceContext, reader),
-      },
-      navigate,
-      canAct,
-    ),
+    navigation: sampleNavigation(frame, navigatePublished, canAct),
     namespace: world.org.slug,
     spaceId: pinSpace,
     spaceSlug: spaceContext?.slug ?? pinSpace,
   };
+  const collectionHref = allowedRouteHref(
+    webBase,
+    scope.navigation,
+    basedRouteHref(webBase, "files", {
+      namespace: scope.namespace,
+      space: scope.spaceSlug,
+    }),
+    "files",
+    { spaceId: pinSpace },
+  );
   const library: FilesPageViewProps["library"] =
     (mode && {
       ...scope,
@@ -1332,11 +1390,19 @@ function SpaceFilesStory({
     Number.isSafeInteger(compareTo)
       ? ([compareFrom, compareTo] as const)
       : undefined;
-  const file: FilesPageViewProps["file"] = selectedId
+  const unavailableRecord = Boolean(
+    recordAddress && !catalogueAddress(recordAddress.href),
+  );
+  const showFile = selectedId || unavailableRecord;
+  const file: FilesPageViewProps["file"] = showFile
     ? {
         ...scope,
         phone,
-        state: state === "offline" && !recovered ? "offline" : "ready",
+        state: unavailableRecord
+          ? "unknown"
+          : state === "offline" && !recovered
+            ? "offline"
+            : "ready",
         blockedReason: spaceContext?.archived
           ? "This space is archived."
           : undefined,
@@ -1354,8 +1420,13 @@ function SpaceFilesStory({
           restore: canEdit && !selected?.draft,
           delete: canDelete,
         },
-        origin: { label: "Back to Files", onBack: close },
-        onNavigate: navigate,
+        origin: collectionHref
+          ? { label: "Back to Files", onBack: close }
+          : recordAddress && {
+              label: "Back to previous page",
+              onBack: recordAddress.onBack,
+            },
+        onNavigate: navigatePublished,
         onAddress: onFileAddress,
         onDialog: setDialog,
         dialog,
@@ -2014,18 +2085,11 @@ function SpaceFilesStory({
     <SpaceStoryLinks navigate={setDestination}>
       <SampleAppFrame
         origin={{ session: linkSession, access, phone }}
-        {...sharedFrame}
-        {...currentSpaceFrame(
-          linkSession,
-          sharedFrame,
-          undefined,
-          profile.name,
-        )}
-        viewer={profile}
+        {...frame}
 
         area="spaces"
         spaceId={available ? "crew" : undefined}
-        section={available ? "files" : undefined}
+        section={available && collectionHref ? "files" : undefined}
         spacePageLayout={available}
         breadcrumb={
           available
@@ -2045,7 +2109,11 @@ function SpaceFilesStory({
       >
         {
           <>
-            <FilesPageView {...view} />
+            {file && !collectionHref ? (
+              <FileView {...file} />
+            ) : (
+              <FilesPageView {...view} />
+            )}
             {clipboard.fallback}
           </>
         }

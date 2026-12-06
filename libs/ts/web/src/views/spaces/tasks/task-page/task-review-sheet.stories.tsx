@@ -15,7 +15,8 @@ import { HomeTaskReview } from "../../../../sample/home-task-review";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import {
   intersectSampleRouteScope,
-  sampleNavigationAddress,
+  packageRouteAddress,
+  sampleRouteAddress,
   SampleRouteScope,
 } from "../../../../sample/sample-destination";
 import { contentWritable } from "../../../../sample/space-access";
@@ -46,12 +47,14 @@ type ReviewProps = {
   phone?: boolean;
   requestId?: string;
   retire?: Ref<() => void>;
+  withholdGoal?: boolean;
 };
 
 function CurrentReview({
   phone = false,
   requestId = "R-35",
   retire,
+  withholdGoal,
 }: ReviewProps) {
   const base = useContext(FrameWebBase);
   const inherited = useContext(SampleRouteScope);
@@ -83,10 +86,14 @@ function CurrentReview({
   );
   const scope = intersectSampleRouteScope(
     inherited,
-    retired ? { restrictedTo: afterRetirement } : undefined,
+    retired
+      ? { restrictedTo: afterRetirement }
+      : withholdGoal
+        ? { restrictedTo: ["task", "file"] }
+        : undefined,
   );
   function navigate(address: string) {
-    const target = sampleNavigationAddress(base, address, scope);
+    const target = packageRouteAddress(address, scope);
     if (target) setDestination(target.href);
   }
   return (
@@ -120,7 +127,10 @@ function CurrentReview({
             onClose={() => {
               setOpen(false);
             }}
-            onNavigate={navigate}
+            onNavigate={(address) => {
+              const target = sampleRouteAddress(base, address, scope);
+              if (target) navigate(target.href);
+            }}
             onVerdict={(verdict, version) => {
               setVerdicts((committed) => [...committed, { verdict, version }]);
             }}
@@ -203,12 +213,12 @@ export const ReviewSheetPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
   decorators: [
     (View) => (
-      <FrameWebBase.Provider value="/product/team">
+      <FrameWebBase.Provider value="/rowanfield/crew/files">
         <View />
       </FrameWebBase.Provider>
     ),
   ],
-  play: followGoal("/product/team"),
+  play: followGoal("/rowanfield/crew/files"),
 };
 
 export const ReviewSheetRetired: Story = {
@@ -284,6 +294,24 @@ export const DifferentHomeRequestRefused: Story = {
       sheet.queryByRole("button", {
         name: /Accept version|Request changes|Decline/u,
       }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const WithheldReviewGoal: Story = {
+  ...ReviewSheetPhone,
+  name: "The result review withholds its Goal link",
+  args: { phone: true, withholdGoal: true },
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const sheet = within(
+      await page.findByRole("dialog", { name: "Review result" }),
+    );
+    await expect(
+      await sheet.findByRole("heading", { name: "Crew FAQ and emails" }),
+    ).toBeVisible();
+    await expect(
+      sheet.queryByRole("link", { name: "Crew launch" }),
     ).not.toBeInTheDocument();
   },
 };

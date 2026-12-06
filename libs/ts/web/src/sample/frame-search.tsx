@@ -13,6 +13,7 @@ import type { CommandPaletteItem } from "@lorebay/ui/command-palette";
 import { world } from "@lorebay/ui/story-data";
 import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { copyText } from "../shell/copy-text";
+import { routeIsVisible } from "../shell/route-navigation";
 import { ActionDialog } from "../shell/dialog-parts";
 import { isReleased } from "../release";
 import {
@@ -229,7 +230,7 @@ type SearchOwner = Parameters<typeof scopedStorySearch>[0] &
 export function withStorySearch<T extends SearchOwner>(
   frame: T,
   openRecord = frame.onNavigate,
-  onCopyJoin?: (prompt: string) => void,
+  onCopyJoin?: () => void,
 ) {
   return {
     ...frame,
@@ -247,7 +248,7 @@ export function withStorySearch<T extends SearchOwner>(
     }),
     onSearchSelect: (item: CommandPaletteItem) => {
       if (item.id === "join-prompt") {
-        onCopyJoin?.(crewJoinPrompt());
+        onCopyJoin?.();
       } else if (isFrameSearchItem(item)) {
         (item.id.startsWith("setting:") ? frame.onNavigate : openRecord)(
           item.href,
@@ -368,7 +369,27 @@ export function SampleAppFrame({
     { rawFrame: !scope, origin },
   );
   const { frame } = me;
-  const [manualPrompt, setManualPrompt] = useState<string>();
+  const settings = me.session.settings;
+  const crewPrompt =
+    matchRoute(frame.namespace.href)?.params.namespace === world.org.slug &&
+    frame.spaces.some(({ id }) => id === "crew") &&
+    routeIsVisible(frame, "space") &&
+    origin?.access?.availability !== "offline" &&
+    !settings?.archived &&
+    !settings?.deleted
+      ? crewJoinPrompt(settings)
+      : undefined;
+  const clipboard = useSampleCopy(
+    origin?.phone ?? false,
+    crewPrompt &&
+      [
+        frame.namespace.href,
+        frame.viewer.email,
+        settings?.slug,
+        crewPrompt,
+      ].join("\n"),
+    { title: "Copy the join prompt", label: "Join prompt" },
+  );
   function retainLink(href: string) {
     if (href !== retainHref) return false;
     me.openRecord(href);
@@ -398,11 +419,11 @@ export function SampleAppFrame({
                 withStorySearch(
                   { ...frame, onNavigate: navigate },
                   openRecord ?? me.openRecord,
-                  (prompt) => {
-                    void copyText(prompt).catch(() => {
-                      setManualPrompt(prompt);
-                    });
-                  },
+                  crewPrompt
+                    ? () => {
+                        void clipboard.copy(crewPrompt);
+                      }
+                    : undefined,
                 ),
                 webBase,
               )}
@@ -412,23 +433,16 @@ export function SampleAppFrame({
         </SampleFrameReplaced.Provider>
       </Activity>
       {me.active ? me.page : me.record}
-      {manualPrompt && (
-        <ActionDialog
-          title="Copy the join prompt"
-          backLabel="Close"
-          phone={origin?.phone ?? false}
-          onClose={() => {
-            setManualPrompt(undefined);
-          }}
-        >
-          <ManualCopy value={manualPrompt} label="Join prompt" />
-        </ActionDialog>
-      )}
+      {clipboard.fallback}
     </>
   );
 }
 
-export function useSampleCopy(phone: boolean, scope?: string) {
+export function useSampleCopy(
+  phone: boolean,
+  scope?: string,
+  { title = "Copy this text", label = "Text to copy" } = {},
+) {
   const [copyScope, setCopyScope] = useState(scope);
   const [manual, setManual] = useState<string>();
   const current = useRef<object | undefined>(undefined);
@@ -456,14 +470,14 @@ export function useSampleCopy(phone: boolean, scope?: string) {
     copy,
     fallback: manual && copyScope === scope && (
       <ActionDialog
-        title="Copy this text"
+        title={title}
         backLabel="Close"
         phone={phone}
         onClose={() => {
           setManual(undefined);
         }}
       >
-        <ManualCopy value={manual} label="Text to copy" />
+        <ManualCopy value={manual} label={label} />
       </ActionDialog>
     ),
   };

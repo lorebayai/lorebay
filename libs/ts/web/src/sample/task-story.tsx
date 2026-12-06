@@ -1,6 +1,13 @@
 "use client";
 
-import { SampleRouteScope } from "./sample-destination";
+import {
+  intersectSampleRouteScope,
+  SampleRouteScope,
+} from "./sample-destination";
+import { FrameWebBase } from "../shell/app-frame";
+import { allowedRouteHref } from "../shell/route-navigation";
+import { SpaceStorySession } from "./story-session";
+import type { DecisionDetails } from "../views/spaces/requests/request";
 import { sampleNavigation } from "./frame";
 import { routePath } from "../routes";
 
@@ -41,6 +48,7 @@ import {
   sampleRequestConnections,
 } from "./request-chat";
 import {
+  roomTaskRecords,
   SpaceStoryDestination,
   SpaceStoryLinks,
   useSpaceStoryNavigation,
@@ -63,6 +71,7 @@ import {
   reviewPermissions,
   taskVerdictHistory,
   taskVerdictPartyMark,
+  taskVerdictReason,
   taskWithRecordedVerdict,
   webTaskVerdict,
   type TaskAuthority,
@@ -98,7 +107,12 @@ type TaskReaderFrame = Pick<
   React.ComponentProps<typeof SampleAppFrame>,
   "viewer" | "spaces" | "counts"
 > &
-  Partial<Pick<React.ComponentProps<typeof SampleAppFrame>, "searchGroups">>;
+  Partial<
+    Pick<
+      React.ComponentProps<typeof SampleAppFrame>,
+      "searchGroups" | "released" | "restrictedTo"
+    >
+  >;
 
 export function compactTaskPrompt(task: Task, reader: string) {
   if (task.status === "canceled" && task.key === "T-33") {
@@ -308,14 +322,16 @@ function TaskScenario({ state, phone = false, draftAddress }: TaskStoryProps) {
     navigateDestination(href);
   }
   return focusedOpen ? (
-    <TaskState
-      key={active}
-      state={active}
-      {...{ phone, started, shortcuts, setShortcuts, navigate, draftAddress }}
-      onCloseFocus={() => {
-        setFocusedOpen(false);
-      }}
-    />
+    <SpaceStorySession.Provider value={session}>
+      <TaskState
+        key={active}
+        state={active}
+        {...{ phone, started, shortcuts, setShortcuts, navigate, draftAddress }}
+        onCloseFocus={() => {
+          setFocusedOpen(false);
+        }}
+      />
+    </SpaceStorySession.Provider>
   ) : (
     <div className={styles.launch}>
       <Button
@@ -848,7 +864,11 @@ function TaskState({
   const addressUnavailable =
     availability === "no-access" || availability === "not-found";
   const baseFrame = sharedFrame;
-  const routeScope = useContext(SampleRouteScope);
+  const routeScope = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    record?.readerFrame,
+  );
+  const webBase = useContext(FrameWebBase);
   const frame = {
     ...baseFrame,
     ...record?.readerFrame,
@@ -931,6 +951,26 @@ function TaskState({
             }[resultKind(result)],
           }
     : undefined;
+  const navigation = sampleNavigation(frame, navigate, canAnswer);
+  const duplicateTaskKeys =
+    storySession &&
+    new Set(
+      roomTaskRecords(storySession, scene.spaceId).flatMap((candidate) =>
+        candidate.spaceId === scene.spaceId &&
+        candidate.id &&
+        candidate.key !== scene.key &&
+        allowedRouteHref(webBase, navigation, candidate.href, "task", {
+          spaceId: scene.spaceId,
+          params: {
+            namespace: world.org.slug,
+            space: scene.space,
+            key: candidate.key,
+          },
+        })
+          ? [candidate.key]
+          : [],
+      ),
+    );
   const taskView = (
     <TaskPageView
       {...sample}
@@ -940,7 +980,8 @@ function TaskState({
       namespace={world.org.slug}
       spaceId={scene.spaceId}
       spaceSlug={scene.space}
-      navigation={sampleNavigation(frame, navigate, canAnswer)}
+      navigation={navigation}
+      duplicateTaskKeys={duplicateTaskKeys}
       documents={sample.documents.filter(({ id }) => !deletedDocs.has(id))}
       scene={scene}
       embedded={embedded}
@@ -1105,7 +1146,8 @@ function TaskState({
         }
         setVersionSeen(true);
       }}
-      onVerdict={(next, openVersion, reason) => {
+      onVerdict={(next, openVersion, note, details) => {
+        const reason = note ?? taskVerdictReason(details);
         if (historical || sample.stale || openVersion !== version) {
           setVersionSeen(true);
           return false;
@@ -1115,7 +1157,7 @@ function TaskState({
           (verdictBasis.status !== readBasis.status ||
             verdictBasis.waiter !== readBasis.waiter ||
             verdictBasis.decision !== readBasis.decision ||
-            !record.onVerdict(next, openVersion, reason))
+            !record.onVerdict(next, openVersion, reason, details))
         )
           return false;
         if (!record) {
@@ -1160,7 +1202,7 @@ function TaskState({
           if (prior) setLocalPriorVerdicts((earlier) => [prior, ...earlier]);
         }
         setLocalVerdict(
-          webTaskVerdict(next, scene.viewer, scene.sponsor, reason),
+          webTaskVerdict(next, scene.viewer, scene.sponsor, reason, details),
         );
         setDecidedNow(true);
         return true;
@@ -1341,6 +1383,7 @@ export type AddressedTaskVerdict = (
   verdict: Verdict,
   version: number,
   note?: string,
+  details?: DecisionDetails,
 ) => boolean;
 
 export type AddressedTaskTested = (
@@ -1447,10 +1490,10 @@ export function AddressedTaskStory({
       }
       onClose={onBack}
       navigate={onNavigate}
-      onVerdict={(verdict, version, note) => {
+      onVerdict={(verdict, version, note, details) => {
         if (!mayGiveTaskVerdict(task, authority, verdict, version, note))
           return false;
-        return onVerdict?.(task.key, verdict, version, note) ?? false;
+        return onVerdict?.(task.key, verdict, version, note, details) ?? false;
       }}
     />
   );

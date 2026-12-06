@@ -19,7 +19,7 @@ import {
   type SpaceAccess,
 } from "./space-access";
 import { partnerSpace } from "./story-account";
-import { useSpaceStorySession } from "./story-session";
+import { useSpaceStorySession, type StorySession } from "./story-session";
 import { activeCrewAgents } from "./space-story-route";
 import type { TaskReviewSession } from "./task-story";
 import css from "./space-menu.module.css";
@@ -41,12 +41,18 @@ export function spaceMemberCounts(
   };
 }
 
-function joinTarget(spaceId: string) {
+function joinTarget(spaceId: string, settings: StorySession["settings"]) {
   if (spaceId === partnerSpace.id)
     return { ...partnerSpace, prompt: partnerJoinPrompt };
   const target = joinTargets().find(({ id }) => id === spaceId);
   return target?.id === "crew"
-    ? { ...target, prompt: crewJoinPrompt() }
+    ? settings?.archived || settings?.deleted
+      ? undefined
+      : {
+          ...target,
+          name: settings?.name ?? target.name,
+          prompt: crewJoinPrompt(settings),
+        }
     : target;
 }
 
@@ -90,9 +96,9 @@ export function useSpaceMenu({
   const [toolId, setToolId] = useState<string | undefined>("claude-code");
   const [connected, setConnected] = useState(true);
   const [server, setServer] = useState("");
-  const target = join?.target ?? joinTarget(spaceId);
-  const tools = joinTools(server, join?.namespace);
   const story = useSpaceStorySession();
+  const target = join?.target ?? joinTarget(spaceId, story.settings);
+  const tools = joinTools(server, join?.namespace);
   const connectedAgentIds =
     spaceId === "crew"
       ? activeCrewAgents(story).map(({ id }) => id)
@@ -103,7 +109,7 @@ export function useSpaceMenu({
       session.state ?? initialMemberState("menu-members", access, spaceId),
       connectedAgentIds,
     );
-  const active = visible && target !== undefined;
+  const active = visible && target;
 
   function open(next: "members" | "leave") {
     if (goalSnapshot)
@@ -162,11 +168,11 @@ export function useSpaceMenu({
       />
     ) : undefined,
     overlay:
-      joining && target ? (
+      joining && active ? (
         <div className={css.join} data-phone={phone || undefined}>
           <JoinFlow
-            targets={[target]}
-            target={target}
+            targets={[active]}
+            target={active}
             namespace={join?.namespace.name ?? "Rowanfield"}
             phone={phone}
             primary

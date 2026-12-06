@@ -1,4 +1,6 @@
 "use client";
+
+import type { DecisionDetails } from "../views/spaces/requests/request";
 import { sampleNavigation } from "./frame";
 import { matchRoute, routePath } from "../routes";
 
@@ -559,6 +561,7 @@ function TasksListScenario({
     verdict: Verdict,
     version: number,
     note?: string,
+    details?: DecisionDetails,
   ) {
     const current = tasks.find(({ key }) => key === id);
     if (
@@ -567,7 +570,13 @@ function TasksListScenario({
       !mayGiveTaskVerdict(current, authority, verdict, version, note)
     )
       return false;
-    const recorded = webTaskVerdict(verdict, reader, current.sponsor, note);
+    const recorded = webTaskVerdict(
+      verdict,
+      reader,
+      current.sponsor,
+      note,
+      details,
+    );
     if (space !== "crew" && !memberSession)
       setData((prior) => ({
         ...prior,
@@ -1263,8 +1272,8 @@ function TasksListScenario({
                         ? access
                         : { ...access, availability: "read-only" },
                     )}
-                    onVerdict={(verdict, version, note) =>
-                      commit(task.key, verdict, version, note)
+                    onVerdict={(verdict, version, note, details) =>
+                      commit(task.key, verdict, version, note, details)
                     }
                   />
                   <ConfirmDialogPresence

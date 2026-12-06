@@ -1,3 +1,7 @@
+import { expect, within } from "storybook/test";
+import { routePath, type RouteId } from "../../../../routes";
+import { SampleRouteScope } from "../../../../sample/sample-destination";
+import { FrameWebBase } from "../../../../shell/app-frame";
 import { FeedStory } from "../../../../sample/feed-story";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 
@@ -9,9 +13,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-function story(state: string, name: string, phone = false): Story {
+function story(state: string, phone = false): Story {
   return {
-    name,
     args: { state, phone },
     globals: phone
       ? { viewport: { value: "phone", isRotated: false } }
@@ -19,145 +22,194 @@ function story(state: string, name: string, phone = false): Story {
   };
 }
 export const CaughtUp: Story = {
-  ...story("caught-up", "Caught up"),
+  ...story("caught-up"),
   name: "Caught up",
 };
 export const CaughtUpPhone: Story = {
-  ...story("caught-up", "Caught up · phone", true),
+  ...story("caught-up", true),
   name: "Caught up · phone",
 };
 export const Default: Story = {
-  ...story("default", "Unseen first"),
+  ...story("default"),
   name: "Unseen first",
 };
 export const DefaultPhone: Story = {
-  ...story("default", "Unseen first · phone", true),
+  ...story("default", true),
   name: "Unseen first · phone",
 };
 export const Earlier: Story = {
-  ...story("earlier", "Earlier"),
+  ...story("earlier"),
   name: "Earlier",
 };
 export const EarlierPhone: Story = {
-  ...story("earlier", "Earlier · phone", true),
+  ...story("earlier", true),
   name: "Earlier · phone",
 };
 export const Empty: Story = {
-  ...story("empty", "No activity"),
+  ...story("empty"),
   name: "No activity",
 };
 export const EmptyPhone: Story = {
-  ...story("empty", "No activity · phone", true),
+  ...story("empty", true),
   name: "No activity · phone",
 };
 export const Filtered: Story = {
-  ...story("filtered", "Filtered"),
+  ...story("filtered"),
   name: "Filtered",
 };
 export const FilteredPhone: Story = {
-  ...story("filtered", "Filtered · phone", true),
+  ...story("filtered", true),
   name: "Filtered · phone",
 };
 export const Loading: Story = {
-  ...story("loading", "Loading"),
+  ...story("loading"),
   name: "Loading",
 };
 export const LoadingPhone: Story = {
-  ...story("loading", "Loading · phone", true),
+  ...story("loading", true),
   name: "Loading · phone",
 };
-export const Muted: Story = { ...story("muted", "Muted"), name: "Muted" };
+export const Muted: Story = { ...story("muted"), name: "Muted" };
 export const MutedPhone: Story = {
-  ...story("muted", "Muted · phone", true),
+  ...story("muted", true),
   name: "Muted · phone",
 };
 export const NewWhileReading: Story = {
-  ...story("new-while-reading", "New while reading"),
+  ...story("new-while-reading"),
   name: "New while reading",
 };
 export const NewWhileReadingPhone: Story = {
-  ...story("new-while-reading", "New while reading · phone", true),
+  ...story("new-while-reading", true),
   name: "New while reading · phone",
 };
 export const NoAccess: Story = {
-  ...story("no-access", "No access"),
+  ...story("no-access"),
   name: "No access",
 };
 export const NoAccessPhone: Story = {
-  ...story("no-access", "No access · phone", true),
+  ...story("no-access", true),
   name: "No access · phone",
 };
 export const NotFound: Story = {
-  ...story("not-found", "Not found"),
+  ...story("not-found"),
   name: "Not found",
 };
 export const NotFoundPhone: Story = {
-  ...story("not-found", "Not found · phone", true),
+  ...story("not-found", true),
   name: "Not found · phone",
 };
 export const Offline: Story = {
-  ...story("offline", "Offline"),
+  ...story("offline"),
   name: "Offline",
 };
 export const OfflinePhone: Story = {
-  ...story("offline", "Offline · phone", true),
+  ...story("offline", true),
   name: "Offline · phone",
 };
 export const OneSpace: Story = {
-  ...story("one-space", "One space"),
+  ...story("one-space"),
   name: "One space",
 };
 export const OneSpacePhone: Story = {
-  ...story("one-space", "One space · phone", true),
+  ...story("one-space", true),
   name: "One space · phone",
 };
-export const Phone: Story = { ...story("phone", "Phone", true), name: "Phone" };
+export const Phone: Story = { ...story("phone", true), name: "Phone" };
 export const PhoneFilters: Story = {
-  ...story("phone-filters", "Phone filters and mutes", true),
+  ...story("phone-filters", true),
   name: "Phone filters and mutes",
 };
 export const PhoneFiltersPhone: Story = {
-  ...story("phone-filters", "Phone filters and mutes · phone", true),
+  ...story("phone-filters", true),
   name: "Phone filters and mutes · phone",
 };
 export const ReadOnly: Story = {
-  ...story("read-only", "Read-only hold"),
+  ...story("read-only"),
   name: "Read-only hold",
 };
 export const ReadOnlyPhone: Story = {
-  ...story("read-only", "Read-only hold · phone", true),
+  ...story("read-only", true),
   name: "Read-only hold · phone",
 };
 export const Record: Story = {
-  ...story("record", "Opened change"),
+  ...story("record"),
   name: "Opened change",
 };
 export const RecordPhone: Story = {
-  ...story("record", "Opened change · phone", true),
+  ...story("record", true),
   name: "Opened change · phone",
 };
 export const WorstCase: Story = {
-  ...story("worst-case", "Worst case"),
+  ...story("worst-case"),
   name: "Worst case",
 };
 export const WorstCasePhone: Story = {
-  ...story("worst-case", "Worst case · phone", true),
+  ...story("worst-case", true),
   name: "Worst case · phone",
 };
-export const Feed: Story = { ...story("default", "Feed"), name: "Feed" };
+export const Feed: Story = { ...story("default"), name: "Feed" };
 export const MoreThanFiftyUnseenCards: Story = {
-  ...story("unseen-cap", "More than 50 unseen cards"),
+  ...story("unseen-cap"),
   name: "More than 50 unseen cards",
 };
 export const MoreThanFiftyUnseenCardsPhone: Story = {
-  ...story("unseen-cap", "More than 50 unseen cards on a phone", true),
+  ...story("unseen-cap", true),
   name: "More than 50 unseen cards on a phone",
 };
 export const FiftyUnseenCards: Story = {
-  ...story("fifty-unseen", "50 unseen cards"),
+  ...story("fifty-unseen"),
   name: "50 unseen cards",
 };
 export const FiftyUnseenCardsPhone: Story = {
-  ...story("fifty-unseen", "50 unseen cards on a phone", true),
+  ...story("fifty-unseen", true),
   name: "50 unseen cards on a phone",
+};
+
+const overlappingBase = "/rowanfield/crew/files";
+const feedGoal = routePath("goal", {
+  namespace: "rowanfield",
+  space: "crew",
+  key: "G-1",
+});
+
+function MountedFeed({ routes }: { routes?: readonly RouteId[] }) {
+  return (
+    <FrameWebBase.Provider value={overlappingBase}>
+      <SampleRouteScope.Provider value={{ restrictedTo: routes }}>
+        <FeedStory state="record" />
+      </SampleRouteScope.Provider>
+    </FrameWebBase.Provider>
+  );
+}
+
+export const FeedOpensGoalAtMountedBase: Story = {
+  name: "Open the selected Feed Goal at a mounted address",
+  render: () => <MountedFeed />,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const goal = await page.findByRole("link", { name: "View goal" });
+    await expect(goal).toHaveAttribute("href", overlappingBase + feedGoal);
+    await userEvent.click(goal);
+    await expect(
+      await page.findByRole("heading", { name: "Crew launch" }),
+    ).toBeVisible();
+    await expect(goal).not.toBeInTheDocument();
+  },
+};
+
+export const FeedWithholdsGoal: Story = {
+  name: "The selected Feed change keeps its facts without Goal links",
+  render: () => <MountedFeed routes={["feed", "file"]} />,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText(/The FAQ matches the new user limit/u),
+    ).toBeVisible();
+    await expect(
+      page.queryByRole("link", { name: "View goal" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      page.queryByRole("link", { name: "Goal history" }),
+    ).not.toBeInTheDocument();
+  },
 };

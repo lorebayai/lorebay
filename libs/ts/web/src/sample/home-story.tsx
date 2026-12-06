@@ -53,10 +53,12 @@ import {
 } from "./request-chat";
 import { SpaceStoryDestination, SpaceStoryLinks } from "./space-story-route";
 import { SpaceStorySession } from "./story-session";
+import { taskVerdictReason } from "./space-tasks";
 import {
   isSampleDestination,
   SampleRouteScope,
   sampleNavigationAddress,
+  sampleRouteAddress,
 } from "./sample-destination";
 
 type State = keyof typeof states;
@@ -175,20 +177,6 @@ function keepDecisions(key: string, next: Decisions) {
     sessionStorage.setItem(key, stored.toString());
   } catch {
     return;
-  }
-}
-
-function reviewReceiptReason(details?: DecisionDetails) {
-  if (details?.reason !== undefined) return details.reason;
-  switch (details?.reasonChoice) {
-    case "not_needed":
-      return "Not needed";
-    case "wrong_approach":
-      return "Wrong approach";
-    case "duplicate":
-      return details.reasonText
-        ? `Duplicate of ${details.reasonText}`
-        : undefined;
   }
 }
 
@@ -384,6 +372,11 @@ function HomeScenario({
     setHref(target.href);
   }
 
+  function navigatePublished(address: string) {
+    const target = sampleRouteAddress(webBase, address, routeScope);
+    if (target) navigate(target.href);
+  }
+
   function answer(
     request: Request,
     label: string,
@@ -426,7 +419,7 @@ function HomeScenario({
       receipt: [
         `${verb} ${label}`,
         details?.version ? `version ${String(details.version)}` : undefined,
-        reviewReceiptReason(details),
+        taskVerdictReason(details),
       ]
         .filter(Boolean)
         .join(" · "),
@@ -846,7 +839,7 @@ function HomeScenario({
                 request={request}
                 session={me.session}
                 phone={phone}
-                onNavigate={navigate}
+                onNavigate={navigatePublished}
                 onClose={onClose}
                 onVerdict={(verdict, version, reason, details) => {
                   review(

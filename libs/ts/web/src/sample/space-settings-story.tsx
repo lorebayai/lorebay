@@ -1,7 +1,8 @@
 import { useSampleCopy } from "./frame-search";
+import { crewJoinCode, crewJoinPrompt } from "./crew-join-prompt";
+import { routeIsVisible } from "../shell/route-navigation";
 import { sampleCounts } from "./frame";
 import { routePath } from "../routes";
-import { sampleBases } from "./ways-in";
 import { sampleActor } from "./story-account";
 import { withStoryPins } from "./story-pin-controls";
 import {
@@ -217,7 +218,6 @@ function SpaceSettingsScenario({
 }) {
   const routeScope = useContext(SampleRouteScope);
   const personal = state.startsWith("personal");
-  const clipboard = useSampleCopy(phone);
   const linkSession = useSpaceStorySession();
   const [opening] = useState(() =>
     seed(state, activeCrewAgents(linkSession), linkSession.personalHolder),
@@ -288,7 +288,6 @@ function SpaceSettingsScenario({
         : undefined,
   );
   const [receipt, setReceipt] = useState("");
-  const [copied, setCopied] = useState(false);
   const [recovered, setRecovered] = useState(false);
   const [shortcuts, setShortcuts] = useState(true);
   const inheritedReader = useSpaceStoryReader();
@@ -322,9 +321,7 @@ function SpaceSettingsScenario({
     : world.org.slug;
   const code = personal
     ? personalSpaceJoinCode(space)
-    : space.code === 0
-      ? "crew-48q"
-      : `crew-${String(62 + space.code)}h`;
+    : crewJoinCode(space.code);
   const href = `${namespace.href}/${space.slug}`;
   const fixtureViewer = spaceStoryViewer(state);
   const reader = inheritedReader?.viewer.name ?? fixtureViewer.name;
@@ -378,7 +375,21 @@ function SpaceSettingsScenario({
     extraRequests.length;
   const joinText = personal
     ? personalSpaceJoinPrompt({ name: space.name }, code, namespaceSlug)
-    : `Join ${space.name} in Rowanfield. Use ${sampleBases.mcp}/${world.org.slug} with join code ${code}. Keep Rowanfield’s material out of other organizations.`;
+    : crewJoinPrompt(space);
+  const mayCopyJoin = writable && routeIsVisible(routeScope, "space_settings");
+  const copyScope = mayCopyJoin
+    ? [namespaceSlug, space.slug, reader, joinText].join("\n")
+    : undefined;
+  const clipboard = useSampleCopy(phone, copyScope);
+  const [copyReceipt, setCopyReceipt] = useState<{
+    scope?: string;
+    copied: boolean;
+  }>({
+    scope: copyScope,
+    copied: false,
+  });
+  if (copyReceipt.scope !== copyScope)
+    setCopyReceipt({ scope: copyScope, copied: false });
   const archivedBy = space.archive;
   const archiveBy = archivedBy && (
     <span className={css.actor}>
@@ -418,7 +429,6 @@ function SpaceSettingsScenario({
 
   function restore() {
     if (!ownsLifecycle() || !setSpace(restoredSpace)) return;
-    setCopied(false);
     setReceipt(
       "Space restored. Goals resume, and withdrawn requests stay withdrawn. Copy the new join prompt to bring agents back.",
     );
@@ -614,7 +624,7 @@ function SpaceSettingsScenario({
         {
           id: "join",
           label: "Join prompt",
-          value: writable ? (
+          value: mayCopyJoin ? (
             <Disclosure>
               <DisclosureTrigger>Show join prompt</DisclosureTrigger>
               <DisclosurePanel>{joinText}</DisclosurePanel>
@@ -622,17 +632,20 @@ function SpaceSettingsScenario({
           ) : (
             "Paste it into your agent’s chat."
           ),
-          action: writable ? (
+          action: mayCopyJoin ? (
             <Button
               variant="ghost"
               leadingIcon={Copy}
               onClick={() =>
                 void clipboard.copy(joinText).then((copied) => {
-                  if (copied) setCopied(true);
+                  if (copied)
+                    setCopyReceipt({ scope: copyScope, copied: true });
                 })
               }
             >
-              {copied ? "Copied" : "Copy"}
+              {copyReceipt.copied && copyReceipt.scope === copyScope
+                ? "Copied"
+                : "Copy"}
             </Button>
           ) : undefined,
         },
@@ -907,7 +920,6 @@ function SpaceSettingsScenario({
         description: `Prompts for ${space.name} that carry ${code} will stop working. Agents already joined can keep working.`,
         onConfirm: () => {
           setSpace((current) => ({ ...current, code: current.code + 1 }));
-          setCopied(false);
           setReceipt(
             "New join code ready. Prompts with the old code will stop working.",
           );

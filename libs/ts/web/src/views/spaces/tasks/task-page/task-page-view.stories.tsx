@@ -1,3 +1,9 @@
+import { world } from "@lorebay/ui/story-data";
+import { routePath } from "../../../../routes";
+import { sharedFrame } from "../../../../sample/frame";
+import { sampleReader } from "../../../../sample/story-account";
+import { SpaceStoryDestination } from "../../../../sample/space-story-route";
+import { useSpaceStorySession } from "../../../../sample/story-session";
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { TasksListStory } from "../../../../sample/tasks-list-story";
 import { expect, userEvent, within } from "storybook/test";
@@ -838,5 +844,136 @@ export const ReturnedTaskPromptCopyRefused: Story = {
     await expect(
       await task.findByLabelText("Next-attempt prompt to copy by hand"),
     ).toHaveTextContent(/Take the next attempt on Webinar follow-up draft/u);
+  },
+};
+
+const crewTask = routePath("task", {
+  namespace: world.org.slug,
+  space: "crew",
+  key: "T-19",
+});
+
+function AddressedCrewReview() {
+  const session = useSpaceStorySession();
+  const results = session.members.state?.results[crewTask]?.[2];
+  const decision = results?.decision;
+  return (
+    <>
+      <SpaceStoryDestination
+        href={crewTask + "?view=review&v=2&request=review-2"}
+        phone={false}
+        session={session}
+        signedIn={sampleReader(sharedFrame.viewer, undefined, "crew")}
+        navigate={() => undefined}
+        onBack={() => undefined}
+      />
+      <output aria-label="Recorded Task review">
+        {decision
+          ? [
+              crewTask,
+              "version 2",
+              decision.actor,
+              decision.verdict,
+              decision.details?.reasonChoice,
+              decision.details?.reasonText,
+              decision.reason,
+            ]
+              .filter(Boolean)
+              .join(" · ")
+          : "No Task review recorded"}
+      </output>
+      <output aria-label="Recorded Task verdict count">
+        {Number(!!decision) +
+          (results?.priorVerdicts?.filter(
+            ({ verdict }) => verdict === "declined",
+          ).length ?? 0)}
+      </output>
+    </>
+  );
+}
+
+type TaskPlay = Parameters<NonNullable<Story["play"]>>[0];
+
+async function taskDecline(
+  { canvasElement, userEvent }: TaskPlay,
+  reason: string,
+) {
+  const page = within(canvasElement.ownerDocument.body);
+  const open = page.queryByRole("button", { name: /Decline…/u });
+  if (!open)
+    await userEvent.click(
+      await page.findByRole("button", { name: "Review result" }),
+    );
+  await userEvent.click(await page.findByRole("button", { name: /Decline…/u }));
+  await userEvent.click(await page.findByRole("combobox", { name: "Reason" }));
+  await userEvent.click(await page.findByRole("option", { name: reason }));
+  return page;
+}
+
+export const TaskDeclineReason: Story = {
+  ...Default,
+  name: "The Task page records the chosen decline reason",
+  async play(context) {
+    const page = await taskDecline(context, "Wrong approach");
+    await context.userEvent.click(
+      page.getByRole("button", { name: "Decline result" }),
+    );
+    await expect(
+      await page.findByText(/Declined.*Wrong approach/u),
+    ).toBeVisible();
+  },
+};
+
+export const TaskDeclineDuplicate: Story = {
+  name: "The linked Task review accepts only a different Task in this space",
+  render: () => <AddressedCrewReview />,
+  async play(context) {
+    const { userEvent } = context;
+    const page = await taskDecline(context, "Duplicate of T-n");
+    await expect(
+      page.getByRole("heading", { name: "Crew FAQ and emails" }),
+    ).toBeVisible();
+    const duplicate = await page.findByRole("textbox", {
+      name: "Duplicate task key",
+    });
+    const commit = page.getByRole("button", { name: "Decline result" });
+    const receipt = page.getByLabelText("Recorded Task review");
+    await userEvent.type(duplicate, "T-19");
+    await expect(commit).toBeDisabled();
+    await userEvent.clear(duplicate);
+    await userEvent.type(duplicate, "T-47");
+    await userEvent.click(commit);
+    await expect(await page.findByRole("alert")).toHaveTextContent(
+      "Choose a reason and enter another task in this space for a duplicate.",
+    );
+    await expect(receipt).toHaveTextContent("No Task review recorded");
+    await userEvent.clear(duplicate);
+    await userEvent.type(duplicate, "T-22");
+    await userEvent.click(commit);
+    await expect(receipt).toHaveTextContent(
+      crewTask +
+        " · version 2 · Elena Ortiz · declined · duplicate · T-22 · Duplicate of T-22",
+    );
+    await expect(
+      page.getByLabelText("Recorded Task verdict count"),
+    ).toHaveTextContent(/^1$/u);
+  },
+};
+
+export const LinkedTaskDeclineReason: Story = {
+  name: "The linked Task review records its ordinary decline reason",
+  render: () => <AddressedCrewReview />,
+  async play(context) {
+    const page = await taskDecline(context, "Wrong approach");
+    await context.userEvent.click(
+      page.getByRole("button", { name: "Decline result" }),
+    );
+    await expect(page.getByLabelText("Recorded Task review")).toHaveTextContent(
+      crewTask +
+        " · version 2 · Elena Ortiz · declined · wrong_approach · Wrong approach",
+    );
+    await expect(
+      page.getByLabelText("Recorded Task verdict count"),
+    ).toHaveTextContent(/^1$/u);
   },
 };

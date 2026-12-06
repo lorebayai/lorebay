@@ -1,3 +1,11 @@
+import { world } from "@lorebay/ui/story-data";
+import { routePath, type RouteId } from "../../../routes";
+import { sharedFrame } from "../../../sample/frame";
+import { sampleReader } from "../../../sample/story-account";
+import { SpaceStoryDestination } from "../../../sample/space-story-route";
+import { useSpaceStorySession } from "../../../sample/story-session";
+import { FrameWebBase } from "../../../shell/app-frame";
+import { useState } from "react";
 import { expect, within } from "storybook/test";
 import {
   joinTargets,
@@ -226,4 +234,105 @@ export const UnattendedCodeCopyRefused: Story = {
       await dialog.findByLabelText("Text to copy by hand"),
     ).toHaveTextContent(value);
   },
+};
+
+const mountedAgentBase = "/rowanfield/crew/files";
+const agentAddress = routePath("agent", { name: "lark" });
+
+function MountedAgent({
+  phone,
+  withRoster,
+}: {
+  phone: boolean;
+  withRoster: boolean;
+}) {
+  const session = useSpaceStorySession();
+  const [href, setHref] = useState(agentAddress);
+  const routes: readonly RouteId[] = withRoster
+    ? ["agent", "my_agents"]
+    : ["agent"];
+  return (
+    <FrameWebBase.Provider value={mountedAgentBase}>
+      <SpaceStoryDestination
+        href={href}
+        session={session}
+        signedIn={sampleReader(sharedFrame.viewer)}
+        phone={phone}
+        restrictedTo={routes}
+        navigate={setHref}
+        onBack={() => {
+          setHref(agentAddress);
+        }}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+function agentRosterLink(withRoster: boolean): NonNullable<Story["play"]> {
+  return async ({ canvas, userEvent }) => {
+    await expect(
+      await canvas.findByRole("heading", { name: "Lark" }),
+    ).toBeVisible();
+    if (!withRoster) {
+      await expect(
+        canvas.queryByRole("link", { name: /^My agents$/u }),
+      ).not.toBeInTheDocument();
+      return;
+    }
+    const link = canvas.getByRole("link", { name: /^My agents$/u });
+    await expect(link).toHaveAttribute(
+      "href",
+      mountedAgentBase +
+        routePath("my_agents") +
+        "?namespace=" +
+        world.org.slug,
+    );
+    let native = false;
+    link.ownerDocument.addEventListener(
+      "click",
+      (event) => {
+        native = !event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    link.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+      }),
+    );
+    await expect(native).toBe(true);
+    await userEvent.click(link);
+    await expect(
+      await canvas.findByRole("heading", { name: "My agents" }),
+    ).toBeVisible();
+  };
+}
+
+export const DirectAgentOnly: Story = {
+  name: "Agent record with My agents withheld",
+  render: () => <MountedAgent phone={false} withRoster={false} />,
+  play: agentRosterLink(false),
+};
+
+export const DirectAgentOnlyPhone: Story = {
+  name: "Agent record with My agents withheld on a phone",
+  render: () => <MountedAgent phone withRoster={false} />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: agentRosterLink(false),
+};
+
+export const DirectAgentRoster: Story = {
+  name: "The Agent breadcrumb opens My agents at a mounted address",
+  render: () => <MountedAgent phone={false} withRoster />,
+  play: agentRosterLink(true),
+};
+
+export const DirectAgentRosterPhone: Story = {
+  name: "The Agent back link opens My agents at a mounted address",
+  render: () => <MountedAgent phone withRoster />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  play: agentRosterLink(true),
 };

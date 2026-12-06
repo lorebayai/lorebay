@@ -1,3 +1,5 @@
+import { routePath } from "../../../routes";
+import { FrameWebBase } from "../../../shell/app-frame";
 import { expect, fn, waitFor, within } from "storybook/test";
 import { useCallback, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
@@ -932,5 +934,65 @@ export const StorageByGoal: Story = {
     await expect(rows[0]).toHaveTextContent(`${goal.name}26 GB`);
     await expect(rows[1]).toHaveTextContent("Crew launch webinar16 GB");
     await expect(rows[2]).toHaveTextContent("Files outside a goal11 GB");
+  },
+};
+
+const overlappingReviewBase = "/rowanfield/crew/files";
+export const HomeReviewOpensMountedGoal: Story = {
+  ...RequestReview,
+  name: "Open the Goal from a mounted Home result review",
+  beforeEach: isolateHomeReview,
+  decorators: [
+    (View) => (
+      <FrameWebBase.Provider value={overlappingReviewBase}>
+        <View />
+      </FrameWebBase.Provider>
+    ),
+  ],
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const review = within(
+      await page.findByRole("dialog", { name: "Review result" }),
+    );
+    const goal = await review.findByRole("link", { name: "Crew launch" });
+    await expect(goal).toHaveAttribute(
+      "href",
+      overlappingReviewBase +
+        routePath("goal", {
+          namespace: world.org.slug,
+          space: "crew",
+          key: "G-1",
+        }),
+    );
+    await userEvent.click(goal);
+    await expect(
+      await page.findByRole("heading", { name: "Crew launch" }),
+    ).toBeVisible();
+    await expect(
+      page.queryByRole("dialog", { name: "Review result" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const HomeCrewResultFiles: Story = {
+  ...Balanced,
+  name: "Home opens All files for the Crew FAQ task",
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const address =
+      routePath("files", { namespace: world.org.slug, space: "crew" }) +
+      "?view=all&task=T-19";
+    const result = await page.findByRole("link", {
+      name: /Crew FAQ and emails/u,
+    });
+    await expect(result).toHaveAttribute("href", address);
+    await userEvent.click(result);
+    await expect(
+      await page.findByRole("heading", { name: "All files" }),
+    ).toBeVisible();
+    await expect(page.getByText("crew-faq.md", { exact: true })).toBeVisible();
+    await expect(
+      page.queryByText("crew-launch.pptx", { exact: true }),
+    ).not.toBeInTheDocument();
   },
 };

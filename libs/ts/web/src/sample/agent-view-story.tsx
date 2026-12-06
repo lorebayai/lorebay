@@ -24,7 +24,14 @@ import {
   SelectValue,
 } from "@lorebay/ui/select";
 import { ChevronRight, LifeBuoy, MessagesSquare, Tag } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
+import { FrameWebBase } from "../shell/app-frame";
+import { allowedRouteHref, basedRouteHref } from "../shell/route-navigation";
+import {
+  intersectSampleRouteScope,
+  sampleRouteAddress,
+  SampleRouteScope,
+} from "./sample-destination";
 import { sharedFrame } from "./frame";
 
 import { initialMemberState } from "./space-access";
@@ -179,6 +186,11 @@ function AgentStory({
 }) {
   const linkSession = useSpaceStorySession();
   const routedFrame = useRoutedSpaceFrame();
+  const webBase = useContext(FrameWebBase);
+  const routeScope = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    routedFrame,
+  );
   const [seedRecords] = useState<readonly AgentStoryRecord[]>(() =>
     rosterSample("default").map((item) => {
       if (item.id !== "moss")
@@ -1098,6 +1110,29 @@ function AgentStory({
       : undefined,
   };
 
+  const frame = {
+    ...sharedFrame,
+    ...currentSpaceFrame(linkSession, sharedFrame, undefined, presentReader),
+    ...routedFrame,
+    ...routeScope,
+    viewer: inheritedReader?.viewer ?? sharedFrame.viewer,
+  };
+  const navigation = sampleNavigation(
+    frame,
+    (href) => {
+      const target = sampleRouteAddress(webBase, href, routeScope);
+      if (target) setDestination(target.href);
+    },
+    canChange,
+  );
+  const agentsHref = allowedRouteHref(
+    webBase,
+    navigation,
+    basedRouteHref(webBase, "my_agents"),
+    "my_agents",
+    { selectNamespace: true },
+  );
+
   if (destination)
     return (
       <SpaceStoryDestination
@@ -1117,15 +1152,7 @@ function AgentStory({
     <SpaceStoryLinks navigate={setDestination}>
       <SampleAppFrame
         origin={{ session: linkSession, phone }}
-        {...sharedFrame}
-        {...currentSpaceFrame(
-          linkSession,
-          sharedFrame,
-          undefined,
-          presentReader,
-        )}
-        {...(linked && routedFrame)}
-        viewer={inheritedReader?.viewer ?? sharedFrame.viewer}
+        {...frame}
 
         area="agents"
         breadcrumb={
@@ -1137,7 +1164,9 @@ function AgentStory({
           !panel && record && addressState(state) === "ready" ? (
             <Breadcrumb
               label="You are here"
-              ancestors={[{ label: "My agents", href: routePath("my_agents") }]}
+              ancestors={
+                agentsHref ? [{ label: "My agents", href: agentsHref }] : []
+              }
               current={record.name}
             />
           ) : undefined
@@ -1164,7 +1193,7 @@ function AgentStory({
         }}
       >
         <AgentView
-          navigation={sampleNavigation(sharedFrame, setDestination, canChange)}
+          navigation={navigation}
           phone={phone}
           phoneFooter={phoneFooter}
 
@@ -1184,7 +1213,6 @@ function AgentStory({
                 }
               : undefined
           }
-          backHref={routePath("my_agents")}
           offline={
             offline
               ? () => {

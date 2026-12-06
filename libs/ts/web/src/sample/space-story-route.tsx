@@ -191,7 +191,7 @@ import {
 import type { FileRecord as TaskFile } from "../views/spaces/tasks/task-page/files-model";
 import type { Task as SpaceTask } from "../views/spaces/tasks/tasks-list/tasks-list-model";
 import type { LibraryFile } from "./space-files-data";
-import { addressedSampleFile, fileFixtures } from "./space-files";
+import { addressedSampleFile, fileFixtures, fileHref } from "./space-files";
 import { sampleFileAddress } from "./file-address";
 import {
   hasSpaceKnowledgeFile,
@@ -1688,6 +1688,7 @@ export function recordSpaceVerdict(
   verb: Parameters<typeof mayGiveTaskVerdict>[2],
   version: number,
   reason?: string,
+  details?: DecisionDetails,
 ) {
   const scope = task.href && matchRoute(task.href)?.params;
   if (
@@ -1710,7 +1711,13 @@ export function recordSpaceVerdict(
     const filed = filesResultTask(task.key, files);
     if (filed && filed.version !== version) return false;
   }
-  const decision = webTaskVerdict(verb, reader.name, task.sponsor, reason);
+  const decision = webTaskVerdict(
+    verb,
+    reader.name,
+    task.sponsor,
+    reason,
+    details,
+  );
   return members.update((previous) => {
     const state = previous ?? initialMemberState("default", undefined, space);
     const latest = taskWithRecordedVerdict(
@@ -1718,7 +1725,7 @@ export function recordSpaceVerdict(
       history(state.results),
       reader,
     );
-    return mayGiveTaskVerdict(latest, reader, verb, version, reason)
+    return mayGiveTaskVerdict(latest, reader, verb, version, decision.reason)
       ? { ...state, results: withTaskVerdict(state.results, latest, decision) }
       : previous;
   });
@@ -3441,6 +3448,7 @@ function SpaceStoryRouteBody({
         verdict,
         version,
         details?.reason,
+        details,
       )
     )
       return refused;
@@ -4217,25 +4225,20 @@ function SpaceStoryRouteBody({
         />
       );
     else if (space === "crew" && section === "files") {
-      const addressed =
-        id &&
-        subview &&
-        (session.catalog
-          ? Object.values(session.catalog.versions).map(({ record }) => record)
-          : fileRecords
-        ).find(
-          (file) =>
-            file.task === id && encodeURIComponent(file.filename) === subview,
-        );
+      const catalogue = session.catalog
+        ? Object.values(session.catalog.versions).map(({ record }) => record)
+        : fileRecords;
+      const isCatalogueFile = catalogue.some(
+        ({ filename, task }) => fileHref(filename, task) === canonicalPath,
+      );
       const attached = session.fileSession.records[canonicalPath];
       const match = matchRoute(canonicalPath);
       const addressedPath =
         match?.id === "file" ? match.params.path : undefined;
       const linkId = addressedPath ?? "";
       const fileSelection = {
-        record: (addressed || undefined)?.id,
-        version: url.searchParams.get("v") ?? undefined,
-        compare: url.searchParams.get("compare") ?? undefined,
+        library: url.searchParams.get("view") === "all" ? "page" : undefined,
+        task: url.searchParams.get("task") ?? undefined,
         query: url.searchParams.get("q") ?? undefined,
       };
       const registeredLink =
@@ -4246,7 +4249,7 @@ function SpaceStoryRouteBody({
           )
         ];
       view =
-        registeredLink || (attached && !addressed) ? (
+        registeredLink || (attached && !isCatalogueFile) ? (
           <FileDetail
             key={href}
             state={noticeState}
@@ -4273,6 +4276,11 @@ function SpaceStoryRouteBody({
           <Files
             key={href}
             phone={phone}
+            recordAddress={
+              addressedPath
+                ? { href: canonicalAddress, onBack: back }
+                : undefined
+            }
             selection={fileSelection}
             state={noticeState}
             spaceContext={spaceContext}
@@ -4403,7 +4411,7 @@ function SpaceStoryRouteBody({
           }
           navigate={navigate}
           onClose={back}
-          onVerdict={(verb, version, reason) => {
+          onVerdict={(verb, version, reason, details) => {
             return recordSpaceVerdict(
               session,
               taskAfterMemberChange(task.task, memberEffects),
@@ -4411,6 +4419,7 @@ function SpaceStoryRouteBody({
               verb,
               version,
               reason,
+              details,
             );
           }}
         />

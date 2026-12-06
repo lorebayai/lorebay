@@ -57,7 +57,9 @@ function OwnAgentStepUpStory({
   const retainedScope = intersectSampleRouteScope(scope, visit?.scope);
   const namespaceFrame =
     boundKind === "create" ? personal.personalNamespace : sharedFrame.namespace;
-  const request = ownAgentStepUp(approval, namespace, namespaceFrame.name);
+  const contextLabel =
+    boundKind === "create" ? "Personal namespace" : namespaceFrame.name;
+  const request = ownAgentStepUp(approval, namespace, contextLabel);
   const inboxHref = `${stepUpLinks.inbox}?${new URLSearchParams({ namespace }).toString()}`;
   const frame = {
     ...sharedFrame,
@@ -328,8 +330,11 @@ export const RecordsDecision: Story = {
   name: "Records a product decision",
   play: async (context) => {
     const { canvas, userEvent } = context;
+    await expect(canvas.getByText("Rowanfield", { exact: true })).toBeVisible();
+    await expect(canvas.getByText(/R-60/)).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Share" }));
     await checkCodingToolReceipt(context);
+    await expect(canvas.getByText("Rowanfield", { exact: true })).toBeVisible();
     await followInbox(context, `${stepUpLinks.inbox}?namespace=rowanfield`);
     await expect(await canvas.findByText(/R-60/)).toBeVisible();
     await expect(
@@ -465,8 +470,15 @@ export const CreatesSpace: Story = {
   ),
   play: async (context) => {
     const { canvas, userEvent } = context;
+    await expect(
+      canvas.getByText("Personal namespace", { exact: true }),
+    ).toBeVisible();
+    await expect(canvas.getByText(/R-61/)).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Create" }));
     await checkReceipt(canvas, channel, "Launch notes created");
+    await expect(
+      canvas.getByText("Personal namespace", { exact: true }),
+    ).toBeVisible();
     await followInbox(context, "/rowanfield/inbox?namespace=elena");
     await expect(await canvas.findByText(/R-61/)).toBeVisible();
     await expect(

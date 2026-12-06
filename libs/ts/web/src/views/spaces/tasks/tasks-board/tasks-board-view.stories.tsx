@@ -215,7 +215,7 @@ export const BoardWorstCasePhone: Story = {
 };
 
 export const PhoneBoard: Story = {
-  name: "Phone, the Tasks board",
+  name: "Tasks board with shelves",
   args: { state: "phone-board" },
 };
 
@@ -223,6 +223,11 @@ export const PhoneBoardPhone: Story = {
   name: "Phone Board Phone",
   args: { state: "phone-board", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const PhoneTasksBoard: Story = {
+  ...PhoneBoardPhone,
+  name: "Phone, the Tasks board",
 };
 
 export const BoardRejectsOtherSpaceTask: Story = {

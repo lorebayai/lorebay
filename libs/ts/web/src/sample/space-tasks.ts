@@ -1,3 +1,4 @@
+import type { DecisionDetails } from "../views/spaces/requests/request";
 import { routePath } from "../routes";
 import { requiredFixture } from "./required-fixture";
 import { agent, world } from "@lorebay/ui/story-data";
@@ -741,6 +742,7 @@ export type TaskAuthority = {
 type TaskResultDecision = {
   verdict: Verdict;
   reason?: string;
+  details?: DecisionDetails;
   actor: string;
   at: string;
   ownAgentWork: boolean;
@@ -773,16 +775,32 @@ export function withTaskResult(
   };
 }
 
+export function taskVerdictReason(details?: DecisionDetails) {
+  if (details?.reason !== undefined) return details.reason;
+  switch (details?.reasonChoice) {
+    case "not_needed":
+      return "Not needed";
+    case "wrong_approach":
+      return "Wrong approach";
+    case "duplicate":
+      return details.reasonText
+        ? `Duplicate of ${details.reasonText}`
+        : undefined;
+  }
+}
+
 export function webTaskVerdict(
   verdict: Verdict,
   actor: string,
   sponsor: string,
   reason?: string,
+  details?: DecisionDetails,
 ): TaskResultDecision {
   return {
     verdict,
     actor,
-    reason,
+    reason: reason ?? taskVerdictReason(details),
+    ...(details && { details }),
     at: "2026-11-25T12:00:00Z",
     ownAgentWork: verdict === "accepted" && actor === sponsor,
   };

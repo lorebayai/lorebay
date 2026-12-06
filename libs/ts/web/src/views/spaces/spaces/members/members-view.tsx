@@ -40,7 +40,13 @@ import {
   OfflineNotice,
 } from "../../../../shell/state-view";
 import { Ellipsis, Plus } from "lucide-react";
-import { useContext, useRef, useState, type ComponentProps } from "react";
+import {
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { keepTogether } from "../../space-words";
 import {
   RemoveSomeoneView,
@@ -368,18 +374,32 @@ function Roster({
   onRetry,
 }: MembersViewProps) {
   const origin = useRef<HTMLElement>(null);
-  const [manualPrompt, setManualPrompt] = useState<string>();
   const prompt = phone && joinPrompt ? joinPrompt : undefined;
+  const promptScope =
+    prompt && [namespace, spaceId, spaceSlug, state, prompt].join("\n");
+  const [copyState, setCopyState] = useState<{
+    scope?: string;
+    fallback?: string;
+  }>({ scope: promptScope });
+  if (copyState.scope !== promptScope) setCopyState({ scope: promptScope });
+  const activeCopy = useRef<object | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      activeCopy.current = undefined;
+    },
+    [promptScope],
+  );
   function copyPrompt(value: string) {
-    void copyText(value).then(
-      () => {
+    const attempt = {};
+    activeCopy.current = attempt;
+    void copyText(value)
+      .catch(() => {
+        if (activeCopy.current === attempt)
+          setCopyState({ scope: promptScope, fallback: value });
+      })
+      .then(() => {
         onCopyPrompt?.(value);
-      },
-      () => {
-        setManualPrompt(value);
-        onCopyPrompt?.(value);
-      },
-    );
+      });
   }
   const taskHref = (
     href?: string,
@@ -980,8 +1000,11 @@ function Roster({
           </>
         }
       />
-      {prompt && manualPrompt === prompt && (
-        <ManualCopy value={prompt} label="Join prompt to copy by hand" />
+      {copyState.scope === promptScope && copyState.fallback && (
+        <ManualCopy
+          value={copyState.fallback}
+          label="Join prompt to copy by hand"
+        />
       )}
       {offline && <OfflineNotice onRetry={onRetry} />}
       {receipt && (

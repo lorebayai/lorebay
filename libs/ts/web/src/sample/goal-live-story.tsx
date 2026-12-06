@@ -15,6 +15,7 @@ import { sampleNavigation } from "./frame";
 import {
   matchedQuestion,
   questionBinding,
+  questionBindingKey,
 } from "../views/spaces/tasks/task-page/model";
 import type { GoalConfirmation } from "../api/goal-confirmation";
 
@@ -56,8 +57,8 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
+  useSyncExternalStore,
   type Dispatch,
   type MouseEvent,
   type ReactNode,
@@ -182,7 +183,7 @@ async function readAnswers(key: string): Promise<Answers | undefined> {
     const request = database
       .transaction("answers")
       .objectStore("answers")
-      .get(answerKey(key));
+      .get(key);
     request.onsuccess = () => {
       resolve(request.result as Answers | undefined);
     };
@@ -190,6 +191,12 @@ async function readAnswers(key: string): Promise<Answers | undefined> {
       reject(request.error ?? new Error("Answer storage failed"));
     };
   });
+}
+
+function answerIdentity(answer: StoredAnswer) {
+  return answer.question
+    ? questionBindingKey(answer.question)
+    : [answer.spaceId, answer.goalId, answer.ask].join(":");
 }
 
 function reviseAnswers(current: Answers, now: number): Answers {
@@ -202,7 +209,9 @@ function reviseAnswers(current: Answers, now: number): Answers {
       ...expired
         .filter(
           ({ answer }) =>
-            !current.answered.some(({ ask }) => ask === answer.ask),
+            !current.answered.some(
+              (settled) => answerIdentity(settled) === answerIdentity(answer),
+            ),
         )
         .sort((a, b) => a.until - b.until)
         .map(({ answer, until }) => ({ ...answer, at: until })),
@@ -214,7 +223,7 @@ async function writeAnswers(key: string, answers: Answers) {
   const database = await answerStore();
   await new Promise<void>((resolve, reject) => {
     const transaction = database.transaction("answers", "readwrite");
-    transaction.objectStore("answers").put(answers, answerKey(key));
+    transaction.objectStore("answers").put(answers, key);
     transaction.oncomplete = () => {
       resolve();
     };
@@ -227,29 +236,25 @@ async function writeAnswers(key: string, answers: Answers) {
   });
 }
 
-function publishAnswers(key: string, answers: readonly StoredAnswer[]) {
-  if (!answers.length) return;
-  const channel = new BroadcastChannel(key);
-  channel.postMessage(answers);
-  channel.close();
-}
-
 function mergeAnswers(
   current: Answers,
   incoming: readonly StoredAnswer[],
 ): Answers {
   const answered = new Map(
-    current.answered.map((answer) => [answer.ask, answer]),
+    current.answered.map((answer) => [answerIdentity(answer), answer]),
   );
   for (const answer of incoming) {
-    const prior = answered.get(answer.ask);
-    if (!prior || answer.at < prior.at) answered.set(answer.ask, answer);
+    const id = answerIdentity(answer);
+    const prior = answered.get(id);
+    if (!prior || answer.at < prior.at) answered.set(id, answer);
   }
   return {
     answered: [...answered.values()].sort(
       (first, second) => first.at - second.at,
     ),
-    held: current.held.filter(({ answer }) => !answered.has(answer.ask)),
+    held: current.held.filter(
+      ({ answer }) => !answered.has(answerIdentity(answer)),
+    ),
   };
 }
 
@@ -279,64 +284,153 @@ function namedAnswer(start: ReturnType<typeof goalLiveSample>): Answers {
     : { held: [], answered: [{ ...answer, at: now - addressedTime }] };
 }
 
-function useAnswers(
-  start: ReturnType<typeof goalLiveSample>,
-  state: string,
-  share = false,
-) {
+type AnswerSnapshot = { answers: Answers; changedAt: number };
+const emptySnapshot: AnswerSnapshot = { answers: empty, changedAt: 0 };
+const noLocalAnswers = {
+  subscribe: () => () => undefined,
+  read: () => emptySnapshot,
+  update: () => undefined,
+};
+
+function openAnswerOwner(key: string, storageKey: string, initial: Answers) {
+  let snapshot: AnswerSnapshot = { answers: initial, changedAt: Date.now() };
+  const listeners = new Set<() => void>();
+  let channel: BroadcastChannel | undefined;
+  let timer: number | undefined;
+  let loaded = false;
+  let writes = Promise.resolve();
+
+  function connect() {
+    if (channel) return channel;
+    channel = new BroadcastChannel(key);
+    channel.onmessage = ({ data }: MessageEvent<readonly StoredAnswer[]>) => {
+      commit(mergeAnswers(snapshot.answers, data));
+    };
+    return channel;
+  }
+
+  function schedule() {
+    window.clearTimeout(timer);
+    const deadline = Math.min(
+      ...snapshot.answers.held.map(({ until }) => until),
+    );
+    if (Number.isFinite(deadline)) {
+      timer = window.setTimeout(
+        () => {
+          const before = snapshot.answers;
+          commit(reviseAnswers(before, Date.now()), before);
+        },
+        Math.max(0, deadline - Date.now()),
+      );
+    } else if (listeners.size === 0) {
+      channel?.close();
+      channel = undefined;
+    }
+  }
+
+  function commit(answers: Answers, publishSince?: Answers) {
+    if (answers === snapshot.answers) return;
+    snapshot = { answers, changedAt: Date.now() };
+    writes = writes
+      .then(() => writeAnswers(storageKey, answers))
+      .catch(() => undefined);
+    if (publishSince) {
+      const prior = new Set(publishSince.answered.map(answerIdentity));
+      const settled = answers.answered.filter(
+        (answer) => !prior.has(answerIdentity(answer)),
+      );
+      if (settled.length) connect().postMessage(settled);
+    }
+    schedule();
+    for (const listener of listeners) listener();
+  }
+
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      connect();
+      if (!loaded) {
+        loaded = true;
+        const initial = snapshot;
+        void readAnswers(storageKey).then(
+          (stored) => {
+            if (snapshot === initial && stored)
+              commit(reviseAnswers(stored, Date.now()), stored);
+          },
+          () => undefined,
+        );
+        schedule();
+      }
+      return () => {
+        listeners.delete(listener);
+        if (!snapshot.answers.held.length && listeners.size === 0) {
+          channel?.close();
+          channel = undefined;
+        }
+      };
+    },
+    read: () => snapshot,
+    update: (change: (current: Answers, now: number) => Answers) => {
+      const now = Date.now();
+      const before = snapshot.answers;
+      commit(change(reviseAnswers(before, now), now), before);
+    },
+  };
+}
+
+const answerOwners = new Map<string, ReturnType<typeof openAnswerOwner>>();
+
+function localAnswerOwner(key: string, start: Scene) {
+  const storageKey = answerKey(key);
+  const known = answerOwners.get(storageKey);
+  if (known) return known;
+  const owner = openAnswerOwner(key, storageKey, namedAnswer(start));
+  answerOwners.set(storageKey, owner);
+  return owner;
+}
+
+function useAnswers(start: Scene, state: string, share = false) {
   const demo =
     state === "held-pick" || state === "answer-race" ? ":" + state : "";
   const key = `lorebay:story:goal-live:${state}${demo}`;
-  const [session, setSession] = useState(() => ({
-    key,
-    answers: share ? empty : namedAnswer(start),
-  }));
-  const [clock, setClock] = useState(Date.now);
-  const latest = useRef(session);
-  if (session.key !== key)
-    setSession({ key, answers: share ? empty : namedAnswer(start) });
-
-  useEffect(() => {
-    latest.current = session;
-  }, [session]);
-
-  const answers = session.answers;
-
-  useEffect(() => {
-    if (share) return;
-    let active = true;
-    const initial = latest.current;
-    void readAnswers(key).then(
-      (stored) => {
-        if (!active || latest.current !== initial || !stored) return;
-        const now = Date.now();
-        const next = { key, answers: reviseAnswers(stored, now) };
-        latest.current = next;
-        setClock(now);
-        setSession(next);
-      },
-      () => undefined,
-    );
-    return () => {
-      active = false;
+  const owner = useMemo(
+    () => (share ? noLocalAnswers : localAnswerOwner(key, start)),
+    [key, share, start],
+  );
+  const { answers: stored, changedAt } = useSyncExternalStore(
+    owner.subscribe,
+    owner.read,
+    noLocalAnswers.read,
+  );
+  const [tick, setTick] = useState(Date.now);
+  const clock = Math.max(tick, changedAt);
+  const answers = useMemo(() => {
+    const asks = [
+      ...start.asks,
+      ...(start.otherAsks ?? []),
+      start.confirmation?.request,
+    ];
+    const visible = (answer: StoredAnswer) =>
+      answer.goalId === start.id &&
+      answer.spaceId === start.spaceId &&
+      (!answer.question ||
+        asks.some(
+          (ask) =>
+            ask &&
+            ask.id === answer.ask &&
+            matchedQuestion(
+              questionFor(start, ask),
+              answer.question,
+              answer.optionId,
+            ),
+        ));
+    return {
+      answered: stored.answered.filter(visible),
+      held: stored.held.filter(
+        ({ answer }) => visible(answer) && answer.actor === start.reader,
+      ),
     };
-  }, [key, share]);
-
-  useEffect(() => {
-    if (share) return;
-    const channel = new BroadcastChannel(key);
-    channel.onmessage = (event: MessageEvent<readonly StoredAnswer[]>) => {
-      const answers = mergeAnswers(latest.current.answers, event.data);
-      const next = { key, answers };
-      latest.current = next;
-      void writeAnswers(key, answers).catch(() => undefined);
-      setClock(Date.now());
-      setSession(next);
-    };
-    return () => {
-      channel.close();
-    };
-  }, [key, share]);
+  }, [start, stored]);
 
   const last = answers.answered.at(-1);
   const nextReceipt =
@@ -349,44 +443,20 @@ function useAnswers(
     nextReceipt,
     ...answers.held.map(({ until }) => Math.min(until, clock + 1_000)),
   );
-
   useEffect(() => {
     if (!Number.isFinite(next)) return;
-    const tick = () => {
-      const now = Date.now();
-      const before = latest.current.answers;
-      const current = reviseAnswers(before, now);
-      const next = { key, answers: current };
-      latest.current = next;
-      if (current !== before) {
-        void writeAnswers(key, current).catch(() => undefined);
-        publishAnswers(key, current.answered);
-      }
-      setSession(next);
-      setClock(now);
-    };
-    const timer = window.setTimeout(tick, Math.max(1, next - Date.now()));
+    const timer = window.setTimeout(
+      () => {
+        setTick(Date.now());
+      },
+      Math.max(1, next - Date.now()),
+    );
     return () => {
       window.clearTimeout(timer);
     };
-  }, [key, next]);
+  }, [next]);
 
-  function update(change: (current: Answers, now: number) => Answers) {
-    const now = Date.now();
-    const changed = change(reviseAnswers(latest.current.answers, now), now);
-    const next = { key, answers: changed };
-    latest.current = next;
-    publishAnswers(key, changed.answered);
-    void writeAnswers(key, changed)
-      .catch(() => undefined)
-      .then(() => {
-        if (latest.current !== next) return;
-        setSession(next);
-        setClock(now);
-      });
-  }
-
-  return { answers, clock, update };
+  return { answers, clock, update: owner.update };
 }
 
 const pendingForms: Readonly<Record<string, LiveViewAddress["open"]>> = {
@@ -883,11 +953,6 @@ function GoalOutlineStory({
       return;
     }
     local.update((current, now) => {
-      if (
-        current.answered.some(({ ask: id }) => id === ask.id) ||
-        current.held.some(({ answer }) => answer.ask === ask.id)
-      )
-        return current;
       const answer = {
         ...decision,
         ask: ask.id,
@@ -897,6 +962,14 @@ function GoalOutlineStory({
         at: now,
         ...receiptRecord(scene, ask),
       };
+      const identity = answerIdentity(answer);
+      if (
+        current.answered.some(
+          (settled) => answerIdentity(settled) === identity,
+        ) ||
+        current.held.some(({ answer }) => answerIdentity(answer) === identity)
+      )
+        return current;
       return decision.picked
         ? {
             ...current,
@@ -1181,6 +1254,7 @@ function GoalOutlineStory({
             held: current.held.filter(
               ({ answer }) =>
                 answer.ask !== ask.id ||
+                answer.actor !== scene.reader ||
                 answer.optionId !== optionId ||
                 !matchedQuestion(answer.question, subject, optionId),
             ),

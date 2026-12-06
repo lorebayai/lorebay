@@ -11,7 +11,12 @@ import {
   type FeedViewProps,
 } from "../views/catch-up/catch-up/feed/feed-view";
 import { ActivityView } from "../views/spaces/spaces/activity/activity-view";
-import { spaceActivityAddress } from "../shell/app-frame";
+import { FrameWebBase, spaceActivityAddress } from "../shell/app-frame";
+import {
+  intersectSampleRouteScope,
+  sampleRouteAddress,
+  SampleRouteScope,
+} from "./sample-destination";
 import { SampleAppFrame } from "./frame-search";
 import { AgentMark } from "@lorebay/ui/agent-mark";
 import { Avatar, AvatarFallback } from "@lorebay/ui/avatar";
@@ -358,6 +363,11 @@ function FeedScenario({
   const [feedback, setFeedback] = useState<string>();
   const linkSession = useSpaceStorySession(state === "muted" ? ["Harbor"] : []);
   const routedFrame = useRoutedSpaceFrame();
+  const webBase = useContext(FrameWebBase);
+  const routeScope = intersectSampleRouteScope(
+    useContext(SampleRouteScope),
+    routedFrame,
+  );
   const { mute, setMute, seen, setSeen } = linkSession;
   const inheritedReader = useSpaceStoryReader();
   const profile = inheritedReader?.viewer ?? spaceStoryViewer(state);
@@ -604,8 +614,11 @@ function FeedScenario({
   );
   const view: FeedViewProps = {
     navigation: sampleNavigation(
-      { ...sharedFrame, ...routedFrame },
-      setDestination,
+      { ...sharedFrame, ...routedFrame, ...routeScope },
+      (href) => {
+        const target = sampleRouteAddress(webBase, href, routeScope);
+        if (target) setDestination(target.href);
+      },
     ),
 
     phone,

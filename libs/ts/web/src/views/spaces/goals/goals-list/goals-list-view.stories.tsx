@@ -29,7 +29,7 @@ export const Default: Story = {
 };
 
 export const DefaultPhone: Story = {
-  name: "Goals list on a phone",
+  name: "Default Goals list on a phone",
   args: { state: "default", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };
@@ -120,12 +120,12 @@ export const PassedToPhone: Story = {
 };
 
 export const PhoneView: Story = {
-  name: "Goals list on a phone",
+  name: "Compact Goals list",
   args: { state: "phone" },
 };
 
 export const PhoneViewPhone: Story = {
-  name: "Compact Goals list",
+  name: "Goals list on a phone",
   args: { state: "phone", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

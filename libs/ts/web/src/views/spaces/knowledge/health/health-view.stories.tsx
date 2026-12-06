@@ -41,6 +41,14 @@ const readableEntry = requiredFixture(
   "A readable Knowledge entry",
 );
 
+const reviewDueEntry = requiredFixture(
+  emptyLibrary.entries.find(
+    (entry) =>
+      entry.id !== readableEntry.id && !entry.removed && !entry.proposed,
+  ),
+  "A second readable Knowledge entry",
+);
+
 export const ProjectedBrokenLink: Story = {
   ...story("health-empty"),
   name: "Projected broken link without link details",
@@ -53,6 +61,12 @@ export const ProjectedBrokenLink: Story = {
           {
             ...readableEntry,
             flag: "broken-links",
+            reviewBy: undefined,
+            linksTo: undefined,
+          },
+          {
+            ...reviewDueEntry,
+            flag: "review-due",
             reviewBy: undefined,
             linksTo: undefined,
           },
@@ -77,6 +91,8 @@ export const ProjectedBrokenLink: Story = {
     await expect(
       canvas.queryByText("No entries need care."),
     ).not.toBeInTheDocument();
+    const peer = new RegExp(reviewDueEntry.name);
+    await expect(canvas.getByRole("button", { name: peer })).toBeVisible();
     await userEvent.click(canvas.getByRole("combobox", { name: "Flag" }));
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.click(
@@ -85,6 +101,9 @@ export const ProjectedBrokenLink: Story = {
     await expect(
       canvas.getByRole("button", { name: new RegExp(readableEntry.name) }),
     ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: peer }),
+    ).not.toBeInTheDocument();
   },
 };
 

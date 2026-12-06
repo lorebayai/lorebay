@@ -1,3 +1,11 @@
+import { Button } from "@lorebay/ui/button";
+import { useState } from "react";
+import { waitFor } from "storybook/test";
+import { crewJoinPrompt } from "../../../../sample/crew-join-prompt";
+import { MembersStory } from "../../../../sample/members-story";
+import { SampleRouteScope } from "../../../../sample/sample-destination";
+import { SpaceStorySession } from "../../../../sample/story-session";
+import { requiredFixture } from "../../../../sample/required-fixture";
 import { world } from "@lorebay/ui/story-data";
 import { useContext } from "react";
 import { expect, userEvent, within } from "storybook/test";
@@ -401,6 +409,191 @@ export const JoinPromptCopyRefused: Story = {
     await userEvent.click(await page.findByRole("button", { name: "Copy" }));
     await expect(await page.findByLabelText("Text to copy")).toHaveTextContent(
       `Join Crew launch in Rowanfield. Use ${sampleBases.mcp}/${world.org.slug}`,
+    );
+  },
+};
+
+type HeldWrite = {
+  text: string;
+  resolve: () => void;
+  reject: (error: Error) => void;
+};
+const writes: HeldWrite[] = [];
+function holdJoinClipboard() {
+  writes.length = 0;
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText(text: string) {
+        return new Promise<void>((resolve, reject) =>
+          writes.push({ text, resolve, reject }),
+        );
+      },
+    },
+  });
+  return () => {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  };
+}
+
+export const RotateJoinPrompt: Story = {
+  name: "Settings and Search issue the same rotated Crew join prompt",
+  render: () => <RoutedSettings mounted />,
+  beforeEach: holdJoinClipboard,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const copy = await page.findByRole("button", { name: /^Copy$/u });
+    await userEvent.click(copy);
+    await userEvent.click(copy);
+    await waitFor(async () => expect(writes).toHaveLength(2));
+    await expect(writes.map(({ text }) => text)).toEqual([
+      crewJoinPrompt(),
+      crewJoinPrompt(),
+    ]);
+    await userEvent.click(page.getByRole("button", { name: "Advanced" }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Make a new join code" }),
+    );
+    const confirmation = within(
+      await page.findByRole("alertdialog", { name: "Make a new join code?" }),
+    );
+    await userEvent.click(
+      confirmation.getByRole("button", { name: "Make a new join code" }),
+    );
+    await expect(
+      await page.findByText("crew-63h", { exact: true }),
+    ).toBeVisible();
+    requiredFixture(writes[0], "Old Settings clipboard success").resolve();
+    requiredFixture(writes[1], "Old Settings clipboard refusal").reject(
+      new Error("Clipboard refused"),
+    );
+    await expect(page.getByRole("button", { name: /^Copy$/u })).toBeVisible();
+    await expect(
+      page.queryByRole("button", { name: /^Copied$/u }),
+    ).not.toBeInTheDocument();
+    await expect(page.queryByLabelText("Text to copy")).not.toBeInTheDocument();
+
+    const currentPrompt = crewJoinPrompt({ name: "Crew launch", code: 1 });
+    await userEvent.click(page.getByRole("button", { name: /^Copy$/u }));
+    await waitFor(async () => expect(writes).toHaveLength(3));
+    const current = requiredFixture(
+      writes[2],
+      "Current Settings clipboard attempt",
+    );
+    await expect(current.text).toBe(currentPrompt);
+    current.resolve();
+    await expect(
+      await page.findByRole("button", { name: /^Copied$/u }),
+    ).toBeVisible();
+
+    await userEvent.click(page.getByRole("button", { name: /^Search$/u }));
+    await userEvent.type(
+      await page.findByRole("combobox"),
+      "Copy the join prompt",
+    );
+    await userEvent.click(
+      await page.findByRole("option", { name: /Copy the join prompt/u }),
+    );
+    await waitFor(async () => expect(writes).toHaveLength(4));
+    const palette = requiredFixture(
+      writes[3],
+      "Current Search clipboard attempt",
+    );
+    await expect(palette.text).toBe(currentPrompt);
+    palette.reject(new Error("Clipboard refused"));
+    await expect(await page.findByLabelText("Join prompt")).toHaveTextContent(
+      "join code crew-63h",
+    );
+  },
+};
+
+function MembersJoinVisit() {
+  const session = useSpaceStorySession();
+  const [present, setPresent] = useState(true);
+  const [accepted, setAccepted] = useState<readonly string[]>([]);
+  return (
+    <SpaceStorySession.Provider value={session}>
+      <Button
+        onClick={() => {
+          setPresent((open) => !open);
+        }}
+      >
+        {present ? "Withhold Members" : "Restore Members"}
+      </Button>
+      <output aria-label="Member copy receipts">{accepted.join("\n")}</output>
+      <output aria-label="Member copy receipt count">{accepted.length}</output>
+      <SampleRouteScope.Provider
+        value={{
+          restrictedTo: present ? ["space", "space_members"] : ["space"],
+        }}
+      >
+        <MembersStory
+          state="default"
+          phone
+          onCopyPrompt={(prompt) => {
+            setAccepted((prior) => [...prior, prompt]);
+          }}
+        />
+      </SampleRouteScope.Provider>
+    </SpaceStorySession.Provider>
+  );
+}
+
+export const MembersJoinPromptAfterRevocation: Story = {
+  name: "A retired Member clipboard attempt reports its original prompt",
+  render: () => <MembersJoinVisit />,
+  globals: { viewport: { value: "phone", isRotated: false } },
+  beforeEach: holdJoinClipboard,
+  async play({ canvasElement, userEvent }) {
+    const page = within(canvasElement.ownerDocument.body);
+    async function copyMemberJoinPrompt() {
+      await userEvent.click(
+        await page.findByRole("button", { name: "Membership actions" }),
+      );
+      await userEvent.click(
+        await page.findByRole("menuitem", { name: "Copy the join prompt" }),
+      );
+    }
+    await copyMemberJoinPrompt();
+    await waitFor(async () => expect(writes).toHaveLength(1));
+    await userEvent.click(
+      page.getByRole("button", { name: "Withhold Members" }),
+    );
+    const original = requiredFixture(
+      writes[0],
+      "Original Member clipboard attempt",
+    );
+    await expect(original.text).toBe(crewJoinPrompt());
+    original.reject(new Error("Clipboard refused"));
+    await waitFor(async () =>
+      expect(
+        page.getByLabelText("Member copy receipt count"),
+      ).toHaveTextContent(/^1$/u),
+    );
+    await expect(
+      page.queryByLabelText("Join prompt to copy by hand"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      page.getByRole("button", { name: "Restore Members" }),
+    );
+    await expect(
+      page.queryByLabelText("Join prompt to copy by hand"),
+    ).not.toBeInTheDocument();
+    await copyMemberJoinPrompt();
+    await waitFor(async () => expect(writes).toHaveLength(2));
+    requiredFixture(writes[1], "Current Member clipboard attempt").reject(
+      new Error("Clipboard refused"),
+    );
+    await expect(
+      await page.findByLabelText("Join prompt to copy by hand"),
+    ).toHaveTextContent("join code crew-48q");
+    await expect(
+      page.getByLabelText("Member copy receipt count"),
+    ).toHaveTextContent(/^2$/u);
+    await expect(page.getByLabelText("Member copy receipts")).toHaveTextContent(
+      crewJoinPrompt(),
     );
   },
 };

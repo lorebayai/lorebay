@@ -1,3 +1,4 @@
+import { Button } from "@lorebay/ui/button";
 import { useState } from "react";
 import {
   SpaceStoryDestination,
@@ -226,5 +227,169 @@ export const FileTaskAtOverlappingMount: Story = {
       await canvas.findByRole("heading", { name: previewTitle }),
     ).toBeVisible();
     await expect(file).not.toBeInTheDocument();
+  },
+};
+
+const faqVersions = [
+  ["Version 1", "?v=1"],
+  ["Repeated version", "?v=1&v=2"],
+  ["Conflicting selections", "?v=1&compare=1..2"],
+  ["Malformed comparison", "?compare=bad"],
+  ["Missing version", "?v=99"],
+] as const;
+const missingFile = routePath("file", {
+  namespace: world.org.slug,
+  space: "crew",
+  path: "T-19/missing.md",
+});
+
+function CatalogueAddress({
+  withTask = false,
+  versions = false,
+}: {
+  withTask?: boolean;
+  versions?: boolean;
+}) {
+  const session = useSpaceStorySession();
+  const [href, setHref] = useState(faqAddress);
+  const [task, setTask] = useState(withTask);
+  const routes: RouteId[] = task ? ["file", "task"] : ["file"];
+  if (versions) routes.push("files");
+  return (
+    <FrameWebBase.Provider value={overlappingBase}>
+      {withTask && (
+        <Button
+          onClick={() => {
+            setTask(false);
+          }}
+        >
+          Withhold the task
+        </Button>
+      )}
+      {versions && (
+        <div>
+          {faqVersions.map(([label, query]) => (
+            <Button
+              key={label}
+              onClick={() => {
+                setHref(faqAddress + query);
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+          <Button
+            onClick={() => {
+              setHref(missingFile);
+            }}
+          >
+            Unknown file
+          </Button>
+        </div>
+      )}
+      <SpaceStoryDestination
+        href={href}
+        session={session}
+        phone={false}
+        restrictedTo={routes}
+        navigate={setHref}
+        onBack={() => {
+          setHref(faqAddress);
+        }}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+export const CatalogueFileOnly: Story = {
+  name: "The Crew FAQ remains readable with only File admitted",
+  render: () => <CatalogueAddress />,
+  async play({ canvas }) {
+    const file = within(
+      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    );
+    await expect(file.getByText("File v2", { exact: true })).toBeVisible();
+    await expect(
+      file.queryByRole("link", { name: "Crew FAQ and emails" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      file.queryByRole("link", { name: "Crew launch" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("heading", { name: /^Files$/u }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const CatalogueTaskRetires: Story = {
+  name: "The Crew FAQ keeps its file while its Task link retires",
+  render: () => <CatalogueAddress withTask />,
+  async play({ canvas, userEvent }) {
+    const file = within(
+      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    );
+    const task = file.getByRole("link", { name: "Crew FAQ and emails" });
+    await expect(task).toHaveAttribute(
+      "href",
+      overlappingBase +
+        routePath("task", {
+          namespace: world.org.slug,
+          space: "crew",
+          key: "T-19",
+        }),
+    );
+    let native = false;
+    task.ownerDocument.addEventListener(
+      "click",
+      (event) => {
+        native = !event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    task.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+      }),
+    );
+    await expect(native).toBe(true);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Withhold the task" }),
+    );
+    const current = within(
+      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    );
+    await expect(current.getByText("File v2", { exact: true })).toBeVisible();
+    await expect(
+      current.queryByRole("link", { name: "Crew FAQ and emails" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const CataloguePhysicalVersions: Story = {
+  name: "Crew catalogue file addresses bind a physical version",
+  render: () => <CatalogueAddress versions />,
+  async play({ canvas, userEvent }) {
+    await userEvent.click(canvas.getByRole("button", { name: /^Version 1$/u }));
+    const historical = within(
+      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    );
+    await expect(
+      historical.getByText("File v1", { exact: true }),
+    ).toBeVisible();
+    for (const label of [
+      ...faqVersions.slice(1).map(([label]) => label),
+      "Unknown file",
+    ]) {
+      await userEvent.click(canvas.getByRole("button", { name: label }));
+      await expect(
+        await canvas.findByText("This doesn’t exist or you don’t have access"),
+      ).toBeVisible();
+      await expect(
+        canvas.queryByRole("article", { name: "Crew FAQ" }),
+      ).not.toBeInTheDocument();
+    }
   },
 };

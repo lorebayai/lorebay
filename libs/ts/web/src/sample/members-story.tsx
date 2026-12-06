@@ -174,6 +174,7 @@ function MembersScenario({
   spaceName,
   connectedAgentIds,
   onOpenTask,
+  onCopyPrompt,
   restoredAddress,
   roomTasks,
 }: {
@@ -188,6 +189,7 @@ function MembersScenario({
   spaceName?: string;
   connectedAgentIds?: readonly string[];
   onOpenTask?: (href: string, address: MembersAddress) => void;
+  onCopyPrompt?: MembersViewProps["onCopyPrompt"];
   restoredAddress?: MembersAddress;
   roomTasks?: readonly Task[];
 }) {
@@ -1581,10 +1583,15 @@ function MembersScenario({
 
                     personalCurrent.code,
                   )
-                : crew
-                  ? crewJoinPrompt()
+                : crew &&
+                    availability === "ready" &&
+                    routeIsVisible(routeScope, "space_members") &&
+                    !storySession?.settings?.archived &&
+                    !storySession?.settings?.deleted
+                  ? crewJoinPrompt(storySession?.settings)
                   : undefined
             }
+            onCopyPrompt={onCopyPrompt}
             onAddress={setAddress}
             onDialog={(next) => {
               if (

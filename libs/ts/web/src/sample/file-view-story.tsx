@@ -73,6 +73,7 @@ import { world } from "@lorebay/ui/story-data";
 import { useContext, useLayoutEffect, useState } from "react";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import { crewAddress, fileFixtures, linkRecord } from "./space-files";
+import { resolveFileSelection } from "./file-address";
 import {
   crewRequestDelta,
   goalWithCrewPayment,
@@ -156,40 +157,10 @@ function resolveFileAddress(
   href: string,
 ): FileAddress {
   const target = new URL(href, "https://lorebay.example.com");
-  const missing = { record: "" };
   const file = files.find(({ href }) => href === target.pathname);
-  if (!file) return missing;
-  const version = target.searchParams.getAll("v");
-  const compare = target.searchParams.getAll("compare");
-  if (
-    version.length > 1 ||
-    compare.length > 1 ||
-    (version.length && compare.length)
-  )
-    return missing;
-  if (compare.length) {
-    const parts = /^([1-9]\d*)\.\.([1-9]\d*)$/u.exec(compare[0] ?? "");
-    const first = Number(parts?.[1]);
-    const last = Number(parts?.[2]);
-    if (
-      first === last ||
-      ![first, last].every((number) =>
-        file.versions.some((copy) => copy.number === number && !copy.deleted),
-      )
-    )
-      return missing;
-    return { record: file.id, compare: [first, last] };
-  }
-  if (version.length) {
-    const number = Number(version[0]);
-    if (
-      !/^[1-9]\d*$/u.test(version[0] ?? "") ||
-      !file.versions.some((copy) => copy.number === number)
-    )
-      return missing;
-    return { record: file.id, version: number };
-  }
-  return { record: file.id };
+  const selection =
+    file && resolveFileSelection(target.searchParams, file.versions);
+  return file && selection ? { record: file.id, ...selection } : { record: "" };
 }
 
 function fileWithResult(
@@ -580,7 +551,9 @@ function FileRecordStory({
   });
 
   function recordVerdict(
-    ...[key, verdict, version, note]: Parameters<TaskReviewSession["onVerdict"]>
+    ...[key, verdict, version, note, details]: Parameters<
+      TaskReviewSession["onVerdict"]
+    >
   ) {
     const current = taskRecords.find((task) => task.key === key);
     if (
@@ -589,9 +562,16 @@ function FileRecordStory({
       !mayGiveTaskVerdict(current, authority, verdict, version, note)
     )
       return false;
-    if (taskReview) return taskReview.onVerdict(key, verdict, version, note);
+    if (taskReview)
+      return taskReview.onVerdict(key, verdict, version, note, details);
     const href = current.href;
-    const recorded = webTaskVerdict(verdict, viewer, current.sponsor, note);
+    const recorded = webTaskVerdict(
+      verdict,
+      viewer,
+      current.sponsor,
+      note,
+      details,
+    );
     saveResults(href, (prior) => withTaskVerdict(prior, current, recorded));
     return true;
   }

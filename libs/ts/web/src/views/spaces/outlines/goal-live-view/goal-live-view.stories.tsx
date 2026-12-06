@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { Button } from "@lorebay/ui/button";
 import { sampleStoryWebBase } from "../../../../sample/sample-destination";
 import { routePath } from "../../../../routes";
 import { sharedFrame } from "../../../../sample/frame";
@@ -1061,4 +1063,25 @@ export const DifferentFocusRequestRefused: Story = {
       page.queryByRole("checkbox", { name: "Pass this check" }),
     ).not.toBeInTheDocument();
   },
+};
+
+function GoalLiveVisit() {
+  const [present, setPresent] = useState(true);
+  return (
+    <>
+      <Button
+        onClick={() => {
+          setPresent((open) => !open);
+        }}
+      >
+        {present ? "Leave live view" : "Return to live view"}
+      </Button>
+      {present && <GoalLiveStory state="question" />}
+    </>
+  );
+}
+
+export const DepartDuringSendDateHold: Story = {
+  name: "Leave the live view during a held answer",
+  render: () => <GoalLiveVisit />,
 };
