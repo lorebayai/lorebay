@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use lorebay_config::{SectionSources, SectionsError};
 use lorebay_daemon::{hash_password, run};
 use lorebay_http::readiness;
-use lorebay_server::ServerConfig;
+use lorebay_server::{ServerCommand, ServerConfig};
 use lorebay_telemetry::{ServiceInfo, init};
 use lorebay_types::Secret;
 use typed_builder::TypedBuilder;
@@ -36,6 +36,8 @@ enum Command {
     HashPassword,
     /// Check the configured server's HTTP readiness without starting it.
     Readiness,
+    #[command(flatten)]
+    Server(ServerCommand),
 }
 
 #[tokio::main]
@@ -66,7 +68,11 @@ async fn main() -> Result<()> {
             .build(),
         &config.telemetry,
     )?;
-    run(config).await
+    let command = match args.command {
+        Some(Command::Server(command)) => command,
+        _ => ServerCommand::default(),
+    };
+    run(config, command).await
 }
 
 fn configuration_environment() -> Result<BTreeMap<String, String>, SectionsError> {

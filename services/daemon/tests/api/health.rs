@@ -89,7 +89,7 @@ async fn restart_preserves_spaces_and_sign_ins() {
     let person = server.tokens().await;
     let space = create_space(&server, &person, "Persistent space", "Across a restart").await;
     let directory = server.stop().await;
-    let restarted = Server::restart(directory).await;
+    let restarted = Server::restart_serving(directory).await;
     assert_eq!(
         list(&restarted, &person, &api("/spaces")).await,
         json!([space])

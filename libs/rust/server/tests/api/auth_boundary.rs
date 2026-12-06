@@ -15,7 +15,7 @@ use lorebay_core::{
     create_space_as_owner, people_in_tenant, read_role, resolve_space,
 };
 use lorebay_database::{Database, DatabaseOptions, is_database_timeout};
-use lorebay_server::Server;
+use lorebay_server::{Server, ServerCommand};
 use lorebay_types::Parts;
 use sea_orm::sea_query::{Alias, Asterisk, Func, Query};
 use sea_orm::{ConnectionTrait, DbBackend, TransactionTrait};
@@ -161,7 +161,7 @@ async fn with_auth(
             .map_err(|_| anyhow::anyhow!("auth receiver closed"))?;
         Ok(Box::pin(async {}))
     })]);
-    let serving = tokio::spawn(builder.run());
+    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
     let result = match receive_auth.await {
         Ok(auth) => run(auth).await,
         Err(error) => {

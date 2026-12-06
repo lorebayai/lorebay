@@ -5,7 +5,7 @@ mod migrations;
 
 use std::time::Duration;
 
-use lorebay_server::Server;
+use lorebay_server::{Server, ServerCommand};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -17,10 +17,12 @@ const CONNECT_RETRY_DELAY: Duration = Duration::from_millis(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod auth_boundary;
+mod commands;
 mod helpers;
 mod org_directory;
 mod refusals;
 mod release;
+mod route_limits;
 mod writes;
 
 #[tokio::test]
@@ -33,7 +35,8 @@ async fn bare_builder_serves_a_working_server() {
     fixture.config.internal_listen_address = Some("127.0.0.1:0".parse().unwrap());
     fixture.config.render_listen_address = Some("127.0.0.1:0".parse().unwrap());
     let config = fixture.config.clone();
-    let serving = tokio::spawn(async move { Server::builder(config).run().await });
+    let builder = Server::builder(config).command(ServerCommand::Serve);
+    let serving = tokio::spawn(builder.run());
     let response = timeout(REQUEST_TIMEOUT, async {
         let body = r#"{"username":"unknown","password":"incorrect"}"#;
         let request = format!(
