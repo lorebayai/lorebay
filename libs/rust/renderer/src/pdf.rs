@@ -6,7 +6,7 @@ use pdfium_render::prelude::{
 use crate::Facts;
 use crate::convert::{ConvertError, Converted, failed};
 use crate::pack::{Pack, write_pack};
-use crate::raster::{STILL_WIDTH, add_still, encode, fit_long_side};
+use crate::raster::{STILL_WIDTH, add_still, encode, encode_png, fit_long_side};
 
 pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
     let pdfium = pdfium()?;
@@ -14,7 +14,7 @@ pub(crate) fn still(source: &[u8]) -> Result<Converted, ConvertError> {
     let page = document.pages().first().map_err(failed)?;
     let image = draw(&page, STILL_WIDTH as f32 / page.width().value)?;
     let mut pack = Pack::default();
-    let (width, height) = add_still(&mut pack, image)?;
+    let (width, height) = add_still(&mut pack, image, encode_png)?;
     let facts = Facts::builder()
         .width(width)
         .height(height)
