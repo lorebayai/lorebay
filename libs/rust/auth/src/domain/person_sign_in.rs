@@ -7,7 +7,10 @@ use uuid::Uuid;
 
 use anyhow::{Context, anyhow};
 use lorebay_core::Person as Account;
-use lorebay_core::{TenantError, active_person_by_username, person_by_id};
+use lorebay_core::{
+    TenantError, active_person_by_username, lock_tenant_for_write, person_by_id,
+    person_matches_identity,
+};
 use lorebay_database::Database;
 use lorebay_http::RateLimitStore;
 use lorebay_types::{Parts, Secret, now_millis, sha256_hex};
@@ -17,6 +20,7 @@ use tokio::task::spawn_blocking;
 use typed_builder::TypedBuilder;
 
 use super::access::PersonCaller;
+use super::authorization::CLI_CLIENT_ID;
 use super::caller::{PersonCallerError, VerifiedCaller};
 use super::token::{Claims, TokenKind, TokenSigner, TokenSubject};
 use super::user_store::UserStore;
@@ -25,6 +29,7 @@ use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::person_sign_in::{ActiveModel, Model};
 use crate::entity::refresh_token_history;
 use crate::rate_limit::{FixedRateLimit, RateLimitError, SIGN_IN_PREFIX, check_rate_limit};
+use crate::repository::OAuthClientRepository;
 use crate::repository::agent_sign_in::AgentSignInRepository;
 use crate::repository::person_sign_in::PersonSignInRepository;
 use crate::repository::refresh_token_history::RefreshTokenHistoryRepository;
@@ -153,6 +158,11 @@ pub(crate) async fn log_in(
         return Err(LoginError::Unauthorized);
     }
     let transaction = begin_write(database).await?;
+    lock_tenant_for_write(
+        &transaction,
+        state.org_tenant.get().ok_or(LoginError::Unauthorized)?,
+    )
+    .await?;
     // TODO(#349): use the namespace resolved from the sign-in address.
     let account = active_person_by_username(
         &transaction,
@@ -173,6 +183,7 @@ pub(crate) async fn refresh(
 ) -> Result<Tokens, LoginError> {
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(token));
+    prepare_refresh(state, &transaction, &hash, CLI_CLIENT_ID).await?;
     lock_refresh(&transaction, &hash).await?;
     let history = RefreshTokenHistoryRepository::builder()
         .connection(&transaction)
@@ -272,6 +283,7 @@ pub(crate) async fn rotate_refresh(
 pub(crate) async fn log_out(database: &Database, caller: VerifiedCaller) -> Result<(), LoginError> {
     let caller = caller.person()?;
     let transaction = begin_write(database).await?;
+    lock_tenant_for_write(&transaction, &caller.tenant_id).await?;
     let repository = PersonSignInRepository::builder()
         .connection(&transaction)
         .build();
@@ -306,6 +318,12 @@ pub(crate) async fn verify(
         .by_random_id(&claims.sid)
         .await?
         .ok_or(LoginError::Unauthorized)?;
+    let account_id = sign_in.account_id.to_string();
+    if wire_time(sign_in.expires_at) <= now
+        || !person_matches_identity(&transaction, &account_id, Some(&claims.sub)).await?
+    {
+        return Err(LoginError::Unauthorized);
+    }
     let username = active_username(&transaction, tenant_id, &sign_in, now).await?;
     if username != claims.sub {
         return Err(LoginError::Unauthorized);
@@ -395,4 +413,47 @@ async fn active_username(
         .filter(|account| account.removed_at.is_none())
         .ok_or(LoginError::Unauthorized)?;
     Ok(account.username)
+}
+
+pub(crate) async fn prepare_refresh(
+    state: &AuthState,
+    transaction: &DatabaseTransaction,
+    hash: &Secret<String>,
+    client_id: &str,
+) -> Result<(), LoginError> {
+    let tenant = state.org_tenant.get().ok_or(LoginError::Unauthorized)?;
+    match lock_tenant_for_write(transaction, tenant).await {
+        Ok(()) => return Ok(()),
+        Err(TenantError::NotFound) => {}
+        Err(error) => return Err(error.into()),
+    }
+    let now = now_millis().map_err(anyhow::Error::from)?;
+    let account = if client_id == CLI_CLIENT_ID {
+        PersonSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .read_by_refresh_hash(hash.expose())
+            .await?
+            .filter(|row| wire_time(row.expires_at) > now)
+            .map(|row| row.account_id)
+    } else {
+        let client = OAuthClientRepository::new(transaction)
+            .by_client_id(client_id)
+            .await?
+            .ok_or(LoginError::Unauthorized)?;
+        AgentSignInRepository::builder()
+            .connection(transaction)
+            .build()
+            .read_by_refresh_hash(hash.expose())
+            .await?
+            .filter(|row| {
+                row.oauth_client_id == client.id && wire_time(row.refresh_expires_at) > now
+            })
+            .map(|row| row.account_id)
+    }
+    .ok_or(LoginError::Unauthorized)?;
+    if !person_matches_identity(transaction, &account.to_string(), None).await? {
+        return Err(LoginError::Unauthorized);
+    }
+    Err(TenantError::NotFound.into())
 }

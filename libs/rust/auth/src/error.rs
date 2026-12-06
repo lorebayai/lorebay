@@ -3,7 +3,7 @@ use std::error::Error as StdError;
 use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use lorebay_core::CallerError as LibraryCallerError;
+use lorebay_core::{CallerError as LibraryCallerError, TenantError};
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
 use lorebay_problem::{
@@ -80,6 +80,7 @@ impl AuthError {
 impl From<AccessError> for AuthError {
     fn from(error: AccessError) -> Self {
         match error {
+            AccessError::Tenant(error) => error.into(),
             AccessError::Unauthorized => Self::Unauthorized,
             error => Self::internal(&error, "caller verification failed"),
         }
@@ -99,6 +100,7 @@ impl From<LoginError> for AuthError {
         match error {
             LoginError::Caller(error) => error.into(),
             LoginError::RateLimited(wait) => Self::RateLimited(wait),
+            LoginError::Tenant(error) => error.into(),
             LoginError::Unauthorized => Self::Unauthorized,
             error => Self::internal(&error, "sign-in operation failed"),
         }
@@ -169,5 +171,18 @@ pub(crate) fn invalid_json(error: JsonRejection) -> AuthError {
     match body_rejection(error) {
         BodyRejection::InvalidBody(errors) => AuthError::InvalidBody(errors),
         BodyRejection::PayloadTooLarge => AuthError::PayloadTooLarge,
+    }
+}
+
+impl From<TenantError> for AuthError {
+    fn from(error: TenantError) -> Self {
+        if !matches!(error, TenantError::NotFound) {
+            return Self::internal(&error, "tenant check failed");
+        }
+        Self::Library {
+            code: error.code(),
+            message: error.to_string(),
+            status: StatusCode::NOT_FOUND,
+        }
     }
 }

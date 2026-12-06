@@ -2,7 +2,7 @@ use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use lorebay_core::Person as Account;
-use lorebay_core::{TenantError, person_by_id};
+use lorebay_core::{TenantError, lock_tenant_for_write, person_by_id, person_matches_identity};
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Set, SqlErr};
@@ -109,21 +109,28 @@ async fn exchange_code(
     let repository = OauthCodeRepository::builder()
         .connection(&transaction)
         .build();
-    let now = now_millis().map_err(anyhow::Error::from)?;
-    let code = repository
-        .by_hash(&sha256_hex(input.code.expose()))
-        .await?
-        .ok_or(TokenError::InvalidGrant)?;
-    let challenge =
-        URL_SAFE_NO_PAD.encode(digest(&SHA256, input.code_verifier.expose().as_bytes()).as_ref());
-    let client = resolve_code_client(&transaction, &input.client_id).await?;
-    if wire_time(code.expires_at) <= now
-        || code.oauth_client_id != client
-        || code.redirect_uri != input.redirect_uri
-        || code.code_challenge != challenge
+    let hash = sha256_hex(input.code.expose());
+    let discovered = checked_code(
+        &transaction,
+        &input,
+        repository.read_by_hash(&hash).await?,
+        now_millis().map_err(anyhow::Error::from)?,
+    )
+    .await?;
+    if discovered.exchanged_at.is_none()
+        && !person_matches_identity(&transaction, &discovered.account_id.to_string(), None).await?
     {
         return Err(TokenError::InvalidGrant);
     }
+    let tenant = state.org_tenant.get().ok_or(TokenError::InvalidGrant)?;
+    if let Err(error) = lock_tenant_for_write(&transaction, tenant).await {
+        return Err(match error {
+            TenantError::NotFound if discovered.exchanged_at.is_some() => TokenError::InvalidGrant,
+            error => error.into(),
+        });
+    }
+    let now = now_millis().map_err(anyhow::Error::from)?;
+    let code = checked_code(&transaction, &input, repository.by_hash(&hash).await?, now).await?;
     if code.exchanged_at.is_some() {
         end_code_sign_in(&transaction, &code).await?;
         database.commit_write(transaction).await?;
@@ -131,9 +138,6 @@ async fn exchange_code(
     }
     let account = active_account(state, &transaction, &code.account_id.to_string()).await?;
     let is_cli = code.oauth_client_id.is_none();
-    if !is_cli {
-        validate_code_agent_name(&code)?;
-    }
     if let Some(id) = &code.replaces_sign_in_id {
         AgentSignInRepository::builder()
             .connection(&transaction)
@@ -160,6 +164,9 @@ async fn exchange_code(
 }
 
 fn validate_code_agent_name(code: &Code) -> Result<(), TokenError> {
+    if code.oauth_client_id.is_none() {
+        return Ok(());
+    }
     let name = code.agent_name.as_deref().ok_or(TokenError::InvalidGrant)?;
     validate_agent_name(name).map_err(|_| TokenError::InvalidGrant)
 }
@@ -265,6 +272,7 @@ async fn refresh_tokens(
 ) -> Result<Tokens, TokenError> {
     let transaction = begin_write(database).await?;
     let hash = Secret::from(sha256_hex(input.refresh_token.expose()));
+    person_sign_in::prepare_refresh(state, &transaction, &hash, &input.client_id).await?;
     person_sign_in::lock_refresh(&transaction, &hash).await?;
     let now = now_millis().map_err(anyhow::Error::from)?;
     let history = RefreshTokenHistoryRepository::builder()
@@ -349,4 +357,27 @@ async fn resolve_code_client<C: ConnectionTrait>(
         .await?
         .ok_or(TokenError::InvalidGrant)?;
     Ok(Some(client.id))
+}
+
+async fn checked_code(
+    transaction: &DatabaseTransaction,
+    input: &CodeExchange,
+    code: Option<Code>,
+    now: i64,
+) -> Result<Code, TokenError> {
+    let code = code.ok_or(TokenError::InvalidGrant)?;
+    let challenge =
+        URL_SAFE_NO_PAD.encode(digest(&SHA256, input.code_verifier.expose().as_bytes()).as_ref());
+    let client = resolve_code_client(transaction, &input.client_id).await?;
+    if wire_time(code.expires_at) <= now
+        || code.oauth_client_id != client
+        || code.redirect_uri != input.redirect_uri
+        || code.code_challenge != challenge
+    {
+        return Err(TokenError::InvalidGrant);
+    }
+    if code.exchanged_at.is_none() {
+        validate_code_agent_name(&code)?;
+    }
+    Ok(code)
 }

@@ -1,7 +1,7 @@
-use lorebay_core::{Page, PageOptions};
+use lorebay_core::{Page, PageOptions, TenantError, lock_tenant_for_write, require_live_tenant};
 use lorebay_database::Database;
 use lorebay_types::{decode_cursor, encode_cursor};
-use sea_orm::{DatabaseConnection, DbErr};
+use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -22,6 +22,8 @@ pub(crate) enum AgentError {
     InvalidCursor,
     #[error("Agent not found")]
     NotFound(String),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -50,7 +52,9 @@ pub(crate) async fn list(
     caller: &VerifiedCaller,
     options: PageOptions,
 ) -> Result<Page<Agent>, AgentError> {
-    caller.person()?;
+    let person = caller.person()?;
+    let transaction = database.begin().await?;
+    require_live_tenant(&transaction, &person.tenant_id).await?;
     let account_id = caller.account_id();
     let after = options
         .cursor
@@ -59,7 +63,7 @@ pub(crate) async fn list(
         })
         .transpose()?;
     let mut records = AgentSignInRepository::builder()
-        .connection(database)
+        .connection(&transaction)
         .build()
         .list(account_id, after.as_deref(), options.page_size + 1)
         .await?;
@@ -69,6 +73,7 @@ pub(crate) async fn list(
         .last()
         .filter(|_| has_more)
         .map(|record| encode_cursor(CURSOR_VERSION, account_id, &record.0.name));
+    transaction.commit().await?;
     Ok(Page::builder()
         .items(
             records
@@ -85,8 +90,9 @@ pub(crate) async fn revoke(
     caller: &VerifiedCaller,
     name: &str,
 ) -> Result<(), AgentError> {
-    caller.person()?;
+    let person = caller.person()?;
     let transaction = database.begin_write().await?;
+    lock_tenant_for_write(&transaction, &person.tenant_id).await?;
     let deleted = AgentSignInRepository::builder()
         .connection(&transaction)
         .build()

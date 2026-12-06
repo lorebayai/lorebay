@@ -57,12 +57,14 @@ impl CallerResolver for SignInResolver {
                             "authenticated agent caller");
                         Ok(Some(VerifiedCaller::Agent(caller).library_caller()))
                     }
+                    Err(AccessError::Tenant(error)) => Err(error.into()),
                     Err(AccessError::Unauthorized) => Ok(None),
                     Err(error) => Err(error.into()),
                 };
             }
             match person_sign_in::verify(&self.database, claims, &self.identity.org_tenant).await {
                 Ok(caller) => Ok(Some(VerifiedCaller::Person(caller).library_caller())),
+                Err(LoginError::Tenant(error)) => Err(error.into()),
                 Err(LoginError::Unauthorized) => Ok(None),
                 Err(error) => Err(error.into()),
             }

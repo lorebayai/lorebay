@@ -1,4 +1,4 @@
-use lorebay_core::{TenantError, person_by_id};
+use lorebay_core::{TenantError, person_by_id, person_matches_identity};
 use lorebay_types::now_millis;
 use sea_orm::{DatabaseConnection, DbErr, TransactionTrait};
 use thiserror::Error;
@@ -57,6 +57,10 @@ pub(crate) async fn verify_agent(
         .await?
         .filter(|sign_in| wire_time(sign_in.refresh_expires_at) > now)
         .ok_or(AccessError::Unauthorized)?;
+    let account_id = sign_in.account_id.to_string();
+    if !person_matches_identity(&transaction, &account_id, Some(&claims.sub)).await? {
+        return Err(AccessError::Unauthorized);
+    }
     person_by_id(&transaction, tenant_id, &sign_in.account_id.to_string())
         .await?
         .filter(|account| account.removed_at.is_none() && account.username == claims.sub)

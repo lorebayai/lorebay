@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 use uuid::Uuid;
 
+use lorebay_core::{TenantError, lock_tenant_for_write};
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{ConnectionTrait, DatabaseConnection, Set};
@@ -49,6 +50,8 @@ pub(crate) enum AuthorizationError {
     Internal(#[from] anyhow::Error),
     #[error("Invalid authorization parameter")]
     InvalidParameter(&'static str),
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -87,6 +90,7 @@ pub(crate) async fn decide_authorization(
 ) -> Result<Secret<String>, AuthorizationError> {
     let caller = caller.person()?;
     let transaction = database.begin_write().await?;
+    lock_tenant_for_write(&transaction, &caller.tenant_id).await?;
     if input.client_id != CLI_CLIENT_ID {
         OAuthClientRepository::new(&transaction)
             .lock_client_id(&input.client_id)

@@ -20,7 +20,11 @@ User synchronization restores a sole removed identity with its original
 name and first-added time. Several removed candidates for one username
 refuse startup with an ambiguous-restoration diagnostic. Selection holds
 Core's person-write tenant lock through commit. Current callers carry
-`TenantKind::Org`.
+`TenantKind::Org`. Credential transactions take the live tenant's key-share
+lock before credential row locks and mutations, including replay revocation.
+Device requests without an account remain global; exchange rechecks their
+binding under the request lock. Auth and OAuth preserve typed tenant
+refusals as `not_found.generic` with HTTP 404 after validating credentials.
 
 ## Usage
 
