@@ -17,9 +17,11 @@ bytes = "1.12.2"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.6.7", features = ["derive"] }
 config = { version = "0.15.27", default-features = false, features = ["json"] }
+encoding_rs = "0.8.44"
 fluent-uri = "0.4.1"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
+html5ever = "0.40.1"
 http = "1.5.0"
 http-body = "1.1.0"
 http-body-util = "0.1.5"
@@ -48,6 +50,7 @@ lorebay-telemetry = { path = "libs/rust/telemetry" }
 lorebay-testkit = { path = "libs/rust/testkit" }
 lorebay-types = { path = "libs/rust/types" }
 lorebay-web-api = { path = "libs/rust/web-api" }
+markup5ever_rcdom = "0.40.1"
 mise-dotenv = "2026.11.0"
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics", "trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls", "trace"] }

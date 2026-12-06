@@ -14,11 +14,14 @@ sidecar = [
     "dep:axum",
     "dep:bollard",
     "dep:clap",
+    "dep:encoding_rs",
+    "dep:html5ever",
     "dep:image",
     "dep:lorebay-config",
     "dep:lorebay-http",
     "dep:lorebay-problem",
     "dep:lorebay-telemetry",
+    "dep:markup5ever_rcdom",
     "dep:pdfium-render",
     "dep:tokio-util",
     "dep:utoipa",
@@ -38,7 +41,9 @@ base64.workspace = true
 bollard = { workspace = true, optional = true }
 bytes.workspace = true
 clap = { workspace = true, optional = true }
+encoding_rs = { workspace = true, optional = true }
 futures-util.workspace = true
+html5ever = { workspace = true, optional = true }
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
@@ -48,6 +53,7 @@ lorebay-http = { workspace = true, optional = true }
 lorebay-problem = { workspace = true, optional = true }
 lorebay-telemetry = { workspace = true, optional = true }
 lorebay-types.workspace = true
+markup5ever_rcdom = { workspace = true, optional = true }
 pdfium-render = { workspace = true, optional = true, features = ["image_latest", "pdfium_latest", "thread_safe"] }
 reqwest = { workspace = true, features = ["json", "rustls", "stream"] }
 serde.workspace = true

@@ -1028,6 +1028,18 @@ Version 0.1.0, the first version, not yet tagged.
   event-sourced send, retrying while the read fails.
   `lorebay_notifications::with_moment_facts` fills the names current reads
   no longer answer from kept ones.
+- The renderer sidecar offers the `page` kind: a web page's `still`,
+  taken by headless Chromium at 1,280 × 800 with no network and kept as
+  PNG, and its `scriptless` copy. The copy is parsed with scripting
+  disabled and loses its `script`, `link`, `base` and `http-equiv`
+  `meta` elements, comments, `noscript` wrappers, `srcdoc`, `target`,
+  `ping`, animations that set a link's target and escape characters. A
+  style or other raw-text element whose text could read as markup is
+  emptied, so a style that quotes a tag in a CSS string loses that text.
+  The copy is parsed again, with scripting off and on, and the job fails
+  if either parse finds any of them. Event handlers and `javascript:` URLs
+  stay, so a Host shows the copy only with scripting off and as
+  `text/html; charset=utf-8`.
 
 ## 0.1.4
 
