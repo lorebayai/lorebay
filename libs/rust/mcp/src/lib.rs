@@ -254,7 +254,8 @@ async fn authenticated(
 #[derive(Clone)]
 struct PoolTimeout(Arc<AtomicBool>);
 
-fn challenge(state: &LibraryState) -> Response {
+/// Answers 401 with this server's protected-resource metadata challenge.
+pub fn challenge(state: &LibraryState) -> Response {
     let origin = state.settings().public_url.trim_end_matches('/');
     let metadata = metadata_path(&state.settings().mcp_path);
     (

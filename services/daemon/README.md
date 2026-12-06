@@ -26,9 +26,9 @@ OSS migrations under one lock in `lorebay_migration`; this Host registers no
 additional migrations. Earlier schemas refuse startup. An empty database and
 the users file recreate accounts.
 `readiness` loads and validates the same configuration, then probes HTTP
-`/readyz` on the configured port (loopback for wildcard addresses), exiting 0
-if ready, 1 otherwise. For password hashing and the users-file format, see
-[the deployment guide](../../deploy/README.md#usage). Both flags are optional.
+`/readyz` on `internal_listen_address` (loopback for wildcard addresses),
+exiting 0 if ready, 1 otherwise. For password hashing and the users-file format,
+see [the deployment guide](../../deploy/README.md#usage). Flags are optional.
 
 ## Configuration
 

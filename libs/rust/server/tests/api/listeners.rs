@@ -3,10 +3,14 @@ use std::fs;
 use std::net::{SocketAddr, TcpListener as PortReservation};
 
 use axum::Router;
+use axum::extract::Extension;
+use axum::http::HeaderMap;
 use axum::routing::get;
 use lorebay_config::{SectionSources, SectionsError};
+use lorebay_http::{ClientIp, ListenerKind, internal_only};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
+use lorebay_types::Surface;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -39,10 +43,7 @@ async fn health_answers_on_both_listeners() {
         config.listen_address,
         config.internal_listen_address.unwrap(),
     ] {
-        for path in ["/healthz", "/readyz"] {
-            let response = request(address, "GET", path, "").await;
-            assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
-        }
+        assert_health_and_application_fallbacks(address).await;
         let response = request(
             address,
             "POST",
@@ -290,6 +291,16 @@ fn configure(config: &mut ServerConfig) {
 }
 
 async fn request(address: SocketAddr, method: &str, path: &str, body: &str) -> String {
+    request_headers(address, method, path, body, "").await
+}
+
+async fn request_headers(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    body: &str,
+    headers: &str,
+) -> String {
     timeout(REQUEST_TIMEOUT, async {
         let mut connection = loop {
             if let Ok(connection) = TcpStream::connect(address).await {
@@ -298,10 +309,136 @@ async fn request(address: SocketAddr, method: &str, path: &str, body: &str) -> S
             sleep(CONNECT_RETRY_DELAY).await;
         };
         connection.write_all(format!(
-            "{method} {path} HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
+            "{method} {path} HTTP/1.1\r\nHost: {address}\r\n{headers}Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len(),
         ).as_bytes()).await.unwrap();
         let mut response = String::new();
         connection.read_to_string(&mut response).await.unwrap();
         response
     }).await.unwrap()
+}
+
+#[tokio::test]
+async fn internal_route_is_unreachable_on_the_public_listener() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    let private = internal_only(Router::new().route("/private", get(|| async { "private" })));
+    let mut routes: Vec<_> = [(Listener::Internal, "/help"), (Listener::Public, "/docs")]
+        .into_iter()
+        .map(|(listener, path)| {
+            let plain = Router::new().route("/plain", get(|| async { "plain" }));
+            let router = match listener {
+                Listener::Internal => plain.route("/private", get(|| async { "private" })),
+                Listener::Public => plain.merge(private.clone()),
+            };
+            HostRoute::builder()
+                .listener(listener)
+                .path(path)
+                .surface((listener == Listener::Internal).then_some(Surface("web_api")))
+                .router(router)
+                .build()
+        })
+        .collect();
+    routes.push(
+        HostRoute::builder()
+            .listener(Listener::Internal)
+            .path("/settings")
+            .router(private)
+            .build(),
+    );
+    let config = fixture.config.clone();
+    let serving = tokio::spawn(Server::builder(config.clone()).routes(routes).run());
+    let internal = config.internal_listen_address.unwrap();
+    for (address, path, status) in [
+        (internal, "/settings/private", "200 OK"),
+        (config.listen_address, "/settings/private", "404 Not Found"),
+        (internal, "/help/plain", "200 OK"),
+        (internal, "/help/private", "200 OK"),
+        (config.listen_address, "/docs/plain", "200 OK"),
+        (internal, "/docs/plain", "404 Not Found"),
+        (config.listen_address, "/help/plain", "404 Not Found"),
+        (config.listen_address, "/docs/private", "404 Not Found"),
+        (internal, "/docs/private", "404 Not Found"),
+    ] {
+        let response = request(address, "GET", path, "").await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{response}"
+        );
+    }
+    let response = request(config.listen_address, "POST", "/help/plain", "bad body").await;
+    assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    let response = request(config.listen_address, "POST", "/docs/private", "bad body").await;
+    assert!(response.starts_with("HTTP/1.1 404 Not Found"), "{response}");
+    assert!(response.contains("not_found.generic"), "{response}");
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn client_address_header_is_trusted_on_the_internal_listener_alone() {
+    let mut fixture = Fixture::new().await;
+    configure(&mut fixture.config);
+    fixture.config.http.trusted_proxies = vec!["127.0.0.1/32".parse().unwrap()];
+    let routes = [(Listener::Public, "/docs"), (Listener::Internal, "/help")]
+        .into_iter()
+        .map(|(listener, path)| {
+            HostRoute::builder()
+                .listener(listener)
+                .path(path)
+                .router(Router::new().route("/address", get(client_address)))
+                .build()
+        })
+        .collect();
+    let config = fixture.config.clone();
+    let serving = tokio::spawn(Server::builder(config.clone()).routes(routes).run());
+    for (address, path, expected) in [
+        (config.listen_address, "/docs/address", "Public 192.0.2.2"),
+        (
+            config.internal_listen_address.unwrap(),
+            "/help/address",
+            "Internal 192.0.2.1",
+        ),
+    ] {
+        let response = request_headers(address, "GET", path, "", "Cookie: session=ignored\r\nLorebay-Client-Address: 192.0.2.1\r\nX-Forwarded-For: 192.0.2.2\r\n").await;
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        assert!(response.ends_with(expected), "{response}");
+    }
+    serving.abort();
+    let _ = serving.await;
+    fixture.close().await;
+}
+
+async fn client_address(
+    ClientIp(ip): ClientIp,
+    Extension(kind): Extension<ListenerKind>,
+    headers: HeaderMap,
+) -> String {
+    for header in ["cookie", "lorebay-client-address", "x-forwarded-for"] {
+        assert!(!headers.contains_key(header));
+    }
+    format!("{kind:?} {ip}")
+}
+
+async fn assert_health_and_application_fallbacks(address: SocketAddr) {
+    for path in ["/healthz", "/readyz"] {
+        let response = request(address, "GET", path, "").await;
+        assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+        let response = request(address, "POST", path, "").await;
+        assert!(
+            response.starts_with("HTTP/1.1 405 Method Not Allowed"),
+            "{response}"
+        );
+        assert!(response.contains("http.method_not_allowed"), "{response}");
+    }
+    for (method, path, status) in [
+        ("GET", "/missing", "404 Not Found"),
+        ("PUT", "/api/v1/sign-in", "405 Method Not Allowed"),
+    ] {
+        let response = request(address, method, path, "").await;
+        assert!(
+            response.starts_with(&format!("HTTP/1.1 {status}")),
+            "{response}"
+        );
+    }
 }

@@ -82,3 +82,14 @@ refuses loading with the full key.
 `.release(&[Surface("host_surface")])` adds host surfaces, on by default.
 Core defaults remain fixed; config overrides apply to both tables.
 Routes and workers read `lorebay_types::Released` from state or `Parts`.
+
+`HostRoute.listener` selects `Public` or `Internal`; optional `surface` gates
+its routes. Struct literals must supply `surface`; its builder defaults to
+`None`. Closed surfaces answer 501 `server.feature_unsupported`, carrying
+response field `exit_code: 7`, before method, media-type or body checks.
+They verify a sent bearer first where a verifier exists; no credential and
+no-verifier groups answer 501 directly. `internal_only` from `lorebay-http`
+confines OSS routes to Internal and needs an outer `apply_problems` to
+render its refusal body. A `HostRoute` with a surface must not contain
+`internal_only` routes; use `HostRoute.listener = Listener::Internal` when
+the host route must be Internal-only. Health stays ungated.

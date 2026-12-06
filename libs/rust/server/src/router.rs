@@ -2,9 +2,14 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use axum::Router;
-use lorebay_web_api::file_routes;
+use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
+use lorebay_http::{Config, ListenerKind, ProblemSettings, apply_listener, apply_problems};
+use lorebay_problem::ExitCodes;
+use lorebay_types::Surface;
+use lorebay_web_api::{WebApiState, file_routes};
 
 use crate::previews;
+use crate::release_gate::gate;
 use crate::{AppState, HostRoute, Listener, fallback, health};
 
 pub(crate) struct Routers {
@@ -14,14 +19,33 @@ pub(crate) struct Routers {
 }
 
 impl Routers {
-    pub fn new(state: AppState, host_routes: Vec<HostRoute>, ready: Arc<AtomicBool>) -> Self {
+    pub fn new(
+        state: AppState,
+        host_routes: Vec<HostRoute>,
+        ready: Arc<AtomicBool>,
+        http: &Config,
+    ) -> Self {
+        let serve = |kind, routes| listener(application(routes), &state, kind, http);
         Self {
-            public: finish(router(state.clone(), host_routes), ready.clone()),
-            internal: finish(oss_routes().with_state(state.clone()), ready),
-            render: previews::render_routes()
-                .with_state(state)
-                .fallback(fallback::not_found)
-                .method_not_allowed_fallback(fallback::method_not_allowed),
+            public: finish(
+                serve(
+                    ListenerKind::Public,
+                    router(state.clone(), host_routes.clone(), Listener::Public),
+                ),
+                ready.clone(),
+            ),
+            internal: finish(
+                serve(
+                    ListenerKind::Internal,
+                    router(state.clone(), host_routes, Listener::Internal),
+                ),
+                ready,
+            ),
+            render: serve(
+                ListenerKind::Render,
+                gate(previews::render_routes(), &state, Surface("previews"), None)
+                    .with_state(state.clone()),
+            ),
         }
     }
 }
@@ -49,36 +73,66 @@ pub(crate) const OSS_ROUTES: &[&str] = &[
     "/readyz",
 ];
 
-pub(crate) fn router(state: AppState, host_routes: Vec<HostRoute>) -> Router {
+fn router(state: AppState, host_routes: Vec<HostRoute>, listener: Listener) -> Router {
     host_routes
         .into_iter()
-        // TODO(#347): serve `WebHost` routes on the web-host listener.
-        .filter(|route| route.listener == Listener::Public)
-        .fold(oss_routes(), |router, route| {
-            router.nest(route.path, route.router)
+        .filter(|route| route.listener == listener)
+        .fold(oss_routes(&state), |router, route| {
+            let routes = match route.surface {
+                Some(surface) => gate(route.router, &state, surface, Some(WEB_API_SURFACE)),
+                None => route.router,
+            };
+            router.nest(route.path, routes)
         })
         .with_state(state)
 }
 
-fn oss_routes() -> Router<AppState> {
+fn oss_routes(state: &AppState) -> Router<AppState> {
+    let gated = |routes, surface, caller| gate(routes, state, surface, caller);
     Router::new()
         .nest(
             API_PREFIX,
-            lorebay_auth::routes().merge(lorebay_web_api::routes()),
+            gated(
+                lorebay_auth::routes().merge(lorebay_web_api::routes()),
+                WEB_API_SURFACE,
+                Some(WEB_API_SURFACE),
+            ),
         )
-        .merge(lorebay_auth::oauth_routes())
+        .merge(gated(
+            lorebay_auth::oauth_routes().merge(lorebay_mcp::metadata_routes()),
+            Surface("oauth"),
+            None,
+        ))
         .merge(file_routes())
-        .merge(lorebay_mcp::routes())
+        .merge(gated(
+            lorebay_mcp::transport_routes(),
+            MCP_SURFACE,
+            Some(MCP_SURFACE),
+        ))
         .merge(lorebay_live::routes())
         .merge(lorebay_notifications::routes())
-        .merge(previews::routes())
+        .merge(gated(previews::routes(), Surface("previews"), None))
+}
+
+fn listener(router: Router, state: &AppState, kind: ListenerKind, http: &Config) -> Router {
+    let host = state.library().settings().server_name.clone();
+    apply_problems(
+        apply_listener(router, kind, http.trusted_proxies.clone()),
+        ProblemSettings::builder()
+            .exit_codes(ExitCodes::Include)
+            .host(host)
+            .build(),
+    )
+}
+
+fn application(router: Router) -> Router {
+    router
+        .fallback(fallback::not_found)
+        .method_not_allowed_fallback(fallback::method_not_allowed)
 }
 
 fn finish(router: Router, ready: Arc<AtomicBool>) -> Router {
-    router
-        .merge(health::routes(ready))
-        .fallback(fallback::not_found)
-        .method_not_allowed_fallback(fallback::method_not_allowed)
+    router.merge(health::routes(ready).method_not_allowed_fallback(fallback::method_not_allowed))
 }
 
 const API_PREFIX: &str = "/api/v1";

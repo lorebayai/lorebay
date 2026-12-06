@@ -73,6 +73,13 @@ pub const SERVER_INTERNAL: ErrorCode = ErrorCode {
     title: "Internal error",
     exit_code: 8,
 };
+/// The server does not serve the requested surface.
+pub const SERVER_FEATURE_UNSUPPORTED: ErrorCode = ErrorCode {
+    code: "server.feature_unsupported",
+    status: 501,
+    title: "Feature unsupported",
+    exit_code: 7,
+};
 /// The server could not finish the call in time.
 pub const SERVER_TIMEOUT: ErrorCode = ErrorCode {
     code: "server.timeout",
@@ -174,6 +181,14 @@ pub fn validation_failed(errors: Vec<InvalidField>) -> Problem {
 /// Describes a server failure whose rendered detail names the host.
 pub fn server_internal() -> Problem {
     Problem::builder().code(SERVER_INTERNAL).detail("").build()
+}
+
+/// Names the feature this server does not serve.
+pub fn feature_unsupported(feature: &str) -> Problem {
+    Problem::builder()
+        .code(SERVER_FEATURE_UNSUPPORTED)
+        .detail(format!("This server doesn't support {feature}."))
+        .build()
 }
 
 /// Describes a server timeout whose rendered detail names the host.

@@ -45,6 +45,7 @@ pub struct Settings {
 pub struct Server {
     pub client: Client,
     pub address: SocketAddr,
+    pub internal_listen_address: SocketAddr,
     pub listener_addresses: [SocketAddr; 3],
     pub public_url: String,
     task: ServerTask,
@@ -99,6 +100,7 @@ impl Server {
                 .build()
                 .unwrap(),
             address,
+            internal_listen_address: listener_addresses[1],
             listener_addresses,
             public_url,
             directory,
@@ -287,6 +289,7 @@ impl Server {
                 .build()
                 .unwrap(),
             address,
+            internal_listen_address: listener_addresses[1],
             listener_addresses,
             public_url,
             directory,
