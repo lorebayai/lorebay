@@ -51,7 +51,7 @@ impl TenantError {
 pub struct NewTenant {
     pub id: String,
     pub details: TenantDetails,
-    pub creator_person_id: String,
+    pub creator_person_id: Option<String>,
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -60,7 +60,7 @@ pub struct Tenant {
     pub id: String,
     pub name: String,
     pub slug: String,
-    pub creator_person_id: String,
+    pub creator_person_id: Option<String>,
     pub created_at: i64,
 }
 
@@ -70,7 +70,7 @@ impl From<space_tenant::Model> for Tenant {
             id: model.id.to_string(),
             name: model.name,
             slug: model.slug,
-            creator_person_id: model.creator_person_id.to_string(),
+            creator_person_id: model.creator_person_id.map(|id| id.to_string()),
             created_at: wire_time(model.created_at),
         }
     }
@@ -83,7 +83,7 @@ pub struct TenantSlugAvailability {
     pub suggestion: Option<String>,
 }
 
-/// The server supplies the tenant ID and its creator's person ID; no caller means no actor.
+/// The server supplies the ID and optional creator's person ID; no caller means no actor.
 pub async fn create_tenant(
     write: &mut Write<'_>,
     caller: Option<&Caller>,
@@ -102,7 +102,11 @@ pub async fn create_tenant(
         id: require_stored_id(&input.id)?,
         name: input.details.name,
         slug: input.details.slug.0,
-        creator_person_id: require_stored_id(&input.creator_person_id)?,
+        creator_person_id: input
+            .creator_person_id
+            .as_deref()
+            .map(require_stored_id)
+            .transpose()?,
         created_at: stored_time(now)?,
         next_space_number: 1,
     };
@@ -182,6 +186,20 @@ pub async fn tenants_by_id(
         .await?
         .into_iter()
         .map(|model| (model.id.to_string(), model.into()))
+        .collect())
+}
+
+/// Returns every tenant made without a creator, in tenant ID order.
+pub async fn tenants_without_creator(
+    transaction: &DatabaseTransaction,
+) -> Result<Vec<Tenant>, TenantError> {
+    Ok(TenantRepository::builder()
+        .connection(transaction)
+        .build()
+        .without_creator()
+        .await?
+        .into_iter()
+        .map(Into::into)
         .collect())
 }
 

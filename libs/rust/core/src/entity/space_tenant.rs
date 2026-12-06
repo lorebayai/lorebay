@@ -11,7 +11,7 @@ pub struct Model {
     pub name: String,
     #[sea_orm(column_type = "Text")]
     pub slug: String,
-    pub creator_person_id: Uuid,
+    pub creator_person_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub next_space_number: i64,
 }

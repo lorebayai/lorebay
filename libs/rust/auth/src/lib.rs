@@ -5,7 +5,6 @@ pub use bot_check::*;
 pub use caller_resolver::*;
 pub use config::*;
 pub use consent_pages::*;
-pub use domain::TENANT_ID;
 
 // TODO(#348): replace these sign-in contracts with the identity ports.
 pub use domain::{
@@ -24,6 +23,7 @@ pub use inbound::*;
 pub use jobs::*;
 pub use migration::*;
 pub use oauth::{no_store_headers, oauth_routes};
+pub use org_write::*;
 pub use pagination::list_options;
 pub use retention::*;
 pub use routes::*;
@@ -53,6 +53,7 @@ mod inbound;
 mod jobs;
 mod migration;
 mod oauth;
+mod org_write;
 mod pagination;
 mod rate_limit;
 mod repository;

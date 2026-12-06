@@ -1,6 +1,6 @@
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::num::NonZeroU32;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -14,10 +14,30 @@ use typed_builder::TypedBuilder;
 use crate::rate_limit::FixedRateLimit;
 use crate::{Config, ConsentPages, Identity};
 
+// TODO(#349): remove this handle when addresses resolve the namespace.
+// TODO(#351): remove this handle when sign-ins bind their tenant.
+/// Holds the bootstrap org's ID once startup has made or found it.
+#[derive(Clone, Debug, Default)]
+pub struct OrgTenant(Arc<OnceLock<String>>);
+
+impl OrgTenant {
+    /// A second assignment is an internal startup error.
+    pub fn set(&self, id: String) -> Result<()> {
+        self.0
+            .set(id)
+            .map_err(|_| anyhow::anyhow!("org tenant is already set"))
+    }
+
+    pub fn get(&self) -> Option<&str> {
+        self.0.get().map(String::as_str)
+    }
+}
+
 /// What the auth routes' handlers share.
 #[derive(Clone, TypedBuilder)]
 #[builder(field_defaults(setter(into)))]
 pub struct AuthState {
+    pub org_tenant: OrgTenant,
     pub database: Database,
     pub library: LibraryState,
     pub identity: Arc<Identity>,
@@ -44,6 +64,7 @@ pub fn state(parts: &Parts) -> Result<AuthState> {
         "registration_rate_limit",
     )?;
     Ok(AuthState::builder()
+        .org_tenant(parts.get::<OrgTenant>().context("missing OrgTenant")?)
         .database(parts.get::<Database>().context("missing Database")?)
         .library(
             parts
