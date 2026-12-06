@@ -301,7 +301,7 @@ export const StaleGoalSelectionPhone: Story = {
     const page = within(canvasElement.ownerDocument.body);
     await expect(page.queryByRole("dialog")).not.toBeInTheDocument();
     await userEvent.click(
-      await page.findByRole("button", { name: /Crew launch/u }),
+      await page.findByRole("button", { name: /^Crew launch.*C-1 failed/u }),
     );
     await expect(
       await page.findByRole("dialog", { name: "Crew launch" }),

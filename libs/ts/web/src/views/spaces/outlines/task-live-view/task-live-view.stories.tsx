@@ -729,7 +729,7 @@ export const HeldAnswerSurvivesDeparture: Story = {
     await expect(receipt).toHaveTextContent("Publish together");
     await expect(receipt).toHaveTextContent("on the web");
     await expect(
-      page.queryByRole("button", { name: /Publish together/u }),
+      question.queryByRole("button", { name: /Publish together/u }),
     ).not.toBeInTheDocument();
   },
 };

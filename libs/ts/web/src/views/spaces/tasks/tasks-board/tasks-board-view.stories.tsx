@@ -247,10 +247,14 @@ export const BoardRejectsOtherSpaceTask: Story = {
       }),
     ).not.toBeInTheDocument();
     await userEvent.click(
-      await board.findByRole("button", { name: /Crew FAQ and emails/u }),
+      await board.findByRole("button", {
+        name: /^Help center publication order/u,
+      }),
     );
     await expect(
-      await page.findByRole("heading", { name: "Crew FAQ and emails" }),
+      await page.findByRole("heading", {
+        name: "Help center publication order",
+      }),
     ).toBeVisible();
   },
 };

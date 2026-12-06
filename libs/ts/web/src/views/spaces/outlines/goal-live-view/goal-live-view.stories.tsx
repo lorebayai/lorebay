@@ -927,7 +927,7 @@ export const ConfirmClaimedPass: Story = {
     );
     await userEvent.click(confirm);
     await expect(
-      await page.findByText("Confirmed · Goal achieved"),
+      await page.findByText("Achieved Nov 25", { exact: true }),
     ).toBeVisible();
   },
 };
