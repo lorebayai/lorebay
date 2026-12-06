@@ -207,7 +207,7 @@ export const EntryAliasAfterEditing: Story = {
       canvas.getByRole("textbox", { name: "Summary" }),
       "The current contacts for launch review.",
     );
-    await userEvent.click(canvas.getByRole("button", { name: "Write" }));
+    await userEvent.click(canvas.getByRole("radio", { name: "Write" }));
     await userEvent.type(
       canvas.getByRole("textbox", { name: "Body" }),
       "Ask the launch lead to confirm contact details.",
@@ -217,13 +217,11 @@ export const EntryAliasAfterEditing: Story = {
     await publish();
     await copy(originalTitle, 1);
 
-    await menu(originalTitle, "Edit");
+    await menu(originalTitle, "Edit entry");
     await userEvent.clear(title());
     await userEvent.type(title(), movedTitle);
     await userEvent.click(canvas.getByRole("combobox", { name: "Folder" }));
-    await userEvent.click(
-      await page.findByRole("option", { name: /^Brand voice$/ }),
-    );
+    await userEvent.click(await page.findByRole("option", { name: "Brand" }));
     await publish();
     await copy(movedTitle, 2);
     await expect(clipboard.writes[1]).toBe(clipboard.writes[0]);
@@ -239,8 +237,11 @@ export const EntryAliasAfterEditing: Story = {
       ),
     ).toBeVisible();
     await expect(
+      await copiedPage.findByRole("heading", { name: movedTitle }),
+    ).toBeVisible();
+    await expect(
       copiedPage.getByLabelText("Resolved entry address"),
-    ).toHaveTextContent(/launch-contacts-and-approvals/);
+    ).toHaveTextContent(/\/brand\/launch-contacts$/);
     await userEvent.click(
       canvas.getByRole("button", { name: "Return to the editor" }),
     );
@@ -255,13 +256,16 @@ export const EntryAliasAfterEditing: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "Open copied entry address" }),
     );
+    const removedPage = within(
+      await canvas.findByRole("region", { name: "Copied address" }),
+    );
     await expect(
-      await copiedPage.findByRole("heading", {
+      await removedPage.findByRole("heading", {
         name: "This doesn’t exist or you don’t have access",
       }),
     ).toBeVisible();
     await expect(
-      copiedPage.queryByLabelText("Resolved entry address"),
+      removedPage.queryByLabelText("Resolved entry address"),
     ).not.toBeInTheDocument();
   },
 };

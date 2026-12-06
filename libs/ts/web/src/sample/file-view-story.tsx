@@ -153,10 +153,7 @@ function resolveFileAddress(
   const missing = { record: "" };
   const file = files.find(({ href }) => href === target.pathname);
   if (!file) return missing;
-  const version = [
-    ...target.searchParams.getAll("v"),
-    ...target.searchParams.getAll("v"),
-  ];
+  const version = target.searchParams.getAll("v");
   const compare = target.searchParams.getAll("compare");
   if (
     version.length > 1 ||
@@ -1098,7 +1095,7 @@ function FileRecordStory({
         </>
       ) : (
         <FileView
-          navigation={sampleNavigation(base, navigate, canContribute)}
+          navigation={sampleNavigation(base, navigate, canWrite)}
           namespace={world.org.slug}
           spaceId={spaceId}
           spaceSlug={matchRoute(spaceHref)?.params.space ?? spaceId}

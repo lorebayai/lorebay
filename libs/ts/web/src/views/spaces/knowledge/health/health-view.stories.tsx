@@ -1,3 +1,5 @@
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { HealthView as KnowledgeHealth } from "./health-view";
 import { expect, within } from "storybook/test";
 import { knowledgeSample } from "../../../../sample/knowledge";
 import { requiredFixture } from "../../../../sample/required-fixture";
@@ -42,10 +44,9 @@ const readableEntry = requiredFixture(
 export const ProjectedBrokenLink: Story = {
   ...story("health-empty"),
   name: "Projected broken link without link details",
-  args: {
-    state: "health-empty",
-    linkedLibrary: {
-      root: {
+  render: () => (
+    <KnowledgeHealth
+      root={{
         ...emptyLibrary,
         folders: [],
         entries: [
@@ -56,10 +57,20 @@ export const ProjectedBrokenLink: Story = {
             linksTo: undefined,
           },
         ],
-      },
-      onChange: () => undefined,
-    },
-  },
+      }}
+      navigation={sampleNavigation(sharedFrame, undefined, true)}
+      namespace="rowanfield"
+      spaceId="crew"
+      spaceSlug="crew"
+      phone={false}
+      canFix
+      waits={[]}
+      changesByEntry={{}}
+      onEntry={() => undefined}
+      onBack={() => undefined}
+      onMark={() => undefined}
+    />
+  ),
   play: async ({ canvas, canvasElement, userEvent }) => {
     const broken = canvas.getByText("Broken links", { selector: "dt" });
     await expect(broken.nextElementSibling).toHaveTextContent(/^1$/);

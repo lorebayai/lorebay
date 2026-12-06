@@ -174,14 +174,16 @@ function StoryPage({
 
   const canceled = state === "canceled";
   const checkpoint = state === "checkpoint";
-  const resultComments =
-    host === "result" && !checkpoint && !showInbox ? offeredRecord : undefined;
   const taskState = canceled
     ? "canceled"
     : checkpoint
       ? "working"
       : "accepted-others";
   const task = taskSample(taskState, phone, false, true, [taskState]);
+  const resultComments =
+    host === "result" && !checkpoint && !showInbox
+      ? { ...offeredRecord, recordId: task.scene.id }
+      : undefined;
   const earlier =
     version === latest
       ? task

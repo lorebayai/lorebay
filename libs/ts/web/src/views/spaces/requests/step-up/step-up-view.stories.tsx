@@ -487,7 +487,9 @@ export const GateApprovalRecorded: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: /Approve .*Tidewater Print/ }),
     );
-    await expect(await canvas.findByText(/Payment approved/)).toBeVisible();
+    await expect(await canvas.findByRole("status")).toHaveTextContent(
+      "Payment approved",
+    );
     await expect(canvas.getByText(/opened from Claude Code/)).toBeVisible();
   },
 };

@@ -98,7 +98,7 @@ const knowledge = routePath("knowledge", {
 
 function canonicalCopy(state: string, suffix: string): Story {
   return {
-    ...story(state),
+    ...story(state, true),
     beforeEach: clipboard.beforeEach,
     render: (args) => (
       <FrameWebBase.Provider value={mount}>
@@ -111,7 +111,7 @@ function canonicalCopy(state: string, suffix: string): Story {
         canvas.getByRole("button", { name: "More for Knowledge" }),
       );
       await userEvent.click(
-        await page.findByRole("menuitem", { name: "Copy link" }),
+        await page.findByText("Copy link", { exact: true }),
       );
       const manual = await page.findByLabelText("Knowledge link");
       const expected = new URL(

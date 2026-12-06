@@ -96,8 +96,9 @@ export const LibraryEvidence: Story = {
     await userEvent.click(
       canvas.getByRole("button", { name: "See all · Evidence for checks" }),
     );
-    const filter = await canvas.findByRole("tab", { name: "Evidence" });
-    await expect(filter).toHaveAttribute("aria-selected", "true");
+    await expect(
+      await canvas.findByRole("button", { name: "Evidence: Backs a check" }),
+    ).toBeVisible();
     await expect(
       canvas.getByRole("heading", { name: "All files" }),
     ).toBeVisible();

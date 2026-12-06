@@ -925,7 +925,7 @@ function SpaceFilesStory({
         ...currentSpaceFrame(linkSession, sharedFrame, spaceContext, reader),
       },
       navigate,
-      canEdit,
+      canAct,
     ),
     namespace: world.org.slug,
     spaceId: pinSpace,

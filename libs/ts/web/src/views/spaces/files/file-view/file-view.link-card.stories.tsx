@@ -1,14 +1,49 @@
+import type { ComponentProps } from "react";
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { LinkCardView } from "../link-card/link-card-view";
 import { expect, within } from "storybook/test";
 import { linkRecord } from "../../../../sample/space-files";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { FileViewStory } from "../../../../sample/file-view-story";
+function LinkFileStory({
+  state,
+  phone,
+}: Pick<ComponentProps<typeof FileViewStory>, "state" | "phone">) {
+  const link = linkRecord(state === "link-reported");
+  return (
+    <FileViewStory
+      state={state}
+      phone={phone}
+      records={[
+        {
+          id: link.id,
+          href: link.recordHref,
+          title: link.title,
+          filename: link.title,
+          kind: link.kind,
+          task: link.task,
+          versions: [
+            {
+              number: link.version,
+              basis: link.version,
+              date: link.date,
+              size: "",
+              author: link.author,
+            },
+          ],
+        },
+      ]}
+      recordLink={link}
+    />
+  );
+}
 const meta = {
   title: "Spaces/Files/Link card",
-  component: FileViewStory,
+  component: LinkFileStory,
   parameters: { layout: "fullscreen" },
   args: { state: "default" },
-} satisfies Meta<typeof FileViewStory>;
+} satisfies Meta<typeof LinkFileStory>;
 export default meta;
 type Story = StoryObj<typeof meta>;
 function story(state: string, phone = false): Story {
@@ -99,5 +134,35 @@ export const ReportAndWithdraw: Story = {
     await expect(
       await canvas.findByRole("button", { name: "I can't open this" }),
     ).toHaveAttribute("aria-pressed", "false");
+  },
+};
+
+export const StandaloneLink: Story = {
+  name: "Recorded link on its own",
+  render: () => (
+    <LinkCardView
+      record={recorded}
+      navigation={sampleNavigation(sharedFrame)}
+      namespace="rowanfield"
+      spaceId="crew"
+      spaceSlug="crew"
+      phone={false}
+      viewer={sharedFrame.viewer.name}
+      onReport={() => ({ kind: "refused" })}
+      onRetry={() => undefined}
+    />
+  ),
+};
+
+export const LinkReportReadOnly: Story = {
+  ...story("read-only"),
+  name: "Link reporting in a read-only space",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: /^Open in Google Docs/ }),
+    ).toHaveAttribute("href", recorded.href);
+    await expect(
+      canvas.queryByRole("button", { name: "I can't open this" }),
+    ).not.toBeInTheDocument();
   },
 };

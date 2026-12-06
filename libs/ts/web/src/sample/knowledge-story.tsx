@@ -71,6 +71,14 @@ type Destination = { title: string; detail?: string };
 type Surface = "browse" | "review" | "health";
 
 const healthOptions = { health: "Health", "health-empty": "Health · no flags" };
+const libraryEdges = new Set([
+  "busy",
+  "error",
+  "forbidden",
+  "load-error",
+  "offline",
+  "readonly",
+]);
 
 function updateEntries(
   folder: Folder,
@@ -645,7 +653,7 @@ function KnowledgeScenario({
             query={query}
             phone={phone}
 
-            edge={edge}
+            edge={libraryEdges.has(edge) ? edge : undefined}
             waiting={waiting}
             spaceName={space.name}
             asOf={knowledgeDate}

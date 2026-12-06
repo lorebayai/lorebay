@@ -228,3 +228,31 @@ export const ViewerWithFilesPhone: Story = {
   ...story("viewer", true),
   name: "Files with Viewer access on a phone",
 };
+
+export const OwnerLayout: Story = {
+  ...story("default"),
+  name: "Edit the Files layout as an Owner",
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(canvas.getByRole("button", { name: "Edit layout" }));
+    await expect(
+      await canvas.findByRole("heading", { name: "Edit layout" }),
+    ).toBeVisible();
+  },
+};
+
+export const ViewerWithoutFileActions: Story = {
+  ...story("empty-viewer"),
+  name: "Empty Files stays read-only for a Viewer",
+  play: async ({ canvas }) => {
+    await expect(canvas.getByRole("heading", { name: "Files" })).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "Copy a prompt for your agent" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("button", { name: "Trim older versions" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("button", { name: "Edit layout" }),
+    ).not.toBeInTheDocument();
+  },
+};

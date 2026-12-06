@@ -1,4 +1,4 @@
-import { expect } from "storybook/test";
+import { expect, within } from "storybook/test";
 import { knowledgeSpaceLink } from "../../../../sample/knowledge";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -133,4 +133,57 @@ export const KnowledgePromptCopyRefused: Story = {
 export const DeepPhone: Story = {
   ...story("deep", true),
   name: "Four levels down",
+};
+
+export const OpensConnectionPrompt: Story = {
+  ...story("empty-connect"),
+  name: "Connect a tool from empty Knowledge",
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Connect your tool" }),
+    );
+    await expect(
+      await within(canvasElement.ownerDocument.body).findByRole("dialog", {
+        name: "Connect your tool",
+      }),
+    ).toBeVisible();
+  },
+};
+
+export const ReadOnlyKnowledgeControls: Story = {
+  ...story("readonly"),
+  name: "Read-only Knowledge with editing withheld",
+  play: async ({ canvas }) => {
+    await expect(canvas.getByText("This space is read-only.")).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "New entry" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const ViewerKnowledgeControls: Story = {
+  ...story("viewer"),
+  name: "Knowledge editing stays withheld for a Viewer",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("heading", { name: "Knowledge" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "New entry" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const KnowledgeAfterRetry: Story = {
+  ...story("load-error"),
+  name: "Recover Knowledge controls after retry",
+  play: async ({ canvas, userEvent }) => {
+    await expect(
+      canvas.queryByRole("button", { name: "New entry" }),
+    ).not.toBeInTheDocument();
+    await userEvent.click(canvas.getByRole("button", { name: "Try again" }));
+    await expect(
+      await canvas.findByRole("button", { name: "New entry" }),
+    ).toBeVisible();
+  },
 };

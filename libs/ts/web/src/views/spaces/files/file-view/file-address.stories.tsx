@@ -139,3 +139,9 @@ export const ReadOnlyAction: Story = {
     ).not.toBeInTheDocument();
   },
 };
+
+export const RepeatedVersion: Story = {
+  ...addressed("File address with a repeated version", "?v=1&v=1"),
+  name: "File address with a repeated version",
+  play: MissingVersion.play,
+};
