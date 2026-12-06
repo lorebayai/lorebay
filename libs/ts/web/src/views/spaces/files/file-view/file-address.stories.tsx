@@ -1,3 +1,10 @@
+import { useState } from "react";
+import {
+  SpaceStoryDestination,
+  useSpaceStorySession,
+} from "../../../../sample/space-story-route";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import type { RouteId } from "../../../../routes";
 import { expect } from "storybook/test";
 import { routePath } from "../../../../routes";
 import type { Meta, StoryObj } from "@storybook/react-vite";
@@ -144,4 +151,64 @@ export const RepeatedVersion: Story = {
   ...addressed("File address with a repeated version", "?v=1&v=1"),
   name: "File address with a repeated version",
   play: MissingVersion.play,
+};
+
+const overlappingBase = fileHref("preview", "T-19");
+const faqTask = routePath("task", {
+  namespace: world.org.slug,
+  space: "crew",
+  key: "T-19",
+});
+
+function MountedFileAddress({ routes }: { routes: readonly RouteId[] }) {
+  const session = useSpaceStorySession();
+  const [href, setHref] = useState(faqAddress);
+  return (
+    <FrameWebBase.Provider value={overlappingBase}>
+      <SpaceStoryDestination
+        href={href}
+        session={session}
+        phone={false}
+        restrictedTo={routes}
+        navigate={setHref}
+        onBack={() => {
+          setHref(faqAddress);
+        }}
+      />
+    </FrameWebBase.Provider>
+  );
+}
+
+export const FileOnlyRoute: Story = {
+  name: "File-only navigation with task and goal withheld",
+  render: () => <MountedFileAddress routes={["file"]} />,
+  play: async ({ canvas }) => {
+    await expect(
+      await canvas.findByRole("article", { name: "Crew FAQ" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("link", { name: /Crew FAQ and emails/ }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.queryByRole("link", { name: "Crew launch" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const FileTaskAtOverlappingMount: Story = {
+  name: "Open the file’s task at an overlapping mount",
+  render: () => <MountedFileAddress routes={["file", "task"]} />,
+  play: async ({ canvas, userEvent }) => {
+    const link = await canvas.findByRole("link", {
+      name: /Crew FAQ and emails/,
+    });
+    await expect(link).toHaveAttribute("href", overlappingBase + faqTask);
+    await userEvent.click(link);
+    await expect(
+      await canvas.findByRole("heading", { name: "Crew FAQ and emails" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("article", { name: "Crew FAQ" }),
+    ).not.toBeInTheDocument();
+  },
 };

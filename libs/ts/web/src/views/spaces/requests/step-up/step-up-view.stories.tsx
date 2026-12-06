@@ -1,12 +1,21 @@
+import { flushSync } from "react-dom";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { Button } from "@lorebay/ui/button";
 import { useContext, useEffect, useState } from "react";
-import { expect } from "storybook/test";
+import { expect, fn } from "storybook/test";
+import { requiredFixture } from "../../../../sample/required-fixture";
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
-import { mountedStoryFrame } from "../../../../sample/frame-search";
-import { InboxStory } from "../../../../sample/inbox-story";
-import { SampleRouteScope } from "../../../../sample/sample-destination";
+import {
+  admittedSampleDestination,
+  intersectSampleRouteScope,
+  SampleRouteScope,
+  sampleRouteAddress,
+} from "../../../../sample/sample-destination";
+import {
+  SpaceStoryDestination,
+  useSpaceStorySession,
+} from "../../../../sample/space-story-route";
 import { FrameWebBase } from "../../../../shell/app-frame";
 import {
   stepUpActor,
@@ -18,6 +27,7 @@ import {
 } from "../../../../sample/people-step-up";
 import {
   decisionVersion,
+  stepUpTermBinding,
   type StepUpDecision,
   type StepUpForm,
   type StepUpState,
@@ -53,12 +63,17 @@ function start(variant: string): StoryState {
       return pending("claimed");
     case "worst":
       return pending("worst");
-    case "settled": {
-      const request = stepUpRecords.gate;
+    case "settled":
+    case "settled-goal": {
+      const goal = variant === "settled-goal";
+      const request = goal ? stepUpRecords.goal : stepUpRecords.gate;
       return {
         state: "decided",
         request,
-        receipt: stepUpReceipt(request, "Payment approved"),
+        receipt: stepUpReceipt(
+          request,
+          goal ? "Goal confirmed achieved" : "Payment approved",
+        ),
       };
     }
     case "withdrawn":
@@ -116,26 +131,28 @@ const outcomes = {
 function StepUpStory({
   variant,
   phone = false,
+  onDecision,
 }: {
   variant: string;
   phone?: boolean;
+  onDecision?: (decision: StepUpDecision) => void;
 }) {
   const parentBase = useContext(FrameWebBase);
   const scope = useContext(SampleRouteScope);
   const [view, setView] = useState(() => start(variant));
   const [reconnected, setReconnected] = useState(false);
-  const [inbox, setInbox] = useState(false);
-  const frame = {
-    ...sharedFrame,
-    ...scope,
-    onNavigate: (href: string) => {
-      if (href === stepUpLinks.inbox) setInbox(true);
-    },
-  };
-  const mounted = mountedStoryFrame(frame, parentBase);
+  const session = useSpaceStorySession();
+  const [visit, setVisit] = useState<{ href: string; opening: typeof scope }>();
+  const destinationScope = intersectSampleRouteScope(scope, visit?.opening);
+  function openPublished(href: string) {
+    const target = sampleRouteAddress(parentBase, href, scope);
+    if (target && admittedSampleDestination(target.href, scope, { session })) {
+      setVisit({ href: target.href, opening: scope });
+    }
+  }
   const navigation = sampleNavigation(
-    frame,
-    mounted.onNavigate,
+    { ...sharedFrame, ...scope },
+    openPublished,
     variant !== "read-only",
   );
   const original = start(variant);
@@ -167,6 +184,7 @@ function StepUpStory({
   }, [view]);
 
   function decide(decision: StepUpDecision) {
+    onDecision?.(decision);
     setView((current) => {
       if (
         current.state === "reopened" &&
@@ -212,12 +230,38 @@ function StepUpStory({
       return {
         state: "decided",
         request,
-        receipt: stepUpReceipt(request, title, decision.reason),
+        receipt: {
+          ...stepUpReceipt(request, title, decision.reason),
+          channel: decision.channel,
+        },
       };
     });
   }
 
-  if (inbox) return <InboxStory state="default" phone={phone} />;
+  if (
+    visit &&
+    admittedSampleDestination(visit.href, destinationScope, { session })
+  ) {
+    return (
+      <SampleRouteScope.Provider value={destinationScope}>
+        <SpaceStoryDestination
+          href={visit.href}
+          session={session}
+          phone={phone}
+          navigate={(href) => {
+            if (
+              admittedSampleDestination(href, destinationScope, { session })
+            ) {
+              setVisit({ href, opening: destinationScope });
+            }
+          }}
+          onBack={() => {
+            setVisit(undefined);
+          }}
+        />
+      </SampleRouteScope.Provider>
+    );
+  }
   return (
     <>
       {variant === "goal-evidence-revised" &&
@@ -480,12 +524,27 @@ export const RevisedGoalEvidencePhone: Story = {
 export const GateApprovalRecorded: Story = {
   ...story("gate"),
   name: "Record the gate approval",
-  play: async ({ canvas, userEvent }) => {
+  args: { variant: "gate", onDecision: fn() },
+  play: async ({ args, canvas }) => {
     await expect(
       canvas.getByText("Tide can send the October print order."),
     ).toBeVisible();
-    await userEvent.click(
-      canvas.getByRole("button", { name: /Approve .*Tidewater Print/ }),
+    const approve = canvas.getByRole("button", {
+      name: /Approve .*Tidewater Print/,
+    });
+    flushSync(() => {
+      approve.click();
+      approve.click();
+    });
+    await expect(args.onDecision).toHaveBeenCalledTimes(1);
+    await expect(args.onDecision).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestId: stepUpRecords.gate.id,
+        action: "confirm",
+        operation: "approve_request",
+        binding: stepUpTermBinding(stepUpRecords.gate.subject),
+        channel: "on the step-up page, opened from Claude Code",
+      }),
     );
     await expect(await canvas.findByRole("status")).toHaveTextContent(
       "Payment approved",
@@ -510,6 +569,93 @@ export const GateApprovalWithheld: Story = {
     ).not.toBeInTheDocument();
     await expect(
       canvas.queryByText("Tide can send the October print order."),
+    ).not.toBeInTheDocument();
+  },
+};
+
+export const GoalAlreadyDecided: Story = {
+  ...story("settled-goal"),
+  name: "Goal confirmation already recorded",
+  play: async ({ canvas }) => {
+    await expect(await canvas.findByRole("status")).toHaveTextContent(
+      "Goal confirmed achieved",
+    );
+  },
+};
+
+export const GoalAlreadyDecidedPhone: Story = {
+  ...story("settled-goal", true),
+  name: "Goal confirmation already recorded on a phone",
+  play: GoalAlreadyDecided.play,
+};
+
+const mount = "/preview/team";
+const goal = requiredFixture(
+  stepUpRecords.gate.target.href,
+  "the gate’s goal address",
+);
+function mountedGate(args: Parameters<typeof StepUpStory>[0]) {
+  return (
+    <FrameWebBase.Provider value={mount}>
+      <SampleRouteScope.Provider
+        value={{ restrictedTo: ["step_up_link", "inbox", "goal"] }}
+      >
+        <StepUpStory {...args} />
+      </SampleRouteScope.Provider>
+    </FrameWebBase.Provider>
+  );
+}
+
+export const ReturnToScopedInbox: Story = {
+  ...story("settled"),
+  name: "Return to the scoped Inbox from Step-up",
+  render: mountedGate,
+  play: async ({ canvas, userEvent }) => {
+    const link = canvas.getByRole("link", { name: "Back to Inbox" });
+    await expect(link).toHaveAttribute(
+      "href",
+      mount + "/inbox?namespace=rowanfield",
+    );
+    let intercepted = true;
+    link.ownerDocument.addEventListener(
+      "click",
+      (event) => {
+        intercepted = event.defaultPrevented;
+        event.preventDefault();
+      },
+      { once: true },
+    );
+    link.dispatchEvent(
+      new MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+      }),
+    );
+    await expect(intercepted).toBe(false);
+    await expect(
+      canvas.getByRole("heading", { name: "Already decided" }),
+    ).toBeVisible();
+    await userEvent.click(link);
+    await expect(
+      await canvas.findByRole("heading", { name: "Inbox" }),
+    ).toBeVisible();
+  },
+};
+
+export const OpenScopedGoalFromGate: Story = {
+  ...story("gate"),
+  name: "Open the gate’s goal from Step-up",
+  render: mountedGate,
+  play: async ({ canvas, userEvent }) => {
+    const link = canvas.getByRole("link", { name: "Crew launch" });
+    await expect(link).toHaveAttribute("href", mount + goal);
+    await userEvent.click(link);
+    await expect(
+      await canvas.findByRole("heading", { name: "Crew launch" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("link", { name: "Tasks" }),
     ).not.toBeInTheDocument();
   },
 };

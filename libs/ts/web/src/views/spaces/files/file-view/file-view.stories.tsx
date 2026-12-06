@@ -1,3 +1,21 @@
+import { flushSync } from "react-dom";
+import { Button } from "@lorebay/ui/button";
+import { useRef, useState } from "react";
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { fileFixtures } from "../../../../sample/space-files";
+import type { FileAction } from "./file-record";
+import { requiredFixture } from "../../../../sample/required-fixture";
+import { useFileSession } from "../../../../sample/space-file-session";
+import {
+  FileView,
+  type FileActionSubject,
+  type FileViewProps,
+} from "./file-view";
+import {
+  FileOperations,
+  useFileOperations,
+  type FileActionResult,
+} from "./file-view-activity";
 import { expect, within } from "storybook/test";
 import { KnowledgeEntryStory } from "../../../../sample/knowledge-entry-story";
 import { fileHref } from "../../../../sample/space-files";
@@ -218,5 +236,325 @@ export const RestoreTheOlderCopy: Story = {
     const file = within(canvas.getByRole("article", { name: "Crew FAQ" }));
     await expect(file.getByText("crew-faq.md")).toBeVisible();
     await expect(file.getByText("Restored from v1")).toBeVisible();
+  },
+};
+
+const sampleFiles = fileFixtures("default");
+const opening = requiredFixture(
+  sampleFiles.find(({ href }) => href === faq),
+  "Crew FAQ",
+);
+const other = requiredFixture(
+  sampleFiles.find(({ id }) => id !== opening.id),
+  "another Crew file",
+);
+const olderAddress = { record: opening.id, version: 1 };
+
+function FileActionLifetime({
+  changeOnAccept = false,
+}: {
+  changeOnAccept?: boolean;
+}) {
+  const session = useFileSession();
+  const operations = useFileOperations();
+  const [address, setAddress] =
+    useState<FileViewProps["address"]>(olderAddress);
+  const [dialog, setDialog] = useState<FileViewProps["dialog"]>();
+  const [deliveries, setDeliveries] = useState<
+    readonly {
+      subject: FileActionSubject;
+      action: FileAction;
+      href: string;
+      reason: string;
+    }[]
+  >([]);
+  const complete = useRef<() => void>(undefined);
+  const [settled, setSettled] = useState(false);
+  return (
+    <FileOperations.Provider value={operations}>
+      <Button
+        onClick={() => {
+          setAddress({
+            record: other.id,
+            version: other.versions[0]?.number ?? 1,
+          });
+        }}
+      >
+        Review another file
+      </Button>
+      <Button
+        onClick={() => {
+          setAddress(olderAddress);
+        }}
+      >
+        Return to the older copy
+      </Button>
+      <Button
+        onClick={() => {
+          setAddress({ record: opening.id, version: 2 });
+        }}
+      >
+        Open the newer version
+      </Button>
+      <Button
+        onClick={() => {
+          setAddress({ record: opening.id, version: 3 });
+        }}
+      >
+        Open the restored version
+      </Button>
+      {deliveries.length > 0 && !settled && (
+        <Button
+          onClick={() => {
+            complete.current?.();
+          }}
+        >
+          Settle the accepted restore
+        </Button>
+      )}
+      <output aria-label="File action deliveries">{deliveries.length}</output>
+      {deliveries.map(({ subject, action, href, reason }, index) => (
+        <output key={index} aria-label="Delivered file subject">
+          {subject.namespace}/{subject.spaceId}/{subject.recordId} · v
+          {subject.version} · {action.kind}
+          {"version" in action && ` v${String(action.version)}`} · {href} ·{" "}
+          {reason || "no reason"}
+        </output>
+      ))}
+      <FileView
+        navigation={sampleNavigation(sharedFrame, undefined, true)}
+        namespace="rowanfield"
+        spaceId="crew"
+        spaceSlug="crew"
+        phone={false}
+        address={address}
+        files={sampleFiles.map((file) => session.records[file.href] ?? file)}
+        viewer={sharedFrame.viewer.name}
+        permissions={{ restore: true }}
+        dialog={dialog}
+        onAddress={setAddress}
+        onDialog={setDialog}
+        onRetry={() => undefined}
+        onBack={() => undefined}
+        onReportLink={() => ({ kind: "refused" })}
+        onAction={(file, action, reason, subject) => {
+          setDeliveries((prior) => [
+            ...prior,
+            { subject, action, href: file.href, reason },
+          ]);
+          if (action.kind !== "restore") return { kind: "refused" };
+          if (changeOnAccept)
+            setAddress({
+              record: other.id,
+              version: other.versions[0]?.number ?? 1,
+            });
+          return new Promise<FileActionResult>((resolve) => {
+            complete.current = () => {
+              const changed = session.changeFile(file, (current) => {
+                const earlier = current.versions.find(
+                  ({ number, deleted }) =>
+                    number === subject.version && !deleted,
+                );
+                if (current.id !== subject.recordId || !earlier) return;
+                const number =
+                  Math.max(...current.versions.map((copy) => copy.number)) + 1;
+                return {
+                  versions: [
+                    { ...earlier, number, restoredFrom: subject.version },
+                    ...current.versions,
+                  ],
+                };
+              });
+              setSettled(true);
+              resolve(changed ? undefined : { kind: "refused" });
+            };
+          });
+        }}
+      />
+    </FileOperations.Provider>
+  );
+}
+
+type FilePlay = Parameters<NonNullable<Story["play"]>>[0];
+
+async function offerRestore({ canvas, canvasElement, userEvent }: FilePlay) {
+  const page = within(canvasElement.ownerDocument.body);
+  await userEvent.click(
+    canvas.getByRole("button", { name: "More file actions" }),
+  );
+  await userEvent.click(await page.findByText("Restore v1…"));
+  return page.findByRole("button", { name: "Restore version" });
+}
+
+export const AcceptedRestoreSurvivesRecordChange: Story = {
+  name: "Keep one accepted restore when the reader opens another file",
+  render: () => <FileActionLifetime changeOnAccept />,
+  play: async (context) => {
+    const { canvas, userEvent } = context;
+    const restore = await offerRestore(context);
+    flushSync(() => {
+      restore.click();
+      restore.click();
+    });
+    await expect(
+      await canvas.findByRole("article", { name: other.title }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByLabelText("File action deliveries"),
+    ).toHaveTextContent(/^1$/);
+    await expect(
+      canvas.getByLabelText("Delivered file subject"),
+    ).toHaveTextContent(
+      `rowanfield/crew/${opening.id} · v1 · restore v1 · ${faq} · no reason`,
+    );
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Settle the accepted restore" }),
+    );
+    await expect(
+      canvas.getByRole("article", { name: other.title }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByText("Restored from v1"),
+    ).not.toBeInTheDocument();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Open the restored version" }),
+    );
+    const original = within(
+      await canvas.findByRole("article", { name: opening.title }),
+    );
+    await expect(original.getByText("Restored from v1")).toBeVisible();
+    await expect(
+      canvas.getByLabelText("File action deliveries"),
+    ).toHaveTextContent(/^1$/);
+  },
+};
+
+export const RetiredRestoreOffer: Story = {
+  name: "Retire a restore offer when the selected version changes",
+  render: () => <FileActionLifetime />,
+  play: async (context) => {
+    const { canvas, canvasElement } = context;
+    const next = canvas.getByRole("button", { name: "Open the newer version" });
+    const back = canvas.getByRole("button", {
+      name: "Return to the older copy",
+    });
+    const restore = await offerRestore(context);
+    flushSync(() => {
+      next.click();
+    });
+    flushSync(() => {
+      restore.click();
+    });
+    flushSync(() => {
+      back.click();
+    });
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      page.queryByRole("button", { name: "Restore version" }),
+    ).not.toBeInTheDocument();
+    await expect(
+      canvas.getByLabelText("File action deliveries"),
+    ).toHaveTextContent(/^0$/);
+  },
+};
+
+function ConcurrentFileRestore() {
+  const session = useFileSession();
+  return (
+    <FileViewStory
+      state="older-version"
+      fileSession={{
+        ...session,
+        changeFile: (file, change) =>
+          session.changeFile(file, (current) =>
+            change({
+              ...current,
+              versions: current.versions.map((copy) =>
+                copy.number === 1
+                  ? {
+                      ...copy,
+                      deleted: {
+                        by: "Elena Ortiz",
+                        date: "Nov 25",
+                        reason: "Superseded",
+                      },
+                    }
+                  : copy,
+              ),
+            }),
+          ),
+      }}
+    />
+  );
+}
+
+export const RefusedStaleRestore: Story = {
+  name: "Refuse a restore when its source version was deleted",
+  render: () => <ConcurrentFileRestore />,
+  play: async (context) => {
+    const { canvasElement, userEvent } = context;
+    await userEvent.click(await offerRestore(context));
+    const page = within(canvasElement.ownerDocument.body);
+    await expect(
+      await page.findByText("The change was refused."),
+    ).toBeVisible();
+    await expect(page.queryByText("Restored v1 as v3")).not.toBeInTheDocument();
+  },
+};
+
+const heldClipboard = trackClipboardRefusal();
+let releaseClipboard: (() => Promise<undefined>) | undefined;
+
+export const HeldCopyAfterFileChange: Story = {
+  name: "Withhold late copy fallback after the reader changes file",
+  render: () => <FileActionLifetime />,
+  beforeEach() {
+    const restore = heldClipboard.beforeEach();
+    const write = navigator.clipboard.writeText.bind(navigator.clipboard);
+    const held = Promise.withResolvers<undefined>();
+    releaseClipboard = () => {
+      held.resolve(undefined);
+      return held.promise;
+    };
+    navigator.clipboard.writeText = async (value) => {
+      const refusal = write(value).catch((error: unknown) => error);
+      await held.promise;
+      throw await refusal;
+    };
+    return () => {
+      releaseClipboard = undefined;
+      held.resolve(undefined);
+      restore();
+    };
+  },
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "More file actions" }),
+    );
+    await userEvent.click(await page.findByText("Copy link"));
+    const expected = new URL(
+      faq + "?v=1",
+      canvasElement.ownerDocument.location.origin,
+    ).href;
+    await expect(heldClipboard.writes).toEqual([expected]);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Review another file" }),
+    );
+    await expect(
+      await canvas.findByRole("article", { name: other.title }),
+    ).toBeVisible();
+    await releaseClipboard?.();
+    await new Promise<void>((resolve) => {
+      canvasElement.ownerDocument.defaultView?.requestAnimationFrame(() => {
+        resolve();
+      });
+    });
+    await expect(canvas.queryByLabelText("File link")).not.toBeInTheDocument();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Return to the older copy" }),
+    );
+    await expect(canvas.queryByLabelText("File link")).not.toBeInTheDocument();
+    await expect(heldClipboard.writes).toEqual([expected]);
   },
 };

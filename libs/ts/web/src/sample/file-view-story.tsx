@@ -1,6 +1,12 @@
 "use client";
 
 import { matchRoute, routePath } from "../routes";
+import { FrameWebBase } from "../shell/app-frame";
+import {
+  intersectSampleRouteScope,
+  sampleRouteAddress,
+  SampleRouteScope,
+} from "./sample-destination";
 import { isPlainLinkClick } from "../shell/route-navigation";
 import { sampleNavigation } from "./frame";
 import type { FileActionSubject } from "../views/spaces/files/file-view/file-view";
@@ -64,7 +70,7 @@ import { useFileSession, type FileSession } from "./space-file-session";
 export { useFileSession } from "./space-file-session";
 import { SampleAppFrame } from "./frame-search";
 import { world } from "@lorebay/ui/story-data";
-import { useLayoutEffect, useState } from "react";
+import { useContext, useLayoutEffect, useState } from "react";
 import { adjustTaskWaiting, sharedFrame, spaceReaderFrame } from "./frame";
 import { crewAddress, fileFixtures, linkRecord } from "./space-files";
 import {
@@ -361,6 +367,8 @@ function FileRecordStory({
     onVersionChange: (version: number) => void;
   };
 }) {
+  const webBase = useContext(FrameWebBase);
+  const scope = useContext(SampleRouteScope);
   const spaceId = routed?.space.id ?? "crew";
   const spaceName = routed?.space.name ?? "Crew launch";
   const spaceHref = routed?.space.href ?? crewAddress;
@@ -626,6 +634,12 @@ function FileRecordStory({
       taskWaitingDelta(taskSources, taskRecords, viewer) +
         crewRequestDelta(access.id, crewRequests),
     );
+  const fileRouteScope = intersectSampleRouteScope(scope, routedFrame);
+  const fileNavigation = sampleNavigation(
+    { ...base, ...fileFrame, ...fileRouteScope },
+    navigatePublished,
+    canWrite,
+  );
   const spaceMenu = useSpaceMenu({
     phone,
     spaceId,
@@ -841,6 +855,11 @@ function FileRecordStory({
         return refusal;
     }
     setDialog(undefined);
+  }
+
+  function navigatePublished(href: string) {
+    const target = sampleRouteAddress(webBase, href, fileRouteScope);
+    if (target) navigate(target.href);
   }
 
   function navigate(href: string) {
@@ -1095,7 +1114,7 @@ function FileRecordStory({
         </>
       ) : (
         <FileView
-          navigation={sampleNavigation(base, navigate, canWrite)}
+          navigation={fileNavigation}
           namespace={world.org.slug}
           spaceId={spaceId}
           spaceSlug={matchRoute(spaceHref)?.params.space ?? spaceId}
@@ -1124,7 +1143,7 @@ function FileRecordStory({
           hiddenInitially={state === "hidden"}
           blockedReason={readOnly ? "This space is read-only." : undefined}
           receipt={notice}
-          onNavigate={navigate}
+          onNavigate={navigatePublished}
           onAddress={(next) => {
             if (next.record === commentStory?.comments?.fileId) {
               const number =

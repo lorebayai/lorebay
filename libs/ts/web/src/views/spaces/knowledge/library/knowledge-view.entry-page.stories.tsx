@@ -1,3 +1,11 @@
+import { Button } from "@lorebay/ui/button";
+import { useState } from "react";
+import { sampleRouteAddress } from "../../../../sample/sample-destination";
+import {
+  SpaceStoryDestination,
+  useSpaceStorySession,
+} from "../../../../sample/space-story-route";
+import { SpaceStorySession } from "../../../../sample/story-session";
 import { expect, within } from "storybook/test";
 import { routePath } from "../../../../routes";
 import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
@@ -111,4 +119,81 @@ export const EntryCopyRefused: Story = {
 export const MountedEntryCopyRefused: Story = {
   ...shortLinkRefusal("/preview/team"),
   name: "Published entry copy refused at a nested mount",
+};
+
+function StockEntryAddress() {
+  const [address, setAddress] = useState<string>();
+  const session = useSpaceStorySession();
+  return (
+    <FrameWebBase.Provider value="">
+      <SpaceStorySession.Provider value={session}>
+        {address ? (
+          <SpaceStoryDestination
+            href={address}
+            phone={false}
+            session={session}
+            navigate={setAddress}
+            onBack={() => {
+              setAddress(undefined);
+            }}
+          />
+        ) : (
+          <>
+            <Button
+              onClick={() => {
+                const copied = clipboard.writes[0];
+                const target = copied
+                  ? sampleRouteAddress("", copied, {})
+                  : undefined;
+                if (target?.id === "knowledge_link") setAddress(target.href);
+              }}
+            >
+              Open copied entry address
+            </Button>
+            <KnowledgeStory state="topic" />
+          </>
+        )}
+      </SpaceStorySession.Provider>
+    </FrameWebBase.Provider>
+  );
+}
+
+export const StockEntryAliasAtRoot: Story = {
+  name: "Copy and resolve an existing entry at the root mount",
+  beforeEach: clipboard.beforeEach,
+  render: () => <StockEntryAddress />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await canvas.findByRole("link", { name: /^Discounts/ }),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "More for Discounts" }),
+    );
+    await userEvent.click(
+      await page.findByRole("menuitem", { name: "Copy link" }),
+    );
+    const manual = await page.findByLabelText("Text to copy");
+    const [href] = clipboard.writes;
+    await expect(clipboard.writes).toHaveLength(1);
+    await expect(href).toMatch(
+      /^https:\/\/lorebay\.example\.com\/k\/[a-z\d]{8}$/,
+    );
+    await expect(manual.ownerDocument.getSelection()?.toString()).toBe(href);
+    await userEvent.click(
+      within(page.getByRole("dialog", { name: "Copy this text" })).getByRole(
+        "button",
+        { name: "Close" },
+      ),
+    );
+    await userEvent.click(
+      await canvas.findByRole("button", { name: "Open copied entry address" }),
+    );
+    await expect(
+      await canvas.findByRole("heading", { name: "Discounts" }),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "Open copied entry address" }),
+    ).not.toBeInTheDocument();
+  },
 };
