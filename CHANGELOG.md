@@ -8,6 +8,12 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- The `release.<surface>` configuration accepts `true` or `false`, quoted
+  or not, from JSON, dotenv or the environment. After these sources merge,
+  any other value refuses loading with the full key. It overrides Core's
+  surface defaults: all are on
+  except `personal_spaces`. Unknown names are ignored with a diagnostic
+  naming the key and reason.
 - `lorebayd` accepts `roles` (`serve` and `work`, both by default), with
   Internal and Render listeners beside Public. Internal also answers health.
 - `lorebayd` serves read-only Knowledge-change request cards to chat apps
@@ -104,6 +110,12 @@ that depends on a crate under `libs/rust/` can observe.
   `AgentCaller` and `PersonCaller` carry their `tenant_id`. `Identity::new`
   takes `Parts` and `OrgTenant` for its startup dependencies.
 - `tenants_without_creator` reads tenants made with no creator, in ID order.
+- **Breaking:** `lorebay-server` removes `.release_gates()`, `ReleaseGates`,
+  `ReleaseGatesCapabilities`, `AllReleased` and `default_release_gates`.
+  `lorebay-types::Released` in `Parts` and route state replaces them;
+  `.release()` adds host surfaces, on by default, beside Core's table.
+  The `&'static [Surface]` entry in `Parts` is removed; hosts read effective
+  release state with `Parts::get::<Released>()`.
 - **Breaking:** `create_tenant` takes a `NewTenant` with the tenant ID and
   the creator, and an optional caller; `rename_tenant` takes the tenant
   ID and an optional caller. The creator is optional, and so is

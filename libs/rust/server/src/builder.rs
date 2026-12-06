@@ -38,10 +38,11 @@ use crate::jobs::oss_jobs;
 use crate::library::{library_settings, library_state};
 use crate::listeners::Listeners;
 use crate::refusals::{check_routes, check_server_jobs};
+use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
-    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator, ReleaseGates,
-    ServerConfig, ServerError, default_org_directory, default_release_gates,
+    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator, ServerConfig,
+    ServerError, default_org_directory,
 };
 
 // TODO(#347): replace host worker loops with registered jobs.
@@ -85,7 +86,6 @@ impl Server {
         parts.insert(default_org_directory(&config.org));
         parts.insert(default_preview_renderer(&config.previews));
         parts.insert(default_rate_limit_store(&config.http));
-        parts.insert(default_release_gates(&config));
         parts.insert(default_sign_in_methods(&config.identity));
         parts.insert(default_sign_up_policy(&config.identity));
         parts.insert(default_token_verifier(&config.identity));
@@ -194,11 +194,6 @@ impl ServerBuilder {
         self
     }
 
-    pub fn release_gates(mut self, release_gates: Arc<dyn ReleaseGates>) -> Self {
-        self.parts.insert(release_gates);
-        self
-    }
-
     /// Adds the host's own routes beside the OSS crates' routes.
     pub fn routes(mut self, routes: Vec<HostRoute>) -> Self {
         self.routes = routes;
@@ -282,7 +277,7 @@ impl ServerBuilder {
             .insert([oss_consumers(&self.config), take(&mut self.consumers)].concat());
         self.parts.insert(jobs);
         self.parts.insert(take(&mut self.mcp_tools));
-        self.parts.insert(self.surfaces);
+        self.parts.insert(released(&self.config, self.surfaces));
         // TODO(#347): insert the surface bases.
         let (state, database) = self.open_parts().await?;
         let ready = Arc::new(AtomicBool::new(false));

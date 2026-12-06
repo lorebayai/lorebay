@@ -1,0 +1,226 @@
+use std::collections::BTreeMap;
+use std::fs::{self, File};
+
+use axum::body::{Body, to_bytes};
+use axum::extract::State;
+use axum::http::{Request, StatusCode};
+use axum::routing::get;
+use axum::{Json, Router};
+use lorebay_config::{SectionSources, SectionsError};
+use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
+use lorebay_types::{Released, Surface};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+use tracing::instrument::WithSubscriber;
+
+use crate::helpers::Fixture;
+
+#[tokio::test]
+async fn default_release_set_holds_every_surface_but_personal_spaces() {
+    let fixture = Fixture::new().await;
+    let actual = reported(fixture.config.clone(), &[]).await;
+    let expected = CORE_SURFACES
+        .split_whitespace()
+        .map(|name| (name.to_owned(), name != "personal_spaces"))
+        .chain(
+            ABSENT_SURFACES
+                .split_whitespace()
+                .map(|name| (name.to_owned(), false)),
+        )
+        .collect::<BTreeMap<_, _>>();
+    assert_eq!(actual, expected);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn release_override_turns_a_default_off_surface_on() {
+    let fixture = Fixture::new().await;
+    let sources =
+        configuration_sources(&fixture, json!({"personal_spaces": true, "web_api": false}));
+    let config = ServerConfig::load(&sources).unwrap();
+    let actual = reported(config, &[]).await;
+    assert!(actual["personal_spaces"]);
+    assert!(!actual["web_api"]);
+    assert!(actual["mcp"]);
+    let mut sources = configuration_sources(&fixture, json!({"personal_spaces": 1, "mcp": "yes"}));
+    let dotenv = fixture.directory.path().join("release.env");
+    fs::write(
+        &dotenv,
+        "LOREBAY__RELEASE__PERSONAL_SPACES=false\nLOREBAY__RELEASE__MCP=true\n",
+    )
+    .unwrap();
+    sources.dotenv_file = Some(dotenv);
+    let actual = reported(ServerConfig::load(&sources).unwrap(), &[]).await;
+    assert!(!actual["personal_spaces"]);
+    assert!(actual["mcp"]);
+    sources
+        .environment
+        .insert("LOREBAY__RELEASE__MCP".into(), "false".into());
+    sources
+        .environment
+        .insert("LOREBAY__RELEASE__PERSONAL_SPACES".into(), "true".into());
+    let actual = reported(ServerConfig::load(&sources).unwrap(), &[]).await;
+    assert!(actual["personal_spaces"]);
+    assert!(!actual["mcp"]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn host_surface_from_release_is_on_and_can_be_turned_off() {
+    let fixture = Fixture::new().await;
+    let host = &[Surface("host_surface"), Surface("personal_spaces")];
+    let actual = reported(fixture.config.clone(), host).await;
+    assert!(actual["host_surface"]);
+    assert!(!actual["personal_spaces"]);
+    let sources = configuration_sources(&fixture, json!({"host_surface": false}));
+    let actual = reported(ServerConfig::load(&sources).unwrap(), host).await;
+    assert!(!actual["host_surface"]);
+    assert!(actual["web_api"]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn unknown_release_surface_starts_and_names_it() {
+    let fixture = Fixture::new().await;
+    let log_path = fixture.directory.path().join("release.log");
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(File::create(&log_path).unwrap())
+        .finish();
+    let overrides = json!({
+        "unknown_surface": true, "web_api": false,
+        "webhooks": true, "track_record": true, "lenses": true,
+        "layout_versions": true, "quick_cards": true, "canvas": true,
+        "nudges": true, "system_sources": true, "recent_files": true,
+    });
+    let sources = configuration_sources(&fixture, overrides.clone());
+    let actual = reported(ServerConfig::load(&sources).unwrap(), &[])
+        .with_subscriber(subscriber)
+        .await;
+    for name in overrides.as_object().unwrap().keys() {
+        assert!(!actual[name], "{name} must remain off");
+    }
+    assert!(!actual["personal_spaces"]);
+    assert!(actual["mcp"]);
+    let output = fs::read_to_string(log_path).unwrap();
+    assert!(output.contains("release.unknown_surface"), "{output}");
+    assert!(
+        output.contains("release.webhooks is ignored: unknown surface"),
+        "{output}"
+    );
+    assert!(output.contains("ignored: unknown surface"), "{output}");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn non_boolean_release_override_refuses_loading_with_its_key() {
+    let fixture = Fixture::new().await;
+    for value in ["true", "false"] {
+        for values in [
+            json!({"release": {"personal_spaces": value}}),
+            json!({"release.personal_spaces": value}),
+        ] {
+            let sources = configuration_values(&fixture, values);
+            let actual = reported(ServerConfig::load(&sources).unwrap(), &[]).await;
+            assert_eq!(actual["personal_spaces"], value == "true");
+        }
+    }
+    for value in [
+        json!(1),
+        json!(0.5),
+        json!("yes"),
+        json!(null),
+        json!([]),
+        json!({}),
+    ] {
+        for values in [
+            json!({"release": {"personal_spaces": value}}),
+            json!({"release.personal_spaces": value}),
+        ] {
+            let sources = configuration_values(&fixture, values);
+            let error = ServerConfig::load(&sources).unwrap_err();
+            assert!(
+                matches!(&error, SectionsError::Invalid { key, .. } if key == "release.personal_spaces"),
+                "{error}"
+            );
+        }
+    }
+    let mut sources = configuration_sources(&fixture, json!({}));
+    sources
+        .environment
+        .insert("LOREBAY__RELEASE__WEB_API".into(), "1".into());
+    let error = ServerConfig::load(&sources).unwrap_err();
+    assert!(
+        matches!(&error, SectionsError::Invalid { key, .. } if key == "release.web_api"),
+        "{error}"
+    );
+    fixture.close().await;
+}
+
+const CORE_SURFACES: &str = "mcp oauth web_api uploads api_reference cli_sign_in web
+    sign_in sign_up recovery social_sign_in second_step sign_in_security
+    account_deletion profile appearance single_key_shortcuts tokens notifications
+    unsubscribe server_settings inbox feed home seen_state mutes me_tab
+    opened_signal live presence short_links focused_view step_up namespace_page
+    namespace_settings members audit_log admin_links my_agents agent_view
+    agent_registry connector search_by_key search_by_name knowledge_search
+    file_search comments pins figures target_readings returned_failed space_pages
+    live_view overview files_page activity space_settings goal_page
+    achievement_requests board goal_check_forms copy_done_condition goal_map
+    goals_timeline suggestions template_suggestions space_looks space_order
+    knowledge_view library_view personal_spaces previews rich_previews web_uploads trim";
+const ABSENT_SURFACES: &str = "webhooks track_record lenses layout_versions quick_cards
+    canvas nudges system_sources recent_files passkey host_surface unknown_surface";
+
+fn configuration_sources(fixture: &Fixture, release: Value) -> SectionSources {
+    configuration_values(fixture, json!({"release": release}))
+}
+
+fn configuration_values(fixture: &Fixture, values: Value) -> SectionSources {
+    let path = fixture.directory.path().join("release.json");
+    let mut config = json!({
+        "database_url": fixture.config.database_url,
+        "data_directory": fixture.config.data_directory,
+    });
+    config
+        .as_object_mut()
+        .unwrap()
+        .extend(values.as_object().unwrap().clone());
+    fs::write(&path, config.to_string()).unwrap();
+    SectionSources::builder()
+        .env_prefix("LOREBAY")
+        .json_file(Some(path))
+        .build()
+}
+
+async fn reported(config: ServerConfig, host: &'static [Surface]) -> BTreeMap<String, bool> {
+    let route = HostRoute::builder()
+        .listener(Listener::Public)
+        .path("/docs")
+        .router(Router::new().route("/released", get(report_released)))
+        .build();
+    let router = Server::builder(config)
+        .release(host)
+        .routes(vec![route])
+        .build()
+        .await
+        .unwrap();
+    let response = router
+        .oneshot(Request::get("/docs/released").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    serde_json::from_slice(&body).unwrap()
+}
+
+async fn report_released(State(released): State<Released>) -> Json<BTreeMap<&'static str, bool>> {
+    Json(
+        CORE_SURFACES
+            .split_whitespace()
+            .chain(ABSENT_SURFACES.split_whitespace())
+            .map(|name| (name, released.contains(Surface(name))))
+            .collect(),
+    )
+}

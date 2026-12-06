@@ -1,10 +1,10 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::extract::FromRef;
 use lorebay_auth::AuthState;
 use lorebay_live::LiveState;
 use lorebay_mcp::McpState;
 use lorebay_notifications::NotificationsState;
-use lorebay_types::Parts;
+use lorebay_types::{Parts, Released};
 
 use crate::web_api_state::WebApiParts;
 
@@ -16,6 +16,7 @@ pub struct AppState {
     live: LiveState,
     mcp: McpState,
     notifications: NotificationsState,
+    released: Released,
 }
 
 impl AppState {
@@ -26,6 +27,7 @@ impl AppState {
             live: lorebay_live::state(parts),
             mcp: lorebay_mcp::state(parts)?,
             notifications: lorebay_notifications::state(parts),
+            released: parts.get::<Released>().context("missing Released")?,
         })
     }
 }
@@ -51,5 +53,11 @@ impl FromRef<AppState> for McpState {
 impl FromRef<AppState> for NotificationsState {
     fn from_ref(state: &AppState) -> Self {
         state.notifications.clone()
+    }
+}
+
+impl FromRef<AppState> for Released {
+    fn from_ref(state: &AppState) -> Self {
+        state.released.clone()
     }
 }

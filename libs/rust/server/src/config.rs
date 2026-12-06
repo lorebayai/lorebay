@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
@@ -8,6 +9,7 @@ use lorebay_jobs::ProcessRole;
 use lorebay_types::Secret;
 use serde::de::IntoDeserializer;
 use serde::{Deserialize, Deserializer};
+use serde_json::Value;
 use tracing_subscriber::EnvFilter;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -70,6 +72,8 @@ pub struct ServerConfig {
     #[builder(default = DEFAULT_UNUSED_CLIENT_LIFETIME_SECONDS)]
     pub unused_client_lifetime_seconds: u64,
     pub audit: bool,
+    #[serde(deserialize_with = "release_overrides")]
+    pub release: BTreeMap<String, bool>,
     pub identity: lorebay_auth::Config,
     #[serde(skip)]
     pub core: lorebay_core::Config,
@@ -465,4 +469,32 @@ fn invalid(key: impl Into<String>, reason: impl Into<String>) -> SectionsError {
         key: key.into(),
         reason: reason.into(),
     }
+}
+
+#[derive(Deserialize)]
+#[serde(try_from = "Value")]
+struct ReleaseOverride(bool);
+
+impl TryFrom<Value> for ReleaseOverride {
+    type Error = &'static str;
+
+    fn try_from(value: Value) -> Result<Self, Self::Error> {
+        match value {
+            Value::Bool(on) => Ok(Self(on)),
+            Value::String(text) if text == "true" => Ok(Self(true)),
+            Value::String(text) if text == "false" => Ok(Self(false)),
+            _ => Err("expected true or false"),
+        }
+    }
+}
+
+fn release_overrides<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, bool>, D::Error> {
+    BTreeMap::<String, ReleaseOverride>::deserialize(deserializer).map(|overrides| {
+        overrides
+            .into_iter()
+            .map(|(name, on)| (name, on.0))
+            .collect()
+    })
 }

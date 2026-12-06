@@ -1,13 +1,13 @@
 # lorebay-server
 
 `lorebay-server` builds a server from the OSS crates. A host calls
-`Server::builder(config)`, sets its account store, entitlements, key provider or
-release gates, adds its own routes, MCP tools, jobs, change consumers,
+`Server::builder(config)`, sets its account store, entitlements and key
+provider, adds its own routes, MCP tools, jobs, change consumers,
 notification types, purge functions, migrations and surfaces, then calls `run()`
 to bind the role listeners until SIGINT or SIGTERM. It drains connections
 and host workers for at most ten seconds before closing the database. The crate
-also holds the org directory and release gates ports, `OrgDirectory` and
-`ReleaseGates`, with their defaults, and its create migration. `build().await?`
+also holds the org directory port, `OrgDirectory`, its default, Core's release
+table, and its create migration. `build().await?`
 creates the data directory, opens the database, applies migrations, loads the
 optional users file and signing key, and constructs the library, auth and Web
 API states, returning the Public router without binding listeners. It adds
@@ -62,6 +62,7 @@ cargo run -p lorebay-server --features entity-generation \
 | `upload_idle_timeout_seconds` | `30` | Upload read timeout |
 | `abandoned_file_lifetime_seconds` | `86400` | Abandoned file cleanup age |
 | `orphaned_file_lifetime_seconds` | `86400` | Orphaned file cleanup age |
+| `release.<surface>` | On, except `personal_spaces` | Overrides for Core and host surfaces; unknown names are ignored and logged |
 | `audit` | `false` | Parsed; no effect on `lorebayd` |
 | `storage` | Local key file under the data directory | Key file, object root and S3 settings |
 | `http`, `jobs`, `telemetry` | Each crate's defaults | HTTP proxies, leases and telemetry |
@@ -73,3 +74,11 @@ cargo run -p lorebay-server --features entity-generation \
 `LOREBAY__ROLES=serve,work` sets roles in dotenv or the environment.
 `ServerConfig::load(&SectionSources)` loads and validates the sectioned config.
 Builder entry points validate before touching directories or databases.
+
+`release.<surface>` accepts `true` or `false`, quoted or not, from JSON,
+dotenv or the environment. After these sources merge, any other value
+refuses loading with the full key.
+
+`.release(&[Surface("host_surface")])` adds host surfaces, on by default.
+Core defaults remain fixed; config overrides apply to both tables.
+Routes and workers read `lorebay_types::Released` from state or `Parts`.
