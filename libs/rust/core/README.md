@@ -65,7 +65,8 @@ identity. Several historical matches give no single-person match.
 Hosts supply `Caller.tenant_kind` and the target kind to `add_person`.
 A personal namespace keeps one person ID, even after removal. Hosts take
 `lock_tenant_for_person_change` before selecting restoration candidates;
-person writers hold that same tenant lock through commit.
+person writers hold that same lock through commit. Tenant-scoped access requires
+a live tenant; ordinary child writes hold its key-share lock through commit.
 
 The OSS migrator creates the event log's and jobs' tables. Call
 `register_positions` at startup to save each log consumer's first position

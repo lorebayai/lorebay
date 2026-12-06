@@ -7,10 +7,11 @@ use uuid::Uuid;
 
 use crate::domain::stored::{require_stored_id, stored_time};
 use crate::entity::member;
-use crate::repository::{MemberRecord, MemberRepository, RosterAfter};
+use crate::repository::{MemberRecord, MemberRepository, RosterAfter, SpaceRepository};
 use crate::{
     Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError, SpaceReference,
-    SpaceRole, active_person_by_username, resolve_space,
+    SpaceRole, active_person_by_username, lock_tenant_for_write, require_live_tenant,
+    resolve_space,
 };
 
 #[derive(Debug, Error)]
@@ -46,8 +47,17 @@ pub async fn read_role(
     transaction: &DatabaseTransaction,
     person_id: &str,
     space_id: &str,
-) -> Result<Option<SpaceRole>, DbErr> {
-    MemberRepository::builder()
+) -> Result<Option<SpaceRole>, SpaceAccessError> {
+    let Some(space) = SpaceRepository::builder()
+        .connection(transaction)
+        .build()
+        .by_id(space_id)
+        .await?
+    else {
+        return Ok(None);
+    };
+    require_live_tenant(transaction, &space.tenant_id.to_string()).await?;
+    Ok(MemberRepository::builder()
         .connection(transaction)
         .build()
         .by_space_and_account(space_id, person_id)
@@ -55,7 +65,7 @@ pub async fn read_role(
         .map(|row| {
             SpaceRole::try_from(row.role.as_str()).map_err(|error| DbErr::Type(error.to_string()))
         })
-        .transpose()
+        .transpose()?)
 }
 
 /// Joins `agent_sign_in`, which auth's OSS migrations create.
@@ -129,7 +139,8 @@ pub async fn add_space_member(
             return Err(SpaceAccessError::PermissionRequired.into());
         }
         let account = active_person_by_username(transaction, &caller.tenant_id, username)
-            .await?
+            .await
+            .map_err(SpaceAccessError::from)?
             .ok_or(SpaceMemberError::UserNotFound)?;
         let repository = MemberRepository::builder().connection(transaction).build();
         if repository
@@ -257,7 +268,8 @@ async fn mutation_target(
 ) -> Result<member::Model, SpaceMemberError> {
     let authorized = check_space_for_write(transaction, caller, key).await?;
     let account = active_person_by_username(transaction, &caller.tenant_id, username)
-        .await?
+        .await
+        .map_err(SpaceAccessError::from)?
         .ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
         .connection(transaction)
@@ -316,6 +328,9 @@ async fn check_space_for_write(
     caller: &Caller,
     key: &str,
 ) -> Result<AuthorizedSpace, SpaceAccessError> {
+    lock_tenant_for_write(transaction, &caller.tenant_id)
+        .await
+        .map_err(SpaceAccessError::from)?;
     let space = resolve_space(transaction, caller, key).await?;
     MemberRepository::builder()
         .connection(transaction)

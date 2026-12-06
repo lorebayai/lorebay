@@ -466,7 +466,8 @@ pub async fn list_tasks(
             let person_id = match filters.person.as_deref() {
                 Some(name) => {
                     match person_by_username(handle.transaction(), &caller.tenant_id, name)
-                        .await?
+                        .await
+                        .map_err(SpaceAccessError::from)?
                         .map(|person| person.id)
                     {
                         Some(id) => Some(id),

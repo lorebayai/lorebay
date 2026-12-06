@@ -131,6 +131,7 @@ pub(super) enum Space {
 pub(super) enum SpaceTenant {
     CreatedAt,
     CreatorPersonId,
+    DeletedAt,
     Id,
     Name,
     NextSpaceNumber,

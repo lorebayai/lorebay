@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
+use lorebay_database::begin_read;
 use lorebay_types::{decode_cursor, encode_cursor};
-use sea_orm::{ConnectionTrait, DbErr, IntoActiveModel, Set, SqlErr};
+use sea_orm::{ConnectionTrait, DatabaseExecutor, DbErr, IntoActiveModel, Set, SqlErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 
@@ -12,7 +13,7 @@ use crate::repository::PersonRepository;
 use crate::{Caller, CallerError, LibraryState, TenantKind, Write, WriteOperation};
 
 use super::pagination::{Page, PageOptions, PageSizeError};
-use super::tenants::{TenantError, lock_tenant_for_person_change};
+use super::tenants::{TenantError, lock_tenant_for_person_change, require_live_tenant};
 use super::time::now_millis;
 
 #[derive(Debug, Error)]
@@ -254,10 +255,11 @@ pub async fn remove_person(
 }
 
 /// Includes removed people so a product can synchronize its source without losing identity.
-pub async fn people_in_tenant<C: ConnectionTrait>(
-    connection: &C,
+pub async fn people_in_tenant<'a>(
+    connection: impl Into<DatabaseExecutor<'a>>,
     tenant: &str,
-) -> Result<Vec<Person>, DbErr> {
+) -> Result<Vec<Person>, TenantError> {
+    let connection = &person_read_connection(connection.into(), tenant).await?;
     Ok(PersonRepository::builder()
         .connection(connection)
         .build()
@@ -269,11 +271,12 @@ pub async fn people_in_tenant<C: ConnectionTrait>(
 }
 
 /// Includes removed people for historical attribution and the product's active-person check.
-pub async fn person_by_id<C: ConnectionTrait>(
-    connection: &C,
+pub async fn person_by_id<'a>(
+    connection: impl Into<DatabaseExecutor<'a>>,
     tenant: &str,
     id: &str,
-) -> Result<Option<Person>, DbErr> {
+) -> Result<Option<Person>, TenantError> {
+    let connection = &person_read_connection(connection.into(), tenant).await?;
     Ok(PersonRepository::builder()
         .connection(connection)
         .build()
@@ -283,11 +286,12 @@ pub async fn person_by_id<C: ConnectionTrait>(
 }
 
 /// Prefers the active holder, otherwise returns only an unambiguous historical identity.
-pub async fn person_by_username<C: ConnectionTrait>(
-    connection: &C,
+pub async fn person_by_username<'a>(
+    connection: impl Into<DatabaseExecutor<'a>>,
     tenant: &str,
     username: &str,
-) -> Result<Option<Person>, DbErr> {
+) -> Result<Option<Person>, TenantError> {
+    let connection = &person_read_connection(connection.into(), tenant).await?;
     Ok(PersonRepository::builder()
         .connection(connection)
         .build()
@@ -297,11 +301,12 @@ pub async fn person_by_username<C: ConnectionTrait>(
 }
 
 /// Resolves only the active holder; removed people cannot sign in or join a space.
-pub async fn active_person_by_username<C: ConnectionTrait>(
-    connection: &C,
+pub async fn active_person_by_username<'a>(
+    connection: impl Into<DatabaseExecutor<'a>>,
     tenant: &str,
     username: &str,
-) -> Result<Option<Person>, DbErr> {
+) -> Result<Option<Person>, TenantError> {
+    let connection = &person_read_connection(connection.into(), tenant).await?;
     Ok(PersonRepository::builder()
         .connection(connection)
         .build()
@@ -311,11 +316,12 @@ pub async fn active_person_by_username<C: ConnectionTrait>(
 }
 
 /// Returns at most two removed candidates, sufficient to refuse ambiguous restoration.
-pub async fn removed_people_by_username<C: ConnectionTrait>(
-    connection: &C,
+pub async fn removed_people_by_username<'a>(
+    connection: impl Into<DatabaseExecutor<'a>>,
     tenant: &str,
     username: &str,
-) -> Result<Vec<Person>, DbErr> {
+) -> Result<Vec<Person>, TenantError> {
+    let connection = &person_read_connection(connection.into(), tenant).await?;
     Ok(PersonRepository::builder()
         .connection(connection)
         .build()
@@ -324,6 +330,20 @@ pub async fn removed_people_by_username<C: ConnectionTrait>(
         .into_iter()
         .map(Into::into)
         .collect())
+}
+
+async fn person_read_connection<'a>(
+    connection: DatabaseExecutor<'a>,
+    tenant: &str,
+) -> Result<DatabaseExecutor<'a>, TenantError> {
+    let connection = match connection {
+        DatabaseExecutor::Connection(pool) => {
+            DatabaseExecutor::OwnedTransaction(begin_read(pool).await?)
+        }
+        transaction => transaction,
+    };
+    require_live_tenant(&connection, tenant).await?;
+    Ok(connection)
 }
 
 fn person_update_error(error: DbErr) -> PersonError {
@@ -350,6 +370,7 @@ pub async fn list_people(
         .transpose()?;
     state
         .run_read(async |handle| {
+            require_live_tenant(handle.transaction(), &caller.tenant_id).await?;
             let mut rows = PersonRepository::builder()
                 .connection(handle.transaction())
                 .build()

@@ -40,6 +40,7 @@ fn tenant() -> TableCreateStatement {
         .col(uuid_null(SpaceTenant::CreatorPersonId))
         .col(timestamp_with_time_zone(SpaceTenant::CreatedAt))
         .col(big_integer(SpaceTenant::NextSpaceNumber).default(1))
+        .col(timestamp_with_time_zone_null(SpaceTenant::DeletedAt))
         .to_owned()
 }
 

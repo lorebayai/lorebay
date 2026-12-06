@@ -136,12 +136,32 @@ impl Fixture {
     }
 
     pub async fn wait_for_person_lock(&self, pid: i32) {
+        self.wait_for_tenant_lock(pid, "FOR NO KEY UPDATE").await;
+    }
+
+    pub async fn wait_for_tenant_lock(&self, pid: i32, mode: &str) {
         self.wait_for_lock(pid).await;
+        let tables = ["space", "space_task", "space_person", "member"];
+        let child_tables = Query::select()
+            .column(Alias::new("oid"))
+            .from(Alias::new("pg_class"))
+            .and_where(Expr::col(Alias::new("relname")).is_in(tables))
+            .to_owned();
+        let modes = ["RowShareLock", "RowExclusiveLock"];
+        let child_locks = Query::select()
+            .column(Alias::new("relation"))
+            .from(Alias::new("pg_locks"))
+            .and_where(Expr::col(Alias::new("pid")).eq(pid))
+            .and_where(Expr::col(Alias::new("granted")).eq(true))
+            .and_where(Expr::col(Alias::new("mode")).is_in(modes))
+            .and_where(Expr::col(Alias::new("relation")).in_subquery(child_tables))
+            .to_owned();
         let row = self
             .database
             .query_one(
                 Query::select()
                     .column(Alias::new("query"))
+                    .expr(Expr::exists(child_locks))
                     .from(Alias::new("pg_stat_activity"))
                     .and_where(Expr::col(Alias::new("pid")).eq(pid)),
             )
@@ -150,7 +170,11 @@ impl Fixture {
             .unwrap();
         let query: String = row.try_get_by_index(0).unwrap();
         assert!(query.contains("space_tenant"), "{query}");
-        assert!(query.contains("FOR NO KEY UPDATE"), "{query}");
+        assert!(query.contains(mode), "{query}");
+        assert!(
+            !row.try_get_by_index::<bool>(1).unwrap(),
+            "child lock precedes tenant wait"
+        );
     }
 
     pub async fn wait_for_slug_lock(&self, pid: i32, slug: &str) {
@@ -632,10 +656,10 @@ impl SpaceRoles for Identity {
 
     fn memberships<'a>(
         &'a self,
-        _handle: OperationHandle<'a>,
-        _request: MembershipPage<'a>,
+        handle: OperationHandle<'a>,
+        request: MembershipPage<'a>,
     ) -> BoxFuture<'a, Result<Vec<Membership>>> {
-        Box::pin(async { Ok(Vec::new()) })
+        Box::pin(async move { lorebay_core::read_memberships(handle, request).await })
     }
 }
 

@@ -110,6 +110,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** Core's tenancy schema adds nullable `deleted_at`; recreate
+  existing databases. Tenant and person access refuses missing or deleted
+  tenants with `not_found.generic`; bulk tenant discovery omits them.
+  Person readers accept a pool or transaction, snapshot pooled reads and
+  return `TenantError`; `read_role` returns
+  `SpaceAccessError`. `delete_memberships_by_accounts` takes a transaction
+  and tenant ID. Core locks live tenants before child writes, retaining
+  ordinary key-share, person no-key-update and counter write-strength
+  locks through commit.
 - **Breaking:** `TenantKind::Personal` replaces `User`; `Caller` carries
   `tenant_kind`, and host `add_person` takes the trusted target kind.
   Personal namespaces refuse a distinct person ID, including after removal,

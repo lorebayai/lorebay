@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use lorebay_core::{
     AgentFileError, CallerError as LibraryCallerError, KnowledgeError, KnowledgeInputError,
     PageSizeError, PersonRequestError, SpaceAccessError, SpaceError, SpaceInputError,
-    TaskAccessError, TaskChangeError, TaskError,
+    TaskAccessError, TaskChangeError, TaskError, TenantError,
 };
 use lorebay_database::is_database_timeout;
 use lorebay_http::SERVER_TIMEOUT;
@@ -108,9 +108,21 @@ impl WebApiError {
     }
 }
 
+impl From<TenantError> for WebApiError {
+    fn from(error: TenantError) -> Self {
+        let status = if matches!(error, TenantError::NotFound) {
+            StatusCode::NOT_FOUND
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        };
+        Self::library(status, error.code(), error)
+    }
+}
+
 impl From<SpaceAccessError> for WebApiError {
     fn from(error: SpaceAccessError) -> Self {
         let status = match error {
+            SpaceAccessError::Tenant(error) => return error.into(),
             SpaceAccessError::NotFound => StatusCode::NOT_FOUND,
             SpaceAccessError::PermissionRequired => StatusCode::FORBIDDEN,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
@@ -157,6 +169,7 @@ impl From<AgentFileError> for WebApiError {
         let status = match error {
             AgentFileError::Access(error) => return error.into(),
             AgentFileError::Caller(error) => return error.into(),
+            AgentFileError::Tenant(error) => return error.into(),
             AgentFileError::NotFound => StatusCode::NOT_FOUND,
             AgentFileError::NotUploaded | AgentFileError::Refused | AgentFileError::TooLarge => {
                 StatusCode::CONFLICT
@@ -171,6 +184,7 @@ impl From<SpaceError> for WebApiError {
     fn from(error: SpaceError) -> Self {
         let code = error.code();
         let status = match error {
+            SpaceError::Tenant(error) => return error.into(),
             SpaceError::Access(error) => return Self::from(error),
             SpaceError::Caller(error) => return Self::from(error),
             SpaceError::Input(error) => return Self::from(error).with_library_code(code),

@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use anyhow::anyhow;
-use lorebay_core::person_by_id;
+use lorebay_core::{TenantError, person_by_id};
 use lorebay_database::Database;
 use lorebay_types::{Secret, now_millis, sha256_hex};
 use sea_orm::{DatabaseConnection, DatabaseTransaction, DbErr, Set, SqlErr, TransactionTrait};
@@ -52,6 +52,8 @@ pub(crate) enum DeviceError {
     RateLimit(#[from] RateLimitError),
     #[error("Poll less frequently")]
     SlowDown,
+    #[error(transparent)]
+    Tenant(#[from] TenantError),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
