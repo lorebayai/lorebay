@@ -214,6 +214,12 @@ function LinkCard({
     );
   const [manualCopy, setManualCopy] = useState(false);
   const [showCopy, setShowCopy] = useState(false);
+  const [manualText, setManualText] = useState<{
+    recordHref: string;
+    version: number;
+    value: string;
+  }>();
+  const sampleText = record.sampleCopy.join("\n");
   const [reportStatus, setReportStatus] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
   const reported = record.reporters.includes(viewer);
@@ -519,18 +525,31 @@ function LinkCard({
           description={`Copy as of ${record.date}`}
           onClose={() => {
             setShowCopy(false);
+            setManualText(undefined);
           }}
           action={
             <>
               <CopyButton
                 size={size}
-                text={record.sampleCopy.join("\n")}
+                text={sampleText}
                 label="Copy text"
+                onResult={(result) => {
+                  setManualText(
+                    result === "failed"
+                      ? {
+                          recordHref: record.recordHref,
+                          version: record.version,
+                          value: sampleText,
+                        }
+                      : undefined,
+                  );
+                }}
               />
               <Button
                 size={size}
                 onClick={() => {
                   setShowCopy(false);
+                  setManualText(undefined);
                 }}
               >
                 Done
@@ -538,6 +557,11 @@ function LinkCard({
             </>
           }
         >
+          {manualText?.recordHref === record.recordHref &&
+            manualText.version === record.version &&
+            manualText.value === sampleText && (
+              <ManualCopy value={manualText.value} label="Recorded text" />
+            )}
           <ul className={css.deleteFacts}>
             {record.sampleCopy.map((line) => (
               <li key={line}>{line}</li>

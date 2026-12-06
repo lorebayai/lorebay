@@ -2,7 +2,9 @@ import { Button } from "@lorebay/ui/button";
 import { CopyButton } from "@lorebay/ui/copy-button";
 import { coverColors } from "@lorebay/ui/cover";
 import { Icon } from "@lorebay/ui/icon";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import { FileText } from "lucide-react";
+import { useState } from "react";
 import { mostRead, type Entry, type Folder } from "./model";
 import styles from "./knowledge-view.module.css";
 
@@ -108,16 +110,37 @@ export function EmptyCopy({
         prompt && (
           <>
             <p>Ask your agent to bring in the first entry.</p>
-            <CopyButton
-              variant="primary"
-              size={phone ? "touch" : "lg"}
-              text={prompt}
-              label="Copy prompt"
-            />
+            <KnowledgePromptCopy key={prompt} prompt={prompt} phone={phone} />
           </>
         )
       )}
     </section>
+  );
+}
+
+function KnowledgePromptCopy({
+  prompt,
+  phone,
+}: {
+  prompt: string;
+  phone: boolean;
+}) {
+  const [manualPrompt, setManualPrompt] = useState<string>();
+  return (
+    <>
+      <CopyButton
+        variant="primary"
+        size={phone ? "touch" : "lg"}
+        text={prompt}
+        label="Copy prompt"
+        onResult={(result) => {
+          setManualPrompt(result === "failed" ? prompt : undefined);
+        }}
+      />
+      {manualPrompt !== undefined && (
+        <ManualCopy value={manualPrompt} label="Knowledge prompt" />
+      )}
+    </>
   );
 }
 

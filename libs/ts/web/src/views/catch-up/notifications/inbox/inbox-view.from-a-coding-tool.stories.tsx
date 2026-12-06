@@ -697,3 +697,38 @@ export const RefusesMismatchedDecision: Story = {
     ).toBeVisible();
   },
 };
+
+export const CreationDeclined: Story = {
+  ...story("Space creation declined", false, "declined", "create"),
+  name: "Space creation declined",
+};
+
+export const CreationDeclinedPhone: Story = {
+  ...story("Space creation declined on a phone", true, "declined", "create"),
+  name: "Space creation declined on a phone",
+};
+
+export const CreationWithdrawn: Story = {
+  ...story("Space creation withdrawn", false, "withdrawn", "create"),
+  name: "Space creation withdrawn",
+};
+
+export const CreationWithdrawnPhone: Story = {
+  ...story("Space creation withdrawn on a phone", true, "withdrawn", "create"),
+  name: "Space creation withdrawn on a phone",
+};
+
+export const CreationAlreadyDecided: Story = {
+  ...story("Space creation already decided", false, "decided", "create"),
+  name: "Space creation already decided",
+};
+
+export const CreationAlreadyDecidedPhone: Story = {
+  ...story(
+    "Space creation already decided on a phone",
+    true,
+    "decided",
+    "create",
+  ),
+  name: "Space creation already decided on a phone",
+};

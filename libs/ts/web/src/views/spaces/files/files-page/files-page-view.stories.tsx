@@ -1,0 +1,230 @@
+import { expect } from "storybook/test";
+import { routePath } from "../../../../routes";
+import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
+import { sampleBases } from "../../../../sample/ways-in";
+import { FrameWebBase } from "../../../../shell/app-frame";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { PinnedSpaceFilesStory } from "../../../../sample/space-files-story";
+const meta = {
+  title: "Spaces/Files/Files page",
+  component: PinnedSpaceFilesStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "default" },
+} satisfies Meta<typeof PinnedSpaceFilesStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+function story(state: string, phone = false): Story {
+  return {
+    args: { state, phone },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+export const Conflict: Story = { ...story("conflict"), name: "Layout changed" };
+export const ConflictPhone: Story = {
+  ...story("conflict", true),
+  name: "Layout changed on a phone",
+};
+export const Contributor: Story = {
+  ...story("empty"),
+  name: "Contributor",
+};
+export const ContributorPhone: Story = {
+  ...story("empty", true),
+  name: "Contributor on a phone",
+};
+export const Default: Story = { ...story("default"), name: "Results shelf" };
+export const DefaultPhone: Story = {
+  ...story("default", true),
+  name: "Results shelf on a phone",
+};
+export const Editing: Story = { ...story("editing"), name: "Editing" };
+export const EditingPhone: Story = {
+  ...story("editing", true),
+  name: "Editing on a phone",
+};
+export const Empty: Story = { ...story("empty"), name: "Empty" };
+export const EmptyPhone: Story = {
+  ...story("empty", true),
+  name: "Empty on a phone",
+};
+export const EmptyViewer: Story = {
+  ...story("empty-viewer"),
+  name: "Empty · Viewer",
+};
+export const EmptyViewerPhone: Story = {
+  ...story("empty-viewer", true),
+  name: "Empty · Viewer on a phone",
+};
+export const EvidenceAccess: Story = {
+  ...story("evidence-access"),
+  name: "Evidence access",
+};
+export const EvidenceAccessPhone: Story = {
+  ...story("evidence-access", true),
+  name: "Evidence access on a phone",
+};
+export const LayoutRace: Story = {
+  ...story("layout-race"),
+  name: "A lead saves while editing",
+};
+export const LayoutRacePhone: Story = {
+  ...story("layout-race", true),
+  name: "A lead saves while editing on a phone",
+};
+export const Loading: Story = { ...story("loading"), name: "Loading" };
+export const LoadingPhone: Story = {
+  ...story("loading", true),
+  name: "Loading on a phone",
+};
+export const NoAccess: Story = { ...story("no-access"), name: "No access" };
+export const NoAccessPhone: Story = {
+  ...story("no-access", true),
+  name: "No access on a phone",
+};
+export const NotFound: Story = { ...story("not-found"), name: "Not found" };
+export const NotFoundPhone: Story = {
+  ...story("not-found", true),
+  name: "Not found on a phone",
+};
+export const Offline: Story = { ...story("offline"), name: "Offline" };
+export const OfflinePhone: Story = {
+  ...story("offline", true),
+  name: "Offline on a phone",
+};
+export const Phone: Story = {
+  ...story("phone", true),
+  name: "Phone on a phone",
+};
+export const PinOld: Story = { ...story("pin-old"), name: "Pinned version" };
+export const PinOldPhone: Story = {
+  ...story("pin-old", true),
+  name: "Pinned version on a phone",
+};
+export const ReadOnly: Story = {
+  ...story("read-only"),
+  name: "Read-only hold",
+};
+export const ReadOnlyPhone: Story = {
+  ...story("read-only", true),
+  name: "Read-only hold on a phone",
+};
+export const ReadOnlyMember: Story = {
+  ...story("read-only-member"),
+  name: "Read-only hold · member",
+};
+export const ReadOnlyMemberPhone: Story = {
+  ...story("read-only-member", true),
+  name: "Read-only hold · member on a phone",
+};
+export const ReadOnlyViewer: Story = {
+  ...story("read-only-viewer"),
+  name: "Read-only hold · viewer",
+};
+export const ReadOnlyViewerPhone: Story = {
+  ...story("read-only-viewer", true),
+  name: "Read-only hold · viewer on a phone",
+};
+export const Review: Story = { ...story("review"), name: "Review result" };
+export const ReviewPhone: Story = {
+  ...story("review", true),
+  name: "Review result on a phone",
+};
+export const ReviewOther: Story = {
+  ...story("review-other"),
+  name: "Review belongs to Priya",
+};
+export const ReviewOtherPhone: Story = {
+  ...story("review-other", true),
+  name: "Review belongs to Priya on a phone",
+};
+export const Viewer: Story = { ...story("empty-viewer"), name: "Viewer" };
+export const ViewerPhone: Story = {
+  ...story("empty-viewer", true),
+  name: "Viewer on a phone",
+};
+export const WidgetFailed: Story = {
+  ...story("widget-failed"),
+  name: "Widget retry",
+};
+export const WidgetFailedPhone: Story = {
+  ...story("widget-failed", true),
+  name: "Widget retry on a phone",
+};
+export const WorstCase: Story = { ...story("worst-case"), name: "Worst case" };
+export const WorstCasePhone: Story = {
+  ...story("worst-case", true),
+  name: "Worst case on a phone",
+};
+export const FilesPage: Story = { ...story("default"), name: "Files page" };
+export const FilesPageEmpty: Story = {
+  ...story("empty"),
+  name: "Files page, empty",
+};
+export const PhoneTheFilesPage: Story = {
+  ...story("phone", true),
+  name: "Phone, the Files page",
+};
+export const EmptyLead: Story = { ...story("empty-lead"), name: "Lead" };
+export const EmptyLeadPhone: Story = {
+  ...story("empty-lead", true),
+  name: "Lead on a phone",
+};
+export const PinnedLink: Story = {
+  ...story("pinned-link"),
+  name: "Pinned link at its card",
+};
+export const PinnedLinkPhone: Story = {
+  ...story("pinned-link", true),
+  name: "Pinned link at its card on a phone",
+};
+
+const clipboard = trackClipboardRefusal();
+const mountedBase = "/preview/team";
+
+export const EmptyFilesPromptCopyRefused: Story = {
+  ...story("empty"),
+  name: "File prompt copy refused",
+  beforeEach: clipboard.beforeEach,
+  render: (args) => (
+    <FrameWebBase.Provider value={mountedBase}>
+      <PinnedSpaceFilesStory {...args} />
+    </FrameWebBase.Provider>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Copy a prompt for your agent" }),
+    );
+    const manual = await canvas.findByLabelText("File prompt");
+    const link = new URL(
+      mountedBase + routePath("space_link", { token: "5pg7cm3w" }),
+      sampleBases.web,
+    );
+    const expected = `Add a file to a task in Crew launch: ${link.href}`;
+    await expect(clipboard.writes).toEqual([expected]);
+    await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
+      expected,
+    );
+  },
+};
+
+export const ContributorWithFiles: Story = {
+  ...story("contributor"),
+  name: "Files with Contributor access",
+};
+
+export const ContributorWithFilesPhone: Story = {
+  ...story("contributor", true),
+  name: "Files with Contributor access on a phone",
+};
+
+export const ViewerWithFiles: Story = {
+  ...story("viewer"),
+  name: "Files with Viewer access",
+};
+
+export const ViewerWithFilesPhone: Story = {
+  ...story("viewer", true),
+  name: "Files with Viewer access on a phone",
+};
