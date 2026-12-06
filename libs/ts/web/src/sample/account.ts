@@ -55,21 +55,18 @@ export const accountProviders = {
   google: {
     id: "google",
     name: "Google",
-    logo: new URL(
-      "../../../ui/src/blocks/auth/oauth-buttons/google-g.png",
-      import.meta.url,
-    ).href,
+    logo: new URL("./provider-marks/google-g.png", import.meta.url).href,
   },
   github: {
     id: "github",
     name: "GitHub",
     logo: {
       light: new URL(
-        "../../../ui/src/blocks/auth/oauth-buttons/github-invertocat-black.svg",
+        "./provider-marks/github-invertocat-black.svg",
         import.meta.url,
       ).href,
       dark: new URL(
-        "../../../ui/src/blocks/auth/oauth-buttons/github-invertocat-white.svg",
+        "./provider-marks/github-invertocat-white.svg",
         import.meta.url,
       ).href,
     },
