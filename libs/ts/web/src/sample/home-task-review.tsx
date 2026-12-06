@@ -3,6 +3,7 @@
 import { world } from "@lorebay/ui/story-data";
 import { sampleNavigation, sharedFrame } from "./frame";
 
+import type { Request } from "../views/spaces/requests/request";
 import { TaskReviewSheet } from "../views/spaces/tasks/task-page/task-review-sheet";
 import type {
   Mode,
@@ -10,16 +11,19 @@ import type {
   Verdict,
 } from "../views/spaces/tasks/task-page/use-task";
 import { useContext, useState } from "react";
+import { stepUpRecords } from "./people-step-up";
 import { SampleRouteScope } from "./sample-destination";
 import { useSpaceStoryReader } from "./story-reader";
 import { taskSample } from "./task";
 
 export function HomeTaskReview({
+  request,
   phone,
   onClose,
   onNavigate,
   onVerdict,
 }: {
+  request: Request;
   phone: boolean;
   onClose: () => void;
   onNavigate: (href: string) => void;
@@ -40,19 +44,41 @@ export function HomeTaskReview({
   const [dialog, setDialog] = useState<Verdict | null>(null);
   const [showComments, setShowComments] = useState(false);
   const [tested, setTested] = useState(sample.tested);
+  const { id: requestId, namespace, target, subject } = stepUpRecords.result;
+  const { id: taskId, key: taskKey, spaceId } = sample.scene;
+  const result =
+    request.id === requestId &&
+    request.kind === "Review" &&
+    request.target.section === "tasks" &&
+    request.target.spaceId === spaceId &&
+    request.target.objectKey === taskKey &&
+    request.target.href === sample.taskHref &&
+    request.submittedVersion === sample.version &&
+    namespace === world.org.slug &&
+    target.section === "tasks" &&
+    target.spaceId === spaceId &&
+    target.objectId === taskId &&
+    target.objectKey === taskKey &&
+    subject.taskId === taskId &&
+    subject.boundVersion === sample.version &&
+    subject.result.task.result.version === sample.version
+      ? { spaceId, taskId, review: subject.result }
+      : undefined;
   return (
     <TaskReviewSheet
       {...sample}
+      availability={result ? sample.availability : "no-access"}
       navigation={sampleNavigation(
         { ...sharedFrame, ...scope },
         onNavigate,
         writable,
       )}
       namespace={world.org.slug}
-      spaceId={sample.scene.spaceId}
+      spaceId={spaceId}
       spaceSlug={sample.scene.space}
-      taskId={sample.scene.id}
-      taskKey={sample.scene.key}
+      taskId={taskId}
+      taskKey={taskKey}
+      result={result}
       onClose={onClose}
       canDecideResult={writable}
       nameVerdictVersion
@@ -83,7 +109,7 @@ export function HomeTaskReview({
         setVersion(sample.version);
       }}
       onVerdict={(verdict, readVersion, reason) => {
-        if (readVersion !== sample.version) return false;
+        if (!result || readVersion !== sample.version) return false;
         onVerdict(verdict, readVersion, reason);
         onClose();
         return true;

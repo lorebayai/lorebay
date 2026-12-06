@@ -21,10 +21,10 @@ export const DefaultPhone: Story = {
   globals: { viewport: { value: "phone", isRotated: false } },
 };
 
-export const Owner: Story = { name: "Org owner", args: { state: "owner" } };
+export const Owner: Story = { name: "Org Admin", args: { state: "owner" } };
 
 export const OwnerPhone: Story = {
-  name: "Org owner on a phone",
+  name: "Org Admin on a phone",
   args: { state: "owner", phone: true },
   globals: { viewport: { value: "phone", isRotated: false } },
 };

@@ -829,6 +829,7 @@ function HomeScenario({
           : ({ request, onClose }) => (
               <HomeTaskReview
                 key={request.id}
+                request={request}
                 phone={phone}
                 onNavigate={navigate}
                 onClose={onClose}

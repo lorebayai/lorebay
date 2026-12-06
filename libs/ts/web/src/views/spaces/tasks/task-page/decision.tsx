@@ -160,6 +160,7 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           copiedLabel="Copied"
           onResult={(result) => {
             setManual(result === "failed" ? prompt.text : undefined);
+            if (result === "failed") setShown(true);
           }}
         />
         <Button
@@ -172,11 +173,12 @@ function Prompt({ view, ask }: { view: TaskView; ask: Ask }) {
           {shown ? "Hide the prompt" : "Show the prompt"}
         </Button>
       </div>
-      {manual === prompt.text ? (
-        <ManualCopy label="Task prompt to copy by hand" value={prompt.text} />
-      ) : shown ? (
-        <p className={css.prompt}>{prompt.text}</p>
-      ) : null}
+      {shown &&
+        (manual === prompt.text ? (
+          <ManualCopy label="Task prompt to copy by hand" value={prompt.text} />
+        ) : (
+          <p className={css.prompt}>{prompt.text}</p>
+        ))}
       <p className={css.line}>
         <Named>{prompt.hint}</Named>
       </p>

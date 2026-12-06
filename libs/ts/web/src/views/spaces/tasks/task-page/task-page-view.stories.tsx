@@ -1,7 +1,10 @@
 import { requiredFixture } from "../../../../sample/required-fixture";
 import { TasksListStory } from "../../../../sample/tasks-list-story";
 import { expect, userEvent, within } from "storybook/test";
-import { refuseClipboard } from "../../../../sample/story-clipboard";
+import {
+  refuseClipboard,
+  trackClipboardRefusal,
+} from "../../../../sample/story-clipboard";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { TaskStory } from "../../../../sample/task-story";
 
@@ -720,15 +723,42 @@ function copyTaskPrompt(
   };
 }
 
+const retryClipboard = trackClipboardRefusal();
+
 export const RetryPromptCopyRefused: Story = {
   name: "Retry prompt copy refused",
   args: { state: "failed" },
-  beforeEach: refuseClipboard,
-  play: copyTaskPrompt(
-    "Copy a prompt to retry",
-    "Task prompt to copy by hand",
-    /Start a new task linked to/u,
-  ),
+  beforeEach: retryClipboard.beforeEach,
+  async play({ canvasElement }) {
+    const page = within(canvasElement.ownerDocument.body);
+    const prompt = /Start a new task linked to/u;
+    const manual = "Task prompt to copy by hand";
+    const show = await page.findByRole("button", { name: "Show the prompt" });
+    await expect(show).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(show);
+    const original = page.getByText(prompt).textContent;
+    await expect(page.getByText(prompt)).toBeVisible();
+    await userEvent.click(
+      page.getByRole("button", { name: "Hide the prompt" }),
+    );
+    await expect(page.queryByText(prompt)).not.toBeInTheDocument();
+    await expect(retryClipboard.writes).toEqual([]);
+
+    await userEvent.click(
+      page.getByRole("button", { name: "Copy a prompt to retry" }),
+    );
+    const fallback = await page.findByLabelText(manual);
+    await expect(fallback.textContent).toBe(original);
+    const hide = page.getByRole("button", { name: "Hide the prompt" });
+    await expect(hide).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(hide);
+    await expect(page.queryByLabelText(manual)).not.toBeInTheDocument();
+    const restore = page.getByRole("button", { name: "Show the prompt" });
+    await expect(restore).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(restore);
+    await expect(page.getByLabelText(manual).textContent).toBe(original);
+    await expect(retryClipboard.writes).toEqual([original]);
+  },
 };
 
 export const QuietPromptCopyRefused: Story = {
