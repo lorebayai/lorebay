@@ -10,7 +10,7 @@ use crate::entity::member;
 use crate::repository::{MemberRecord, MemberRepository, RosterAfter};
 use crate::{
     Caller, CallerError, LibraryState, Page, PageOptions, SpaceAccessError, SpaceReference,
-    SpaceRole, person_by_username, resolve_space,
+    SpaceRole, active_person_by_username, resolve_space,
 };
 
 #[derive(Debug, Error)]
@@ -128,9 +128,8 @@ pub async fn add_space_member(
         if !matches!(role, SpaceRole::Contributor | SpaceRole::Viewer) {
             return Err(SpaceAccessError::PermissionRequired.into());
         }
-        let account = person_by_username(transaction, &caller.tenant_id, username)
+        let account = active_person_by_username(transaction, &caller.tenant_id, username)
             .await?
-            .filter(|account| account.removed_at.is_none())
             .ok_or(SpaceMemberError::UserNotFound)?;
         let repository = MemberRepository::builder().connection(transaction).build();
         if repository
@@ -257,9 +256,8 @@ async fn mutation_target(
     role: Option<SpaceRole>,
 ) -> Result<member::Model, SpaceMemberError> {
     let authorized = check_space_for_write(transaction, caller, key).await?;
-    let account = person_by_username(transaction, &caller.tenant_id, username)
+    let account = active_person_by_username(transaction, &caller.tenant_id, username)
         .await?
-        .filter(|account| account.removed_at.is_none())
         .ok_or(SpaceMemberError::NotFound)?;
     let target = MemberRepository::builder()
         .connection(transaction)

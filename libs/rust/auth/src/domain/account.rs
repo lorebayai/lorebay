@@ -3,8 +3,8 @@ use std::slice::from_ref;
 
 use anyhow::{Context, Result, ensure};
 use lorebay_core::{
-    LibraryState, PersonDetails, WriteOutcome, add_person, delete_memberships_by_accounts,
-    people_in_tenant, person_by_username, remove_person,
+    LibraryState, PersonDetails, WriteOutcome, active_person_by_username, add_person,
+    delete_memberships_by_accounts, people_in_tenant, remove_person, removed_people_by_username,
 };
 use lorebay_database::Database;
 use sea_orm::{DatabaseTransaction, TransactionTrait};
@@ -31,24 +31,18 @@ pub async fn sync_people(
     let mut people: BTreeMap<_, _> = people_in_tenant(&transaction, org_tenant_id)
         .await?
         .into_iter()
+        .filter(|person| person.removed_at.is_none())
         .map(|person| (person.username.clone(), person))
         .collect();
     transaction.commit().await?;
     // Each person change and its product effects require their own handed transaction.
     for username in &usernames {
-        let existing = people.remove(username);
-        if existing
-            .as_ref()
-            .is_some_and(|person| person.removed_at.is_none())
-        {
+        if people.remove(username).is_some() {
             continue;
         }
         add_user(state, database, org_tenant_id, username).await?;
     }
-    for person in people
-        .into_values()
-        .filter(|person| person.removed_at.is_none())
-    {
+    for person in people.into_values() {
         let transaction = begin_change(database).await?;
         let result = state
             .run_write_in_transaction(&transaction, async |write| {
@@ -68,17 +62,27 @@ async fn add_user(
     org_tenant_id: &str,
     username: &str,
 ) -> Result<()> {
-    let input = PersonDetails::new(username.to_owned(), username.to_owned())?;
     let transaction = begin_org_write(database).await?;
     let result = async {
-        let existing = person_by_username(&transaction, org_tenant_id, username).await?;
-        if existing
-            .as_ref()
-            .is_some_and(|person| person.removed_at.is_none())
+        if active_person_by_username(&transaction, org_tenant_id, username)
+            .await?
+            .is_some()
         {
             return Ok::<_, anyhow::Error>(None);
         }
-        let id = existing.map_or_else(|| primary_key().to_string(), |person| person.id);
+        let mut candidates =
+            removed_people_by_username(&transaction, org_tenant_id, username).await?;
+        ensure!(
+            candidates.len() <= 1,
+            "ambiguous restoration for username {username}: multiple removed people"
+        );
+        let (id, input) = match candidates.pop() {
+            Some(person) => (person.id, PersonDetails::new(person.username, person.name)?),
+            None => (
+                primary_key().to_string(),
+                PersonDetails::new(username.to_owned(), username.to_owned())?,
+            ),
+        };
         let outcome = state
             .run_write_in_transaction(&transaction, async |write| {
                 add_person(write, org_tenant_id, &id, input).await?;

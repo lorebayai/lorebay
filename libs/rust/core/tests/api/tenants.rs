@@ -1,3 +1,4 @@
+use anyhow::Context;
 use std::slice::from_ref;
 
 use lorebay_core::{
@@ -765,4 +766,260 @@ async fn space_changes(fixture: &Fixture) {
         assert_eq!(records[0].operation, WriteOperation::ChangeSpace);
         assert_eq!(records[0].refs[0].record.as_ref().unwrap().kind, "space");
     }
+}
+
+#[tokio::test]
+async fn person_history_keeps_identity_when_active_username_is_reused() {
+    with_postgres(async |fixture| person_history(fixture).await.unwrap()).await;
+    with_sqlite(async |fixture, _| person_history(fixture).await.unwrap()).await;
+}
+
+async fn person_history(fixture: &Fixture) -> anyhow::Result<()> {
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    lorebay_core::create_space_as_owner(
+        &state,
+        &fixture.person,
+        lorebay_core::NewSpace::new("Team".into(), "History".into())?,
+    )
+    .await?;
+    let original = state
+        .run_write(async |write| {
+            change_person(
+                write,
+                TENANT_ID,
+                PERSON_ID,
+                PersonDetails::new("alice".into(), "Original Alice".into())?,
+            )
+            .await
+        })
+        .await?;
+    let first = fixture.task("Original identity").await;
+    let removed = state
+        .run_write(async |write| remove_person(write, TENANT_ID, PERSON_ID).await)
+        .await?;
+    assert!(!removed.left);
+    assert_repeated_removal(&state, fixture, &removed).await?;
+    assert_person_tasks(fixture, &[(&first.key, "Original Alice")]).await?;
+    let id = Uuid::now_v7().to_string();
+    let replacement = state
+        .run_write(async |write| {
+            add_person(
+                write,
+                TENANT_ID,
+                &id,
+                PersonDetails::new("alice".into(), "Replacement Alice".into())?,
+            )
+            .await
+        })
+        .await?;
+    let caller = Caller {
+        person_id: id.clone(),
+        ..fixture.agent.clone()
+    };
+    let second = super::helpers::new_task(&state, &caller, "Replacement identity").await;
+    assert_person_membership(&state, fixture, &id).await?;
+    assert_person_tasks(fixture, &[(&second.key, "Replacement Alice")]).await?;
+    assert_preserved_history(&state, fixture, &original, &removed, &replacement).await?;
+    restore_explicit_history(&state, fixture, &original, &replacement).await?;
+    assert_eq!(fixture.read(&first).await.task.person, "Original Alice");
+    assert_eq!(fixture.read(&second).await.task.person, "Replacement Alice");
+    assert_partial_person_index(fixture).await?;
+    Ok(())
+}
+
+async fn assert_preserved_history(
+    state: &LibraryState,
+    fixture: &Fixture,
+    original: &Person,
+    removed: &Person,
+    replacement: &Person,
+) -> anyhow::Result<()> {
+    use lorebay_core::{PersonError, person_by_id, person_by_username};
+    let error = state
+        .run_write(async |write| {
+            add_person(
+                write,
+                TENANT_ID,
+                PERSON_ID,
+                PersonDetails::new("alice".into(), original.name.clone())?,
+            )
+            .await
+        })
+        .await
+        .err()
+        .context("expected active username conflict")?;
+    assert!(matches!(error, PersonError::UsernameTaken));
+    assert_eq!(error.code(), "person.username_taken");
+    let unchanged = state
+        .run_write(async |write| {
+            change_person(
+                write,
+                TENANT_ID,
+                PERSON_ID,
+                PersonDetails::new("other".into(), "Overwrite history".into())?,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(unchanged.name, original.name);
+    assert_eq!(unchanged.username, original.username);
+    assert_eq!(unchanged.removed_at, removed.removed_at);
+    let transaction = fixture.database.begin().await?;
+    let historical = person_by_id(&transaction, TENANT_ID, PERSON_ID)
+        .await?
+        .context("expected persisted historical person or index")?;
+    assert_eq!(historical.created_at, original.created_at);
+    assert_eq!(historical.name, original.name);
+    assert_eq!(
+        person_by_username(&transaction, TENANT_ID, "alice")
+            .await?
+            .context("expected active username holder")?
+            .id,
+        replacement.id
+    );
+    transaction.commit().await?;
+    Ok(())
+}
+
+async fn restore_explicit_history(
+    state: &LibraryState,
+    fixture: &Fixture,
+    original: &Person,
+    replacement: &Person,
+) -> anyhow::Result<()> {
+    use lorebay_core::person_by_username;
+    state
+        .run_write(async |write| remove_person(write, TENANT_ID, &replacement.id).await)
+        .await?;
+    let transaction = fixture.database.begin().await?;
+    assert!(
+        person_by_username(&transaction, TENANT_ID, "alice")
+            .await?
+            .is_none()
+    );
+    transaction.commit().await?;
+    assert_person_tasks(fixture, &[]).await?;
+    let restored = state
+        .run_write(async |write| {
+            add_person(
+                write,
+                TENANT_ID,
+                PERSON_ID,
+                PersonDetails::new(original.username.clone(), original.name.clone())?,
+            )
+            .await
+        })
+        .await?;
+    assert_eq!(restored.created_at, original.created_at);
+    assert_eq!(restored.removed_at, None);
+    assert!(!restored.left);
+    Ok(())
+}
+
+async fn assert_person_tasks(fixture: &Fixture, expected: &[(&str, &str)]) -> anyhow::Result<()> {
+    let page = lorebay_core::list_tasks(
+        &fixture.state,
+        &fixture.person,
+        super::helpers::SPACE,
+        lorebay_core::PageOptions {
+            page_size: 1,
+            cursor: None,
+        },
+        alice_filter(),
+    )
+    .await?;
+    let actual: Vec<_> = page
+        .items
+        .iter()
+        .map(|task| (task.key.as_str(), task.person.as_str()))
+        .collect();
+    assert_eq!(actual, expected);
+    assert!(page.next_cursor.is_none());
+    Ok(())
+}
+
+async fn assert_partial_person_index(fixture: &Fixture) -> anyhow::Result<()> {
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    use sea_orm::{ConnectionTrait, DbBackend};
+    let (table, name, definition) = match fixture.database.get_database_backend() {
+        DbBackend::Postgres => ("pg_indexes", "indexname", "indexdef"),
+        _ => ("sqlite_master", "name", "sql"),
+    };
+    let row = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new(definition))
+                .from(Alias::new(table))
+                .and_where(Expr::col(Alias::new(name)).eq("space_person_tenant_username")),
+        )
+        .await?
+        .context("expected persisted historical person or index")?;
+    let definition: String = row.try_get_by_index(0)?;
+    let definition = definition.replace(['"', '(', ')'], "").to_ascii_lowercase();
+    assert!(definition.contains("unique"), "{definition}");
+    assert!(definition.contains("tenant_id, username"), "{definition}");
+    assert!(
+        definition.contains("where removed_at is null"),
+        "{definition}"
+    );
+    Ok(())
+}
+
+fn alice_filter() -> lorebay_core::TaskFilters {
+    lorebay_core::TaskFilters {
+        person: Some("alice".into()),
+        ..super::helpers::filters(None)
+    }
+}
+
+async fn assert_repeated_removal(
+    state: &LibraryState,
+    fixture: &Fixture,
+    removed: &Person,
+) -> anyhow::Result<()> {
+    use sea_orm::ConnectionTrait;
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+    fixture
+        .database
+        .execute(
+            Query::update()
+                .table(Alias::new("space_person"))
+                .value(Alias::new("left"), true)
+                .and_where(Expr::col(Alias::new("id")).eq(Uuid::parse_str(&removed.id)?)),
+        )
+        .await?;
+    let repeated = state
+        .run_write(async |write| remove_person(write, TENANT_ID, PERSON_ID).await)
+        .await?;
+    assert!(repeated.left);
+    assert_eq!(repeated.removed_at, removed.removed_at);
+    assert_eq!(repeated.created_at, removed.created_at);
+    Ok(())
+}
+
+async fn assert_person_membership(
+    state: &LibraryState,
+    fixture: &Fixture,
+    id: &str,
+) -> anyhow::Result<()> {
+    let member = lorebay_core::add_space_member(
+        state,
+        &fixture.person,
+        super::helpers::SPACE,
+        "alice",
+        lorebay_core::SpaceRole::Contributor,
+    )
+    .await?;
+    assert_eq!(member.username, "alice");
+    let transaction = fixture.database.begin().await?;
+    let space =
+        lorebay_core::resolve_space(&transaction, &fixture.person, super::helpers::SPACE).await?;
+    assert_eq!(
+        lorebay_core::read_role(&transaction, id, &space.id).await?,
+        Some(lorebay_core::SpaceRole::Contributor)
+    );
+    transaction.commit().await?;
+    Ok(())
 }

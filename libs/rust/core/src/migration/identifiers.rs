@@ -4,6 +4,7 @@ use sea_orm_migration::prelude::*;
 pub(super) enum SpacePerson {
     CreatedAt,
     Id,
+    Left,
     Name,
     RemovedAt,
     Table,

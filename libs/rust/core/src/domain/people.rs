@@ -64,6 +64,7 @@ pub struct Person {
     pub name: String,
     pub created_at: i64,
     pub removed_at: Option<i64>,
+    pub left: bool,
 }
 
 impl From<space_person::Model> for Person {
@@ -75,6 +76,7 @@ impl From<space_person::Model> for Person {
             name: model.name,
             created_at: wire_time(model.created_at),
             removed_at: model.removed_at.map(wire_time),
+            left: model.left,
         }
     }
 }
@@ -123,14 +125,10 @@ pub async fn add_person(
             write.finish_without_record();
             return Ok(existing.into());
         }
-        let mut model = existing.into_active_model();
-        model.removed_at = Set(None);
-        let model = repository.update(model).await?;
-        record_person(write, WriteOperation::AddPerson, &model);
-        return Ok(model.into());
+        return restore_person(write, existing).await;
     }
     if repository
-        .by_username(tenant, &input.username)
+        .active_by_username(tenant, &input.username)
         .await?
         .is_some()
     {
@@ -143,11 +141,12 @@ pub async fn add_person(
         name: input.name,
         created_at: stored_time(now_millis()?)?,
         removed_at: None,
+        left: false,
     };
     if repository.insert(model.clone().into_active_model()).await? == 0 {
         return Err(
             if repository
-                .by_username(tenant, &model.username)
+                .active_by_username(tenant, &model.username)
                 .await?
                 .is_some()
             {
@@ -157,6 +156,23 @@ pub async fn add_person(
             },
         );
     }
+    record_person(write, WriteOperation::AddPerson, &model);
+    Ok(model.into())
+}
+
+async fn restore_person(
+    write: &mut Write<'_>,
+    person: space_person::Model,
+) -> Result<Person, PersonError> {
+    let mut model = person.into_active_model();
+    model.removed_at = Set(None);
+    model.left = Set(false);
+    let model = PersonRepository::builder()
+        .connection(write.transaction())
+        .build()
+        .update(model)
+        .await
+        .map_err(person_update_error)?;
     record_person(write, WriteOperation::AddPerson, &model);
     Ok(model.into())
 }
@@ -177,7 +193,13 @@ pub async fn change_person(
         .lock_by_id(tenant, id)
         .await?
         .ok_or(PersonError::NotFound)?;
-    if let Some(other) = repository.by_username(tenant, &input.username).await?
+    if person.removed_at.is_some() {
+        write.finish_without_record();
+        return Ok(person.into());
+    }
+    if let Some(other) = repository
+        .active_by_username(tenant, &input.username)
+        .await?
         && Some(other.id) != stored_id(id)
     {
         return Err(PersonError::UsernameTaken);
@@ -192,10 +214,7 @@ pub async fn change_person(
     let model = repository
         .update(model)
         .await
-        .map_err(|error| match error.sql_err() {
-            Some(SqlErr::UniqueConstraintViolation(_)) => PersonError::UsernameTaken,
-            _ => PersonError::Database(error),
-        })?;
+        .map_err(person_update_error)?;
     record_person(write, WriteOperation::ChangePerson, &model);
     Ok(model.into())
 }
@@ -221,6 +240,7 @@ pub async fn remove_person(
     }
     let mut model = person.into_active_model();
     model.removed_at = Set(Some(stored_time(now_millis()?)?));
+    model.left = Set(false);
     let model = repository.update(model).await?;
     record_person(write, WriteOperation::RemovePerson, &model);
     Ok(model.into())
@@ -255,7 +275,7 @@ pub async fn person_by_id<C: ConnectionTrait>(
         .map(Into::into))
 }
 
-/// Usernames compare exactly, including for removed people.
+/// Prefers the active holder, otherwise returns only an unambiguous historical identity.
 pub async fn person_by_username<C: ConnectionTrait>(
     connection: &C,
     tenant: &str,
@@ -267,6 +287,43 @@ pub async fn person_by_username<C: ConnectionTrait>(
         .by_username(tenant, username)
         .await?
         .map(Into::into))
+}
+
+/// Resolves only the active holder; removed people cannot sign in or join a space.
+pub async fn active_person_by_username<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    username: &str,
+) -> Result<Option<Person>, DbErr> {
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .active_by_username(tenant, username)
+        .await?
+        .map(Into::into))
+}
+
+/// Returns at most two removed candidates, sufficient to refuse ambiguous restoration.
+pub async fn removed_people_by_username<C: ConnectionTrait>(
+    connection: &C,
+    tenant: &str,
+    username: &str,
+) -> Result<Vec<Person>, DbErr> {
+    Ok(PersonRepository::builder()
+        .connection(connection)
+        .build()
+        .removed_by_username(tenant, username)
+        .await?
+        .into_iter()
+        .map(Into::into)
+        .collect())
+}
+
+fn person_update_error(error: DbErr) -> PersonError {
+    match error.sql_err() {
+        Some(SqlErr::UniqueConstraintViolation(_)) => PersonError::UsernameTaken,
+        _ => PersonError::Database(error),
+    }
 }
 
 pub async fn list_people(

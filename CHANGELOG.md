@@ -104,6 +104,15 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** People expose `left`; current administrative removal and
+  restoration set it false. Usernames are unique only among active people.
+  Removed people retain their names and first-added times; changes skip
+  removed identities. Username filters prefer the active holder or a sole
+  historical identity, with no match for ambiguous history.
+- **Breaking:** User synchronization considers active people for removal,
+  restores a sole removed candidate with its original identity and name,
+  and refuses ambiguous restoration at startup. Existing databases must
+  be recreated because the tenancy create migration changed.
 - **Breaking:** `WriteOperation` is exhaustive; `ChangeTenant` and
   `ChangePerson`, with `change_tenant` and `change_person`, replace the
   rename operations and functions without aliases.

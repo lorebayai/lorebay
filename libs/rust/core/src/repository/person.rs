@@ -21,6 +21,7 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .order_by_asc(Column::Username)
+            .order_by_asc(Column::Id)
             .all(self.connection)
             .await
     }
@@ -35,12 +36,46 @@ impl<C: ConnectionTrait> PersonRepository<'_, C> {
             .await
     }
 
-    pub async fn by_username(&self, tenant: &str, username: &str) -> Result<Option<Model>, DbErr> {
+    pub async fn active_by_username(
+        &self,
+        tenant: &str,
+        username: &str,
+    ) -> Result<Option<Model>, DbErr> {
         Entity::find()
             .filter(Column::TenantId.eq(stored_id(tenant)))
             .filter(Column::Username.eq(username))
+            .filter(Column::RemovedAt.is_null())
             .one(self.connection)
             .await
+    }
+
+    pub async fn removed_by_username(
+        &self,
+        tenant: &str,
+        username: &str,
+    ) -> Result<Vec<Model>, DbErr> {
+        Entity::find()
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::Username.eq(username))
+            .filter(Column::RemovedAt.is_not_null())
+            .limit(2)
+            .all(self.connection)
+            .await
+    }
+
+    pub async fn by_username(&self, tenant: &str, username: &str) -> Result<Option<Model>, DbErr> {
+        let mut people = Entity::find()
+            .filter(Column::TenantId.eq(stored_id(tenant)))
+            .filter(Column::Username.eq(username))
+            .order_by_desc(Column::RemovedAt.is_null())
+            .limit(2)
+            .all(self.connection)
+            .await?;
+        let unique = people.len() == 1
+            || people
+                .first()
+                .is_some_and(|person| person.removed_at.is_none());
+        Ok(unique.then(|| people.remove(0)))
     }
 
     pub async fn by_ids(&self, tenant: &str, ids: &[String]) -> Result<Vec<Model>, DbErr> {
