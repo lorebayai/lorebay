@@ -41,6 +41,7 @@ use crate::listeners::Listeners;
 use crate::refusals::{check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
+use crate::server_setting;
 use crate::{
     AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator,
     ServerCommand, ServerConfig, ServerError, default_org_directory,
@@ -321,6 +322,7 @@ impl ServerBuilder {
         self.parts.insert(database.clone());
         self.parts.insert(database.connection().clone());
         let result = async {
+            server_setting::initialize(&database, &self.parts).await?;
             let org_tenant = OrgTenant::default();
             self.parts.insert(org_tenant.clone());
             self.open_library(&database).await?;

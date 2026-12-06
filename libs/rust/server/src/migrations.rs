@@ -41,6 +41,7 @@ pub const OSS_TABLES: &[&str] = &[
     "rate_limit",
     "refresh_token_history",
     "scope_keys",
+    "server_setting",
     "space",
     "space_agent_file",
     "space_checkpoint",

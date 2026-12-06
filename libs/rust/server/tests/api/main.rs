@@ -23,6 +23,7 @@ mod org_directory;
 mod refusals;
 mod release;
 mod route_limits;
+mod server_settings;
 mod writes;
 
 #[tokio::test]

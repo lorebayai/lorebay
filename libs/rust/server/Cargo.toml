@@ -36,8 +36,8 @@ lorebay-telemetry.workspace = true
 lorebay-types.workspace = true
 lorebay-web-api.workspace = true
 rustix.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
+sea-orm = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
+sea-orm-migration = { workspace = true, features = ["with-chrono", "with-json", "with-uuid"] }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
