@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::entity::notification::ActiveModel;
-use crate::{NOTIFICATIONS_GENERATION, NotificationObject, NotificationRefs, NotificationType};
+use crate::{NotificationObject, NotificationRefs, NotificationType};
 
 use super::Recipient;
 
@@ -51,11 +51,17 @@ impl Projection {
         })
     }
 
-    pub(super) fn row(&self, recipient: &Recipient, code: &str, now: DateTime<Utc>) -> ActiveModel {
+    pub(super) fn row(
+        &self,
+        recipient: &Recipient,
+        code: &str,
+        generation: i32,
+        now: DateTime<Utc>,
+    ) -> ActiveModel {
         let (tenant_id, person_id) = recipient.inbox_scope();
         ActiveModel {
             id: Set(recipient.notification_id),
-            generation: Set(NOTIFICATIONS_GENERATION),
+            generation: Set(generation),
             code: Set(code.to_owned()),
             account_id: Set(recipient.id),
             tenant_id: Set(tenant_id),

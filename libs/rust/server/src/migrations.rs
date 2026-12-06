@@ -30,6 +30,7 @@ pub const OSS_TABLES: &[&str] = &[
     "notification_code",
     "notification_code_length",
     "notification_delivery",
+    "notification_generation",
     "notification_preference",
     "notification_read",
     "notification_relay_item",

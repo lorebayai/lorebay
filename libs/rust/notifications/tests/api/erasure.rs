@@ -10,10 +10,9 @@ use lorebay_core::{Actor, ActorChannel, ActorKind, Event, LiveBus, LogHandler, R
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     Category, Choice, CurrentNotification, DEFAULT_DIGEST_TIMER, DIGEST_TYPE_KEY, DeliveryState,
-    EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NOTIFICATIONS_GENERATION,
-    NotificationClass, NotificationFacts, NotificationType, RelayCopy, RowPlace, TypeRegistry,
-    UpdateKind, core_types, list_deliveries, list_inbox, mark_read, set_notification_preference,
-    update_id,
+    EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NotificationClass,
+    NotificationFacts, NotificationType, RelayCopy, RowPlace, TypeRegistry, UpdateKind, core_types,
+    list_deliveries, list_inbox, mark_read, set_notification_preference, update_id,
 };
 use lorebay_storage::{
     Erasure, ErasureCause, ErasureParts, ErasureRegistry, PurgeClass, PurgeFunction, PurgeRequest,
@@ -972,7 +971,7 @@ pub(super) async fn insert_updates(
         .map(|index| {
             [
                 Expr::val(Uuid::now_v7()),
-                Expr::val(NOTIFICATIONS_GENERATION),
+                Expr::val(1),
                 Expr::val(format!("up_{index:04}")),
                 Expr::val(account),
                 Expr::val(tenant),

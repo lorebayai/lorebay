@@ -574,7 +574,7 @@ async fn profile_apply_rejects_stale_zone_when_digest_is_enabled() -> Result<()>
     .await
 }
 
-fn scheduling_events(mut answer: Event) -> Result<(Event, Event)> {
+pub(super) fn scheduling_events(mut answer: Event) -> Result<(Event, Event)> {
     let person = *answer.recipients.first().context("missing person")?;
     answer.kind = "test.question_answered".into();
     let mut profile = answer.clone();
@@ -753,7 +753,11 @@ async fn prune_digest_intent(
     pruned.context("The original intent expires before the period ends")
 }
 
-async fn assert_due(db: &TestDatabase, account: Uuid, expected: &[DateTime<Utc>]) -> Result<()> {
+pub(super) async fn assert_due(
+    db: &TestDatabase,
+    account: Uuid,
+    expected: &[DateTime<Utc>],
+) -> Result<()> {
     let times: Vec<_> = digests(db, account)
         .await?
         .iter()

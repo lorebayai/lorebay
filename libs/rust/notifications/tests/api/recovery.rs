@@ -411,9 +411,7 @@ async fn drain_as_peer(
     interrupted: &InterruptedDrain,
     count: usize,
 ) -> Result<BTreeSet<Uuid>> {
-    timeout(WAIT, interrupted.reached.notified())
-        .await
-        .context("the notification job did not reach its postcommit drain")?;
+    interrupted.reached().await?;
     let peer = InProcessLiveBus::default();
     let mut peer_stream = peer.subscribe().await?;
     peer.drain(&db.database, Duration::ZERO).await?;
@@ -430,8 +428,9 @@ async fn drain_as_peer(
     Ok(scopes)
 }
 
+/// Holds the job in its drain after its first commit that publishes an Inbox hint.
 #[derive(Default)]
-struct InterruptedDrain {
+pub(super) struct InterruptedDrain {
     bus: InProcessLiveBus,
     inbox_published: AtomicBool,
     interrupted: AtomicBool,
@@ -440,7 +439,13 @@ struct InterruptedDrain {
 }
 
 impl InterruptedDrain {
-    async fn stop(&self, running: RunningJobs) -> Result<()> {
+    pub async fn reached(&self) -> Result<()> {
+        timeout(WAIT, self.reached.notified())
+            .await
+            .context("the notification job did not reach its postcommit drain")
+    }
+
+    pub async fn stop(&self, running: RunningJobs) -> Result<()> {
         let mut stop = pin!(running.stop());
         let pending = poll!(stop.as_mut()).is_pending();
         self.release.notify_one();

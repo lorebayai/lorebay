@@ -89,6 +89,11 @@ pub trait LogHandler: Send + Sync {
         events: &'a [Event],
     ) -> BoxFuture<'a, Result<()>>;
 
+    /// The key its `LogConsumerJob` runs under, fixed for the handler's lease key; `None` gives `events.<consumer name>`.
+    fn job_key(&self) -> Option<&str> {
+        None
+    }
+
     /// How far behind its oldest unapplied event may fall before the handler skips to the head.
     /// A saved fan-out finishes or parks before a skip.
     fn skip_after(&self) -> Option<Duration> {

@@ -16,9 +16,9 @@ use lorebay_database::{Database, DatabaseTimeout, WriteError, is_database_timeou
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
     HostKind, InboxQuery, InboxUpdate, KindGroup, MarkError, MarkOperationError,
-    NOTIFICATIONS_GENERATION, NotificationConsumer, NotificationReader, NotificationType,
-    RecipientDirectory, TypeRegistry, UpdateKind, core_types, find_update, list_deliveries,
-    list_inbox, mark_read, mark_unread, parse_update_code, unread_count, with_moment_facts,
+    NotificationConsumer, NotificationReader, NotificationType, RecipientDirectory, TypeRegistry,
+    UpdateKind, core_types, find_update, list_deliveries, list_inbox, mark_read, mark_unread,
+    parse_update_code, unread_count, with_moment_facts,
 };
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, DeriveIden};
@@ -248,7 +248,7 @@ async fn inbox_excludes_inactive_updates_from_reads_and_marks() -> Result<()> {
         let bus = Arc::new(InProcessLiveBus::default());
         let update = project_account(db, bus.clone(), account, tenant).await?;
 
-        move_generation(database, update.id, NOTIFICATIONS_GENERATION + 1).await?;
+        move_generation(database, update.id, 2).await?;
         assert!(
             list_inbox(connection, &inbox_query(account, tenant, 10))
                 .await?
@@ -260,16 +260,16 @@ async fn inbox_excludes_inactive_updates_from_reads_and_marks() -> Result<()> {
         );
         assert_eq!(unread_count(connection, account, tenant).await?, 0);
         mark_read(database, &*bus, account, &[update.id]).await?;
-        move_generation(database, update.id, NOTIFICATIONS_GENERATION).await?;
+        move_generation(database, update.id, 1).await?;
         assert!(
             !only_update(database, account, tenant).await?.read,
             "an inactive-only ID cannot acquire read state"
         );
 
         mark_read(database, &*bus, account, &[update.id]).await?;
-        move_generation(database, update.id, NOTIFICATIONS_GENERATION + 1).await?;
+        move_generation(database, update.id, 2).await?;
         mark_unread(database, &*bus, account, &[update.id]).await?;
-        move_generation(database, update.id, NOTIFICATIONS_GENERATION).await?;
+        move_generation(database, update.id, 1).await?;
         assert!(
             only_update(database, account, tenant).await?.read,
             "read state follows the logical ID and an inactive-only mark cannot erase it"

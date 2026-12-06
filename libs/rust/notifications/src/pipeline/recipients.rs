@@ -14,7 +14,7 @@ use crate::{
     update_id,
 };
 
-use super::effects::DeliveryEffects;
+use super::effects::{DeliveryEffects, Destination};
 use super::projection::Projection;
 use super::{PROFILE_CHANGE, PreparedUpdate, Recipient, Recipients};
 
@@ -39,7 +39,7 @@ pub(super) async fn prepare(
         let recipients = event_recipients(
             event,
             &projection.type_key,
-            delivery.addressed,
+            delivery.addressed(),
             &accounts_by_tenant,
         )?;
         // Core only stops the write on Part, which needs an advancing recipient cursor.
@@ -113,7 +113,7 @@ impl RecipientLookups {
         recipients: &[Recipient],
         delivery: &DeliveryEffects,
     ) {
-        if delivery.addressed {
+        if delivery.addressed() {
             return;
         }
         let accounts = recipients.iter().map(|recipient| recipient.id);
@@ -164,7 +164,7 @@ async fn tenant_accounts(
     let mut requested = BTreeMap::<_, BTreeSet<_>>::new();
     for (event, _, _, delivery) in updates {
         if let Some(tenant_id) = event.tenant_id
-            && !delivery.addressed
+            && !delivery.addressed()
             && !event.recipients.is_empty()
         {
             requested
@@ -306,7 +306,7 @@ async fn read_addresses(
             continue;
         };
         let delivery = &mut update.delivery;
-        if delivery.addressed {
+        if delivery.addressed() {
             let address = registry
                 .get(&update.projection.type_key)
                 .and_then(|notice| notice.address.as_ref())
@@ -318,12 +318,8 @@ async fn read_addresses(
                 .iter()
                 .any(|recipient| !deleting.contains(&recipient.id))
         {
-            delivery.address = Some(directory.previous_address(event.id).await?.ok_or(
-                HandlerFailure {
-                    code: "missing_previous_address",
-                    step: Some("previous_address"),
-                },
-            )?);
+            delivery.destination = Destination::Previous;
+            delivery.address = directory.previous_address(event.id).await?;
         }
     }
     Ok(())

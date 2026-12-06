@@ -10,10 +10,11 @@ use sea_orm::{
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
+use crate::InboxQuery;
 use crate::entity::notification::{ActiveModel, Column, Entity, Model};
 use crate::entity::notification_code::{Column as CodeColumn, Entity as CodeEntity};
 use crate::entity::notification_read::{Column as ReadColumn, Entity as ReadEntity};
-use crate::{InboxQuery, NOTIFICATIONS_GENERATION};
+use crate::repository::notification_generation::active_generation;
 
 pub(crate) type UpdateCandidate = (Uuid, i32, Uuid);
 
@@ -98,6 +99,40 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
             .iter()
             .map(|row| Ok((row.try_get_by_index(0)?, row.try_get_by_index(1)?)))
             .collect()
+    }
+
+    pub(crate) async fn generation_page(
+        &self,
+        generation: i32,
+        after: Option<Uuid>,
+        limit: u64,
+    ) -> Result<Vec<(Uuid, Uuid)>, DbErr> {
+        let mut select = Entity::find()
+            .select_only()
+            .columns([Column::Id, Column::AccountId])
+            .filter(Column::Generation.eq(generation));
+        if let Some(after) = after {
+            select = select.filter(Column::Id.gt(after));
+        }
+        select
+            .order_by_asc(Column::Id)
+            .limit(limit)
+            .into_tuple()
+            .all(self.connection)
+            .await
+    }
+
+    pub(crate) async fn delete_generation(
+        &self,
+        generation: i32,
+        ids: &[Uuid],
+    ) -> Result<(), DbErr> {
+        Entity::delete_many()
+            .filter(Column::Generation.eq(generation))
+            .filter(Column::Id.is_in(ids.iter().copied()))
+            .exec(self.connection)
+            .await?;
+        Ok(())
     }
 
     pub(crate) async fn surviving_ids(&self, ids: &[Uuid]) -> Result<Vec<Uuid>, DbErr> {
@@ -207,7 +242,7 @@ impl<'a, C: ConnectionTrait> NotificationRows<'a, C> {
                 .select_only()
                 .column(Column::AccountId)
                 .distinct()
-                .filter(Column::Generation.eq(NOTIFICATIONS_GENERATION))
+                .filter(Column::Generation.in_subquery(active_generation()))
                 .filter(Column::EventId.is_in(ids.iter().copied()))
                 .order_by_asc(Column::AccountId)
                 .limit(FAN_OUT_PART as u64);
@@ -273,5 +308,5 @@ fn with_read_state(account_id: Uuid) -> Select<Entity> {
                 .into(),
         )
         .filter(Column::AccountId.eq(account_id))
-        .filter(Column::Generation.eq(NOTIFICATIONS_GENERATION))
+        .filter(Column::Generation.in_subquery(active_generation()))
 }

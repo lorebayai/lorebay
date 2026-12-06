@@ -13,13 +13,13 @@ The registry preserves declaration order and checks keys, rules and
 overlapping event claims. Core defines ten Inbox kinds. A `HostKind` has a
 prefixed key, a consistent label and one of five Inbox filter groups.
 
-Register a `NotificationConsumer` with Core's event log and run its handler
-through `LogConsumerJob`. Supply the registry, `RecipientDirectory`, Core
-`LiveBus`, release predicate and Host handler version through its settings.
-Registrations start at the log head. Account events target their account.
-The directory resolves tenant recipients, Personal namespaces and a
-moment's kept facts. Released Inbox types with fields write updates and
-account hints together. Hints drain after commit; recovery uses committed scopes.
+For each `notification_instances` entry, build a `NotificationConsumer` with
+`for_instance` and the registry, register it with Core's event log and run it
+through `LogConsumerJob`. Its settings take the `RecipientDirectory`, `LiveBus`,
+release predicate and Host handler version. The first instance starts at the log
+head, a rebuild at the oldest retained event. Account events target their
+account. The directory resolves recipients, Personal namespaces and kept facts.
+Released Inbox types with fields write updates and account hints together.
 
 `default_notifier` returns `NoNotifier`, and the default `consumers()` and
 `jobs()` helpers return empty lists. For the `mailgun` adapter, build
