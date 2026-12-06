@@ -6,6 +6,7 @@ pub mod notification_batch_window;
 pub mod notification_code;
 pub mod notification_code_length;
 pub mod notification_delivery;
+pub mod notification_generation;
 pub mod notification_preference;
 pub mod notification_read;
 pub mod notification_relay_item;

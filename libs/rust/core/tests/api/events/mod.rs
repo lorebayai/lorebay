@@ -7,7 +7,8 @@ use chrono::{DateTime, TimeDelta, Utc};
 use lorebay_core::{
     APPLY_FAILED, Actor, ActorChannel, ActorKind, Event, EventError, EventLog, EventRetentionJob,
     EventScopes, EventWake, HandlerFailure, HandlerVersion, Position, RecordRef, Refs, States,
-    event_scopes, head_position, parked_events, read_events,
+    applied_position, event_scopes, head_position, parked_events, read_events, remove_position,
+    retire_position, unapplied_parks,
 };
 use lorebay_database::{Backend, WriteError};
 use lorebay_jobs::{InProcessLeases, LeaseKey, ProcessRole, RunMode};
@@ -204,6 +205,13 @@ async fn failing_event_is_parked_and_the_consumer_moves_on() {
                 && parked[0].attempts == 3
                 && parked[0].applied_at.is_none(),
             "a failing event stays parked with its public error code and exhausted attempts"
+        );
+        assert!(
+            unapplied_parks(db.database.connection(), consumer.name)
+                .await
+                .unwrap()
+                == 1,
+            "a parked event that no replay applied counts as unapplied"
         );
     })
     .await;
@@ -451,11 +459,63 @@ async fn older_handler_version_applies_nothing_after_a_newer_one() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn retire_position_refuses_running_holder_and_later_takes() {
+    on_both_backends(async |db| {
+        let read = Arc::new(CommitPause::new(CommitResult::Succeed));
+        let consumer = Arc::new(Recorder {
+            read_pause: Some(read.clone()),
+            ..Recorder::new("retired_consumer", 930)
+        });
+        register(db, consumer.clone()).await;
+        assert!(
+            saved_position(db, consumer.name).await == Some(Position::START)
+                && saved_position(db, "unknown_consumer").await.is_none(),
+            "a registered instance reads its saved position and an unknown one has none"
+        );
+        let (holder, finished) = start_observed(db, consumer.clone()).await;
+        let event = event(KIND, Utc::now());
+        append(&db.database, &empty_log(), from_ref(&event))
+            .await
+            .unwrap();
+        assert!(read.reached().await, "the running holder reads the event");
+
+        let retired = retire(db, consumer.name).await;
+        read.release();
+        assert!(retired, "a registered instance retires");
+        assert!(
+            timeout(WAIT, finished.notified()).await.is_ok(),
+            "the retired holder stops at its next commit"
+        );
+        holder.stop().await;
+
+        let (later, finished) = start_observed(db, consumer.clone()).await;
+        assert!(
+            timeout(WAIT, finished.notified()).await.is_ok(),
+            "a later take steps aside"
+        );
+        later.stop().await;
+        assert!(
+            applied(db, consumer.observer).await.is_empty()
+                && saved_position(db, consumer.name).await == Some(Position::START),
+            "a retired instance applies nothing and keeps its position"
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn parked_replay_resumes_after_the_saved_recipient() {
     on_both_backends(async |db| {
         let (mut parked, recipients) = recipient_event();
         parked.schema_version = 2;
         park_unsupported(db, &parked).await;
+        assert!(
+            unapplied_parks(db.database.connection(), "parked_replay")
+                .await
+                .unwrap()
+                == 1,
+            "a parked event waiting for replay counts as unapplied"
+        );
 
         let pause = Arc::new(CommitPause::new(CommitResult::Succeed));
         let first = start(
@@ -487,6 +547,14 @@ async fn parked_replay_resumes_after_the_saved_recipient() {
             recorded_recipients(db, "parked_replay").await == recipients.map(Some),
             "each recipient effect commits exactly once across restart"
         );
+        assert!(
+            unapplied_parks(db.database.connection(), "parked_replay")
+                .await
+                .unwrap()
+                == 0,
+            "a replayed park no longer counts as unapplied"
+        );
+        remove_and_check(db, "parked_replay").await;
     })
     .await;
 }
@@ -879,6 +947,40 @@ async fn finish_parked_replay(db: &EventsDatabase, parked: &Event, last_recipien
         recovered,
         "takeover recovers the completed replay's scope after its intent is drained"
     );
+}
+
+async fn saved_position(db: &EventsDatabase, consumer: &str) -> Option<Position> {
+    applied_position(db.database.connection(), consumer)
+        .await
+        .unwrap()
+}
+
+async fn remove_and_check(db: &EventsDatabase, consumer: &str) {
+    db.database
+        .write(async |transaction| {
+            Ok::<_, WriteError<EventError>>(remove_position(transaction, consumer).await?)
+        })
+        .await
+        .unwrap();
+    assert!(
+        saved_position(db, consumer).await.is_none()
+            && parked_events(db.database.connection(), consumer)
+                .await
+                .unwrap()
+                .is_empty(),
+        "a removed instance leaves neither its position nor its parks"
+    );
+}
+
+async fn retire(db: &EventsDatabase, consumer: &str) -> bool {
+    db.database
+        .write(async |transaction| {
+            Ok::<_, WriteError<EventError>>(
+                retire_position(transaction, consumer, Utc::now()).await?,
+            )
+        })
+        .await
+        .unwrap()
 }
 
 fn ids(events: &[Event]) -> Vec<Uuid> {

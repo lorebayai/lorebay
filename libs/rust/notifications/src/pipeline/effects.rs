@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use jiff::tz::TimeZone;
+use lorebay_core::HandlerFailure;
 use sea_orm::{DatabaseTransaction, Set};
 use uuid::Uuid;
 
@@ -22,8 +23,19 @@ use crate::{
 
 use super::{Kept, PreparedUpdate, Recipient};
 
+/// Where a notice's email goes; `DeliveryEffects::address` holds a read address.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Destination {
+    /// The recipient account's current address, which the worker looks up when it sends.
+    Account,
+    /// The address the event replaced, which the read takes from the directory.
+    Previous,
+    /// The address the type's own reader finds in the event's record.
+    Record,
+}
+
 pub(super) struct DeliveryEffects {
-    pub(super) addressed: bool,
+    pub(super) destination: Destination,
     pub(super) address: Option<String>,
     pub(super) category: Option<Category>,
     pub(super) pace: Option<EmailPace>,
@@ -34,7 +46,11 @@ pub(super) struct DeliveryEffects {
 impl DeliveryEffects {
     pub(super) fn new(notice: &NotificationType, notifier: &NotifierCapabilities) -> Self {
         let class = EmailClass::from(notice.class);
-        let addressed = notice.address.is_some();
+        let destination = if notice.address.is_some() {
+            Destination::Record
+        } else {
+            Destination::Account
+        };
         let (pace, category) = if notifier.offers_email(class) {
             match (&notice.email, notice.class) {
                 (EmailRule::Always { pace, .. }, _) => (Some(*pace), None),
@@ -46,19 +62,37 @@ impl DeliveryEffects {
         } else {
             (None, None)
         };
-        let relay = if !addressed && notifier.offers_email(EmailClass::Transactional) {
+        let relay = if destination == Destination::Account
+            && notifier.offers_email(EmailClass::Transactional)
+        {
             notice.relay_copy
         } else {
             RelayCopy::Off
         };
         Self {
-            addressed,
+            destination,
             address: None,
             category,
             pace: pace.filter(|pace| *pace != EmailPace::Gathered),
             relay,
             class,
         }
+    }
+
+    /// A record's own address, not an account's, receives the notice.
+    pub(super) fn addressed(&self) -> bool {
+        self.destination == Destination::Record
+    }
+
+    /// Refuses a notice for the replaced address when the read found none, so the current one never gets it.
+    pub(super) fn check_previous(&self) -> Result<(), HandlerFailure> {
+        if self.destination == Destination::Previous && self.address.is_none() {
+            return Err(HandlerFailure {
+                code: "missing_previous_address",
+                step: Some("previous_address"),
+            });
+        }
+        Ok(())
     }
 
     pub(super) fn writes_in_event_tenant(&self) -> bool {
@@ -98,7 +132,7 @@ impl DeliveryEffects {
             recipient_id: recipient.id,
             tenant_id,
             person_id,
-            recipient_kind: if self.addressed {
+            recipient_kind: if self.addressed() {
                 RECORD_RECIPIENT
             } else {
                 ACCOUNT_RECIPIENT
@@ -123,8 +157,11 @@ pub(super) async fn write_deliveries(
     let Some(pace) = delivery.pace else {
         return Ok(());
     };
-    if delivery.addressed && delivery.address.is_none() {
+    if delivery.addressed() && delivery.address.is_none() {
         return Ok(());
+    }
+    if !kept.inbox.is_empty() {
+        delivery.check_previous()?;
     }
     // A notice intent sits in the Inbox's scope, a batched one in the event's tenant.
     let rows = match pace {

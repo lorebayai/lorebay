@@ -5,8 +5,8 @@ use anyhow::Result;
 use chrono::{DateTime, Utc};
 use sea_orm::sea_query::{Expr, ExprTrait, OnConflict};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbErr, EntityTrait,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
 };
 use tracing::error;
 use typed_builder::TypedBuilder;
@@ -66,6 +66,15 @@ pub async fn parked_events(
         .into_iter()
         .map(ParkedEvent::from)
         .collect())
+}
+
+/// Counts the consumer's parked events no replay has applied.
+pub async fn unapplied_parks<C: ConnectionTrait>(db: &C, consumer: &str) -> Result<u64, DbErr> {
+    Entity::find()
+        .filter(Column::Consumer.eq(consumer))
+        .filter(Column::AppliedAt.is_null())
+        .count(db)
+        .await
 }
 
 #[derive(Clone, Copy)]

@@ -16,9 +16,9 @@ use lorebay_database::{Database, RetentionRule};
 use lorebay_jobs::{Job, JobContext, JobRunner, ProcessRole, RetentionJob, RunMode};
 use lorebay_live::InProcessLiveBus;
 use lorebay_notifications::{
-    Config, EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NOTIFICATIONS_GENERATION,
-    NotificationClass, NotificationConsumer, NotificationRetentionJob, core_types, find_update,
-    list_deliveries, list_inbox, mark_read, parse_update_code, retention_rules,
+    Config, EmailClass, EmailPace, EmailRule, InboxQuery, InboxUpdate, NotificationClass,
+    NotificationConsumer, NotificationRetentionJob, core_types, find_update, list_deliveries,
+    list_inbox, mark_read, parse_update_code, retention_rules,
 };
 use lorebay_types::Clock;
 use sea_orm::sea_query::{Expr, ExprTrait, Query};
@@ -797,11 +797,11 @@ async fn seed_generation(database: &Database, id: Uuid, occurred_at: DateTime<Ut
         .write(async |transaction| {
             let selection = Query::select()
                 .columns(fields)
-                .expr(NOTIFICATIONS_GENERATION + 1)
+                .expr(2)
                 .expr(occurred_at.fixed_offset())
                 .from(Notification::Table)
                 .and_where(Expr::col(Notification::Id).eq(id))
-                .and_where(Expr::col(Notification::Generation).eq(NOTIFICATIONS_GENERATION))
+                .and_where(Expr::col(Notification::Generation).eq(1))
                 .take();
             let mut insert = Query::insert();
             insert

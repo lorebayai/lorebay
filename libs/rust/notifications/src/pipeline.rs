@@ -9,26 +9,28 @@ use chrono::{DateTime, Utc};
 use futures_util::future::BoxFuture;
 use jiff::tz::TimeZone;
 use lorebay_core::{
-    Applied, ChangeConsumer, Event, HandlerVersion, Hint, LiveBus, LogHandler, RESYNC_KIND, Scope,
-    Start,
+    Applied, ChangeConsumer, Event, HandlerFailure, HandlerVersion, Hint, LiveBus, LogHandler,
+    RESYNC_KIND, Scope, Start,
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
 use lorebay_storage::Scope as ErasureScope;
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
-use sea_orm::DatabaseTransaction;
+use sea_orm::{DatabaseTransaction, DbErr};
 use thiserror::Error;
 use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::code_allocation::{CodeRequest, assign_codes, lock_code_accounts, reserved_codes};
 use crate::digest::reschedule_digest;
+use crate::entity::notification;
 use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
+use crate::generation::{FIRST_GENERATION, Standing, standing};
 use crate::repository::notification::NotificationRows;
 use crate::retention::hold_disappeared;
 use crate::{
-    DEFAULT_DIGEST_TIMER, NoNotifier, NotificationPreferences, Notifier, NotifierCapabilities,
-    RecipientDirectory, TypeRegistry,
+    DEFAULT_DIGEST_TIMER, Instance, InstanceRole, NoNotifier, NotificationPreferences, Notifier,
+    NotifierCapabilities, RecipientDirectory, TypeRegistry,
 };
 
 use self::effects::{DeliveryEffects, write_deliveries, write_relay_items};
@@ -39,16 +41,17 @@ pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
 pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 3;
-/// The active generation of updates. A rebuild writes the next.
-pub const NOTIFICATIONS_GENERATION: i32 = 1;
 pub const INBOX_KIND: &str = "inbox";
 
 // TODO(#355): register with the server's types, directory, bus and release gates.
 /// Turns events into Inbox updates and delivery intents for each moment's recipients.
+/// Its Inbox hints drain after commit, and recovery resyncs from committed scopes.
 pub struct NotificationConsumer {
     registry: Arc<TypeRegistry>,
     versions: BTreeMap<String, Vec<i16>>,
     settings: PipelineSettings,
+    instance: Instance,
+    name: String,
 }
 
 #[derive(Clone, TypedBuilder)]
@@ -74,12 +77,28 @@ pub struct PipelineSettings {
 pub(crate) struct BusPublish(pub(crate) anyhow::Error);
 
 impl NotificationConsumer {
+    /// Builds generation 1's active instance.
     pub fn new(registry: Arc<TypeRegistry>, settings: PipelineSettings) -> Self {
+        let instance = Instance {
+            generation: FIRST_GENERATION,
+            role: InstanceRole::Active,
+        };
+        Self::for_instance(registry, settings, instance)
+    }
+
+    /// Builds one instance's consumer, as `notification_instances` lists it.
+    pub fn for_instance(
+        registry: Arc<TypeRegistry>,
+        settings: PipelineSettings,
+        instance: Instance,
+    ) -> Self {
         let versions = registry.kinds_with(&[(PROFILE_CHANGE, 1)]);
         Self {
             registry,
             versions,
             settings,
+            name: instance.consumer(),
+            instance,
         }
     }
 }
@@ -95,7 +114,7 @@ impl Debug for PipelineSettings {
 
 impl ChangeConsumer for NotificationConsumer {
     fn name(&self) -> &str {
-        NOTIFICATIONS_CONSUMER
+        &self.name
     }
 
     fn after_commit(&self) -> Option<&dyn LogHandler> {
@@ -112,11 +131,18 @@ impl LogHandler for NotificationConsumer {
     }
 
     fn lease_key(&self) -> LeaseKey {
-        NOTIFICATIONS_LEASE
+        self.instance.lease_key()
+    }
+
+    fn job_key(&self) -> Option<&str> {
+        Some(self.instance.job_key())
     }
 
     fn start(&self) -> Start {
-        Start::Head
+        match self.instance.role {
+            InstanceRole::Active => Start::Head,
+            InstanceRole::Building => Start::Backfill,
+        }
     }
 
     fn versions(&self, kind: &str) -> Option<&[i16]> {
@@ -130,6 +156,10 @@ impl LogHandler for NotificationConsumer {
     ) -> BoxFuture<'a, Result<Parts>> {
         Box::pin(async move {
             let prepared = prepare(database, &self.registry, &self.settings, events).await?;
+            // An active instance delivers every event, so it fails at the read; a building one fails in `apply` only where it delivers.
+            if self.instance.role == InstanceRole::Active {
+                prepared.check_previous()?;
+            }
             let mut parts = Parts::default();
             parts.insert(Arc::new(prepared));
             Ok(parts)
@@ -144,6 +174,10 @@ impl LogHandler for NotificationConsumer {
         after: Option<Uuid>,
     ) -> BoxFuture<'a, Result<Applied>> {
         Box::pin(async move {
+            let gate = self.gate(transaction, event).await?;
+            if gate == Gate::Fenced {
+                return Ok(Applied::Done);
+            }
             let prepared = read
                 .get::<Arc<Recipients>>()
                 .context("missing prepared notifications")?;
@@ -156,6 +190,7 @@ impl LogHandler for NotificationConsumer {
             };
             if let Some(account) = prepared.profiles.get(&event.id)
                 && after.is_none()
+                && gate.delivers()
             {
                 reschedule_digest(
                     transaction,
@@ -175,17 +210,18 @@ impl LogHandler for NotificationConsumer {
                 // Parts can be reused by callers; read deletions and reservations in this write.
                 None => update.reserve(transaction, recipients).await?,
             };
-            let inserted =
-                write_updates(transaction, update, kept.inbox.iter(), &codes, now).await?;
-            write_deliveries(transaction, update, &kept, &prepared.preferences, now).await?;
-            write_relay_items(
-                transaction,
-                update,
-                kept.event_tenant.iter(),
-                &prepared.zones,
-            )
-            .await?;
-            publish(&*self.settings.bus, transaction, inserted, INBOX_KIND).await?;
+            let rows = update.rows(kept.inbox.iter(), &codes, self.instance.generation, now)?;
+            let inserted = NotificationRows::new(transaction)
+                .insert_many(&rows)
+                .await?;
+            if gate.delivers() {
+                write_deliveries(transaction, update, &kept, &prepared.preferences, now).await?;
+                let event_tenant = kept.event_tenant.iter();
+                write_relay_items(transaction, update, event_tenant, &prepared.zones).await?;
+            }
+            if gate == Gate::Active {
+                publish(&*self.settings.bus, transaction, inserted, INBOX_KIND).await?;
+            }
             Ok(progress)
         })
     }
@@ -210,7 +246,8 @@ impl LogHandler for NotificationConsumer {
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            if event_ids.is_empty() {
+            // A building instance's updates are not read yet.
+            if event_ids.is_empty() || !self.serves_inbox(database).await? {
                 return Ok(());
             }
             let rows = NotificationRows::new(database.connection());
@@ -275,6 +312,19 @@ struct Kept {
     event_tenant: Vec<Recipient>,
 }
 
+/// What one event's apply writes, by where the instance stands.
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum Gate {
+    /// Active, or building and since switched: updates, deliveries, the digest schedule and Inbox hints.
+    Active,
+    /// Building, past the active instance's position: updates, deliveries and the digest schedule.
+    Ahead,
+    /// Retired or removed: nothing.
+    Fenced,
+    /// Building, at or before the active instance's position: updates only.
+    Replay,
+}
+
 #[derive(Clone, Copy)]
 struct Recipient {
     id: Uuid,
@@ -282,6 +332,37 @@ struct Recipient {
     tenant_id: Option<Uuid>,
     person_id: Option<Uuid>,
     personal: Option<(Uuid, Uuid)>,
+}
+
+impl Gate {
+    fn delivers(self) -> bool {
+        matches!(self, Self::Active | Self::Ahead)
+    }
+}
+
+impl NotificationConsumer {
+    async fn gate(&self, transaction: &DatabaseTransaction, event: &Event) -> Result<Gate, DbErr> {
+        // A retired active instance needs no read: its raised epoch refuses the commit.
+        if self.instance.role == InstanceRole::Active {
+            return Ok(Gate::Active);
+        }
+        let gate = match standing(transaction, self.instance.generation).await? {
+            Standing::Active => Gate::Active,
+            // The active instance may commit this event after this read; the intent, window and relay item keys keep one each.
+            // An active instance with no saved position starts at the log head, so no event here is past it.
+            Standing::Building { active } if active.is_some_and(|at| event.position > at) => {
+                Gate::Ahead
+            }
+            Standing::Building { .. } => Gate::Replay,
+            Standing::Retired => Gate::Fenced,
+        };
+        Ok(gate)
+    }
+
+    async fn serves_inbox(&self, database: &Database) -> Result<bool, DbErr> {
+        Ok(self.instance.role == InstanceRole::Active
+            || standing(database.connection(), self.instance.generation).await? == Standing::Active)
+    }
 }
 
 impl Recipient {
@@ -294,6 +375,12 @@ impl Recipient {
 }
 
 impl Recipients {
+    fn check_previous(&self) -> Result<(), HandlerFailure> {
+        self.by_event
+            .values()
+            .try_for_each(|update| update.delivery.check_previous())
+    }
+
     async fn claim_prefix(
         &self,
         transaction: &DatabaseTransaction,
@@ -361,7 +448,7 @@ impl Recipients {
         let (part, progress) = partition(&update.recipients, after, update.part_limit);
         (
             part.iter().filter(|recipient| {
-                update.delivery.addressed || !self.deleting.contains(&recipient.id)
+                update.delivery.addressed() || !self.deleting.contains(&recipient.id)
             }),
             progress,
         )
@@ -373,7 +460,7 @@ impl PreparedUpdate {
         let (tenant_id, _) = recipient.inbox_scope();
         RowScopes::builder()
             .tenant_id(tenant_id)
-            .account_id((!self.delivery.addressed).then_some(recipient.id))
+            .account_id((!self.delivery.addressed()).then_some(recipient.id))
             .space_id(self.projection.space_id)
             .record_id(self.projection.record_id)
             .outermost_id(self.projection.outermost_id)
@@ -442,6 +529,26 @@ impl PreparedUpdate {
         Ok((kept, codes))
     }
 
+    fn rows<'a>(
+        &self,
+        recipients: impl Iterator<Item = &'a Recipient>,
+        codes: &HashMap<Uuid, String>,
+        generation: i32,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<notification::ActiveModel>> {
+        if self.projection.kind.is_none() {
+            return Ok(Vec::new());
+        }
+        recipients
+            .map(|recipient| {
+                let code = codes
+                    .get(&recipient.notification_id)
+                    .context("missing notification code reservation")?;
+                Ok(self.projection.row(recipient, code, generation, now))
+            })
+            .collect()
+    }
+
     fn requests<'a>(
         &'a self,
         recipients: impl Iterator<Item = &'a Recipient> + 'a,
@@ -485,27 +592,4 @@ async fn resync_page(database: &Database, bus: &dyn LiveBus, accounts: Vec<Uuid>
             WriteError::Timeout(error) => error.into(),
         })?;
     bus.drain(database, Duration::ZERO).await
-}
-
-async fn write_updates<'a>(
-    transaction: &DatabaseTransaction,
-    update: &PreparedUpdate,
-    recipients: impl Iterator<Item = &'a Recipient>,
-    codes: &HashMap<Uuid, String>,
-    now: DateTime<Utc>,
-) -> Result<Vec<Uuid>> {
-    if update.projection.kind.is_none() {
-        return Ok(Vec::new());
-    }
-    let rows = recipients
-        .map(|recipient| {
-            let code = codes
-                .get(&recipient.notification_id)
-                .context("missing notification code reservation")?;
-            Ok(update.projection.row(recipient, code, now))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok(NotificationRows::new(transaction)
-        .insert_many(&rows)
-        .await?)
 }

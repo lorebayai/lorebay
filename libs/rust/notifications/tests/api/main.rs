@@ -11,6 +11,7 @@ mod inbox;
 mod mailgun;
 mod pipeline;
 mod preferences;
+mod rebuild;
 mod recovery;
 mod registry;
 mod relay;

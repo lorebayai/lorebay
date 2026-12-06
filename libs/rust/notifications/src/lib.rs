@@ -6,6 +6,7 @@ pub use consumers::*;
 pub use delivery::*;
 pub use digest::*;
 pub use directory::*;
+pub use generation::*;
 pub use ids::*;
 pub use inbox::*;
 pub use jobs::*;
@@ -39,6 +40,7 @@ mod email;
 )]
 mod entity;
 mod erasure;
+mod generation;
 mod ids;
 mod inbox;
 mod jobs;

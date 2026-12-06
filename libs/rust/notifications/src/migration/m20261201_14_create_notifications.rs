@@ -1,3 +1,4 @@
+use chrono::Utc;
 use sea_orm_migration::prelude::*;
 use sea_orm_migration::schema::{
     boolean, integer, integer_null, json_binary, json_binary_null, small_integer,
@@ -22,57 +23,61 @@ impl MigrationTrait for Migration {
             notification_batch_window_table(),
             notification_relay_item_table(),
             digest_setting_table(),
+            notification_generation_table(),
         ] {
             manager.create_table(table).await?;
         }
-        for index in [
-            Index::create()
-                .name("notification_account_id_tenant_id_id_idx")
-                .table(Notification::Table)
-                .col(Notification::AccountId)
-                .col(Notification::TenantId)
-                .col(Notification::Id)
-                .to_owned(),
-            Index::create()
-                .name("notification_event_id_generation_account_id_idx")
-                .table(Notification::Table)
-                .col(Notification::EventId)
-                .col(Notification::Generation)
-                .col(Notification::AccountId)
-                .to_owned(),
-            Index::create()
-                .name("notification_occurred_at_idx")
-                .table(Notification::Table)
-                .col(Notification::OccurredAt)
-                .to_owned(),
-            Index::create()
-                .name("notification_code_hold_idx")
-                .table(NotificationCode::Table)
-                .col(NotificationCode::AwaitingDisappearance)
-                .col(NotificationCode::HeldUntil)
-                .col(NotificationCode::NotificationId)
-                .to_owned(),
-            Index::create()
-                .name("notification_code_notification_id_key")
-                .table(NotificationCode::Table)
-                .col(NotificationCode::NotificationId)
-                .unique()
-                .to_owned(),
-        ] {
-            manager.create_index(index).await?;
-        }
-        for index in notification_delivery_indexes()
+        for index in notification_indexes()
             .into_iter()
+            .chain(notification_delivery_indexes())
             .chain(notification_batch_window_indexes())
             .chain(notification_relay_item_indexes())
             .chain(digest_setting_indexes())
             .chain(scope_indexes())
             .chain(account_indexes())
+            .chain(notification_generation_indexes())
         {
             manager.create_index(index).await?;
         }
-        Ok(())
+        seed_generation(manager).await
     }
+}
+
+fn notification_indexes() -> [IndexCreateStatement; 5] {
+    [
+        Index::create()
+            .name("notification_account_id_tenant_id_id_idx")
+            .table(Notification::Table)
+            .col(Notification::AccountId)
+            .col(Notification::TenantId)
+            .col(Notification::Id)
+            .to_owned(),
+        Index::create()
+            .name("notification_event_id_generation_account_id_idx")
+            .table(Notification::Table)
+            .col(Notification::EventId)
+            .col(Notification::Generation)
+            .col(Notification::AccountId)
+            .to_owned(),
+        Index::create()
+            .name("notification_occurred_at_idx")
+            .table(Notification::Table)
+            .col(Notification::OccurredAt)
+            .to_owned(),
+        Index::create()
+            .name("notification_code_hold_idx")
+            .table(NotificationCode::Table)
+            .col(NotificationCode::AwaitingDisappearance)
+            .col(NotificationCode::HeldUntil)
+            .col(NotificationCode::NotificationId)
+            .to_owned(),
+        Index::create()
+            .name("notification_code_notification_id_key")
+            .table(NotificationCode::Table)
+            .col(NotificationCode::NotificationId)
+            .unique()
+            .to_owned(),
+    ]
 }
 
 fn notification_delivery_indexes() -> [IndexCreateStatement; 5] {
@@ -270,6 +275,32 @@ fn account_indexes() -> [IndexCreateStatement; 5] {
             .name("notification_relay_item_tenant_id_idx")
             .table(NotificationRelayItem::Table)
             .col(NotificationRelayItem::TenantId)
+            .to_owned(),
+    ]
+}
+
+fn notification_generation_indexes() -> [IndexCreateStatement; 3] {
+    let state = Expr::col(NotificationGeneration::State);
+    [
+        Index::create()
+            .name("notification_generation_consumer_key")
+            .table(NotificationGeneration::Table)
+            .col(NotificationGeneration::Consumer)
+            .unique()
+            .to_owned(),
+        Index::create()
+            .name("notification_generation_active_key")
+            .table(NotificationGeneration::Table)
+            .col(NotificationGeneration::State)
+            .and_where(state.clone().eq("active"))
+            .unique()
+            .to_owned(),
+        Index::create()
+            .name("notification_generation_building_key")
+            .table(NotificationGeneration::Table)
+            .col(NotificationGeneration::State)
+            .and_where(state.eq("building"))
+            .unique()
             .to_owned(),
     ]
 }
@@ -717,6 +748,58 @@ fn digest_setting_table() -> TableCreateStatement {
         .to_owned()
 }
 
+fn notification_generation_table() -> TableCreateStatement {
+    Table::create()
+        .table(NotificationGeneration::Table)
+        .col(integer(NotificationGeneration::Generation))
+        .col(text(NotificationGeneration::Consumer))
+        .col(text(NotificationGeneration::State))
+        .col(timestamp_with_time_zone(NotificationGeneration::CreatedAt))
+        .col(timestamp_with_time_zone(NotificationGeneration::UpdatedAt))
+        .col(timestamp_with_time_zone_null(
+            NotificationGeneration::SwitchedAt,
+        ))
+        .primary_key(
+            Index::create()
+                .name("notification_generation_pkey")
+                .col(NotificationGeneration::Generation),
+        )
+        .check((
+            "notification_generation_generation_check",
+            Expr::col(NotificationGeneration::Generation).gte(1),
+        ))
+        .check((
+            "notification_generation_state_check",
+            Expr::col(NotificationGeneration::State).is_in(["active", "building", "retired"]),
+        ))
+        .to_owned()
+}
+
+async fn seed_generation(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+    // `Expr::current_timestamp()` stores SQLite text that the timestamp reads refuse.
+    let now = Utc::now().fixed_offset();
+    let mut insert = Query::insert();
+    insert
+        .into_table(NotificationGeneration::Table)
+        .columns([
+            NotificationGeneration::Generation,
+            NotificationGeneration::Consumer,
+            NotificationGeneration::State,
+            NotificationGeneration::CreatedAt,
+            NotificationGeneration::UpdatedAt,
+        ])
+        .values([
+            1.into(),
+            "notifications".into(),
+            "active".into(),
+            now.into(),
+            now.into(),
+        ])
+        .map_err(|error| DbErr::Custom(error.to_string()))?;
+    manager.get_connection().execute(&insert).await?;
+    Ok(())
+}
+
 fn bounded_text_check(column: impl IntoColumnRef, max: i32, backend: DbBackend) -> Expr {
     let value = Expr::col(column);
     let length = Func::char_length(value.clone()).lte(max);
@@ -892,6 +975,17 @@ enum NotificationDelivery {
     Table,
     TenantId,
     TypeKey,
+    UpdatedAt,
+}
+
+#[derive(DeriveIden)]
+enum NotificationGeneration {
+    Consumer,
+    CreatedAt,
+    Generation,
+    State,
+    SwitchedAt,
+    Table,
     UpdatedAt,
 }
 

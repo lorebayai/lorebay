@@ -47,9 +47,13 @@ impl LogConsumerJob {
         wake: EventWake,
         clock: Arc<dyn Clock>,
     ) -> Result<Self, EventError> {
-        let lease_key = log_handler(&*consumer)?.lease_key();
+        let handler = log_handler(&*consumer)?;
+        let lease_key = handler.lease_key();
+        let key = handler
+            .job_key()
+            .map_or_else(|| format!("events.{}", consumer.name()), str::to_owned);
         Ok(Self {
-            key: format!("events.{}", consumer.name()),
+            key,
             consumer,
             wake,
             clock,

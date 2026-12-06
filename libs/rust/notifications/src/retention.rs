@@ -16,6 +16,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use crate::code_allocation::lock_counted_accounts;
+use crate::generation::{remove_retired, retired_generation};
 use crate::pipeline::{BusPublish, publish};
 use crate::repository::notification::{NotificationRows, UpdateCandidate};
 use crate::repository::notification_code::{CodeCandidate, NotificationCodeRows};
@@ -29,7 +30,7 @@ pub const NOTIFICATIONS_RETENTION_LEASE: LeaseKey = LeaseKey::new(9);
 /// The event-time window for updates and the minimum code hold after disappearance.
 pub const UPDATE_RETENTION: Duration = Duration::from_secs(90 * 24 * 3_600);
 
-/// Expires Inbox updates, code holds and delivery intents.
+/// Expires Inbox updates, code holds and delivery intents, and removes a retired generation.
 pub struct NotificationRetentionJob {
     bus: Arc<dyn LiveBus>,
     clock: Arc<dyn Clock>,
@@ -113,6 +114,29 @@ async fn sweep(context: &JobContext, bus: &dyn LiveBus, clock: &dyn Clock) -> Re
         {
             break;
         }
+    }
+    sweep_retired(context).await
+}
+
+/// Removes a retired generation's updates, then its row and its instance's position.
+async fn sweep_retired(context: &JobContext) -> Result<()> {
+    let database = context.database();
+    let Some(retired) = context
+        .step(retired_generation(database.connection()))
+        .await?
+    else {
+        return Ok(());
+    };
+    let mut after = None;
+    while !context.is_stopping() {
+        let write =
+            database.write(async |tx| delete_retired_batch(tx, retired.generation, after).await);
+        let Some(last) = context.step(write).await? else {
+            let write = database.write(async |tx| remove_retired(tx, &retired).await);
+            context.step(write).await?;
+            break;
+        };
+        after = Some(last);
     }
     Ok(())
 }
@@ -234,6 +258,29 @@ async fn delete_batch(
         .await
         .map_err(BusPublish)?;
     Ok(newly_disappeared || batch.is_full())
+}
+
+// No Inbox hint: no read shows a retired generation's updates.
+async fn delete_retired_batch(
+    transaction: &DatabaseTransaction,
+    generation: i32,
+    after: Option<Uuid>,
+) -> Result<Option<Uuid>, DbErr> {
+    let updates = NotificationRows::new(transaction);
+    let rows = updates.generation_page(generation, after, BATCH).await?;
+    let Some(&(last, _)) = rows.last() else {
+        return Ok(None);
+    };
+    let accounts = rows.iter().map(|&(_, account)| account).collect();
+    let ids: Vec<_> = rows.into_iter().map(|(id, _)| id).collect();
+    lock_counted_accounts(transaction, &accounts).await?;
+    NotificationCodeRows::new(transaction)
+        .lock_codes(&ids)
+        .await?;
+    updates.delete_generation(generation, &ids).await?;
+    // IDs the active generation also holds keep their read state and codes.
+    hold_disappeared(transaction, ids.into_iter().collect()).await?;
+    Ok(Some(last))
 }
 
 #[derive(Clone, Debug, TypedBuilder)]

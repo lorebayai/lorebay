@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use chrono::{DateTime, FixedOffset, Utc};
 use lorebay_database::{Database, WriteError};
-use sea_orm::sea_query::{Alias, Expr, Func, LockType, OnConflict, Query};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, LockType, OnConflict, Query};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend,
     DbErr, EntityTrait, QueryFilter, QuerySelect, Set, Unchanged,
@@ -13,6 +13,7 @@ use typed_builder::TypedBuilder;
 use uuid::Uuid;
 
 use super::entity::consumer_position::{ActiveModel, Column, Entity, Model};
+use super::entity::parked_event;
 use super::{
     ChangeConsumer, EventError, HandlerVersion, LogHandler, Start, backfill_position, head_position,
 };
@@ -93,6 +94,54 @@ pub async fn register_positions(
         })
         .await
         .map_err(event_write_error)
+}
+
+/// Returns the consumer instance's applied position, or `None` when it has no saved position.
+pub async fn applied_position<C: ConnectionTrait>(
+    db: &C,
+    consumer: &str,
+) -> Result<Option<Position>, DbErr> {
+    Ok(Entity::find_by_id(consumer)
+        .one(db)
+        .await?
+        .map(|row| Position {
+            xid: row.position_xid,
+            seq: row.position_seq,
+        }))
+}
+
+/// Fences the consumer instance for good and returns whether it had a saved position.
+pub async fn retire_position(
+    transaction: &DatabaseTransaction,
+    consumer: &str,
+    now: DateTime<Utc>,
+) -> Result<bool, DbErr> {
+    // A raised epoch refuses the running holder's next commit; the version makes every later take step aside.
+    let updated = Entity::update_many()
+        .filter(Column::Consumer.eq(consumer))
+        .col_expr(Column::Epoch, Expr::col(Column::Epoch).add(1))
+        .col_expr(Column::HandlerVersion, Expr::val(i32::MAX))
+        .col_expr(Column::HostHandlerVersion, Expr::val(i32::MAX))
+        .col_expr(Column::UpdatedAt, Expr::val(now.fixed_offset()))
+        .exec(transaction)
+        .await?;
+    Ok(updated.rows_affected > 0)
+}
+
+/// Deletes the consumer instance's parked events and its saved position.
+pub async fn remove_position(
+    transaction: &DatabaseTransaction,
+    consumer: &str,
+) -> Result<(), DbErr> {
+    parked_event::Entity::delete_many()
+        .filter(parked_event::Column::Consumer.eq(consumer))
+        .exec(transaction)
+        .await?;
+    Entity::delete_many()
+        .filter(Column::Consumer.eq(consumer))
+        .exec(transaction)
+        .await?;
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
