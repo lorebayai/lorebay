@@ -56,9 +56,9 @@ the prefix and 4 to 8 code characters, case-insensitively, before normalization.
 Register `NotificationRetentionJob` with the same bus and clock. It expires
 updates by event time in bounded batches after 90 days and queues an Inbox
 hint per affected account. It clears read state when the last generation
-disappears, holds codes for at least 90 more days and keeps the held counts
-accurate. It also prunes delivery intents. Supply `retention_rules` to
-the generic `RetentionJob` for batch windows and assigned relay items.
+disappears, holds codes at least 90 more days, keeps held counts accurate and
+prunes delivery intents. Give `retention_rules` (batch windows, assigned relay
+items) to `RetentionJob` and `purge_functions` to the erasure registry.
 
 Run the checks from the repository root. Postgres integration needs Docker.
 

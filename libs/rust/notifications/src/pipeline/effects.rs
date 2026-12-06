@@ -20,7 +20,7 @@ use crate::{
     NotificationType, NotifierCapabilities, RelayCopy,
 };
 
-use super::{PreparedUpdate, Recipient};
+use super::{Kept, PreparedUpdate, Recipient};
 
 pub(super) struct DeliveryEffects {
     pub(super) addressed: bool,
@@ -61,17 +61,26 @@ impl DeliveryEffects {
         }
     }
 
-    fn eligible(
+    pub(super) fn writes_in_event_tenant(&self) -> bool {
+        self.pace == Some(EmailPace::Batched) || self.relay.enabled()
+    }
+
+    fn eligible<'a>(
         &self,
-        recipient: &Recipient,
+        recipients: &'a [Recipient],
         preferences: &HashMap<Uuid, NotificationPreferences>,
-    ) -> bool {
-        self.category.is_none_or(|category| {
-            preferences
-                .get(&recipient.id)
-                .map_or(Choice::On, |choices| choices.choice(category))
-                == Choice::On
-        })
+    ) -> Vec<&'a Recipient> {
+        recipients
+            .iter()
+            .filter(|recipient| {
+                self.category.is_none_or(|category| {
+                    preferences
+                        .get(&recipient.id)
+                        .map_or(Choice::On, |choices| choices.choice(category))
+                        == Choice::On
+                })
+            })
+            .collect()
     }
 
     fn intent<'a>(
@@ -103,10 +112,10 @@ impl DeliveryEffects {
     }
 }
 
-pub(super) async fn write_deliveries<'a>(
+pub(super) async fn write_deliveries(
     transaction: &DatabaseTransaction,
     update: &PreparedUpdate,
-    recipients: impl Iterator<Item = &'a Recipient>,
+    kept: &Kept,
     preferences: &HashMap<Uuid, NotificationPreferences>,
     now: DateTime<Utc>,
 ) -> Result<()> {
@@ -117,15 +126,17 @@ pub(super) async fn write_deliveries<'a>(
     if delivery.addressed && delivery.address.is_none() {
         return Ok(());
     }
-    let recipients: Vec<_> = recipients
-        .filter(|recipient| delivery.eligible(recipient, preferences))
-        .collect();
+    // A notice intent sits in the Inbox's scope, a batched one in the event's tenant.
     let rows = match pace {
-        EmailPace::AtOnce => recipients
-            .iter()
+        EmailPace::AtOnce => delivery
+            .eligible(&kept.inbox, preferences)
+            .into_iter()
             .map(|recipient| event_intent(update, recipient, NOTICE_PURPOSE, now))
             .collect(),
-        EmailPace::Batched => batch_intents(transaction, update, &recipients, now).await?,
+        EmailPace::Batched => {
+            let recipients = delivery.eligible(&kept.event_tenant, preferences);
+            batch_intents(transaction, update, &recipients, now).await?
+        }
         EmailPace::Gathered => return Ok(()),
     };
     DeliveryRows::new(transaction).insert_many(&rows).await?;
@@ -244,6 +255,8 @@ fn event_intent(
         );
     row.object_refs = Set(Some(projection.object_refs.clone()));
     row.space_id = Set(projection.space_id);
+    row.record_id = Set(projection.record_id);
+    row.outermost_id = Set(projection.outermost_id);
     row.agent_id = Set(projection.agent_id);
     row
 }

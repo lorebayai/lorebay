@@ -14,6 +14,7 @@ use lorebay_jobs::{
 };
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::{Clock, Secret};
+use sea_orm::DatabaseExecutor;
 use sea_orm_migration::{MigrationTrait, MigratorTrait, async_trait};
 use tokio::time::error::Elapsed;
 use tokio::time::{sleep, timeout};
@@ -31,7 +32,12 @@ pub struct TestDatabase {
 }
 
 impl AuditGate for FixedGate {
-    fn records(&self, tenant_id: Uuid, _at: DateTime<Utc>) -> BoxFuture<'_, Result<bool>> {
+    fn records<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        tenant_id: Uuid,
+        _at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
         Box::pin(ready(Ok(self.0.contains(&tenant_id))))
     }
 }
@@ -165,6 +171,7 @@ impl MigratorTrait for Migrator {
         [
             lorebay_core::migrations(),
             lorebay_jobs::migrations(),
+            lorebay_storage::migrations(),
             lorebay_audit::migrations(),
         ]
         .into_iter()

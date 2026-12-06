@@ -66,6 +66,8 @@ impl MigrationTrait for Migration {
             .chain(notification_batch_window_indexes())
             .chain(notification_relay_item_indexes())
             .chain(digest_setting_indexes())
+            .chain(scope_indexes())
+            .chain(account_indexes())
         {
             manager.create_index(index).await?;
         }
@@ -197,6 +199,81 @@ fn digest_setting_indexes() -> [IndexCreateStatement; 2] {
     ]
 }
 
+fn scope_indexes() -> [IndexCreateStatement; 8] {
+    [
+        Index::create()
+            .name("notification_tenant_id_idx")
+            .table(Notification::Table)
+            .col(Notification::TenantId)
+            .to_owned(),
+        Index::create()
+            .name("notification_space_id_idx")
+            .table(Notification::Table)
+            .col(Notification::SpaceId)
+            .to_owned(),
+        Index::create()
+            .name("notification_record_id_idx")
+            .table(Notification::Table)
+            .col(Notification::RecordId)
+            .to_owned(),
+        Index::create()
+            .name("notification_outermost_id_idx")
+            .table(Notification::Table)
+            .col(Notification::OutermostId)
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_tenant_id_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::TenantId)
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_space_id_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::SpaceId)
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_record_id_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::RecordId)
+            .to_owned(),
+        Index::create()
+            .name("notification_delivery_outermost_id_idx")
+            .table(NotificationDelivery::Table)
+            .col(NotificationDelivery::OutermostId)
+            .to_owned(),
+    ]
+}
+
+fn account_indexes() -> [IndexCreateStatement; 5] {
+    [
+        Index::create()
+            .name("notification_read_account_id_idx")
+            .table(NotificationRead::Table)
+            .col(NotificationRead::AccountId)
+            .to_owned(),
+        Index::create()
+            .name("notification_relay_item_account_id_idx")
+            .table(NotificationRelayItem::Table)
+            .col(NotificationRelayItem::AccountId)
+            .to_owned(),
+        Index::create()
+            .name("notification_batch_window_account_id_idx")
+            .table(NotificationBatchWindow::Table)
+            .col(NotificationBatchWindow::AccountId)
+            .to_owned(),
+        Index::create()
+            .name("notification_batch_window_tenant_id_idx")
+            .table(NotificationBatchWindow::Table)
+            .col(NotificationBatchWindow::TenantId)
+            .to_owned(),
+        Index::create()
+            .name("notification_relay_item_tenant_id_idx")
+            .table(NotificationRelayItem::Table)
+            .col(NotificationRelayItem::TenantId)
+            .to_owned(),
+    ]
+}
+
 fn notification_table() -> TableCreateStatement {
     let tenant = Expr::col(Notification::TenantId);
     let person = Expr::col(Notification::PersonId);
@@ -216,6 +293,8 @@ fn notification_table() -> TableCreateStatement {
         .col(text_null(Notification::Kind))
         .col(json_binary(Notification::ObjectRefs))
         .col(uuid_null(Notification::SpaceId))
+        .col(uuid_null(Notification::RecordId))
+        .col(uuid_null(Notification::OutermostId))
         .col(uuid_null(Notification::AgentId))
         .col(json_binary(Notification::Fields))
         .col(timestamp_with_time_zone(Notification::CreatedAt))
@@ -354,6 +433,8 @@ fn notification_delivery_table(backend: DbBackend) -> TableCreateStatement {
         .col(text(NotificationDelivery::TypeKey))
         .col(json_binary_null(NotificationDelivery::ObjectRefs))
         .col(uuid_null(NotificationDelivery::SpaceId))
+        .col(uuid_null(NotificationDelivery::RecordId))
+        .col(uuid_null(NotificationDelivery::OutermostId))
         .col(uuid_null(NotificationDelivery::AgentId))
         .col(timestamp_with_time_zone_null(
             NotificationDelivery::BatchStartedAt,
@@ -548,6 +629,7 @@ fn notification_batch_window_table() -> TableCreateStatement {
         .table(NotificationBatchWindow::Table)
         .col(uuid(NotificationBatchWindow::Id))
         .col(uuid(NotificationBatchWindow::PersonId))
+        .col(uuid(NotificationBatchWindow::AccountId))
         .col(uuid(NotificationBatchWindow::TenantId))
         .col(uuid(NotificationBatchWindow::AgentId))
         .col(timestamp_with_time_zone(
@@ -732,7 +814,9 @@ enum Notification {
     Kind,
     ObjectRefs,
     OccurredAt,
+    OutermostId,
     PersonId,
+    RecordId,
     SpaceId,
     Table,
     TenantId,
@@ -741,6 +825,7 @@ enum Notification {
 
 #[derive(DeriveIden)]
 enum NotificationBatchWindow {
+    AccountId,
     AgentId,
     Count,
     EventId,
@@ -791,6 +876,7 @@ enum NotificationDelivery {
     Lane,
     NextAttemptAt,
     ObjectRefs,
+    OutermostId,
     PersonId,
     ProviderMessage,
     ProviderStatus,
@@ -798,6 +884,7 @@ enum NotificationDelivery {
     Reason,
     RecipientId,
     RecipientKind,
+    RecordId,
     SlotAt,
     SourceKey,
     SpaceId,

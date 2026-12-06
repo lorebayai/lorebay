@@ -91,7 +91,7 @@ impl BatchMoment<'_> {
                 has_summary: false,
             });
             if window.start + WINDOW_RETENTION > now {
-                members.push(self.row(person, window.start, Some(self.event), None));
+                members.push(self.row(person, window.start, Some(self.event), None)?);
             } else if !window.has_summary {
                 // Expired aggregate counts have no readers. Intents preserve the window's disposition.
                 insert_intent(&mut intents, person, window.start, window.requests + 1);
@@ -108,7 +108,7 @@ impl BatchMoment<'_> {
                     Some(1),
                 )
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         for window in windows.increment(increments).await? {
             let count = window
                 .count
@@ -129,16 +129,21 @@ impl BatchMoment<'_> {
         start: DateTime<Utc>,
         event: Option<Uuid>,
         count: Option<i32>,
-    ) -> ActiveModel {
-        ActiveModel {
+    ) -> Result<ActiveModel, DbErr> {
+        let account = self
+            .recipients
+            .get(&person)
+            .ok_or_else(|| DbErr::Custom("batching member without a recipient account".into()))?;
+        Ok(ActiveModel {
             id: Set(Uuid::now_v7()),
             person_id: Set(person),
+            account_id: Set(*account),
             tenant_id: Set(self.tenant),
             agent_id: Set(self.agent),
             hour_started_at: Set(start.fixed_offset()),
             event_id: Set(event),
             count: Set(count),
-        }
+        })
     }
 }
 

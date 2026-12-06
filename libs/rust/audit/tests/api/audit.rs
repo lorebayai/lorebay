@@ -18,7 +18,7 @@ use lorebay_core::{
 use lorebay_database::{Database, WriteError, is_database_timeout};
 use lorebay_jobs::{JobRunner, jobs};
 use lorebay_types::Parts;
-use sea_orm::{ConnAcquireErr, DatabaseTransaction, DbErr};
+use sea_orm::{ConnAcquireErr, DatabaseExecutor, DatabaseTransaction, DbErr};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -203,12 +203,14 @@ async fn audit_records_events_enabled_at_occurrence() -> Result<()> {
     let enabled_at = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
     let disabled_at = enabled_at - TimeDelta::seconds(1);
     let latest = enabled_at + TimeDelta::seconds(1);
+    let version_deleted_at = latest + TimeDelta::seconds(1);
     let gate = Arc::new(TimedGate::new(tenant, enabled_at));
     let consumer = Arc::new(AuditConsumer::new(
         gate.clone(),
         BTreeMap::from([
             ("account.deleted".into(), vec![1]),
             ("extension.task.deleted".into(), vec![1]),
+            ("file.version_deleted".into(), vec![1]),
             ("task.created".into(), vec![1]),
         ]),
     ));
@@ -228,6 +230,12 @@ async fn audit_records_events_enabled_at_occurrence() -> Result<()> {
         event("account.deleted", "DeleteAccount", None, latest),
         newest.clone(),
         newer.clone(),
+        event(
+            "file.version_deleted",
+            "DeleteVersion",
+            Some(tenant),
+            version_deleted_at,
+        ),
         deleted.clone(),
     ];
     let entries = project(&fixture, consumer.clone(), &events, tenant, deleted.id).await?;
@@ -245,7 +253,7 @@ async fn audit_records_events_enabled_at_occurrence() -> Result<()> {
             (tenant, enabled_at),
             (tenant, latest)
         ],
-        "one entitlement decision covers every event at the same tenant and time"
+        "one entitlement decision covers every event at the same tenant and time, and a version deletion without the Owner fact needs none"
     );
     assert_replay_and_limit(&fixture.database, consumer.as_ref(), tenant, expected).await
 }
@@ -748,7 +756,12 @@ struct RejectingGate {
 }
 
 impl AuditGate for RejectingGate {
-    fn records(&self, _tenant_id: Uuid, at: DateTime<Utc>) -> BoxFuture<'_, Result<bool>> {
+    fn records<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        _tenant_id: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move {
             if at == self.rejected_at {
                 return Err(HandlerFailure {
@@ -786,7 +799,12 @@ impl TimedGate {
 }
 
 impl AuditGate for TimedGate {
-    fn records(&self, tenant_id: Uuid, at: DateTime<Utc>) -> BoxFuture<'_, Result<bool>> {
+    fn records<'a>(
+        &'a self,
+        _connection: &'a DatabaseExecutor<'a>,
+        tenant_id: Uuid,
+        at: DateTime<Utc>,
+    ) -> BoxFuture<'a, Result<bool>> {
         Box::pin(async move {
             self.calls
                 .lock()

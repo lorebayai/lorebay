@@ -17,6 +17,7 @@ use crate::code_allocation::lock_code_accounts;
 use crate::delivery::{ACCOUNT_RECIPIENT, PendingIntent, RELAY_PURPOSE, SLOT_KEEP};
 use crate::digest::{LocalDay, local_day};
 use crate::entity::notification_delivery::ActiveModel;
+use crate::erasure::{RowScopes, deleted_scopes};
 use crate::repository::notification_delivery::DeliveryRows;
 use crate::repository::notification_relay_item::{RelayItemRows, RelayPartition};
 use crate::zone::{TIME_ZONE_UNAVAILABLE, require_time_zone};
@@ -157,7 +158,16 @@ async fn schedule_partition(
     now: DateTime<Utc>,
     zone: &TimeZone,
 ) -> Result<(), DbErr> {
+    let scopes = RowScopes::builder()
+        .tenant_id(partition.tenant)
+        .account_id(partition.account)
+        .build();
+    if !deleted_scopes(tx, &[scopes]).await?.is_empty() {
+        // The tenant's or account's purge removes the items.
+        return Ok(());
+    }
     // Classification by the consumer and assignment by this job must see each other's commits.
+    // Storage's PURGE_DELAY outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
     lock_code_accounts(tx, &BTreeSet::from([partition.account]), now).await?;
     let items = RelayItemRows::new(tx);
     let mut from = None;

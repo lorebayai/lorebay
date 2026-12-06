@@ -23,6 +23,8 @@ pub struct Model {
     #[sea_orm(column_type = "JsonBinary")]
     pub object_refs: Json,
     pub space_id: Option<Uuid>,
+    pub record_id: Option<Uuid>,
+    pub outermost_id: Option<Uuid>,
     pub agent_id: Option<Uuid>,
     #[sea_orm(column_type = "JsonBinary")]
     pub fields: Json,

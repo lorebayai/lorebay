@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::{self, Debug, Formatter};
+use std::iter;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,6 +14,7 @@ use lorebay_core::{
 };
 use lorebay_database::{Database, WriteError};
 use lorebay_jobs::LeaseKey;
+use lorebay_storage::Scope as ErasureScope;
 use lorebay_types::{Clock, Parts, Surface, SystemClock};
 use sea_orm::DatabaseTransaction;
 use thiserror::Error;
@@ -21,7 +23,9 @@ use uuid::Uuid;
 
 use crate::code_allocation::{CodeRequest, assign_codes, lock_code_accounts, reserved_codes};
 use crate::digest::reschedule_digest;
+use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::notification::NotificationRows;
+use crate::retention::hold_disappeared;
 use crate::{
     DEFAULT_DIGEST_TIMER, NoNotifier, NotificationPreferences, Notifier, NotifierCapabilities,
     RecipientDirectory, TypeRegistry,
@@ -34,7 +38,7 @@ use self::recipients::prepare;
 pub const NOTIFICATIONS_LEASE: LeaseKey = LeaseKey::new(3);
 pub const NOTIFICATIONS_CONSUMER: &str = "notifications";
 /// Raised by hand whenever what the consumer writes changes, including when a type is added.
-pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 2;
+pub const NOTIFICATIONS_HANDLER_VERSION: i32 = 3;
 /// The active generation of updates. A rebuild writes the next.
 pub const NOTIFICATIONS_GENERATION: i32 = 1;
 pub const INBOX_KIND: &str = "inbox";
@@ -145,10 +149,8 @@ impl LogHandler for NotificationConsumer {
                 .context("missing prepared notifications")?;
             let now = DateTime::from(self.settings.clock.now());
             // Even when the first event is a no-op, this transaction owns the whole prefix.
-            let prefix_codes = if prepared.order.first() == Some(&event.id) {
-                let (requests, accounts) = prepared.prefix_requests(after);
-                lock_code_accounts(transaction, &accounts, now).await?;
-                Some(assign_codes(transaction, &requests, now).await?)
+            let prefix = if prepared.order.first() == Some(&event.id) {
+                Some(prepared.claim_prefix(transaction, after, now).await?)
             } else {
                 None
             };
@@ -168,25 +170,21 @@ impl LogHandler for NotificationConsumer {
                 return Ok(Applied::Done);
             };
             let (recipients, progress) = prepared.part(update, after);
-            let codes = match prefix_codes {
-                Some(codes) => codes,
-                // Parts can be reused by callers. Read actual reservations in this write.
-                None => {
-                    let requests: Vec<_> = update.requests(recipients.clone()).collect();
-                    reserved_codes(transaction, requests.iter()).await?
-                }
+            let (kept, codes) = match prefix {
+                Some((deleted, codes)) => (update.kept(recipients, &deleted), codes),
+                // Parts can be reused by callers; read deletions and reservations in this write.
+                None => update.reserve(transaction, recipients).await?,
             };
             let inserted =
-                write_updates(transaction, update, recipients.clone(), &codes, now).await?;
-            write_deliveries(
+                write_updates(transaction, update, kept.inbox.iter(), &codes, now).await?;
+            write_deliveries(transaction, update, &kept, &prepared.preferences, now).await?;
+            write_relay_items(
                 transaction,
                 update,
-                recipients.clone(),
-                &prepared.preferences,
-                now,
+                kept.event_tenant.iter(),
+                &prepared.zones,
             )
             .await?;
-            write_relay_items(transaction, update, recipients, &prepared.zones).await?;
             publish(&*self.settings.bus, transaction, inserted, INBOX_KIND).await?;
             Ok(progress)
         })
@@ -271,6 +269,12 @@ struct PreparedUpdate {
     part_limit: usize,
 }
 
+// A Personal-namespace update sits outside the event's tenant, where batched intents, batching windows and relay items sit.
+struct Kept {
+    inbox: Vec<Recipient>,
+    event_tenant: Vec<Recipient>,
+}
+
 #[derive(Clone, Copy)]
 struct Recipient {
     id: Uuid,
@@ -290,24 +294,60 @@ impl Recipient {
 }
 
 impl Recipients {
-    fn prefix_requests(&self, after: Option<Uuid>) -> (Vec<CodeRequest>, BTreeSet<Uuid>) {
-        let mut requests = Vec::new();
-        let mut accounts = BTreeSet::new();
+    async fn claim_prefix(
+        &self,
+        transaction: &DatabaseTransaction,
+        after: Option<Uuid>,
+        now: DateTime<Utc>,
+    ) -> Result<(HashSet<ErasureScope>, HashMap<Uuid, String>)> {
+        let rows: Vec<_> = self
+            .prefix(after)
+            .into_iter()
+            .flat_map(|(update, recipients)| {
+                recipients
+                    .into_iter()
+                    .flat_map(|recipient| update.scopes(recipient))
+            })
+            .collect();
+        let deleted = deleted_scopes(transaction, &rows).await?;
+        let (requests, accounts) = self.prefix_requests(after, &deleted);
+        // Storage's PURGE_DELAY outlasts the tombstone's write and this one, so the account's purge removes a counter made here.
+        lock_code_accounts(transaction, &accounts, now).await?;
+        let codes = assign_codes(transaction, &requests, now).await?;
+        Ok((deleted, codes))
+    }
+
+    fn prefix(&self, after: Option<Uuid>) -> Vec<(&PreparedUpdate, Vec<&Recipient>)> {
+        let mut parts = Vec::new();
         for (index, id) in self.order.iter().enumerate() {
             let Some(update) = self.by_event.get(id) else {
                 continue;
             };
             let after = if index == 0 { after } else { None };
             let (recipients, progress) = self.part(update, after);
-            requests.extend(update.requests(recipients.clone()));
-            accounts.extend(
-                update
-                    .relay_people(recipients)
-                    .map(|(person, _, _)| person.id),
-            );
+            parts.push((update, recipients.collect()));
             if matches!(progress, Applied::Part { .. }) {
                 break;
             }
+        }
+        parts
+    }
+
+    fn prefix_requests(
+        &self,
+        after: Option<Uuid>,
+        deleted: &HashSet<ErasureScope>,
+    ) -> (Vec<CodeRequest>, BTreeSet<Uuid>) {
+        let mut requests = Vec::new();
+        let mut accounts = BTreeSet::new();
+        for (update, recipients) in self.prefix(after) {
+            let kept = update.kept(recipients.into_iter(), deleted);
+            requests.extend(update.requests(kept.inbox.iter()));
+            accounts.extend(
+                update
+                    .relay_people(kept.event_tenant.iter())
+                    .map(|(person, _, _)| person.id),
+            );
         }
         accounts.extend(requests.iter().map(|request| request.account_id));
         (requests, accounts)
@@ -329,6 +369,79 @@ impl Recipients {
 }
 
 impl PreparedUpdate {
+    fn row_scopes(&self, recipient: &Recipient) -> RowScopes {
+        let (tenant_id, _) = recipient.inbox_scope();
+        RowScopes::builder()
+            .tenant_id(tenant_id)
+            .account_id((!self.delivery.addressed).then_some(recipient.id))
+            .space_id(self.projection.space_id)
+            .record_id(self.projection.record_id)
+            .outermost_id(self.projection.outermost_id)
+            .build()
+    }
+
+    fn event_tenant_scopes(&self, recipient: &Recipient) -> Option<RowScopes> {
+        let (inbox_tenant, _) = recipient.inbox_scope();
+        let elsewhere = recipient.tenant_id != inbox_tenant;
+        (elsewhere && self.delivery.writes_in_event_tenant()).then(|| RowScopes {
+            tenant_id: recipient.tenant_id,
+            ..self.row_scopes(recipient)
+        })
+    }
+
+    fn scopes(&self, recipient: &Recipient) -> impl Iterator<Item = RowScopes> + use<> {
+        iter::once(self.row_scopes(recipient)).chain(self.event_tenant_scopes(recipient))
+    }
+
+    fn kept<'a>(
+        &self,
+        recipients: impl Iterator<Item = &'a Recipient>,
+        deleted: &HashSet<ErasureScope>,
+    ) -> Kept {
+        let inbox: Vec<_> = recipients
+            .filter(|recipient| !is_deleted(self.row_scopes(recipient), deleted))
+            .copied()
+            .collect();
+        let event_tenant = inbox
+            .iter()
+            .filter(|recipient| {
+                self.event_tenant_scopes(recipient)
+                    .is_none_or(|row| !is_deleted(row, deleted))
+            })
+            .copied()
+            .collect();
+        Kept {
+            inbox,
+            event_tenant,
+        }
+    }
+
+    async fn reserve<'a>(
+        &self,
+        transaction: &DatabaseTransaction,
+        recipients: impl Iterator<Item = &'a Recipient>,
+    ) -> Result<(Kept, HashMap<Uuid, String>)> {
+        let recipients: Vec<_> = recipients.copied().collect();
+        let rows: Vec<_> = recipients
+            .iter()
+            .flat_map(|recipient| self.scopes(recipient))
+            .collect();
+        let deleted = deleted_scopes(transaction, &rows).await?;
+        let kept = self.kept(recipients.iter(), &deleted);
+        let covered = recipients
+            .iter()
+            .filter(|recipient| is_deleted(self.row_scopes(recipient), &deleted));
+        // Codes assigned before the deletion committed stay held until retention frees them.
+        let held = self
+            .requests(covered)
+            .map(|request| request.notification_id)
+            .collect();
+        hold_disappeared(transaction, held).await?;
+        let requests: Vec<_> = self.requests(kept.inbox.iter()).collect();
+        let codes = reserved_codes(transaction, requests.iter()).await?;
+        Ok((kept, codes))
+    }
+
     fn requests<'a>(
         &'a self,
         recipients: impl Iterator<Item = &'a Recipient> + 'a,

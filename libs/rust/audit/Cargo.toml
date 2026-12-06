@@ -15,6 +15,7 @@ futures-util.workspace = true
 lorebay-core.workspace = true
 lorebay-database.workspace = true
 lorebay-jobs.workspace = true
+lorebay-storage.workspace = true
 lorebay-types.workspace = true
 sea-orm = { workspace = true, features = ["macros", "runtime-tokio", "with-chrono", "with-json", "with-uuid"] }
 sea-orm-migration = { workspace = true, features = ["runtime-tokio", "with-chrono", "with-json", "with-uuid"] }

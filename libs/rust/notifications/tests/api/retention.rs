@@ -29,6 +29,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::delivery::{declaration, email_consumer};
+use super::erasure::{counters, insert_updates, space_updates};
 use super::helpers::{
     AT, TestClock, TestDatabase, WAIT, append, append_positioned, until, with_database,
 };
@@ -213,6 +214,34 @@ async fn retention_holds_late_update_code_from_disappearance() -> Result<()> {
         assert!(!replayed.read, "the last generation's deletion removes its logical read state");
         Ok(())
     }).await
+}
+
+#[tokio::test]
+async fn retention_creates_no_code_counter_when_account_has_none() -> Result<()> {
+    with_database(async |db| {
+        let (account, tenant, space) = (Uuid::from_u128(1), Uuid::from_u128(42), Uuid::now_v7());
+        insert_updates(db, (account, tenant), space, 1).await?;
+        let bus = Arc::new(InProcessLiveBus::default());
+        let mut stream = bus.subscribe().await?;
+
+        let swept_at = AT.parse::<DateTime<Utc>>()? + TimeDelta::days(91);
+        sweep(db, bus, swept_at, None).await?;
+        assert!(
+            space_updates(db, account, tenant, space).await?.is_empty(),
+            "the sweep removes the expired update"
+        );
+        assert_eq!(
+            hints_for(&mut stream, "inbox", 1).await?,
+            BTreeSet::from([account])
+        );
+        assert_eq!(
+            counters(db, account).await?,
+            0,
+            "the sweep locks an account without creating its code counter"
+        );
+        Ok(())
+    })
+    .await
 }
 
 #[tokio::test]

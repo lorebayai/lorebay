@@ -331,7 +331,7 @@ that depends on a crate under `libs/rust/` can observe.
   factory supplies the in-process adapter.
 - **Breaking:** Live's existing `create_live` migration creates `live_outbox`.
   Recreate databases that already applied it.
-- **Breaking:** `lorebay-audit` uses handler version 2. With `AuditConsumer::with_bus`,
+- **Breaking:** `lorebay-audit` uses handler version 3. With `AuditConsumer::with_bus`,
   publishing a tenant hint is a required effect of inserting an audit entry.
   Publication recovery rebuilds tenant resync hints from stored audit entries.
 - Add the in-process and Postgres live buses, the hub, the live stream and the
@@ -370,7 +370,7 @@ that depends on a crate under `libs/rust/` can observe.
 - **Breaking:** the notification consumer writes independent delivery
   intents and relay items for supported email classes and recomputes
   digest scheduling on Profile changes. Its library handler version is
-  2. `PipelineSettings` adds notifier capabilities, a clock and a digest
+  3. `PipelineSettings` adds notifier capabilities, a clock and a digest
   timer, with defaults for each. `RelayCopy` adds `QuestionAnswer`.
 - `lorebay_notifications::DeliveryWorker` claims due intents, rechecks
   current recipient state and preferences, and sends outside database
@@ -994,6 +994,23 @@ Version 0.1.0, the first version, not yet tagged.
   FFmpeg. Each media rendition's facts carry `duration_ms` and
   `plays_from_source`, and a sprite's `frame_interval_ms`. PDF stills stay
   PNG.
+- `lorebay-notifications` and `lorebay-audit` write no row under a deleted
+  tenant, account, space, record or file, and an email intent under one
+  settles as skipped with reason `no_access`.
+  `lorebay_notifications::purge_functions` purges a deleted scope's Inbox
+  updates and email intents, holding their codes 90 days, and every row of a
+  deleted account. A deletion's own audit entry is written in the deleting
+  write, and a `file.version_deleted` event is audited only when its metadata
+  sets `lorebay_core::OWNER_AUTHORIZED` (`owner_authorized`) to `true`.
+- **Breaking:** `lorebay-notifications`' tables gain `record_id`,
+  `outermost_id` and the batching window's `account_id`; recreate existing
+  databases. `lorebay-notifications` and `lorebay-audit` need Storage's
+  migrations, and a Host passes `AuditConsumer` to `EventLog::new` with every
+  deletion kind in its `kinds`, so a deletion's own write records its entry.
+- **Breaking:** `lorebay_audit::AuditGate::records` takes the connection to
+  read through, a `sea_orm::DatabaseExecutor`: the deleting write's
+  transaction, or the pool in the log consumer's read. A Host's gate
+  implements it against that connection and reads its rows only through it.
 
 ## 0.1.4
 

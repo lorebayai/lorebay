@@ -18,6 +18,7 @@ use super::{DigestProgress, DigestWindow, schedule_for};
 use crate::delivery::{ACCOUNT_RECIPIENT, DIGEST_PURPOSE, PendingIntent};
 use crate::entity::digest_setting::{ActiveModel as SettingUpdate, Model};
 use crate::entity::notification_delivery::ActiveModel;
+use crate::erasure::{RowScopes, deleted_scopes, is_deleted};
 use crate::repository::digest_setting::DigestSettingRows;
 use crate::repository::notification_delivery::{DeliveryRows, DigestSlotRead};
 use crate::zone::{TIME_ZONE_UNAVAILABLE, require_time_zone};
@@ -197,13 +198,31 @@ impl DigestJob {
             .into_iter()
             .map(|setting| (setting.account_id, setting))
             .collect();
-        let mut eligible = Vec::new();
+        let eligible: Vec<_> = accounts
+            .iter()
+            .filter(|account| locked.get(&account.setting.account_id) == Some(&account.setting))
+            .collect();
+        let pairs: Vec<_> = eligible
+            .iter()
+            .flat_map(|account| {
+                let id = account.setting.account_id;
+                account
+                    .tenants
+                    .keys()
+                    .map(move |&tenant| digest_scopes(id, tenant))
+            })
+            .collect();
+        let deleted = deleted_scopes(tx, &pairs).await?;
         let mut intents = Vec::new();
-        for account in accounts {
-            if locked.get(&account.setting.account_id) == Some(&account.setting) {
-                intents.extend(account.intents(account.tenants.iter()));
-                eligible.push(account);
-            }
+        for account in &eligible {
+            intents.extend(
+                account.intents(account.tenants.iter().filter(|(tenant, _)| {
+                    !is_deleted(
+                        digest_scopes(account.setting.account_id, **tenant),
+                        &deleted,
+                    )
+                })),
+            );
         }
         let issued = DeliveryRows::new(tx)
             .insert_digest_intents(&intents)
@@ -247,7 +266,19 @@ impl DigestJob {
                     {
                         return Ok(false);
                     }
-                    let intents: Vec<_> = account.intents(chunk.iter().copied()).collect();
+                    let scopes: Vec<_> = chunk
+                        .iter()
+                        .map(|(tenant, _)| digest_scopes(account.setting.account_id, **tenant))
+                        .collect();
+                    let deleted = deleted_scopes(tx, &scopes).await?;
+                    let intents: Vec<_> = account
+                        .intents(chunk.iter().copied().filter(|(tenant, _)| {
+                            !is_deleted(
+                                digest_scopes(account.setting.account_id, **tenant),
+                                &deleted,
+                            )
+                        }))
+                        .collect();
                     let issued = !DeliveryRows::new(tx)
                         .insert_digest_intents(&intents)
                         .await?
@@ -456,6 +487,13 @@ impl DigestAccount {
         )?;
         rows.update(change).await
     }
+}
+
+fn digest_scopes(account: Uuid, tenant: Uuid) -> RowScopes {
+    RowScopes::builder()
+        .tenant_id(tenant)
+        .account_id(account)
+        .build()
 }
 
 fn set_progress(

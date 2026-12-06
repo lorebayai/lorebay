@@ -8,6 +8,7 @@ fileGroups:
     - "/libs/rust/database/src/**/*"
     - "/libs/rust/jobs/src/**/*"
     - "/libs/rust/live/src/**/*"
+    - "/libs/rust/storage/src/**/*"
     - "/libs/rust/testkit/src/**/*"
     - "/libs/rust/types/src/**/*"
 
