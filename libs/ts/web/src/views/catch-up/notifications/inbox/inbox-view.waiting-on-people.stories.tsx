@@ -1,0 +1,42 @@
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { InboxStoryState } from "../../../../sample/inbox";
+import { InboxStory } from "../../../../sample/inbox-story";
+
+const meta = {
+  title: "Spaces/Requests/Waiting on people/Inbox",
+  component: InboxStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "default" },
+} satisfies Meta<typeof InboxStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+function scenario(state: InboxStoryState, phone = false, name?: string): Story {
+  return {
+    name,
+    args: { state, phone },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+
+export const WaitingOnPeople = {
+  ...scenario("waiting-on-people"),
+  name: "Waiting on people",
+};
+
+export const WaitingOnPeoplePhone = {
+  ...scenario("waiting-on-people", true),
+  name: "Waiting on people on a phone",
+};
+
+export const AskedByYou = {
+  ...scenario("asked-by-you"),
+  name: "Asked by you",
+};
+
+export const AskedByYouPhone = {
+  ...scenario("asked-by-you", true),
+  name: "Asked by you · phone",
+};

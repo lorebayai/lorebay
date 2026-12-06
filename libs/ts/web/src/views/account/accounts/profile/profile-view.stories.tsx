@@ -1,0 +1,382 @@
+import { sampleBases } from "../../../../sample/ways-in";
+import { Button } from "@lorebay/ui/button";
+import { useState } from "react";
+import { expect } from "storybook/test";
+import { accountProviders } from "../../../../sample/account";
+import {
+  deletionSample,
+  profileAccount,
+  worstProfile,
+} from "../../../../sample/profile";
+import { settingsStoryFrame } from "../../../../sample/settings";
+import { ProfileView } from "./profile-view";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { ComponentProps } from "react";
+import { ProfileStory } from "../../../../sample/me-page";
+import { everySurface } from "../../../../release";
+
+const meta = {
+  title: "Account/Accounts/Profile",
+  component: ProfileStory,
+  parameters: { layout: "fullscreen" },
+} satisfies Meta<typeof ProfileStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+function story(
+  initial: ComponentProps<typeof ProfileStory>["initial"],
+  phone = false,
+  reviewPhoneDeletion = false,
+): Story {
+  return {
+    args: {
+      initial,
+      reviewPhoneDeletion,
+      reviewPhoneSignIn: phone && initial.startsWith("fresh-sign-in"),
+    },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+    render: (args) => <ProfileStory key={args.initial} {...args} />,
+  };
+}
+
+const reducedSections = new Set([
+  "sign_in_security",
+  "appearance",
+  "tokens",
+  "webhooks",
+  "admin_links",
+]);
+const twoSections = new Set(
+  [...everySurface].filter((surface) => !reducedSections.has(surface)),
+);
+export const ProfileTwoSections: Story = {
+  name: "Profile, two sections",
+  ...story("default"),
+  args: { initial: "default", released: twoSections },
+};
+export const ProfileTwoSectionsPhone: Story = {
+  name: "Profile, two sections on a phone",
+  ...story("default", true),
+  args: ProfileTwoSections.args,
+};
+
+export const Default: Story = {
+  ...story("default"),
+  name: "Profile, every section",
+};
+export const DefaultPhone: Story = {
+  ...story("default", true),
+  name: "Profile, every section on a phone",
+};
+export const EditingAName: Story = {
+  ...story("editing"),
+  name: "Editing a name",
+};
+export const EditingANamePhone: Story = {
+  ...story("editing", true),
+  name: "Editing a name on a phone",
+};
+export const ChangePhoto: Story = { ...story("photo"), name: "Change photo" };
+export const ChangePhotoPhone: Story = {
+  ...story("photo", true),
+  name: "Change photo on a phone",
+};
+export const UsernameTaken: Story = {
+  ...story("username-taken"),
+  name: "Username taken",
+};
+export const UsernameTakenPhone: Story = {
+  ...story("username-taken", true),
+  name: "Username taken on a phone",
+};
+export const EmailChangePending: Story = {
+  ...story("email-pending"),
+  name: "Email change pending",
+};
+export const EmailChangePendingPhone: Story = {
+  ...story("email-pending", true),
+  name: "Email change pending on a phone",
+};
+export const OneEmailConfirmed: Story = {
+  ...story("one-link"),
+  name: "One email confirmed",
+};
+export const OneEmailConfirmedPhone: Story = {
+  ...story("one-link", true),
+  name: "One email confirmed on a phone",
+};
+export const ChangeTimeZone: Story = {
+  ...story("time-zone"),
+  name: "Change time zone",
+};
+export const ChangeTimeZonePhone: Story = {
+  ...story("time-zone", true),
+  name: "Change time zone on a phone",
+};
+export const DeviceTimeZoneChanged: Story = {
+  ...story("time-zone-offer"),
+  name: "Device time zone changed",
+};
+export const DeviceTimeZoneChangedPhone: Story = {
+  ...story("time-zone-offer", true),
+  name: "Device time zone changed on a phone",
+};
+export const DeleteYourAccount: Story = {
+  ...story("delete"),
+  name: "Delete your account",
+};
+export const DeleteYourAccountPhone: Story = {
+  ...story("delete", true, true),
+  name: "Delete your account on a phone",
+};
+export const OnlyOwner: Story = {
+  ...story("only-owner"),
+  name: "Held back by the server's rule",
+};
+export const OnlyOwnerPhone: Story = {
+  ...story("only-owner", true),
+  name: "Held back by the server's rule on a phone",
+};
+export const WorstCase: Story = {
+  ...story("worst-case"),
+  name: "Long name and email",
+};
+export const WorstCasePhone: Story = {
+  ...story("worst-case", true),
+  name: "Long name and email on a phone",
+};
+export const Loading: Story = { ...story("loading"), name: "Loading" };
+export const LoadingPhone: Story = {
+  ...story("loading", true),
+  name: "Loading on a phone",
+};
+export const NotFound: Story = { ...story("unknown"), name: "Not found" };
+export const NotFoundPhone: Story = {
+  ...story("unknown", true),
+  name: "Not found on a phone",
+};
+export const NoAccess: Story = { ...story("no-access"), name: "No access" };
+export const NoAccessPhone: Story = {
+  ...story("no-access", true),
+  name: "No access on a phone",
+};
+export const Offline: Story = { ...story("offline"), name: "Offline" };
+export const OfflinePhone: Story = {
+  ...story("offline", true),
+  name: "Offline on a phone",
+};
+export const OfflineCached: Story = {
+  ...story("offline-cached"),
+  name: "Offline · Last view",
+};
+export const OfflineCachedPhone: Story = {
+  ...story("offline-cached", true),
+  name: "Offline · Last view on a phone",
+};
+export const ChangeEmail: Story = {
+  ...story("edit-email"),
+  name: "Change email",
+};
+export const ChangeEmailPhone: Story = {
+  ...story("edit-email", true),
+  name: "Change email on a phone",
+};
+export const EmailExpired: Story = {
+  ...story("email-expired"),
+  name: "Email links expired",
+};
+export const EmailExpiredPhone: Story = {
+  ...story("email-expired", true),
+  name: "Email links expired on a phone",
+};
+export const EmailUpdated: Story = {
+  ...story("email-confirmed"),
+  name: "Email updated",
+};
+export const EmailUpdatedPhone: Story = {
+  ...story("email-confirmed", true),
+  name: "Email updated on a phone",
+};
+export const SavingAName: Story = {
+  ...story("name-saving"),
+  name: "Saving a name",
+};
+export const SavingANamePhone: Story = {
+  ...story("name-saving", true),
+  name: "Saving a name on a phone",
+};
+export const NameSaveFailed: Story = {
+  ...story("name-error"),
+  name: "Name save failed",
+};
+export const NameSaveFailedPhone: Story = {
+  ...story("name-error", true),
+  name: "Name save failed on a phone",
+};
+export const TimeZoneSaved: Story = {
+  ...story("zone-updated"),
+  name: "Time zone saved",
+};
+export const TimeZoneSavedPhone: Story = {
+  ...story("zone-updated", true),
+  name: "Time zone saved on a phone",
+};
+export const PhotoSaveFailed: Story = {
+  ...story("photo-error"),
+  name: "Photo save failed",
+};
+export const PhotoSaveFailedPhone: Story = {
+  ...story("photo-error", true),
+  name: "Photo save failed on a phone",
+};
+export const DeleteWithRecentSignIn: Story = {
+  ...story("delete-recent"),
+  name: "Delete your account · Recent sign-in",
+};
+export const DeleteWithRecentSignInPhone: Story = {
+  ...story("delete-recent", true, true),
+  name: "Delete your account · Recent sign-in on a phone",
+};
+export const DeleteFailed: Story = {
+  ...story("delete-failed"),
+  name: "Account deletion failed",
+};
+export const DeleteFailedPhone: Story = {
+  ...story("delete-failed", true, true),
+  name: "Account deletion failed on a phone",
+};
+export const FreshSignIn: Story = {
+  ...story("fresh-sign-in"),
+  name: "Sign in to delete your account",
+};
+export const FreshSignInPhone: Story = {
+  ...story("fresh-sign-in", true),
+  name: "Sign in to delete your account on a phone",
+};
+export const FreshSignInTwoStep: Story = {
+  ...story("fresh-sign-in-two-step"),
+  name: "Sign in to delete your account · Two-step",
+};
+export const FreshSignInTwoStepPhone: Story = {
+  ...story("fresh-sign-in-two-step", true),
+  name: "Sign in to delete your account · Two-step on a phone",
+};
+export const Deleted: Story = {
+  ...story("deleted"),
+  name: "Your account is deleted",
+};
+export const DeletedPhone: Story = {
+  ...story("deleted", true),
+  name: "Your account is deleted on a phone",
+};
+
+export const MeOnAPhone: Story = {
+  ...story("me-index", true),
+  name: "Me on a phone",
+};
+
+function DeletionScopeStory() {
+  const [account, setAccount] = useState(profileAccount);
+  const [opening, setOpening] = useState(() =>
+    deletionSample(profileAccount, true),
+  );
+  const [refused, setRefused] = useState(false);
+  const [receipt, setReceipt] = useState("");
+  const frame = settingsStoryFrame(undefined, {
+    onNavigate: () => {},
+    singleKeyShortcuts: false,
+    onSingleKeyShortcutsChange: () => {},
+  });
+  return (
+    <>
+      <nav aria-label="Preview controls">
+        <Button
+          onClick={() => {
+            setAccount(
+              account === profileAccount ? worstProfile : profileAccount,
+            );
+          }}
+        >
+          Switch account
+        </Button>
+        <Button
+          onClick={() => {
+            setOpening(deletionSample(account, true));
+          }}
+        >
+          Open this account’s deletion
+        </Button>
+        <Button
+          onClick={() => {
+            setRefused(true);
+          }}
+        >
+          Apply the server’s deletion rule
+        </Button>
+      </nav>
+      <output aria-label="Accepted deletion subject">{receipt}</output>
+      <ProfileView
+        state="fresh-sign-in"
+        account={account}
+        deletion={opening}
+        deletionRefusal={
+          refused ? "The server’s rule holds back account deletion." : undefined
+        }
+        frame={frame}
+        webBase={sampleBases.web}
+        providers={[accountProviders.google]}
+        onCancel={() => {
+          setReceipt("Returned to Profile");
+        }}
+        onSubmit={() => {
+          setReceipt(opening.email);
+        }}
+        onProvider={() => {
+          setReceipt(opening.email);
+        }}
+      />
+    </>
+  );
+}
+
+export const DeletionScope: Story = {
+  args: { initial: "fresh-sign-in" },
+  name: "Account changes during deletion confirmation",
+  render: () => <DeletionScopeStory />,
+  play: async ({ canvas, userEvent }) => {
+    const signIn = { name: "Sign in and delete" };
+    await expect(await canvas.findByRole("button", signIn)).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Switch account" }),
+    );
+    await expect(canvas.queryByRole("button", signIn)).toBeNull();
+    await expect(
+      canvas.getByRole("button", { name: "Back to Profile" }),
+    ).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Switch account" }),
+    );
+    await expect(await canvas.findByRole("button", signIn)).toBeVisible();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Switch account" }),
+    );
+    await expect(canvas.queryByRole("button", signIn)).toBeNull();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Open this account’s deletion" }),
+    );
+    await userEvent.type(
+      await canvas.findByLabelText("Password"),
+      "walnut-harbor-9",
+    );
+    await userEvent.click(canvas.getByRole("button", signIn));
+    await expect(
+      canvas.getByLabelText("Accepted deletion subject"),
+    ).toHaveTextContent(worstProfile.email);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Apply the server’s deletion rule" }),
+    );
+    await expect(canvas.queryByRole("button", signIn)).toBeNull();
+  },
+};

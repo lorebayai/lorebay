@@ -18,6 +18,7 @@ import { Link } from "@lorebay/ui/link";
 import { Button } from "@lorebay/ui/button";
 import { CheckPipsTrack, type CheckPipState } from "@lorebay/ui/check-pips";
 import { CopyButton } from "@lorebay/ui/copy-button";
+import { ManualCopy } from "@lorebay/ui/manual-copy";
 import type { FilterSelections } from "@lorebay/ui/filter-bar";
 import { Notice } from "@lorebay/ui/notice";
 import type { DragPreview, ReviewMove } from "@lorebay/ui/review-drag";
@@ -135,20 +136,30 @@ function TaskPromptAction({
   prompt,
   phone,
   primary,
+  size = phone ? "page-action" : "lg",
 }: {
   prompt: NonNullable<TasksListViewProps["prompt"]>;
   phone: boolean;
   primary: boolean;
+  size?: "page-action" | "touch" | "lg";
 }) {
+  const [manual, setManual] = useState<string>();
   const variant = primary ? "primary" : "secondary";
-  const size = phone ? "page-action" : "lg";
   return prompt.kind === "copy" ? (
-    <CopyButton
-      size={size}
-      text={prompt.text}
-      label={prompt.label}
-      variant={variant}
-    />
+    <>
+      <CopyButton
+        size={size}
+        text={prompt.text}
+        label={prompt.label}
+        variant={variant}
+        onResult={(result) => {
+          setManual(result === "failed" ? prompt.text : undefined);
+        }}
+      />
+      {manual === prompt.text && (
+        <ManualCopy label="Task prompt to copy by hand" value={manual} />
+      )}
+    </>
   ) : (
     <Button size={size} variant={variant} onClick={prompt.onOpen}>
       Connect your tool
@@ -688,11 +699,11 @@ function ScopedTasksList(props: TasksListViewProps) {
         line="Tasks your agents add as they work will appear here."
         actionContent={
           !sidePanel && prompt?.kind === "copy" && !unavailable ? (
-            <CopyButton
+            <TaskPromptAction
+              prompt={prompt}
               size={size}
-              text={prompt.text}
-              label={prompt.label}
-              variant="primary"
+              phone={phone}
+              primary
             />
           ) : undefined
         }

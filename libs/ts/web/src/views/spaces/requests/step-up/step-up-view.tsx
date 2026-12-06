@@ -708,6 +708,7 @@ function OwnAgentScreen({
         </div>
         <OwnAgentApprovalView
           approval={approval}
+          contextLabel={request.target.title}
           presentation="step-up"
           phone={phone}
           resolution={

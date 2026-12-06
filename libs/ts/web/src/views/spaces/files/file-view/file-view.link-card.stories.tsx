@@ -1,0 +1,347 @@
+import { flushSync } from "react-dom";
+import { Button } from "@lorebay/ui/button";
+import { useRef, useState } from "react";
+import {
+  useFileSession,
+  type FileSession,
+} from "../../../../sample/space-file-session";
+import { storyLinkHref } from "../../../../sample/story-pin-records";
+import {
+  FileOperations,
+  useFileOperations,
+  type FileActionResult,
+} from "./file-view-activity";
+import type { FileActionSubject } from "./file-view";
+import type { ComponentProps } from "react";
+import { sampleNavigation, sharedFrame } from "../../../../sample/frame";
+import { LinkCardView } from "../link-card/link-card-view";
+import { expect, within } from "storybook/test";
+import { crewAddress, linkRecord } from "../../../../sample/space-files";
+import { trackClipboardRefusal } from "../../../../sample/story-clipboard";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { FileViewStory } from "../../../../sample/file-view-story";
+function LinkFileStory({
+  state,
+  phone,
+  fileSession,
+}: Pick<ComponentProps<typeof FileViewStory>, "state" | "phone"> & {
+  fileSession?: FileSession;
+}) {
+  const link = linkRecord(state === "link-reported");
+  return (
+    <FileViewStory
+      state={state}
+      phone={phone}
+      fileSession={fileSession}
+      records={[
+        {
+          id: link.id,
+          href: link.recordHref,
+          title: link.title,
+          filename: link.title,
+          kind: link.kind,
+          task: link.task,
+          versions: [
+            {
+              number: link.version,
+              basis: link.version,
+              date: link.date,
+              size: "",
+              author: link.author,
+            },
+          ],
+        },
+      ]}
+      recordLink={link}
+    />
+  );
+}
+const meta = {
+  title: "Spaces/Files/Link card",
+  component: LinkFileStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "default" },
+} satisfies Meta<typeof LinkFileStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+function story(state: string, phone = false): Story {
+  return {
+    args: { state, phone },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+export const LinkCard: Story = { ...story("link-card"), name: "Link card" };
+export const LinkCardPhone: Story = {
+  ...story("link-card", true),
+  name: "Link card on a phone",
+};
+export const LinkReported: Story = {
+  ...story("link-reported"),
+  name: "Link reported",
+};
+export const LinkReportedPhone: Story = {
+  ...story("link-reported", true),
+  name: "Link Reported Phone",
+};
+export const LinkPins: Story = {
+  ...story("link-card"),
+  name: "Pin a link card",
+};
+export const LinkPinsPhone: Story = {
+  ...story("link-card", true),
+  name: "Pin a link card on a phone",
+};
+
+const clipboard = trackClipboardRefusal();
+const recorded = linkRecord(false);
+
+export const RecordedLinkCopyRefused: Story = {
+  ...story("link-card"),
+  name: "Recorded link copy refused",
+  beforeEach: clipboard.beforeEach,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      canvas.getByRole("button", { name: "More link actions" }),
+    );
+    await userEvent.click(await page.findByText("Copy link"));
+    const manual = await page.findByText(recorded.href, { selector: "code" });
+    await expect(manual).toHaveTextContent(recorded.href);
+    await expect(clipboard.writes).toEqual([recorded.href]);
+    await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
+      recorded.href,
+    );
+  },
+};
+
+export const RecordedTextCopyRefused: Story = {
+  ...story("link-card"),
+  name: "Recorded text copy refused",
+  beforeEach: clipboard.beforeEach,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const page = within(canvasElement.ownerDocument.body);
+    await userEvent.click(canvas.getByRole("button", { name: /^Copy as of/ }));
+    await userEvent.click(
+      await page.findByRole("button", { name: "Copy text" }),
+    );
+    const manual = await page.findByLabelText("Recorded text");
+    const expected = recorded.sampleCopy.join("\n");
+    await expect(clipboard.writes).toEqual([expected]);
+    await expect(manual.ownerDocument.getSelection()?.toString()).toBe(
+      expected,
+    );
+  },
+};
+
+export const ReportAndWithdraw: Story = {
+  ...story("link-card"),
+  name: "Report and withdraw access on the same recorded link",
+  play: async ({ canvas, userEvent }) => {
+    const report = canvas.getByRole("button", { name: "I can't open this" });
+    await userEvent.click(report);
+    const withdraw = await canvas.findByRole("button", {
+      name: "Withdraw my report",
+    });
+    await expect(withdraw).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      canvas.getByRole("link", { name: /^Open in Google Docs/ }),
+    ).toHaveAttribute("href", recorded.href);
+    await userEvent.click(withdraw);
+    await expect(
+      await canvas.findByRole("button", { name: "I can't open this" }),
+    ).toHaveAttribute("aria-pressed", "false");
+  },
+};
+
+export const StandaloneLink: Story = {
+  name: "Recorded link on its own",
+  render: () => (
+    <LinkCardView
+      record={recorded}
+      navigation={sampleNavigation(sharedFrame)}
+      namespace="rowanfield"
+      spaceId="crew"
+      spaceSlug="crew"
+      phone={false}
+      viewer={sharedFrame.viewer.name}
+      onReport={() => ({ kind: "refused" })}
+      onRetry={() => undefined}
+    />
+  ),
+};
+
+export const LinkReportReadOnly: Story = {
+  ...story("read-only"),
+  name: "Link reporting in a read-only space",
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("link", { name: /^Open in Google Docs/ }),
+    ).toHaveAttribute("href", recorded.href);
+    await expect(
+      canvas.queryByRole("button", { name: "I can't open this" }),
+    ).not.toBeInTheDocument();
+  },
+};
+
+function HeldLinkReport() {
+  const operations = useFileOperations();
+  const [version, setVersion] = useState(recorded.version);
+  const [reports, setReports] = useState<ReadonlySet<number>>(new Set());
+  const [deliveries, setDeliveries] = useState<
+    readonly { reported: boolean; subject: FileActionSubject }[]
+  >([]);
+  const complete = useRef<() => void>(undefined);
+  const nextVersion = recorded.version + 1;
+  return (
+    <FileOperations.Provider value={operations}>
+      <Button
+        onClick={() => {
+          setVersion(recorded.version);
+        }}
+      >
+        Open the original link version
+      </Button>
+      <Button
+        onClick={() => {
+          setVersion(nextVersion);
+        }}
+      >
+        Open the newer link version
+      </Button>
+      <Button
+        onClick={() => {
+          complete.current?.();
+        }}
+      >
+        Settle the accepted report
+      </Button>
+      <output aria-label="Report deliveries">{deliveries.length}</output>
+      {deliveries.map(({ reported, subject }, index) => (
+        <output key={index} aria-label="Delivered report subject">
+          {subject.namespace}/{subject.spaceId}/{subject.recordId} · v
+          {subject.version} · {reported ? "report" : "withdraw"}
+        </output>
+      ))}
+      <LinkCardView
+        record={{
+          ...recorded,
+          version,
+          reporters: reports.has(version) ? [sharedFrame.viewer.name] : [],
+        }}
+        navigation={sampleNavigation(sharedFrame, undefined, true)}
+        namespace="rowanfield"
+        spaceId="crew"
+        spaceSlug="crew"
+        phone={false}
+        viewer={sharedFrame.viewer.name}
+        mayReport
+        onRetry={() => undefined}
+        onReport={(reported, subject) => {
+          setDeliveries((prior) => [...prior, { reported, subject }]);
+          setVersion(nextVersion);
+          return new Promise<FileActionResult>((resolve) => {
+            complete.current = () => {
+              if (
+                subject.recordId !== recorded.id ||
+                subject.version !== recorded.version
+              ) {
+                resolve({ kind: "refused" });
+                return;
+              }
+              setReports((current) => {
+                const next = new Set(current);
+                if (reported) next.add(subject.version);
+                else next.delete(subject.version);
+                return next;
+              });
+              resolve(undefined);
+            };
+          });
+        }}
+      />
+    </FileOperations.Provider>
+  );
+}
+
+export const AcceptedReportSurvivesVersionChange: Story = {
+  name: "Keep one accepted link report as its version changes",
+  render: () => <HeldLinkReport />,
+  play: async ({ canvas, userEvent }) => {
+    const report = () =>
+      canvas.getByRole("button", { name: "I can't open this" });
+    const original = report();
+    flushSync(() => {
+      original.click();
+      original.click();
+    });
+    await expect(canvas.getByLabelText("Report deliveries")).toHaveTextContent(
+      /^1$/,
+    );
+    await expect(
+      canvas.getByLabelText("Delivered report subject"),
+    ).toHaveTextContent(
+      `rowanfield/crew/${recorded.id} · v${String(recorded.version)} · report`,
+    );
+    await expect(report()).toBeEnabled();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Open the original link version" }),
+    );
+    await expect(report()).toBeDisabled();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Open the newer link version" }),
+    );
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Settle the accepted report" }),
+    );
+    await expect(report()).toBeEnabled();
+    await userEvent.click(
+      canvas.getByRole("button", { name: "Open the original link version" }),
+    );
+    await expect(
+      await canvas.findByRole("button", { name: "Withdraw my report" }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(canvas.getByLabelText("Report deliveries")).toHaveTextContent(
+      /^1$/,
+    );
+  },
+};
+
+function ConcurrentLinkReport() {
+  const session = useFileSession();
+  const address = storyLinkHref(crewAddress, recorded.id);
+  return (
+    <LinkFileStory
+      state="link-card"
+      fileSession={{
+        ...session,
+        updateLinks: (update) =>
+          session.updateLinks((current) => {
+            const authoritative = {
+              ...current,
+              [address]: { ...recorded, version: recorded.version + 1 },
+            };
+            const next = update(authoritative);
+            return next === authoritative ? current : next;
+          }),
+      }}
+    />
+  );
+}
+
+export const RefusedStaleReport: Story = {
+  name: "Refuse a report after its recorded version changes",
+  render: () => <ConcurrentLinkReport />,
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      canvas.getByRole("button", { name: "I can't open this" }),
+    );
+    await expect(
+      await canvas.findByText("The report change was refused."),
+    ).toBeVisible();
+    await expect(
+      canvas.queryByRole("button", { name: "Withdraw my report" }),
+    ).not.toBeInTheDocument();
+  },
+};

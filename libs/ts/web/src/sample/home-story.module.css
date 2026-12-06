@@ -1,0 +1,44 @@
+.destination {
+  min-block-size: 100dvh;
+}
+
+.back {
+  position: fixed;
+  z-index: 2;
+  inset: auto var(--space-md) var(--space-md) auto;
+}
+
+.destinationPage {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  min-block-size: 100%;
+  gap: var(--space-lg);
+  padding-block: var(--space-lg);
+}
+
+.destinationPage h1 {
+  margin: 0;
+  font: 700 1.75rem/1.5 var(--font-instrument-sans);
+}
+
+.trail {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding-inline-start: var(--space-lg);
+}
+
+.trail li > :last-child {
+  display: block;
+}
+
+.trail a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.trail a {
+  color: var(--color-link);
+}

@@ -7,4 +7,4 @@ export * from "./notifications";
 export * from "./objects";
 export * from "./requests";
 export * from "./spaces";
-export * from "./tenants";
+export * from "./namespaces";

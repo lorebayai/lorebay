@@ -268,8 +268,10 @@ function KnowledgeLibrary(
     );
   }
   function runAction(action: string) {
-    if (action === "/copy-link") copyLink();
-    else if (
+    if (action === "/copy-link") {
+      if (entry && currentPath) onAction(action);
+      else if (!entry) copyLink();
+    } else if (
       (action !== "/edit" &&
         action !== "/new-folder" &&
         action !== "/new-entry") ||

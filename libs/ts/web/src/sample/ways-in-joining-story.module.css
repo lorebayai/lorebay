@@ -1,0 +1,4 @@
+.narrow {
+  inline-size: min(100%, 480px);
+  margin-inline: auto;
+}

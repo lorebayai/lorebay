@@ -1,0 +1,27 @@
+.inbox {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-md);
+  max-inline-size: var(--space-reading-max);
+  padding: var(--space-xl);
+  margin-inline: auto;
+  color: var(--color-on-surface);
+}
+
+.inbox h1 {
+  margin: 0;
+  font: var(--type-headline-lg);
+}
+
+.update {
+  min-block-size: var(--space-2xl);
+  max-inline-size: 100%;
+  padding: var(--space-sm);
+  white-space: normal;
+  text-align: start;
+}
+
+.quote {
+  display: grid;
+  gap: var(--space-2xs);
+}

@@ -1,7 +1,12 @@
+import { expect, waitFor } from "storybook/test";
+import { refuseClipboard } from "../../sample/story-clipboard";
 import { world } from "@lorebay/ui/story-data";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { routePath } from "../../routes";
-import { requestCommands } from "../../tables/request-commands";
+import {
+  quoteCliArgument,
+  requestCommands,
+} from "../../tables/request-commands";
 import { AppFrame } from "../app-frame";
 import { LinkNoticeView, type LinkNoticeViewProps } from "./link-notice-view";
 
@@ -65,6 +70,20 @@ const storySpaces = world.spaces.map(({ id, name, icon, tint, lead }) => ({
 const requestKey = "R-20";
 const requestAddress =
   origin + routePath("request", { namespace, space: ops.id, key: requestKey });
+const authorizedDecision = requestCommands(
+  {
+    kind: approval.kind.toLowerCase(),
+    target: { kind: "task" },
+    decisions: [
+      { operation: "approve_request" },
+      { operation: "decline_request" },
+    ],
+  },
+  requestKey,
+  `${namespace}/${ops.id}`,
+);
+if (!authorizedDecision)
+  throw new Error("Missing authorized Link Notice commands.");
 const decisionArgs = {
   object: {
     kind: "request",
@@ -73,18 +92,7 @@ const decisionArgs = {
     space: ops.name,
   },
   address: requestAddress,
-  decide: requestCommands(
-    {
-      kind: approval.kind.toLowerCase(),
-      target: { kind: "task" },
-      decisions: [
-        { operation: "approve_request" },
-        { operation: "decline_request" },
-      ],
-    },
-    requestKey,
-    `${namespace}/${ops.id}`,
-  ),
+  decide: authorizedDecision,
   frame: "shell",
 } satisfies LinkNoticeViewProps;
 
@@ -117,4 +125,56 @@ export const Phone: Story = {
   name: "Link notice on a phone",
   args: decisionArgs,
   globals: { viewport: { value: "phone", isRotated: false } },
+};
+
+export const ReadCommandCopyRefused: Story = {
+  ...Task,
+  name: "Read command copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const command = `lorebay open ${quoteCliArgument(
+      origin +
+        routePath("task", {
+          namespace,
+          space: task.space,
+          key: task.key,
+        }),
+    )}`;
+    const control = await canvas.findByRole("button", {
+      name: "Copy the command",
+    });
+    await userEvent.click(control);
+    await waitFor(async () => {
+      await expect(control).toHaveAttribute("data-copy-state", "failed");
+      await expect(canvasElement.ownerDocument.getSelection()?.toString()).toBe(
+        command,
+      );
+    });
+  },
+};
+
+export const DecisionCommandCopyRefused: Story = {
+  ...DecidableRequest,
+  name: "Decision command copy refused",
+  beforeEach: refuseClipboard,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const controls = await canvas.findAllByRole("button", {
+      name: "Copy the command",
+    });
+    await expect(controls).toHaveLength(
+      1 + decisionArgs.decide.commands.length,
+    );
+    for (const [index, command] of decisionArgs.decide.commands.entries()) {
+      const control = controls[index + 1];
+      if (!control)
+        throw new Error("Missing the decision command’s copy control.");
+      await userEvent.click(control);
+      await waitFor(async () => {
+        await expect(control).toHaveAttribute("data-copy-state", "failed");
+        await expect(
+          canvasElement.ownerDocument.getSelection()?.toString(),
+        ).toBe(command);
+      });
+    }
+  },
 };

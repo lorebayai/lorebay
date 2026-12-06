@@ -1,0 +1,182 @@
+import { routePath } from "../routes";
+import { world } from "@lorebay/ui/story-data";
+import { ageText, type Request } from "../views/spaces/requests/request";
+import type { Task } from "../views/spaces/tasks/tasks-list/tasks-list-model";
+import { crewPricingWait, goalTarget, requests, stateRequests } from "./inbox";
+import { requiredFixture } from "./required-fixture";
+import {
+  pendingTaskRequests,
+  sponsorTaskQuestion,
+  taskReviewAsker,
+} from "./space-tasks";
+
+const firstRequest = requiredFixture(
+  requests.find(({ id }) => id === "R-31"),
+  "Crew Rule question",
+);
+export const partnerRequest: Request = {
+  ...firstRequest,
+  id: "R-51",
+  asker: "Harbor",
+  askerSponsor: world.me.name,
+  question: "Can I use the partner terms as written in the launch note?",
+  meanwhile: "Drafting the rest of the launch note.",
+  target: {
+    ...firstRequest.target,
+    title: "Partner launch note",
+    objectKey: "T-51",
+    spaceId: "partner-launch",
+    href: routePath("task", {
+      namespace: "rowanfield",
+      space: "partner-launch",
+      key: "T-51",
+    }),
+  },
+  options: [
+    { id: "as-written", label: "Use the terms as written", recommended: true },
+    { id: "add-example", label: "Add a partner example" },
+  ],
+};
+export const partnerTask: Task = {
+  id: requiredFixture(partnerRequest.target.objectKey, "Partner launch note"),
+  spaceId: partnerRequest.target.spaceId,
+  key: requiredFixture(partnerRequest.target.objectKey, "Partner launch note"),
+  href: partnerRequest.target.href,
+  title: partnerRequest.target.title,
+  agent: partnerRequest.asker,
+  sponsor: world.me.name,
+  group: "waiting",
+  status: "waiting",
+  reason: partnerRequest.question,
+  waiter: world.me.name,
+  age: partnerRequest.age,
+  minutes: partnerRequest.minutes,
+  requests: [
+    {
+      id: partnerRequest.id,
+      taskId: requiredFixture(
+        partnerRequest.target.objectKey,
+        "Partner launch note",
+      ),
+      spaceId: partnerRequest.target.spaceId,
+      kind: "answer",
+      who: partnerRequest.asker,
+      verb: "asks",
+      title: partnerRequest.question,
+      short: partnerRequest.question,
+      act: "Answer",
+      age: partnerRequest.age,
+      answerer: world.me.name,
+      options: partnerRequest.options && [...partnerRequest.options],
+      meanwhile: partnerRequest.meanwhile,
+    },
+  ],
+};
+
+const { question: pricing, goal: pricingGoal } = crewPricingWait;
+
+function waitMinutes(age: string) {
+  const [amount, unit] = age.split(" ");
+  return Number(amount) * (unit === "d" ? 1440 : unit === "h" ? 60 : 1);
+}
+
+const pricingRequest: Request = {
+  id: pricing.id,
+  kind: pricing.kind,
+  asker: pricing.agent,
+  assignedTo: pricing.who,
+  question: pricing.q,
+  target: goalTarget(pricingGoal),
+  age: pricing.age,
+  minutes: waitMinutes(pricing.age),
+};
+
+type InventoryRecord = { request: Request; queueId: string };
+
+export function requestInventory(
+  tasks: readonly Task[],
+  partnerScene?: string,
+): InventoryRecord[] {
+  const base = stateRequests("default", false, true);
+  const records = base.map((request) => ({ request, queueId: request.id }));
+
+  records.push({ request: pricingRequest, queueId: pricingRequest.id });
+  if (
+    partnerScene === "setup-with-request" ||
+    partnerScene === "setup-personal-line"
+  )
+    records.push({ request: partnerRequest, queueId: partnerRequest.id });
+  for (const task of tasks) {
+    const spaceId = task.href?.split("/")[2];
+    if (!spaceId || !task.href) continue;
+    for (const ask of pendingTaskRequests(task)) {
+      const fromPerson = sponsorTaskQuestion(ask.id);
+      const review = task.group === "review" && !fromPerson;
+      if (
+        records.some(
+          ({ request: record }) =>
+            record.target.href === task.href &&
+            (record.id === ask.id ||
+              (review &&
+                ask.id === "review-" + String(task.version) &&
+                record.kind === "Review" &&
+                (record.submittedVersion === undefined ||
+                  record.submittedVersion === task.version))),
+        )
+      )
+        continue;
+      const original = task.requests?.find(({ id }) => id === ask.id);
+      const worldRequest = world.requests.find(
+        (request) =>
+          request.id === ask.id &&
+          request.space === spaceId &&
+          "task" in request &&
+          request.task === task.key,
+      );
+      const age = original?.age ?? task.age;
+      const minutes = age
+        ? waitMinutes(age)
+        : requiredFixture(task.minutes, `Wait age for ${task.key}/${ask.id}`);
+      records.push({
+        queueId: `${task.href}#request-${ask.id}`,
+        request: {
+          id: ask.id,
+          kind: review
+            ? "Review"
+            : original?.kind === "approval"
+              ? "Approval"
+              : "Question",
+          asker: original?.who ?? (review ? taskReviewAsker(task) : task.agent),
+          askerSponsor: task.sponsor,
+          assignedTo: ask.answerer,
+          age: age ?? ageText(minutes),
+          minutes,
+          question: ask.title,
+          ...(fromPerson && { person: true }),
+          options: fromPerson ? [] : original?.options,
+          meanwhile: original?.meanwhile,
+          blocking:
+            worldRequest && "blocking" in worldRequest
+              ? worldRequest.blocking
+              : undefined,
+          amount: original?.approval?.amount,
+          payee: original?.approval?.payee,
+          approvalPeriod: original?.approval?.period,
+          askBefore: original?.approval?.gate,
+          target: {
+            spaceId,
+            section: "tasks",
+            objectKey: task.key,
+            title: task.title,
+            href: task.href,
+          },
+          ...(review && {
+            submittedVersion: task.version,
+            result: { name: task.result ?? task.title },
+          }),
+        },
+      });
+    }
+  }
+  return records;
+}

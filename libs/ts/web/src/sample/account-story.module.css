@@ -1,0 +1,21 @@
+.appearance[data-underline] {
+  --link-decoration: underline;
+}
+
+.phone {
+  inline-size: min(100%, 375px);
+  margin-inline: auto;
+}
+
+@media (width > 640px) {
+  .phoneCanvas {
+    min-block-size: 100dvh;
+    background: var(--color-surface);
+  }
+}
+
+@media (width <= 640px) {
+  .phone {
+    inline-size: 100%;
+  }
+}

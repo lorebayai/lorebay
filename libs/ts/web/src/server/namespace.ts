@@ -7,7 +7,7 @@ import { cache } from "react";
 import type { z } from "zod";
 
 import { releasedSurfaces, type Surface } from "../api/discovery";
-import { getNamespace, listNamespaces } from "../api/tenants";
+import { getNamespace, listNamespaces } from "../api/namespaces";
 import type { Bases } from "../host";
 import { liveSlug } from "../live/scope";
 import { isReleased } from "../release";

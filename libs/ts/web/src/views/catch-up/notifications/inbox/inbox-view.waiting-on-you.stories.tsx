@@ -1,0 +1,665 @@
+import { world } from "@lorebay/ui/story-data";
+import { routePath } from "../../../../routes";
+import { expect } from "storybook/test";
+import { useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { requests } from "../../../../sample/inbox";
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import type { InboxStoryState } from "../../../../sample/inbox";
+import { InboxStory } from "../../../../sample/inbox-story";
+
+const meta = {
+  title: "Spaces/Requests/Waiting on you/Inbox",
+  component: InboxStory,
+  parameters: { layout: "fullscreen" },
+  args: { state: "default" },
+} satisfies Meta<typeof InboxStory>;
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+function scenario(state: InboxStoryState, phone = false, name?: string): Story {
+  return {
+    name,
+    args: { state, phone },
+    globals: phone
+      ? { viewport: { value: "phone", isRotated: false } }
+      : undefined,
+  };
+}
+
+export const Default = {
+  ...scenario("default"),
+  name: "Waiting on you, every kind",
+};
+
+export const DefaultPhone = {
+  ...scenario("default", true),
+  name: "Waiting on you on a phone, every kind",
+};
+
+export const Held = { ...scenario("held"), name: "Held pick" };
+
+export const HeldPhone = {
+  ...scenario("held", true),
+  name: "Held pick · phone",
+};
+
+export const Lost = { ...scenario("lost"), name: "Lost pick" };
+
+export const LostPhone = {
+  ...scenario("lost", true),
+  name: "Lost pick · phone",
+};
+
+export const ResolvedElsewhere = {
+  ...scenario("resolved-elsewhere"),
+  name: "Resolved in place",
+};
+
+export const ResolvedElsewherePhone = {
+  ...scenario("resolved-elsewhere", true),
+  name: "Resolved in place · phone",
+};
+
+export const Folds = { ...scenario("folds"), name: "Folds · 12 questions" };
+
+export const FoldsPhone = {
+  ...scenario("folds", true),
+  name: "Folds · 12 questions · phone",
+};
+
+export const AgentOpen = {
+  ...scenario("agent-open"),
+  name: "Harbor · 7 open",
+};
+
+export const AgentOpenPhone = {
+  ...scenario("agent-open", true),
+  name: "Harbor · 7 open · phone",
+};
+
+export const Newcomer = {
+  ...scenario("newcomer"),
+  name: "Fold · not viewed",
+};
+
+export const NewcomerPhone = {
+  ...scenario("newcomer", true),
+  name: "Fold · not viewed · phone",
+};
+
+export const Busy = { ...scenario("busy"), name: "Busy · 60 requests" };
+
+export const BusyPhone = {
+  ...scenario("busy", true),
+  name: "Busy · 60 requests · phone",
+};
+
+export const BusyMax = {
+  ...scenario("busy-max"),
+  name: "Busy · 99+ requests",
+};
+
+export const BusyMaxPhone = {
+  ...scenario("busy-max", true),
+  name: "Busy · 99+ requests · phone",
+};
+
+export const Filtered = {
+  ...scenario("filtered"),
+  name: "Waiting · filtered",
+};
+
+export const FilteredPhone = {
+  ...scenario("filtered", true),
+  name: "Waiting · filtered · phone",
+};
+
+export const NoResults = {
+  ...scenario("no-results"),
+  name: "Waiting · no filter matches",
+};
+
+export const NoResultsPhone = {
+  ...scenario("no-results", true),
+  name: "Waiting · no filter matches · phone",
+};
+
+export const Empty = {
+  ...scenario("empty"),
+  name: "Nothing is waiting on you",
+};
+
+export const EmptyPhone = {
+  ...scenario("empty", true),
+  name: "Nothing is waiting on you · phone",
+};
+
+export const WaitingOnly = {
+  ...scenario("first-run"),
+  args: { state: "first-run", allTab: false },
+  name: "Waiting on you without tabs",
+} satisfies Story;
+
+export const WaitingOnlyPhone = {
+  ...scenario("first-run", true),
+  args: { state: "first-run", phone: true, allTab: false },
+  name: "Waiting on you without tabs · phone",
+} satisfies Story;
+
+export const FirstRun = { ...scenario("first-run"), name: "First run" };
+
+export const FirstRunPhone = {
+  ...scenario("first-run", true),
+  name: "First run · phone",
+};
+
+export const PickError = {
+  ...scenario("pick-error"),
+  name: "Pick failed to record",
+};
+
+export const PickErrorPhone = {
+  ...scenario("pick-error", true),
+  name: "Pick failed to record · phone",
+};
+
+export const Resolved = { ...scenario("resolved"), name: "Resolved today" };
+
+export const ResolvedPhone = {
+  ...scenario("resolved", true),
+  name: "Resolved today · phone",
+};
+
+export const Receipt = {
+  ...scenario("receipt"),
+  name: "Resolved",
+};
+
+export const ReceiptPhone = {
+  ...scenario("receipt", true),
+  name: "Resolved on a phone",
+};
+
+export const TakenBack = { ...scenario("taken-back"), name: "Taken back" };
+
+export const TakenBackPhone = {
+  ...scenario("taken-back", true),
+  name: "Taken back · phone",
+};
+
+export const NotMeEffects = {
+  ...scenario("not-me-effects"),
+  name: "Not me with effects",
+};
+
+export const NotMeEffectsPhone = {
+  ...scenario("not-me-effects", true),
+  name: "Not me with effects on a phone",
+};
+
+export const AlsoDecide = {
+  ...scenario("also-decide"),
+  name: "You can also decide",
+};
+
+export const AlsoDecidePhone = {
+  ...scenario("also-decide", true),
+  name: "You can also decide · phone",
+};
+
+export const RequestMenu = {
+  ...scenario("request-menu"),
+  name: "Request · more actions",
+};
+
+export const RequestMenuPhone = {
+  ...scenario("request-menu", true),
+  name: "Request · more actions · phone",
+};
+
+export const Decision = { ...scenario("decision"), name: "Approval" };
+
+export const DecisionPhone = {
+  ...scenario("decision", true),
+  name: "Approval · phone",
+};
+
+export const ResultReview = {
+  ...scenario("result-review"),
+  name: "Result review",
+};
+
+export const ResultReviewPhone = {
+  ...scenario("result-review", true),
+  name: "Result review · phone",
+};
+
+export const KnowledgeReview = {
+  ...scenario("knowledge-review"),
+  name: "Knowledge review",
+};
+
+export const KnowledgeReviewPhone = {
+  ...scenario("knowledge-review", true),
+  name: "Knowledge review · phone",
+};
+
+export const StepUp = { ...scenario("step-up"), name: "Step-up approval" };
+
+export const StepUpPhone = {
+  ...scenario("step-up", true),
+  name: "Step-up approval · phone",
+};
+
+export const Refused = { ...scenario("refused"), name: "Decision refused" };
+
+export const RefusedPhone = {
+  ...scenario("refused", true),
+  name: "Decision refused · phone",
+};
+
+export const GoalAchieved = {
+  ...scenario("goal-achieved"),
+  name: "Goal · confirm achieved",
+};
+
+export const GoalAchievedPhone = {
+  ...scenario("goal-achieved", true),
+  name: "Goal · confirm achieved · phone",
+};
+
+export const GoalOffered = {
+  ...scenario("goal-offered"),
+  name: "Goal · offered ownership",
+};
+
+export const GoalOfferedPhone = {
+  ...scenario("goal-offered", true),
+  name: "Goal · offered ownership · phone",
+};
+
+export const GoalBlocked = {
+  ...scenario("goal-blocked"),
+  name: "Goal · blocked on you",
+};
+
+export const GoalBlockedPhone = {
+  ...scenario("goal-blocked", true),
+  name: "Goal · blocked on you · phone",
+};
+
+export const AskBefore = {
+  ...scenario("ask-before"),
+  name: "Approval · Ask before",
+};
+
+export const AskBeforePhone = {
+  ...scenario("ask-before", true),
+  name: "Approval · Ask before · phone",
+};
+
+export const WritingAnswer = {
+  ...scenario("writing-answer"),
+  name: "Write my own answer",
+};
+
+export const WritingAnswerPhone = {
+  ...scenario("writing-answer", true),
+  name: "Write my own answer · phone",
+};
+
+export const WrittenAnswer = {
+  ...scenario("written-answer"),
+  name: "Written answer recorded",
+};
+
+export const WrittenAnswerPhone = {
+  ...scenario("written-answer", true),
+  name: "Written answer recorded · phone",
+};
+
+export const DecliningApproval = {
+  ...scenario("declining-approval"),
+  name: "Decline approval form",
+};
+
+export const DecliningApprovalPhone = {
+  ...scenario("declining-approval", true),
+  name: "Decline approval form · phone",
+};
+
+export const ApprovalApproved = {
+  ...scenario("approval-approved"),
+  name: "Approval recorded",
+};
+
+export const ApprovalApprovedPhone = {
+  ...scenario("approval-approved", true),
+  name: "Approval recorded · phone",
+};
+
+export const ApprovalDeclined = {
+  ...scenario("approval-declined"),
+  name: "Approval declined",
+};
+
+export const ApprovalDeclinedPhone = {
+  ...scenario("approval-declined", true),
+  name: "Approval declined · phone",
+};
+
+export const DecliningKnowledge = {
+  ...scenario("declining-knowledge"),
+  name: "Decline Knowledge change form",
+};
+
+export const DecliningKnowledgePhone = {
+  ...scenario("declining-knowledge", true),
+  name: "Decline Knowledge change form · phone",
+};
+
+export const KnowledgeApproved = {
+  ...scenario("knowledge-approved"),
+  name: "Knowledge changes approved",
+};
+
+export const KnowledgeApprovedPhone = {
+  ...scenario("knowledge-approved", true),
+  name: "Knowledge changes approved · phone",
+};
+
+export const KnowledgeDeclined = {
+  ...scenario("knowledge-declined"),
+  name: "Knowledge changes declined",
+};
+
+export const KnowledgeDeclinedPhone = {
+  ...scenario("knowledge-declined", true),
+  name: "Knowledge changes declined · phone",
+};
+
+export const KnowledgeMixed = {
+  ...scenario("knowledge-mixed"),
+  name: "Knowledge changes approved and declined",
+};
+
+export const KnowledgeMixedPhone = {
+  ...scenario("knowledge-mixed", true),
+  name: "Knowledge changes approved and declined · phone",
+};
+
+export const RequestingResultChanges = {
+  ...scenario("requesting-result-changes"),
+  name: "Request result changes form",
+};
+
+export const RequestingResultChangesPhone = {
+  ...scenario("requesting-result-changes", true),
+  name: "Request result changes form · phone",
+};
+
+export const DecliningResult = {
+  ...scenario("declining-result"),
+  name: "Decline result form",
+};
+
+export const DecliningResultPhone = {
+  ...scenario("declining-result", true),
+  name: "Decline result form · phone",
+};
+
+export const ResultAccepted = {
+  ...scenario("result-accepted"),
+  name: "Result accepted",
+};
+
+export const ResultAcceptedPhone = {
+  ...scenario("result-accepted", true),
+  name: "Result accepted · phone",
+};
+
+export const ResultChangesRequested = {
+  ...scenario("result-changes-requested"),
+  name: "Result changes requested",
+};
+
+export const ResultChangesRequestedPhone = {
+  ...scenario("result-changes-requested", true),
+  name: "Result changes requested · phone",
+};
+
+export const ResultDeclined = {
+  ...scenario("result-declined"),
+  name: "Result declined",
+};
+
+export const ResultDeclinedPhone = {
+  ...scenario("result-declined", true),
+  name: "Result declined · phone",
+};
+
+export const KeepingGoalOpen = {
+  ...scenario("keeping-goal-open"),
+  name: "Not yet form",
+};
+
+export const KeepingGoalOpenPhone = {
+  ...scenario("keeping-goal-open", true),
+  name: "Not yet form · phone",
+};
+
+export const GoalConfirmed = {
+  ...scenario("goal-confirmed"),
+  name: "Goal confirmed achieved",
+};
+
+export const GoalConfirmedPhone = {
+  ...scenario("goal-confirmed", true),
+  name: "Goal confirmed achieved · phone",
+};
+
+export const GoalNotYet = {
+  ...scenario("goal-not-yet"),
+  name: "Goal left open",
+};
+
+export const GoalNotYetPhone = {
+  ...scenario("goal-not-yet", true),
+  name: "Goal left open · phone",
+};
+
+export const OwnershipAccepted = {
+  ...scenario("ownership-accepted"),
+  name: "Goal ownership accepted",
+};
+
+export const OwnershipAcceptedPhone = {
+  ...scenario("ownership-accepted", true),
+  name: "Goal ownership accepted · phone",
+};
+
+export const OwnershipDeclined = {
+  ...scenario("ownership-declined"),
+  name: "Goal ownership declined",
+};
+
+export const OwnershipDeclinedPhone = {
+  ...scenario("ownership-declined", true),
+  name: "Goal ownership declined · phone",
+};
+
+export const GoalUnblocked = {
+  ...scenario("goal-unblocked"),
+  name: "Goal unblocked",
+};
+
+export const GoalUnblockedPhone = {
+  ...scenario("goal-unblocked", true),
+  name: "Goal unblocked · phone",
+};
+
+function DepartingInbox() {
+  const [departed, setDeparted] = useState(false);
+  const [calls, setCalls] = useState<readonly string[]>([]);
+  const callsStarted = useRef(0);
+  const [beforeDeparture, setBeforeDeparture] = useState<number>();
+  return (
+    <div
+      onClick={(event) => {
+        if (
+          !(event.target instanceof Element) ||
+          !event.target.closest("[data-answer-option]")
+        )
+          return;
+        flushSync(() => {
+          setBeforeDeparture(callsStarted.current);
+          setDeparted(true);
+        });
+      }}
+    >
+      {!departed && (
+        <InboxStory
+          state="default"
+          initialRequest="R-31"
+          onDecisionAttempt={(subject, binding, answer) => {
+            callsStarted.current += 1;
+            setCalls((current) => [
+              ...current,
+              `${subject.namespaceId} · ${subject.spaceId ?? ""} · ${subject.id} · ${binding.targetId ?? ""} · ${String(binding.version)} · ${answer}`,
+            ]);
+          }}
+        />
+      )}
+      <output aria-label="Inbox departures">
+        {departed ? "Inbox closed" : "Inbox open"}
+      </output>
+      <output aria-label="Calls before departure">{beforeDeparture}</output>
+      <output aria-label="Accepted answer">{calls.join("\n")}</output>
+    </div>
+  );
+}
+
+export const AcceptedAnswerSurvivesUnmount: Story = {
+  ...scenario("default", false, "Accepted answer survives leaving Inbox"),
+  render: () => <DepartingInbox />,
+  play: async ({ canvas, userEvent }) => {
+    const answer = canvas.getByRole("button", {
+      name: /Use the Rule as written/i,
+    });
+    await expect(answer).toBeEnabled();
+    await userEvent.click(answer);
+    await expect(canvas.getByLabelText("Inbox departures")).toHaveTextContent(
+      "Inbox closed",
+    );
+    await expect(
+      canvas.getByLabelText("Calls before departure"),
+    ).toHaveTextContent(/^0$/);
+    await expect(canvas.getByLabelText("Accepted answer")).toHaveTextContent(
+      /^rowanfield · crew · R-31 · R-31 · 1 · Use the Rule as written$/,
+    );
+  },
+};
+
+function FoldedInbox() {
+  const [binding, setBinding] = useState<string>();
+  return (
+    <>
+      <InboxStory
+        state="folds"
+        onDecisionAttempt={(subject, decision) => {
+          setBinding(
+            [
+              subject.spaceId,
+              subject.id,
+              decision.targetId,
+              decision.version,
+            ].join(" · "),
+          );
+        }}
+      />
+      <output aria-label="Selected request binding">{binding}</output>
+    </>
+  );
+}
+
+export const FoldedRequestAnswer: Story = {
+  ...scenario("folds"),
+  name: "Answer a folded request",
+  render: () => <FoldedInbox />,
+  play: async ({ canvas, userEvent }) => {
+    const child = await canvas.findByRole("button", {
+      name: /translated FAQ/i,
+    });
+    await userEvent.click(child);
+    await expect(
+      await canvas.findByRole("heading", { name: /translated FAQ/i }),
+    ).toBeVisible();
+    await userEvent.click(canvas.getByRole("button", { name: /Include it/i }));
+    await expect(
+      await canvas.findByRole("button", { name: "Undo" }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByLabelText("Selected request binding"),
+    ).toHaveTextContent(/^crew · R-F12 · R-F12 · 1$/);
+    await userEvent.click(canvas.getByRole("button", { name: "Undo" }));
+    await expect(
+      await canvas.findByRole("button", { name: /Include it/i }),
+    ).toBeEnabled();
+  },
+};
+
+export const ConfirmResearchGoal: Story = {
+  ...scenario("goal-achieved", false, "Confirm the Research goal from Inbox"),
+  play: async ({ canvas, userEvent }) => {
+    await userEvent.click(
+      await canvas.findByRole("button", { name: /Confirm achieved/i }),
+    );
+    await expect(await canvas.findByText(/confirmed Achieved/i)).toBeVisible();
+    const goal = canvas.getByRole("link", { name: "G-2 Q4 customer stories" });
+    await expect(goal).toHaveAttribute(
+      "href",
+      routePath("goal", {
+        namespace: world.org.slug,
+        space: "research",
+        key: "G-2",
+      }),
+    );
+    await userEvent.click(goal);
+    await expect(
+      await canvas.findByRole("heading", { name: "Q4 customer stories" }),
+    ).toBeVisible();
+    await expect(
+      await canvas.findByText("Achieved", { exact: true }),
+    ).toBeVisible();
+  },
+};
+
+const firstQuestion = requests.find(({ id }) => id === "R-31");
+
+async function openQuestion({
+  canvas,
+  userEvent,
+}: Parameters<NonNullable<Story["play"]>>[0]) {
+  if (!firstQuestion) throw new Error("Missing the Crew question");
+  await userEvent.click(
+    await canvas.findByRole("button", {
+      name: new RegExp(
+        firstQuestion.question.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "i",
+      ),
+    }),
+  );
+}
+
+export const OpenQuestion: Story = {
+  ...scenario("default"),
+  name: "Waiting on you, questions and results, then open the question",
+  play: openQuestion,
+};
+
+export const OpenQuestionPhone: Story = {
+  ...scenario("default", true),
+  name: "Waiting on you on a phone, questions and results, then open the question",
+  play: openQuestion,
+};

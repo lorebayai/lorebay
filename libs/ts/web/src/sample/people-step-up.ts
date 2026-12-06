@@ -1,0 +1,594 @@
+import type { GoalConfirmation } from "../api/goal-confirmation";
+import type { InboxDecision } from "../api/requests";
+import { routePath } from "../routes";
+import type {
+  Person,
+  Relay,
+  StepUpAgent,
+  StepUpQuestion,
+  StepUpRequest,
+} from "../views/spaces/requests/step-up/model";
+import { stepUpChannel } from "../views/spaces/requests/step-up/model";
+import { knowledgeLinks } from "../views/spaces/knowledge/library/model";
+import type { OwnAgentApproval } from "../views/spaces/requests/own-agent-approval/model";
+import type { Target } from "../views/spaces/requests/request";
+import { agent, person, space, world } from "@lorebay/ui/story-data";
+import {
+  octoberPrintGate,
+  relayedRequest,
+  requests,
+  resolvedToday,
+  spaceHref,
+  stateRequests,
+} from "./inbox";
+import { knowledgeSample, projectLibrary, reviewFixture } from "./knowledge";
+
+function required<T>(value: T | undefined, key: string): T {
+  if (value === undefined) throw new Error(`Missing Step-up sample: ${key}`);
+  return value;
+}
+
+function actor(name: string): Person {
+  const match = required(
+    world.people.find(
+      ({ name: fullName }) => fullName.split(" ")[0] === name,
+    ) ?? person(name),
+    name,
+  );
+  return { name: match.name, initials: match.initial };
+}
+
+function agentActor(name: string): StepUpAgent & { kind: "agent" } {
+  const record = required(agent(name), name);
+  return {
+    name: record.name,
+    kind: "agent",
+    harness: record.harness,
+    tone: `tint-${String(record.tint) as "1" | "2" | "3"}`,
+    sponsor: record.sponsor,
+  };
+}
+
+export const stepUpLinks = {
+  inbox: routePath("inbox"),
+  members: routePath("members", { namespace: world.org.slug }),
+};
+
+function scopedTarget(target: Target): StepUpRequest["target"] {
+  return {
+    ...target,
+    space: required(space(target.spaceId), target.spaceId).name,
+    objectId: target.objectKey,
+  };
+}
+
+export const stepUpActor = {
+  name: world.me.name,
+  initials: world.me.initial,
+};
+const gate = required(
+  requests.find((request) => request.id === "R-33"),
+  "R-33",
+);
+const result = required(
+  requests.find((request) => request.id === "R-35"),
+  "R-35",
+);
+const goal = required(
+  stateRequests("goal-achieved", false, true).find(({ id }) => id === "R-41"),
+  "R-41",
+);
+const achievement = required(goal.achievement, goal.id);
+const ruleProposal = required(
+  reviewFixture("rule-approval").queue.find(({ id }) => id === "R-15"),
+  "R-15",
+);
+const rule = required(
+  ruleProposal.changes.find(({ id }) => id === "r15-rule"),
+  "r15-rule",
+);
+const ruleVersion = required(rule.revision, rule.id);
+const rulePreview = projectLibrary(
+  knowledgeSample("default").root,
+  [ruleProposal],
+  {
+    [rule.id]: { kind: "approved", revision: ruleVersion },
+  },
+);
+const ruleLink = required(
+  knowledgeLinks(rulePreview, `${spaceHref("crew")}/knowledge`).markdown[
+    rule.entryId
+  ],
+  rule.entryId,
+);
+const members = {
+  title: "Rowanfield Members",
+  href: stepUpLinks.members,
+  objectId: "priya",
+};
+const longEvidence: Readonly<Record<string, string>> = {
+  "C-1":
+    "Customer research interviews with signed approval for the final wording from each customer’s communications team",
+  "C-2":
+    "Editorial review notes comparing the full customer quotations with the recordings and transcript excerpts",
+  "C-3":
+    "Publication checklist showing each customer’s written approval, approved attribution, and scheduled publication date",
+};
+
+function goalDecision(claimed: boolean, worst: boolean, revised = false) {
+  const revision = revised ? 3 : claimed ? 2 : 1;
+  const asker = agentActor(goal.asker);
+  const checks: GoalConfirmation["checks"] = achievement.checks.map((check) => {
+    const evidence = {
+      label: worst ? (longEvidence[check.key] ?? check.proof) : check.proof,
+      href: check.href ?? null,
+      attached: null,
+    };
+    const finding = {
+      key: check.key,
+      wording:
+        revised && check.key === "C-2"
+          ? "Every published quote matches the signed interview notes"
+          : check.text,
+      state_line: `${check.by} · ${check.when}`,
+      source: check.by,
+    };
+    return claimed && check.claim
+      ? { ...finding, state: "claimed_pass", evidence: [evidence] }
+      : {
+          ...finding,
+          state: "passed",
+          evidence: [evidence],
+          corroboration: check.claim,
+        };
+  });
+  return {
+    id: goal.id,
+    namespace: world.org.slug,
+    requestKey: goal.id,
+    asker: worst
+      ? { ...asker, sponsor: world.worstCase.longNonLatinName }
+      : asker,
+    age: goal.age,
+    target: scopedTarget(goal.target),
+    claim: worst
+      ? "The account teams reviewed the interview transcripts, checked each quotation against the original recording, and confirmed in writing that we can publish the three customer stories. The supporting records include the approved wording and the dates for each customer’s review."
+      : undefined,
+    subject: {
+      kind: "goal",
+      title: "Confirm Q4 customer stories?",
+      confirm: "Confirm achieved",
+      consequence: "Takes Tide off this goal · tells 1 working task’s agent",
+      revision,
+      preview: {
+        revision,
+        checks,
+        effects: [achievement.effect],
+        spend: [achievement.spend],
+      },
+    },
+  } satisfies StepUpRequest;
+}
+
+const resultTaskId = required(result.target.objectKey, result.id);
+const resultVersion = 2;
+const goalId = required(goal.target.objectKey, goal.id);
+
+function stepUpAction(
+  operation: InboxDecision["operation"],
+  label: string,
+  bound: InboxDecision["bound"],
+): InboxDecision {
+  return {
+    operation,
+    label,
+    bound,
+    required_parts: [],
+    requires_step_up: true,
+    channel_limit: "step_up_page",
+  };
+}
+
+const ruleAgent = required(agent(ruleProposal.agent), ruleProposal.agent);
+const ruleSponsor = required(
+  world.people.find(({ name }) => name === ruleProposal.sponsor),
+  ruleProposal.sponsor,
+);
+const ruleBinding = {
+  spaceId: "crew",
+  requestId: ruleProposal.id,
+  batchKey: ruleProposal.id,
+  entryId: rule.entryId,
+  proposalId: rule.id,
+  hash: `${rule.id}:${ruleVersion}`,
+};
+const ruleDecision = {
+  proposal: ruleBinding.proposalId,
+  hash: ruleBinding.hash,
+};
+const ruleEntry = {
+  id: rule.entryId,
+  key: rule.entryId,
+  short_link: ruleLink.href,
+  path: ruleLink.href,
+};
+const ruleRequest = {
+  id: ruleProposal.id,
+  key: ruleProposal.id,
+  short_link: routePath("request", {
+    namespace: world.org.slug,
+    space: ruleBinding.spaceId,
+    key: ruleProposal.id,
+  }),
+};
+
+export const stepUpRecords = {
+  goal: goalDecision(false, false),
+  claimed: goalDecision(true, false),
+  claimedRevised: goalDecision(true, false, true),
+  worst: goalDecision(false, true),
+  gate: {
+    namespace: world.org.slug,
+    id: gate.id,
+    requestKey: gate.id,
+    asker: agentActor(gate.asker),
+    age: gate.age,
+    openedFrom: "Claude Code",
+    target: scopedTarget(gate.target),
+    claim: gate.question,
+    subject: {
+      kind: "gate",
+      title: "Approve the October print payment?",
+      confirm: `Approve ${gate.amount} to ${gate.payee}`,
+      consequence: "Tide can send the October print order.",
+      amount: required(gate.amount, gate.id),
+      payee: required(gate.payee, gate.id),
+      period: required(gate.approvalPeriod, gate.id),
+      gate: octoberPrintGate,
+    },
+  },
+  removal: {
+    namespace: world.org.slug,
+    id: "R-52",
+    requestKey: "R-52",
+    asker: agentActor("Lark"),
+    target: members,
+    claim: "Remove Priya Nair from Rowanfield.",
+    subject: {
+      kind: "removal",
+      title: "Approve Priya Nair’s removal?",
+      confirm: "Approve removing Priya Nair",
+      consequence: "Lark is told at its next call.",
+      access: [
+        "Priya loses access to Rowanfield now.",
+        "Priya’s work stays as a former member’s.",
+      ],
+      ends: [
+        { id: "agent", label: "1 agent", value: "Quill disconnects" },
+        { id: "pursuit", label: "1 pursuit", value: "Released" },
+        { id: "started-task", label: "1 started task", value: "Canceled" },
+        {
+          id: "planned-task",
+          label: "1 planned task",
+          value: "Returns to Planned",
+        },
+        { id: "task-request", label: "1 task request", value: "Withdrawn" },
+        { id: "personal-token", label: "1 personal token", value: "Ends" },
+        { id: "cli-sign-in", label: "1 CLI sign-in", value: "Ends" },
+      ],
+      successor: actor("jordan"),
+      succession: "Longest-serving remaining space Owner",
+      takesOver: [
+        { id: "goal", label: "1 goal", value: "Launch FAQ" },
+        {
+          id: "space-request",
+          label: "1 open space request",
+          value: "Crew copy review",
+        },
+      ],
+    },
+  },
+  result: {
+    namespace: world.org.slug,
+    id: result.id,
+    requestKey: result.id,
+    asker: agentActor(result.asker),
+    age: result.age,
+    openedFrom: "Claude Code",
+    target: scopedTarget(result.target),
+    subject: {
+      kind: "result",
+      title: "Accept version 2 of the Crew FAQ and emails?",
+      confirm: "Accept version 2",
+      consequence: "Accepting version 2 closes this review and tells Harbor.",
+      declineTitle: "Decline version 2 of the Crew FAQ and emails?",
+      changesTitle: "Request changes to version 2?",
+      taskId: resultTaskId,
+      boundVersion: resultVersion,
+      authority: {
+        taskId: resultTaskId,
+        requestId: result.id,
+        version: resultVersion,
+        decisions: [
+          stepUpAction("accept_task", "Accept version 2", {
+            task: resultTaskId,
+            version: resultVersion,
+          }),
+          stepUpAction("return_task", "Request changes", {
+            task: resultTaskId,
+            version: resultVersion,
+          }),
+          stepUpAction("decline_task", "Decline version 2", {
+            task: resultTaskId,
+            version: resultVersion,
+          }),
+        ],
+      },
+      result: {
+        kind: "result",
+        task: {
+          agent: {
+            id: required(agent(result.asker), result.asker).id,
+            name: result.asker,
+          },
+          result: {
+            version: resultVersion,
+            headline: required(result.result.name, result.id),
+            deliverables: world.files
+              .filter(({ directory }) => directory === resultTaskId)
+              .map((file) => ({
+                id: file.id,
+                key: file.name,
+                short_link: routePath("file", {
+                  namespace: world.org.slug,
+                  space: file.space,
+                  path: `${file.directory}/${file.name}`,
+                }),
+                name: file.name,
+                kind: "document",
+                role: "requested",
+                hidden: [],
+              })),
+            decisions: [],
+            verified: [],
+            open: [],
+            next: "Review answers 4 and 9 before support uses this copy.",
+            confidence: {
+              level: "medium",
+              reason: "The public help page still needs a review.",
+            },
+          },
+          verified_count: "2 of 3",
+          related_tasks: [],
+        },
+      },
+    },
+  },
+  rule: {
+    namespace: world.org.slug,
+    id: ruleProposal.id,
+    requestKey: ruleProposal.id,
+    asker: agentActor(ruleProposal.agent),
+    age: ruleProposal.age,
+    openedFrom: "Codex",
+    target: {
+      ...ruleLink,
+      section: "knowledge",
+      spaceId: ruleBinding.spaceId,
+      objectId: ruleBinding.entryId,
+      space: required(space(ruleBinding.spaceId), ruleBinding.spaceId).name,
+    },
+    claim: ruleProposal.rationale,
+    subject: {
+      kind: "rule",
+      title: "Add the Crew plan Rule?",
+      confirm: "Approve Rule change",
+      consequence: "This adds the Rule to Crew launch.",
+      change: {
+        before: rule.before,
+        after: rule.after,
+        version: ruleVersion,
+      },
+      knowledge: {
+        binding: ruleBinding,
+        decisions: [
+          stepUpAction(
+            "approve_knowledge",
+            "Approve Rule change",
+            ruleDecision,
+          ),
+          stepUpAction(
+            "decline_knowledge",
+            "Decline Rule change",
+            ruleDecision,
+          ),
+        ],
+        review: {
+          kind: "knowledge",
+          proposals: [
+            {
+              id: ruleBinding.proposalId,
+              title: rule.title,
+              request: ruleRequest,
+              entry: ruleEntry,
+              proposed_by: {
+                kind: "agent",
+                id: ruleAgent.id,
+                name: ruleAgent.name,
+                vendor: { name: ruleAgent.vendor, strength: "declared" },
+                for: { id: ruleSponsor.id, name: ruleSponsor.name },
+                at: "2026-11-25T10:42:00Z",
+              },
+              rationale: ruleProposal.rationale,
+              written_for: null,
+              state: "open",
+              out_of_date: false,
+              rule_change: true,
+              viewed: true,
+              complete: true,
+              placement: rule.placement,
+              similar: rule.similar ? [...rule.similar] : undefined,
+              effects: [...rule.effects, "Rules limit 72% → 74%."],
+              previousBody: rule.before,
+              change: {
+                hash: ruleBinding.hash,
+                entry: {
+                  path: ruleEntry.path,
+                  name: ruleLink.title,
+                  summary: rule.summary ?? ruleProposal.rationale,
+                  body: rule.after,
+                  rule: true,
+                  files: [],
+                },
+                folder: [ruleProposal.folder],
+                difference: rule.after.split("\n"),
+              },
+            },
+          ],
+        },
+      },
+      placement: rule.placement,
+      similar: rule.similar,
+      effects: [...rule.effects, "Rules limit 72% → 74%."],
+      declineTitle: "Decline the Crew plan Rule?",
+    },
+  },
+  goalChange: {
+    namespace: world.org.slug,
+    id: "R-54",
+    requestKey: "R-54",
+    asker: agentActor(goal.asker),
+    age: goal.age,
+    openedFrom: "Claude Code",
+    target: scopedTarget(goal.target),
+    claim:
+      "Use the signed interview notes so the check names the evidence reviewers should compare.",
+    subject: {
+      kind: "goal-change",
+      title: "Approve a change to a goal check?",
+      confirm: "Approve check change",
+      declineTitle: "Decline the check change?",
+      consequence: "Tide gets your decision at its next call.",
+      proposalId: "R-54",
+      boundVersion: 1,
+      termsVersion: 2,
+      decisions: [
+        stepUpAction("approve_goal", "Approve check change", {
+          goal: goalId,
+          version: 1,
+        }),
+        stepUpAction("decline_goal", "Decline the check change", {
+          goal: goalId,
+        }),
+      ],
+      review: {
+        kind: "goal",
+        change: {
+          id: "R-54",
+          title: "Approve a change to a goal check?",
+          proposed_by: {
+            agent: {
+              id: required(agent(goal.asker), goal.asker).id,
+              name: goal.asker,
+              vendor: {
+                name: required(agent(goal.asker), goal.asker).vendor,
+                strength: "declared",
+              },
+            },
+            for: { id: world.me.person, name: world.me.name },
+            at: "2026-11-25T10:42:00Z",
+          },
+          version: 1,
+          rationale:
+            "Use the signed interview notes so the check names the evidence reviewers should compare.",
+          fields: [
+            {
+              field: "C-2",
+              before: required(
+                achievement.checks.find(({ key }) => key === "C-2"),
+                "C-2",
+              ).text,
+              after: "Every published quote matches the signed interview notes",
+              tag: null,
+            },
+          ],
+          effects: ["C-2’s wording changes, so Tide’s pass on it clears."],
+          preview: {
+            health: null,
+            reason: "Check wording changed.",
+            checks: [{ key: "C-2", state: "not_checked" }],
+          },
+        },
+      },
+    },
+  },
+} satisfies Record<string, StepUpRequest>;
+
+export const stepUpQuestion: StepUpQuestion = {
+  id: relayedRequest.id,
+  namespace: world.org.slug,
+  version: relayedRequest.submittedVersion ?? 1,
+  requestKey: relayedRequest.id,
+  asker: agentActor(relayedRequest.asker),
+  age: relayedRequest.age,
+  target: scopedTarget(relayedRequest.target),
+  title: relayedRequest.question,
+  options: required(relayedRequest.options, relayedRequest.id),
+};
+
+const resolved = required(
+  resolvedToday.find(({ request }) => request.id === stepUpQuestion.id),
+  stepUpQuestion.id,
+);
+const relayer = required(resolved.relayedBy, stepUpQuestion.id);
+const relayTime = new Date(Date.UTC(2026, 10, 25, 15, -resolved.minutes));
+
+export const stepUpRelay: Relay = {
+  actor: stepUpActor,
+  decisionId: `${stepUpQuestion.id}:relay`,
+  agent: agentActor(relayer),
+  tool: required(agent(relayer), relayer).vendor,
+  time: new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "UTC",
+  }).format(relayTime),
+  dateTime: relayTime.toISOString(),
+  reply: required(resolved.reply, stepUpQuestion.id),
+  reading: resolved.answer,
+};
+
+export function stepUpReceipt(
+  request: StepUpRequest,
+  title: string,
+  detail?: string,
+) {
+  return {
+    title,
+    actor: stepUpActor,
+    channel: stepUpChannel(request.openedFrom),
+    time: "10:42",
+    detail,
+  };
+}
+
+export function ownAgentStepUp(
+  approval: OwnAgentApproval,
+  namespace: string,
+  namespaceTitle: string,
+): StepUpRequest {
+  const { asker } = approval;
+  return {
+    id: approval.id,
+    requestKey: approval.requestKey,
+    asker: { kind: "agent", ...asker },
+    age: approval.age,
+    openedFrom: "Claude Code",
+    namespace,
+    target: {
+      title: namespaceTitle,
+      href: routePath("namespace", { namespace }),
+    },
+    subject: { kind: "own-agent", approval },
+  };
+}
