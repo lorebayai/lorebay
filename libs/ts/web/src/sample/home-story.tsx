@@ -178,6 +178,20 @@ function keepDecisions(key: string, next: Decisions) {
   }
 }
 
+function reviewReceiptReason(details?: DecisionDetails) {
+  if (details?.reason !== undefined) return details.reason;
+  switch (details?.reasonChoice) {
+    case "not_needed":
+      return "Not needed";
+    case "wrong_approach":
+      return "Wrong approach";
+    case "duplicate":
+      return details.reasonText
+        ? `Duplicate of ${details.reasonText}`
+        : undefined;
+  }
+}
+
 function readLayout(key: string, fallback: HomeLayout): HomeLayout {
   try {
     const stored = new URLSearchParams(sessionStorage.getItem(key) ?? "");
@@ -412,7 +426,7 @@ function HomeScenario({
       receipt: [
         `${verb} ${label}`,
         details?.version ? `version ${String(details.version)}` : undefined,
-        details?.reason,
+        reviewReceiptReason(details),
       ]
         .filter(Boolean)
         .join(" · "),
@@ -833,7 +847,7 @@ function HomeScenario({
                 phone={phone}
                 onNavigate={navigate}
                 onClose={onClose}
-                onVerdict={(verdict, version, reason) => {
+                onVerdict={(verdict, version, reason, details) => {
                   review(
                     request,
                     verdict === "accepted"
@@ -842,7 +856,7 @@ function HomeScenario({
                         ? "Declined"
                         : "Changes requested",
                     request.target.title,
-                    { version, reason },
+                    { ...details, version, reason: reason ?? details?.reason },
                   );
                 }}
               />

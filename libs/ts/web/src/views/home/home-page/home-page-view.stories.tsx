@@ -325,6 +325,135 @@ export const RequestReviewPhone: Story = {
   ...story("request-review", true),
   name: "Focused · result review on a phone",
 };
+const homeReviewStorage = "home-story:request-review";
+
+function isolateHomeReview() {
+  const previous = sessionStorage.getItem(homeReviewStorage);
+  sessionStorage.removeItem(homeReviewStorage);
+  return () => {
+    if (previous === null) sessionStorage.removeItem(homeReviewStorage);
+    else sessionStorage.setItem(homeReviewStorage, previous);
+  };
+}
+
+async function selectDeclineReason(
+  body: HTMLElement,
+  reason: "Not needed" | "Wrong approach" | "Duplicate of T-n",
+  userClick: (element: Element) => Promise<void>,
+) {
+  const page = within(body);
+  const review = within(
+    await page.findByRole("dialog", { name: "Review result" }),
+  );
+  await expect(
+    await review.findByRole("button", { name: "Accept version 2" }),
+  ).toBeVisible();
+  await userClick(review.getByRole("button", { name: "Decline…" }));
+  await userClick(await review.findByRole("combobox", { name: "Reason" }));
+  await userClick(await page.findByRole("option", { name: reason }));
+  return review;
+}
+
+async function expectHomeReviewReceipt(
+  body: HTMLElement,
+  result: "accepted" | "declined",
+  receipt: string,
+) {
+  const page = within(body);
+  await expect(await page.findByText(receipt, { exact: true })).toBeVisible();
+  await expect(
+    page.queryByRole("dialog", { name: "Review result" }),
+  ).not.toBeInTheDocument();
+  await waitFor(async () => {
+    const stored = new URLSearchParams(
+      sessionStorage.getItem(homeReviewStorage) ?? "",
+    );
+    await expect(stored.getAll("resolved")).toEqual(["R-35"]);
+    await expect(stored.get("result")).toBe(result);
+    await expect(stored.get("receipt")).toBe(receipt);
+  });
+}
+
+function declineCrewReview(
+  reason: "Not needed" | "Wrong approach",
+): NonNullable<Story["play"]> {
+  return async ({ canvasElement, userEvent }) => {
+    const body = canvasElement.ownerDocument.body;
+    const review = await selectDeclineReason(body, reason, userEvent.click);
+    await userEvent.click(
+      review.getByRole("button", { name: "Decline result" }),
+    );
+    await expectHomeReviewReceipt(
+      body,
+      "declined",
+      `Declined Crew FAQ and emails · version 2 · ${reason}`,
+    );
+  };
+}
+
+export const ResultReviewDeclinedNotNeeded: Story = {
+  ...story("request-review"),
+  name: "Decline the Crew result as not needed",
+  beforeEach: isolateHomeReview,
+  play: declineCrewReview("Not needed"),
+};
+
+export const ResultReviewDeclinedWrongApproach: Story = {
+  ...story("request-review"),
+  name: "Decline the Crew result for the wrong approach",
+  beforeEach: isolateHomeReview,
+  play: declineCrewReview("Wrong approach"),
+};
+
+export const ResultReviewDuplicateRefused: Story = {
+  ...story("request-review"),
+  name: "Home review refuses a duplicate without task authority",
+  beforeEach: isolateHomeReview,
+  async play({ canvasElement, userEvent }) {
+    const review = await selectDeclineReason(
+      canvasElement.ownerDocument.body,
+      "Duplicate of T-n",
+      userEvent.click,
+    );
+    await userEvent.type(
+      await review.findByRole("textbox", { name: "Duplicate task key" }),
+      "T-22",
+    );
+    await userEvent.click(
+      review.getByRole("button", { name: "Decline result" }),
+    );
+    await expect(await review.findByRole("alert")).toHaveTextContent(
+      "Choose a reason and enter another task in this space for a duplicate.",
+    );
+    const stored = new URLSearchParams(
+      sessionStorage.getItem(homeReviewStorage) ?? "",
+    );
+    await expect(stored.getAll("resolved")).toEqual([]);
+    await expect(stored.get("result")).toBeNull();
+  },
+};
+
+export const ResultReviewAccepted: Story = {
+  ...story("request-review"),
+  name: "Accept the current Crew result from Home",
+  beforeEach: isolateHomeReview,
+  async play({ canvasElement, userEvent }) {
+    const body = canvasElement.ownerDocument.body;
+    const page = within(body);
+    const review = within(
+      await page.findByRole("dialog", { name: "Review result" }),
+    );
+    await userEvent.click(
+      await review.findByRole("button", { name: "Accept version 2" }),
+    );
+    await expectHomeReviewReceipt(
+      body,
+      "accepted",
+      "Accepted Crew FAQ and emails · version 2",
+    );
+  },
+};
+
 export const KnowledgeReview: Story = {
   ...story("knowledge-review"),
   name: "Focused · Knowledge review",

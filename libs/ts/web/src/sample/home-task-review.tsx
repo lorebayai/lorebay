@@ -8,6 +8,7 @@ import { TaskReviewSheet } from "../views/spaces/tasks/task-page/task-review-she
 import type {
   Mode,
   TabId,
+  TaskPageViewProps,
   Verdict,
 } from "../views/spaces/tasks/task-page/use-task";
 import { useContext, useState } from "react";
@@ -27,7 +28,7 @@ export function HomeTaskReview({
   phone: boolean;
   onClose: () => void;
   onNavigate: (href: string) => void;
-  onVerdict: (verdict: Verdict, version: number, reason?: string) => void;
+  onVerdict: (...decision: Parameters<TaskPageViewProps["onVerdict"]>) => void;
 }) {
   const scope = useContext(SampleRouteScope);
   const writable = useSpaceStoryReader()?.writable ?? true;
@@ -108,9 +109,9 @@ export function HomeTaskReview({
       onLatest={() => {
         setVersion(sample.version);
       }}
-      onVerdict={(verdict, readVersion, reason) => {
+      onVerdict={(verdict, readVersion, reason, details) => {
         if (!result || readVersion !== sample.version) return false;
-        onVerdict(verdict, readVersion, reason);
+        onVerdict(verdict, readVersion, reason, details);
         onClose();
         return true;
       }}
