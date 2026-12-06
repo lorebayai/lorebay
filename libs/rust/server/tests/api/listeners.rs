@@ -10,6 +10,7 @@ use lorebay_config::{SectionSources, SectionsError};
 use lorebay_http::{ClientIp, ListenerKind, internal_only};
 use lorebay_jobs::ProcessRole;
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
+use lorebay_types::Surface;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -324,14 +325,16 @@ async fn internal_route_is_unreachable_on_the_public_listener() {
     let routes = [(Listener::Internal, "/help"), (Listener::Public, "/docs")]
         .into_iter()
         .map(|(listener, path)| {
+            let plain = Router::new().route("/plain", get(|| async { "plain" }));
+            let router = match listener {
+                Listener::Internal => plain.route("/private", get(|| async { "private" })),
+                Listener::Public => plain.merge(private.clone()),
+            };
             HostRoute::builder()
                 .listener(listener)
                 .path(path)
-                .router(
-                    Router::new()
-                        .route("/plain", get(|| async { "plain" }))
-                        .merge(private.clone()),
-                )
+                .surface((listener == Listener::Internal).then_some(Surface("web_api")))
+                .router(router)
                 .build()
         })
         .collect();

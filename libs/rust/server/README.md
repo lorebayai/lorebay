@@ -90,4 +90,6 @@ response field `exit_code: 7`, before method, media-type or body checks.
 They verify a sent bearer first where a verifier exists; no credential and
 no-verifier groups answer 501 directly. `internal_only` from `lorebay-http`
 confines OSS routes to Internal and needs an outer `apply_problems` to
-render its refusal body. Health stays ungated.
+render its refusal body. A `HostRoute` with a surface must not contain
+`internal_only` routes; use `HostRoute.listener = Listener::Internal` when
+the host route must be Internal-only. Health stays ungated.

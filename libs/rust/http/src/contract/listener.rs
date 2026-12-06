@@ -100,6 +100,7 @@ pub fn apply_listener<S: Clone + Send + Sync + 'static>(
 }
 
 /// Refuses requests outside Internal, including missing classes; wrap in `apply_problems` to render refusals.
+/// Do not use inside a `HostRoute` with a surface; select its Internal listener instead.
 pub fn internal_only<S: Clone + Send + Sync + 'static>(router: Router<S>) -> Router<S> {
     router
         .method_not_allowed_fallback(|request: Request| async move {
