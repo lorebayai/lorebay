@@ -21,7 +21,7 @@ impl DatabaseTransactions for Transactions {
     fn commit_write<'a>(
         &'a self,
         transaction: DatabaseTransaction,
-        _record: Option<WriteRecord<'a>>,
+        _records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move { Ok(self.0.commit_write(transaction).await?) })
     }

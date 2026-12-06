@@ -104,6 +104,17 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Library
 
+- **Breaking:** `WriteOperation` is exhaustive; `ChangeTenant` and
+  `ChangePerson`, with `change_tenant` and `change_person`, replace the
+  rename operations and functions without aliases.
+- **Breaking:** Operation records carry the target `WriteScope`, common
+  space and per-object `Refs`, retaining containment and versions.
+  `DatabaseTransactions::commit_write` receives every ordered record.
+  `LibraryState::finish_write` commits a handed transaction through that
+  adapter, then performs its pending file deletions. Hosts pass an empty
+  collection when no Core operation changed data.
+- **Breaking:** Unchanged tenant, person and task reports commit no
+  record. Real result versions and state transitions still record.
 - `begin_org_write` starts a bounded write that serializes org bootstrap
   and person creation per database until commit or rollback.
 - **Breaking:** `OrgDirectory::bootstrap` takes the library and database

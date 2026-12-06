@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::{space, space_person_request as person_request};
 use crate::operation::OperationAccess;
+use crate::operation::object_refs;
 use crate::repository::{KnowledgeRepository, PersonRequestRepository, SpaceRepository};
 use crate::{Caller, LibraryState, OperationHandle, Write, WriteOperation};
 
@@ -140,6 +141,10 @@ async fn submit_request(
     if wait && let Some((id, _)) = &task {
         wait_for_request(write, caller, id, &model.id.to_string(), number).await?;
     }
+    let mut refs = vec![object_refs("request", model.id, Some(model.space_id))];
+    if wait && let Some(id) = model.from_task_id {
+        refs.push(object_refs("task", id, Some(model.space_id)));
+    }
     PersonRequestRepository::builder()
         .connection(write.transaction())
         .build()
@@ -147,7 +152,7 @@ async fn submit_request(
         .await?;
     let result =
         person_request_result(&caller.tenant_id, write.handle(), &space_id, number).await?;
-    write.record(WriteOperation::SubmitPersonRequest, Some(space_id.clone()));
+    write.record(WriteOperation::SubmitPersonRequest, &caller.tenant_id, refs);
     Ok((
         SubmittedPersonRequest {
             person_request: result,

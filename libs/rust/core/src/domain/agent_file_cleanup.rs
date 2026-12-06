@@ -138,7 +138,7 @@ async fn cleanup_batch(
                 .acknowledge(file.id)
                 .await?;
             if deleted {
-                write.record(kind.operation(), None);
+                write.record_system(kind.operation(), Vec::new());
             }
             Ok(())
         })
@@ -203,7 +203,7 @@ async fn abandoned_batch(
         let changed = !locations.is_empty();
         let result = save_batch(transaction, progress, locations).await?;
         if changed {
-            write.record(kind.operation(), None);
+            write.record_system(kind.operation(), Vec::new());
         }
         Ok(result)
     })

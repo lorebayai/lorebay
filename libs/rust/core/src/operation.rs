@@ -10,9 +10,11 @@ use http::HeaderMap;
 use sea_orm::DatabaseTransaction;
 use tokio::sync::Mutex;
 use typed_builder::TypedBuilder;
+use uuid::Uuid;
 
 use crate::{
-    CallerError, FileStorage, OperationWriteRecord, PendingFileDeletions, SpaceRole, WriteOutcome,
+    CallerError, FileStorage, OperationWriteRecord, PendingFileDeletions, RecordRef, Refs,
+    SpaceRole, WriteOutcome,
 };
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -58,7 +60,7 @@ pub trait DatabaseTransactions: Send + Sync {
     fn commit_write<'a>(
         &'a self,
         transaction: DatabaseTransaction,
-        record: Option<WriteRecord<'a>>,
+        records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, InterfaceResult<()>>;
 
     fn abandon_write(&self, transaction: DatabaseTransaction)
@@ -144,10 +146,31 @@ impl LibraryState {
                 return Err(error);
             }
         };
-        let record = outcome.records.first().map(OperationWriteRecord::as_record);
-        self.database.commit_write(transaction, record).await?;
-        self.delete_committed_files(outcome.pending_deletions).await;
+        self.finish_write(
+            transaction,
+            &outcome.records,
+            Some(outcome.pending_deletions),
+        )
+        .await?;
         Ok(outcome.value)
+    }
+
+    /// Commits the host's original transaction, then performs its pending byte deletions.
+    pub async fn finish_write(
+        &self,
+        transaction: DatabaseTransaction,
+        records: &[OperationWriteRecord],
+        pending: Option<PendingFileDeletions>,
+    ) -> InterfaceResult<()> {
+        let records: Vec<_> = records
+            .iter()
+            .map(OperationWriteRecord::as_record)
+            .collect();
+        self.database.commit_write(transaction, &records).await?;
+        if let Some(pending) = pending {
+            self.delete_committed_files(pending).await;
+        }
+        Ok(())
     }
 
     /// The product owns commit/rollback and must roll back on error.
@@ -338,14 +361,29 @@ impl Write<'_> {
         Ok(())
     }
 
-    pub(crate) fn record(&mut self, operation: WriteOperation, space_id: Option<String>) {
+    pub(crate) fn record(&mut self, operation: WriteOperation, tenant: &str, refs: Vec<Refs>) {
+        self.record_scoped(operation, WriteScope::Tenant(tenant.to_owned()), refs);
+    }
+
+    pub(crate) fn record_system(&mut self, operation: WriteOperation, refs: Vec<Refs>) {
+        self.record_scoped(operation, WriteScope::SystemCleanup, refs);
+    }
+
+    fn record_scoped(&mut self, operation: WriteOperation, scope: WriteScope, refs: Vec<Refs>) {
+        let space_id = refs
+            .first()
+            .and_then(|refs| refs.space_id)
+            .filter(|id| refs.iter().all(|refs| refs.space_id == Some(*id)))
+            .map(|id| id.to_string());
         if let (WriteOperation::CreateSpace, Some(id)) = (operation, space_id.as_ref()) {
             self.created_spaces.insert(id.clone());
         }
         self.records.push(OperationWriteRecord {
             operation,
-            caller: self.caller.take(),
+            caller: self.caller.clone(),
+            scope,
             space_id,
+            refs,
         });
         self.progress = WriteProgress::Completed;
     }
@@ -401,14 +439,15 @@ impl Write<'_> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
 pub enum WriteOperation {
     AddCheckpoint,
     AddPerson,
     ApprovePersonRequest,
     ChangeKnowledgeEntry,
+    ChangePerson,
     ChangeSpace,
     ChangeTask,
+    ChangeTenant,
     ClaimTask,
     CompleteAgentFile,
     CreateKnowledgeEntry,
@@ -426,11 +465,15 @@ pub enum WriteOperation {
     RemoveAbandonedAgentFiles,
     RemoveOrphanedFiles,
     RemovePerson,
-    RenamePerson,
-    RenameTenant,
     RevisePersonRequest,
     RollBackKnowledgeEntry,
     SubmitPersonRequest,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum WriteScope {
+    SystemCleanup,
+    Tenant(String),
 }
 
 #[derive(Clone, Debug, TypedBuilder)]
@@ -438,11 +481,24 @@ pub enum WriteOperation {
 pub struct WriteRecord<'a> {
     pub operation: WriteOperation,
     pub caller: Option<&'a Caller>,
+    pub scope: &'a WriteScope,
     pub space_id: Option<String>,
+    pub refs: &'a [Refs],
 }
 
 enum WriteProgress {
     Completed,
     Empty,
     Pending,
+}
+
+pub(crate) fn object_refs(kind: &str, id: Uuid, space_id: Option<Uuid>) -> Refs {
+    Refs::builder()
+        .space_id(space_id)
+        .record(Some(object_ref(kind, id)))
+        .build()
+}
+
+pub(crate) fn object_ref(kind: &str, id: Uuid) -> RecordRef {
+    RecordRef::builder().kind(kind).id(id).build()
 }

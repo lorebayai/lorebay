@@ -1,17 +1,25 @@
 use lorebay_core::{
-    WriteOperation, add_checkpoint, complete_agent_file, create_task, delete_agent_file,
+    CreatedTask, LibraryState, RecordRef, Refs, WriteOperation, WriteOutcome, WriteScope,
+    add_checkpoint, complete_agent_file, create_task, delete_agent_file, delete_checkpoint,
     list_tasks, plan_task, prepare_agent_file_completion, read_space, register_agent_file,
     remove_orphaned_files,
 };
+use std::slice::from_ref;
 use std::{sync::Arc, time::Duration};
 
-use sea_orm::{SqliteTransactionMode, TransactionOptions, TransactionTrait};
+use sea_orm::sea_query::{Alias, Expr, ExprTrait, Query};
+use sea_orm::{
+    ConnectionTrait, DatabaseTransaction, Order, SqliteTransactionMode, TransactionOptions,
+    TransactionTrait,
+};
 use tokio::sync::{Notify, mpsc, oneshot};
 use tokio::time::timeout;
+use uuid::Uuid;
 
 use super::helpers::{
-    Gates, SPACE, TIMEOUT, agent_file_input, backend_pid, complete, filters, finish_registration,
-    new_space, page, register, target, title, with_postgres, with_sqlite,
+    Fixture, Gates, Pause, Records, SPACE, TIMEOUT, agent_file_input, backend_pid, complete,
+    filters, finish_registration, new_space, page, register, target, title, with_postgres,
+    with_sqlite,
 };
 
 const BEGIN_BLOCKED: Duration = Duration::from_millis(200);
@@ -125,114 +133,47 @@ async fn run_write_in_transaction_rejects_caught_registration_error() {
 
 #[tokio::test]
 async fn run_write_in_transaction_returns_records_for_each_operation() {
-    with_postgres(async |fixture| {
-        let transaction = fixture.database.begin().await.unwrap();
-        let outcome = fixture
-            .state
-            .run_write_in_transaction(&transaction, async |write| {
-                let (_, space) = new_space(write, &fixture.person).await?;
-                let planned = plan_task(write, &fixture.person, SPACE, title("Planned")).await?;
-                let started = create_task(write, &fixture.agent, SPACE, title("Started")).await?;
-                Ok::<_, anyhow::Error>((space, planned, started))
-            })
-            .await
-            .unwrap();
-        let (space, planned, started) = &outcome.value;
-        assert_eq!(planned.key, "TK-1");
-        assert_eq!(started.key, "TK-2");
-        assert_eq!(outcome.records.len(), 3);
-        let operations = [
-            WriteOperation::CreateSpace,
-            WriteOperation::CreateTask,
-            WriteOperation::CreateTask,
-        ];
-        let people = [&fixture.person, &fixture.person, &fixture.agent];
-        for ((record, operation), caller) in outcome.records.iter().zip(operations).zip(people) {
-            let record = record.as_record();
-            assert_eq!(record.operation, operation);
-            let actual = record.caller.unwrap();
-            assert_eq!(actual.person_id, caller.person_id);
-            assert_eq!(actual.agent_name, caller.agent_name);
-            assert_eq!(actual.tenant_id, caller.tenant_id);
-            assert_eq!(record.space_id.as_deref(), Some(space.id.as_str()));
-        }
-        transaction.commit().await.unwrap();
-        fixture
-            .state
-            .delete_committed_files(outcome.pending_deletions)
-            .await;
-        assert_eq!(fixture.storage.deletes(), 0);
-        assert_eq!(
-            list_tasks(
-                &fixture.state,
-                &fixture.person,
-                SPACE,
-                page(),
-                filters(None)
-            )
-            .await
-            .unwrap()
-            .items
-            .len(),
-            2
-        );
-        assert_eq!(fixture.read(planned).await.task.key, planned.key);
-        assert_eq!(fixture.read(started).await.task.key, started.key);
-    })
-    .await;
+    with_postgres(async |fixture| ordered_records(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify the adapter commit payload"
+)]
+async fn ordered_records(fixture: &Fixture) {
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    let transaction = fixture.database.begin().await.unwrap();
+    let outcome = state
+        .run_write_in_transaction(&transaction, async |write| {
+            let (_, space) = new_space(write, &fixture.person).await?;
+            let planned = plan_task(write, &fixture.person, SPACE, title("Planned")).await?;
+            let started = create_task(write, &fixture.agent, SPACE, title("Started")).await?;
+            Ok::<_, anyhow::Error>((space, planned, started))
+        })
+        .await
+        .unwrap();
+    let (space, planned, started) = &outcome.value;
+    assert_eq!(planned.key, "TK-1");
+    assert_eq!(started.key, "TK-2");
+    assert_eq!(outcome.records.len(), 3);
+    assert!(records.lock().unwrap().is_empty());
+    state
+        .finish_write(
+            transaction,
+            &outcome.records,
+            Some(outcome.pending_deletions),
+        )
+        .await
+        .unwrap();
+    assert_ordered_records(fixture, &records, &space.id).await;
+    assert_eq!(fixture.storage.deletes(), 0);
+    assert_committed_tasks(fixture, planned, started).await;
 }
 
 #[tokio::test]
 async fn run_write_in_transaction_preserves_files_until_product_commits() {
-    with_postgres(async |fixture| {
-        fixture.space().await;
-        let task = fixture.task("Deferred deletion").await;
-        let file = register(&fixture.state, &fixture.agent, &task).await;
-        let location = fixture.storage.upload(&file, b"result");
-        complete(&fixture.state, &fixture.agent, target(&task), &file.key)
-            .await
-            .unwrap();
-        let transaction = fixture.database.begin().await.unwrap();
-        let outcome = fixture
-            .state
-            .run_write_in_transaction(&transaction, async |write| {
-                delete_agent_file(write, &fixture.person, target(&task), &file.key).await
-            })
-            .await
-            .unwrap();
-        assert!(fixture.storage.contains(&location, b"result"));
-        assert_eq!(fixture.read(&task).await.files.len(), 1);
-        transaction.rollback().await.unwrap();
-        drop(outcome);
-        assert!(fixture.storage.contains(&location, b"result"));
-        assert_eq!(fixture.storage.deletes(), 0);
-        assert_eq!(fixture.read(&task).await.files.len(), 1);
-        fixture.storage.age();
-        assert_eq!(
-            remove_orphaned_files(&fixture.state).await.unwrap().removed,
-            0
-        );
-        assert!(fixture.storage.contains(&location, b"result"));
-        let transaction = fixture.database.begin().await.unwrap();
-        let outcome = fixture
-            .state
-            .run_write_in_transaction(&transaction, async |write| {
-                delete_agent_file(write, &fixture.person, target(&task), &file.key).await
-            })
-            .await
-            .unwrap();
-        assert!(fixture.storage.contains(&location, b"result"));
-        transaction.commit().await.unwrap();
-        assert!(fixture.read(&task).await.files.is_empty());
-        assert!(fixture.storage.contains(&location, b"result"));
-        fixture
-            .state
-            .delete_committed_files(outcome.pending_deletions)
-            .await;
-        assert!(!fixture.storage.contains(&location, b"result"));
-        assert_eq!(fixture.storage.deletes(), 1);
-    })
-    .await;
+    with_postgres(async |fixture| handed_files(fixture, fixture).await).await;
 }
 
 #[tokio::test]
@@ -528,4 +469,294 @@ async fn run_write_in_transaction_commits_new_space_when_sqlite_writer_waits() {
         );
     })
     .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions require complete committed references"
+)]
+async fn assert_ordered_records(fixture: &Fixture, records: &Records, space: &str) {
+    let (space_id, tasks) = persisted_ids(fixture).await;
+    assert_eq!(tasks.len(), 2);
+    assert_eq!(space_id.to_string(), space);
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), 1);
+    assert_eq!(committed[0].len(), 3);
+    for ((record, (kind, id)), caller) in committed[0]
+        .iter()
+        .zip([("space", space_id), ("task", tasks[0]), ("task", tasks[1])])
+        .zip([&fixture.person, &fixture.person, &fixture.agent])
+    {
+        assert_eq!(
+            record.operation,
+            if kind == "space" {
+                WriteOperation::CreateSpace
+            } else {
+                WriteOperation::CreateTask
+            }
+        );
+        let actual = record.caller.as_ref().unwrap();
+        assert_eq!(actual.person_id, caller.person_id);
+        assert_eq!(actual.agent_name, caller.agent_name);
+        assert_eq!(actual.tenant_id, caller.tenant_id);
+        assert_eq!(record.scope, WriteScope::Tenant(caller.tenant_id.clone()));
+        assert_eq!(record.space_id.as_deref(), Some(space));
+        assert_eq!(record.refs, [expected_ref(kind, id, space_id)]);
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads the committed space and both tasks"
+)]
+async fn assert_committed_tasks(fixture: &Fixture, planned: &CreatedTask, started: &CreatedTask) {
+    assert_eq!(
+        list_tasks(
+            &fixture.state,
+            &fixture.person,
+            SPACE,
+            page(),
+            filters(None)
+        )
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|task| task.key)
+        .collect::<Vec<_>>(),
+        [started.key.clone(), planned.key.clone()]
+    );
+}
+
+#[tokio::test]
+async fn run_write_in_transaction_returns_records_for_each_operation_sqlite() {
+    with_sqlite(async |fixture, _| ordered_records(fixture).await).await;
+}
+
+#[tokio::test]
+async fn run_write_in_transaction_preserves_files_until_product_commits_sqlite() {
+    with_sqlite(async |fixture, other| handed_files(fixture, other).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reads actual committed object identities"
+)]
+async fn persisted_ids(fixture: &Fixture) -> (Uuid, Vec<Uuid>) {
+    let space = fixture
+        .database
+        .query_one(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("space"))
+                .and_where(
+                    Expr::col(Alias::new("tenant_id"))
+                        .eq(Uuid::parse_str(&fixture.person.tenant_id).unwrap()),
+                ),
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index::<Uuid>(0)
+        .unwrap();
+    let tasks = fixture
+        .database
+        .query_all(
+            Query::select()
+                .column(Alias::new("id"))
+                .from(Alias::new("space_task"))
+                .and_where(Expr::col(Alias::new("space_id")).eq(space))
+                .order_by(Alias::new("number"), Order::Asc),
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.try_get_by_index(0).unwrap())
+        .collect();
+    (space, tasks)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario prepares a handed file deletion without committing"
+)]
+async fn pending_delete(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    key: &str,
+) -> (DatabaseTransaction, WriteOutcome<()>) {
+    let transaction = fixture.database.begin().await.unwrap();
+    let outcome = state
+        .run_write_in_transaction(&transaction, async |write| {
+            delete_agent_file(write, &fixture.person, target(task), key).await
+        })
+        .await
+        .unwrap();
+    (transaction, outcome)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies rollback and finalizer boundaries on one task"
+)]
+async fn handed_files(fixture: &Fixture, observer: &Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Deferred deletion").await;
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    checkpoint_records(fixture, &state, &task, &records).await;
+    records.lock().unwrap().clear();
+    let file = register(&fixture.state, &fixture.agent, &task).await;
+    let location = fixture.storage.upload(&file, b"result");
+    complete(&fixture.state, &fixture.agent, target(&task), &file.key)
+        .await
+        .unwrap();
+    let (transaction, outcome) = pending_delete(fixture, &state, &task, &file.key).await;
+    assert!(fixture.storage.contains(&location, b"result"));
+    assert_eq!(observer.read(&task).await.files.len(), 1);
+    transaction.rollback().await.unwrap();
+    drop(outcome);
+    assert!(records.lock().unwrap().is_empty());
+    assert!(fixture.storage.contains(&location, b"result"));
+    assert_eq!(fixture.storage.deletes(), 0);
+    assert_eq!(fixture.read(&task).await.files.len(), 1);
+    fixture.storage.age();
+    assert_eq!(
+        remove_orphaned_files(&fixture.state).await.unwrap().removed,
+        0
+    );
+    assert!(fixture.storage.contains(&location, b"result"));
+    reject_handed_file(fixture, &task, &file.key, &records).await;
+    assert!(fixture.storage.contains(&location, b"result"));
+    finish_handed_file(fixture, observer, &task, &file.key, &records).await;
+    assert!(!fixture.storage.contains(&location, b"result"));
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies real checkpoint add/delete identity before file cleanup"
+)]
+async fn checkpoint_records(
+    fixture: &Fixture,
+    state: &LibraryState,
+    task: &CreatedTask,
+    records: &Records,
+) {
+    let added = state
+        .run_write(async |write| {
+            add_checkpoint(
+                write,
+                &fixture.agent,
+                target(task),
+                "Checkpoint".to_owned().try_into().unwrap(),
+            )
+            .await
+        })
+        .await
+        .unwrap();
+    let row = fixture
+        .database
+        .query_one(
+            Query::select()
+                .columns([Alias::new("id"), Alias::new("task_id")])
+                .from(Alias::new("space_checkpoint")),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let (space, tasks) = persisted_ids(fixture).await;
+    assert_eq!(row.try_get_by_index::<Uuid>(1).unwrap(), tasks[0]);
+    let mut expected = expected_ref("checkpoint", row.try_get_by_index(0).unwrap(), space);
+    expected.outermost = Some(RecordRef::builder().kind("task").id(tasks[0]).build());
+    state
+        .run_write(async |write| {
+            delete_checkpoint(write, &fixture.person, target(task), added.time).await
+        })
+        .await
+        .unwrap();
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), 2);
+    for (records, operation) in committed.iter().zip([
+        WriteOperation::AddCheckpoint,
+        WriteOperation::DeleteCheckpoint,
+    ]) {
+        assert_eq!(records[0].operation, operation);
+        assert_eq!(records[0].refs.as_slice(), from_ref(&expected));
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario refuses the adapter commit while deletion bytes are pending"
+)]
+async fn reject_handed_file(fixture: &Fixture, task: &CreatedTask, key: &str, records: &Records) {
+    let state = fixture.state_with(
+        Gates {
+            commit_error: Some("commit refused"),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
+    let error = state
+        .finish_write(
+            transaction,
+            &outcome.records,
+            Some(outcome.pending_deletions),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("commit refused"));
+    assert_eq!(fixture.storage.deletes(), 0);
+    assert_eq!(fixture.read(task).await.files.len(), 1);
+    assert!(records.lock().unwrap().is_empty());
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario observes pending bytes before and after the real adapter commit"
+)]
+async fn finish_handed_file(
+    fixture: &Fixture,
+    observer: &Fixture,
+    task: &CreatedTask,
+    key: &str,
+    records: &Records,
+) {
+    let gate = Pause::default();
+    let state = fixture.state_with(
+        Gates {
+            before_commit: Some(gate.gate()),
+            records: Some(records.clone()),
+            ..Gates::default()
+        },
+        false,
+    );
+    let (transaction, outcome) = pending_delete(fixture, &state, task, key).await;
+    let finish = tokio::spawn(async move {
+        state
+            .finish_write(
+                transaction,
+                &outcome.records,
+                Some(outcome.pending_deletions),
+            )
+            .await
+    });
+    gate.reached().await;
+    assert_eq!(fixture.storage.deletes(), 0);
+    assert_eq!(observer.read(task).await.files.len(), 1);
+    gate.release();
+    finish.await.unwrap().unwrap();
+    assert!(fixture.read(task).await.files.is_empty());
+    assert_eq!(fixture.storage.deletes(), 1);
+    assert_eq!(records.lock().unwrap().len(), 1);
+}
+
+fn expected_ref(kind: &str, id: Uuid, space: Uuid) -> Refs {
+    Refs::builder()
+        .space_id(Some(space))
+        .record(Some(RecordRef::builder().kind(kind).id(id).build()))
+        .build()
 }

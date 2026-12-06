@@ -7,11 +7,14 @@ use lorebay_core::{
     PersonRequestError, PersonRequestFilters, PersonRequestSource, SubmittedPersonRequest,
     TaskTarget, VersionedKnowledgeTarget, WriteOperation, approve_person_request,
     change_knowledge_entry, create_knowledge_entry, list_person_requests, read_knowledge_entry,
-    read_person_request, submit_person_request,
+    read_person_request, revise_person_request, submit_person_request,
 };
 use tokio::sync::{Barrier, mpsc};
 
-use super::helpers::{Gates, Pause, Records, SPACE, next_pid, with_postgres};
+use super::helpers::{
+    Fixture, Gates, Pause, Records, SPACE, assert_record_refs, next_pid, target as task_target,
+    with_postgres, with_sqlite,
+};
 
 #[tokio::test]
 async fn approve_person_request_decides_once_when_approved_concurrently() {
@@ -68,9 +71,11 @@ async fn approve_person_request_decides_once_when_approved_concurrently() {
             "approved"
         );
         assert_eq!(
-            records.lock().unwrap()[0].as_ref().unwrap().operation,
+            records.lock().unwrap()[0][0].operation,
             WriteOperation::ApprovePersonRequest
         );
+        assert_record_refs(&records, &fixture.person.tenant_id, "request");
+        repeated_deletion(fixture).await;
     })
     .await;
 }
@@ -119,9 +124,10 @@ async fn approve_person_request_refuses_outdated_request_when_entry_changes_conc
         assert_eq!(entry.content.as_deref(), Some("Intervening"));
         assert_eq!(entry.summary.as_deref(), Some("Concurrent"));
         assert_eq!(
-            records.lock().unwrap()[0].as_ref().unwrap().operation,
+            records.lock().unwrap()[0][0].operation,
             WriteOperation::ChangeKnowledgeEntry
         );
+        assert_record_refs(&records, &fixture.person.tenant_id, "knowledge");
     })
     .await;
 }
@@ -179,9 +185,10 @@ async fn submit_person_request_assigns_distinct_keys_when_submitted_concurrently
         assert_eq!(listed.items.len(), 20);
         assert!(listed.next_cursor.is_some());
         assert_eq!(
-            records.lock().unwrap()[0].as_ref().unwrap().operation,
+            records.lock().unwrap()[0][0].operation,
             WriteOperation::SubmitPersonRequest
         );
+        assert_record_refs(&records, &fixture.person.tenant_id, "request");
     })
     .await;
 }
@@ -212,9 +219,7 @@ async fn approve(
     state: &LibraryState,
     caller: &Caller,
 ) -> Result<PersonRequest, PersonRequestError> {
-    state
-        .run_write(async |write| approve_person_request(write, caller, SPACE, "RQ-1", 1).await)
-        .await
+    decide(state, caller, "RQ-1", 1).await
 }
 
 fn target() -> Result<KnowledgeTarget, KnowledgeInputError> {
@@ -305,4 +310,120 @@ async fn submit_many(
         }
     }))
     .await
+}
+
+#[tokio::test]
+async fn approve_person_request_keeps_real_changed_refs_for_repeated_deletion_sqlite() {
+    with_sqlite(async |fixture, _| {
+        fixture.space().await;
+        submit(&fixture.state, &fixture.person, "Guide")
+            .await
+            .unwrap();
+        approve(&fixture.state, &fixture.person).await.unwrap();
+        repeated_deletion(fixture).await;
+    })
+    .await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario revises a pending deletion after another request already deleted its entry"
+)]
+async fn repeated_deletion(fixture: &Fixture) {
+    let task = fixture
+        .task("Resume without another Knowledge version")
+        .await;
+    let first = delete_request(
+        &fixture.state,
+        &fixture.person,
+        PersonRequestSource::Space(SPACE),
+    )
+    .await
+    .unwrap();
+    let second = delete_request(
+        &fixture.state,
+        &fixture.agent,
+        PersonRequestSource::WaitingTask(task_target(&task)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "waiting");
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    decide(&state, &fixture.person, &first, 1).await.unwrap();
+    let revised = state
+        .run_write(async |write| {
+            revise_person_request(write, &fixture.agent, SPACE, &second, None).await
+        })
+        .await
+        .unwrap();
+    assert!(revised.was_outdated);
+    let before = read_knowledge_entry(&state, &fixture.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(before.version, 2);
+    let approved = decide(&state, &fixture.person, &second, 2).await.unwrap();
+    assert_eq!(approved.details.status.as_str(), "approved");
+    let after = read_knowledge_entry(&state, &fixture.person, SPACE, target().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(before).unwrap(),
+        serde_json::to_value(after).unwrap()
+    );
+    assert_eq!(fixture.read(&task).await.task.state.as_str(), "working");
+    assert_repeated_deletion_refs(&records);
+}
+
+async fn decide(
+    state: &LibraryState,
+    caller: &Caller,
+    key: &str,
+    revision: i64,
+) -> Result<PersonRequest, PersonRequestError> {
+    state
+        .run_write(async |write| approve_person_request(write, caller, SPACE, key, revision).await)
+        .await
+}
+
+async fn delete_request(
+    state: &LibraryState,
+    caller: &Caller,
+    source: PersonRequestSource<'_>,
+) -> Result<String, PersonRequestError> {
+    Ok(state
+        .run_write(async |write| {
+            submit_person_request(
+                write,
+                caller,
+                source,
+                PersonRequestContent::Delete(target()?),
+            )
+            .await
+        })
+        .await?
+        .person_request
+        .details
+        .key)
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario asserts only the request and a real task resumption changed"
+)]
+fn assert_repeated_deletion_refs(records: &Records) {
+    let committed = records.lock().unwrap();
+    let kinds = |index: usize| {
+        committed[index][0]
+            .refs
+            .iter()
+            .map(|refs| refs.record.as_ref().unwrap().kind.as_str())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(kinds(0), ["request", "knowledge"]);
+    assert_eq!(kinds(2), ["request", "task"]);
+    assert_eq!(
+        committed[2][0].operation,
+        WriteOperation::ApprovePersonRequest
+    );
 }

@@ -1,4 +1,4 @@
-use lorebay_core::{claim_task, plan_task};
+use lorebay_core::{Caller, WriteOperation, claim_task, plan_task};
 use tokio::sync::mpsc;
 
 use super::helpers::{Gates, Pause, SPACE, next_pid, target, with_postgres};
@@ -61,4 +61,55 @@ async fn claim_task_allows_exactly_one_concurrent_claim_of_planned_task() {
         assert_eq!(stored.task.planner.as_deref(), Some("alice"));
     })
     .await;
+}
+
+#[tokio::test]
+async fn claim_task_omits_record_for_current_holder_and_records_takeover() {
+    with_postgres(async |fixture| claim_records(fixture).await).await;
+}
+
+#[tokio::test]
+async fn claim_task_omits_record_for_current_holder_and_records_takeover_sqlite() {
+    super::helpers::with_sqlite(async |fixture, _| claim_records(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario verifies effective holder changes through owned commits"
+)]
+async fn claim_records(fixture: &super::helpers::Fixture) {
+    use super::helpers::Records;
+    fixture.space().await;
+    let task = fixture.task("Holder records").await;
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    let before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    state
+        .run_write(async |write| claim_task(write, &fixture.agent, target(&task)).await)
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
+        before
+    );
+    let caller = Caller {
+        agent_name: Some("replacement".into()),
+        ..fixture.agent.clone()
+    };
+    state
+        .run_write(async |write| claim_task(write, &caller, target(&task)).await)
+        .await
+        .unwrap();
+    let committed = records.lock().unwrap().clone();
+    assert!(committed[0].is_empty());
+    assert_eq!(committed[1].len(), 1);
+    assert_eq!(committed[1][0].operation, WriteOperation::ClaimTask);
+    assert_eq!(
+        committed[1][0].caller.as_ref().unwrap().agent_name,
+        caller.agent_name
+    );
+    assert_eq!(
+        fixture.read(&task).await.task.holder.as_deref(),
+        Some("replacement")
+    );
 }

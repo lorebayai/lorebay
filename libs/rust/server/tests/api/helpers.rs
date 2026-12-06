@@ -2,8 +2,8 @@ use std::env;
 use std::fmt::Debug;
 use std::fs;
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -13,8 +13,8 @@ use futures_util::future::BoxFuture;
 use lorebay_auth::hash_password;
 use lorebay_core::{
     Caller, CallerResolver, DatabaseTransactions, LibraryInterfaces, LibrarySettings, LibraryState,
-    Membership, MembershipPage, NewTenant, OperationHandle, SpaceRole, SpaceRoles, WriteRecord,
-    create_tenant,
+    Membership, MembershipPage, NewTenant, OperationHandle, OperationWriteRecord, SpaceRole,
+    SpaceRoles, WriteRecord, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, begin_read};
 use lorebay_server::{LocalDirectory, Server, ServerConfig};
@@ -227,11 +227,22 @@ impl SpaceRoles for NoIdentity {
     }
 }
 
-struct Transactions(Database);
+pub type Records = Arc<Mutex<Vec<Vec<OperationWriteRecord>>>>;
+
+enum Commit {
+    Fail,
+    Save,
+}
+
+struct Transactions {
+    commit: Commit,
+    database: Database,
+    records: Records,
+}
 
 impl DatabaseTransactions for Transactions {
     fn begin_read(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(begin_read(self.0.connection()).await?) })
+        Box::pin(async { Ok(begin_read(self.database.connection()).await?) })
     }
 
     fn end_read(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
@@ -239,15 +250,34 @@ impl DatabaseTransactions for Transactions {
     }
 
     fn begin_write(&self) -> BoxFuture<'_, Result<DatabaseTransaction>> {
-        Box::pin(async { Ok(self.0.begin_write().await?) })
+        Box::pin(async { Ok(self.database.begin_write().await?) })
     }
 
     fn commit_write<'a>(
         &'a self,
         transaction: DatabaseTransaction,
-        _record: Option<WriteRecord<'a>>,
+        records: &'a [WriteRecord<'a>],
     ) -> BoxFuture<'a, Result<()>> {
-        Box::pin(async move { Ok(self.0.commit_write(transaction).await?) })
+        Box::pin(async move {
+            if matches!(self.commit, Commit::Fail) {
+                transaction.rollback().await?;
+                anyhow::bail!("commit refused by host adapter");
+            }
+            self.database.commit_write(transaction).await?;
+            self.records.lock().unwrap().push(
+                records
+                    .iter()
+                    .map(|record| OperationWriteRecord {
+                        operation: record.operation,
+                        caller: record.caller.cloned(),
+                        scope: record.scope.clone(),
+                        space_id: record.space_id.clone(),
+                        refs: record.refs.to_vec(),
+                    })
+                    .collect(),
+            );
+            Ok(())
+        })
     }
 
     fn abandon_write(&self, transaction: DatabaseTransaction) -> BoxFuture<'_, Result<()>> {
@@ -256,6 +286,31 @@ impl DatabaseTransactions for Transactions {
 }
 
 pub async fn seed_library(fixture: &Fixture, database: &Database) -> Result<LibraryState> {
+    recording_library(fixture, database, Records::default()).await
+}
+
+pub async fn recording_library(
+    fixture: &Fixture,
+    database: &Database,
+    records: Records,
+) -> Result<LibraryState> {
+    observed_library(fixture, database, records, Commit::Save).await
+}
+
+pub async fn rollback_library(
+    fixture: &Fixture,
+    database: &Database,
+    records: Records,
+) -> Result<LibraryState> {
+    observed_library(fixture, database, records, Commit::Fail).await
+}
+
+async fn observed_library(
+    fixture: &Fixture,
+    database: &Database,
+    records: Records,
+    commit: Commit,
+) -> Result<LibraryState> {
     let identity = Arc::new(NoIdentity);
     LibraryState::new(
         LibrarySettings::builder()
@@ -274,7 +329,11 @@ pub async fn seed_library(fixture: &Fixture, database: &Database) -> Result<Libr
         LibraryInterfaces::builder()
             .caller(identity.clone())
             .roles(identity)
-            .database(Arc::new(Transactions(database.clone())))
+            .database(Arc::new(Transactions {
+                commit,
+                database: database.clone(),
+                records,
+            }))
             .storage(Arc::new(LocalDirectory::open(&fixture.config, 100).await?))
             .build(),
     )

@@ -3,10 +3,11 @@ use std::sync::atomic::Ordering;
 
 use futures_util::future::join_all;
 use lorebay_core::{
-    Caller, CheckpointContent, TaskChanges, TaskInclude, TaskState, WriteOperation, add_checkpoint,
-    change_task, complete_agent_file as record_completion, delete_task,
-    get_agent_file_download_url, list_tasks, prepare_agent_file_completion, read_task,
-    register_agent_file, remove_orphaned_files, resolve_space,
+    Caller, CheckpointContent, CreatedTask, LibraryState, TaskChanges, TaskInclude, TaskResult,
+    TaskState, WriteOperation, add_checkpoint, change_task,
+    complete_agent_file as record_completion, delete_task, get_agent_file_download_url, list_tasks,
+    prepare_agent_file_completion, read_task, register_agent_file, remove_orphaned_files,
+    resolve_space,
 };
 use sea_orm::TransactionTrait;
 use tokio::sync::{Barrier, mpsc};
@@ -759,7 +760,7 @@ async fn complete_agent_file_records_caller_once_when_reports_race() {
         );
         let records = records.lock().unwrap().clone();
         assert_eq!(records.len(), 2);
-        assert_eq!(records.iter().filter(|record| record.is_none()).count(), 1);
+        assert_eq!(records.iter().filter(|record| record.is_empty()).count(), 1);
         let record = records.iter().flatten().next().unwrap();
         assert_eq!(record.operation, WriteOperation::CompleteAgentFile);
         let caller = record.caller.as_ref().unwrap();
@@ -854,4 +855,83 @@ fn ended() -> TaskChanges {
         result_version: None,
         result: None,
     }
+}
+
+#[tokio::test]
+async fn change_task_preserves_fields_on_noop_and_records_real_versions() {
+    with_postgres(async |fixture| task_report_records(fixture).await).await;
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario assertions verify persisted task reports"
+)]
+async fn task_report_records(fixture: &helpers::Fixture) {
+    fixture.space().await;
+    let task = fixture.task("Report").await;
+    let records = Records::default();
+    let state = fixture.recording_state(&records);
+    let before = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    report_task(&state, &fixture.agent, &task, report_changes(None, None)).await;
+    assert_eq!(
+        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
+        before
+    );
+    for version in [None, Some(1)] {
+        report_task(
+            &state,
+            &fixture.agent,
+            &task,
+            report_changes(version, Some("Same text".to_owned().try_into().unwrap())),
+        )
+        .await;
+    }
+    let after_result = serde_json::to_value(fixture.read(&task).await.task).unwrap();
+    report_task(&state, &fixture.agent, &task, report_changes(None, None)).await;
+    assert_eq!(
+        serde_json::to_value(fixture.read(&task).await.task).unwrap(),
+        after_result
+    );
+    report_task(&state, &fixture.agent, &task, ended()).await;
+    let committed = records.lock().unwrap();
+    assert_eq!(committed.len(), 5);
+    assert_eq!(committed[1][0].refs[0].version, Some(1));
+    assert_eq!(committed[2][0].refs[0].version, Some(2));
+    assert!([0, 3].into_iter().all(|index| committed[index].is_empty()));
+    assert_eq!(committed[4][0].operation, WriteOperation::ChangeTask);
+    assert_eq!(
+        committed[1][0].refs[0].record,
+        committed[4][0].refs[0].record
+    );
+}
+
+fn report_changes(version: Option<i64>, result: Option<TaskResult>) -> TaskChanges {
+    TaskChanges {
+        title: None,
+        state: Some(TaskState::Working),
+        state_reason: None,
+        result_version: version,
+        result,
+    }
+}
+
+#[expect(
+    clippy::unwrap_used,
+    reason = "scenario reports task changes through the owned entry"
+)]
+async fn report_task(
+    state: &LibraryState,
+    caller: &Caller,
+    task: &CreatedTask,
+    changes: TaskChanges,
+) {
+    state
+        .run_write(async |write| change_task(write, caller, target(task), changes).await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn change_task_preserves_fields_on_noop_and_records_real_versions_sqlite() {
+    helpers::with_sqlite(async |fixture, _| task_report_records(fixture).await).await;
 }

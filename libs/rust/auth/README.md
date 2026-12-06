@@ -12,7 +12,9 @@ lets a host supply its authorization and device verification pages. The
 default returns 501 when no page is provided. `caller_resolver(&Parts, Surface)`
 accepts agent sign-ins for `MCP_SURFACE` and person or agent sign-ins for
 `WEB_API_SURFACE`, and rejects unknown surfaces. `sync_people` takes the
-org's tenant ID and synchronizes its users snapshot.
+org's tenant ID and synchronizes its users snapshot. Each person change
+and its membership and credential effects commit together through Core's
+`finish_write`, forwarding the complete operation records.
 
 ## Usage
 

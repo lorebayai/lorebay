@@ -8,6 +8,7 @@ use typed_builder::TypedBuilder;
 
 use crate::domain::stored::{require_stored_id, stored_time, wire_time};
 use crate::entity::space_tenant;
+use crate::operation::object_refs;
 use crate::repository::{TenantRepository, TenantSlugRepository};
 use crate::{Caller, CallerError, Write, WriteOperation};
 
@@ -120,12 +121,16 @@ pub async fn create_tenant(
     }
     claim_slug(write.transaction(), &model.slug, &model.id.to_string()).await?;
     write.created_tenant(&model.id.to_string());
-    write.record(WriteOperation::CreateTenant, None);
+    write.record(
+        WriteOperation::CreateTenant,
+        &input.id,
+        vec![object_refs("tenant", model.id, None)],
+    );
     Ok(model.into())
 }
 
-/// The server authorizes renaming the given tenant; no caller means no actor.
-pub async fn rename_tenant(
+/// The server authorizes changes to the given tenant; no caller means no actor.
+pub async fn change_tenant(
     write: &mut Write<'_>,
     caller: Option<&Caller>,
     tenant_id: &str,
@@ -147,6 +152,10 @@ pub async fn rename_tenant(
         .lock_by_id(tenant_id)
         .await?
         .ok_or(TenantError::NotFound)?;
+    if tenant.name == input.name && tenant.slug == input.slug.0 {
+        write.finish_without_record();
+        return Ok(tenant.into());
+    }
     if tenant.slug != input.slug.0 {
         TenantSlugRepository::builder()
             .connection(write.transaction())
@@ -164,7 +173,11 @@ pub async fn rename_tenant(
     model.name = Set(input.name);
     model.slug = Set(input.slug.0);
     let tenant = repository.update(model).await?;
-    write.record(WriteOperation::RenameTenant, None);
+    write.record(
+        WriteOperation::ChangeTenant,
+        tenant_id,
+        vec![object_refs("tenant", tenant.id, None)],
+    );
     Ok(tenant.into())
 }
 

@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use anyhow::{Context, Result};
 use lorebay_core::{
-    NewTenant, Tenant, TenantDetails, TenantError, rename_tenant, tenant_slug_availability,
+    NewTenant, Tenant, TenantDetails, TenantError, change_tenant, tenant_slug_availability,
     tenants_by_slug, tenants_without_creator,
 };
 use lorebay_database::{Database, DatabaseOptions};
@@ -265,7 +265,7 @@ async fn rename_namespace(fixture: &Fixture, id: &str) -> Result<()> {
         "acme-personal".to_owned().try_into()?,
     )?;
     let result = library
-        .run_write(async |write| rename_tenant(write, None, id, details).await)
+        .run_write(async |write| change_tenant(write, None, id, details).await)
         .await;
     database.connection().clone().close().await?;
     result?;
@@ -400,4 +400,66 @@ async fn assert_sqlite_bootstraps(fixture: &Fixture, slugs: [&str; 2]) -> Result
     }
     holder.connection().clone().close().await?;
     Ok(())
+}
+
+#[tokio::test]
+async fn bootstrap_forwards_changed_and_empty_records_and_rolls_back_refusal() {
+    use crate::helpers::{Records, recording_library};
+    use lorebay_core::{WriteOperation, WriteScope, create_tenant};
+    let mut fixture = Fixture::new().await;
+    seed_tenants(&fixture, Vec::new()).await.unwrap();
+    let options = DatabaseOptions::from_url(fixture.config.database_url.clone().unwrap()).unwrap();
+    let database = Database::connect(&options).await.unwrap();
+    let records = Records::default();
+    let library = recording_library(&fixture, &database, records.clone())
+        .await
+        .unwrap();
+    let mut id = None;
+    for (name, expected) in [
+        ("Acme", Some(WriteOperation::CreateTenant)),
+        ("Acme", None),
+        ("Renamed", Some(WriteOperation::ChangeTenant)),
+    ] {
+        fixture.config.org.name = Some(name.into());
+        let actual = default_org_directory(&fixture.config.org)
+            .bootstrap(&library, &database)
+            .await
+            .unwrap()
+            .unwrap();
+        if let Some(id) = &id {
+            assert_eq!(id, &actual);
+        }
+        id = Some(actual.clone());
+        let committed = records.lock().unwrap().last().unwrap().clone();
+        assert_eq!(committed.len(), usize::from(expected.is_some()));
+        if let Some(operation) = expected {
+            assert_eq!(committed[0].operation, operation);
+            assert_eq!(committed[0].scope, WriteScope::Tenant(actual.clone()));
+            assert!(committed[0].caller.is_none());
+            assert!(committed[0].space_id.is_none());
+            assert_eq!(
+                committed[0].refs[0].record.as_ref().unwrap().id.to_string(),
+                actual
+            );
+        }
+    }
+    let other = tenant("Other", "occupied", Some(Uuid::now_v7().to_string())).unwrap();
+    library
+        .run_write(async |write| create_tenant(write, None, other).await)
+        .await
+        .unwrap();
+    let count = records.lock().unwrap().len();
+    fixture.config.org.slug = Some("occupied".into());
+    let error = default_org_directory(&fixture.config.org)
+        .bootstrap(&library, &database)
+        .await
+        .unwrap_err();
+    assert_slug_conflict(&error);
+    assert_eq!(records.lock().unwrap().len(), count);
+    let orgs = read_orgs(&fixture).await.unwrap();
+    assert_eq!(orgs[0].id, id.unwrap());
+    assert_eq!(orgs[0].name, "Renamed");
+    assert_eq!(orgs[0].slug, "team");
+    database.connection().clone().close().await.unwrap();
+    fixture.close().await;
 }
