@@ -17,11 +17,13 @@ cargo run -p lorebay-daemon -- hash-password < /path/to/password.txt
 cargo run -p lorebay-daemon -- --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd hash-password < /path/to/password.txt
 lorebayd --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
+lorebayd serve --config /path/to/lorebayd.json --dotenv /path/to/lorebayd.env
 lorebayd readiness --config /path/to/lorebayd.json \
   --dotenv /path/to/lorebayd.env
 ```
 
-The second command regenerates auth's entities. Startup applies the ordered
+`serve` is the default when no subcommand is given. The second command
+regenerates auth's entities. Startup applies the ordered
 OSS migrations under one lock in `lorebay_migration`; this Host registers no
 additional migrations. Earlier schemas refuse startup. An empty database and
 the users file recreate accounts.

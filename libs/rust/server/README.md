@@ -16,10 +16,14 @@ directory creates or renames the org at start, with or without a users file.
 Org changes commit through Core's `finish_write` with their full records;
 an unchanged org forwards an empty collection in the original transaction.
 It then syncs the users file's people. `consent_pages` supplies the host's
-embedded pages;
-`LocalDirectory` holds the URL-based file store. `workers` registers host loops
-that receive the opened parts and a stop signal. `mcp_server_name` sets the MCP
-server name, which defaults to `Lorebay`.
+embedded pages; `LocalDirectory` holds the URL-based file store. `workers`
+registers host loops that receive the opened parts and a stop signal.
+`mcp_server_name` sets the MCP server name, which defaults to `Lorebay`.
+
+`run()` parses process arguments (`serve` by default); hosts flatten
+`ServerCommand` and pass `.command(command)` to bypass parsing.
+`ServerCommand::try_parse_from` accepts argument sources and returns clap
+errors. `build()` never parses arguments.
 
 Register a host migrator with `.migrations(HostMigrations::of::<M>())`, using
 `HostMigrations` from `lorebay-database`. The unit value `OssMigrator`
@@ -33,8 +37,6 @@ Refusals remain `MigrationRefusal` errors in the returned error chain, so a
 Host can supply its own recovery instructions.
 
 ## Usage
-
-Run from the repository root:
 
 ```bash
 moon run libs/rust/server:format libs/rust/server:lint libs/rust/server:build libs/rust/server:integration
@@ -86,12 +88,12 @@ Core defaults remain fixed; config overrides apply to both tables.
 Routes and workers read `lorebay_types::Released` from state or `Parts`.
 
 `HostRoute.listener` selects `Public` or `Internal`; optional `surface` gates
-its routes. Struct literals must supply `surface`; its builder defaults to
-`None`. Closed surfaces answer 501 `server.feature_unsupported`, carrying
-response field `exit_code: 7`, before method, media-type or body checks.
-They verify a sent bearer first where a verifier exists; no credential and
-no-verifier groups answer 501 directly. `internal_only` from `lorebay-http`
-confines OSS routes to Internal and needs an outer `apply_problems` to
-render its refusal body. A `HostRoute` with a surface must not contain
-`internal_only` routes; use `HostRoute.listener = Listener::Internal` when
-the host route must be Internal-only. Health stays ungated.
+its routes. The builder defaults `surface` to `None` and `limits` to
+`RouteLimits::builder().build()`: JSON, 1 MiB bodies, 30s body idle, 120s
+whole body and 30s handler timeout. Each group's custom limits apply
+independently, including `body_whole: None`. Closed surfaces answer 501
+`server.feature_unsupported` with `exit_code: 7` before method, media-type
+or body checks, after verifying any sent bearer where a verifier exists.
+`internal_only` confines OSS routes to Internal; wrap it in `apply_problems`.
+A surfaced host group must not contain `internal_only`; an Internal-only
+group selects `Listener::Internal`. Health stays ungated.

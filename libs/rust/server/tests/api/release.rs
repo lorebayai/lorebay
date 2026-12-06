@@ -8,6 +8,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use lorebay_config::{SectionSources, SectionsError};
+use lorebay_http::RouteLimits;
 use lorebay_server::{HostRoute, Listener, Server, ServerConfig};
 use lorebay_types::{Released, Surface};
 use serde_json::{Value, json};
@@ -235,6 +236,12 @@ async fn unreleased_surface_answers_not_released() {
         .listener(Listener::Public)
         .path("/docs")
         .surface(Some(Surface("personal_spaces")))
+        .limits(
+            RouteLimits::builder()
+                .body_limit(1_usize)
+                .media_types(vec!["application/octet-stream"])
+                .build(),
+        )
         .router(Router::new().route(
             "/closed",
             post(|Json(body): Json<Value>| async { Json(body) }),
@@ -263,17 +270,14 @@ async fn unreleased_surface_answers_not_released() {
     assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(denied.headers()["www-authenticate"], "Bearer");
     assert_eq!(response_json(denied).await["code"], "auth.unauthorized");
-    let wrong_media_type = Request::builder()
+    let oversized = Request::builder()
         .method("POST")
         .uri("/docs/closed")
-        .header("content-type", "text/plain")
+        .header("content-type", "application/octet-stream")
+        .header("content-length", "2")
         .body(Body::from("{}"))
         .unwrap();
-    assert_unsupported(
-        router.oneshot(wrong_media_type).await.unwrap(),
-        "personal_spaces",
-    )
-    .await;
+    assert_unsupported(router.oneshot(oversized).await.unwrap(), "personal_spaces").await;
     fixture.close().await;
 }
 

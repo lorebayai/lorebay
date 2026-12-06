@@ -19,7 +19,7 @@ use lorebay_core::{
     SpaceRoles, WriteRecord, create_tenant,
 };
 use lorebay_database::{Database, DatabaseOptions, begin_read};
-use lorebay_server::{LocalDirectory, Server, ServerConfig};
+use lorebay_server::{LocalDirectory, Server, ServerCommand, ServerConfig};
 use lorebay_testkit::database::{PostgresDatabase, SqliteFile, postgres, sqlite};
 use lorebay_types::Secret;
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, Func, Query};
@@ -161,7 +161,7 @@ pub async fn start_then_stop(mut config: ServerConfig) -> Result<()> {
         let _ = started.send(());
         Ok(Box::pin(async {}))
     })]);
-    let serving = tokio::spawn(builder.run());
+    let serving = tokio::spawn(builder.command(ServerCommand::Serve).run());
     if let Err(error) = ready.await {
         serving.await??;
         return Err(error.into());

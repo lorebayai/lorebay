@@ -1,4 +1,5 @@
 use axum::Router;
+use lorebay_http::RouteLimits;
 use lorebay_types::Surface;
 use typed_builder::TypedBuilder;
 
@@ -21,6 +22,8 @@ pub struct HostRoute {
     pub listener: Listener,
     pub path: &'static str,
     pub router: Router<AppState>,
+    #[builder(default = RouteLimits::builder().build())]
+    pub limits: RouteLimits,
     #[builder(default = None)]
     pub surface: Option<Surface>,
     /// The capability these routes provide, such as `many_orgs`.

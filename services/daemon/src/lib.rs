@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use anyhow::{Error, Result};
-use lorebay_server::{MigrationRefusal, Server, ServerConfig};
+use lorebay_server::{MigrationRefusal, Server, ServerCommand, ServerConfig};
 use url::Url;
 
 use crate::pages::EmbeddedConsentPages;
@@ -11,8 +11,9 @@ use crate::pages::EmbeddedConsentPages;
 pub use lorebay_auth::hash_password;
 
 /// Serves through the builder until SIGINT or SIGTERM.
-pub async fn run(config: ServerConfig) -> Result<()> {
+pub async fn run(config: ServerConfig, command: ServerCommand) -> Result<()> {
     Server::builder(config.clone())
+        .command(command)
         .mcp_server_name("lorebayd")
         .consent_pages(Arc::new(EmbeddedConsentPages))
         .workers(worker::starts(&config))

@@ -2,6 +2,7 @@
 
 pub use app_state::*;
 pub use builder::*;
+pub use command::*;
 pub use config::*;
 pub use host_route::*;
 // TODO(#350): replace the URL-based store with BlobStore.
@@ -13,6 +14,7 @@ pub use refusals::ServerError;
 
 mod app_state;
 mod builder;
+mod command;
 mod config;
 mod consumers;
 mod data_directory;

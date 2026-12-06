@@ -9,6 +9,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use argon2::password_hash::PasswordHasher;
 use argon2::{Algorithm, Argon2, Params, Version};
+use lorebay_server::ServerCommand;
 use reqwest::{Client, Method, Response, StatusCode};
 use sea_orm::DatabaseConnection;
 use serde_json::{Value, json};
@@ -91,7 +92,7 @@ impl Server {
         )
         .unwrap();
         let (task, listener_addresses) =
-            ServerTask::executable(&config, directory.listener(), umask).await;
+            ServerTask::executable(&config, directory.listener(), umask, None).await;
         let address = directory.address();
         let mut server = Self {
             client: Client::builder()
@@ -116,18 +117,34 @@ impl Server {
         Self::restart_with_users(directory, &[(TEST_USERNAME, TEST_PASSWORD)]).await
     }
 
+    pub async fn restart_serving(directory: impl Into<Directory>) -> Self {
+        Self::start_with(
+            directory,
+            &[(TEST_USERNAME, TEST_PASSWORD)],
+            |_| {},
+            Some(ServerCommand::Serve),
+        )
+        .await
+    }
+
     pub async fn restart_configured(
         directory: impl Into<Directory>,
         configure: impl FnOnce(&mut Value),
     ) -> Self {
-        Self::start_with(directory, &[(TEST_USERNAME, TEST_PASSWORD)], configure).await
+        Self::start_with(
+            directory,
+            &[(TEST_USERNAME, TEST_PASSWORD)],
+            configure,
+            None,
+        )
+        .await
     }
 
     pub async fn restart_with_users(
         directory: impl Into<Directory>,
         users: &[(&str, &str)],
     ) -> Self {
-        Self::start_with(directory, users, |_| {}).await
+        Self::start_with(directory, users, |_| {}, None).await
     }
 
     pub async fn start_with_settings(settings: Settings) -> Self {
@@ -162,6 +179,7 @@ impl Server {
             TempDir::new().unwrap(),
             &[(TEST_USERNAME, TEST_PASSWORD)],
             configure,
+            None,
         )
         .await
     }
@@ -270,6 +288,7 @@ impl Server {
         directory: impl Into<Directory>,
         users: &[(&str, &str)],
         configure: impl FnOnce(&mut Value),
+        command: Option<ServerCommand>,
     ) -> Self {
         let directory = directory.into().prepare().await;
         let mut config = start_config(&directory, users).await;
@@ -280,7 +299,7 @@ impl Server {
         let config_file = directory.path().join("server.json");
         fs::write(&config_file, serde_json::to_vec(&config).unwrap()).unwrap();
         let (task, listener_addresses) =
-            ServerTask::executable(&config_file, directory.listener(), None).await;
+            ServerTask::executable(&config_file, directory.listener(), None, command).await;
         let address = directory.address();
         let mut server = Self {
             client: Client::builder()
@@ -474,6 +493,7 @@ impl ServerTask {
         config: &Path,
         listener: BoundListener,
         umask: Option<u32>,
+        command: Option<ServerCommand>,
     ) -> (Self, [SocketAddr; 3]) {
         let config = config.to_owned();
         let (shutdown, stopped) = oneshot::channel();
@@ -490,7 +510,7 @@ impl ServerTask {
             Builder::new_current_thread()
                 .enable_all()
                 .build()?
-                .block_on(serve(config, listener, umask, control))
+                .block_on(serve(config, listener, umask, command, control))
         });
         let mut task = Self {
             abort: Some(abort),
@@ -625,9 +645,14 @@ async fn serve(
     config: PathBuf,
     listener: BoundListener,
     umask: Option<u32>,
+    shared_command: Option<ServerCommand>,
     control: Control,
 ) -> Result<()> {
-    let mut child = command(&config, umask)
+    let mut executable = command(&config, umask);
+    if let Some(ServerCommand::Serve) = shared_command {
+        executable.arg("serve");
+    }
+    let mut child = executable
         .env_clear()
         .env("TOKIO_WORKER_THREADS", "2")
         .stdout(Stdio::piped())
@@ -661,7 +686,10 @@ fn command(config: &Path, umask: Option<u32>) -> Command {
     if let Some(umask) = umask {
         let mut command = Command::new("/bin/sh");
         command
-            .args(["-c", "umask \"$2\"; exec \"$0\" --config \"$1\""])
+            .args([
+                "-c",
+                "umask \"$2\"; config=$1; shift 2; exec \"$0\" --config \"$config\" \"$@\"",
+            ])
             .arg(env!("CARGO_BIN_EXE_lorebayd"))
             .arg(config)
             .arg(format!("{umask:03o}"));

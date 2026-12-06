@@ -8,6 +8,7 @@ that depends on a crate under `libs/rust/` can observe.
 
 ### Added
 
+- `lorebayd serve` starts the server; omission still selects `serve`.
 - Unreleased surfaces answer 501 `server.feature_unsupported` with response
   field `exit_code: 7` before method, media-type and body checks. A sent
   credential is verified first where the route group has a verifier;
@@ -118,6 +119,13 @@ that depends on a crate under `libs/rust/` can observe.
   restores a sole removed candidate with its original identity and name,
   and refuses ambiguous restoration at startup. Existing databases must
   be recreated because the tenancy create migration changed.
+- `ServerCommand` and `ServerBuilder::command` let hosts forward a parsed
+  shared command; `ServerCommand::try_parse_from` parses argument sources.
+- **Breaking:** `ServerBuilder::run()` parses process arguments unless
+  given a command. Omission selects `Serve`; `build()` does not parse.
+- **Breaking:** `HostRoute` has a `limits` field. Mounted host groups
+  enforce independent HTTP limits, defaulting to JSON, 1 MiB bodies,
+  30s body idle, 120s whole body and 30s handler timeout, inside release gates.
 - **Breaking:** `WriteOperation` is exhaustive; `ChangeTenant` and
   `ChangePerson`, with `change_tenant` and `change_person`, replace the
   rename operations and functions without aliases.

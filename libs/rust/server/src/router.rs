@@ -3,7 +3,9 @@ use std::sync::atomic::AtomicBool;
 
 use axum::Router;
 use lorebay_auth::{MCP_SURFACE, WEB_API_SURFACE};
-use lorebay_http::{Config, ListenerKind, ProblemSettings, apply_listener, apply_problems};
+use lorebay_http::{
+    Config, ListenerKind, ProblemSettings, apply_limits, apply_listener, apply_problems,
+};
 use lorebay_problem::ExitCodes;
 use lorebay_types::Surface;
 use lorebay_web_api::{WebApiState, file_routes};
@@ -78,9 +80,10 @@ fn router(state: AppState, host_routes: Vec<HostRoute>, listener: Listener) -> R
         .into_iter()
         .filter(|route| route.listener == listener)
         .fold(oss_routes(&state), |router, route| {
+            let routes = apply_limits(route.router, route.limits);
             let routes = match route.surface {
-                Some(surface) => gate(route.router, &state, surface, Some(WEB_API_SURFACE)),
-                None => route.router,
+                Some(surface) => gate(routes, &state, surface, Some(WEB_API_SURFACE)),
+                None => routes,
             };
             router.nest(route.path, routes)
         })

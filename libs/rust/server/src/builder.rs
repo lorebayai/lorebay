@@ -1,3 +1,4 @@
+use std::env;
 use std::future::Future;
 use std::mem::take;
 use std::sync::Arc;
@@ -41,8 +42,8 @@ use crate::refusals::{check_routes, check_server_jobs};
 use crate::release_gates::released;
 use crate::router::Routers;
 use crate::{
-    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator, ServerConfig,
-    ServerError, default_org_directory,
+    AppState, HostRoute, LocalDirectory, MigrationRefusal, OrgDirectory, OssMigrator,
+    ServerCommand, ServerConfig, ServerError, default_org_directory,
 };
 
 // TODO(#347): replace host worker loops with registered jobs.
@@ -56,6 +57,7 @@ pub struct Server;
 /// Holds one adapter per port, each its crate's default until set, and the host's registries.
 pub struct ServerBuilder {
     config: ServerConfig,
+    command: Option<ServerCommand>,
     parts: Parts,
     consumers: Vec<Arc<dyn ChangeConsumer>>,
     jobs: Vec<Arc<dyn Job>>,
@@ -93,6 +95,7 @@ impl Server {
         insert_sections(&mut parts, &config);
         ServerBuilder {
             config,
+            command: None,
             parts,
             consumers: Vec::new(),
             jobs: Vec::new(),
@@ -122,6 +125,12 @@ impl ServerBuilder {
         let (routers, ready, _) = self.assemble().await?;
         ready.store(true, Ordering::Release);
         Ok(routers.public)
+    }
+
+    /// Bypasses process argument parsing in `run` with the host's parsed command.
+    pub fn command(mut self, command: ServerCommand) -> Self {
+        self.command = Some(command);
+        self
     }
 
     // TODO(#353): remove this hook when the shared web host serves consent.
@@ -200,8 +209,18 @@ impl ServerBuilder {
         self
     }
 
-    /// Binds the roles' listeners until SIGINT or SIGTERM, then drains and closes the database.
-    pub async fn run(self) -> Result<()> {
+    /// Parses process arguments unless `command` is set; omission selects `Serve`.
+    /// Uses clap's help/error exits; serves until SIGINT or SIGTERM, then drains and closes stores.
+    pub async fn run(mut self) -> Result<()> {
+        let command = self.command.take().unwrap_or_else(|| {
+            ServerCommand::try_parse_from(env::args_os()).unwrap_or_else(|error| error.exit())
+        });
+        match command {
+            ServerCommand::Serve => self.run_server().await,
+        }
+    }
+
+    async fn run_server(self) -> Result<()> {
         self.config.validate()?;
         let listeners = Listeners::bind(&self.config).await?;
         let mut interrupt = signal(SignalKind::interrupt()).context("cannot watch SIGINT")?;
